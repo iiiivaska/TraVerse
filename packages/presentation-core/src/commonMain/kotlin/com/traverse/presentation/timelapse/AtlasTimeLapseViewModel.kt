@@ -16,6 +16,7 @@ import com.traverse.domain.territory.TimeLapsePlaybackSpeed
 import com.traverse.domain.territory.TimeLapseScope
 import com.traverse.domain.territory.TimedHexUnlock
 import com.traverse.presentation.core.StateViewModel
+import com.traverse.presentation.core.platformWallClockEpochMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -116,7 +117,7 @@ public class AtlasTimeLapseViewModel(
     private val hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
     private val privacyTrimSeed: Long = 0L,
     private val maskPrivacyZonesByDefault: Boolean = true,
-    private val clock: Clock? = null,
+    private val clock: Clock = Clock { platformWallClockEpochMs() },
 ) : StateViewModel<AtlasTimeLapseUiState, AtlasTimeLapseEffect>(
     initialState = AtlasTimeLapseUiState(maskPrivacyZones = maskPrivacyZonesByDefault),
     scope = scope,
@@ -582,7 +583,7 @@ public class AtlasTimeLapseViewModel(
             TimeLapseScope.PERSONAL_ALL_SOURCES -> sources.liveUnlockedHexes
             TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT -> sources.shareSafeUnlockedHexes
         }
-        val minEpochMs = computePeriodCutoffMs(sources, periodFilter)
+        val minEpochMs = computePeriodCutoffMs(periodFilter)
         val filteredHexes = if (minEpochMs == null) {
             rawHexes
         } else {
@@ -606,15 +607,10 @@ public class AtlasTimeLapseViewModel(
     }
 
     private fun computePeriodCutoffMs(
-        sources: LoadedTimeLapseSources,
         filter: TimeLapsePeriodFilter,
     ): Long? {
         if (filter == TimeLapsePeriodFilter.ALL_TIME) return null
-        val maxDataEpochMs = maxOf(
-            sources.liveUnlockedHexes.maxOfOrNull { it.firstUnlockedAtMs } ?: 0L,
-            sources.rideSummaries.maxOfOrNull { maxOf(it.startedAtMs, it.endedAtMs) } ?: 0L,
-        )
-        val refEpochMs = clock?.nowEpochMs()?.coerceAtLeast(0L) ?: maxDataEpochMs
+        val refEpochMs = clock.nowEpochMs().coerceAtLeast(0L)
         if (refEpochMs <= 0L) return null
         return periodStartEpochMs(refEpochMs = refEpochMs, filter = filter)
     }

@@ -286,4 +286,17 @@ class SavedRouteLibraryBridgeJvmTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun presentationCorePacksR8ProguardRulesInMetaInfForSavedRouteReflectionBridge() {
+        val stream = assertNotNull(
+            javaClass.classLoader.getResourceAsStream("META-INF/proguard/traverse-presentation-core.pro"),
+            "META-INF/proguard/traverse-presentation-core.pro must be packaged on JVM classpath/JAR for R8",
+        )
+        val rules = stream.bufferedReader().use { it.readText() }
+        assertTrue(rules.contains("-keep interface com.traverse.storage.SavedRouteStorage"))
+        assertTrue(rules.contains("-keep class com.traverse.storage.SavedRouteRecord"))
+        assertTrue(rules.contains("saveSavedRoute"))
+        assertTrue(rules.contains("deleteSavedRoute"))
+    }
 }

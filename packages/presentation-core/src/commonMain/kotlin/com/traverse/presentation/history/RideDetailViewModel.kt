@@ -111,7 +111,7 @@ public class RideDetailViewModel(
     private var loadGeneration: Long = 0L
     private var exportRequestId: Long = 0L
     private var cachedPrivacyZones: List<PrivacyZone> = emptyList()
-    private var activeElevationScrubber: ElevationProfileScrubber = ElevationProfileScrubber.EMPTY
+    private var activeElevationScrubber: RideSegmentElevationScrubber = RideSegmentElevationScrubber.EMPTY
 
     public fun onIntent(intent: RideDetailIntent) {
         when (intent) {
@@ -155,7 +155,7 @@ public class RideDetailViewModel(
         val generation = ++loadGeneration
         invalidateExport()
         loadJob?.cancel()
-        activeElevationScrubber = ElevationProfileScrubber.EMPTY
+        activeElevationScrubber = RideSegmentElevationScrubber.EMPTY
         // WHY: clear prior Ride synchronously before launching so SaveMetadata/Export/Delete cannot act on a stale Ride.
         updateState {
             it.copy(
@@ -432,7 +432,7 @@ public class RideDetailViewModel(
                             updateState { it.copy(errorMessage = "Заезд уже удалён или не найден") }
                             return@fold
                         }
-                        activeElevationScrubber = ElevationProfileScrubber.EMPTY
+                        activeElevationScrubber = RideSegmentElevationScrubber.EMPTY
                         updateState {
                             it.copy(
                                 ride = null,
@@ -485,24 +485,37 @@ public class RideDetailViewModel(
         internal fun buildElevationScrubber(
             track: Track?,
             elevationResolver: ((Double, Double) -> Double?)?,
-        ): ElevationProfileScrubber {
-            if (track == null || track.segments.isEmpty()) return ElevationProfileScrubber.EMPTY
-            val coords = ArrayList<GeoCoordinate>()
-            val elevations = ArrayList<Double?>()
+        ): RideSegmentElevationScrubber {
+            if (track == null || track.segments.isEmpty()) return RideSegmentElevationScrubber.EMPTY
+            val slices = ArrayList<RideSegmentElevationScrubber.SegmentSlice>()
+            var runningDistanceMeters = 0.0
             for (segment in track.segments) {
-                if (segment.suspectedMotorized) continue
+                if (segment.suspectedMotorized || segment.points.size < 2) continue
+                val segCoords = ArrayList<GeoCoordinate>(segment.points.size)
+                val segElevations = ArrayList<Double?>(segment.points.size)
                 for (pt in segment.points) {
-                    coords.add(GeoCoordinate(pt.latDeg, pt.lonDeg))
-                    elevations.add(
+                    segCoords.add(GeoCoordinate(pt.latDeg, pt.lonDeg))
+                    segElevations.add(
                         pt.altitudeMeters?.takeIf { it.isFinite() }
                             ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() },
                     )
                 }
+                val segScrubber = ElevationProfileScrubber.build(
+                    routePoints = segCoords,
+                    elevationSamplesMeters = segElevations,
+                )
+                if (segScrubber.isEmpty) continue
+                val segLengthMeters = (segScrubber.totalDistanceKm * 1_000.0).coerceAtLeast(0.0)
+                slices.add(
+                    RideSegmentElevationScrubber.SegmentSlice(
+                        startDistMeters = runningDistanceMeters,
+                        lengthMeters = segLengthMeters,
+                        scrubber = segScrubber,
+                    ),
+                )
+                runningDistanceMeters += segLengthMeters
             }
-            return ElevationProfileScrubber.build(
-                routePoints = coords,
-                elevationSamplesMeters = elevations,
-            )
+            return RideSegmentElevationScrubber.fromSlices(slices, runningDistanceMeters)
         }
 
         internal fun computeElevationProfile(
@@ -704,6 +717,101 @@ public class RideDetailViewModel(
                 result[targetSlot] = peakValue
             }
             return result
+        }
+    }
+}
+
+internal class RideSegmentElevationScrubber private constructor(
+    private val slices: List<SegmentSlice>,
+    private val totalDistanceMeters: Double,
+    val samples: List<ElevationScrubSample>,
+) {
+    val isEmpty: Boolean
+        get() = samples.isEmpty()
+
+    internal data class SegmentSlice(
+        val startDistMeters: Double,
+        val lengthMeters: Double,
+        val scrubber: ElevationProfileScrubber,
+    ) {
+        val endDistMeters: Double
+            get() = startDistMeters + lengthMeters
+    }
+
+    fun sampleAt(fraction: Double): ElevationScrubSample? {
+        if (slices.isEmpty()) return null
+        val clamped = if (fraction.isFinite()) fraction.coerceIn(0.0, 1.0) else 0.0
+        if (totalDistanceMeters <= 1e-9) {
+            return slices.first().scrubber.sampleAt(clamped)?.copy(
+                fraction = clamped,
+                distanceKm = 0.0,
+            )
+        }
+        val targetDist = clamped * totalDistanceMeters
+        val slice: SegmentSlice
+        val localFraction: Double
+        if (targetDist <= 0.0) {
+            slice = slices.firstOrNull { it.lengthMeters > 1e-9 } ?: slices.first()
+            localFraction = 0.0
+        } else if (targetDist >= totalDistanceMeters) {
+            slice = slices.lastOrNull { it.lengthMeters > 1e-9 } ?: slices.last()
+            localFraction = 1.0
+        } else {
+            val found = slices.firstOrNull { it.lengthMeters > 1e-9 && targetDist <= it.endDistMeters }
+                ?: slices.lastOrNull { it.lengthMeters > 1e-9 }
+                ?: slices.last()
+            slice = found
+            localFraction = if (found.lengthMeters > 1e-9) {
+                ((targetDist - found.startDistMeters) / found.lengthMeters).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+        }
+        return slice.scrubber.sampleAt(localFraction)?.copy(
+            fraction = clamped,
+            distanceKm = targetDist / 1_000.0,
+        )
+    }
+
+    companion object {
+        val EMPTY: RideSegmentElevationScrubber = RideSegmentElevationScrubber(
+            slices = emptyList(),
+            totalDistanceMeters = 0.0,
+            samples = emptyList(),
+        )
+
+        fun fromSlices(
+            slices: List<SegmentSlice>,
+            totalDistanceMeters: Double,
+        ): RideSegmentElevationScrubber {
+            if (slices.isEmpty()) return EMPTY
+            if (slices.size == 1) {
+                return RideSegmentElevationScrubber(
+                    slices = slices,
+                    totalDistanceMeters = totalDistanceMeters,
+                    samples = slices.first().scrubber.samples,
+                )
+            }
+            val scrubber = RideSegmentElevationScrubber(
+                slices = slices,
+                totalDistanceMeters = totalDistanceMeters,
+                samples = emptyList(),
+            )
+            val targetSamples = if (totalDistanceMeters > 1e-9) {
+                ElevationProfileScrubber.MAX_SAMPLES
+            } else {
+                minOf(ElevationProfileScrubber.MAX_SAMPLES, slices.sumOf { it.scrubber.samples.size }).coerceAtLeast(2)
+            }
+            val precomputed = ArrayList<ElevationScrubSample>(targetSamples)
+            for (s in 0 until targetSamples) {
+                val f = s.toDouble() / (targetSamples - 1).toDouble()
+                scrubber.sampleAt(f)?.let(precomputed::add)
+            }
+            return RideSegmentElevationScrubber(
+                slices = slices,
+                totalDistanceMeters = totalDistanceMeters,
+                samples = precomputed,
+            )
         }
     }
 }

@@ -1485,4 +1485,139 @@ class Wave2FieldNavigatorPresentationTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun rideDetailScrubberExcludesInterSegmentGapDistanceAndNeverInterpolatesInsideGap() = runTest {
+        val t0 = 1_760_000_000_000L
+        val storage = FakeStoragePort()
+        val rideId = UuidV7.generate(t0)
+
+        // Segment 0: ~1.0 km (lat 53.900 -> 53.909), elevation 200 -> 210 m
+        // Gap: ~5.67 km (lat 53.909 -> 53.960) — e.g. manual pause transport or excised motorized segment
+        // Segment 1: ~1.0 km (lat 53.960 -> 53.969), elevation 250 -> 260 m
+        val seg0 = TrackSegment(
+            index = 0,
+            points = listOf(
+                TrackPoint(53.9000, 27.5500, timestampMs = t0, altitudeMeters = 200.0),
+                TrackPoint(53.9090, 27.5500, timestampMs = t0 + 180_000L, altitudeMeters = 210.0),
+            ),
+            suspectedMotorized = false,
+        )
+        val motorizedGap = TrackSegment(
+            index = 1,
+            points = listOf(
+                TrackPoint(53.9090, 27.5500, timestampMs = t0 + 180_000L, altitudeMeters = 210.0),
+                TrackPoint(53.9600, 27.5500, timestampMs = t0 + 480_000L, altitudeMeters = 250.0),
+            ),
+            suspectedMotorized = true,
+        )
+        val seg2 = TrackSegment(
+            index = 2,
+            points = listOf(
+                TrackPoint(53.9600, 27.5500, timestampMs = t0 + 480_000L, altitudeMeters = 250.0),
+                TrackPoint(53.9690, 27.5500, timestampMs = t0 + 660_000L, altitudeMeters = 260.0),
+            ),
+            suspectedMotorized = false,
+        )
+
+        storage.saveRide(
+            Ride(
+                id = rideId,
+                riderId = riderId,
+                title = "Заезд с 5-км разрывом",
+                startedAtMs = t0,
+                endedAtMs = t0 + 660_000L,
+                distanceMeters = 2_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1),
+                track = Track(
+                    id = UuidV7.generate(t0 + 1L),
+                    rideId = rideId,
+                    segments = listOf(seg0, motorizedGap, seg2),
+                ),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = RideDetailViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(RideDetailIntent.Load(rideId))
+            advanceUntilIdle()
+
+            val samples = vm.uiState.value.elevationScrubSamples
+            assertTrue(samples.isNotEmpty())
+            // Total scrubbed distance must be ~2.0 km (NOT ~7.67 km with the 5.67 km gap!)
+            val maxDistKm = samples.last().distanceKm
+            assertTrue(maxDistKm in 1.9..2.1, "Expected ~2.0 km excluding 5 km gap, got $maxDistKm km")
+
+            // Midpoint fraction 0.5 and every sample in [0, 1] must stay strictly on seg0 or seg2, NEVER in the gap!
+            val mid = assertNotNull(vm.sampleElevationAt(0.5))
+            assertTrue(mid.distanceKm in 0.95..1.05, "Expected midpoint distance ~1.0 km, got ${mid.distanceKm}")
+            assertFalse(
+                mid.coordinate.latDeg > 53.9091 && mid.coordinate.latDeg < 53.9599,
+                "Scrubber midpoint must never land inside the 5 km gap: lat=${mid.coordinate.latDeg}",
+            )
+            for (step in 0..100) {
+                val sample = assertNotNull(vm.sampleElevationAt(step / 100.0))
+                val inGap = sample.coordinate.latDeg > 53.9091 && sample.coordinate.latDeg < 53.9599
+                assertFalse(inGap, "Sample at $step% fell inside inter-segment gap: lat=${sample.coordinate.latDeg}")
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun atlasTimeLapseDefaultWallClockExcludesPreviousYearRideFromLast30DaysAndThisYear() = runTest {
+        val storage = FakeStoragePort()
+        // Historical ride from 2020-06-15 UTC (far older than real system wall clock)
+        val oldEpochMs = 1_592_179_200_000L
+        val oldRideId = UuidV7.generate(oldEpochMs)
+        storage.saveRide(
+            Ride(
+                id = oldRideId,
+                riderId = riderId,
+                title = "Старый заезд 2020",
+                startedAtMs = oldEpochMs,
+                endedAtMs = oldEpochMs + 1_800_000L,
+                distanceMeters = 8_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            // Construct WITHOUT passing clock — must use real system wall clock, NOT maxDataEpochMs!
+            val vm = AtlasTimeLapseViewModel(
+                storagePort = storage,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(AtlasTimeLapseIntent.Load(reduceMotionEnabled = true))
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.visibleHexes.size)
+
+            vm.onIntent(AtlasTimeLapseIntent.SetPeriodFilter(TimeLapsePeriodFilter.LAST_30_DAYS))
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.visibleHexes.size)
+
+            vm.onIntent(AtlasTimeLapseIntent.SetPeriodFilter(TimeLapsePeriodFilter.THIS_YEAR))
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.visibleHexes.size)
+
+            vm.onIntent(AtlasTimeLapseIntent.SetPeriodFilter(TimeLapsePeriodFilter.ALL_TIME))
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.visibleHexes.size)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
