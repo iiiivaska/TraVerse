@@ -194,4 +194,30 @@ class OfflineGazetteerSearchEngineTest {
         // Generous CI ceiling (50 ms) while steady-state is < 2 ms
         assertTrue(duration.inWholeMilliseconds < 50L, "Expected fast search over 15k entries, took $duration")
     }
+
+    @Test
+    fun ranksProximityCorrectlyAcrossAntimeridianWithLimitOne() {
+        val camera = GeoCoordinate(66.0, 179.999)
+        val acrossDatelineNear = GazetteerEntry(
+            kind = GazetteerKind.STREET,
+            coordinate = GeoCoordinate(66.0, -179.999), // ~90 m across the antimeridian
+            nameRu = "Улица Полярная",
+            nameAlt = null,
+        )
+        val sameSideFar = GazetteerEntry(
+            kind = GazetteerKind.STREET,
+            coordinate = GeoCoordinate(66.0, 179.0), // ~45 km away on same side
+            nameRu = "Улица Полярная",
+            nameAlt = null,
+        )
+        val engine = OfflineGazetteerSearchEngine(listOf(sameSideFar, acrossDatelineNear))
+
+        val topOne = engine.search("полярная", cameraCenter = camera, limit = 1)
+        assertEquals(1, topOne.size)
+        assertEquals(acrossDatelineNear.coordinate, topOne.first().entry.coordinate)
+        assertTrue(
+            (topOne.first().distanceFromCameraMeters ?: Double.POSITIVE_INFINITY) < 200.0,
+            "Expected ~90 m distance across antimeridian, got ${topOne.first().distanceFromCameraMeters}",
+        )
+    }
 }

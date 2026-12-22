@@ -505,9 +505,9 @@ object GpxRouteImporter {
     ): Double {
         val midLat = (segStart.latDeg + segEnd.latDeg) * 0.5
         val metersPerDegLon = METERS_PER_DEG_LAT * cos(midLat * PI / 180.0).coerceAtLeast(1e-6)
-        val ax = (segStart.lonDeg - point.lonDeg) * metersPerDegLon
+        val ax = normalizeDeltaLonDeg(segStart.lonDeg - point.lonDeg) * metersPerDegLon
         val ay = (segStart.latDeg - point.latDeg) * METERS_PER_DEG_LAT
-        val bx = (segEnd.lonDeg - point.lonDeg) * metersPerDegLon
+        val bx = normalizeDeltaLonDeg(segEnd.lonDeg - point.lonDeg) * metersPerDegLon
         val by = (segEnd.latDeg - point.latDeg) * METERS_PER_DEG_LAT
         val dx = bx - ax
         val dy = by - ay
@@ -519,6 +519,12 @@ object GpxRouteImporter {
         val px = ax + dx * t
         val py = ay + dy * t
         return sqrt(px * px + py * py)
+    }
+
+    private fun normalizeDeltaLonDeg(deltaLon: Double): Double {
+        var d = deltaLon
+        if (d > 180.0) d -= 360.0 else if (d < -180.0) d += 360.0
+        return d
     }
 
     private fun hasNonWhitespace(xml: String, start: Int, end: Int): Boolean {

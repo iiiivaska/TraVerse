@@ -324,9 +324,9 @@ class OffRouteAutoRerouteEngine(
             val a = routePoints[i]
             val b = routePoints[i + 1]
 
-            val ax = (a.lonDeg - target.lonDeg) * metersPerDegLon
+            val ax = normalizeDeltaLonDeg(a.lonDeg - target.lonDeg) * metersPerDegLon
             val ay = (a.latDeg - target.latDeg) * METERS_PER_DEG_LAT
-            val bx = (b.lonDeg - target.lonDeg) * metersPerDegLon
+            val bx = normalizeDeltaLonDeg(b.lonDeg - target.lonDeg) * metersPerDegLon
             val by = (b.latDeg - target.latDeg) * METERS_PER_DEG_LAT
             val dx = bx - ax
             val dy = by - ay
@@ -336,7 +336,7 @@ class OffRouteAutoRerouteEngine(
             val t = rawT.coerceIn(tMin, 1.0)
 
             val projLat = a.latDeg + (b.latDeg - a.latDeg) * t
-            val projLon = a.lonDeg + (b.lonDeg - a.lonDeg) * t
+            val projLon = normalizeDeltaLonDeg(a.lonDeg + normalizeDeltaLonDeg(b.lonDeg - a.lonDeg) * t)
             val cross = RouteManeuverExtractor.haversineMeters(target.latDeg, target.lonDeg, projLat, projLon)
             if (cross < bestCross) {
                 bestCross = cross
@@ -344,6 +344,12 @@ class OffRouteAutoRerouteEngine(
             }
         }
         return if (bestAlong >= 0.0) bestAlong else null
+    }
+
+    private fun normalizeDeltaLonDeg(deltaLon: Double): Double {
+        var d = deltaLon
+        if (d > 180.0) d -= 360.0 else if (d < -180.0) d += 360.0
+        return d
     }
 
     companion object {

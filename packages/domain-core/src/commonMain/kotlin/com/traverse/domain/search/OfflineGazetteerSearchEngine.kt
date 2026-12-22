@@ -307,7 +307,9 @@ class OfflineGazetteerSearchEngine(
             val categoryBoost = categoryBoost(kindCodeArray[i], isShortQuery)
             val proximityBonus = if (hasCamera) {
                 val dy = (latArray[i] - camLat) * METERS_PER_DEG_LAT
-                val dx = (lonArray[i] - camLon) * metersPerDegLon
+                var dLon = lonArray[i] - camLon
+                if (dLon > 180.0) dLon -= 360.0 else if (dLon < -180.0) dLon += 360.0
+                val dx = dLon * metersPerDegLon
                 val planarDist = sqrt(dx * dx + dy * dy)
                 PROXIMITY_MAX_BONUS / (1.0 + planarDist / PROXIMITY_HALF_DECAY_METERS)
             } else {
