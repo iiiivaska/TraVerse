@@ -25,6 +25,8 @@ import com.traverse.presentation.core.StateViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 public data class PostRideSummaryModel(
     val rideId: UuidV7,
@@ -88,13 +90,32 @@ public data class PostRideSummaryModel(
         }
 
         public fun computeActiveDurationMs(
+            ride: Ride,
+            autoPauseEnabled: Boolean = true,
+        ): Long = computeActiveDurationMs(
+            segments = ride.track?.segments.orEmpty(),
+            fallbackDurationMs = ride.durationMs,
+            autoPauseEnabled = autoPauseEnabled,
+        )
+
+        public fun computeActiveDurationMs(
             segments: List<TrackSegment>,
             fallbackDurationMs: Long,
+            autoPauseEnabled: Boolean = true,
         ): Long {
             var totalActiveMs = 0L
             var hasTimestampedSpan = false
             for (segment in segments) {
                 if (segment.suspectedMotorized || segment.points.size < 2) continue
+                if (!autoPauseEnabled) {
+                    val spanMs = (segment.points.last().timestampMs - segment.points.first().timestampMs)
+                        .coerceAtLeast(0L)
+                    if (spanMs > 0L) {
+                        hasTimestampedSpan = true
+                        totalActiveMs += spanMs
+                    }
+                    continue
+                }
                 val detector = RideAutoPauseDetector(enabled = true)
                 var prevPoint = segment.points.first()
                 detector.onFix(
@@ -168,6 +189,7 @@ public sealed interface PostRideSummaryIntent {
     public data class LoadRide(
         val rideId: UuidV7,
         val precomputedSummary: PostRideSummaryModel? = null,
+        val autoPauseEnabled: Boolean? = null,
     ) : PostRideSummaryIntent
 
     public data class UpdateRideTitle(
@@ -210,6 +232,7 @@ public class PostRideSummaryViewModel(
     private val res7ParentResolver: ((HexId) -> HexId?)? = null,
     private val regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
     private val elevationResolver: ((Double, Double) -> Double?)? = null,
+    private val autoPauseEnabledProvider: () -> Boolean = { true },
 ) : StateViewModel<PostRideSummaryUiState, PostRideSummaryEffect>(
     initialState = PostRideSummaryUiState(),
     scope = scope,
@@ -220,10 +243,15 @@ public class PostRideSummaryViewModel(
     private var exportJob: Job? = null
     private var rideLoadGeneration: Long = 0L
     private var latestExportRequestId: Long = 0L
+    private var activeRideAutoPauseEnabled: Boolean = true
 
     public fun onIntent(intent: PostRideSummaryIntent) {
         when (intent) {
-            is PostRideSummaryIntent.LoadRide -> loadRide(intent.rideId, intent.precomputedSummary)
+            is PostRideSummaryIntent.LoadRide -> loadRide(
+                rideId = intent.rideId,
+                precomputedSummary = intent.precomputedSummary,
+                autoPauseEnabled = intent.autoPauseEnabled,
+            )
             is PostRideSummaryIntent.UpdateRideTitle -> updateRideTitle(intent.rideId, intent.title)
             PostRideSummaryIntent.OverrideQuarantinedDescent -> overrideQuarantinedDescent()
             is PostRideSummaryIntent.PrepareExportPreview -> prepareExportPreview(intent.seed, intent.forSocialShare)
@@ -251,6 +279,7 @@ public class PostRideSummaryViewModel(
                     bikeId = existing?.bikeId,
                 )
                 if (updated) {
+                    PostRideSummarySessionCache.updateTitle(rideId, normalized)
                     storagePort.getRideById(rideId) ?: existing?.copy(title = normalized)
                 } else {
                     null
@@ -281,6 +310,7 @@ public class PostRideSummaryViewModel(
     private fun loadRide(
         rideId: UuidV7,
         precomputedSummary: PostRideSummaryModel? = null,
+        autoPauseEnabled: Boolean? = null,
     ) {
         val loadGeneration = ++rideLoadGeneration
         invalidateExportPreview()
@@ -323,10 +353,26 @@ public class PostRideSummaryViewModel(
                     val socialEligible = ride != null &&
                         ride.provenance.socialVisibilityEligible &&
                         !ride.provenance.sourceProvider.isHealthKit
+                    val cachedEntry = if (ride != null) PostRideSummarySessionCache.get(ride.id) else null
+                    val resolvedAutoPause = autoPauseEnabled
+                        ?: cachedEntry?.autoPauseEnabled
+                        ?: autoPauseEnabledProvider()
+                    val cachedSummary = cachedEntry?.summary?.takeIf {
+                        precomputedSummary == null &&
+                            it.rideId == ride?.id &&
+                            (autoPauseEnabled == null || autoPauseEnabled == cachedEntry.autoPauseEnabled)
+                    }
                     val summaryModel = if (ride == null) {
                         null
                     } else if (precomputedSummary != null && precomputedSummary.rideId == ride.id) {
                         precomputedSummary.copy(
+                            hasQuarantinedSegments = quarantined > 0 || ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED,
+                            isSocialShareEligible = socialEligible,
+                        )
+                    } else if (cachedSummary != null) {
+                        cachedSummary.copy(
+                            defaultTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() } ?: cachedSummary.defaultTitle,
+                            overdueMaintenanceAlert = overdueAlert ?: cachedSummary.overdueMaintenanceAlert,
                             hasQuarantinedSegments = quarantined > 0 || ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED,
                             isSocialShareEligible = socialEligible,
                         )
@@ -338,9 +384,10 @@ public class PostRideSummaryViewModel(
                             overdueAlert = overdueAlert,
                             quarantinedCount = quarantined,
                             socialEligible = socialEligible,
+                            autoPauseEnabled = resolvedAutoPause,
                         )
                     }
-                    LoadedSummaryContext(ride, zones, summaryModel, quarantined, socialEligible)
+                    LoadedSummaryContext(ride, zones, summaryModel, quarantined, socialEligible, resolvedAutoPause)
                 }
                 if (loadGeneration != rideLoadGeneration) return@launch
                 result.fold(
@@ -359,6 +406,7 @@ public class PostRideSummaryViewModel(
                             }
                             return@fold
                         }
+                        activeRideAutoPauseEnabled = ctx.autoPauseEnabled
                         val activeZones = PrivacyZonePolicy.activeZonesForExport(zones)
                         updateState {
                             it.copy(
@@ -433,6 +481,7 @@ public class PostRideSummaryViewModel(
                         ),
                     )
                     storagePort.ingestRideWithDeduplication(updatedRide)
+                    PostRideSummarySessionCache.remove(targetRideId)
                     val refreshedHexes = storagePort.getLiveUnlockedHexes()
                     val refreshedPacks = storagePort.getAllRegionPacks()
                     val socialEligible = updatedRide.provenance.socialVisibilityEligible &&
@@ -444,6 +493,7 @@ public class PostRideSummaryViewModel(
                         overdueAlert = currentState.summaryModel?.overdueMaintenanceAlert,
                         quarantinedCount = 0,
                         socialEligible = socialEligible,
+                        autoPauseEnabled = activeRideAutoPauseEnabled,
                     )
                     updatedRide to refreshedSummary
                 }
@@ -574,6 +624,7 @@ public class PostRideSummaryViewModel(
         overdueAlert: String?,
         quarantinedCount: Int,
         socialEligible: Boolean,
+        autoPauseEnabled: Boolean = true,
     ): PostRideSummaryModel {
         val activePack = packs.firstOrNull { it.isDownloaded && it.isHomePack }
             ?: packs.firstOrNull { it.isDownloaded }
@@ -613,6 +664,7 @@ public class PostRideSummaryViewModel(
         val activeDurationMs = PostRideSummaryModel.computeActiveDurationMs(
             segments = segments,
             fallbackDurationMs = ride.durationMs,
+            autoPauseEnabled = autoPauseEnabled,
         )
         val elevGain = PostRideSummaryModel.computeElevationGainMeters(segments, elevationResolver)
         return PostRideSummaryModel(
@@ -641,5 +693,47 @@ public class PostRideSummaryViewModel(
         val summaryModel: PostRideSummaryModel?,
         val quarantinedCount: Int,
         val socialEligible: Boolean,
+        val autoPauseEnabled: Boolean,
     )
+}
+
+internal object PostRideSummarySessionCache {
+    internal data class Entry(
+        val summary: PostRideSummaryModel,
+        val autoPauseEnabled: Boolean,
+    )
+
+    private const val MAX_ENTRIES: Int = 8
+    private val mutex = Mutex()
+    private val entries = LinkedHashMap<UuidV7, Entry>()
+
+    suspend fun put(rideId: UuidV7, summary: PostRideSummaryModel, autoPauseEnabled: Boolean) {
+        mutex.withLock {
+            entries.remove(rideId)
+            entries[rideId] = Entry(summary = summary, autoPauseEnabled = autoPauseEnabled)
+            while (entries.size > MAX_ENTRIES) {
+                val eldest = entries.keys.firstOrNull() ?: break
+                entries.remove(eldest)
+            }
+        }
+    }
+
+    suspend fun get(rideId: UuidV7): Entry? = mutex.withLock {
+        val entry = entries.remove(rideId) ?: return@withLock null
+        entries[rideId] = entry
+        entry
+    }
+
+    suspend fun updateTitle(rideId: UuidV7, title: String) {
+        mutex.withLock {
+            val existing = entries[rideId] ?: return@withLock
+            entries[rideId] = existing.copy(summary = existing.summary.copy(defaultTitle = title))
+        }
+    }
+
+    suspend fun remove(rideId: UuidV7) {
+        mutex.withLock {
+            entries.remove(rideId)
+        }
+    }
 }

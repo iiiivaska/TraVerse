@@ -1944,4 +1944,101 @@ class Wave2FieldNavigatorPresentationTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun postRideSummaryPreservesDisabledAutoPauseStopDurationMatchingActiveRideHud() = runTest {
+        val t0 = 1_760_500_000_000L
+        val clock = FakeClock(t0)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val hudVm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(55)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            // Disable Auto-Pause BEFORE starting ride
+            hudVm.onIntent(ActiveRideHudIntent.SetAutoPauseEnabled(false))
+            hudVm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            // Move 10s -> stop 10s (speed 0.0 m/s, same coord) -> move 10s = 30s total active duration
+            hudVm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(53.9000, 27.5500, timestampMs = clock.currentMs, speedMps = 5.0),
+                    discoveredHexId = hex1,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            clock.advanceBy(10_000L)
+            hudVm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(53.9005, 27.5500, timestampMs = clock.currentMs, speedMps = 5.0),
+                    discoveredHexId = hex1,
+                ),
+            )
+            // 10s complete stop at the same coordinate (would trigger Auto-Pause if enabled!)
+            clock.advanceBy(1_000L)
+            hudVm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(53.9005, 27.5500, timestampMs = clock.currentMs, speedMps = 0.0),
+                ),
+            )
+            clock.advanceBy(9_000L)
+            hudVm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(53.9005, 27.5500, timestampMs = clock.currentMs, speedMps = 0.0),
+                ),
+            )
+            // Resume moving for another 10s
+            clock.advanceBy(10_000L)
+            hudVm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(53.9010, 27.5500, timestampMs = clock.currentMs, speedMps = 5.0),
+                    discoveredHexId = hex2,
+                ),
+            )
+            advanceUntilIdle()
+            assertFalse(hudVm.uiState.value.isAutoPaused)
+            assertEquals(30_000L, hudVm.uiState.value.elapsedActiveMs)
+
+            hudVm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val hudSummary = assertNotNull(hudVm.uiState.value.postRideSummary)
+            assertEquals(30_000L, hudSummary.activeDurationMs)
+
+            // Load via PostRideSummaryViewModel WITHOUT precomputedSummary (exact TraVerseAppRoot.kt:1292 path!)
+            val summaryVm = PostRideSummaryViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            summaryVm.onIntent(PostRideSummaryIntent.LoadRide(hudSummary.rideId))
+            advanceUntilIdle()
+
+            val loadedSummary = assertNotNull(summaryVm.uiState.value.summaryModel)
+            // MUST match HUD's 30s (including the 10s stop because Auto-Pause was disabled!)
+            assertEquals(hudSummary.activeDurationMs, loadedSummary.activeDurationMs)
+            assertEquals(hudSummary.averageSpeedKmh, loadedSummary.averageSpeedKmh, 1e-6)
+
+            // Also verify direct PostRideSummaryModel.computeActiveDurationMs(ride, autoPauseEnabled = false)
+            // includes stops inside a segment while still excluding manual pauses between segments!
+            val storedRide = assertNotNull(storage.getRideById(hudSummary.rideId))
+            assertEquals(30_000L, PostRideSummaryModel.computeActiveDurationMs(storedRide, autoPauseEnabled = false))
+            assertTrue(
+                PostRideSummaryModel.computeActiveDurationMs(storedRide, autoPauseEnabled = true) < 30_000L,
+                "With autoPauseEnabled=true, the 10s stop must be excluded from active duration",
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
 }

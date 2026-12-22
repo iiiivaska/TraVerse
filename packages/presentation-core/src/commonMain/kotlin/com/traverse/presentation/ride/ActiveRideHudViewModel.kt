@@ -43,6 +43,7 @@ import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
 import com.traverse.presentation.summary.PostRideSummaryModel
+import com.traverse.presentation.summary.PostRideSummarySessionCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -1303,12 +1304,13 @@ public class ActiveRideHudViewModel(
             PostRideSummaryModel.computeActiveDurationMs(
                 segments = segments,
                 fallbackDurationMs = fallbackDurationMs,
+                autoPauseEnabled = snapshot.autoPauseEnabled,
             )
         } else {
             fallbackDurationMs
         }
         val elevGain = PostRideSummaryModel.computeElevationGainMeters(segments, elevationResolver)
-        return PostRideSummaryModel(
+        val summary = PostRideSummaryModel(
             rideId = ride.id,
             defaultTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() }
                 ?: PostRideSummaryModel.defaultTitleForTimestamp(ride.startedAtMs),
@@ -1326,6 +1328,12 @@ public class ActiveRideHudViewModel(
             selectedBikeId = ride.bikeId,
             isSocialShareEligible = !ride.provenance.sourceProvider.isHealthKit && ride.provenance.socialVisibilityEligible,
         )
+        PostRideSummarySessionCache.put(
+            rideId = ride.id,
+            summary = summary,
+            autoPauseEnabled = snapshot.autoPauseEnabled,
+        )
+        return summary
     }
 
     private data class StartRideContext(
