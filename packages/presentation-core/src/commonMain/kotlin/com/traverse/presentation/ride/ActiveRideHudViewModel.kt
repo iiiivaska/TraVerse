@@ -1289,11 +1289,20 @@ public class ActiveRideHudViewModel(
             null
         }
 
-        val activeDurationMs = snapshot.elapsedActiveMs.takeIf { it > 0L } ?: ride.durationMs.coerceAtLeast(0L)
-        val elevGain = maxOf(
-            snapshot.elevationGainMeters,
-            PostRideSummaryModel.computeElevationGainMeters(ride.track?.segments.orEmpty()),
-        )
+        val segments = ride.track?.segments.orEmpty()
+        val hasQuarantinedSegments = ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED ||
+            segments.any { it.suspectedMotorized }
+        val fallbackDurationMs = snapshot.elapsedActiveMs.takeIf { it > 0L } ?: ride.durationMs.coerceAtLeast(0L)
+        // INVARIANT: ADR-003 §2.4 — exclude suspected_motorized segments and anti-cheat dropped spikes from final elevation & active duration.
+        val activeDurationMs = if (hasQuarantinedSegments) {
+            PostRideSummaryModel.computeActiveDurationMs(
+                segments = segments,
+                fallbackDurationMs = fallbackDurationMs,
+            )
+        } else {
+            fallbackDurationMs
+        }
+        val elevGain = PostRideSummaryModel.computeElevationGainMeters(segments, elevationResolver)
         return PostRideSummaryModel(
             rideId = ride.id,
             defaultTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() }
@@ -1308,8 +1317,7 @@ public class ActiveRideHudViewModel(
             elevationGainMeters = elevGain,
             unlockedAchievements = newlyUnlockedAchievements,
             overdueMaintenanceAlert = overdueAlert,
-            hasQuarantinedSegments = ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED ||
-                (ride.track?.segments?.any { it.suspectedMotorized } == true),
+            hasQuarantinedSegments = hasQuarantinedSegments,
             selectedBikeId = ride.bikeId,
             isSocialShareEligible = !ride.provenance.sourceProvider.isHealthKit && ride.provenance.socialVisibilityEligible,
         )

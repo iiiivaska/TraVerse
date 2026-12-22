@@ -1119,4 +1119,158 @@ class Wave2FieldNavigatorPresentationTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun postRideSummaryScopesCityPercentStrictlyToActiveRegionPackAcrossMultipleRegions() = runTest {
+        val storage = FakeStoragePort()
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "ru-mow-moscow",
+                name = "Москва",
+                packVersion = "v1",
+                graphEpochId = "epoch-mow",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = listOf("2/000/820/133"),
+                sizeBytes = 94L * 1024L * 1024L,
+                isDownloaded = true,
+                isHomePack = true,
+                totalRideableHexCount = 100L,
+            ),
+        )
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "by-hm-minsk",
+                name = "Минск",
+                packVersion = "v1",
+                graphEpochId = "epoch-minsk",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = listOf("2/000/820/134"),
+                sizeBytes = 61L * 1024L * 1024L,
+                isDownloaded = true,
+                isHomePack = false,
+                totalRideableHexCount = 50L,
+            ),
+        )
+
+        // Prior Minsk ride unlocked hex2 & hex3 (outside Moscow!)
+        val minskRideId = UuidV7.generate(1_759_000_000_000L)
+        storage.saveRide(
+            Ride(
+                id = minskRideId,
+                riderId = riderId,
+                startedAtMs = 1_759_000_000_000L,
+                endedAtMs = 1_759_000_600_000L,
+                distanceMeters = 4_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex2, hex3),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+        // New Moscow ride unlocks hex1 (inside Moscow)
+        val moscowRideId = UuidV7.generate(1_760_000_000_000L)
+        storage.saveRide(
+            Ride(
+                id = moscowRideId,
+                riderId = riderId,
+                startedAtMs = 1_760_000_000_000L,
+                endedAtMs = 1_760_000_600_000L,
+                distanceMeters = 2_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val packIndex = InMemoryRegionPackHexIndex(
+            mapOf(
+                "ru-mow-moscow" to setOf(hex1),
+                "by-hm-minsk" to setOf(hex2, hex3),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                regionPackHexIndex = packIndex,
+            )
+            vm.onIntent(PostRideSummaryIntent.LoadRide(moscowRideId))
+            advanceUntilIdle()
+
+            val summary = assertNotNull(vm.uiState.value.summaryModel)
+            assertEquals(1, summary.newHexesCount)
+            // Strictly scoped to Moscow (0/100 -> 1/100), NOT inflated by Minsk's hex2 & hex3 (which would be 2% -> 3%)!
+            assertEquals(0.0, summary.cityPercentBefore, 1e-6)
+            assertEquals(1.0, summary.cityPercentAfter, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun activeRideHudFinalSummaryExcludesQuarantinedMotorizedElevationAndDuration() = runTest {
+        val t0 = 1_760_000_000_000L
+        val clock = FakeClock(t0)
+        val storage = FakeStoragePort()
+        val p0 = TrackPoint(53.9000, 27.5500, timestampMs = t0, altitudeMeters = 200.0, speedMps = 6.0)
+        val p1 = TrackPoint(53.9032, 27.5500, timestampMs = t0 + 60_000L, altitudeMeters = 210.0, speedMps = 6.0)
+        // Simulated motorized segment with huge 500 m GPS altitude spike & 60s motorized duration
+        val p2 = TrackPoint(53.9112, 27.5500, timestampMs = t0 + 120_000L, altitudeMeters = 710.0, speedMps = 18.0)
+
+        val recording = FakeRecordingPort().apply {
+            onFinalizeRide = { rideId ->
+                Track(
+                    id = UuidV7.generate(t0 + 1L),
+                    rideId = rideId,
+                    segments = listOf(
+                        TrackSegment(index = 0, points = listOf(p0, p1), suspectedMotorized = false),
+                        TrackSegment(index = 1, points = listOf(p1, p2), suspectedMotorized = true),
+                    ),
+                )
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(77)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.RecordFix(p0, discoveredHexId = hex1, startH3Res8 = startRes8))
+            clock.advanceBy(60_000L)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(p1, discoveredHexId = hex2))
+            clock.advanceBy(60_000L)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(p2, discoveredHexId = hex3))
+            advanceUntilIdle()
+
+            // Live snapshot accumulated +510 m and 120 s before finalization anti-cheat quarantine
+            assertEquals(510.0, vm.uiState.value.elevationGainMeters, 1e-6)
+            assertEquals(120_000L, vm.uiState.value.elapsedActiveMs)
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val summary = assertNotNull(vm.uiState.value.postRideSummary)
+            assertTrue(summary.hasQuarantinedSegments)
+            // Finalized summary MUST exclude quarantined motorized segment's +500m spike and 60s duration!
+            assertEquals(10.0, summary.elevationGainMeters, 1e-6)
+            assertEquals(10.0, vm.uiState.value.elevationGainMeters, 1e-6)
+            assertEquals(60_000L, summary.activeDurationMs)
+            // Clean segment 0 distance (~356m) / 60s = ~21.3 km/h (NOT halved to ~10.6 km/h by motorized 60s!)
+            assertTrue(summary.averageSpeedKmh > 20.0 && summary.averageSpeedKmh < 23.0)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
