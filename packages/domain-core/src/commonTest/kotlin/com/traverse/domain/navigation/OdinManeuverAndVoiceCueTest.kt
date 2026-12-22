@@ -250,4 +250,56 @@ class OdinManeuverAndVoiceCueTest {
         val enRb = en.evaluateTick(780.0, 5.0, maneuvers, newHexCount = 0, nowMs = 70_000L)
         assertEquals("At the roundabout, take the 2nd exit", enRb?.text)
     }
+
+    @Test
+    fun nonDirectionalOdinManeuversNeverFabricateKeepRightWhileExplicitRightKeepMapsCleanly() {
+        val points = List(10) { idx -> offset(idx * 100.0, 0.0) }
+        val odinManeuvers = listOf(
+            OdinRouteManeuver(OdinManeuverType.START, 0, 1, lengthMeters = 100.0, coordinate = points[0]),
+            OdinRouteManeuver(OdinManeuverType.STEPS_ENTER, 1, 2, lengthMeters = 100.0, coordinate = points[1]),
+            OdinRouteManeuver(OdinManeuverType.RAMP_STRAIGHT, 2, 3, lengthMeters = 100.0, coordinate = points[2]),
+            OdinRouteManeuver(OdinManeuverType.MERGE, 3, 4, lengthMeters = 100.0, coordinate = points[3]),
+            OdinRouteManeuver(OdinManeuverType.FERRY_ENTER, 4, 5, lengthMeters = 100.0, coordinate = points[4]),
+            OdinRouteManeuver(OdinManeuverType.ELEVATOR_ENTER, 5, 6, lengthMeters = 100.0, coordinate = points[5]),
+            OdinRouteManeuver(OdinManeuverType.SLIGHT_RIGHT, 6, 7, lengthMeters = 100.0, coordinate = points[6]),
+            OdinRouteManeuver(OdinManeuverType.STAY_RIGHT, 7, 8, lengthMeters = 100.0, coordinate = points[7]),
+            OdinRouteManeuver(OdinManeuverType.MERGE_RIGHT, 8, 9, lengthMeters = 100.0, coordinate = points[8]),
+            OdinRouteManeuver(OdinManeuverType.DESTINATION, 9, 9, lengthMeters = 0.0, coordinate = points[9]),
+        )
+
+        val extracted = RouteManeuverExtractor.extractFromOdin(odinManeuvers, points)
+        // Non-directional STEPS_ENTER, RAMP_STRAIGHT, MERGE, FERRY_ENTER, ELEVATOR_ENTER must all be skipped!
+        assertEquals(
+            listOf(
+                OdinManeuverType.SLIGHT_RIGHT,
+                OdinManeuverType.STAY_RIGHT,
+                OdinManeuverType.MERGE_RIGHT,
+                OdinManeuverType.DESTINATION,
+            ),
+            extracted.map { it.odinType },
+        )
+        assertEquals(
+            listOf(
+                RouteManeuverType.KEEP_RIGHT,
+                RouteManeuverType.KEEP_RIGHT,
+                RouteManeuverType.KEEP_RIGHT,
+                RouteManeuverType.ARRIVE_GOAL,
+            ),
+            extracted.map { it.type },
+        )
+
+        // Route containing ONLY non-directional Odin steps + DESTINATION emits ONLY ARRIVE_GOAL (zero KEEP_RIGHT)
+        val nonDirectionalOnly = listOf(
+            OdinRouteManeuver(OdinManeuverType.START, 0, 1, lengthMeters = 100.0, coordinate = points[0]),
+            OdinRouteManeuver(OdinManeuverType.STEPS_ENTER, 1, 2, lengthMeters = 100.0, coordinate = points[1]),
+            OdinRouteManeuver(OdinManeuverType.RAMP_STRAIGHT, 2, 3, lengthMeters = 100.0, coordinate = points[2]),
+            OdinRouteManeuver(OdinManeuverType.MERGE, 3, 4, lengthMeters = 100.0, coordinate = points[3]),
+            OdinRouteManeuver(OdinManeuverType.FERRY_ENTER, 4, 5, lengthMeters = 100.0, coordinate = points[4]),
+            OdinRouteManeuver(OdinManeuverType.ELEVATOR_ENTER, 5, 6, lengthMeters = 100.0, coordinate = points[5]),
+            OdinRouteManeuver(OdinManeuverType.DESTINATION, 9, 9, lengthMeters = 0.0, coordinate = points[9]),
+        )
+        val onlyGoal = RouteManeuverExtractor.extractFromOdin(nonDirectionalOnly, points)
+        assertEquals(listOf(RouteManeuverType.ARRIVE_GOAL), onlyGoal.map { it.type })
+        assertFalse(onlyGoal.any { it.type == RouteManeuverType.KEEP_RIGHT })
+    }
 }

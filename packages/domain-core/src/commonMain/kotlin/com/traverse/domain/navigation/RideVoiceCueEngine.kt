@@ -179,7 +179,8 @@ object RouteManeuverExtractor {
             }
             fallbackAlong += odin.lengthMeters
 
-            if (shouldSkipOdinManeuver(odin.type)) {
+            val mapped = mapOdinType(odin.type)
+            if (mapped == null) {
                 idx++
                 continue
             }
@@ -201,7 +202,7 @@ object RouteManeuverExtractor {
                 }
             }
 
-            val (mappedType, syntheticAngle) = mapOdinType(odin.type)
+            val (mappedType, syntheticAngle) = mapped
             val coord = odin.coordinate
                 ?: validPoints.getOrNull(odin.beginShapeIndex)
                 ?: validPoints.lastOrNull()
@@ -512,20 +513,7 @@ object RouteManeuverExtractor {
         )
     }
 
-    private fun shouldSkipOdinManeuver(type: OdinManeuverType): Boolean = when (type) {
-        OdinManeuverType.NONE,
-        OdinManeuverType.START,
-        OdinManeuverType.START_RIGHT,
-        OdinManeuverType.START_LEFT,
-        OdinManeuverType.BECOMES,
-        OdinManeuverType.CONTINUE,
-        OdinManeuverType.STAY_STRAIGHT,
-        -> true
-
-        else -> false
-    }
-
-    private fun mapOdinType(type: OdinManeuverType): Pair<RouteManeuverType, Double> = when (type) {
+    private fun mapOdinType(type: OdinManeuverType): Pair<RouteManeuverType, Double>? = when (type) {
         OdinManeuverType.SHARP_LEFT -> RouteManeuverType.TURN_LEFT to -125.0
         OdinManeuverType.LEFT,
         OdinManeuverType.RAMP_LEFT,
@@ -545,6 +533,11 @@ object RouteManeuverExtractor {
         OdinManeuverType.ROUNDABOUT_EXIT,
         -> RouteManeuverType.TURN_RIGHT to 90.0
 
+        OdinManeuverType.SLIGHT_RIGHT,
+        OdinManeuverType.STAY_RIGHT,
+        OdinManeuverType.MERGE_RIGHT,
+        -> RouteManeuverType.KEEP_RIGHT to 40.0
+
         OdinManeuverType.U_TURN_LEFT -> RouteManeuverType.U_TURN to -180.0
         OdinManeuverType.U_TURN_RIGHT -> RouteManeuverType.U_TURN to 180.0
 
@@ -553,7 +546,30 @@ object RouteManeuverExtractor {
         OdinManeuverType.DESTINATION_LEFT,
         -> RouteManeuverType.ARRIVE_GOAL to 0.0
 
-        else -> RouteManeuverType.KEEP_RIGHT to 40.0
+        OdinManeuverType.NONE,
+        OdinManeuverType.START,
+        OdinManeuverType.START_RIGHT,
+        OdinManeuverType.START_LEFT,
+        OdinManeuverType.BECOMES,
+        OdinManeuverType.CONTINUE,
+        OdinManeuverType.STAY_STRAIGHT,
+        OdinManeuverType.RAMP_STRAIGHT,
+        OdinManeuverType.MERGE,
+        OdinManeuverType.FERRY_ENTER,
+        OdinManeuverType.FERRY_EXIT,
+        OdinManeuverType.TRANSIT,
+        OdinManeuverType.TRANSIT_TRANSFER,
+        OdinManeuverType.TRANSIT_REMAIN_ON,
+        OdinManeuverType.TRANSIT_CONNECTION_START,
+        OdinManeuverType.TRANSIT_CONNECTION_TRANSFER,
+        OdinManeuverType.TRANSIT_CONNECTION_DESTINATION,
+        OdinManeuverType.POST_TRANSIT_CONNECTION_DESTINATION,
+        OdinManeuverType.ELEVATOR_ENTER,
+        OdinManeuverType.STEPS_ENTER,
+        OdinManeuverType.ESCALATOR_ENTER,
+        OdinManeuverType.BUILDING_ENTER,
+        OdinManeuverType.BUILDING_EXIT,
+        -> null
     }
 
     private fun RouteManeuver.toUpcoming(distanceMeters: Double): UpcomingManeuver =
