@@ -113,7 +113,7 @@ typedef struct tv_route_options_v3_t {
 } tv_route_options_v3_t;
 
 typedef struct tv_route_maneuver {
-    uint32_t type;                  /* Valhalla Odin maneuver type (0..38) */
+    uint32_t type;                  /* Valhalla Odin maneuver type (0..43; out-of-range maps to 0=kNone) */
     uint32_t begin_shape_index;     /* index into leg/trip geometry points */
     uint32_t end_shape_index;       /* end index into geometry points */
     uint32_t roundabout_exit_count; /* 0 if not a roundabout, 1..N exit number */

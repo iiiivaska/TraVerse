@@ -612,6 +612,27 @@ void test_utf8_boundary_truncation_and_maneuver_cap() {
     tv_route_response_v3_free(&resp);
 }
 
+void test_odin_maneuver_type_range_0_to_43_and_out_of_range_to_none() {
+    const std::string poly = encode_polyline6({{55.75, 37.61}, {55.76, 37.62}});
+    const std::string json =
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":1.0,\"time\":100.0},"
+        "\"legs\":[{\"shape\":\"" + json_escape(poly) + "\",\"maneuvers\":["
+        "{\"type\":40,\"begin_shape_index\":0,\"end_shape_index\":1,\"length\":0.1,\"time\":10.0},"
+        "{\"type\":43,\"begin_shape_index\":0,\"end_shape_index\":1,\"length\":0.1,\"time\":10.0},"
+        "{\"type\":99,\"begin_shape_index\":0,\"end_shape_index\":1,\"length\":0.1,\"time\":10.0},"
+        "{\"type\":-1,\"begin_shape_index\":0,\"end_shape_index\":1,\"length\":0.1,\"time\":10.0}"
+        "]}]}}";
+
+    tv_route_response_v3_t resp{};
+    REQUIRE(parse_valhalla_route_json_v3(json, {{55.75, 37.61}, {55.76, 37.62}}, &resp) == TV_ROUTE_OK);
+    REQUIRE(resp.maneuver_count == 4u);
+    REQUIRE(resp.maneuvers[0].type == 40u); // kStepsEnter preserved
+    REQUIRE(resp.maneuvers[1].type == 43u); // kElevatorExit preserved
+    REQUIRE(resp.maneuvers[2].type == 0u);  // >43 maps to kNone (0), never clamped to 38/43
+    REQUIRE(resp.maneuvers[3].type == 0u);  // <0 maps to kNone (0)
+    tv_route_response_v3_free(&resp);
+}
+
 } // namespace
 
 int main() {
@@ -627,6 +648,7 @@ int main() {
         test_build_valhalla_route_request_v3_directions_options();
         test_parse_valhalla_route_v3_odin_maneuvers_cyrillic_roundabout_and_multileg();
         test_utf8_boundary_truncation_and_maneuver_cap();
+        test_odin_maneuver_type_range_0_to_43_and_out_of_range_to_none();
         std::printf("offline-routing-core Valhalla JSON parser regression tests: PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {

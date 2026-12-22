@@ -4,14 +4,17 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -695,6 +698,51 @@ void test_adversarial_malformed_and_zip_bomb_guards() {
     }
 }
 
+void test_concurrent_atomic_write_same_output_path() {
+    const std::string dir = make_temp_dir("concurrent");
+    const std::string pmtiles_path = dir + "/basemap.pmtiles";
+    const std::string out_path = dir + "/gazetteer_v1.bin";
+
+    const std::vector<uint8_t> z11_mvt = encode_mvt_tile({
+        SynthLayer{
+            "place",
+            {
+                {{{"class", "city"}, {"name:ru", "Москва"}, {"name:en", "Moscow"}}, 2048, 2048},
+                {{{"class", "suburb"}, {"name:ru", "Арбат"}, {"name:en", "Arbat"}}, 1500, 2200},
+            }},
+    });
+    const std::vector<uint8_t> pmt = build_synthetic_pmtiles(
+        {SynthTile{11u, 1238u, 640u, z11_mvt}}, true, false, 0u, 11u);
+    write_bytes(pmtiles_path, pmt);
+
+    std::atomic<int> failures{0};
+    auto worker = [&]() {
+        for (int iter = 0; iter < 8; ++iter) {
+            tv_gazetteer_stats_t stats{};
+            const int rc = tv_gazetteer_build_from_pmtiles(
+                pmtiles_path.c_str(), out_path.c_str(), &stats);
+            if (rc != TV_GAZETTEER_OK || stats.entries_written != 2u) {
+                failures.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    };
+
+    std::thread t1(worker);
+    std::thread t2(worker);
+    t1.join();
+    t2.join();
+    REQUIRE(failures.load() == 0);
+
+    const auto entries = parse_gazetteer_bin(read_bytes(out_path));
+    REQUIRE(entries.size() == 2u);
+
+    // Ensure no leftover .tmp.* files remain in directory
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        const std::string fname = entry.path().filename().string();
+        REQUIRE(fname.find(".tmp") == std::string::npos);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -702,6 +750,7 @@ int main() {
         test_valid_gzip_leaf_dir_filtering_dedup_and_binary_format();
         test_place_z12_fallback_when_z11_has_no_places();
         test_adversarial_malformed_and_zip_bomb_guards();
+        test_concurrent_atomic_write_same_output_path();
         std::printf("offline-routing-core PMTiles v3 MVT Gazetteer tests: PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {

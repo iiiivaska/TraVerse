@@ -935,7 +935,7 @@ bool decode_polyline6(std::string_view encoded, std::vector<tv_route_coord_t>& o
 
 namespace {
 
-constexpr uint32_t kMaxValhallaManeuverType = 38u;
+constexpr uint32_t kMaxValhallaManeuverType = 43u;
 constexpr uint32_t kMaxRoundaboutExitCount = 1000u;
 
 tv_route_status_t parse_valhalla_trip_object(
@@ -1029,9 +1029,12 @@ tv_route_status_t parse_valhalla_trip_object(
 
                     if (const JsonValue* tv = man_val.find("type")) {
                         if (const double* tn = tv->as_number();
-                            tn != nullptr && std::isfinite(*tn) && *tn >= 0.0) {
-                            const double clamped = std::min(*tn, static_cast<double>(kMaxValhallaManeuverType));
-                            m.type = static_cast<uint32_t>(std::llround(clamped));
+                            tn != nullptr && std::isfinite(*tn) && *tn >= 0.0 &&
+                            *tn <= static_cast<double>(kMaxValhallaManeuverType)) {
+                            const long long rounded = std::llround(*tn);
+                            if (rounded >= 0 && rounded <= static_cast<long long>(kMaxValhallaManeuverType)) {
+                                m.type = static_cast<uint32_t>(rounded);
+                            }
                         }
                     }
 

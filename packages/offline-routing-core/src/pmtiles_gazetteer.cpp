@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -35,8 +36,8 @@ constexpr uint8_t kMaxSupportedZoom = 24u;
 constexpr int kMaxDirDepth = 4;
 constexpr uint64_t kMaxDirEntries = 500000ull;
 constexpr size_t kMaxLeafDirsVisited = 16384u;
-constexpr size_t kMaxDirDecompressedBytes = 16u * 1024u * 1024u;
-constexpr size_t kMaxTileDecompressedBytes = 32u * 1024u * 1024u;
+constexpr size_t kMaxDirDecompressedBytes = size_t{16} * 1024u * 1024u;
+constexpr size_t kMaxTileDecompressedBytes = size_t{32} * 1024u * 1024u;
 constexpr uint64_t kMaxRunExpansion = 4096ull;
 constexpr size_t kMaxNameBytes = 256u;
 constexpr size_t kMaxMvtVerticesPerFeature = 65536u;
@@ -919,7 +920,7 @@ std::string truncate_utf8(std::string_view src, size_t max_bytes) {
             limit = lead_pos;
         }
     }
-    return std::string(src.data(), limit);
+    return std::string(src.substr(0u, limit));
 }
 
 std::string normalize_lowercase_utf8(std::string_view s) {
@@ -952,14 +953,13 @@ std::string normalize_lowercase_utf8(std::string_view s) {
             const unsigned char c2 = static_cast<unsigned char>(s[i + 1u]);
             if ((c2 & 0xc0u) == 0x80u) {
                 uint32_t cp = (static_cast<uint32_t>(c & 0x1fu) << 6u) | static_cast<uint32_t>(c2 & 0x3fu);
-                if (cp >= 0x0410u && cp <= 0x042fu) { // А..Я -> а..я
+                if ((cp >= 0x0410u && cp <= 0x042fu) ||
+                    (cp >= 0x00c0u && cp <= 0x00deu && cp != 0x00d7u)) { // А..Я / Latin-1 uppercase
                     cp += 0x20u;
                 } else if (cp == 0x0401u) { // Ё -> ё
                     cp = 0x0451u;
                 } else if (cp >= 0x0400u && cp <= 0x040fu) { // Ѐ..Џ (incl. І, Ў) -> ѐ..џ
                     cp += 0x50u;
-                } else if (cp >= 0x00c0u && cp <= 0x00deu && cp != 0x00d7u) {
-                    cp += 0x20u;
                 }
                 out.push_back(static_cast<char>(0xc0u | ((cp >> 6u) & 0x1fu)));
                 out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
@@ -1639,7 +1639,7 @@ private:
 
 int write_binary_atomic(const char* output_bin_path, const std::vector<FinalEntry>& entries) {
     const std::string final_path(output_bin_path);
-    const std::string tmp_path = final_path + ".tmp";
+    const std::string tmp_tmpl = final_path + ".tmp.XXXXXX";
 
     std::vector<uint8_t> buf;
     buf.reserve(12u + entries.size() * 48u);
@@ -1662,32 +1662,43 @@ int write_binary_atomic(const char* output_bin_path, const std::vector<FinalEntr
         buf.insert(buf.end(), e.name_alt.begin(), e.name_alt.end());
     }
 
-    FILE* fp = std::fopen(tmp_path.c_str(), "wb");
-    if (fp == nullptr) {
+    std::vector<char> tmp_buf(tmp_tmpl.begin(), tmp_tmpl.end());
+    tmp_buf.push_back('\0');
+    const int fd = ::mkstemp(tmp_buf.data());
+    if (fd < 0) {
         return TV_GAZETTEER_ERR_IO;
     }
+    (void)::fchmod(fd, 0644);
+
     bool ok = true;
-    if (!buf.empty() && std::fwrite(buf.data(), 1u, buf.size(), fp) != buf.size()) {
-        ok = false;
-    }
-    if (ok && std::fflush(fp) != 0) {
-        ok = false;
-    }
-    if (ok) {
-        const int fd = ::fileno(fp);
-        if (fd < 0 || ::fsync(fd) != 0) {
+    size_t written = 0u;
+    while (written < buf.size()) {
+        const ssize_t n = ::write(fd, buf.data() + written, buf.size() - written);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
             ok = false;
+            break;
         }
+        if (n == 0) {
+            ok = false;
+            break;
+        }
+        written += static_cast<size_t>(n);
     }
-    if (std::fclose(fp) != 0) {
+    if (ok && ::fsync(fd) != 0) {
+        ok = false;
+    }
+    if (::close(fd) != 0) {
         ok = false;
     }
     if (!ok) {
-        ::unlink(tmp_path.c_str());
+        ::unlink(tmp_buf.data());
         return TV_GAZETTEER_ERR_IO;
     }
-    if (::rename(tmp_path.c_str(), final_path.c_str()) != 0) {
-        ::unlink(tmp_path.c_str());
+    if (::rename(tmp_buf.data(), final_path.c_str()) != 0) {
+        ::unlink(tmp_buf.data());
         return TV_GAZETTEER_ERR_IO;
     }
 
