@@ -186,11 +186,17 @@ class RideAutoPauseDetector(
             pauseAnchor = anchor
             stopWindowStartMs = null
             stopWindowAnchor = null
-            totalPausedDurationMs += dtMs
+            // Split dtMs at exact pauseBoundaryMs = windowStart + PAUSE_WINDOW_MS so active/paused
+            // totals are invariant to GPS fix frequency.
+            val pauseBoundaryMs = windowStart + PAUSE_WINDOW_MS
+            val pausedPartMs = (nowMs - pauseBoundaryMs).coerceIn(0L, dtMs)
+            val activePartMs = dtMs - pausedPartMs
+            totalActiveDurationMs += activePartMs
+            totalPausedDurationMs += pausedPartMs
             return AutoPauseTickResult(
                 state = AutoPauseState.AUTO_PAUSED,
                 transitioned = true,
-                activeDurationDeltaMs = 0L,
+                activeDurationDeltaMs = activePartMs,
                 totalActiveDurationMs = totalActiveDurationMs,
                 totalPausedDurationMs = totalPausedDurationMs,
             )

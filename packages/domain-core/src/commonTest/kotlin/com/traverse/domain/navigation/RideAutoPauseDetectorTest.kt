@@ -46,7 +46,9 @@ class RideAutoPauseDetectorTest {
         val paused = detector.onFix(offset(14.0), speedMps = 0.1, nowMs = 8_000L)
         assertEquals(AutoPauseState.AUTO_PAUSED, paused.state)
         assertTrue(paused.transitioned)
-        assertEquals(0L, paused.activeDurationDeltaMs)
+        assertEquals(1L, paused.activeDurationDeltaMs) // final 1 ms up to exact pause boundary (7_999 -> 8_000)
+        assertEquals(8_000L, paused.totalActiveDurationMs)
+        assertEquals(0L, paused.totalPausedDurationMs)
         val activeAtPause = paused.totalActiveDurationMs
 
         // Stopped for 30 seconds -> zero active time added!
@@ -55,7 +57,7 @@ class RideAutoPauseDetectorTest {
         assertFalse(stillPaused.transitioned)
         assertEquals(0L, stillPaused.activeDurationDeltaMs)
         assertEquals(activeAtPause, stillPaused.totalActiveDurationMs)
-        assertTrue(stillPaused.totalPausedDurationMs >= 30_000L)
+        assertEquals(30_000L, stillPaused.totalPausedDurationMs)
 
         // Resume via speed >= 1.8 m/s
         val resumedBySpeed = detector.onFix(offset(16.0), speedMps = 2.0, nowMs = 39_000L)
@@ -105,15 +107,17 @@ class RideAutoPauseDetectorTest {
         detector.onFix(offset(0.0), speedMps = 5.0, nowMs = 0L)
         detector.onFix(offset(10.0), speedMps = 5.0, nowMs = 2_000L) // active = 2_000 ms
 
-        // Stop for 5 seconds -> AUTO_PAUSED at t = 8_000 ms
+        // Stop for 5 seconds -> AUTO_PAUSED at exact boundary t = 8_000 ms (0..8_000 active, 8_000+ paused)
         detector.onFix(offset(11.0), speedMps = 0.1, nowMs = 3_000L) // active = 3_000 ms
         val paused = detector.onFix(offset(11.5), speedMps = 0.0, nowMs = 8_000L)
         assertEquals(AutoPauseState.AUTO_PAUSED, paused.state)
-        assertEquals(3_000L, paused.totalActiveDurationMs)
+        assertEquals(8_000L, paused.totalActiveDurationMs)
+        assertEquals(0L, paused.totalPausedDurationMs)
 
         // Remain paused until t = 18_000 ms
         detector.onFix(offset(11.5), speedMps = 0.0, nowMs = 18_000L)
-        assertEquals(3_000L, detector.totalActiveDurationMs)
+        assertEquals(8_000L, detector.totalActiveDurationMs)
+        assertEquals(10_000L, detector.totalPausedDurationMs)
 
         // User disables auto-pause while stopped; next fix arrives 10 s later at t = 28_000 ms
         detector.setEnabled(false)
@@ -123,14 +127,35 @@ class RideAutoPauseDetectorTest {
         assertEquals(AutoPauseState.MOVING, resumeTick.state)
         assertTrue(resumeTick.transitioned, "Disabling while AUTO_PAUSED must emit transition event")
         assertEquals(0L, resumeTick.activeDurationDeltaMs, "Paused interval must NOT inflate active time")
-        assertEquals(3_000L, resumeTick.totalActiveDurationMs)
-        assertEquals(25_000L, resumeTick.totalPausedDurationMs)
+        assertEquals(8_000L, resumeTick.totalActiveDurationMs)
+        assertEquals(20_000L, resumeTick.totalPausedDurationMs)
 
         // Subsequent fix while disabled accumulates active time normally without duplicate transition
         val nextTick = detector.onFix(offset(11.5), speedMps = 0.0, nowMs = 30_000L)
         assertEquals(AutoPauseState.MOVING, nextTick.state)
         assertFalse(nextTick.transitioned)
         assertEquals(2_000L, nextTick.activeDurationDeltaMs)
-        assertEquals(5_000L, nextTick.totalActiveDurationMs)
+        assertEquals(10_000L, nextTick.totalActiveDurationMs)
+    }
+
+    @Test
+    fun splitsPauseTransitionAtExactBoundaryInvariantlyAcrossGpsFixFrequencies() {
+        fun runStoppedSequence(timestampsMs: List<Long>): Pair<Long, Long> {
+            val d = RideAutoPauseDetector(enabled = true)
+            for (ts in timestampsMs) {
+                d.onFix(offset(0.0), speedMps = 0.0, nowMs = ts)
+            }
+            assertEquals(AutoPauseState.AUTO_PAUSED, d.state)
+            return d.totalActiveDurationMs to d.totalPausedDurationMs
+        }
+
+        // [0, 5000] vs [0, 4000, 5000] -> both exact (active=5000, paused=0)
+        assertEquals(5_000L to 0L, runStoppedSequence(listOf(0L, 5_000L)))
+        assertEquals(5_000L to 0L, runStoppedSequence(listOf(0L, 4_000L, 5_000L)))
+
+        // [0, 6000] vs [0, 5000, 6000] vs [0, 4000, 5000, 6000] -> all exact (active=5000, paused=1000)
+        assertEquals(5_000L to 1_000L, runStoppedSequence(listOf(0L, 6_000L)))
+        assertEquals(5_000L to 1_000L, runStoppedSequence(listOf(0L, 5_000L, 6_000L)))
+        assertEquals(5_000L to 1_000L, runStoppedSequence(listOf(0L, 4_000L, 5_000L, 6_000L)))
     }
 }
