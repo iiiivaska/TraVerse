@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.testing.Test
 
 plugins {
@@ -19,6 +20,13 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
         }
+    }
+}
+
+tasks.named<Copy>("jvmProcessResources") {
+    from(layout.projectDirectory.file("proguard/consumer-rules.pro")) {
+        into("META-INF/proguard")
+        rename { "traverse-platform-adapters.pro" }
     }
 }
 

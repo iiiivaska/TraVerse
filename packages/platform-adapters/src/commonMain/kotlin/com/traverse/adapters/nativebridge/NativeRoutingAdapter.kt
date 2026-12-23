@@ -1,13 +1,16 @@
 package com.traverse.adapters.nativebridge
 
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.OdinManeuverType
 import com.traverse.domain.model.Route
+import com.traverse.domain.model.RouteManeuver
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.ComputedRouteCandidates
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RoadPreference
 import com.traverse.domain.quest.RouteOptimization
 import com.traverse.domain.quest.RoutingPreferences
@@ -70,6 +73,7 @@ class NativeRoutingAdapter(
     private val mutex = Mutex()
     private var actorHandle: Long = 0L
     private var defaultCosting: TvRouteCosting = TvRouteCosting.BICYCLE
+    private var defaultLanguage: String = DEFAULT_LANGUAGE
 
     init {
         require(searchCutoffMeters.isFinite() && searchCutoffMeters > 0.0 && searchCutoffMeters <= MAX_SEARCH_CUTOFF_METERS) {
@@ -119,6 +123,12 @@ class NativeRoutingAdapter(
 
     suspend fun currentDefaultCosting(): TvRouteCosting = mutex.withLock { defaultCosting }
 
+    suspend fun setDefaultLanguage(language: String) = mutex.withLock {
+        defaultLanguage = language.trim().ifEmpty { DEFAULT_LANGUAGE }
+    }
+
+    suspend fun currentDefaultLanguage(): String = mutex.withLock { defaultLanguage }
+
     override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? =
         computeRouteWithCosting(waypoints, costing = null)
 
@@ -137,6 +147,34 @@ class NativeRoutingAdapter(
         profile: BikeValhallaProfile,
         preferences: RoutingPreferences,
         maxAlternates: Int,
+    ): ComputedRouteCandidates? = computeRouteWithPreferencesInternal(
+        waypoints = waypoints,
+        profile = profile,
+        preferences = preferences,
+        maxAlternates = maxAlternates,
+        language = null,
+    )
+
+    suspend fun computeRouteWithPreferences(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        preferences: RoutingPreferences,
+        maxAlternates: Int = 0,
+        language: String,
+    ): ComputedRouteCandidates? = computeRouteWithPreferencesInternal(
+        waypoints = waypoints,
+        profile = profile,
+        preferences = preferences,
+        maxAlternates = maxAlternates,
+        language = language,
+    )
+
+    private suspend fun computeRouteWithPreferencesInternal(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        preferences: RoutingPreferences,
+        maxAlternates: Int,
+        language: String?,
     ): ComputedRouteCandidates? {
         val nativeRoadPref = when (preferences.roadPreference) {
             RoadPreference.BIKE_PATHS_QUIET -> TvRouteRoadPreference.BIKE_PATHS_QUIET
@@ -155,6 +193,7 @@ class NativeRoutingAdapter(
                 roadPreference = nativeRoadPref,
                 optimizationMode = nativeOptMode,
                 maxAlternates = maxAlternates,
+                language = language,
             )
         ) {
             is RoutingCandidatesOutcome.Success -> ComputedRouteCandidates(
@@ -180,6 +219,7 @@ class NativeRoutingAdapter(
         optimizationMode: TvRouteOptimizationMode = TvRouteOptimizationMode.FASTEST,
         maxAlternates: Int = 0,
         routeName: String = DEFAULT_ROUTE_NAME,
+        language: String? = null,
     ): List<Route>? =
         when (
             val outcome = computeRouteCandidatesDetailed(
@@ -189,6 +229,7 @@ class NativeRoutingAdapter(
                 roadPreference = roadPreference,
                 optimizationMode = optimizationMode,
                 maxAlternates = maxAlternates,
+                language = language,
             )
         ) {
             is RoutingCandidatesOutcome.Success ->
@@ -214,6 +255,7 @@ class NativeRoutingAdapter(
         roadPreference: TvRouteRoadPreference = TvRouteRoadPreference.BIKE_PATHS_QUIET,
         optimizationMode: TvRouteOptimizationMode = TvRouteOptimizationMode.FASTEST,
         maxAlternates: Int = 0,
+        language: String? = null,
     ): RoutingCandidatesOutcome = mutex.withLock {
         if (waypoints.size < 2 || routeName.isBlank() ||
             maxAlternates !in 0..NativeRouteOptionsV2.MAX_ALTERNATES
@@ -224,7 +266,7 @@ class NativeRoutingAdapter(
         if (handle <= 0L) {
             return@withLock RoutingCandidatesOutcome.ActorClosed
         }
-        val options = NativeRouteOptionsV2(
+        val optionsV2 = NativeRouteOptionsV2(
             costing = costing ?: defaultCosting,
             roadPreference = roadPreference,
             optimizationMode = optimizationMode,
@@ -232,11 +274,49 @@ class NativeRoutingAdapter(
             stepsFactor = stepsFactor,
             maxAlternates = maxAlternates,
         )
-        val response = bridge.routeV2(
-            actorHandle = handle,
-            waypoints = waypoints,
-            options = options,
-        )
+        val resolvedLang = TvRouteLanguage.fromLanguageTag(language ?: defaultLanguage)
+        val optionsV3 = NativeRouteOptionsV3(base = optionsV2, language = resolvedLang)
+
+        val response = if (maxAlternates == 0) {
+            val v3Primary = bridge.routeV3(
+                actorHandle = handle,
+                waypoints = waypoints,
+                options = optionsV3,
+            )
+            if (v3Primary != null) {
+                NativeRouteCandidatesResponse(
+                    status = v3Primary.status,
+                    primary = v3Primary,
+                    alternates = emptyList(),
+                )
+            } else {
+                bridge.routeV2(
+                    actorHandle = handle,
+                    waypoints = waypoints,
+                    options = optionsV2,
+                )
+            }
+        } else {
+            val v2 = bridge.routeV2(
+                actorHandle = handle,
+                waypoints = waypoints,
+                options = optionsV2,
+            )
+            if (v2.status == TvRouteStatus.OK && v2.primary.maneuvers.isEmpty()) {
+                val v3Primary = bridge.routeV3(
+                    actorHandle = handle,
+                    waypoints = waypoints,
+                    options = optionsV3.copy(base = optionsV2.copy(maxAlternates = 0)),
+                )
+                if (v3Primary != null && v3Primary.status == TvRouteStatus.OK && v3Primary.polyline6.isNotBlank()) {
+                    v2.copy(primary = v3Primary)
+                } else {
+                    v2
+                }
+            } else {
+                v2
+            }
+        }
         when (response.status) {
             TvRouteStatus.OK -> {
                 val primarySuccess = toRouteSuccess(response.primary, routeName)
@@ -293,6 +373,7 @@ class NativeRoutingAdapter(
         ) {
             return null
         }
+        val domainManeuvers = mapNativeManeuvers(response.polyline6, response.maneuvers)
         return RoutingOutcome.Success(
             route = Route(
                 id = uuidGenerator.next(),
@@ -301,11 +382,40 @@ class NativeRoutingAdapter(
                 polylinePrecision = Route.DEFAULT_POLYLINE_PRECISION,
                 distanceMeters = response.distanceMeters,
                 createdAtMs = clock.nowEpochMs().coerceAtLeast(0L),
+                maneuvers = domainManeuvers,
             ),
             durationSeconds = response.durationSeconds.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
             maxSnapDistanceMeters = response.maxSnapDistanceMeters.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
             tilesTraversed = response.tilesTraversed.coerceAtLeast(0),
         )
+    }
+
+    private fun mapNativeManeuvers(
+        polyline6: String,
+        nativeManeuvers: List<NativeRouteManeuver>,
+    ): List<RouteManeuver> {
+        if (nativeManeuvers.isEmpty()) return emptyList()
+        val decodedPoints = QuestRouteMetricsCalculator.decodePolyline(
+            encoded = polyline6,
+            precision = Route.DEFAULT_POLYLINE_PRECISION,
+        )
+        return nativeManeuvers.map { m ->
+            val beginIdx = m.beginShapeIndex.coerceAtLeast(0)
+            val endIdx = m.endShapeIndex.coerceAtLeast(beginIdx)
+            val lengthMeters = m.lengthMeters.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+            val timeSeconds = m.timeSeconds.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+            RouteManeuver(
+                type = OdinManeuverType.fromValhallaCode(m.typeCode),
+                beginShapeIndex = beginIdx,
+                endShapeIndex = endIdx,
+                roundaboutExitCount = m.roundaboutExitCount.coerceAtLeast(0),
+                lengthMeters = lengthMeters,
+                timeSeconds = timeSeconds,
+                streetName = m.streetName.trim().takeIf { it.isNotEmpty() },
+                verbalInstruction = m.instruction.trim().takeIf { it.isNotEmpty() },
+                coordinate = decodedPoints.getOrNull(beginIdx),
+            )
+        }
     }
 
     private suspend fun computeRouteWithCosting(
@@ -370,6 +480,7 @@ class NativeRoutingAdapter(
                             polylinePrecision = Route.DEFAULT_POLYLINE_PRECISION,
                             distanceMeters = response.distanceMeters,
                             createdAtMs = clock.nowEpochMs().coerceAtLeast(0L),
+                            maneuvers = mapNativeManeuvers(response.polyline6, response.maneuvers),
                         ),
                         durationSeconds = response.durationSeconds.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                         maxSnapDistanceMeters = response.maxSnapDistanceMeters.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
@@ -424,5 +535,6 @@ class NativeRoutingAdapter(
         const val MAX_SEARCH_CUTOFF_METERS: Double = 500.0
         const val DEFAULT_STEPS_FACTOR: Double = 50.0
         const val DEFAULT_ROUTE_NAME: String = "Offline Route"
+        const val DEFAULT_LANGUAGE: String = "ru"
     }
 }

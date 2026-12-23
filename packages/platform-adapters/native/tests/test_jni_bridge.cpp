@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include "tv_fog_core.h"
+#include "tv_gazetteer.h"
 #include "tv_rec_core.h"
 #include "tv_route_core.h"
 
@@ -45,6 +46,14 @@ JNIEXPORT jstring JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBr
     JNIEnv*, jclass, jlong, jdoubleArray, jdouble, jdouble, jdoubleArray);
 JNIEXPORT jstring JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithCostingNative(
     JNIEnv*, jclass, jlong, jdoubleArray, jdouble, jdouble, jint, jdoubleArray);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeOpenActorNative(
+    JNIEnv*, jclass, jstring);
+JNIEXPORT void JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeCloseActorNative(
+    JNIEnv*, jclass, jlong);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV3Native(
+    JNIEnv*, jclass, jlong, jdoubleArray, jdouble, jdouble, jint, jint, jint, jint, jdoubleArray);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gazetteerBuildFromPmtilesNative(
+    JNIEnv*, jclass, jstring, jstring, jintArray);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAbiVersionNative(JNIEnv*, jclass);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogH3PinMajorNative(JNIEnv*, jclass);
 JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogCreateNative(JNIEnv*, jclass);
@@ -269,6 +278,17 @@ void mock_SetLongArrayRegion(JNIEnv* env, jlongArray arr, jsize start, jsize len
     std::memcpy(o->longs.data() + start, buf, static_cast<size_t>(len) * sizeof(jlong));
 }
 
+void mock_SetIntArrayRegion(JNIEnv* env, jintArray arr, jsize start, jsize len, const jint* buf) {
+    auto* s = MockJniState::from(env);
+    if (s->inject_exception_on_set_region) {
+        s->exception_pending = true;
+        s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
+        return;
+    }
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(o->ints.data() + start, buf, static_cast<size_t>(len) * sizeof(jint));
+}
+
 void init_mock(MockJniState& state) {
     std::memset(&state.table, 0, sizeof(state.table));
     state.table.FindClass = mock_FindClass;
@@ -297,7 +317,215 @@ void init_mock(MockJniState& state) {
     state.table.SetDoubleArrayRegion = mock_SetDoubleArrayRegion;
     state.table.SetFloatArrayRegion = mock_SetFloatArrayRegion;
     state.table.SetLongArrayRegion = mock_SetLongArrayRegion;
+    state.table.SetIntArrayRegion = mock_SetIntArrayRegion;
     state.env.functions = &state.table;
+}
+
+uint16_t read_le_u16(const uint8_t* p) {
+    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8u);
+}
+
+uint32_t read_le_u32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) |
+           (static_cast<uint32_t>(p[2]) << 16u) | (static_cast<uint32_t>(p[3]) << 24u);
+}
+
+void append_varint(std::vector<uint8_t>& dst, uint64_t v) {
+    while (v >= 0x80u) {
+        dst.push_back(static_cast<uint8_t>((v & 0x7fu) | 0x80u));
+        v >>= 7u;
+    }
+    dst.push_back(static_cast<uint8_t>(v));
+}
+
+void append_le_u32(std::vector<uint8_t>& dst, uint32_t v) {
+    dst.push_back(static_cast<uint8_t>(v & 0xffu));
+    dst.push_back(static_cast<uint8_t>((v >> 8u) & 0xffu));
+    dst.push_back(static_cast<uint8_t>((v >> 16u) & 0xffu));
+    dst.push_back(static_cast<uint8_t>((v >> 24u) & 0xffu));
+}
+
+void append_le_u64(std::vector<uint8_t>& dst, uint64_t v) {
+    append_le_u32(dst, static_cast<uint32_t>(v & 0xffffffffu));
+    append_le_u32(dst, static_cast<uint32_t>(v >> 32u));
+}
+
+void append_pbf_str(std::vector<uint8_t>& dst, uint32_t field, const std::string& s) {
+    append_varint(dst, (static_cast<uint64_t>(field) << 3u) | 2u);
+    append_varint(dst, s.size());
+    dst.insert(dst.end(), s.begin(), s.end());
+}
+
+void append_pbf_bytes(std::vector<uint8_t>& dst, uint32_t field, const std::vector<uint8_t>& b) {
+    append_varint(dst, (static_cast<uint64_t>(field) << 3u) | 2u);
+    append_varint(dst, b.size());
+    dst.insert(dst.end(), b.begin(), b.end());
+}
+
+uint64_t zxy_to_tile_id(uint8_t z, uint32_t x, uint32_t y) {
+    const uint64_t base = ((1ull << (2u * z)) - 1ull) / 3ull;
+    const uint64_t n = 1ull << z;
+    uint64_t d = 0u;
+    uint64_t cx = x, cy = y;
+    for (uint64_t s = n / 2u; s > 0u; s >>= 1u) {
+        const uint64_t rx = (cx & s) > 0u ? 1u : 0u;
+        const uint64_t ry = (cy & s) > 0u ? 1u : 0u;
+        d += s * s * ((uint64_t{3} * rx) ^ ry);
+        if (ry == 0u) {
+            if (rx == 1u) {
+                cx = n - 1u - cx;
+                cy = n - 1u - cy;
+            }
+            std::swap(cx, cy);
+        }
+    }
+    return base + d;
+}
+
+bool write_synthetic_active_tiles_tar(const std::string& path) {
+    std::vector<uint8_t> tile_payload(4096u);
+    for (size_t i = 0u; i < tile_payload.size(); ++i) {
+        tile_payload[i] = static_cast<uint8_t>((i * 31u) & 0xFFu);
+    }
+    struct Spec {
+        const char* name;
+        uint32_t packed_id;
+    };
+    const Spec specs[] = {
+        {"0/003/198.gph", (3198u << 3u) | 0u},
+        {"1/051/313.gph", (51313u << 3u) | 1u},
+        {"2/000/820/133.gph", (820133u << 3u) | 2u},
+        {"2/000/821/573.gph", (821573u << 3u) | 2u},
+    };
+    const size_t index_size = size_t{4} * 16u;
+    const size_t index_padded = ((index_size + 511u) / 512u) * 512u;
+    std::vector<uint8_t> index_buf;
+    index_buf.reserve(index_size);
+    uint64_t cursor = 512u + index_padded;
+    for (const auto& s : specs) {
+        const uint64_t data_off = cursor + 512u;
+        append_le_u64(index_buf, data_off);
+        append_le_u32(index_buf, s.packed_id);
+        append_le_u32(index_buf, static_cast<uint32_t>(tile_payload.size()));
+        cursor = data_off + ((tile_payload.size() + 511u) / 512u) * 512u;
+    }
+
+    std::vector<uint8_t> tar;
+    auto write_member = [&](const char* name, const std::vector<uint8_t>& data) {
+        uint8_t hdr[512]{};
+        std::strncpy(reinterpret_cast<char*>(hdr), name, 99u);
+        std::snprintf(reinterpret_cast<char*>(hdr + 100), 8u, "%07o", 0644u);
+        std::snprintf(reinterpret_cast<char*>(hdr + 108), 8u, "%07o", 0u);
+        std::snprintf(reinterpret_cast<char*>(hdr + 116), 8u, "%07o", 0u);
+        std::snprintf(reinterpret_cast<char*>(hdr + 124), 12u, "%011llo", static_cast<unsigned long long>(data.size()));
+        std::snprintf(reinterpret_cast<char*>(hdr + 136), 12u, "%011llo", 0ull);
+        std::memset(hdr + 148, ' ', 8u);
+        hdr[156] = '0';
+        std::memcpy(hdr + 257, "ustar\0", 6u);
+        hdr[263] = '0';
+        hdr[264] = '0';
+        unsigned sum = 0u;
+        for (size_t i = 0u; i < 512u; ++i) sum += hdr[i];
+        std::snprintf(reinterpret_cast<char*>(hdr + 148), 7u, "%06o", sum);
+        hdr[154] = '\0';
+        hdr[155] = ' ';
+        tar.insert(tar.end(), hdr, hdr + 512u);
+        tar.insert(tar.end(), data.begin(), data.end());
+        const size_t rem = data.size() % 512u;
+        if (rem != 0u) tar.insert(tar.end(), 512u - rem, 0u);
+    };
+    write_member("index.bin", index_buf);
+    for (const auto& s : specs) write_member(s.name, tile_payload);
+    tar.insert(tar.end(), 1024u, 0u);
+
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(tar.data(), 1u, tar.size(), f) == tar.size();
+    return std::fclose(f) == 0 && ok;
+}
+
+bool write_synthetic_pmtiles_minsk(const std::string& path) {
+    // Build minimal uncompressed MVT tile at z=12 containing a Russian street & park
+    auto build_mvt = []() {
+        std::vector<uint8_t> tile;
+        auto add_layer = [&](const std::string& layer_name, const std::string& k1, const std::string& v1, const std::string& k2, const std::string& v2) {
+            std::vector<uint8_t> lbuf;
+            append_pbf_str(lbuf, 1u, layer_name);
+            std::vector<uint8_t> fbuf;
+            std::vector<uint8_t> tags;
+            append_varint(tags, 0u);
+            append_varint(tags, 0u);
+            append_varint(tags, 1u);
+            append_varint(tags, 1u);
+            append_pbf_bytes(fbuf, 2u, tags);
+            append_varint(fbuf, (3u << 3u) | 0u);
+            append_varint(fbuf, 1u);
+            std::vector<uint8_t> geom;
+            append_varint(geom, (1u << 3u) | 1u);
+            append_varint(geom, static_cast<uint32_t>(2048 << 1));
+            append_varint(geom, static_cast<uint32_t>(2048 << 1));
+            append_pbf_bytes(fbuf, 4u, geom);
+            append_pbf_bytes(lbuf, 2u, fbuf);
+            append_pbf_str(lbuf, 3u, k1);
+            append_pbf_str(lbuf, 3u, k2);
+            std::vector<uint8_t> vm1;
+            append_pbf_str(vm1, 1u, v1);
+            append_pbf_bytes(lbuf, 4u, vm1);
+            std::vector<uint8_t> vm2;
+            append_pbf_str(vm2, 1u, v2);
+            append_pbf_bytes(lbuf, 4u, vm2);
+            append_varint(lbuf, (5u << 3u) | 0u);
+            append_varint(lbuf, 4096u);
+            append_varint(lbuf, (15u << 3u) | 0u);
+            append_varint(lbuf, 2u);
+            append_pbf_bytes(tile, 3u, lbuf);
+        };
+        add_layer("transportation_name", "name:ru", "Проспект Независимости", "name:en", "Independence Avenue");
+        add_layer("park", "name:ru", "Парк Горького", "class", "park");
+        return tile;
+    };
+
+    const std::vector<uint8_t> mvt = build_mvt();
+    // z=12 tile roughly covering Minsk (53.90, 27.56): x=2361, y=1322
+    const uint64_t tid = zxy_to_tile_id(12u, 2361u, 1322u);
+    std::vector<uint8_t> root_dir;
+    append_varint(root_dir, 1u);
+    append_varint(root_dir, tid);
+    append_varint(root_dir, 1u);
+    append_varint(root_dir, mvt.size());
+    append_varint(root_dir, 1u); // offset 0 + 1
+
+    const uint64_t root_off = 127u;
+    const uint64_t leaf_off = root_off + root_dir.size();
+    const uint64_t data_off = leaf_off;
+
+    std::vector<uint8_t> file;
+    file.insert(file.end(), {'P', 'M', 'T', 'i', 'l', 'e', 's', 3u});
+    append_le_u64(file, root_off);
+    append_le_u64(file, root_dir.size());
+    append_le_u64(file, 0u);
+    append_le_u64(file, 0u);
+    append_le_u64(file, leaf_off);
+    append_le_u64(file, 0u);
+    append_le_u64(file, data_off);
+    append_le_u64(file, mvt.size());
+    append_le_u64(file, 1u);
+    append_le_u64(file, 1u);
+    append_le_u64(file, 1u);
+    file.push_back(1u); // clustered
+    file.push_back(1u); // internal compression: none
+    file.push_back(1u); // tile compression: none
+    file.push_back(1u); // MVT
+    file.push_back(12u);
+    file.push_back(12u);
+    while (file.size() < 127u) file.push_back(0u);
+    file.insert(file.end(), root_dir.begin(), root_dir.end());
+    file.insert(file.end(), mvt.begin(), mvt.end());
+
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(file.data(), 1u, file.size(), f) == file.size();
+    return std::fclose(f) == 0 && ok;
 }
 
 #define CHECK(cond, msg)                                                                           \
@@ -735,7 +963,142 @@ int run_jni_tests() {
     jni.release_ref(reinterpret_cast<jobject>(steep_elevs));
     jni.release_ref(reinterpret_cast<jobject>(flat_elevs));
 
-    // 12. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
+    // 12. Odin C11 ABI v3 routing JNI round-trip (maneuvers + invalid language + exception cleanup)
+    {
+        const std::string tar_path = "/tmp/tv_jni_route_v3_" + std::to_string(::getpid()) + ".tar";
+        ::unlink(tar_path.c_str());
+        CHECK(write_synthetic_active_tiles_tar(tar_path), "write synthetic active_tiles tar");
+        jstring jtar = mock_NewStringUTF(env, tar_path.c_str());
+        const jlong actor = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeOpenActorNative(
+            env, nullptr, jtar);
+        CHECK(actor > 0 && !jni.exception_pending, "routeOpenActorNative for v3");
+
+        MockObj* wps_v3 = jni.alloc(MockObjKind::DoubleArray);
+        wps_v3->doubles = {52.49000, 13.35010, 52.50200, 13.36000, 52.51450, 13.35010};
+        MockObj* metrics_v3 = jni.alloc(MockObjKind::DoubleArray);
+        metrics_v3->doubles.assign(6, 0.0);
+
+        // Invalid language code must throw IAE
+        jbyteArray bad_lang = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV3Native(
+            env, nullptr, actor,
+            reinterpret_cast<jdoubleArray>(wps_v3),
+            500.0, 50.0,
+            static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_CITY),
+            static_cast<jint>(TV_ROUTE_ROAD_BIKE_PATHS_QUIET),
+            static_cast<jint>(TV_ROUTE_OPT_FASTEST),
+            99,
+            reinterpret_cast<jdoubleArray>(metrics_v3));
+        CHECK(bad_lang == nullptr && jni.exception_pending, "invalid v3 language must throw IAE");
+        jni.clear_exception();
+
+        // Valid v3 RU route returns polyline6 + >= 2 Odin maneuvers (start + turn/destination)
+        jbyteArray ok_v3 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV3Native(
+            env, nullptr, actor,
+            reinterpret_cast<jdoubleArray>(wps_v3),
+            500.0, 50.0,
+            static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_CITY),
+            static_cast<jint>(TV_ROUTE_ROAD_BIKE_PATHS_QUIET),
+            static_cast<jint>(TV_ROUTE_OPT_FASTEST),
+            static_cast<jint>(TV_ROUTE_LANG_RU),
+            reinterpret_cast<jdoubleArray>(metrics_v3));
+        CHECK(ok_v3 != nullptr && !jni.exception_pending, "routeComputeWithOptionsV3Native must succeed");
+        CHECK(static_cast<int>(metrics_v3->doubles[0]) == TV_ROUTE_OK, "v3 status OK");
+        CHECK(metrics_v3->doubles[1] > 1000.0, "v3 distance > 1km");
+        CHECK(static_cast<int>(metrics_v3->doubles[5]) >= 2, "v3 returns >= 2 Odin maneuvers");
+
+        const auto& raw_bytes = reinterpret_cast<MockObj*>(ok_v3)->bytes;
+        const auto* u8 = reinterpret_cast<const uint8_t*>(raw_bytes.data());
+        CHECK(raw_bytes.size() >= 8u, "v3 payload header");
+        const uint32_t poly_len = read_le_u32(u8);
+        CHECK(poly_len > 0u && 8u + poly_len <= raw_bytes.size(), "v3 polyline6 non-empty");
+        const uint32_t man_count = read_le_u32(u8 + 4u + poly_len);
+        CHECK(man_count == static_cast<uint32_t>(metrics_v3->doubles[5]), "v3 maneuver count matches metric");
+        // Walk all packed maneuvers and verify UTF-8 instruction non-empty on first maneuver
+        size_t off = 8u + poly_len;
+        bool saw_instruction = false;
+        for (uint32_t mi = 0u; mi < man_count; ++mi) {
+            CHECK(off + 36u <= raw_bytes.size(), "v3 maneuver fixed header bounds");
+            off += 32u; // type, begin, end, roundabout, len, time
+            const uint16_t s_len = read_le_u16(u8 + off);
+            off += 2u;
+            CHECK(off + s_len + 2u <= raw_bytes.size(), "v3 street bounds");
+            off += s_len;
+            const uint16_t i_len = read_le_u16(u8 + off);
+            off += 2u;
+            CHECK(off + i_len <= raw_bytes.size(), "v3 instruction bounds");
+            if (i_len > 0u) saw_instruction = true;
+            off += i_len;
+        }
+        CHECK(off == raw_bytes.size(), "v3 payload exact byte consumption");
+        CHECK(saw_instruction, "v3 maneuver includes Odin verbal instruction");
+        jni.release_ref(ok_v3);
+
+        // Injected exception during SetByteArrayRegion must release local ref & free C11 tv_route_response_v3_t cleanly
+        jni.inject_exception_on_set_region = true;
+        jbyteArray exc_v3 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV3Native(
+            env, nullptr, actor,
+            reinterpret_cast<jdoubleArray>(wps_v3),
+            500.0, 50.0,
+            static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_CITY),
+            static_cast<jint>(TV_ROUTE_ROAD_BIKE_PATHS_QUIET),
+            static_cast<jint>(TV_ROUTE_OPT_FASTEST),
+            static_cast<jint>(TV_ROUTE_LANG_EN),
+            reinterpret_cast<jdoubleArray>(metrics_v3));
+        CHECK(exc_v3 == nullptr && jni.exception_pending, "v3 pending exception aborts cleanly");
+        jni.inject_exception_on_set_region = false;
+        jni.clear_exception();
+
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeCloseActorNative(env, nullptr, actor);
+        jni.release_ref(reinterpret_cast<jobject>(wps_v3));
+        jni.release_ref(reinterpret_cast<jobject>(metrics_v3));
+        jni.release_ref(jtar);
+        ::unlink(tar_path.c_str());
+    }
+
+    // 13. PMTiles v3 -> TVGZ v1 Gazetteer JNI round-trip (Russian UTF-8 + bounds checks)
+    {
+        const std::string pm_path = "/tmp/tv_jni_gaz_" + std::to_string(::getpid()) + ".pmtiles";
+        const std::string bin_path = "/tmp/tv_jni_gaz_" + std::to_string(::getpid()) + ".bin";
+        ::unlink(pm_path.c_str());
+        ::unlink(bin_path.c_str());
+        CHECK(write_synthetic_pmtiles_minsk(pm_path), "write synthetic minsk pmtiles");
+
+        jstring jpm = mock_NewStringUTF(env, pm_path.c_str());
+        jstring jout = mock_NewStringUTF(env, bin_path.c_str());
+        MockObj* short_stats = jni.alloc(MockObjKind::IntArray);
+        short_stats->ints.assign(2, 0);
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gazetteerBuildFromPmtilesNative(
+                  env, nullptr, jpm, jout, reinterpret_cast<jintArray>(short_stats)) == TV_GAZETTEER_ERR_INVALID_ARG,
+              "short stats array rejected");
+        CHECK(jni.exception_pending, "short stats array throws IAE");
+        jni.clear_exception();
+        jni.release_ref(reinterpret_cast<jobject>(short_stats));
+
+        MockObj* gaz_stats = jni.alloc(MockObjKind::IntArray);
+        gaz_stats->ints.assign(3, 0);
+        const jint gaz_rc = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gazetteerBuildFromPmtilesNative(
+            env, nullptr, jpm, jout, reinterpret_cast<jintArray>(gaz_stats));
+        CHECK(gaz_rc == TV_GAZETTEER_OK && !jni.exception_pending, "gazetteerBuildFromPmtilesNative succeeds");
+        CHECK(gaz_stats->ints[0] >= 1 && gaz_stats->ints[1] >= 2, "gazetteer scanned >=1 tile and wrote >=2 entries");
+
+        // Verify TVGZ v1 magic & version on output file
+        FILE* bf = std::fopen(bin_path.c_str(), "rb");
+        CHECK(bf != nullptr, "open gazetteer_v1.bin");
+        uint8_t hdr[12]{};
+        CHECK(std::fread(hdr, 1u, sizeof(hdr), bf) == sizeof(hdr), "read TVGZ header");
+        std::fclose(bf);
+        CHECK(std::memcmp(hdr, "TVGZ", 4u) == 0, "TVGZ magic");
+        CHECK(read_le_u16(hdr + 4u) == 1u, "TVGZ version 1");
+        CHECK(read_le_u32(hdr + 8u) == static_cast<uint32_t>(gaz_stats->ints[1]), "TVGZ entry count matches stats");
+
+        jni.release_ref(reinterpret_cast<jobject>(gaz_stats));
+        jni.release_ref(jpm);
+        jni.release_ref(jout);
+        ::unlink(pm_path.c_str());
+        ::unlink(bin_path.c_str());
+    }
+
+    // 14. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
     CHECK(jni.active_utf_pins == 0, "zero leaked UTF pins");
     CHECK(jni.live_refs.empty(), "zero leaked JNI local references");
 

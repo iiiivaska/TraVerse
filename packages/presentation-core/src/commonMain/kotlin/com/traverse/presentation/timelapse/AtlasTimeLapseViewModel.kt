@@ -6,6 +6,7 @@ import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RideSummary
+import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.territory.AtlasTimeLapseEngine
@@ -15,12 +16,20 @@ import com.traverse.domain.territory.TimeLapsePlaybackSpeed
 import com.traverse.domain.territory.TimeLapseScope
 import com.traverse.domain.territory.TimedHexUnlock
 import com.traverse.presentation.core.StateViewModel
+import com.traverse.presentation.core.platformWallClockEpochMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 public typealias TimeLapseSpeed = TimeLapsePlaybackSpeed
+
+public enum class TimeLapsePeriodFilter {
+    LAST_30_DAYS,
+    THIS_SEASON,
+    THIS_YEAR,
+    ALL_TIME,
+}
 
 public data class AtlasTimeLapseShareSnapshot(
     val scope: TimeLapseScope,
@@ -39,6 +48,7 @@ public data class AtlasTimeLapseShareSnapshot(
 public data class AtlasTimeLapseUiState(
     val isLoading: Boolean = false,
     val scope: TimeLapseScope = TimeLapseScope.PERSONAL_ALL_SOURCES,
+    val periodFilter: TimeLapsePeriodFilter = TimeLapsePeriodFilter.ALL_TIME,
     val maskPrivacyZones: Boolean = true,
     val reduceMotionEnabled: Boolean = false,
     val playbackSpeed: TimeLapseSpeed = TimeLapsePlaybackSpeed.NORMAL_1X,
@@ -87,6 +97,8 @@ public sealed interface AtlasTimeLapseIntent {
 
     public data class SetScope(val scope: TimeLapseScope) : AtlasTimeLapseIntent
 
+    public data class SetPeriodFilter(val filter: TimeLapsePeriodFilter) : AtlasTimeLapseIntent
+
     public data object PrepareShareSnapshot : AtlasTimeLapseIntent
 
     public data object Dispose : AtlasTimeLapseIntent
@@ -105,6 +117,7 @@ public class AtlasTimeLapseViewModel(
     private val hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
     private val privacyTrimSeed: Long = 0L,
     private val maskPrivacyZonesByDefault: Boolean = true,
+    private val clock: Clock = Clock { platformWallClockEpochMs() },
 ) : StateViewModel<AtlasTimeLapseUiState, AtlasTimeLapseEffect>(
     initialState = AtlasTimeLapseUiState(maskPrivacyZones = maskPrivacyZonesByDefault),
     scope = scope,
@@ -129,9 +142,64 @@ public class AtlasTimeLapseViewModel(
             is AtlasTimeLapseIntent.StepDelta -> stepDelta(intent.delta)
             is AtlasTimeLapseIntent.SetPlaybackSpeed -> setPlaybackSpeed(intent.speed)
             is AtlasTimeLapseIntent.SetScope -> setScope(intent.scope)
+            is AtlasTimeLapseIntent.SetPeriodFilter -> setPeriodFilter(intent.filter)
             AtlasTimeLapseIntent.PrepareShareSnapshot -> prepareShareSnapshot()
             AtlasTimeLapseIntent.Dispose -> dispose()
         }
+    }
+
+    public fun setPeriodFilter(filter: TimeLapsePeriodFilter) {
+        val state = currentState
+        if (state.periodFilter == filter && state.timeline != null) return
+        stopPlayback()
+
+        val sources = cachedSources
+        if (sources == null) {
+            updateState { it.copy(periodFilter = filter, shareSnapshot = null) }
+            return
+        }
+
+        val targetEpochMs = state.currentKeyframe?.epochMs
+        val result = runCancellableCatching {
+            buildTimelineForScope(
+                sources = sources,
+                scope = state.scope,
+                periodFilter = filter,
+                maskPrivacyZones = state.maskPrivacyZones,
+                forExternalShare = false,
+            )
+        }
+        result.fold(
+            onSuccess = { timeline ->
+                val resolvedIdx = resolveKeyframeIndexForTimestamp(timeline, targetEpochMs, state.reduceMotionEnabled)
+                val delayMs = AtlasTimeLapseEngine.frameDelayMs(
+                    keyframeCount = timeline.keyframes.size,
+                    speed = state.playbackSpeed,
+                    reduceMotion = state.reduceMotionEnabled,
+                )
+                updateState {
+                    it.copy(
+                        periodFilter = filter,
+                        timeline = timeline,
+                        currentKeyframeIndex = resolvedIdx,
+                        currentKeyframe = timeline.keyframes.getOrNull(resolvedIdx),
+                        visibleHexes = timeline.hexesAtKeyframe(resolvedIdx),
+                        growthCurveNormalized = timeline.growthCurveNormalized,
+                        frameDelayMs = delayMs,
+                        isPlaying = false,
+                        shareSnapshot = null,
+                        errorMessage = null,
+                    )
+                }
+            },
+            onFailure = { error ->
+                updateState {
+                    it.copy(
+                        errorMessage = scrubError(redactor, error, "Не удалось применить фильтр периода таймлапса"),
+                    )
+                }
+            },
+        )
     }
 
     private fun load(reduceMotionEnabled: Boolean) {
@@ -165,6 +233,7 @@ public class AtlasTimeLapseViewModel(
                     val timeline = buildTimelineForScope(
                         sources = sources,
                         scope = targetScope,
+                        periodFilter = currentState.periodFilter,
                         maskPrivacyZones = currentState.maskPrivacyZones,
                         forExternalShare = false,
                     )
@@ -305,6 +374,7 @@ public class AtlasTimeLapseViewModel(
             buildTimelineForScope(
                 sources = sources,
                 scope = scope,
+                periodFilter = state.periodFilter,
                 maskPrivacyZones = state.maskPrivacyZones,
                 forExternalShare = false,
             )
@@ -363,6 +433,7 @@ public class AtlasTimeLapseViewModel(
             buildTimelineForScope(
                 sources = sources,
                 scope = TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT,
+                periodFilter = currentState.periodFilter,
                 maskPrivacyZones = true,
                 forExternalShare = true,
             )
@@ -503,17 +574,29 @@ public class AtlasTimeLapseViewModel(
     private fun buildTimelineForScope(
         sources: LoadedTimeLapseSources,
         scope: TimeLapseScope,
+        periodFilter: TimeLapsePeriodFilter,
         maskPrivacyZones: Boolean,
         forExternalShare: Boolean,
     ): AtlasTimeLapseTimeline {
         val effectiveScope = if (forExternalShare) TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT else scope
-        val hexes = when (effectiveScope) {
+        val rawHexes = when (effectiveScope) {
             TimeLapseScope.PERSONAL_ALL_SOURCES -> sources.liveUnlockedHexes
             TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT -> sources.shareSafeUnlockedHexes
         }
+        val minEpochMs = computePeriodCutoffMs(periodFilter)
+        val filteredHexes = if (minEpochMs == null) {
+            rawHexes
+        } else {
+            rawHexes.filterTo(LinkedHashSet()) { it.firstUnlockedAtMs >= minEpochMs }
+        }
+        val filteredSummaries = if (minEpochMs == null) {
+            sources.rideSummaries
+        } else {
+            sources.rideSummaries.filter { it.startedAtMs >= minEpochMs }
+        }
         return AtlasTimeLapseEngine.buildTimeline(
-            unlockedHexes = hexes,
-            rideSummaries = sources.rideSummaries,
+            unlockedHexes = filteredHexes,
+            rideSummaries = filteredSummaries,
             scope = effectiveScope,
             activePrivacyZones = sources.privacyZones,
             maskPrivacyZones = maskPrivacyZones || forExternalShare,
@@ -521,6 +604,15 @@ public class AtlasTimeLapseViewModel(
             privacyTrimSeed = privacyTrimSeed,
             forExternalShare = forExternalShare,
         )
+    }
+
+    private fun computePeriodCutoffMs(
+        filter: TimeLapsePeriodFilter,
+    ): Long? {
+        if (filter == TimeLapsePeriodFilter.ALL_TIME) return null
+        val refEpochMs = clock.nowEpochMs().coerceAtLeast(0L)
+        if (refEpochMs <= 0L) return null
+        return periodStartEpochMs(refEpochMs = refEpochMs, filter = filter)
     }
 
     private fun resolveKeyframeIndexForTimestamp(
@@ -545,5 +637,65 @@ public class AtlasTimeLapseViewModel(
         stopPlayback()
         loadJob?.cancel()
         super.onCleared()
+    }
+
+    public companion object {
+        private const val MILLIS_PER_DAY: Long = 86_400_000L
+
+        /**
+         * Pure-KMP UTC period cutoff calculator (zero `java.time` dependencies).
+         * Uses Howard Hinnant's civil-date algorithm for exact Gregorian leap-year boundaries.
+         */
+        public fun periodStartEpochMs(
+            refEpochMs: Long,
+            filter: TimeLapsePeriodFilter,
+        ): Long? = when (filter) {
+            TimeLapsePeriodFilter.ALL_TIME -> null
+            TimeLapsePeriodFilter.LAST_30_DAYS -> (refEpochMs - 30L * MILLIS_PER_DAY).coerceAtLeast(0L)
+            TimeLapsePeriodFilter.THIS_YEAR -> {
+                val (year, _, _) = civilFromEpochDays(floorDiv(refEpochMs, MILLIS_PER_DAY))
+                epochDaysFromCivil(year, 1, 1) * MILLIS_PER_DAY
+            }
+            TimeLapsePeriodFilter.THIS_SEASON -> {
+                val (year, month, _) = civilFromEpochDays(floorDiv(refEpochMs, MILLIS_PER_DAY))
+                val (seasonYear, seasonMonth) = when (month) {
+                    in 3..5 -> year to 3
+                    in 6..8 -> year to 6
+                    in 9..11 -> year to 9
+                    12 -> year to 12
+                    else -> (year - 1) to 12
+                }
+                epochDaysFromCivil(seasonYear, seasonMonth, 1) * MILLIS_PER_DAY
+            }
+        }
+
+        private fun floorDiv(a: Long, b: Long): Long {
+            val q = a / b
+            return if ((a xor b) < 0L && q * b != a) q - 1L else q
+        }
+
+        private fun civilFromEpochDays(zDays: Long): Triple<Int, Int, Int> {
+            val z = zDays + 719_468L
+            val era = if (z >= 0L) z / 146_097L else (z - 146_096L) / 146_097L
+            val doe = (z - era * 146_097L)
+            val yoe = (doe - doe / 1_460L + doe / 36_524L - doe / 146_096L) / 365L
+            val y = yoe + era * 400L
+            val doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+            val mp = (5L * doy + 2L) / 153L
+            val d = doy - (153L * mp + 2L) / 5L + 1L
+            val m = mp + if (mp < 10L) 3L else -9L
+            val year = (y + if (m <= 2L) 1L else 0L).toInt()
+            return Triple(year, m.toInt(), d.toInt())
+        }
+
+        private fun epochDaysFromCivil(year: Int, month: Int, day: Int): Long {
+            val y = year.toLong() - if (month <= 2) 1L else 0L
+            val era = if (y >= 0L) y / 400L else (y - 399L) / 400L
+            val yoe = y - era * 400L
+            val m = month.toLong()
+            val doy = (153L * (m + if (m > 2L) -3L else 9L) + 2L) / 5L + day.toLong() - 1L
+            val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
+            return era * 146_097L + doe - 719_468L
+        }
     }
 }

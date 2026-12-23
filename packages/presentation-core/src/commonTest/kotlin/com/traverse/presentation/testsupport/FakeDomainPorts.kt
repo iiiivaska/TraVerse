@@ -9,6 +9,7 @@ import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
@@ -51,6 +52,7 @@ internal class FakeRedactorPort : RedactorPort {
 internal open class FakeStoragePort : StoragePort {
     val rides = linkedMapOf<UuidV7, Ride>()
     val bikes = linkedMapOf<UuidV7, Bike>()
+    val maintenanceSchedules = linkedMapOf<UuidV7, MaintenanceSchedule>()
     val privacyZones = linkedMapOf<UuidV7, PrivacyZone>()
     val regionPacks = linkedMapOf<String, RegionPack>()
     var entitlementState: PersistedEntitlementState = PersistedEntitlementState()
@@ -149,6 +151,29 @@ internal open class FakeStoragePort : StoragePort {
     }
 
     override suspend fun deleteBike(bikeId: UuidV7): Boolean = bikes.remove(bikeId) != null
+
+    override suspend fun updateRideMetadata(rideId: UuidV7, title: String?, bikeId: UuidV7?): Boolean {
+        val existing = rides[rideId] ?: return false
+        rides[rideId] = existing.copy(title = title, bikeId = bikeId)
+        return true
+    }
+
+    override suspend fun saveMaintenanceSchedule(schedule: MaintenanceSchedule) {
+        maintenanceSchedules[schedule.id] = schedule
+    }
+
+    override suspend fun getAllMaintenanceSchedules(): List<MaintenanceSchedule> =
+        maintenanceSchedules.values.toList()
+
+    override suspend fun getMaintenanceSchedulesForBike(bikeId: UuidV7): List<MaintenanceSchedule> =
+        maintenanceSchedules.values.filter { it.bikeId == bikeId }
+
+    override suspend fun deleteMaintenanceSchedule(scheduleId: UuidV7): Boolean =
+        maintenanceSchedules.remove(scheduleId) != null
+
+    override suspend fun deleteMaintenanceSchedulesForBike(bikeId: UuidV7) {
+        maintenanceSchedules.values.removeAll { it.bikeId == bikeId }
+    }
 
     override suspend fun savePrivacyZone(zone: PrivacyZone) {
         onSavePrivacyZone?.invoke(zone)

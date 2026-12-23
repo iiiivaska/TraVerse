@@ -98,6 +98,45 @@ enum class TvRouteOptimizationMode(val code: Int) {
     }
 }
 
+enum class TvRouteLanguage(val code: Int) {
+    RU(0),
+    EN(1),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvRouteLanguage =
+            entries.firstOrNull { it.code == code } ?: RU
+
+        fun fromLanguageTag(tag: String?): TvRouteLanguage {
+            val normalized = tag?.trim()?.lowercase().orEmpty()
+            return if (normalized == "en" || normalized.startsWith("en-") || normalized.startsWith("en_")) {
+                EN
+            } else {
+                RU
+            }
+        }
+    }
+}
+
+data class NativeRouteOptionsV3(
+    val base: NativeRouteOptionsV2 = NativeRouteOptionsV2(),
+    val language: TvRouteLanguage = TvRouteLanguage.RU,
+)
+
+data class NativeRouteManeuver(
+    val typeCode: Int,
+    val beginShapeIndex: Int,
+    val endShapeIndex: Int,
+    val roundaboutExitCount: Int = 0,
+    val lengthMeters: Double = 0.0,
+    val timeSeconds: Double = 0.0,
+    val streetName: String = "",
+    val instruction: String = "",
+) {
+    // INVARIANT: ADR-006 §5.2 — never leak street names or narrative instructions into logs/breadcrumbs.
+    override fun toString(): String = "NativeRouteManeuver(<redacted>)"
+}
+
 data class NativeRouteOptionsV2(
     val costing: TvRouteCosting = TvRouteCosting.BICYCLE,
     val roadPreference: TvRouteRoadPreference = TvRouteRoadPreference.BIKE_PATHS_QUIET,
@@ -208,6 +247,7 @@ data class NativeRouteResponse(
     val maxSnapDistanceMeters: Double = 0.0,
     val tilesTraversed: Int = 0,
     val polyline6: String = "",
+    val maneuvers: List<NativeRouteManeuver> = emptyList(),
 ) {
     override fun toString(): String = "NativeRouteResponse(status=$status, tilesTraversed=$tilesTraversed)"
 }
@@ -400,6 +440,16 @@ interface NativeRoutingBridge {
             alternates = emptyList(),
         )
     }
+
+    /**
+     * C11 ABI v3 routing with localized Valhalla Odin maneuvers.
+     * Default returns `null` so legacy/mock bridges fall back cleanly to [routeV2].
+     */
+    fun routeV3(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        options: NativeRouteOptionsV3,
+    ): NativeRouteResponse? = null
 }
 
 interface NativeFogPrepBridge {

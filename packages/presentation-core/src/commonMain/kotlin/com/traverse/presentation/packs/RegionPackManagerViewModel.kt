@@ -21,6 +21,12 @@ public data class RegionPackCatalogDescriptor(
     val totalRideableHexCount: Long = 0L,
     val packVersion: String = "v1",
     val graphEpochId: String = "epoch-default",
+    val centerLatDeg: Double? = null,
+    val centerLonDeg: Double? = null,
+    val minLatDeg: Double? = null,
+    val maxLatDeg: Double? = null,
+    val minLonDeg: Double? = null,
+    val maxLonDeg: Double? = null,
 )
 
 public object RegionPackDisplayNames {
@@ -28,6 +34,14 @@ public object RegionPackDisplayNames {
         "ru-mow-moscow" to "Москва",
         "ru-mow-moscow-center" to "Москва · Центр",
         "ru-spe-saint-petersburg" to "Санкт-Петербург",
+        "by-hm-minsk" to "Минск",
+    )
+
+    private val KNOWN_NAMES_EN: Map<String, String> = mapOf(
+        "ru-mow-moscow" to "Moscow",
+        "ru-mow-moscow-center" to "Moscow · Center",
+        "ru-spe-saint-petersburg" to "Saint Petersburg",
+        "by-hm-minsk" to "Minsk",
     )
 
     public val DEFAULT_FALLBACK_CATALOG: List<RegionPackCatalogDescriptor> = listOf(
@@ -36,23 +50,47 @@ public object RegionPackDisplayNames {
             displayName = "Москва",
             sizeBytes = 94L * 1024L * 1024L,
             totalRideableHexCount = 0L,
+            centerLatDeg = 55.7558,
+            centerLonDeg = 37.6173,
         ),
         RegionPackCatalogDescriptor(
             packId = "ru-mow-moscow-center",
             displayName = "Москва · Центр",
             sizeBytes = 20L * 1024L * 1024L,
             totalRideableHexCount = 0L,
+            centerLatDeg = 55.7539,
+            centerLonDeg = 37.6208,
         ),
         RegionPackCatalogDescriptor(
             packId = "ru-spe-saint-petersburg",
             displayName = "Санкт-Петербург",
             sizeBytes = 98L * 1024L * 1024L,
             totalRideableHexCount = 0L,
+            centerLatDeg = 59.9343,
+            centerLonDeg = 30.3351,
+        ),
+        RegionPackCatalogDescriptor(
+            packId = "by-hm-minsk",
+            displayName = "Минск",
+            sizeBytes = 61L * 1024L * 1024L,
+            totalRideableHexCount = 0L,
+            centerLatDeg = 53.9006,
+            centerLonDeg = 27.5590,
+            minLatDeg = 53.80,
+            maxLatDeg = 53.99,
+            minLonDeg = 27.32,
+            maxLonDeg = 27.74,
         ),
     )
 
     public fun localizedName(packId: String, fallbackName: String? = null): String {
         KNOWN_NAMES_RU[packId]?.let { return it }
+        val trimmed = fallbackName?.trim()
+        return if (!trimmed.isNullOrEmpty()) trimmed else packId
+    }
+
+    public fun localizedNameEn(packId: String, fallbackName: String? = null): String {
+        KNOWN_NAMES_EN[packId]?.let { return it }
         val trimmed = fallbackName?.trim()
         return if (!trimmed.isNullOrEmpty()) trimmed else packId
     }
