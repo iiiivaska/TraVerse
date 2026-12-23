@@ -77,6 +77,7 @@ import com.traverse.app.ui.flows.PostRideAntiCheatQuarantineScreen
 import com.traverse.app.ui.flows.PostRideShareCardPrivacyZoneScreen
 import com.traverse.app.ui.flows.RideDetailExportHelper
 import com.traverse.app.ui.flows.RideDetailScreen
+import com.traverse.app.ui.flows.RideSilhouetteBuilder
 import com.traverse.app.ui.flows.RideHudActiveSunlightScreen
 import com.traverse.app.ui.flows.RideHudGpsLostTunnelScreen
 import com.traverse.app.ui.flows.SettingsBackupManualZipScreen
@@ -138,6 +139,7 @@ import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.domain.territory.TerritoryIslandStats
 import com.traverse.domain.territory.TerritoryMilestoneEvaluation
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
+import com.traverse.presentation.atlas.AtlasMapEffect
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.garage.BikeGarageEffect
 import com.traverse.presentation.garage.BikeGarageIntent
@@ -202,6 +204,10 @@ fun TraVerseAppRoot(
     usePreviewFixtures: Boolean = false,
     openActiveHudRequestToken: Int = 0,
     hudActiveTimer: RideHudActiveTimer = TraVerseRideRecordingService.sharedRideHudActiveTimer,
+    debugInitialSavedRoutesSheet: Boolean = false,
+    debugInitialScrubFraction: Float? = null,
+    debugInitialHudMapOverlay: Boolean = false,
+    debugInitialSearchQuery: String? = null,
     onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -252,7 +258,12 @@ fun TraVerseAppRoot(
     var onboardingBikeStyle by rememberSaveable(appGraph) {
         mutableStateOf(appGraph.localPreferences.onboardingBikeStyle)
     }
-    var scrubbedElevationFraction by remember { mutableStateOf<Float?>(null) }
+    var autoPauseEnabled by rememberSaveable(appGraph) {
+        mutableStateOf(appGraph.localPreferences.isAutoPauseEnabled)
+    }
+    var capturedPostcardMapBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var rideSilhouettes by remember { mutableStateOf<Map<UuidV7, List<List<Pair<Float, Float>>>>>(emptyMap()) }
+    var scrubbedElevationFraction by remember(debugInitialScrubFraction) { mutableStateOf(debugInitialScrubFraction) }
     var gpsSignalLostDurationMs by remember { mutableStateOf(0L) }
     val isSystemDark = isSystemInDarkTheme()
     val userDarkThemeEnabled = remember(themeSelection, isSystemDark) {
@@ -658,14 +669,27 @@ fun TraVerseAppRoot(
         liveQuestRoutePoints,
         liveQuestMetrics.elevationProfileMeters,
         liveQuestMetrics.distanceKm,
+        atlasRootState.elevationScrubSamples,
     ) {
         val frac = scrubbedElevationFraction ?: return@remember null
-        TraVerseUiProjector.computeElevationScrubReadout(
-            fraction = frac,
-            routePoints = liveQuestRoutePoints,
-            elevationProfileMeters = liveQuestMetrics.elevationProfileMeters,
-            totalDistanceKm = liveQuestMetrics.distanceKm,
-        )
+        val exactSample = appGraph.atlasMapViewModel.sampleElevationAt(frac.toDouble())
+        if (exactSample != null) {
+            val sign = if (exactSample.gradePercent >= 0.05) "+" else ""
+            com.traverse.app.ui.model.ElevationScrubReadout(
+                fraction = frac,
+                coordinate = exactSample.coordinate,
+                distanceKmText = "${TraVerseUiProjector.formatDecimalCommaRu(exactSample.distanceKm, 1)} км",
+                altitudeMetersText = "${exactSample.elevationMeters.roundToInt()} м",
+                gradePercentText = "$sign${TraVerseUiProjector.formatDecimalCommaRu(exactSample.gradePercent, 1)}%",
+            )
+        } else {
+            TraVerseUiProjector.computeElevationScrubReadout(
+                fraction = frac,
+                routePoints = liveQuestRoutePoints,
+                elevationProfileMeters = liveQuestMetrics.elevationProfileMeters,
+                totalDistanceKm = liveQuestMetrics.distanceKm,
+            )
+        }
     }
     LaunchedEffect(elevationScrubReadout, mapHost) {
         mapHost?.updateElevationScrubCoordinate(elevationScrubReadout?.coordinate)
@@ -959,9 +983,7 @@ fun TraVerseAppRoot(
                         )?.bbox
                     }.getOrNull()
                 },
-                hexCenterResolver = { hex ->
-                    runCatching { appGraph.h3.center(hex) }.getOrNull()
-                },
+                hexCenterResolver = { hex -> appGraph.cachedHexCenter(hex) },
             )
             TerritoryMilestoneEvaluator.evaluateAchievements(
                 unlockedHexes = unlockedHexes,
@@ -1052,7 +1074,8 @@ fun TraVerseAppRoot(
 
     val beginRideAndEnterHud: (String) -> Unit = { title ->
         val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
-        val activePlannedRoute = appGraph.atlasMapViewModel.uiState.value.plannedRoute
+        val atlasSnapshot = appGraph.atlasMapViewModel.uiState.value
+        val activePlannedRoute = atlasSnapshot.plannedRoute
         val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
         if (hudPhase == RideRecordingPhase.IDLE || hudPhase == RideRecordingPhase.SUMMARY) {
             appGraph.activeRideHudViewModel.onIntent(
@@ -1061,6 +1084,9 @@ fun TraVerseAppRoot(
                     bikeId = activeBikeId,
                     plannedRoute = activePlannedRoute,
                     title = title,
+                    navigationWaypoints = atlasSnapshot.plannedNavigationWaypoints,
+                    bikeProfile = activeBikeProfile,
+                    routingPreferences = atlasSnapshot.routingPreferences,
                 ),
             )
         }
@@ -1203,6 +1229,28 @@ fun TraVerseAppRoot(
         }
     }
 
+    val gpxRouteImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            val gpxXml = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        AndroidAtlasBackupGateway.readBoundedBytes(stream, maxBytes = 8 * 1024 * 1024)
+                            .toString(Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            }
+            if (!gpxXml.isNullOrBlank()) {
+                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ImportGpxForNavigation(gpxXml))
+            } else {
+                manualRouteExportStatusTone = TvToastTone.Error
+                manualRouteExportStatusMessage = "Не удалось прочитать GPX-маршрут"
+            }
+        }
+    }
+
     val activityImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -1282,6 +1330,28 @@ fun TraVerseAppRoot(
         }
 
         launch {
+            appGraph.atlasMapViewModel.effects.collect { effect ->
+                when (effect) {
+                    is AtlasMapEffect.FlyToCoordinate -> {
+                        mapHost?.requestFlyTo(effect.coordinate)
+                    }
+                    is AtlasMapEffect.SavedRouteSaved -> {
+                        manualRouteExportStatusTone = TvToastTone.Success
+                        manualRouteExportStatusMessage = "Маршрут сохранён в «Мои маршруты»"
+                    }
+                    is AtlasMapEffect.SavedRouteLoaded -> {
+                        manualRouteExportStatusTone = TvToastTone.Success
+                        manualRouteExportStatusMessage = "Маршрут загружен на карту"
+                    }
+                    AtlasMapEffect.HealthKitRouteBlocked -> {
+                        manualRouteExportStatusTone = TvToastTone.Error
+                        manualRouteExportStatusMessage = "Данные Apple Health нельзя сохранить как маршрут"
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        launch {
             appGraph.activeRideHudViewModel.effects.collect { effect ->
                 when (effect) {
                     is ActiveRideHudEffect.RideFinalized -> {
@@ -1289,7 +1359,13 @@ fun TraVerseAppRoot(
                         withContext(Dispatchers.IO) {
                             AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.ride.id)
                         }
-                        appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(effect.ride.id))
+                        appGraph.postRideSummaryViewModel.onIntent(
+                            PostRideSummaryIntent.LoadRide(
+                                rideId = effect.ride.id,
+                                precomputedSummary = appGraph.activeRideHudViewModel.uiState.value.postRideSummary,
+                                autoPauseEnabled = autoPauseEnabled,
+                            ),
+                        )
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
                         appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
@@ -1465,6 +1541,8 @@ fun TraVerseAppRoot(
                         val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
                         val activeZones = maxOf(summaryUi.activePrivacyZoneCount, effect.snapshot.appliedZoneIds.size)
                         val unlockedHexCount = currentRide?.unlockedHexIds?.size ?: effect.snapshot.maskedHexIds.size
+                        val sharePreset = themeSelection.resolvePreset(isSystemDark)
+                        val shareTheme = TvTheme.resolve(sharePreset, sharePreset.defaultMode)
                         try {
                             val artifact = withContext(Dispatchers.IO) {
                                 AndroidShareExportGateway.prepareArtifact(
@@ -1472,9 +1550,10 @@ fun TraVerseAppRoot(
                                     rideTitle = rideTitle,
                                     distanceKmText = kmText,
                                     snapshot = effect.snapshot,
-                                    theme = TvTheme.AtlasDark,
+                                    theme = shareTheme,
                                     activePrivacyZoneCount = activeZones,
                                     unlockedHexCount = unlockedHexCount,
+                                    mapSnapshotBitmap = capturedPostcardMapBitmap,
                                 )
                             }
                             AndroidShareExportGateway.launchSharesheet(context, artifact, rideTitle)
@@ -1625,7 +1704,7 @@ fun TraVerseAppRoot(
                                     regionName = regionName,
                                     snapshot = effect.snapshot,
                                     activePrivacyZones = zones,
-                                    hexCenterResolver = { hexId -> runCatching { appGraph.h3.center(hexId) }.getOrNull() },
+                                    hexCenterResolver = { hexId -> appGraph.cachedHexCenter(hexId) },
                                     neighborResolver = HexNeighborResolver { cell ->
                                         runCatching { appGraph.h3.gridDiskK1(cell) }.getOrDefault(emptyList())
                                     },
@@ -1670,6 +1749,35 @@ fun TraVerseAppRoot(
         }
     }
 
+    LaunchedEffect(debugInitialSearchQuery, hasInitialAtlasLoaded) {
+        val q = debugInitialSearchQuery?.trim()
+        if (!q.isNullOrEmpty() && hasInitialAtlasLoaded) {
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.OpenSearch)
+            delay(400L)
+            appGraph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.UpdateSearchQuery(
+                    query = q,
+                    cameraCenter = activeCameraCenter ?: lastLiveCoordinate,
+                ),
+            )
+            delay(600L)
+            appGraph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.UpdateSearchQuery(
+                    query = q,
+                    cameraCenter = activeCameraCenter ?: lastLiveCoordinate,
+                ),
+            )
+        }
+    }
+
+    // Fix B3: Open Paywall cleanly when Free Smart Loop quota is exhausted instead of dead-end toast.
+    LaunchedEffect(atlasRootState.smartLoopPaywallRequired) {
+        if (atlasRootState.smartLoopPaywallRequired) {
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.DismissError)
+            navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+        }
+    }
+
     LaunchedEffect(garageUndoMessage) {
         if (garageUndoMessage != null) {
             delay(5_000L)
@@ -1699,7 +1807,7 @@ fun TraVerseAppRoot(
                 hudPreset to TvThemeMode.SunlightHud
             }
             navState.current == TraVerseDestination.PostRideShareCardPrivacyZone ->
-                TvVisualPreset.VICE to TvThemeMode.AtlasDark
+                themeSelection.resolvePresetAndMode(isSystemDark = isSystemDark, isHudOpaqueRequired = false)
             else -> themeSelection.resolvePresetAndMode(isSystemDark = isSystemDark, isHudOpaqueRequired = false)
         }
     }
@@ -1966,6 +2074,19 @@ fun TraVerseAppRoot(
                 val atlas = remember(atlasRootState, usePreviewFixtures, activePrivacyZoneCount) {
                     TraVerseUiProjector.projectAtlas(atlasRootState, usePreviewFixtures, activePrivacyZoneCount)
                 }
+                val garageBikePills = remember(garageRootState.bikes) {
+                    garageRootState.bikes.map { item ->
+                        com.traverse.app.ui.model.GarageBikePillItem(
+                            id = item.bike.id,
+                            name = item.bike.name,
+                            profile = BikeValhallaProfile.fromBikeBrand(item.bike.brand),
+                            isPrimary = item.bike.isPrimary,
+                            odometerKm = (item.computedDistanceMeters / 1000.0).roundToInt(),
+                            rideCount = item.rideCount,
+                        )
+                    }
+                }
+                val activeBikeLabel = activeBikeItem?.bike?.name ?: activeBikeProfile.displayNameRu
                 MapHomeDefaultScreen(
                     atlas = atlas,
                     quest = questProjection,
@@ -1975,6 +2096,67 @@ fun TraVerseAppRoot(
                     layerVisibility = layerVisibility,
                     selectedTheme = themeSelection,
                     scrubReadout = elevationScrubReadout,
+                    isSearchOpen = atlasRootState.isSearchOpen,
+                    searchQuery = atlasRootState.searchQuery,
+                    searchResults = atlasRootState.searchResults,
+                    isGazetteerIndexing = atlasRootState.isGazetteerIndexing,
+                    savedRoutes = atlasRootState.savedRoutes,
+                    availableBikes = garageBikePills,
+                    activeBikeId = activeBikeItem?.bike?.id,
+                    activeBikeLabel = activeBikeLabel,
+                    onOpenSearch = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.OpenSearch) },
+                    onCloseSearch = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.CloseSearch) },
+                    onUpdateSearchQuery = { q ->
+                        appGraph.atlasMapViewModel.onIntent(
+                            AtlasMapIntent.UpdateSearchQuery(
+                                query = q,
+                                cameraCenter = activeCameraCenter ?: lastLiveCoordinate,
+                            ),
+                        )
+                    },
+                    onSelectSearchResultFlyTo = { res ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SelectSearchResultFlyTo(res))
+                    },
+                    onSelectSearchResultAddWaypoint = { res ->
+                        val bboxRaw = resolveInstalledPackBBox()
+                        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+                        uiScope.launch {
+                            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
+                            appGraph.atlasMapViewModel.onIntent(
+                                AtlasMapIntent.SelectSearchResultAddWaypoint(
+                                    result = res,
+                                    riderOrigin = lastLiveCoordinate,
+                                    viewportOrigin = activeCameraCenter,
+                                    packBBox = regionBBox,
+                                    regionName = atlasRootState.activeRegionPack?.name,
+                                ),
+                            )
+                        }
+                    },
+                    onSaveCurrentPlannedRoute = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SaveCurrentPlannedRoute())
+                    },
+                    onLoadSavedRoute = { routeId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.LoadSavedRouteForNavigation(routeId))
+                    },
+                    onToggleSavedRouteFavorite = { routeId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ToggleSavedRouteFavorite(routeId))
+                    },
+                    onDeleteSavedRoute = { routeId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.DeleteSavedRoute(routeId))
+                    },
+                    onImportGpxRoute = {
+                        gpxRouteImportLauncher.launch(arrayOf("*/*"))
+                    },
+                    onSelectActiveBike = { bikeId ->
+                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.SelectActiveBike(bikeId))
+                    },
+                    initialSheetDetent = if (debugInitialSavedRoutesSheet) {
+                        com.traverse.designsystem.components.TvSheetDetent.Half
+                    } else {
+                        com.traverse.designsystem.components.TvSheetDetent.Peek
+                    },
+                    initialSavedRoutesTab = debugInitialSavedRoutesSheet,
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
                         val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
@@ -2044,6 +2226,19 @@ fun TraVerseAppRoot(
                 val atlas = remember(atlasRootState, usePreviewFixtures, activePrivacyZoneCount) {
                     TraVerseUiProjector.projectAtlas(atlasRootState, usePreviewFixtures, activePrivacyZoneCount)
                 }
+                val garageBikePills = remember(garageRootState.bikes) {
+                    garageRootState.bikes.map { item ->
+                        com.traverse.app.ui.model.GarageBikePillItem(
+                            id = item.bike.id,
+                            name = item.bike.name,
+                            profile = BikeValhallaProfile.fromBikeBrand(item.bike.brand),
+                            isPrimary = item.bike.isPrimary,
+                            odometerKm = (item.computedDistanceMeters / 1000.0).roundToInt(),
+                            rideCount = item.rideCount,
+                        )
+                    }
+                }
+                val activeBikeLabel = activeBikeItem?.bike?.name ?: activeBikeProfile.displayNameRu
                 MapHomeDarkScreen(
                     atlas = atlas,
                     quest = questProjection,
@@ -2053,6 +2248,67 @@ fun TraVerseAppRoot(
                     layerVisibility = layerVisibility,
                     selectedTheme = themeSelection,
                     scrubReadout = elevationScrubReadout,
+                    isSearchOpen = atlasRootState.isSearchOpen,
+                    searchQuery = atlasRootState.searchQuery,
+                    searchResults = atlasRootState.searchResults,
+                    isGazetteerIndexing = atlasRootState.isGazetteerIndexing,
+                    savedRoutes = atlasRootState.savedRoutes,
+                    availableBikes = garageBikePills,
+                    activeBikeId = activeBikeItem?.bike?.id,
+                    activeBikeLabel = activeBikeLabel,
+                    onOpenSearch = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.OpenSearch) },
+                    onCloseSearch = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.CloseSearch) },
+                    onUpdateSearchQuery = { q ->
+                        appGraph.atlasMapViewModel.onIntent(
+                            AtlasMapIntent.UpdateSearchQuery(
+                                query = q,
+                                cameraCenter = activeCameraCenter ?: lastLiveCoordinate,
+                            ),
+                        )
+                    },
+                    onSelectSearchResultFlyTo = { res ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SelectSearchResultFlyTo(res))
+                    },
+                    onSelectSearchResultAddWaypoint = { res ->
+                        val bboxRaw = resolveInstalledPackBBox()
+                        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+                        uiScope.launch {
+                            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
+                            appGraph.atlasMapViewModel.onIntent(
+                                AtlasMapIntent.SelectSearchResultAddWaypoint(
+                                    result = res,
+                                    riderOrigin = lastLiveCoordinate,
+                                    viewportOrigin = activeCameraCenter,
+                                    packBBox = regionBBox,
+                                    regionName = atlasRootState.activeRegionPack?.name,
+                                ),
+                            )
+                        }
+                    },
+                    onSaveCurrentPlannedRoute = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SaveCurrentPlannedRoute())
+                    },
+                    onLoadSavedRoute = { routeId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.LoadSavedRouteForNavigation(routeId))
+                    },
+                    onToggleSavedRouteFavorite = { routeId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ToggleSavedRouteFavorite(routeId))
+                    },
+                    onDeleteSavedRoute = { routeId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.DeleteSavedRoute(routeId))
+                    },
+                    onImportGpxRoute = {
+                        gpxRouteImportLauncher.launch(arrayOf("*/*"))
+                    },
+                    onSelectActiveBike = { bikeId ->
+                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.SelectActiveBike(bikeId))
+                    },
+                    initialSheetDetent = if (debugInitialSavedRoutesSheet) {
+                        com.traverse.designsystem.components.TvSheetDetent.Half
+                    } else {
+                        com.traverse.designsystem.components.TvSheetDetent.Peek
+                    },
+                    initialSavedRoutesTab = debugInitialSavedRoutesSheet,
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
                         val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
@@ -2271,6 +2527,7 @@ fun TraVerseAppRoot(
                 RideHudActiveSunlightScreen(
                     hud = projectedHud,
                     signalHud = mapSignalHud,
+                    initialShowMapOverlay = debugInitialHudMapOverlay,
                     onRecenterInHud = { mapHost?.recenterInHud() },
                     onTogglePauseResume = {
                         val fallbackTitle = hudState.rideTitle.orEmpty().ifBlank { "Заезд" }
@@ -2352,11 +2609,31 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PostRideAntiCheatQuarantine -> {
                 val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
-                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures) {
-                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden, usePreviewFixtures)
+                val activeRegionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                val rideBikeName = remember(summaryState.ride?.bikeId, garageRootState.bikes, activeBikeItem) {
+                    val targetBikeId = summaryState.ride?.bikeId ?: activeBikeItem?.bike?.id
+                    garageRootState.bikes.firstOrNull { it.bike.id == targetBikeId }?.bike?.name
+                }
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures, activeRegionName, rideBikeName) {
+                    TraVerseUiProjector.projectPostRide(
+                        state = summaryState,
+                        fallbackOverridden = fallbackDescentOverridden,
+                        usePreviewFixtures = usePreviewFixtures,
+                        regionName = activeRegionName,
+                        selectedBikeLabel = rideBikeName,
+                    )
                 }
                 PostRideAntiCheatQuarantineScreen(
                     summary = summary,
+                    rideSegments = summaryState.ride?.track?.segments.orEmpty(),
+                    onUpdateRideTitle = { newTitle ->
+                        val targetId = summaryState.ride?.id ?: summary.rideId
+                        if (targetId != null) {
+                            appGraph.postRideSummaryViewModel.onIntent(
+                                PostRideSummaryIntent.UpdateRideTitle(targetId, newTitle),
+                            )
+                        }
+                    },
                     onKeepTrim = { fallbackDescentOverridden = false },
                     onOverrideDescent = {
                         if (summaryState.canOverrideDescent) {
@@ -2367,6 +2644,7 @@ fun TraVerseAppRoot(
                     },
                     onSaveAndOpenShareCard = {
                         shareStatusMessage = null
+                        capturedPostcardMapBitmap = null
                         if (summaryState.ride != null) {
                             appGraph.postRideSummaryViewModel.onIntent(
                                 PostRideSummaryIntent.PrepareExportPreview(
@@ -2397,14 +2675,21 @@ fun TraVerseAppRoot(
                         )
                     }
                 }
-                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures) {
-                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden, usePreviewFixtures)
+                val activeRegionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures, activeRegionName) {
+                    TraVerseUiProjector.projectPostRide(
+                        state = summaryState,
+                        fallbackOverridden = fallbackDescentOverridden,
+                        usePreviewFixtures = usePreviewFixtures,
+                        regionName = activeRegionName,
+                    )
                 }
                 PostRideShareCardPrivacyZoneScreen(
                     summary = summary,
                     shareStatusMessage = shareStatusMessage,
                     shareStatusTone = shareStatusTone,
                     exportPreview = summaryState.exportPreview,
+                    onMapSnapshotCaptured = { bmp -> capturedPostcardMapBitmap = bmp },
                     onSharePostcard = {
                         if (summaryState.exportPreview != null) {
                             appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.ConfirmExport)
@@ -2420,6 +2705,28 @@ fun TraVerseAppRoot(
                 val rideHistoryState by appGraph.rideHistoryViewModel.uiState.collectAsStateWithLifecycle()
                 val importState by appGraph.bulkImportViewModel.uiState.collectAsStateWithLifecycle()
                 val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                LaunchedEffect(rideHistoryState.allSummaries) {
+                    val missingIds = rideHistoryState.allSummaries
+                        .map { it.id }
+                        .filter { it !in rideSilhouettes }
+                        .take(40)
+                    if (missingIds.isNotEmpty()) {
+                        val loaded = withContext(Dispatchers.IO) {
+                            buildMap<UuidV7, List<List<Pair<Float, Float>>>> {
+                                for (id in missingIds) {
+                                    val ride = runCatching { appGraph.storage.getRideById(id) }.getOrNull()
+                                    val segs = ride?.track?.segments.orEmpty()
+                                    if (segs.isNotEmpty()) {
+                                        put(id, RideSilhouetteBuilder.buildNormalizedSilhouette(segs))
+                                    }
+                                }
+                            }
+                        }
+                        if (loaded.isNotEmpty()) {
+                            rideSilhouettes = rideSilhouettes + loaded
+                        }
+                    }
+                }
                 val territoryDashboard = remember(territoryEvaluation, regionName, activePrivacyZoneCount) {
                     TraVerseUiProjector.projectTerritoryDashboard(
                         evaluation = territoryEvaluation,
@@ -2430,6 +2737,7 @@ fun TraVerseAppRoot(
                 JournalLogbookScreen(
                     rideHistory = rideHistoryState,
                     territoryDashboard = territoryDashboard,
+                    rideSilhouettes = rideSilhouettes,
                     onQuickImportFile = {
                         if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
                             importReadErrorMessage = null
@@ -2492,6 +2800,9 @@ fun TraVerseAppRoot(
                     },
                     onSelectSpeed = { speed ->
                         appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.SetPlaybackSpeed(speed))
+                    },
+                    onSelectPeriodFilter = { filter ->
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.SetPeriodFilter(filter))
                     },
                     onShareEraPostcard = {
                         timeLapseStatusMessage = null
@@ -2557,6 +2868,11 @@ fun TraVerseAppRoot(
                         rideDetailStatusMessage = null
                         appGraph.rideDetailViewModel.onIntent(RideDetailIntent.DeleteRide)
                     },
+                    onRepeatRoute = { reverse ->
+                        appGraph.rideDetailViewModel.onIntent(RideDetailIntent.RepeatRideAsRoute(reverse = reverse))
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
+                    sampleElevationAt = appGraph.rideDetailViewModel::sampleElevationAt,
                 )
             }
 
@@ -2655,6 +2971,12 @@ fun TraVerseAppRoot(
                     privacySubtitleOverride = settingsPrivacyStatus.settingsSubtitleRu,
                     diagnosticsStatusMessage = diagnosticsStatusMessage,
                     diagnosticsStatusTone = diagnosticsStatusTone,
+                    autoPauseEnabled = autoPauseEnabled,
+                    onToggleAutoPause = { enabled ->
+                        autoPauseEnabled = enabled
+                        appGraph.localPreferences.isAutoPauseEnabled = enabled
+                        appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.SetAutoPauseEnabled(enabled))
+                    },
                     onSelectTheme = selectAppTheme,
                     onOpenOfflinePacks = {
                         questExportStatusMessage = null

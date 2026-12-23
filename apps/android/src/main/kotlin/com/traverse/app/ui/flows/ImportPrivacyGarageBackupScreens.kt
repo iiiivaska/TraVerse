@@ -1434,6 +1434,8 @@ fun SettingsHubScreen(
     onOpenBackup: () -> Unit,
     onOpenPaywall: () -> Unit,
     onExportDiagnostics: () -> Unit = {},
+    autoPauseEnabled: Boolean = true,
+    onToggleAutoPause: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -1529,6 +1531,50 @@ fun SettingsHubScreen(
                         subtitle = privacySubtitle,
                         onClick = onOpenPrivacyZones,
                     )
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(
+                            start = theme.metrics.spacingLg + theme.metrics.spacingXl + theme.metrics.spacingMd,
+                        ),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = theme.metrics.touchHudSecondary)
+                            .clickable { onToggleAutoPause(!autoPauseEnabled) }
+                            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Pause,
+                            size = theme.metrics.spacingXl,
+                            tint = theme.colors.inkPrimary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Автопауза на светофорах",
+                                style = theme.typography.bodyPrimary.textStyle,
+                                color = theme.colors.inkPrimary,
+                            )
+                            Text(
+                                text = "Ставит таймер на паузу при остановке и сам продолжает движение",
+                                style = theme.typography.bodySecondary.textStyle,
+                                color = theme.colors.inkSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = autoPauseEnabled,
+                            onCheckedChange = onToggleAutoPause,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = theme.colors.inkOnAccent,
+                                checkedTrackColor = theme.colors.accentPrimary,
+                                uncheckedThumbColor = theme.colors.inkTertiary,
+                                uncheckedTrackColor = theme.colors.surfaceElevated,
+                            ),
+                        )
+                    }
                 }
             }
         }

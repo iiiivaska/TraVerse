@@ -219,6 +219,7 @@ object AndroidPostcardRenderer {
         snapshot: UnifiedExportSnapshot,
         theme: TvTheme = TvTheme.AtlasDark,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
+        mapSnapshotBitmap: Bitmap? = null,
     ): Bitmap? {
         val width = PostcardGeometryLayout.POSTCARD_WIDTH_PX
         val height = PostcardGeometryLayout.POSTCARD_HEIGHT_PX
@@ -239,7 +240,7 @@ object AndroidPostcardRenderer {
             mapHeight = mapRect.height(),
         )
         val canvas = Canvas(bitmap)
-        drawPostcard(canvas, width.toFloat(), height.toFloat(), mapRect, spec, palette)
+        drawPostcard(canvas, width.toFloat(), height.toFloat(), mapRect, spec, palette, mapSnapshotBitmap)
         return bitmap
     }
 
@@ -251,6 +252,7 @@ object AndroidPostcardRenderer {
         snapshot: UnifiedExportSnapshot,
         theme: TvTheme = TvTheme.AtlasDark,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
+        mapSnapshotBitmap: Bitmap? = null,
     ): File? {
         val bitmap = render9x16Bitmap(
             rideTitle = rideTitle,
@@ -259,6 +261,7 @@ object AndroidPostcardRenderer {
             snapshot = snapshot,
             theme = theme,
             activePrivacyZoneCount = activePrivacyZoneCount,
+            mapSnapshotBitmap = mapSnapshotBitmap,
         ) ?: return null
         return try {
             val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
@@ -282,6 +285,7 @@ object AndroidPostcardRenderer {
         mapRect: RectF,
         spec: PostcardRenderSpec,
         palette: PostcardPalette,
+        mapSnapshotBitmap: Bitmap? = null,
     ) {
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -308,83 +312,108 @@ object AndroidPostcardRenderer {
         val badgeWidth = monoBold.measureText(spec.headerBadgeText)
         canvas.drawText(spec.headerBadgeText, headerRect.right - badgeWidth - 32f, headerRect.centerY() + 10f, monoBold)
 
-        // Map card surface
+        // Map card surface (real MapLibre snapshot when captured; fallback grid only in headless unit tests)
         fillPaint.color = palette.cardArgb
         canvas.drawRoundRect(mapRect, 36f, 36f, fillPaint)
+
+        val hasRealSnapshot = mapSnapshotBitmap != null && !mapSnapshotBitmap.isRecycled &&
+            mapSnapshotBitmap.width > 0 && mapSnapshotBitmap.height > 0
+        if (hasRealSnapshot) {
+            val bmp = mapSnapshotBitmap!!
+            val saveCount = canvas.save()
+            val clipPath = Path().apply { addRoundRect(mapRect, 36f, 36f, Path.Direction.CW) }
+            canvas.clipPath(clipPath)
+            val srcRatio = bmp.width.toFloat() / bmp.height.toFloat()
+            val dstRatio = mapRect.width() / mapRect.height()
+            val srcRect = if (srcRatio > dstRatio) {
+                val cropW = (bmp.height * dstRatio).roundToInt().coerceIn(1, bmp.width)
+                val leftPx = (bmp.width - cropW) / 2
+                android.graphics.Rect(leftPx, 0, leftPx + cropW, bmp.height)
+            } else {
+                val cropH = (bmp.width / dstRatio).roundToInt().coerceIn(1, bmp.height)
+                val topPx = (bmp.height - cropH) / 2
+                android.graphics.Rect(0, topPx, bmp.width, topPx + cropH)
+            }
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bmp, srcRect, mapRect, bitmapPaint)
+            canvas.restoreToCount(saveCount)
+        } else {
+            // Subtle cartographic grid fallback (headless unit tests)
+            val cols = 6
+            val rows = 8
+            strokePaint.color = palette.borderArgb
+            strokePaint.strokeWidth = 1.5f
+            for (c in 1 until cols) {
+                val x = mapRect.left + mapRect.width() * (c.toFloat() / cols.toFloat())
+                canvas.drawLine(x, mapRect.top + 16f, x, mapRect.bottom - 16f, strokePaint)
+            }
+            for (r in 1 until rows) {
+                val y = mapRect.top + mapRect.height() * (r.toFloat() / rows.toFloat())
+                canvas.drawLine(mapRect.left + 16f, y, mapRect.right - 16f, y, strokePaint)
+            }
+        }
         strokePaint.color = palette.borderArgb
         strokePaint.strokeWidth = 3f
         strokePaint.pathEffect = null
         canvas.drawRoundRect(mapRect, 36f, 36f, strokePaint)
 
-        // Subtle cartographic grid inside map card
-        val cols = 6
-        val rows = 8
-        strokePaint.color = palette.borderArgb
-        strokePaint.strokeWidth = 1.5f
-        for (c in 1 until cols) {
-            val x = mapRect.left + mapRect.width() * (c.toFloat() / cols.toFloat())
-            canvas.drawLine(x, mapRect.top + 16f, x, mapRect.bottom - 16f, strokePaint)
-        }
-        for (r in 1 until rows) {
-            val y = mapRect.top + mapRect.height() * (r.toFloat() / rows.toFloat())
-            canvas.drawLine(mapRect.left + 16f, y, mapRect.right - 16f, y, strokePaint)
-        }
-
-        // Clipped Privacy Zone circle indicators (strictly when >= 1 active zone exists)
-        if (spec.showPrivacyZoneChip) {
-            val markers = spec.geometry.gapMarkers.ifEmpty {
-                listOf(PostcardCanvasPoint(mapRect.left + mapRect.width() * 0.28f, mapRect.top + mapRect.height() * 0.68f))
-            }
-            val zoneRadius = 86f
-            for (center in markers) {
-                fillPaint.color = palette.privacyFillArgb
-                canvas.drawCircle(center.x, center.y, zoneRadius, fillPaint)
-                strokePaint.color = palette.privacyStrokeArgb
-                strokePaint.strokeWidth = 4f
-                strokePaint.pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
-                canvas.drawCircle(center.x, center.y, zoneRadius, strokePaint)
-            }
-            strokePaint.pathEffect = null
-        }
-
-        // Draw each masked <trkseg> independently (ZERO bridging chords across clipped Privacy Zones)
-        for (segment in spec.geometry.segments) {
-            if (segment.size >= 2) {
-                val path = Path().apply {
-                    moveTo(segment[0].x, segment[0].y)
-                    for (idx in 1 until segment.size) {
-                        lineTo(segment[idx].x, segment[idx].y)
-                    }
+        // When rendering fallback without a MapLibre snapshot, draw projected segments + privacy ring directly.
+        if (!hasRealSnapshot) {
+            if (spec.showPrivacyZoneChip) {
+                val markers = spec.geometry.gapMarkers.ifEmpty {
+                    listOf(PostcardCanvasPoint(mapRect.left + mapRect.width() * 0.28f, mapRect.top + mapRect.height() * 0.68f))
                 }
-                strokePaint.color = palette.haloArgb
-                strokePaint.strokeWidth = 22f
-                canvas.drawPath(path, strokePaint)
-
-                strokePaint.color = palette.corridorArgb
-                strokePaint.strokeWidth = 13f
-                canvas.drawPath(path, strokePaint)
-            } else if (segment.size == 1) {
-                fillPaint.color = palette.corridorArgb
-                canvas.drawCircle(segment[0].x, segment[0].y, 12f, fillPaint)
+                val zoneRadius = 86f
+                for (center in markers) {
+                    fillPaint.color = palette.privacyFillArgb
+                    canvas.drawCircle(center.x, center.y, zoneRadius, fillPaint)
+                    strokePaint.color = palette.privacyStrokeArgb
+                    strokePaint.strokeWidth = 4f
+                    strokePaint.pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
+                    canvas.drawCircle(center.x, center.y, zoneRadius, strokePaint)
+                }
+                strokePaint.pathEffect = null
             }
-        }
 
-        // Start & finish pins on surviving segments
-        val firstSegment = spec.geometry.segments.firstOrNull()
-        val lastSegment = spec.geometry.segments.lastOrNull()
-        if (firstSegment != null && firstSegment.isNotEmpty()) {
-            val startPt = firstSegment.first()
-            fillPaint.color = palette.haloArgb
-            canvas.drawCircle(startPt.x, startPt.y, 18f, fillPaint)
-            fillPaint.color = palette.corridorArgb
-            canvas.drawCircle(startPt.x, startPt.y, 11f, fillPaint)
-        }
-        if (lastSegment != null && lastSegment.isNotEmpty()) {
-            val endPt = lastSegment.last()
-            fillPaint.color = palette.haloArgb
-            canvas.drawCircle(endPt.x, endPt.y, 20f, fillPaint)
-            fillPaint.color = palette.accentAmberArgb
-            canvas.drawCircle(endPt.x, endPt.y, 13f, fillPaint)
+            // Draw each masked <trkseg> independently (ZERO bridging chords across clipped Privacy Zones)
+            for (segment in spec.geometry.segments) {
+                if (segment.size >= 2) {
+                    val path = Path().apply {
+                        moveTo(segment[0].x, segment[0].y)
+                        for (idx in 1 until segment.size) {
+                            lineTo(segment[idx].x, segment[idx].y)
+                        }
+                    }
+                    strokePaint.color = palette.haloArgb
+                    strokePaint.strokeWidth = 22f
+                    canvas.drawPath(path, strokePaint)
+
+                    strokePaint.color = palette.corridorArgb
+                    strokePaint.strokeWidth = 13f
+                    canvas.drawPath(path, strokePaint)
+                } else if (segment.size == 1) {
+                    fillPaint.color = palette.corridorArgb
+                    canvas.drawCircle(segment[0].x, segment[0].y, 12f, fillPaint)
+                }
+            }
+
+            // Start & finish pins on surviving segments
+            val firstSegment = spec.geometry.segments.firstOrNull()
+            val lastSegment = spec.geometry.segments.lastOrNull()
+            if (firstSegment != null && firstSegment.isNotEmpty()) {
+                val startPt = firstSegment.first()
+                fillPaint.color = palette.haloArgb
+                canvas.drawCircle(startPt.x, startPt.y, 18f, fillPaint)
+                fillPaint.color = palette.corridorArgb
+                canvas.drawCircle(startPt.x, startPt.y, 11f, fillPaint)
+            }
+            if (lastSegment != null && lastSegment.isNotEmpty()) {
+                val endPt = lastSegment.last()
+                fillPaint.color = palette.haloArgb
+                canvas.drawCircle(endPt.x, endPt.y, 20f, fillPaint)
+                fillPaint.color = palette.accentAmberArgb
+                canvas.drawCircle(endPt.x, endPt.y, 13f, fillPaint)
+            }
         }
 
         // Conditional Privacy Zone chip inside map card

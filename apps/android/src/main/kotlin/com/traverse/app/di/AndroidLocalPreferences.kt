@@ -224,6 +224,14 @@ class AndroidLocalPreferences(
             store.putBoolean(KEY_HUD_VOICE_ENABLED, value)
         }
 
+    var isAutoPauseEnabled: Boolean
+        @Synchronized
+        get() = store.getBoolean(KEY_AUTO_PAUSE_ENABLED, defaultValue = true)
+        @Synchronized
+        set(value) {
+            store.putBoolean(KEY_AUTO_PAUSE_ENABLED, value)
+        }
+
     var themeSelection: AppThemeSelection
         @Synchronized
         get() = AppThemeSelection.fromStorageCode(store.getString(KEY_THEME_SELECTION))
@@ -259,6 +267,7 @@ class AndroidLocalPreferences(
         const val KEY_ONBOARDING_COMPLETED: String = "traverse.onboarding.completed.v1"
         const val KEY_ACTIVE_REGION_PACK_ID: String = "traverse.active.region_pack_id.v1"
         const val KEY_HUD_VOICE_ENABLED: String = "traverse.hud.voice_enabled.v1"
+        const val KEY_AUTO_PAUSE_ENABLED: String = "traverse.hud.auto_pause_enabled.v1"
         const val KEY_THEME_SELECTION: String = "traverse.ui.theme_selection.v1"
         const val KEY_ROUTING_ROAD_PREF: String = "traverse.routing.road_pref.v1"
         const val KEY_ROUTING_OPT_MODE: String = "traverse.routing.opt_mode.v1"

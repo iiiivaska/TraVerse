@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -107,7 +108,7 @@ class AndroidRideNotificationUpdateController(
             elapsedActiveMs = effectiveElapsedMs,
             nowEpochMs = nowEpochMs,
             distanceMeters = hudState.distanceMeters,
-            speedMps = if (badge == LiveRidePhaseBadge.RECORDING) hudState.currentSpeedMps else 0.0,
+            speedMps = if (badge == LiveRidePhaseBadge.RECORDING && !hudState.isAutoPaused) hudState.currentSpeedMps else 0.0,
             newHexCount = hudState.newHexCount,
             nextManeuver = routeProgress?.nextManeuver,
             distanceToNextManeuverMeters = routeProgress?.distanceToNextManeuverMeters,
@@ -118,7 +119,9 @@ class AndroidRideNotificationUpdateController(
             ?.let { (nowMonoMs - it).coerceAtLeast(0L) }
             ?: Long.MAX_VALUE
 
-        val shouldPush = force || LiveTelemetryUpdatePolicy.shouldPushUpdate(
+        val safeManeuverChanged = hudState.lockScreenSafeManeuverText != lastPushedLockScreenManeuverText ||
+            hudState.isAutoPaused != lastPushedAutoPaused
+        val shouldPush = force || safeManeuverChanged || LiveTelemetryUpdatePolicy.shouldPushUpdate(
             previous = lastPushedSnapshot,
             next = snapshot,
             previousDistanceMeters = lastPushedDistanceMeters,
@@ -130,13 +133,24 @@ class AndroidRideNotificationUpdateController(
         lastPushedSnapshot = snapshot
         lastPushedDistanceMeters = hudState.distanceMeters
         lastPushedAtMonoMs = nowMonoMs
-        return TraVerseRideRecordingService.buildNotificationModel(snapshot)
+        lastPushedLockScreenManeuverText = hudState.lockScreenSafeManeuverText
+        lastPushedAutoPaused = hudState.isAutoPaused
+        return TraVerseRideRecordingService.buildNotificationModel(
+            snapshot = snapshot,
+            lockScreenSafeManeuverText = hudState.lockScreenSafeManeuverText,
+            isAutoPaused = hudState.isAutoPaused,
+        )
     }
+
+    private var lastPushedLockScreenManeuverText: String? = null
+    private var lastPushedAutoPaused: Boolean = false
 
     fun reset(resetActiveTimer: Boolean = true) {
         lastPushedSnapshot = null
         lastPushedDistanceMeters = 0.0
         lastPushedAtMonoMs = null
+        lastPushedLockScreenManeuverText = null
+        lastPushedAutoPaused = false
         if (resetActiveTimer) {
             activeTimer.onStateChanged(RideRecordingPhase.IDLE, startedAtMs = null, nowMonoMs = 0L)
         }
@@ -148,6 +162,7 @@ class TraVerseRideRecordingService : Service() {
     private val locationController by lazy { AndroidLocationFeedController(applicationContext) }
     private val notificationController = AndroidRideNotificationUpdateController(activeTimer = sharedRideHudActiveTimer)
     private var telemetryObserverJob: Job? = null
+    private var routingLeaseJob: Job? = null
     private var isForegroundPromoted: Boolean = false
     private var isGpsListening: Boolean = false
 
@@ -251,6 +266,7 @@ class TraVerseRideRecordingService : Service() {
     override fun onDestroy() {
         telemetryObserverJob?.cancel()
         telemetryObserverJob = null
+        releaseScreenOffRoutingLease()
         val hudState = (application as? TraVerseApplication)?.appGraph?.activeRideHudViewModel?.uiState?.value
         if (hudState?.phase == RideRecordingPhase.PAUSED) {
             sharedRideHudActiveTimer.onStateChanged(
@@ -320,6 +336,7 @@ class TraVerseRideRecordingService : Service() {
             }.collect { (hudState, routeProgress, bikeProfile) ->
                 when (hudState.phase) {
                     RideRecordingPhase.RECORDING -> {
+                        syncScreenOffRoutingLease(appGraph, hudState)
                         if (!locationController.hasAnyLocationPermission() ||
                             !locationController.hasForegroundLocationServicePermission()
                         ) {
@@ -329,7 +346,8 @@ class TraVerseRideRecordingService : Service() {
                             )
                             return@collect
                         }
-                        if (!isGpsListening && !ensureGpsListening(appGraph)) {
+                        // INVARIANT: Keep GPS listener ACTIVE during AUTO_PAUSED (phase == RECORDING, isAutoPaused == true) so automatic resume at >= 1.8 m/s works with screen off.
+                        if (shouldKeepGpsListening(hudState) && !isGpsListening && !ensureGpsListening(appGraph)) {
                             handlePermissionLossOrBlockedStart(
                                 appGraph = appGraph,
                                 snapshot = locationController.readPermissionSnapshot(isAppInForeground = false),
@@ -346,8 +364,11 @@ class TraVerseRideRecordingService : Service() {
                     }
 
                     RideRecordingPhase.PAUSED -> {
-                        // INVARIANT: Stop GPS fixes immediately while PAUSED, but keep FGS alive so lock-screen Resume avoids API 34+ ForegroundServiceStartNotAllowedException.
-                        stopGpsListening()
+                        releaseScreenOffRoutingLease()
+                        // INVARIANT: Stop GPS fixes immediately while manually PAUSED, but keep FGS alive so lock-screen Resume avoids API 34+ ForegroundServiceStartNotAllowedException.
+                        if (!shouldKeepGpsListening(hudState)) {
+                            stopGpsListening()
+                        }
                         if (!locationController.hasAnyLocationPermission() ||
                             !locationController.hasForegroundLocationServicePermission()
                         ) {
@@ -370,6 +391,7 @@ class TraVerseRideRecordingService : Service() {
                     RideRecordingPhase.FINALIZING,
                     RideRecordingPhase.SUMMARY,
                     -> {
+                        releaseScreenOffRoutingLease()
                         stopRecordingAndSelf()
                     }
                 }
@@ -406,6 +428,28 @@ class TraVerseRideRecordingService : Service() {
         )
         isGpsListening = listening
         return listening
+    }
+
+    private fun syncScreenOffRoutingLease(
+        appGraph: TraVerseAppGraph,
+        hudState: ActiveRideHudUiState,
+    ) {
+        if (shouldHoldScreenOffRoutingLease(hudState)) {
+            if (routingLeaseJob?.isActive == true) return
+            // INVARIANT: Hold foregroundRouting lease inside FGS while RECORDING with an active route so locking the screen never closes Valhalla mid-ride.
+            routingLeaseJob = serviceScope.launch {
+                appGraph.foregroundRouting.whileInUse {
+                    awaitCancellation()
+                }
+            }
+        } else {
+            releaseScreenOffRoutingLease()
+        }
+    }
+
+    private fun releaseScreenOffRoutingLease() {
+        routingLeaseJob?.cancel()
+        routingLeaseJob = null
     }
 
     private fun stopGpsListening() {
@@ -504,6 +548,7 @@ class TraVerseRideRecordingService : Service() {
     ) {
         telemetryObserverJob?.cancel()
         telemetryObserverJob = null
+        releaseScreenOffRoutingLease()
         if (preservePausedTimer) {
             sharedRideHudActiveTimer.onStateChanged(
                 phase = RideRecordingPhase.PAUSED,
@@ -652,30 +697,46 @@ class TraVerseRideRecordingService : Service() {
         // INVARIANT: Shared synchronized active-ride timer keeps Lock-Screen notification chronometer and Active Ride HUD elapsed time in sync across ON_STOP pauses and Activity recreation.
         internal val sharedRideHudActiveTimer: RideHudActiveTimer = RideHudActiveTimer()
 
-        // INVARIANT: ADR-003 & ADR-006 — zero GPS coordinates, hex IDs, or PII in notification text.
+        // INVARIANT: ADR-003 & ADR-006 — zero GPS coordinates, hex IDs, street names, or PII in notification text.
         fun buildPrivacySafeNotificationContent(): Pair<String, String> =
             "Запись заезда" to "Офлайн-запись на устройстве"
 
-        fun buildNotificationModel(snapshot: RideLiveTelemetrySnapshot): AndroidRideNotificationModel {
+        fun shouldHoldScreenOffRoutingLease(hudState: ActiveRideHudUiState): Boolean =
+            hudState.phase == RideRecordingPhase.RECORDING && hudState.activeRoute != null
+
+        fun shouldKeepGpsListening(hudState: ActiveRideHudUiState): Boolean =
+            hudState.phase == RideRecordingPhase.RECORDING || hudState.gpsListeningRequired
+
+        fun buildNotificationModel(
+            snapshot: RideLiveTelemetrySnapshot,
+            lockScreenSafeManeuverText: String? = null,
+            isAutoPaused: Boolean = false,
+        ): AndroidRideNotificationModel {
             val isRecording = snapshot.phase == LiveRidePhaseBadge.RECORDING
             val isPaused = snapshot.phase == LiveRidePhaseBadge.PAUSED
-            val title = formatRichNotificationTitle(snapshot)
+            val title = formatRichNotificationTitle(
+                snapshot = snapshot,
+                lockScreenSafeManeuverText = lockScreenSafeManeuverText,
+                isAutoPaused = isAutoPaused,
+            )
             val collapsedText = formatRichNotificationMetricsLine(snapshot)
             val bikeLabel = formatHumanBikeProfileRu(snapshot.bikeProfileTagRu)
-            val statusDetail = when (snapshot.phase) {
-                LiveRidePhaseBadge.RECORDING -> "Офлайн-запись на устройстве"
-                LiveRidePhaseBadge.PAUSED -> "Запись на паузе"
-                LiveRidePhaseBadge.FINALIZING -> "Сохранение маршрута"
+            val statusDetail = when {
+                isRecording && isAutoPaused -> "Автопауза · GPS активен"
+                snapshot.phase == LiveRidePhaseBadge.RECORDING -> "Офлайн-запись на устройстве"
+                snapshot.phase == LiveRidePhaseBadge.PAUSED -> "Запись на паузе"
+                else -> "Сохранение маршрута"
             }
             val expandedText = "$collapsedText\n$bikeLabel · $statusDetail"
+            val runChronometer = isRecording && !isAutoPaused
 
             return AndroidRideNotificationModel(
                 title = title,
                 collapsedText = collapsedText,
                 expandedText = expandedText,
-                usesChronometer = isRecording,
-                showWhen = isRecording,
-                whenEpochMs = if (isRecording) snapshot.chronometerBaseEpochMs else null,
+                usesChronometer = runChronometer,
+                showWhen = runChronometer,
+                whenEpochMs = if (runChronometer) snapshot.chronometerBaseEpochMs else null,
                 primaryActionLabel = if (isPaused) "Продолжить" else "Пауза",
                 primaryActionIntentAction = if (isPaused) ACTION_RESUME else ACTION_PAUSE,
                 openHudActionLabel = "Открыть HUD",
@@ -687,16 +748,28 @@ class TraVerseRideRecordingService : Service() {
             )
         }
 
-        fun formatRichNotificationTitle(snapshot: RideLiveTelemetrySnapshot): String = when (snapshot.phase) {
+        fun formatRichNotificationTitle(
+            snapshot: RideLiveTelemetrySnapshot,
+            lockScreenSafeManeuverText: String? = null,
+            isAutoPaused: Boolean = false,
+        ): String = when (snapshot.phase) {
             LiveRidePhaseBadge.PAUSED -> "Пауза · ${snapshot.elapsedStaticText}"
             LiveRidePhaseBadge.FINALIZING -> "Сохранение заезда · ${snapshot.elapsedStaticText}"
             LiveRidePhaseBadge.RECORDING -> {
-                if (snapshot.maneuverSymbol == LiveManeuverSymbol.FREE_RIDE) {
-                    "Запись заезда"
+                if (isAutoPaused) {
+                    "Автопауза · ${snapshot.elapsedStaticText}"
                 } else {
-                    val maneuverText = formatHumanManeuverRu(snapshot.maneuverSymbol)
-                    val distText = formatHumanMetricUnit(snapshot.maneuverDistanceText)
-                    if (distText.isNotEmpty()) "$distText · $maneuverText" else maneuverText
+                    val safeOdin = lockScreenSafeManeuverText?.trim()?.takeIf { it.isNotEmpty() }
+                    if (safeOdin != null) {
+                        // INVARIANT: ADR-003/ADR-006 — lockScreenSafeManeuverText contains ONLY icon-safe direction + distance, NEVER street names.
+                        safeOdin
+                    } else if (snapshot.maneuverSymbol == LiveManeuverSymbol.FREE_RIDE) {
+                        "Запись заезда"
+                    } else {
+                        val maneuverText = formatHumanManeuverRu(snapshot.maneuverSymbol)
+                        val distText = formatHumanMetricUnit(snapshot.maneuverDistanceText)
+                        if (distText.isNotEmpty()) "$distText · $maneuverText" else maneuverText
+                    }
                 }
             }
         }

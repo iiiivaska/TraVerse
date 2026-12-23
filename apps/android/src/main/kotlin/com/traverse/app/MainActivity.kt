@@ -25,15 +25,23 @@ import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.OdinManeuverType
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.Route
+import com.traverse.domain.model.RouteManeuver
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
+import com.traverse.presentation.atlas.AtlasMapIntent
+import com.traverse.presentation.ride.ActiveRideHudIntent
+import com.traverse.presentation.summary.PostRideSummaryIntent
+import com.traverse.presentation.summary.PostRideSummaryModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
@@ -44,6 +52,13 @@ class MainActivity : ComponentActivity() {
     private var requestedSeedPr6Fixture by mutableStateOf(false)
     private var requestedSeedRideHistoryFixture by mutableStateOf(false)
     private var requestedDebugCamera by mutableStateOf<DebugCameraOverride?>(null)
+    private var requestedActivePackId by mutableStateOf<String?>(null)
+    private var requestedDebugSearchQuery by mutableStateOf<String?>(null)
+    private var requestedDebugSavedRoutesSheet by mutableStateOf(false)
+    private var requestedDebugRouteBuilderScrub by mutableStateOf(false)
+    private var requestedDebugHudShowcase by mutableStateOf(false)
+    private var requestedDebugPostRideClean by mutableStateOf(false)
+    private var requestedDebugPostcardShare by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,11 +67,19 @@ class MainActivity : ComponentActivity() {
         applyDebugRouteIntent(intent)
         val appGraph = (application as TraVerseApplication).appGraph
         applyDebugVisualPresetIfDebuggable(intent, appGraph)
+        if (!requestedActivePackId.isNullOrBlank()) {
+            applyDebugActivePackIfDebuggable(appGraph, requestedActivePackId!!)
+        }
         if (requestedSeedPr6Fixture) {
             seedDebugPr6FixtureIfNeeded(appGraph)
         }
         if (requestedSeedRideHistoryFixture) {
             seedDebugRideHistoryFixtureIfNeeded(appGraph)
+        }
+        if (requestedDebugSavedRoutesSheet || requestedDebugRouteBuilderScrub ||
+            requestedDebugHudShowcase || requestedDebugPostRideClean || requestedDebugPostcardShare
+        ) {
+            applyDebugV21ShowcaseIfDebuggable(appGraph)
         }
 
         setContent {
@@ -76,6 +99,10 @@ class MainActivity : ComponentActivity() {
                     initialThemeOverride = requestedThemeOverride,
                     usePreviewFixtures = requestedPreviewFixtures,
                     openActiveHudRequestToken = openActiveHudRequestToken,
+                    debugInitialSavedRoutesSheet = requestedDebugSavedRoutesSheet,
+                    debugInitialScrubFraction = if (requestedDebugRouteBuilderScrub) 0.45f else null,
+                    debugInitialHudMapOverlay = requestedDebugHudShowcase,
+                    debugInitialSearchQuery = requestedDebugSearchQuery,
                     onActiveThemeChanged = { mode ->
                         val useLightBars = mode != TvThemeMode.AtlasDark
                         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -130,6 +157,13 @@ class MainActivity : ComponentActivity() {
         requestedPreviewFixtures = intent.getBooleanExtra(EXTRA_PREVIEW_FIXTURES, false)
         requestedSeedPr6Fixture = intent.getBooleanExtra(EXTRA_SEED_PR6_FIXTURE, false)
         requestedSeedRideHistoryFixture = intent.getBooleanExtra(EXTRA_SEED_RIDE_HISTORY_FIXTURE, false)
+        requestedActivePackId = intent.getStringExtra(EXTRA_ACTIVE_PACK_ID)?.trim()?.takeIf { it.isNotEmpty() }
+        requestedDebugSearchQuery = intent.getStringExtra(EXTRA_DEBUG_SEARCH_QUERY)?.trim()?.takeIf { it.isNotEmpty() }
+        requestedDebugSavedRoutesSheet = intent.getBooleanExtra(EXTRA_DEBUG_SAVED_ROUTES_SHEET, false)
+        requestedDebugRouteBuilderScrub = intent.getBooleanExtra(EXTRA_DEBUG_ROUTE_BUILDER_SCRUB, false)
+        requestedDebugHudShowcase = intent.getBooleanExtra(EXTRA_DEBUG_HUD_SHOWCASE, false)
+        requestedDebugPostRideClean = intent.getBooleanExtra(EXTRA_DEBUG_POST_RIDE_CLEAN, false)
+        requestedDebugPostcardShare = intent.getBooleanExtra(EXTRA_DEBUG_POSTCARD_SHARE, false)
         val camLat = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LAT, Double.NaN)
         val camLon = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LON, Double.NaN)
         val camZoom = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_ZOOM, Double.NaN)
@@ -431,6 +465,163 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun applyDebugActivePackIfDebuggable(
+        appGraph: com.traverse.app.di.TraVerseAppGraph,
+        packId: String,
+    ) {
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) return
+        appGraph.localPreferences.activeRegionPackId = packId
+        runBlocking {
+            val packDir = java.io.File(appGraph.regionPacksRoot, packId)
+            val meta = com.traverse.app.di.RegionPackManifestParser.parseInstalledDirectory(packDir)
+            if (meta != null) {
+                appGraph.regionPackInstallCoordinator.persistInstalledPack(meta)
+            }
+            appGraph.regionPackInstallCoordinator.activateInstalledPack(packId)
+        }
+    }
+
+    private fun applyDebugV21ShowcaseIfDebuggable(
+        appGraph: com.traverse.app.di.TraVerseAppGraph,
+    ) {
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) return
+        runBlocking {
+            val nowMs = appGraph.clock.nowEpochMs()
+            if (requestedDebugSavedRoutesSheet || requestedDebugRouteBuilderScrub) {
+                val sampleGpx = """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <gpx version="1.1"><trk><name>Набережные и Парк Горького</name><trkseg>
+                    <trkpt lat="55.7313" lon="37.6001"><ele>128</ele></trkpt>
+                    <trkpt lat="55.7270" lon="37.5917"><ele>134</ele></trkpt>
+                    <trkpt lat="55.7220" lon="37.5824"><ele>142</ele></trkpt>
+                    <trkpt lat="55.7186" lon="37.5744"><ele>156</ele></trkpt>
+                    <trkpt lat="55.7130" lon="37.5648"><ele>149</ele></trkpt>
+                    <trkpt lat="55.7115" lon="37.5551"><ele>138</ele></trkpt>
+                    </trkseg></trk></gpx>
+                """.trimIndent()
+                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+                delay(150L)
+                val existingSaved = appGraph.atlasMapViewModel.uiState.value.savedRoutes
+                if (existingSaved.none { it.title == "Набережные и Парк Горького" }) {
+                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ImportGpxForNavigation(sampleGpx))
+                    delay(200L)
+                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SaveCurrentPlannedRoute("Набережные и Парк Горького"))
+                    delay(150L)
+                } else if (requestedDebugRouteBuilderScrub) {
+                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ImportGpxForNavigation(sampleGpx))
+                    delay(200L)
+                }
+                if (requestedDebugRouteBuilderScrub) {
+                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.EnterExactRouteBuilder)
+                }
+            }
+            if (requestedDebugHudShowcase) {
+                val poly = com.traverse.domain.quest.QuestRouteMetricsCalculator.encodePolyline(
+                    listOf(
+                        GeoCoordinate(55.7313, 37.6001),
+                        GeoCoordinate(55.7332, 37.6030),
+                        GeoCoordinate(55.7341, 37.6038),
+                        GeoCoordinate(55.7364, 37.6020),
+                        GeoCoordinate(55.7380, 37.6010),
+                    ),
+                )
+                val odinRoute = Route(
+                    id = appGraph.idGenerator.next(),
+                    name = "Крымская набережная",
+                    encodedPolyline = poly,
+                    distanceMeters = 14_200.0,
+                    createdAtMs = nowMs,
+                    maneuvers = listOf(
+                        RouteManeuver(
+                            type = OdinManeuverType.RIGHT,
+                            beginShapeIndex = 1,
+                            endShapeIndex = 2,
+                            lengthMeters = 112.0,
+                            timeSeconds = 18.0,
+                            streetName = "ул. Остоженка",
+                            coordinate = GeoCoordinate(55.7332, 37.6030),
+                        ),
+                        RouteManeuver(
+                            type = OdinManeuverType.LEFT,
+                            beginShapeIndex = 2,
+                            endShapeIndex = 3,
+                            lengthMeters = 280.0,
+                            timeSeconds = 36.0,
+                            streetName = "Пречистенская наб.",
+                            coordinate = GeoCoordinate(55.7341, 37.6038),
+                        ),
+                        RouteManeuver(
+                            type = OdinManeuverType.DESTINATION,
+                            beginShapeIndex = 4,
+                            endShapeIndex = 4,
+                            lengthMeters = 0.0,
+                            timeSeconds = 0.0,
+                            coordinate = GeoCoordinate(55.7380, 37.6010),
+                        ),
+                    ),
+                )
+                appGraph.activeRideHudViewModel.onIntent(
+                    ActiveRideHudIntent.StartRide(
+                        riderId = appGraph.riderId,
+                        title = "Крымская набережная",
+                        navigationRoute = odinRoute,
+                        navigationWaypoints = listOf(GeoCoordinate(55.7313, 37.6001), GeoCoordinate(55.7380, 37.6010)),
+                    ),
+                )
+                delay(150L)
+                val livePts = listOf(
+                    TrackPoint(55.7313, 37.6001, nowMs - 40_000L, altitudeMeters = 128.0, speedMps = 6.2),
+                    TrackPoint(55.7320, 37.6012, nowMs - 30_000L, altitudeMeters = 131.0, speedMps = 6.4),
+                    TrackPoint(55.7326, 37.6020, nowMs - 20_000L, altitudeMeters = 134.0, speedMps = 0.2),
+                    TrackPoint(55.7326, 37.6020, nowMs - 5_000L, altitudeMeters = 134.0, speedMps = 0.1),
+                )
+                for (pt in livePts) {
+                    val cell = runCatching { appGraph.h3.cell(GeoCoordinate(pt.latDeg, pt.lonDeg), 10) }.getOrNull()
+                    appGraph.activeRideHudViewModel.onIntent(
+                        ActiveRideHudIntent.RecordFix(point = pt, discoveredHexId = cell),
+                    )
+                }
+                delay(150L)
+            }
+            if (requestedDebugPostRideClean || requestedDebugPostcardShare) {
+                val rides = appGraph.storage.getAllRideSummaries()
+                val firstRide = rides.firstOrNull { it.distanceMeters >= 5_000.0 } ?: rides.firstOrNull()
+                if (firstRide != null) {
+                    val precomputed = PostRideSummaryModel(
+                        rideId = firstRide.id,
+                        defaultTitle = firstRide.title ?: "Набережные Москвы · Вечерний круг",
+                        newHexesCount = 24,
+                        cityPercentBefore = 18.9,
+                        cityPercentAfter = 19.2,
+                        largestClusterDelta = 12,
+                        distanceMeters = firstRide.distanceMeters,
+                        activeDurationMs = 52L * 60_000L,
+                        averageSpeedKmh = 21.8,
+                        elevationGainMeters = 194.0,
+                        overdueMaintenanceAlert = "Пора обслужить: Цепь",
+                        hasQuarantinedSegments = false,
+                        isSocialShareEligible = true,
+                    )
+                    appGraph.postRideSummaryViewModel.onIntent(
+                        PostRideSummaryIntent.LoadRide(
+                            rideId = firstRide.id,
+                            precomputedSummary = precomputed,
+                        ),
+                    )
+                    delay(200L)
+                    if (requestedDebugPostcardShare) {
+                        appGraph.postRideSummaryViewModel.onIntent(
+                            PostRideSummaryIntent.PrepareExportPreview(seed = nowMs, forSocialShare = true),
+                        )
+                        delay(200L)
+                    }
+                }
+            }
+        }
+    }
+
     companion object {
         const val EXTRA_START_SCREEN: String = "start_screen"
         const val EXTRA_THEME_MODE: String = "theme_mode"
@@ -441,5 +632,12 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEBUG_CAMERA_LAT: String = "debug_camera_lat"
         const val EXTRA_DEBUG_CAMERA_LON: String = "debug_camera_lon"
         const val EXTRA_DEBUG_CAMERA_ZOOM: String = "debug_camera_zoom"
+        const val EXTRA_ACTIVE_PACK_ID: String = "active_pack_id"
+        const val EXTRA_DEBUG_SEARCH_QUERY: String = "debug_search_query"
+        const val EXTRA_DEBUG_SAVED_ROUTES_SHEET: String = "debug_saved_routes_sheet"
+        const val EXTRA_DEBUG_ROUTE_BUILDER_SCRUB: String = "debug_route_builder_scrub"
+        const val EXTRA_DEBUG_HUD_SHOWCASE: String = "debug_hud_showcase"
+        const val EXTRA_DEBUG_POST_RIDE_CLEAN: String = "debug_post_ride_clean"
+        const val EXTRA_DEBUG_POSTCARD_SHARE: String = "debug_postcard_share"
     }
 }

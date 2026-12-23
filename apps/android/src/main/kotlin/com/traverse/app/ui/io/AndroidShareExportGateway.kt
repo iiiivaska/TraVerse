@@ -86,6 +86,7 @@ object AndroidShareExportGateway {
         theme: TvTheme = TvTheme.AtlasDark,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
         unlockedHexCount: Int = snapshot.maskedHexIds.size,
+        mapSnapshotBitmap: android.graphics.Bitmap? = null,
     ): PreparedShareArtifact {
         val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
         exportDir.mkdirs()
@@ -99,6 +100,7 @@ object AndroidShareExportGateway {
             snapshot = snapshot,
             theme = theme,
             activePrivacyZoneCount = activePrivacyZoneCount,
+            mapSnapshotBitmap = mapSnapshotBitmap,
         )
         return PreparedShareArtifact(
             gpxFile = gpxFile,

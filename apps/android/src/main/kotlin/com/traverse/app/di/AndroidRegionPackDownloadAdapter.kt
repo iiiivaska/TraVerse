@@ -68,10 +68,28 @@ object RegionPackManifestParser {
         "ru-mow-moscow" to "Москва",
         "ru-mow-moscow-center" to "Москва · Центр",
         "ru-spe-saint-petersburg" to "Санкт-Петербург",
+        "by-hm-minsk" to "Минск",
     )
 
     fun defaultDisplayNameFor(packId: String): String =
-        KNOWN_DISPLAY_NAMES[packId] ?: packId
+        KNOWN_DISPLAY_NAMES[packId]
+            ?: com.traverse.presentation.packs.RegionPackDisplayNames.localizedName(packId)
+
+    fun fallbackBBoxFor(packId: String): RegionPackCatalogBBox? {
+        val desc = com.traverse.presentation.packs.RegionPackDisplayNames.DEFAULT_FALLBACK_CATALOG
+            .firstOrNull { it.packId == packId }
+            ?: return null
+        val minLat = desc.minLatDeg ?: return null
+        val maxLat = desc.maxLatDeg ?: return null
+        val minLon = desc.minLonDeg ?: return null
+        val maxLon = desc.maxLonDeg ?: return null
+        return RegionPackCatalogBBox(
+            minLon = minLon,
+            minLat = minLat,
+            maxLon = maxLon,
+            maxLat = maxLat,
+        )
+    }
 
     fun parseFromManifestObject(
         manifestObj: JsonObject,
@@ -122,7 +140,9 @@ object RegionPackManifestParser {
             catalogEntry?.totalBytes?.coerceAtLeast(0L) ?: 0L
         }
 
-        val parsedBBox = parseOptionalBBox(manifestObj["bbox"] as? JsonObject) ?: catalogEntry?.bbox
+        val parsedBBox = parseOptionalBBox(manifestObj["bbox"] as? JsonObject)
+            ?: catalogEntry?.bbox
+            ?: fallbackBBoxFor(packId)
 
         return InstalledRegionPackMetadata(
             packId = packId,
@@ -734,5 +754,8 @@ class AndroidRegionPackDownloadAdapter(
             "routing_tar" to "routing.tar",
             "hex_index_bin_zst" to "hex_index.bin.zst",
         )
+
+        val FALLBACK_CATALOG_DESCRIPTORS: List<com.traverse.presentation.packs.RegionPackCatalogDescriptor> =
+            com.traverse.presentation.packs.RegionPackDisplayNames.DEFAULT_FALLBACK_CATALOG
     }
 }
