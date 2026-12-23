@@ -27,60 +27,81 @@ private struct HudManeuverOrFreeRideTopBar: View {
             let distanceText = Self.formatDistanceSentenceCase(rawDistance)
             let rawStreet = store.activeRide.maneuverInstructionText ?? store.atlasMap.questTitleLight
             let streetText = Self.formatInstructionSentenceCase(rawStreet)
+            let roundaboutExit = store.activeRide.roundaboutExitCount
 
-            HStack(spacing: theme.metrics.spacingMd) {
-                TvIconView(
-                    store.activeRide.maneuverIcon,
-                    size: theme.metrics.spacing2xl,
-                    color: theme.colors.hudManeuverArrow,
-                    weight: .semibold
-                )
-                .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-
-                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text(distanceText)
-                        .tvTextStyle(theme.typography.hudManeuverDistance)
-                        .foregroundStyle(theme.colors.hudManeuverInk)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-
-                    Text(streetText)
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .foregroundStyle(theme.colors.hudManeuverInk.opacity(0.86))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button {
-                    store.toggleHudMiniMap()
-                } label: {
-                    TvIconView(
-                        .map,
-                        size: theme.metrics.spacingLg,
-                        color: theme.colors.hudManeuverInk,
-                        weight: .medium,
-                        filled: store.activeRide.isMiniMapVisible
-                    )
+            VStack(spacing: theme.metrics.spacingXs) {
+                HStack(spacing: theme.metrics.spacingMd) {
+                    ZStack {
+                        TvIconView(
+                            store.activeRide.maneuverIcon,
+                            size: theme.metrics.spacing2xl,
+                            color: theme.colors.hudManeuverArrow,
+                            weight: .semibold
+                        )
+                        if roundaboutExit > 0 {
+                            Text("\(roundaboutExit)")
+                                .tvTextStyle(theme.typography.captionMetric)
+                                .fontWeight(.bold)
+                                .foregroundStyle(theme.colors.hudManeuverInk)
+                        }
+                    }
                     .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+
+                    VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                        Text(distanceText)
+                            .tvTextStyle(theme.typography.hudManeuverDistance)
+                            .foregroundStyle(theme.colors.hudManeuverInk)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+
+                        Text(streetText)
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .foregroundStyle(theme.colors.hudManeuverInk.opacity(0.86))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button {
+                        store.toggleHudMiniMap()
+                    } label: {
+                        TvIconView(
+                            .map,
+                            size: theme.metrics.spacingLg,
+                            color: theme.colors.hudManeuverInk,
+                            weight: .medium,
+                            filled: store.activeRide.isMiniMapVisible
+                        )
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.activeRide.isScreenLocked)
+                    .accessibilityLabel(store.activeRide.isMiniMapVisible ? "Скрыть карту" : "Показать карту")
                 }
-                .buttonStyle(.plain)
-                .disabled(store.activeRide.isScreenLocked)
-                .accessibilityLabel(store.activeRide.isMiniMapVisible ? "Скрыть карту" : "Показать карту")
+                .padding(.horizontal, theme.metrics.spacingLg)
+                .padding(.vertical, theme.metrics.spacingMd)
+                .frame(maxWidth: .infinity, minHeight: theme.metrics.touchHudPrimary + theme.metrics.spacingMd)
+                .background(theme.colors.hudManeuverBg, in: bannerShape)
+
+                if let thenText = store.activeRide.thenManeuverText, !thenText.isEmpty {
+                    HudThenManeuverPill(
+                        text: thenText,
+                        icon: store.activeRide.thenManeuverIcon ?? .straight
+                    )
+                }
             }
-            .padding(.horizontal, theme.metrics.spacingLg)
-            .padding(.vertical, theme.metrics.spacingMd)
-            .frame(maxWidth: .infinity, minHeight: theme.metrics.touchHudPrimary + theme.metrics.spacingMd)
-            .background(theme.colors.hudManeuverBg, in: bannerShape)
         } else {
-            let isPaused = store.activeRide.phase == .paused
+            let isPaused = store.activeRide.phase == .paused || store.activeRide.isAutoPaused
+            let statusTitle: String = store.activeRide.isAutoPaused
+                ? "Автопауза"
+                : (store.activeRide.phase == .paused ? "Пауза" : "Запись идёт")
             HStack(spacing: theme.metrics.spacingSm) {
                 Circle()
                     .fill(isPaused ? theme.colors.wearSoon : theme.colors.wearOk)
                     .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
                     .accessibilityHidden(true)
 
-                Text(isPaused ? "Пауза" : "Запись идёт")
+                Text(statusTitle)
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .fontWeight(.semibold)
                     .foregroundStyle(theme.colors.inkPrimary)
@@ -155,6 +176,68 @@ private struct HudManeuverOrFreeRideTopBar: View {
         let lower = text.lowercased(with: Locale(identifier: "ru_RU"))
         guard let first = lower.first else { return lower }
         return String(first).uppercased(with: Locale(identifier: "ru_RU")) + lower.dropFirst()
+    }
+}
+
+private struct HudThenManeuverPill: View {
+    @Environment(\.tvTheme) private var theme
+    let text: String
+    let icon: TvIcon
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        HStack(spacing: theme.metrics.spacingSm) {
+            TvIconView(icon, size: theme.metrics.spacingMd + theme.metrics.spacingXs, color: theme.colors.hudManeuverArrow, weight: .semibold)
+            Text(text)
+                .tvTextStyle(theme.typography.bodySecondary)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.colors.hudManeuverInk)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, theme.metrics.spacingMd)
+        .frame(maxWidth: .infinity, minHeight: theme.metrics.spacing2xl, maxHeight: theme.metrics.spacing2xl)
+        .background(theme.colors.hudManeuverBg.opacity(0.92), in: shape)
+    }
+}
+
+private struct HudReroutingBanner: View {
+    @Environment(\.tvTheme) private var theme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        HStack(spacing: theme.metrics.spacingSm) {
+            ProgressView()
+                .tint(theme.colors.inkOnAccent)
+            Text("Перестраиваю маршрут…")
+                .tvTextStyle(theme.typography.bodySecondary)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.colors.inkOnAccent)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, theme.metrics.spacingMd)
+        .padding(.vertical, theme.metrics.spacingSm)
+        .frame(maxWidth: .infinity, minHeight: theme.metrics.spacing2xl)
+        .background(theme.colors.accentAmber, in: shape)
+    }
+}
+
+private struct HudAutoPauseBadge: View {
+    @Environment(\.tvTheme) private var theme
+
+    var body: some View {
+        let shape = Capsule()
+        HStack(spacing: theme.metrics.spacingXs) {
+            TvIconView(.pause, size: theme.metrics.spacingMd, color: theme.colors.inkPrimary, weight: .semibold)
+            Text("Автопауза")
+                .tvTextStyle(theme.typography.captionMetric)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.colors.inkPrimary)
+        }
+        .padding(.horizontal, theme.metrics.spacingMd)
+        .padding(.vertical, theme.metrics.spacingXs)
+        .background(theme.colors.surfaceHudCard, in: shape)
     }
 }
 
@@ -260,36 +343,58 @@ private struct HudMetricsRow: View {
     @Environment(\.tvTheme) private var theme
     let distanceKmText: String
     let remainingGoalKmText: String
+    let avgSpeedKmhText: String
+    let elevationGainMeters: Double
+    let secondaryMetric: HudDistanceSecondaryMetric
     let hasPlannedRoute: Bool
     let newHexesText: String
+    let onTapDistanceCard: () -> Void
 
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let localizedDist = distanceKmText.replacingOccurrences(of: ".", with: ",")
         let localizedRem = remainingGoalKmText.replacingOccurrences(of: ".", with: ",")
+        let localizedAvg = avgSpeedKmhText.replacingOccurrences(of: ".", with: ",")
+        let gainInt = Int(max(0.0, elevationGainMeters).rounded())
         let cleanHexes = String(Int(newHexesText) ?? 0)
 
-        HStack(spacing: theme.metrics.spacingMd) {
-            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                Text("Дистанция")
-                    .tvTextStyle(theme.typography.captionMetric)
-                    .foregroundStyle(theme.colors.inkSecondary)
-
-                Text("\(localizedDist) км")
-                    .tvTextStyle(theme.typography.metricLarge)
-                    .foregroundStyle(theme.colors.inkPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-
-                Text(hasPlannedRoute && remainingGoalKmText != "--" ? "Осталось \(localizedRem) км" : "Пройдено")
-                    .tvTextStyle(theme.typography.captionMetric)
-                    .foregroundStyle(theme.colors.inkSecondary)
-                    .lineLimit(1)
+        let secondarySubtitle: String = {
+            switch secondaryMetric {
+            case .remainingOrDone:
+                return hasPlannedRoute && remainingGoalKmText != "--" ? "Осталось \(localizedRem) км" : "Ср. \(localizedAvg) км/ч"
+            case .avgSpeed:
+                return "Ср. скорость · \(localizedAvg) км/ч"
+            case .elevationGain:
+                return "Набор · +\(gainInt) м"
             }
-            .padding(theme.metrics.spacingLg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.colors.surfaceHudCard, in: cardShape)
+        }()
+
+        HStack(spacing: theme.metrics.spacingMd) {
+            Button(action: onTapDistanceCard) {
+                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                    Text("Дистанция")
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .foregroundStyle(theme.colors.inkSecondary)
+
+                    Text("\(localizedDist) км")
+                        .tvTextStyle(theme.typography.metricLarge)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                    Text(secondarySubtitle)
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(theme.metrics.spacingLg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.surfaceHudCard, in: cardShape)
+            }
+            .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
+            .accessibilityHint("Нажмите, чтобы переключить среднюю скорость и набор высоты")
 
             VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
                 Text("Новые участки")
@@ -488,6 +593,14 @@ private struct ActiveRideHudShellView: View {
         VStack(spacing: theme.metrics.spacingMd) {
             HudManeuverOrFreeRideTopBar(store: store)
 
+            if store.activeRide.isRerouting {
+                HudReroutingBanner()
+            }
+
+            if store.activeRide.isAutoPaused {
+                HudAutoPauseBadge()
+            }
+
             if store.activeRide.showsWeakGpsWarning {
                 HudGpsWeakBar()
             }
@@ -536,8 +649,15 @@ private struct ActiveRideHudShellView: View {
                 HudMetricsRow(
                     distanceKmText: store.activeRide.distanceKmFormatted,
                     remainingGoalKmText: store.activeRide.toQuestGoalKmFormatted,
+                    avgSpeedKmhText: store.activeRide.avgSpeedKmhFormatted,
+                    elevationGainMeters: store.activeRide.elevationGainMeters,
+                    secondaryMetric: store.activeRide.distanceCardSecondaryMetric,
                     hasPlannedRoute: store.activeRide.hasActivePlannedRoute,
-                    newHexesText: store.activeRide.newHexesFormatted
+                    newHexesText: store.activeRide.newHexesFormatted,
+                    onTapDistanceCard: {
+                        guard !store.activeRide.isScreenLocked else { return }
+                        store.cycleHudDistanceSecondaryMetric()
+                    }
                 )
 
                 Spacer(minLength: 0)
@@ -679,15 +799,225 @@ public struct RideHudGpsLostTunnelView: View {
     }
 }
 
-public struct PostRideAntiCheatView: View {
+private struct PostRideCelebrationMetricsRow: View {
     @Environment(\.tvTheme) private var theme
-    @ObservedObject private var store: TraVerseUiStore
+    let newHexCount: Int
+    let distanceKmText: String
+    let durationText: String
+    let elevationGainMeters: Double
 
-    public init(store: TraVerseUiStore) {
-        self.store = store
+    var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let localizedDist = distanceKmText.replacingOccurrences(of: ".", with: ",")
+        let gainInt = Int(max(0.0, elevationGainMeters).rounded())
+        let timeOrGainValue = gainInt > 0 ? "\(durationText) · +\(gainInt) м" : durationText
+
+        HStack(spacing: theme.metrics.spacingSm) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                Text("Новые участки")
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                Text("+\(newHexCount)")
+                    .tvTextStyle(theme.typography.metricLarge)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.colors.accentPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(theme.metrics.spacingMd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceElevated, in: cardShape)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                Text("Дистанция")
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                Text("\(localizedDist) км")
+                    .tvTextStyle(theme.typography.metricLarge)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(theme.metrics.spacingMd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceElevated, in: cardShape)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                Text("Время / +м")
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                Text(timeOrGainValue)
+                    .tvTextStyle(theme.typography.metricInline)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(theme.metrics.spacingMd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceElevated, in: cardShape)
+        }
     }
+}
 
-    public var body: some View {
+private struct PostRideCelebrationView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject var store: TraVerseUiStore
+    @State private var draftTitle: String = ""
+    @State private var selectedBikeId: String? = nil
+    @State private var didRevealCorridor = false
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let beforePct = String(format: "%.1f%%", store.postRide.cityPercentBeforeTenths).replacingOccurrences(of: ".", with: ",")
+        let afterPct = String(format: "%.1f%%", store.postRide.cityPercentAfterTenths).replacingOccurrences(of: ".", with: ",")
+
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                ZStack(alignment: .topLeading) {
+                    TraVerseMapViewportBackdrop(
+                        context: store.makeMapViewportContext(for: .atlasCorridor),
+                        provider: store.mapViewportProvider
+                    )
+                    .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight, maxHeight: sizing.mapShortHeroHeight)
+                    .clipShape(cardShape)
+                    .scaleEffect(didRevealCorridor ? 1.0 : 0.98)
+                    .opacity(didRevealCorridor ? 1.0 : 0.75)
+
+                    HStack(spacing: theme.metrics.spacingXs) {
+                        TvIconView(.hexagon, size: theme.metrics.spacingMd, color: theme.colors.accentPrimary, weight: .semibold, filled: true)
+                        Text("\(store.atlasMap.locationTitle) \(beforePct) → \(afterPct)")
+                            .tvTextStyle(theme.typography.metricInline)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.colors.inkPrimary)
+                    }
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .padding(.vertical, theme.metrics.spacingSm)
+                    .tvSurfaceGlass(
+                        role: .floatingControl,
+                        cornerRadius: theme.metrics.radiusPill,
+                        preference: store.surfaceGlassPreference,
+                        overrideReduceTransparency: store.overrideReduceTransparency
+                    )
+                    .padding(theme.metrics.spacingMd)
+                }
+
+                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                    Text("Отличный выезд!")
+                        .tvTextStyle(theme.typography.titleLarge)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                    Text("Новые улицы добавлены в ваш офлайн-Атлас.")
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                }
+
+                PostRideCelebrationMetricsRow(
+                    newHexCount: store.postRide.acceptedHexCount,
+                    distanceKmText: store.postRide.acceptedDistanceKm,
+                    durationText: store.postRide.durationFormatted,
+                    elevationGainMeters: store.postRide.elevationGainMeters
+                )
+
+                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    Text("Название поездки")
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .foregroundStyle(theme.colors.inkSecondary)
+
+                    TextField("Например, Утренний гравел по набережным", text: $draftTitle)
+                        .tvTextStyle(theme.typography.bodyPrimary)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .frame(minHeight: theme.metrics.touchMin)
+                        .background(theme.colors.surfaceElevated, in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous))
+                        .onSubmit {
+                            Task { _ = await store.savePostRideCelebrationMetadata(title: draftTitle, bikeId: selectedBikeId) }
+                        }
+
+                    if !store.bikeGarage.bikes.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: theme.metrics.spacingSm) {
+                                ForEach(store.bikeGarage.bikes) { item in
+                                    let isSelected = selectedBikeId == item.id
+                                    Button {
+                                        TvHaptics.trigger(.selection)
+                                        selectedBikeId = item.id
+                                        Task { _ = await store.savePostRideCelebrationMetadata(title: draftTitle, bikeId: item.id) }
+                                    } label: {
+                                        HStack(spacing: theme.metrics.spacingSm) {
+                                            TvIconView(.bicycle, size: theme.metrics.spacingMd, color: isSelected ? theme.colors.inkOnAccent : theme.colors.inkPrimary, weight: .medium)
+                                            Text(item.bike.name)
+                                                .tvTextStyle(theme.typography.bodySecondary)
+                                                .foregroundStyle(isSelected ? theme.colors.inkOnAccent : theme.colors.inkPrimary)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, theme.metrics.spacingMd)
+                                        .frame(minHeight: theme.metrics.touchMin)
+                                        .background(isSelected ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: pillShape)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(theme.metrics.spacingMd)
+                .background(theme.colors.surfaceCard, in: cardShape)
+
+                if let overdue = store.postRide.overdueMaintenanceMessage {
+                    TvStatusBanner(
+                        title: "Обслуживание велосипеда",
+                        message: overdue,
+                        tone: .amber
+                    )
+                }
+
+                if store.postRide.integrity == .userOverriddenDescent {
+                    TvToast(message: "Спуск подтверждён райдером · хвост возвращён в трек", tone: .info)
+                }
+
+                if let errorMessage = store.postRide.errorMessage {
+                    TvToast(message: errorMessage, tone: .error)
+                }
+
+                if store.postRide.isSocialShareEligible {
+                    TvPrimaryButton(title: "Открытка 9:16", trailingIcon: .share) {
+                        Task {
+                            _ = await store.savePostRideCelebrationMetadata(title: draftTitle, bikeId: selectedBikeId)
+                            store.navigate(to: .postRideShareCard)
+                        }
+                    }
+                }
+
+                TvSecondaryButton(title: "Готово · В Атлас") {
+                    Task {
+                        _ = await store.savePostRideCelebrationMetadata(title: draftTitle, bikeId: selectedBikeId)
+                        store.dismissPostcardToAtlas()
+                    }
+                }
+            }
+            .padding(.horizontal, theme.metrics.safeAreaSide)
+            .padding(.vertical, theme.metrics.spacingLg)
+        }
+        .background(theme.colors.surfaceBase)
+        .onAppear {
+            draftTitle = store.postRide.rideTitle
+            selectedBikeId = store.postRide.selectedBikeId
+            TvHaptics.trigger(.success)
+            withAnimation(.easeOut(duration: 0.35)) {
+                didRevealCorridor = true
+            }
+        }
+    }
+}
+
+private struct PostRideQuarantineReviewView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject var store: TraVerseUiStore
+
+    var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
 
         ZStack(alignment: .bottom) {
@@ -728,71 +1058,70 @@ public struct PostRideAntiCheatView: View {
                         value: "\(store.postRide.acceptedDistanceKm) КМ · +\(store.postRide.acceptedHexCount) ГЕКС"
                     )
 
-                    if store.postRide.hasQuarantinedSegments {
-                        let quarantineMessage: String = {
-                            if let tailKm = store.postRide.quarantinedTailKm,
-                               let speedKmh = store.postRide.quarantinedSpeedKmh {
-                                return "Последние \(tailKm) км (ср. \(speedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
-                            }
-                            return "Исключено подозрительных сегментов: \(max(1, store.postRide.quarantinedSegmentCount)). Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
-                        }()
-                        let quarantineValue: String = {
-                            if let tailKm = store.postRide.quarantinedTailKm,
-                               let speedKmh = store.postRide.quarantinedSpeedKmh {
-                                return "\(tailKm) КМ · \(speedKmh) КМ/Ч"
-                            }
-                            return "\(max(1, store.postRide.quarantinedSegmentCount)) СЕГМ."
-                        }()
-
-                        TvWarningActionCard(
-                            title: "КАРАНТИН СЕГМЕНТА · SUSPECTED_MOTORIZED",
-                            message: quarantineMessage,
-                            primaryActionLabel: "Оставить обрезку",
-                            secondaryActionLabel: "Это был спуск",
-                            onPrimaryAction: { store.keepQuarantinedTrim() },
-                            onSecondaryAction: { store.overrideQuarantinedDescent() }
-                        )
-
-                        TvLeaderRow(
-                            label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
-                            value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
-                            accent: .cobalt
-                        )
-
-                        TvLeaderRow(
-                            label: "ХВОСТ В КАРАНТИНЕ",
-                            value: quarantineValue,
-                            accent: .red
-                        )
-                    } else {
-                        TvStatusBanner(
-                            title: "ТРЕК ПРОВЕРЕН · 100% ЧИСТЫЙ ЗАЕЗД",
-                            message: "Подозрительных авто-сегментов не обнаружено. Все открытые гексы (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) H3) полностью засчитаны в Атлас.",
-                            tone: .success
-                        )
-
-                        if store.postRide.integrity == .userOverriddenDescent {
-                            TvToast(message: "Спуск подтверждён райдером · хвост возвращён в трек", tone: .info)
+                    let quarantineMessage: String = {
+                        if let tailKm = store.postRide.quarantinedTailKm,
+                           let speedKmh = store.postRide.quarantinedSpeedKmh {
+                            return "Последние \(tailKm) км (ср. \(speedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
                         }
+                        return "Исключено подозрительных сегментов: \(max(1, store.postRide.quarantinedSegmentCount)). Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
+                    }()
+                    let quarantineValue: String = {
+                        if let tailKm = store.postRide.quarantinedTailKm,
+                           let speedKmh = store.postRide.quarantinedSpeedKmh {
+                            return "\(tailKm) КМ · \(speedKmh) КМ/Ч"
+                        }
+                        return "\(max(1, store.postRide.quarantinedSegmentCount)) СЕГМ."
+                    }()
 
-                        TvLeaderRow(
-                            label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
-                            value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
-                            accent: .cobalt
-                        )
-                    }
+                    TvWarningActionCard(
+                        title: "КАРАНТИН СЕГМЕНТА · SUSPECTED_MOTORIZED",
+                        message: quarantineMessage,
+                        primaryActionLabel: "Оставить обрезку",
+                        secondaryActionLabel: "Это был спуск",
+                        onPrimaryAction: { store.keepQuarantinedTrim() },
+                        onSecondaryAction: { store.overrideQuarantinedDescent() }
+                    )
+
+                    TvLeaderRow(
+                        label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
+                        value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
+                        accent: .cobalt
+                    )
+
+                    TvLeaderRow(
+                        label: "ХВОСТ В КАРАНТИНЕ",
+                        value: quarantineValue,
+                        accent: .red
+                    )
 
                     if let errorMessage = store.postRide.errorMessage {
                         TvToast(message: errorMessage, tone: .error)
                     }
 
-                    TvPrimaryButton(title: "СОХРАНИТЬ И ОТКРЫТКА 9:16") {
+                    TvPrimaryButton(title: "ОТКРЫТКА 9:16") {
                         store.navigate(to: .postRideShareCard)
                     }
                 }
             }
         }
         .background(theme.colors.surfaceBase)
+    }
+}
+
+public struct PostRideAntiCheatView: View {
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        // Show anti-cheat quarantine card ONLY when hasQuarantinedSegments == true; clean rides open emotional Post-Ride Celebration.
+        if store.postRide.hasQuarantinedSegments {
+            PostRideQuarantineReviewView(store: store)
+        } else {
+            PostRideCelebrationView(store: store)
+        }
     }
 }
 
@@ -966,6 +1295,13 @@ public struct PostRideShareCardView: View {
             privacyZoneName: store.postRide.privacyZoneName,
             privacyZoneRadiusMeters: hasActivePrivacyZone ? (store.postRide.privacyZoneRadiusMeters ?? store.privacyZone.radiusMeters) : nil
         )
+        let cardTheme: TvTheme = {
+            switch store.postRide.postcardThemePreset {
+            case .cube: return TvTheme.cubeLight
+            case .horizon: return TvTheme.horizonLight
+            case .vice: return TvTheme.viceDark
+            }
+        }()
 
         TraVerseScrollableColumn {
             TraVerseNavigationBackBar(
@@ -973,6 +1309,11 @@ public struct PostRideShareCardView: View {
                 title: "Открытка 9:16",
                 trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
                 onBack: { store.navigateBack() }
+            )
+
+            PostcardStylePresetPicker(
+                selected: store.postRide.postcardThemePreset,
+                onSelect: { store.setPostRidePostcardThemePreset($0) }
             )
 
             TvInverseHeaderPill(title: "ОТКРЫТКА ФИНИША · 9:16", value: privacyCopy.headerPillValue)
@@ -987,14 +1328,14 @@ public struct PostRideShareCardView: View {
                             .overlay(alignment: .bottomLeading) {
                                 if privacyCopy.showMapPrivacyPill {
                                     Text("PRIVACY ZONE")
-                                        .tvTextStyle(theme.typography.monoCapsule)
-                                        .foregroundStyle(theme.colors.inkPrimary)
-                                        .padding(.horizontal, theme.metrics.spacingSm)
-                                        .padding(.vertical, theme.metrics.spacingXs)
-                                        .background(theme.colors.surfaceDock, in: pillShape)
-                                        .overlay(pillShape.strokeBorder(theme.colors.borderFocus, lineWidth: sizing.hairline))
-                                        .padding(.leading, theme.metrics.spacing3xl)
-                                        .padding(.bottom, theme.metrics.spacing3xl + theme.metrics.spacing2xl)
+                                        .tvTextStyle(cardTheme.typography.monoCapsule)
+                                        .foregroundStyle(cardTheme.colors.inkPrimary)
+                                        .padding(.horizontal, cardTheme.metrics.spacingSm)
+                                        .padding(.vertical, cardTheme.metrics.spacingXs)
+                                        .background(cardTheme.colors.surfaceDock, in: pillShape)
+                                        .overlay(pillShape.strokeBorder(cardTheme.colors.borderFocus, lineWidth: sizing.hairline))
+                                        .padding(.leading, cardTheme.metrics.spacing3xl)
+                                        .padding(.bottom, cardTheme.metrics.spacing3xl + cardTheme.metrics.spacing2xl)
                                 }
                             }
 
@@ -1005,42 +1346,43 @@ public struct PostRideShareCardView: View {
                             surfacePreference: store.surfaceGlassPreference,
                             overrideReduceTransparency: store.overrideReduceTransparency
                         )
-                        .padding(.horizontal, theme.metrics.spacingMd)
-                        .padding(.bottom, theme.metrics.spacingMd)
+                        .padding(.horizontal, cardTheme.metrics.spacingMd)
+                        .padding(.bottom, cardTheme.metrics.spacingMd)
                     }
 
-                    VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    VStack(alignment: .leading, spacing: cardTheme.metrics.spacingSm) {
                         Text("+\(store.postRide.acceptedHexCount) \(hexWord) · \(store.postRide.acceptedDistanceKm) КМ")
-                            .tvTextStyle(theme.typography.displayHero)
-                            .foregroundStyle(theme.colors.accentAmber)
+                            .tvTextStyle(cardTheme.typography.displayHero)
+                            .foregroundStyle(cardTheme.colors.accentAmber)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text("\(store.atlasMap.locationTitle) · Открыто \(store.atlasMap.unlockedPercent)% (\(store.atlasMap.unlockedHexCount) H3)")
-                            .tvTextStyle(theme.typography.headingH2)
-                            .foregroundStyle(theme.colors.inkPrimary)
+                        Text("\(store.atlasMap.locationTitle) · Открыто \(store.atlasMap.formattedUnlockedPercentRu) (\(store.atlasMap.unlockedHexCount) H3)")
+                            .tvTextStyle(cardTheme.typography.headingH2)
+                            .foregroundStyle(cardTheme.colors.inkPrimary)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        HStack(spacing: theme.metrics.spacingSm) {
+                        HStack(spacing: cardTheme.metrics.spacingSm) {
                             Text("TRAVERSE · TRAVERSE.BIKE")
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.inkMuted)
-                            Spacer(minLength: theme.metrics.spacingSm)
+                                .tvTextStyle(cardTheme.typography.monoCapsule)
+                                .foregroundStyle(cardTheme.colors.inkMuted)
+                            Spacer(minLength: cardTheme.metrics.spacingSm)
                             Text("H3 RES 10 ATLAS")
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.accentCorridor)
+                                .tvTextStyle(cardTheme.typography.monoCapsule)
+                                .foregroundStyle(cardTheme.colors.accentCorridor)
                         }
 
                         Text(privacyCopy.footerText)
-                            .tvTextStyle(theme.typography.bodyCaption)
-                            .foregroundStyle(theme.colors.inkMuted)
+                            .tvTextStyle(cardTheme.typography.bodyCaption)
+                            .foregroundStyle(cardTheme.colors.inkMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(theme.metrics.spacingLg)
+                    .padding(cardTheme.metrics.spacingLg)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.colors.surfaceDock)
+                    .background(cardTheme.colors.surfaceDock)
                 }
+                .tvTheme(cardTheme)
                 .clipShape(cardShape)
-                .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+                .overlay(cardShape.strokeBorder(cardTheme.colors.borderSubtle, lineWidth: sizing.hairline))
 
                 if !store.postRide.isSocialShareEligible {
                     TvStatusBanner(
@@ -1097,7 +1439,14 @@ public struct PostRideShareCardView: View {
         guard store.postRide.isSocialShareEligible else { return }
         store.confirmPostcardShare()
         guard store.postRide.exportConfirmed else { return }
-        guard let pngURL = Self.renderPostcardPng(store: store, theme: theme) else {
+        let selectedTheme: TvTheme = {
+            switch store.postRide.postcardThemePreset {
+            case .cube: return TvTheme.cubeLight
+            case .horizon: return TvTheme.horizonLight
+            case .vice: return TvTheme.viceDark
+            }
+        }()
+        guard let pngURL = Self.renderPostcardPng(store: store, theme: selectedTheme) else {
             store.postRide.errorMessage = "Не удалось сформировать PNG-открытку для экспорта."
             return
         }
@@ -1187,5 +1536,43 @@ public struct PostRideShareCardView: View {
         case 2, 3, 4: return "ГЕКСА"
         default: return "ГЕКСОВ"
         }
+    }
+}
+
+private struct PostcardStylePresetPicker: View {
+    @Environment(\.tvTheme) private var theme
+    let selected: TvVisualPreset
+    let onSelect: (TvVisualPreset) -> Void
+
+    private static let presets: [(TvVisualPreset, String)] = [
+        (.cube, "Cube"),
+        (.horizon, "Horizon"),
+        (.vice, "Vice"),
+    ]
+
+    var body: some View {
+        let itemShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let containerShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous)
+
+        HStack(spacing: theme.metrics.spacingXs) {
+            ForEach(Self.presets, id: \.0) { preset, title in
+                let isSelected = preset == selected
+                Button {
+                    TvHaptics.trigger(.selection)
+                    onSelect(preset)
+                } label: {
+                    Text(title)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .fontWeight(isSelected ? .semibold : .regular)
+                        .foregroundStyle(isSelected ? theme.colors.inkOnAccent : theme.colors.inkSecondary)
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                        .background(isSelected ? theme.colors.accentPrimary : Color.clear, in: itemShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+        .padding(theme.metrics.spacingXs)
+        .background(theme.colors.surfaceElevated, in: containerShape)
     }
 }

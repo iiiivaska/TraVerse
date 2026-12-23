@@ -385,15 +385,13 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
             )
         )
 
-        // Verify AtlasFogViewport submits once initially, skips inside overscan, and refreshes on edge crossing.
-        let controller = try MapFogEngineController()
-        let viewport = AtlasFogViewport(controller: controller)
-        let gen1 = try viewport.submitIfNeededForGesture(visibleBounds: initialVisible, zoom: 14.0, pitch: 0.0)
-        XCTAssertNotNil(gen1)
-        let genSkipped = try viewport.submitIfNeededForGesture(visibleBounds: smallPan, zoom: 14.0, pitch: 0.0)
-        XCTAssertNil(genSkipped)
-        let genFar = try viewport.submitIfNeededForGesture(visibleBounds: farPan, zoom: 14.0, pitch: 0.0)
-        XCTAssertNotNil(genFar)
+        // B10: Dead AtlasFogViewport / submitIfNeededForGesture removed; LiveMapLibreViewportProvider updates live corridor without full-city pan rebuilds.
+        let tmpRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: tmpRoot)
+        let liveCell = FogCellInput(cellId: 0x8a11aa634807fff, parentBucketId: 0x8711aa634ffffff, centerLat: 55.7558, centerLon: 37.6173)
+        provider.updateLiveRideOverlay(sessionCells: [liveCell], liveTrack: [RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6160), RedactedGeoPoint(latDeg: 55.7560, lonDeg: 37.6180)])
+        XCTAssertEqual(provider.liveSessionCells.count, 1)
+        XCTAssertFalse(provider.cachedOrBuildLiveSessionFogUnionGeometry().revealedHoles.isEmpty)
     }
 
     // MARK: - 4. DevPro Debug vs Production Release Split

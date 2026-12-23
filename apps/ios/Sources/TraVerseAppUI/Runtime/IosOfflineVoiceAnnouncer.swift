@@ -14,13 +14,17 @@ public enum RouteManeuverType: String, Sendable, Equatable, Hashable {
     case arriveGoal = "ARRIVE_GOAL"
 }
 
-public struct RouteManeuver: Sendable, Equatable, CustomStringConvertible {
+public struct RouteManeuver: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
     public let id: Int
     public let type: RouteManeuverType
     public let alongRouteMeters: Double
     public let lat: Double
     public let lon: Double
     public let turnAngleDeg: Double
+    public let odinType: NativeOdinManeuverType?
+    public let streetName: String?
+    public let roundaboutExitCount: Int
+    public let verbalInstruction: String?
 
     public init(
         id: Int,
@@ -28,7 +32,11 @@ public struct RouteManeuver: Sendable, Equatable, CustomStringConvertible {
         alongRouteMeters: Double,
         lat: Double,
         lon: Double,
-        turnAngleDeg: Double
+        turnAngleDeg: Double,
+        odinType: NativeOdinManeuverType? = nil,
+        streetName: String? = nil,
+        roundaboutExitCount: Int = 0,
+        verbalInstruction: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -36,21 +44,48 @@ public struct RouteManeuver: Sendable, Equatable, CustomStringConvertible {
         self.lat = lat
         self.lon = lon
         self.turnAngleDeg = turnAngleDeg
+        self.odinType = odinType
+        let trimmedStreet = streetName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.streetName = (trimmedStreet?.isEmpty == false) ? trimmedStreet : nil
+        self.roundaboutExitCount = max(0, roundaboutExitCount)
+        let trimmedInstr = verbalInstruction?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.verbalInstruction = (trimmedInstr?.isEmpty == false) ? trimmedInstr : nil
     }
 
-    // INVARIANT: ADR-006 §5.2 — never leak GPS coordinates into logs or crash breadcrumbs.
+    // INVARIANT: ADR-003 & ADR-006 — Lock Screen / Live Activity label strictly omits streetName and verbalInstruction.
+    public var lockScreenSafeManeuverText: String {
+        if roundaboutExitCount > 0 || odinType == .roundaboutEnter {
+            return roundaboutExitCount > 0 ? "На кольце \(roundaboutExitCount)-й съезд" : "Въезд на кольцо"
+        }
+        switch type {
+        case .turnLeft: return "Налево"
+        case .turnRight: return "Направо"
+        case .keepLeft: return "Держитесь левее"
+        case .keepRight: return "Держитесь правее"
+        case .uTurn: return "Разворот"
+        case .arriveGoal: return "Финиш маршрута"
+        }
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never leak GPS coordinates or street names into logs or crash breadcrumbs.
     public var description: String {
+        "RouteManeuver(<redacted>)"
+    }
+
+    public var debugDescription: String {
         "RouteManeuver(<redacted>)"
     }
 }
 
-public struct RouteProgress: Sendable, Equatable {
+public struct RouteProgress: Sendable, Equatable, CustomStringConvertible {
     public let alongRouteMeters: Double
     public let crossTrackMeters: Double
     public let remainingRouteMeters: Double
     public let totalRouteMeters: Double
     public let nextManeuver: RouteManeuver?
     public let distanceToNextManeuverMeters: Double?
+    public let thenManeuver: RouteManeuver?
+    public let thenGapMeters: Double?
 
     public init(
         alongRouteMeters: Double,
@@ -58,7 +93,9 @@ public struct RouteProgress: Sendable, Equatable {
         remainingRouteMeters: Double,
         totalRouteMeters: Double,
         nextManeuver: RouteManeuver?,
-        distanceToNextManeuverMeters: Double?
+        distanceToNextManeuverMeters: Double?,
+        thenManeuver: RouteManeuver? = nil,
+        thenGapMeters: Double? = nil
     ) {
         self.alongRouteMeters = alongRouteMeters
         self.crossTrackMeters = crossTrackMeters
@@ -66,18 +103,35 @@ public struct RouteProgress: Sendable, Equatable {
         self.totalRouteMeters = totalRouteMeters
         self.nextManeuver = nextManeuver
         self.distanceToNextManeuverMeters = distanceToNextManeuverMeters
+        self.thenManeuver = thenManeuver
+        self.thenGapMeters = thenGapMeters
     }
+
+    public var description: String { "RouteProgress(<redacted>)" }
 }
 
 public struct HudManeuverBanner: Sendable, Equatable {
     public let distanceText: String
     public let instructionText: String
     public let icon: TvIcon
+    public let roundaboutExitCount: Int
+    public let thenManeuverText: String?
+    public let thenManeuverIcon: TvIcon?
 
-    public init(distanceText: String, instructionText: String, icon: TvIcon) {
+    public init(
+        distanceText: String,
+        instructionText: String,
+        icon: TvIcon,
+        roundaboutExitCount: Int = 0,
+        thenManeuverText: String? = nil,
+        thenManeuverIcon: TvIcon? = nil
+    ) {
         self.distanceText = distanceText
         self.instructionText = instructionText
         self.icon = icon
+        self.roundaboutExitCount = max(0, roundaboutExitCount)
+        self.thenManeuverText = thenManeuverText
+        self.thenManeuverIcon = thenManeuverIcon
     }
 }
 
@@ -91,6 +145,7 @@ public enum RouteManeuverExtractor {
     public static let localSearchForwardMeters: Double = 250.0
     public static let closedLoopEndpointThresholdMeters: Double = 80.0
     public static let loopStartWindowMeters: Double = 250.0
+    public static let thenManeuverMaxGapMeters: Double = 180.0
 
     private static let earthRadiusMeters: Double = 6_371_008.8
     private static let metersPerDegLat: Double = 111_320.0
@@ -106,6 +161,121 @@ public enum RouteManeuverExtractor {
         let vertexIndex: Int
         let alongRouteMeters: Double
         let deltaDeg: Double
+    }
+
+    public static func extractFromOdin(
+        _ odinManeuvers: [NativeOdinManeuver],
+        routePoints: [RedactedGeoPoint]
+    ) -> [RouteManeuver] {
+        guard !odinManeuvers.isEmpty else { return [] }
+        let valid = filterValidPoints(routePoints)
+        let cumDist = valid.count >= 2 ? buildCumulativeDistances(valid) : []
+        let totalDistance = cumDist.last ?? odinManeuvers.reduce(0.0) { $0 + $1.lengthMeters }
+
+        var converted: [RouteManeuver] = []
+        converted.reserveCapacity(odinManeuvers.count)
+        var nextId = 0
+        var fallbackAlong = 0.0
+        var idx = 0
+
+        while idx < odinManeuvers.count {
+            let odin = odinManeuvers[idx]
+            let alongMeters: Double
+            if !cumDist.isEmpty, odin.beginShapeIndex >= 0, odin.beginShapeIndex < cumDist.count {
+                alongMeters = cumDist[odin.beginShapeIndex]
+            } else {
+                alongMeters = min(max(fallbackAlong, 0.0), max(0.0, totalDistance))
+            }
+            fallbackAlong += odin.lengthMeters
+
+            guard let mapped = mapOdinType(odin.type) else {
+                idx += 1
+                continue
+            }
+
+            var resolvedStreet = odin.streetName
+            var resolvedExitCount = odin.roundaboutExitCount
+            if odin.type == .roundaboutEnter, idx + 1 < odinManeuvers.count {
+                let following = odinManeuvers[idx + 1]
+                if following.type == .roundaboutExit {
+                    if resolvedStreet == nil { resolvedStreet = following.streetName }
+                    if resolvedExitCount == 0 && following.roundaboutExitCount > 0 {
+                        resolvedExitCount = following.roundaboutExitCount
+                    }
+                    fallbackAlong += following.lengthMeters
+                    idx += 1
+                }
+            }
+
+            let coord: RedactedGeoPoint
+            if odin.beginShapeIndex >= 0, odin.beginShapeIndex < valid.count {
+                coord = valid[odin.beginShapeIndex]
+            } else if let last = valid.last {
+                coord = last
+            } else {
+                coord = RedactedGeoPoint(latDeg: 0, lonDeg: 0)
+            }
+
+            converted.append(
+                RouteManeuver(
+                    id: nextId,
+                    type: mapped.type,
+                    alongRouteMeters: alongMeters,
+                    lat: coord.latDeg,
+                    lon: coord.lonDeg,
+                    turnAngleDeg: mapped.syntheticAngle,
+                    odinType: odin.type,
+                    streetName: resolvedStreet,
+                    roundaboutExitCount: resolvedExitCount,
+                    verbalInstruction: odin.instruction
+                )
+            )
+            nextId += 1
+            idx += 1
+        }
+
+        if converted.isEmpty && valid.count < 2 { return [] }
+        if converted.last?.type != .arriveGoal, let goal = valid.last {
+            converted.append(
+                RouteManeuver(
+                    id: nextId,
+                    type: .arriveGoal,
+                    alongRouteMeters: totalDistance,
+                    lat: goal.latDeg,
+                    lon: goal.lonDeg,
+                    turnAngleDeg: 0.0,
+                    odinType: .destination
+                )
+            )
+        }
+        return converted
+    }
+
+    private static func mapOdinType(_ type: NativeOdinManeuverType) -> (type: RouteManeuverType, syntheticAngle: Double)? {
+        switch type {
+        case .destination, .destinationRight, .destinationLeft:
+            return (.arriveGoal, 0.0)
+        case .right, .rampRight, .exitRight:
+            return (.turnRight, 90.0)
+        case .sharpRight:
+            return (.turnRight, 125.0)
+        case .slightRight, .stayRight, .mergeRight:
+            return (.keepRight, 40.0)
+        case .left, .rampLeft, .exitLeft:
+            return (.turnLeft, -90.0)
+        case .sharpLeft:
+            return (.turnLeft, -125.0)
+        case .slightLeft, .stayLeft, .mergeLeft:
+            return (.keepLeft, -40.0)
+        case .uTurnRight:
+            return (.uTurn, 180.0)
+        case .uTurnLeft:
+            return (.uTurn, -180.0)
+        case .roundaboutEnter:
+            return (.turnRight, 65.0)
+        default:
+            return nil
+        }
     }
 
     public static func extractFromPoints(_ points: [RedactedGeoPoint]) -> [RouteManeuver] {
@@ -341,8 +511,20 @@ public enum RouteManeuverExtractor {
             ?? ProjectionMatch(alongRouteMeters: 0.0, crossTrackMeters: 0.0)
 
         let clampedAlong = min(max(resolved.alongRouteMeters, 0.0), totalDistance)
-        let nextManeuver = maneuvers.first(where: { $0.alongRouteMeters >= clampedAlong })
+        let nextIndex = maneuvers.firstIndex(where: { $0.alongRouteMeters >= clampedAlong })
+        let nextManeuver = nextIndex.map { maneuvers[$0] }
         let distanceToNext = nextManeuver.map { max(0.0, $0.alongRouteMeters - clampedAlong) }
+
+        var thenManeuver: RouteManeuver?
+        var thenGapMeters: Double?
+        if let nextIndex, let primary = nextManeuver, nextIndex + 1 < maneuvers.count {
+            let candidate = maneuvers[nextIndex + 1]
+            let gap = candidate.alongRouteMeters - primary.alongRouteMeters
+            if gap >= 0.0 && gap <= thenManeuverMaxGapMeters {
+                thenManeuver = candidate
+                thenGapMeters = gap
+            }
+        }
 
         return RouteProgress(
             alongRouteMeters: clampedAlong,
@@ -350,7 +532,9 @@ public enum RouteManeuverExtractor {
             remainingRouteMeters: max(0.0, totalDistance - clampedAlong),
             totalRouteMeters: totalDistance,
             nextManeuver: nextManeuver,
-            distanceToNextManeuverMeters: distanceToNext
+            distanceToNextManeuverMeters: distanceToNext,
+            thenManeuver: thenManeuver,
+            thenGapMeters: thenGapMeters
         )
     }
 
@@ -360,35 +544,46 @@ public enum RouteManeuverExtractor {
     ) -> HudManeuverBanner {
         let distanceMeters = progress.distanceToNextManeuverMeters ?? progress.remainingRouteMeters
         let distanceText = formatBannerDistanceRu(distanceMeters)
+        let next = progress.nextManeuver
+        let isRoundabout = (next?.roundaboutExitCount ?? 0) > 0 || next?.odinType == .roundaboutEnter
+        let hasOdinStreet = (next?.streetName?.isEmpty == false)
         let icon: TvIcon
         let turnLabel: String
-        switch progress.nextManeuver?.type {
-        case .turnRight:
-            icon = .turnRight
-            turnLabel = "НАПРАВО"
-        case .keepRight:
-            icon = .turnRight
-            turnLabel = "ДЕРЖИТЕСЬ ПРАВЕЕ"
-        case .turnLeft:
-            icon = .turnLeft
-            turnLabel = "НАЛЕВО"
-        case .keepLeft:
-            icon = .turnLeft
-            turnLabel = "ДЕРЖИТЕСЬ ЛЕВЕЕ"
-        case .uTurn:
-            icon = .turnLeft
-            turnLabel = "РАЗВОРОТ"
-        case .arriveGoal:
-            icon = .straight
-            turnLabel = "К ФИНИШУ КВЕСТА"
-        case nil:
-            icon = .straight
-            turnLabel = "ПРЯМО"
+        if isRoundabout {
+            icon = .loop
+            let exitCount = next?.roundaboutExitCount ?? 0
+            turnLabel = exitCount > 0 ? "\(exitCount)-й съезд с кольца" : "Въезд на кольцо"
+        } else {
+            switch next?.type {
+            case .turnRight:
+                icon = .turnRight
+                turnLabel = hasOdinStreet ? "Направо" : "НАПРАВО"
+            case .keepRight:
+                icon = .turnRight
+                turnLabel = hasOdinStreet ? "Держитесь правее" : "ДЕРЖИТЕСЬ ПРАВЕЕ"
+            case .turnLeft:
+                icon = .turnLeft
+                turnLabel = hasOdinStreet ? "Налево" : "НАЛЕВО"
+            case .keepLeft:
+                icon = .turnLeft
+                turnLabel = hasOdinStreet ? "Держитесь левее" : "ДЕРЖИТЕСЬ ЛЕВЕЕ"
+            case .uTurn:
+                icon = .turnLeft
+                turnLabel = hasOdinStreet ? "Разворот" : "РАЗВОРОТ"
+            case .arriveGoal:
+                icon = .straight
+                turnLabel = "К ФИНИШУ КВЕСТА"
+            case nil:
+                icon = .straight
+                turnLabel = "ПРЯМО"
+            }
         }
 
         let instruction: String
-        if progress.nextManeuver?.type == .arriveGoal {
+        if next?.type == .arriveGoal {
             instruction = "К ФИНИШУ КВЕСТА"
+        } else if let street = next?.streetName, !street.isEmpty {
+            instruction = "\(turnLabel) на \(street)"
         } else {
             let shortTitle = questTitle?
                 .components(separatedBy: "·")
@@ -400,7 +595,46 @@ public enum RouteManeuverExtractor {
                 instruction = "\(turnLabel) · ПО МАРШРУТУ"
             }
         }
-        return HudManeuverBanner(distanceText: distanceText, instructionText: instruction, icon: icon)
+
+        var thenText: String?
+        var thenIcon: TvIcon?
+        if let then = progress.thenManeuver {
+            let thenDir: String
+            let tIcon: TvIcon
+            if then.roundaboutExitCount > 0 || then.odinType == .roundaboutEnter {
+                tIcon = .loop
+                thenDir = then.roundaboutExitCount > 0 ? "\(then.roundaboutExitCount)-й съезд" : "кольцо"
+            } else {
+                switch then.type {
+                case .turnRight: tIcon = .turnRight; thenDir = "направо"
+                case .keepRight: tIcon = .turnRight; thenDir = "правее"
+                case .turnLeft: tIcon = .turnLeft; thenDir = "налево"
+                case .keepLeft: tIcon = .turnLeft; thenDir = "левее"
+                case .uTurn: tIcon = .undo; thenDir = "разворот"
+                case .arriveGoal: tIcon = .finishFlag; thenDir = "финиш"
+                }
+            }
+            let gapSuffix: String = {
+                guard let gap = progress.thenGapMeters, gap > 0 else { return "" }
+                return " · \(formatCompactMetersRu(gap))"
+            }()
+            thenText = "Затем \(thenDir)\(gapSuffix)"
+            thenIcon = tIcon
+        }
+
+        return HudManeuverBanner(
+            distanceText: distanceText,
+            instructionText: instruction,
+            icon: icon,
+            roundaboutExitCount: next?.roundaboutExitCount ?? 0,
+            thenManeuverText: thenText,
+            thenManeuverIcon: thenIcon
+        )
+    }
+
+    private static func formatCompactMetersRu(_ meters: Double) -> String {
+        let safe = max(10, Int((meters / 10.0).rounded()) * 10)
+        return "\(safe) м"
     }
 
     private static func formatBannerDistanceRu(_ meters: Double) -> String {
@@ -594,6 +828,13 @@ public final class RideVoiceCueEngine {
         )
     }
 
+    public func onRerouted() -> RideVoiceUtterance {
+        RideVoiceUtterance(
+            text: locale == .ru ? "Маршрут перестроен." : "Route recalculated.",
+            interruptCurrent: true
+        )
+    }
+
     public func onRideFinished(distanceKm: Double, newHexCount: Int) -> RideVoiceUtterance {
         let safeKm = (distanceKm.isFinite && distanceKm >= 0.0) ? distanceKm : 0.0
         let safeHexes = max(0, newHexCount)
@@ -659,7 +900,7 @@ public final class RideVoiceCueEngine {
                     announcedPreTurnManeuverIds.insert(maneuver.id)
                     lastTurnCueAtMs = nowMs
                     return RideVoiceUtterance(
-                        text: formatTurnNow(maneuver.type),
+                        text: formatTurnNow(maneuver),
                         interruptCurrent: true
                     )
                 }
@@ -676,7 +917,7 @@ public final class RideVoiceCueEngine {
                     announcedPreTurnManeuverIds.insert(maneuver.id)
                     lastTurnCueAtMs = nowMs
                     return RideVoiceUtterance(
-                        text: formatPreTurn(maneuver.type),
+                        text: formatPreTurn(maneuver),
                         interruptCurrent: false
                     )
                 }
@@ -701,6 +942,50 @@ public final class RideVoiceCueEngine {
         }
 
         return nil
+    }
+
+    private func formatPreTurn(_ maneuver: RouteManeuver) -> String {
+        let base: String
+        if maneuver.roundaboutExitCount > 0 || maneuver.odinType == .roundaboutEnter {
+            switch locale {
+            case .ru:
+                base = maneuver.roundaboutExitCount > 0
+                    ? "Через 150 метров на кольце \(maneuver.roundaboutExitCount)-й съезд"
+                    : "Через 150 метров въезд на кольцо"
+            case .en:
+                base = maneuver.roundaboutExitCount > 0
+                    ? "In 150 meters, take exit \(maneuver.roundaboutExitCount) at the roundabout"
+                    : "In 150 meters, enter the roundabout"
+            }
+        } else {
+            base = formatPreTurn(maneuver.type)
+        }
+        if let street = maneuver.streetName, !street.isEmpty, maneuver.type != .arriveGoal {
+            return locale == .ru ? "\(base) на \(street)" : "\(base) onto \(street)"
+        }
+        return base
+    }
+
+    private func formatTurnNow(_ maneuver: RouteManeuver) -> String {
+        let base: String
+        if maneuver.roundaboutExitCount > 0 || maneuver.odinType == .roundaboutEnter {
+            switch locale {
+            case .ru:
+                base = maneuver.roundaboutExitCount > 0
+                    ? "На кольце \(maneuver.roundaboutExitCount)-й съезд"
+                    : "Въезжайте на кольцо"
+            case .en:
+                base = maneuver.roundaboutExitCount > 0
+                    ? "Take exit \(maneuver.roundaboutExitCount) at the roundabout"
+                    : "Enter the roundabout"
+            }
+        } else {
+            base = formatTurnNow(maneuver.type)
+        }
+        if let street = maneuver.streetName, !street.isEmpty, maneuver.type != .arriveGoal {
+            return locale == .ru ? "\(base) на \(street)" : "\(base) onto \(street)"
+        }
+        return base
     }
 
     private func formatPreTurn(_ type: RouteManeuverType) -> String {
@@ -1074,14 +1359,34 @@ public final class IosRideVoiceGuidanceController: @unchecked Sendable {
         targetAnnouncer?.stopAndDeactivateSession()
     }
 
-    public func updatePlannedRoute(_ points: [RedactedGeoPoint]) {
+    public func updatePlannedRoute(_ points: [RedactedGeoPoint], odinManeuvers: [NativeOdinManeuver] = []) {
         lock.withLock {
-            guard points != plannedRoutePoints else { return }
+            let nextManeuvers: [RouteManeuver]
+            if !odinManeuvers.isEmpty {
+                let extracted = RouteManeuverExtractor.extractFromOdin(odinManeuvers, routePoints: points)
+                nextManeuvers = extracted.isEmpty ? RouteManeuverExtractor.extractFromPoints(points) : extracted
+            } else {
+                nextManeuvers = points.count >= 2 ? RouteManeuverExtractor.extractFromPoints(points) : []
+            }
+            guard points != plannedRoutePoints || nextManeuvers != maneuvers else { return }
             plannedRoutePoints = points
-            maneuvers = points.count >= 2 ? RouteManeuverExtractor.extractFromPoints(points) : []
+            maneuvers = nextManeuvers
             previousAlongRouteMeters = nil
             lastProgress = nil
         }
+    }
+
+    public func onRouteRerouted() {
+        let payload: (any RideVoiceAnnouncing, RideVoiceUtterance, VoiceLocale)? = lock.withLock {
+            let locale = localeProvider()
+            cueEngine.locale = locale
+            cueEngine.reset()
+            previousAlongRouteMeters = nil
+            lastProgress = nil
+            guard isVoiceEnabled else { return nil }
+            return (announcer, cueEngine.onRerouted(), locale)
+        }
+        payload?.0.speak(payload!.1, locale: payload!.2)
     }
 
     public func onRideStarted() {

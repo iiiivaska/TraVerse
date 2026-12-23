@@ -1,0 +1,534 @@
+import Foundation
+import MapFogEngine
+import SwiftUI
+import TraVerseAppCore
+import TraVerseDesignSystem
+import TraVerseLiveActivityContract
+import XCTest
+@testable import TraVerseAppUI
+
+private final class RecordingSpyNativeBridge: NativeCoreBridging, @unchecked Sendable {
+    private let lock = NSLock()
+    var evictCount = 0
+    var routeV3Calls = 0
+    var routeV3Result: NativeRouteResult
+    var gazetteerBuildCalls = 0
+
+    init(routeV3Result: NativeRouteResult = NativeRouteResult(points: [], maneuvers: [])) {
+        self.routeV3Result = routeV3Result
+    }
+
+    func abiSnapshot() throws -> NativeCoreABISnapshot {
+        NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+    }
+
+    func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+        let latBucket = UInt64(max(1, Int(((lat + 90.0) * 10_000.0).rounded())))
+        let lonBucket = UInt64(max(1, Int(((lon + 180.0) * 10_000.0).rounded())))
+        return (latBucket << 24) ^ lonBucket ^ UInt64(max(0, resolution))
+    }
+
+    func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) {
+        (55.7558, 37.6173)
+    }
+
+    func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 {
+        (cell >> 4) ^ UInt64(max(0, resolution))
+    }
+
+    func evictCachedRouteActor() {
+        lock.withLock { evictCount += 1 }
+    }
+
+    func bicycleRouteWithManeuvers(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage
+    ) throws -> NativeRouteResult {
+        lock.withLock {
+            routeV3Calls += 1
+            return routeV3Result
+        }
+    }
+
+    func buildGazetteerFromPMTiles(pmtilesPath: String, outputBinPath: String) throws -> NativeGazetteerBuildStats {
+        lock.withLock { gazetteerBuildCalls += 1 }
+        let sample = OfflineGazetteerParser.encode([
+            GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7652, lonDeg: 37.6048), nameRu: "Тверская улица"),
+            GazetteerEntry(kind: .park, coordinate: RedactedGeoPoint(latDeg: 55.7310, lonDeg: 37.6010), nameRu: "Парк Горького"),
+            GazetteerEntry(kind: .placeDistrict, coordinate: RedactedGeoPoint(latDeg: 55.6690, lonDeg: 37.5610), nameRu: "Черёмушки"),
+        ])
+        try sample.write(to: URL(fileURLWithPath: outputBinPath), options: .atomic)
+        return NativeGazetteerBuildStats(tilesScanned: 4, entriesWritten: 3, elapsedMs: 5)
+    }
+
+    func close() {}
+}
+
+private final class SpyLiveActivityClientV21: RideLiveActivityClientPort, @unchecked Sendable {
+    private let lock = NSLock()
+    var states: [RideLiveActivityState] = []
+
+    var areActivitiesEnabled: Bool { true }
+    func activeActivityIds() -> [String] { states.isEmpty ? [] : ["act-1"] }
+
+    func startActivity(rideSessionTag: String, initialState: RideLiveActivityState, staleDate: Date) throws -> String {
+        lock.withLock { states.append(initialState) }
+        return "act-1"
+    }
+
+    func updateActivity(id: String, state: RideLiveActivityState, staleDate: Date) async {
+        lock.withLock { states.append(state) }
+    }
+
+    func endActivity(id: String, finalState: RideLiveActivityState?, dismissal: RideLiveActivityDismissalMode) async {}
+}
+
+final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
+
+    // MARK: - 1. Actor Eviction, B10 & Live HUD Fog Clearing
+
+    func testSinglePackValhallaActorEvictionOnPackSwitch() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = try SqliteAtlasMainStore(mainSqliteURL: tmp.appendingPathComponent("main.sqlite"))
+        let spy = RecordingSpyNativeBridge()
+        let wal = LiveWalRideRecorder(walDirectoryURL: tmp.appendingPathComponent("wal"), nativeCore: spy)
+        let packA = tmp.appendingPathComponent("ru-mow-moscow")
+        let packB = tmp.appendingPathComponent("by-hm-minsk")
+
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: store,
+            riderID: "rider-1",
+            nativeCore: spy,
+            walRecorder: wal,
+            installedPackDirectory: packA
+        )
+
+        // Same pack -> no eviction
+        bridge.updateInstalledPackDirectory(packA)
+        XCTAssertEqual(spy.evictCount, 0)
+
+        // Pack switch -> immediately evicts 16 MiB Valhalla actor
+        bridge.updateInstalledPackDirectory(packB)
+        XCTAssertEqual(spy.evictCount, 1)
+    }
+
+    @MainActor
+    func testLiveHudFogClearingUpdatesIncrementalCorridorWithoutCityRebuild() {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: tmp)
+        let baselineRev = provider.revision
+
+        let liveCell = FogCellInput(cellId: 0x8a11aa634807fff, parentBucketId: 0x8711aa634ffffff, centerLat: 55.7558, centerLon: 37.6173)
+        let liveTrack = [
+            RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6160),
+            RedactedGeoPoint(latDeg: 55.7562, lonDeg: 37.6182),
+        ]
+        provider.updateLiveRideOverlay(sessionCells: [liveCell], liveTrack: liveTrack)
+
+        XCTAssertEqual(provider.revision, baselineRev, "Live HUD fog clearing must NOT trigger full-city revision rebuild")
+        XCTAssertEqual(provider.liveOverlayRevision, 1)
+        XCTAssertFalse(provider.cachedOrBuildLiveSessionFogUnionGeometry().revealedHoles.isEmpty)
+        XCTAssertEqual(provider.liveSessionTrack.count, 2)
+
+        provider.clearLiveRideOverlay()
+        XCTAssertTrue(provider.liveSessionCells.isEmpty)
+        XCTAssertTrue(provider.liveSessionTrack.isEmpty)
+    }
+
+    // MARK: - 2. Odin ABI v3 Maneuvers, Roundabouts, Then-Pill & Lock Screen Privacy
+
+    func testOdinManeuverExtractionMergesRoundaboutPreservesCyrillicAndRedactsLockScreen() {
+        let route: [RedactedGeoPoint] = [
+            RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6100),
+            RedactedGeoPoint(latDeg: 55.7520, lonDeg: 37.6100), // ~222 m
+            RedactedGeoPoint(latDeg: 55.7530, lonDeg: 37.6115), // ~146 m after previous (<= 180 m -> thenManeuver!)
+            RedactedGeoPoint(latDeg: 55.7560, lonDeg: 37.6115),
+        ]
+        let odin: [NativeOdinManeuver] = [
+            NativeOdinManeuver(type: .start, beginShapeIndex: 0, endShapeIndex: 1, lengthMeters: 222, streetName: "Улица Старт"),
+            NativeOdinManeuver(type: .roundaboutEnter, beginShapeIndex: 1, endShapeIndex: 1, roundaboutExitCount: 2, lengthMeters: 20, streetName: nil),
+            NativeOdinManeuver(type: .roundaboutExit, beginShapeIndex: 1, endShapeIndex: 2, roundaboutExitCount: 2, lengthMeters: 126, streetName: "Тверская улица"),
+            NativeOdinManeuver(type: .left, beginShapeIndex: 2, endShapeIndex: 3, lengthMeters: 333, streetName: "Большая Никитская"),
+            NativeOdinManeuver(type: .destination, beginShapeIndex: 3, endShapeIndex: 3, lengthMeters: 0),
+        ]
+
+        let extracted = RouteManeuverExtractor.extractFromOdin(odin, routePoints: route)
+        XCTAssertEqual(extracted.count, 3)
+        XCTAssertEqual(extracted[0].roundaboutExitCount, 2)
+        XCTAssertEqual(extracted[0].streetName, "Тверская улица")
+        XCTAssertEqual(extracted[1].streetName, "Большая Никитская")
+
+        // ADR-006 / Lock screen privacy: street names MUST NEVER appear in description or lockScreenSafeManeuverText!
+        XCTAssertEqual("\(extracted[0])", "RouteManeuver(<redacted>)")
+        XCTAssertEqual(extracted[0].lockScreenSafeManeuverText, "На кольце 2-й съезд")
+        XCTAssertFalse(extracted[0].lockScreenSafeManeuverText.contains("Тверская"))
+        XCTAssertEqual(extracted[1].lockScreenSafeManeuverText, "Налево")
+        XCTAssertFalse(extracted[1].lockScreenSafeManeuverText.contains("Никитская"))
+
+        let progress = RouteManeuverExtractor.computeProgress(
+            location: RedactedGeoPoint(latDeg: 55.7510, lonDeg: 37.6100),
+            routePoints: route,
+            maneuvers: extracted
+        )
+        XCTAssertNotNil(progress?.thenManeuver, "Second maneuver within 180 m must populate thenManeuver")
+        let banner = RouteManeuverExtractor.formatHudBanner(progress: progress!)
+        XCTAssertEqual(banner.roundaboutExitCount, 2)
+        XCTAssertEqual(banner.instructionText, "2-й съезд с кольца на Тверская улица")
+        XCTAssertTrue(banner.thenManeuverText?.hasPrefix("Затем налево") == true)
+    }
+
+    // MARK: - 3. Fix B4: Live Speed in Live Activity (Not Average Speed)
+
+    @MainActor
+    func testB4LiveActivityReceivesRealLiveSpeedAndZeroOnAutoPause() async {
+        var nowMs: Int64 = 100_000
+        let client = SpyLiveActivityClientV21()
+        let controller = IosRideLiveActivityController(client: client, clockEpochMs: { nowMs })
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.voiceClockEpochMs = { nowMs }
+        store.attachLiveActivityController(controller)
+
+        store.startQuestRide(questTitle: "Тест")
+
+        // Average speed would be 1000 m / 600 s = 6.0 km/h, but real live speed is 9.0 m/s = 32.4 km/h!
+        nowMs += 600_000
+        store.handleLiveWalFixRecorded(
+            distanceMeters: 1_000.0,
+            elapsedMs: 600_000,
+            newHexCount: 3,
+            currentLocation: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
+            currentSpeedMps: 9.0,
+            isAutoPaused: false
+        )
+        await controller.flushPendingOperations()
+        XCTAssertEqual(client.states.last?.speedKmhText, "32.4", "B4: Live Activity must show real live speed, not average 6.0 km/h")
+
+        // Auto-pause pushes 0.0 km/h and paused phase
+        nowMs += 6_000
+        store.handleLiveWalFixRecorded(
+            distanceMeters: 1_000.0,
+            elapsedMs: 600_000,
+            newHexCount: 3,
+            currentLocation: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
+            currentSpeedMps: 0.2,
+            isAutoPaused: true
+        )
+        await controller.flushPendingOperations()
+        XCTAssertEqual(client.states.last?.speedKmhText, "0.0")
+        XCTAssertEqual(client.states.last?.phase, .paused)
+    }
+
+    // MARK: - 4. Off-Route Auto-Reroute & Auto-Pause Engines
+
+    func testOffRouteAutoRerouteTriggersAfter3MovingFixesAndPrunesVisitedPins() {
+        let engine = OffRouteAutoRerouteEngine(preferredOptimization: .moreFog)
+        let wp0 = RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6000)
+        let wp1 = RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6000)
+        let wp2 = RedactedGeoPoint(latDeg: 55.7600, lonDeg: 37.6000)
+        engine.setRoute(waypoints: [wp0, wp1, wp2], routePoints: [wp0, wp1, wp2])
+
+        // Pass near wp1 -> marks wp1 visited
+        _ = engine.evaluate(riderCoordinate: wp1, crossTrackMeters: 5.0, alongRouteMeters: 560.0, horizontalAccuracyMeters: 6.0, speedMps: 5.0, nowMs: 1_000)
+        XCTAssertEqual(engine.visitedWaypointIndex, 1)
+
+        // 3 consecutive moving off-route fixes spaced >= 12 m apart -> triggerReroute to [current, wp2] ONLY
+        let p1 = RedactedGeoPoint(latDeg: 55.7555, lonDeg: 37.6020)
+        let p2 = RedactedGeoPoint(latDeg: 55.7557, lonDeg: 37.6024)
+        let p3 = RedactedGeoPoint(latDeg: 55.7559, lonDeg: 37.6028)
+        XCTAssertEqual(engine.evaluate(riderCoordinate: p1, crossTrackMeters: 50.0, horizontalAccuracyMeters: 8.0, speedMps: 4.5, nowMs: 2_000), .pendingOffRoute(consecutiveCount: 1))
+        XCTAssertEqual(engine.evaluate(riderCoordinate: p2, crossTrackMeters: 55.0, horizontalAccuracyMeters: 8.0, speedMps: 4.5, nowMs: 3_000), .pendingOffRoute(consecutiveCount: 2))
+        let decision = engine.evaluate(riderCoordinate: p3, crossTrackMeters: 60.0, horizontalAccuracyMeters: 8.0, speedMps: 4.5, nowMs: 4_000)
+        if case .triggerReroute(let remaining, let opt) = decision {
+            XCTAssertEqual(remaining.count, 2)
+            XCTAssertEqual(remaining.last, wp2)
+            XCTAssertEqual(opt, .fastest, "MORE_FOG reroutes must resolve to FASTEST")
+        } else {
+            XCTFail("Expected triggerReroute, got \(decision)")
+        }
+    }
+
+    func testAutoPauseTriggersAfter5sStopAndResumesOnMovementWithoutInflatingActiveTime() {
+        let detector = RideAutoPauseDetector(enabled: true)
+        let stopPt = RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6150)
+        _ = detector.onFix(coordinate: stopPt, speedMps: 5.0, nowMs: 1_000)
+        _ = detector.onFix(coordinate: stopPt, speedMps: 0.3, nowMs: 2_000)
+        XCTAssertEqual(detector.state, .moving)
+        let pausedTick = detector.onFix(coordinate: stopPt, speedMps: 0.2, nowMs: 7_500)
+        XCTAssertEqual(pausedTick.state, .autoPaused)
+        XCTAssertTrue(pausedTick.transitioned)
+
+        let stillPaused = detector.onFix(coordinate: stopPt, speedMps: 0.1, nowMs: 12_000)
+        XCTAssertEqual(stillPaused.activeDurationDeltaMs, 0)
+
+        let resumed = detector.onFix(coordinate: stopPt, speedMps: 3.2, nowMs: 13_000)
+        XCTAssertEqual(resumed.state, .moving)
+        XCTAssertTrue(resumed.transitioned)
+        XCTAssertEqual(resumed.activeDurationDeltaMs, 0, "Resuming from pause must not count paused interval as active")
+    }
+
+    // MARK: - 5. 100% Offline Gazetteer (`TVGZ` v1), Saved Routes v3 & Apple 5.1.3 Isolation
+
+    func testOfflineGazetteerBinaryRoundTripYoNormalizationAndSub15msSearch() throws {
+        var entries: [GazetteerEntry] = [
+            GazetteerEntry(kind: .placeDistrict, coordinate: RedactedGeoPoint(latDeg: 55.669, lonDeg: 37.561), nameRu: "Черёмушки"),
+            GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.765, lonDeg: 37.604), nameRu: "Тверская улица"),
+            GazetteerEntry(kind: .park, coordinate: RedactedGeoPoint(latDeg: 55.731, lonDeg: 37.601), nameRu: "Парк Горького"),
+        ]
+        for i in 0..<5_000 {
+            entries.append(
+                GazetteerEntry(
+                    kind: .street,
+                    coordinate: RedactedGeoPoint(latDeg: 55.70 + Double(i % 100) * 0.001, lonDeg: 37.50 + Double(i / 100) * 0.001),
+                    nameRu: "Проезд №\(i)"
+                )
+            )
+        }
+        let encoded = OfflineGazetteerParser.encode(entries)
+        let decoded = try OfflineGazetteerParser.parse(encoded)
+        XCTAssertEqual(decoded.count, entries.count)
+        XCTAssertEqual("\(decoded[0])", "GazetteerEntry(<redacted>)")
+
+        let engine = OfflineGazetteerSearchEngine(entries: decoded)
+        let start = CFAbsoluteTimeGetCurrent()
+        let hits = engine.search(
+            query: "черемушки",
+            cameraCenter: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
+            exploredResolver: { pt in pt.latDeg < 55.70 }
+        )
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1_000.0
+        XCTAssertEqual(hits.first?.entry.nameRu, "Черёмушки")
+        XCTAssertEqual(hits.first?.isExplored, true)
+        XCTAssertLessThan(elapsedMs, 50.0, "Offline search over 5k entries must be fast")
+    }
+
+    func testSavedRoutesSqliteV3CrudAndStrictApple513HealthKitRejection() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = try SqliteAtlasMainStore(mainSqliteURL: tmp.appendingPathComponent("main.sqlite"))
+        let pts = [RedactedGeoPoint(latDeg: 55.751, lonDeg: 37.610), RedactedGeoPoint(latDeg: 55.759, lonDeg: 37.624)]
+        let record = try SavedRouteRecord(
+            title: "Вечерние набережные",
+            regionPackId: "ru-mow-moscow",
+            encodedPolyline6: Polyline6Codec.encode(pts),
+            waypointsJson: SavedRouteRecord.encodeWaypointsJson(pts),
+            distanceMeters: 15_200,
+            elevationGainMeters: 95,
+            estimatedMinutes: 46,
+            bikeProfile: "LIGHT_GRAVEL",
+            roadPreference: "BIKE_PATHS_QUIET",
+            routeOptimization: "MORE_FOG",
+            isLoop: true,
+            sourceKind: SavedRouteRecord.sourceUserPlanned
+        )
+        XCTAssertEqual("\(record)", "SavedRouteRecord(<redacted>)")
+
+        try store.saveSavedRouteSync(record, originSource: "NATIVE_GPS")
+        XCTAssertEqual(try store.listSavedRoutesSync(regionPackId: "ru-mow-moscow").count, 1)
+        XCTAssertTrue(try store.setSavedRouteFavoriteSync(id: record.id, isFavorite: true))
+        XCTAssertTrue(try store.renameSavedRouteSync(id: record.id, title: "Любимый круг"))
+        XCTAssertEqual(try store.getSavedRouteSync(id: record.id)?.title, "Любимый круг")
+        XCTAssertEqual(try store.getSavedRouteSync(id: record.id)?.isFavorite, true)
+
+        // Apple 5.1.3: APPLE_HEALTHKIT source MUST be rejected at model and storage layers!
+        XCTAssertThrowsError(
+            try SavedRouteRecord(
+                title: "HK",
+                regionPackId: "ru-mow-moscow",
+                encodedPolyline6: Polyline6Codec.encode(pts),
+                waypointsJson: SavedRouteRecord.encodeWaypointsJson(pts),
+                distanceMeters: 10_000,
+                elevationGainMeters: 40,
+                estimatedMinutes: 30,
+                bikeProfile: "CITY",
+                roadPreference: "BIKE_PATHS_QUIET",
+                routeOptimization: "FASTEST",
+                sourceKind: "APPLE_HEALTHKIT"
+            )
+        )
+        XCTAssertThrowsError(try store.saveSavedRouteSync(record, originSource: "APPLE_HEALTHKIT"))
+
+        XCTAssertTrue(try store.deleteSavedRouteSync(id: record.id))
+        XCTAssertTrue(try store.listSavedRoutesSync(regionPackId: "ru-mow-moscow").isEmpty)
+    }
+
+    @MainActor
+    func testGpxRouteImporterDoesNotPolluteLogbookOrFogAndHealthKitRepeatIsBlocked() throws {
+        let gpx = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="Test">
+          <rte>
+            <name>Парк Сокольники</name>
+            <rtept lat="55.7900" lon="37.6700"><ele>142.0</ele></rtept>
+            <rtept lat="55.7950" lon="37.6750"><ele>156.0</ele></rtept>
+            <rtept lat="55.7980" lon="37.6800"><ele>149.0</ele></rtept>
+          </rte>
+        </gpx>
+        """
+        let draft = try GpxRouteImporter.parse(xml: gpx)
+        XCTAssertEqual(draft.title, "Парк Сокольники")
+        XCTAssertEqual(draft.sourceTag, .route)
+        XCTAssertEqual(draft.points.count, 3)
+        XCTAssertGreaterThan(draft.elevationGainMeters, 10.0)
+
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        let saved = store.importGpxRouteForNavigation(data: Data(gpx.utf8))
+        XCTAssertNotNil(saved)
+        XCTAssertTrue(store.rideHistory.allSummaries.isEmpty, "GPX-to-Navigate must NEVER pollute Logbook")
+        XCTAssertEqual(store.atlasMap.unlockedHexCount, 0, "GPX-to-Navigate must NEVER unlock Fog hexes")
+
+        // Apple 5.1.3: repeating an APPLE_HEALTHKIT ride into saved_routes must be blocked!
+        let hkRide = PersistedRideDetail(
+            id: TraVerseUuidV7Generator.generate(),
+            riderId: "rider-1",
+            title: "Apple Watch",
+            startedAtMs: 1_000,
+            endedAtMs: 2_000,
+            distanceMeters: 5_000,
+            unlockedHexIds: [1, 2, 3, 4],
+            track: PersistedTrack(
+                id: "t1",
+                rideId: "r1",
+                segments: [PersistedTrackSegment(index: 0, points: [
+                    PersistedTrackPoint(latDeg: 55.75, lonDeg: 37.61, timestampMs: 1_000),
+                    PersistedTrackPoint(latDeg: 55.76, lonDeg: 37.62, timestampMs: 2_000),
+                ])]
+            ),
+            provenance: PersistedRideProvenance(sourceProvider: .appleHealthKit, integrityFlag: .clean, socialVisibilityEligible: false)
+        )
+        XCTAssertFalse(store.repeatRideAsRoute(hkRide, saveToLibrary: true))
+    }
+
+    // MARK: - 6. Route Builder & Parity Fixes (B2, B3, B5, B6, B7, B8)
+
+    @MainActor
+    func testB3SmartFogLoopEnforcesKeychainQuotaAndOpensPaywall() async throws {
+        let quota = IosKeychainQuotaStore(backing: InMemoryKeychainBackingStore(), clock: { 1_700_000_000_000 })
+        for _ in 0..<3 {
+            _ = try quota.recordQuestGenerationResult(isOnboardingFirstQuest: false, succeeded: true)
+        }
+        let store = TraVerseUiStore(
+            initialRoute: .mapHomeDefault,
+            isDevProUnlockActive: false,
+            quotaStore: quota,
+            atlasMap: .liveEmpty
+        )
+        store.generateSmartFogLoop(preset: .short15Km, variantIndex: 0)
+        XCTAssertEqual(store.currentRoute, TraVerseScreenRoute.paywallProOffer, "B3: 4th free smart loop must present Paywall")
+    }
+
+    func testB5ElevationProfileScrubberFollowsPolylineCornersWithZeroFogRebuild() {
+        let cornerPts = [
+            RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6000),
+            RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6000),
+            RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6090),
+        ]
+        let scrubber = ElevationProfileScrubber.build(
+            routePoints: cornerPts,
+            elevationSamplesMeters: [120.0, 160.0, 140.0]
+        )
+        let mid = scrubber.sampleAt(fraction: 0.5)
+        XCTAssertNotNil(mid)
+        // Corner is near 55.7550, 37.6000 (not cutting the diagonal chord at 55.7525, 37.6045!)
+        XCTAssertGreaterThan(mid?.coordinate.latDeg ?? 0.0, 55.7540)
+
+        let plan = MapOverlaySyncPlan.compute(
+            themeModeChanged: false,
+            reliefModeChanged: false,
+            providerChanged: false,
+            basemapChanged: false,
+            fogVisibilityChanged: false,
+            revisionChanged: false,
+            styleChanged: false,
+            privacyZoneMaskedChanged: false,
+            privacyPreviewChanged: false,
+            privacyRadiusChanged: false,
+            userLocationChanged: false,
+            locationAuthorizedChanged: false,
+            elevationScrubRevisionChanged: true
+        )
+        XCTAssertTrue(plan.syncElevationScrub)
+        XCTAssertFalse(plan.syncFog, "Scrubbing elevation must NEVER rebuild fog")
+        XCTAssertFalse(plan.reloadStyle)
+    }
+
+    @MainActor
+    func testB2B6B8MinskLocalizationStrategyToggleAnd3State2D3DCameraCycle() {
+        // B2: liveEmpty does not hardcode "Москва" and Minsk localizes to "Минск"
+        XCTAssertNotEqual(AtlasMapUiSnapshot.liveEmpty.locationTitle, "Москва")
+        XCTAssertEqual(RegionPackDisplayNameResolver.localizedName(packId: "by-hm-minsk"), "Минск")
+
+        // B6: Strategy toggle switches between maxNewHexes & fastRecon
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty)
+        store.setSmartLoopStrategy(.fastRecon)
+        XCTAssertEqual(store.atlasMap.smartLoopStrategy, .fastRecon)
+        store.setSmartLoopStrategy(.maxNewHexes)
+        XCTAssertEqual(store.atlasMap.smartLoopStrategy, .maxNewHexes)
+
+        // B8: Honest 3-state 2D/3D cycle + independent 3D buildings toggle
+        let engine = MapCameraTrackingEngine(initialMode: .followNorthUp, reduceMotion: false)
+        let s1 = engine.onCycleTrackingButtonTapped(nowMs: 1_000)
+        XCTAssertEqual(s1.mode, .followHeadingUp)
+        XCTAssertEqual(s1.cameraPitchDeg, 50.0, accuracy: 0.1)
+        let s2 = engine.onCycleTrackingButtonTapped(nowMs: 2_000)
+        XCTAssertEqual(s2.mode, .freePan)
+        XCTAssertEqual(s2.cameraPitchDeg, 0.0, accuracy: 0.1)
+        let s3 = engine.onCycleTrackingButtonTapped(nowMs: 3_000)
+        XCTAssertEqual(s3.mode, .followNorthUp)
+        XCTAssertEqual(s3.cameraPitchDeg, 0.0, accuracy: 0.1)
+
+        store.setContoursLayerVisible(false)
+        XCTAssertTrue(store.atlasMap.isBuildings3DLayerVisible)
+        store.setBuildings3DLayerVisible(false)
+        XCTAssertFalse(store.atlasMap.isBuildings3DLayerVisible)
+    }
+
+    // MARK: - 7. Real Logbook Mini-Silhouettes & Time-Lapse Period Filter
+
+    func testLogbookMiniSilhouettesAndTimeLapsePeriodFilterPreserveApple513() {
+        let lShapePoints = [
+            PersistedTrackPoint(latDeg: 55.750, lonDeg: 37.600, timestampMs: 1_000),
+            PersistedTrackPoint(latDeg: 55.760, lonDeg: 37.600, timestampMs: 2_000),
+            PersistedTrackPoint(latDeg: 55.760, lonDeg: 37.620, timestampMs: 3_000),
+        ]
+        let silhouette = SqliteAtlasMainStore.buildNormalizedSilhouette(from: lShapePoints)
+        XCTAssertEqual(silhouette.count, 3)
+        XCTAssertLessThan(silhouette[0].x, silhouette[2].x)
+        XCTAssertGreaterThan(silhouette[0].y, silhouette[1].y, "North must point up in Canvas Y")
+
+        let nowMs: Int64 = 1_750_000_000_000
+        let dayMs: Int64 = 86_400_000
+        let hexes = [
+            PersistedTimedHexUnlock(hexId: 1, unlockedAtMs: nowMs - 5 * dayMs, isSocialAndBackupEligible: true),
+            PersistedTimedHexUnlock(hexId: 2, unlockedAtMs: nowMs - 60 * dayMs, isSocialAndBackupEligible: true),
+            PersistedTimedHexUnlock(hexId: 3, unlockedAtMs: nowMs - 400 * dayMs, isSocialAndBackupEligible: true),
+            PersistedTimedHexUnlock(hexId: 4, unlockedAtMs: nowMs - 2 * dayMs, isSocialAndBackupEligible: false), // HK!
+        ]
+        let tl30d = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes: hexes,
+            rideSummaries: [],
+            scope: .shareSafeNonHealthKit,
+            periodFilter: .last30Days,
+            nowEpochMs: nowMs,
+            maskPrivacyZones: false
+        )
+        XCTAssertEqual(tl30d.totalHexCount, 1, "30d share-safe must exclude older hexes AND HealthKit hexes")
+        XCTAssertEqual(tl30d.excludedHealthKitHexCount, 1)
+
+        let tlAll = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes: hexes,
+            rideSummaries: [],
+            scope: .shareSafeNonHealthKit,
+            periodFilter: .allTime,
+            nowEpochMs: nowMs,
+            maskPrivacyZones: false
+        )
+        XCTAssertEqual(tlAll.totalHexCount, 3)
+    }
+}

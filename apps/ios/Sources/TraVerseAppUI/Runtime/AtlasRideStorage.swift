@@ -733,6 +733,16 @@ public struct PersistedRideProvenance: Codable, Equatable, Hashable, Sendable, C
     }
 }
 
+public struct NormalizedSilhouettePoint: Codable, Equatable, Hashable, Sendable {
+    public let x: Double
+    public let y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = min(max(x.isFinite ? x : 0.5, 0.0), 1.0)
+        self.y = min(max(y.isFinite ? y : 0.5, 0.0), 1.0)
+    }
+}
+
 public struct PersistedRideSummary: Codable, Equatable, Hashable, Sendable, Identifiable, CustomStringConvertible, CustomDebugStringConvertible {
     public let id: String
     public let riderId: String
@@ -915,6 +925,18 @@ public protocol AtlasRidePersistencePort: Sendable {
     func saveMaintenanceScheduleSync(_ schedule: PersistedMaintenanceSchedule) throws
     @discardableResult
     func deleteMaintenanceScheduleSync(scheduleId: String) throws -> Bool
+    func saveSavedRouteSync(_ record: SavedRouteRecord, originSource: String) throws
+    func listSavedRoutesSync(regionPackId: String?) throws -> [SavedRouteRecord]
+    func getSavedRouteSync(id: String) throws -> SavedRouteRecord?
+    @discardableResult
+    func setSavedRouteFavoriteSync(id: String, isFavorite: Bool) throws -> Bool
+    @discardableResult
+    func touchSavedRouteUsedSync(id: String, usedAtMs: Int64) throws -> Bool
+    @discardableResult
+    func renameSavedRouteSync(id: String, title: String) throws -> Bool
+    @discardableResult
+    func deleteSavedRouteSync(id: String) throws -> Bool
+    func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]]
     func databaseSummarySync() throws -> AtlasDatabaseSummary
 }
 
@@ -948,6 +970,18 @@ public extension AtlasRidePersistencePort {
     }
     @discardableResult
     func deleteBikeSync(bikeId: String) throws -> Bool { false }
+    func saveSavedRouteSync(_ record: SavedRouteRecord, originSource: String) throws {}
+    func listSavedRoutesSync(regionPackId: String?) throws -> [SavedRouteRecord] { [] }
+    func getSavedRouteSync(id: String) throws -> SavedRouteRecord? { nil }
+    @discardableResult
+    func setSavedRouteFavoriteSync(id: String, isFavorite: Bool) throws -> Bool { false }
+    @discardableResult
+    func touchSavedRouteUsedSync(id: String, usedAtMs: Int64) throws -> Bool { false }
+    @discardableResult
+    func renameSavedRouteSync(id: String, title: String) throws -> Bool { false }
+    @discardableResult
+    func deleteSavedRouteSync(id: String) throws -> Bool { false }
+    func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]] { [:] }
     func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage] { [] }
     func listMaintenanceSchedulesSync(bikeId: String?) throws -> [PersistedMaintenanceSchedule] { [] }
     func saveMaintenanceScheduleSync(_ schedule: PersistedMaintenanceSchedule) throws {}
@@ -1077,6 +1111,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             """)
         try Self.ensureBikesSchema(db: handle)
         try Self.ensureMaintenanceSchedulesSchema(db: handle)
+        try Self.ensureSavedRoutesSchema(db: handle)
     }
 
     public func hasPersistedRideSync(rideId: String) throws -> Bool {
@@ -2736,6 +2771,360 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             """)
     }
 
+    // INVARIANT: 1:1 mirror of packages/storage/src/commonMain/sqldelight/main/.../2.sqm (SQLite v3 saved_routes, strict Apple 5.1.3 isolation).
+    internal static func ensureSavedRoutesSchema(db: OpaquePointer) throws {
+        try execSQLStatic(db, """
+            CREATE TABLE IF NOT EXISTS saved_routes (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                region_pack_id TEXT NOT NULL,
+                encoded_polyline6 TEXT NOT NULL,
+                waypoints_json TEXT NOT NULL,
+                distance_meters REAL NOT NULL,
+                elevation_gain_meters REAL NOT NULL,
+                estimated_minutes INTEGER NOT NULL,
+                bike_profile TEXT NOT NULL,
+                road_preference TEXT NOT NULL,
+                route_optimization TEXT NOT NULL,
+                is_loop INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                source_kind TEXT NOT NULL CHECK (source_kind != 'APPLE_HEALTHKIT'),
+                created_at_ms INTEGER NOT NULL,
+                last_used_at_ms INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_saved_routes_pack_used
+            ON saved_routes(region_pack_id, is_favorite DESC, last_used_at_ms DESC);
+            """)
+    }
+
+    public func saveSavedRouteSync(_ record: SavedRouteRecord, originSource: String = "NATIVE_GPS") throws {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            try Self.saveSavedRoute(record, originSource: originSource, into: db)
+        }
+    }
+
+    public func listSavedRoutesSync(regionPackId: String? = nil) throws -> [SavedRouteRecord] {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.listSavedRoutes(from: db, regionPackId: regionPackId)
+        }
+    }
+
+    public func getSavedRouteSync(id: String) throws -> SavedRouteRecord? {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.getSavedRoute(id: id, from: db)
+        }
+    }
+
+    @discardableResult
+    public func setSavedRouteFavoriteSync(id: String, isFavorite: Bool) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.setSavedRouteFavorite(id: id, isFavorite: isFavorite, in: db)
+        }
+    }
+
+    @discardableResult
+    public func touchSavedRouteUsedSync(id: String, usedAtMs: Int64) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.touchSavedRouteUsed(id: id, usedAtMs: usedAtMs, in: db)
+        }
+    }
+
+    @discardableResult
+    public func renameSavedRouteSync(id: String, title: String) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.renameSavedRoute(id: id, title: title, in: db)
+        }
+    }
+
+    @discardableResult
+    public func deleteSavedRouteSync(id: String) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.deleteSavedRoute(id: id, from: db)
+        }
+    }
+
+    public func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]] {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return Self.loadRideSilhouettes(from: db, hkURL: hkDatabaseURL)
+        }
+    }
+
+    internal static func saveSavedRoute(
+        _ record: SavedRouteRecord,
+        originSource: String,
+        into db: OpaquePointer
+    ) throws {
+        // INVARIANT: Apple 5.1.3 — strictly reject APPLE_HEALTHKIT origin or sourceKind before writing main.sqlite.
+        guard !SavedRouteRecord.isForbiddenHealthKitSource(originSource),
+              !SavedRouteRecord.isForbiddenHealthKitSource(record.sourceKind) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try ensureSavedRoutesSchema(db: db)
+        let sql = """
+            INSERT OR REPLACE INTO saved_routes (
+                id, title, region_pack_id, encoded_polyline6, waypoints_json,
+                distance_meters, elevation_gain_meters, estimated_minutes,
+                bike_profile, road_preference, route_optimization,
+                is_loop, is_favorite, source_kind, created_at_ms, last_used_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        bindTextStatic(stmt, index: 1, value: record.id)
+        bindTextStatic(stmt, index: 2, value: record.title)
+        bindTextStatic(stmt, index: 3, value: record.regionPackId)
+        bindTextStatic(stmt, index: 4, value: record.encodedPolyline6)
+        bindTextStatic(stmt, index: 5, value: record.waypointsJson)
+        sqlite3_bind_double(stmt, 6, record.distanceMeters)
+        sqlite3_bind_double(stmt, 7, record.elevationGainMeters)
+        sqlite3_bind_int64(stmt, 8, Int64(record.estimatedMinutes))
+        bindTextStatic(stmt, index: 9, value: record.bikeProfile)
+        bindTextStatic(stmt, index: 10, value: record.roadPreference)
+        bindTextStatic(stmt, index: 11, value: record.routeOptimization)
+        sqlite3_bind_int64(stmt, 12, record.isLoop ? 1 : 0)
+        sqlite3_bind_int64(stmt, 13, record.isFavorite ? 1 : 0)
+        bindTextStatic(stmt, index: 14, value: record.sourceKind)
+        sqlite3_bind_int64(stmt, 15, record.createdAtMs)
+        sqlite3_bind_int64(stmt, 16, record.lastUsedAtMs)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    internal static func listSavedRoutes(
+        from db: OpaquePointer,
+        regionPackId: String? = nil
+    ) throws -> [SavedRouteRecord] {
+        try ensureSavedRoutesSchema(db: db)
+        let sql: String
+        if regionPackId != nil {
+            sql = """
+                SELECT id, title, region_pack_id, encoded_polyline6, waypoints_json,
+                       distance_meters, elevation_gain_meters, estimated_minutes,
+                       bike_profile, road_preference, route_optimization,
+                       is_loop, is_favorite, source_kind, created_at_ms, last_used_at_ms
+                FROM saved_routes
+                WHERE region_pack_id = ?
+                ORDER BY is_favorite DESC, last_used_at_ms DESC, created_at_ms DESC;
+                """
+        } else {
+            sql = """
+                SELECT id, title, region_pack_id, encoded_polyline6, waypoints_json,
+                       distance_meters, elevation_gain_meters, estimated_minutes,
+                       bike_profile, road_preference, route_optimization,
+                       is_loop, is_favorite, source_kind, created_at_ms, last_used_at_ms
+                FROM saved_routes
+                ORDER BY is_favorite DESC, last_used_at_ms DESC, created_at_ms DESC;
+                """
+        }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        if let regionPackId {
+            bindTextStatic(stmt, index: 1, value: regionPackId)
+        }
+        var rows: [SavedRouteRecord] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let rec = decodeSavedRouteRow(stmt) {
+                rows.append(rec)
+            }
+        }
+        return rows
+    }
+
+    internal static func getSavedRoute(id: String, from db: OpaquePointer) throws -> SavedRouteRecord? {
+        try ensureSavedRoutesSchema(db: db)
+        let sql = """
+            SELECT id, title, region_pack_id, encoded_polyline6, waypoints_json,
+                   distance_meters, elevation_gain_meters, estimated_minutes,
+                   bike_profile, road_preference, route_optimization,
+                   is_loop, is_favorite, source_kind, created_at_ms, last_used_at_ms
+            FROM saved_routes WHERE id = ? LIMIT 1;
+            """
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        bindTextStatic(stmt, index: 1, value: id)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return decodeSavedRouteRow(stmt)
+    }
+
+    internal static func setSavedRouteFavorite(id: String, isFavorite: Bool, in db: OpaquePointer) throws -> Bool {
+        try ensureSavedRoutesSchema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "UPDATE saved_routes SET is_favorite = ? WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        sqlite3_bind_int64(stmt, 1, isFavorite ? 1 : 0)
+        bindTextStatic(stmt, index: 2, value: id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return sqlite3_changes(db) > 0
+    }
+
+    internal static func touchSavedRouteUsed(id: String, usedAtMs: Int64, in db: OpaquePointer) throws -> Bool {
+        try ensureSavedRoutesSchema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "UPDATE saved_routes SET last_used_at_ms = ? WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        sqlite3_bind_int64(stmt, 1, max(0, usedAtMs))
+        bindTextStatic(stmt, index: 2, value: id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return sqlite3_changes(db) > 0
+    }
+
+    internal static func renameSavedRoute(id: String, title: String, in db: OpaquePointer) throws -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        try ensureSavedRoutesSchema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "UPDATE saved_routes SET title = ? WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        bindTextStatic(stmt, index: 1, value: trimmed)
+        bindTextStatic(stmt, index: 2, value: id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return sqlite3_changes(db) > 0
+    }
+
+    internal static func deleteSavedRoute(id: String, from db: OpaquePointer) throws -> Bool {
+        try ensureSavedRoutesSchema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "DELETE FROM saved_routes WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        bindTextStatic(stmt, index: 1, value: id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return sqlite3_changes(db) > 0
+    }
+
+    private static func decodeSavedRouteRow(_ stmt: OpaquePointer?) -> SavedRouteRecord? {
+        try? SavedRouteRecord(
+            id: readTextStatic(stmt, index: 0),
+            title: readTextStatic(stmt, index: 1),
+            regionPackId: readTextStatic(stmt, index: 2),
+            encodedPolyline6: readTextStatic(stmt, index: 3),
+            waypointsJson: readTextStatic(stmt, index: 4),
+            distanceMeters: sqlite3_column_double(stmt, 5),
+            elevationGainMeters: sqlite3_column_double(stmt, 6),
+            estimatedMinutes: Int(sqlite3_column_int64(stmt, 7)),
+            bikeProfile: readTextStatic(stmt, index: 8),
+            roadPreference: readTextStatic(stmt, index: 9),
+            routeOptimization: readTextStatic(stmt, index: 10),
+            isLoop: sqlite3_column_int64(stmt, 11) != 0,
+            isFavorite: sqlite3_column_int64(stmt, 12) != 0,
+            sourceKind: readTextStatic(stmt, index: 13),
+            createdAtMs: sqlite3_column_int64(stmt, 14),
+            lastUsedAtMs: sqlite3_column_int64(stmt, 15)
+        )
+    }
+
+    internal static func loadRideSilhouettes(
+        from db: OpaquePointer,
+        hkURL: URL?
+    ) -> [String: [NormalizedSilhouettePoint]] {
+        var result: [String: [NormalizedSilhouettePoint]] = [:]
+        collectSilhouettes(db: db, table: "rides", into: &result)
+        if let hkURL, FileManager.default.fileExists(atPath: hkURL.path) {
+            _ = try? withOptionalHealthKitDatabase(at: hkURL, readOnly: true) { hkDb in
+                if tableExists(db: hkDb, name: "hk_rides") {
+                    collectSilhouettes(db: hkDb, table: "hk_rides", into: &result)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func collectSilhouettes(
+        db: OpaquePointer,
+        table: String,
+        into out: inout [String: [NormalizedSilhouettePoint]]
+    ) {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT id, track_json FROM \(table) WHERE track_json IS NOT NULL;", -1, &stmt, nil) == SQLITE_OK else {
+            return
+        }
+        let decoder = JSONDecoder()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let rideId = readTextStatic(stmt, index: 0)
+            let rawJson = readTextStatic(stmt, index: 1)
+            guard !rideId.isEmpty, !rawJson.isEmpty,
+                  let track = try? decoder.decode(PersistedTrack.self, from: Data(rawJson.utf8)) else {
+                continue
+            }
+            let points = track.segments.flatMap(\.points).filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
+            let silhouette = buildNormalizedSilhouette(from: points, maxPoints: 24)
+            if silhouette.count >= 2 {
+                out[rideId] = silhouette
+            }
+        }
+    }
+
+    public static func buildNormalizedSilhouette(
+        from points: [PersistedTrackPoint],
+        maxPoints: Int = 24
+    ) -> [NormalizedSilhouettePoint] {
+        guard points.count >= 2 else { return [] }
+        let step = max(1, points.count / max(2, maxPoints))
+        var sampled: [PersistedTrackPoint] = []
+        sampled.reserveCapacity(min(points.count, maxPoints + 2))
+        var idx = 0
+        while idx < points.count {
+            sampled.append(points[idx])
+            idx += step
+        }
+        if let last = points.last, let prev = sampled.last,
+           (last.latDeg != prev.latDeg || last.lonDeg != prev.lonDeg) {
+            sampled.append(last)
+        }
+        guard sampled.count >= 2 else { return [] }
+
+        var minLat = sampled[0].latDeg
+        var maxLat = sampled[0].latDeg
+        var minLon = sampled[0].lonDeg
+        var maxLon = sampled[0].lonDeg
+        for p in sampled {
+            if p.latDeg < minLat { minLat = p.latDeg }
+            if p.latDeg > maxLat { maxLat = p.latDeg }
+            if p.lonDeg < minLon { minLon = p.lonDeg }
+            if p.lonDeg > maxLon { maxLon = p.lonDeg }
+        }
+        let midLat = (minLat + maxLat) * 0.5
+        let cosLat = max(0.15, cos(midLat * .pi / 180.0))
+        let spanY = max(1e-6, maxLat - minLat)
+        let spanX = max(1e-6, (maxLon - minLon) * cosLat)
+        let scale = max(spanX, spanY)
+        let padX = (scale - spanX) * 0.5
+        let padY = (scale - spanY) * 0.5
+
+        return sampled.map { p in
+            let nx = ((p.lonDeg - minLon) * cosLat + padX) / scale
+            // Flip Y so North is up in SwiftUI Canvas coordinates.
+            let ny = 1.0 - (((p.latDeg - minLat) + padY) / scale)
+            return NormalizedSilhouettePoint(x: nx, y: ny)
+        }
+    }
+
     internal static func withReadWriteDatabase<T>(at databaseURL: URL, _ body: (OpaquePointer) throws -> T) throws -> T {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(
@@ -3538,6 +3927,82 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     public func deleteMaintenanceScheduleSync(scheduleId: String) throws -> Bool {
         try lock.withLock {
             try openLocked().deleteMaintenanceSchedule(scheduleId: scheduleId)
+        }
+    }
+
+    public func saveSavedRouteSync(_ record: SavedRouteRecord, originSource: String = "NATIVE_GPS") throws {
+        try lock.withLock {
+            _ = try openLocked()
+            try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.saveSavedRoute(record, originSource: originSource, into: db)
+            }
+        }
+    }
+
+    public func listSavedRoutesSync(regionPackId: String? = nil) throws -> [SavedRouteRecord] {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.listSavedRoutes(from: db, regionPackId: regionPackId)
+            }
+        }
+    }
+
+    public func getSavedRouteSync(id: String) throws -> SavedRouteRecord? {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.getSavedRoute(id: id, from: db)
+            }
+        }
+    }
+
+    @discardableResult
+    public func setSavedRouteFavoriteSync(id: String, isFavorite: Bool) throws -> Bool {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.setSavedRouteFavorite(id: id, isFavorite: isFavorite, in: db)
+            }
+        }
+    }
+
+    @discardableResult
+    public func touchSavedRouteUsedSync(id: String, usedAtMs: Int64) throws -> Bool {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.touchSavedRouteUsed(id: id, usedAtMs: usedAtMs, in: db)
+            }
+        }
+    }
+
+    @discardableResult
+    public func renameSavedRouteSync(id: String, title: String) throws -> Bool {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.renameSavedRoute(id: id, title: title, in: db)
+            }
+        }
+    }
+
+    @discardableResult
+    public func deleteSavedRouteSync(id: String) throws -> Bool {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.deleteSavedRoute(id: id, from: db)
+            }
+        }
+    }
+
+    public func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]] {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                SqliteAtlasMainStore.loadRideSilhouettes(from: db, hkURL: paths.healthKitSqliteURL)
+            }
         }
     }
 
