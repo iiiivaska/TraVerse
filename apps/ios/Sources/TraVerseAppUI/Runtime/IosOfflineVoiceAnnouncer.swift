@@ -193,6 +193,17 @@ public enum RouteManeuverExtractor {
                 continue
             }
 
+            // INVARIANT: Multi-leg Valhalla routes emit `destination` at the end of EVERY intermediate leg (A->B->C).
+            // Only the final destination at the end of the combined route may become `.arriveGoal`.
+            if mapped.type == .arriveGoal {
+                let hasFollowingManeuvers = idx < odinManeuvers.count - 1
+                let remainingToEndMeters = max(0.0, totalDistance - alongMeters)
+                if hasFollowingManeuvers || (totalDistance > 0.0 && remainingToEndMeters > 50.0) {
+                    idx += 1
+                    continue
+                }
+            }
+
             var resolvedStreet = odin.streetName
             var resolvedExitCount = odin.roundaboutExitCount
             if odin.type == .roundaboutEnter, idx + 1 < odinManeuvers.count {

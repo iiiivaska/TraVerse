@@ -5087,16 +5087,7 @@ public final class TraVerseUiStore: ObservableObject {
             maskPrivacyZones: maskOnPreview
         )
         let shareAllowed = loaded.isExternalShareAllowed
-        let trackPts = (loaded.track?.segments ?? []).flatMap(\.points)
-            .filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
-        let geoPts = trackPts.map { RedactedGeoPoint(latDeg: $0.latDeg, lonDeg: $0.lonDeg) }
-        let elevSamples: [Double?] = trackPts.map { pt in
-            pt.altitudeMeters ?? onResolveElevationMeters?(pt.latDeg, pt.lonDeg)
-        }
-        rideDetailElevationScrubber = ElevationProfileScrubber.build(
-            routePoints: geoPts,
-            elevationSamplesMeters: elevSamples
-        )
+        rebuildRideDetailElevationScrubber(from: segments)
         rideDetail = RideDetailUiSnapshot(
             isLoading: false,
             isSavingMetadata: false,
@@ -5122,11 +5113,14 @@ public final class TraVerseUiStore: ObservableObject {
         rideDetail.isMaskPrivacyZonesOnPreview = nextMask
         rideDetail.activePrivacyZoneCount = activeZones.count
         rideDetail.activePrivacyRadiusMeters = activeZones.map { Int($0.radiusMeters.rounded()) }.max()
-        rideDetail.displaySegments = RideDetailTrackGeometry.computeDisplaySegments(
+        let updatedSegments = RideDetailTrackGeometry.computeDisplaySegments(
             track: rideDetail.ride?.track,
             activePrivacyZones: activeZones,
             maskPrivacyZones: nextMask
         )
+        rideDetail.displaySegments = updatedSegments
+        rebuildRideDetailElevationScrubber(from: updatedSegments)
+        rideDetail.elevationScrubFraction = nil
     }
 
     public func scrubRideDetailElevation(fraction: Double?) {
@@ -5135,13 +5129,64 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func rideDetailScrubCoordinate(for fraction: Double?) -> RedactedGeoPoint? {
         guard let fraction, fraction.isFinite else { return nil }
+        let candidate: RedactedGeoPoint?
         if let sample = rideDetailElevationScrubber.sampleAt(fraction: fraction) {
-            return sample.coordinate
+            candidate = sample.coordinate
+        } else {
+            candidate = RideDetailTrackGeometry.coordinateAtFraction(
+                fraction,
+                displaySegments: rideDetail.displaySegments
+            )
         }
-        return RideDetailTrackGeometry.coordinateAtFraction(
-            fraction,
-            displaySegments: rideDetail.displaySegments
+        guard let candidate else { return nil }
+        // INVARIANT: ADR-003/006 — never expose a scrub marker coordinate inside an active Privacy Zone while privacy preview is enabled.
+        if rideDetail.isMaskPrivacyZonesOnPreview {
+            let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+            if Self.isCoordinateInsideAnyPrivacyZone(candidate, zones: activeZones) {
+                return nil
+            }
+        }
+        return candidate
+    }
+
+    private func rebuildRideDetailElevationScrubber(from segments: [PersistedTrackSegment]) {
+        let visiblePts = segments.flatMap(\.points)
+            .filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
+        let geoPts = visiblePts.map { RedactedGeoPoint(latDeg: $0.latDeg, lonDeg: $0.lonDeg) }
+        let elevSamples: [Double?] = visiblePts.map { pt in
+            pt.altitudeMeters ?? onResolveElevationMeters?(pt.latDeg, pt.lonDeg)
+        }
+        rideDetailElevationScrubber = ElevationProfileScrubber.build(
+            routePoints: geoPts,
+            elevationSamplesMeters: elevSamples
         )
+    }
+
+    private static func isCoordinateInsideAnyPrivacyZone(
+        _ point: RedactedGeoPoint,
+        zones: [PersistedPrivacyZone]
+    ) -> Bool {
+        for zone in zones where zone.active && zone.radiusMeters.isFinite && zone.radiusMeters > 0 {
+            let distReal = LiveLocationFixFilter.haversineMeters(
+                lat1: point.latDeg,
+                lon1: point.lonDeg,
+                lat2: zone.centerLatDeg,
+                lon2: zone.centerLonDeg
+            )
+            if distReal <= zone.radiusMeters {
+                return true
+            }
+            let distJittered = LiveLocationFixFilter.haversineMeters(
+                lat1: point.latDeg,
+                lon1: point.lonDeg,
+                lat2: zone.jitterLatDeg,
+                lon2: zone.jitterLonDeg
+            )
+            if distJittered <= zone.radiusMeters {
+                return true
+            }
+        }
+        return false
     }
 
     @discardableResult

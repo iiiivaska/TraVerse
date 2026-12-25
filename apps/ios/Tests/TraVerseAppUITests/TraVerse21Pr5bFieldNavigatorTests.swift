@@ -1332,4 +1332,135 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
         XCTAssertTrue(bridge.deleteBike(id: roadBikeId))
         XCTAssertNil(bridge.selectedBikeIdSnapshot())
     }
+
+    // MARK: - 11. PR #273 Round 5 Regression Tests (RideDetail Scrubber Privacy & Multi-Leg Odin)
+
+    @MainActor
+    func testR5_1RideDetailScrubberMasksPrivacyZoneCoordinatesAndRefreshesOnToggle() {
+        let homeCenter = RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6000)
+        let privacyZone = PersistedPrivacyZone(
+            id: "pz-home-r5",
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: homeCenter.latDeg,
+            centerLonDeg: homeCenter.lonDeg,
+            radiusMeters: 500.0,
+            jitterLatDeg: homeCenter.latDeg,
+            jitterLonDeg: homeCenter.lonDeg,
+            createdAtMs: 1_750_000_000_000,
+            active: true
+        )
+
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.onActivePrivacyZones = { [privacyZone] }
+
+        // Track starts INSIDE the 500 m Privacy Zone (0 m, 200 m) then exits (800 m, 1400 m, 2000 m) and returns inside (100 m)
+        let trackPoints: [PersistedTrackPoint] = [
+            PersistedTrackPoint(latDeg: 55.7500, lonDeg: 37.6000, timestampMs: 1_000, altitudeMeters: 140),
+            PersistedTrackPoint(latDeg: 55.7518, lonDeg: 37.6000, timestampMs: 2_000, altitudeMeters: 142),
+            PersistedTrackPoint(latDeg: 55.7572, lonDeg: 37.6000, timestampMs: 3_000, altitudeMeters: 150),
+            PersistedTrackPoint(latDeg: 55.7626, lonDeg: 37.6000, timestampMs: 4_000, altitudeMeters: 155),
+            PersistedTrackPoint(latDeg: 55.7680, lonDeg: 37.6000, timestampMs: 5_000, altitudeMeters: 160),
+            PersistedTrackPoint(latDeg: 55.7509, lonDeg: 37.6000, timestampMs: 6_000, altitudeMeters: 141),
+        ]
+        let ride = PersistedRideDetail(
+            id: "ride-privacy-r5",
+            riderId: "rider-r5",
+            title: "Выезд из дома",
+            startedAtMs: 1_000,
+            endedAtMs: 6_000,
+            distanceMeters: 4_000.0,
+            unlockedHexIds: [1, 2, 3],
+            track: PersistedTrack(
+                id: "track-r5",
+                rideId: "ride-privacy-r5",
+                segments: [PersistedTrackSegment(index: 0, points: trackPoints)]
+            ),
+            provenance: PersistedRideProvenance(
+                sourceProvider: .nativeGps,
+                integrityFlag: .clean,
+                socialVisibilityEligible: true
+            )
+        )
+
+        // Default preview has privacy masking ON -> scrub across full [0, 1] must NEVER return a coordinate inside 500 m zone
+        store.rideDetail.isMaskPrivacyZonesOnPreview = true
+        store.applyLoadedRideDetail(ride)
+        XCTAssertTrue(store.rideDetail.isMaskPrivacyZonesOnPreview)
+        for step in 0...20 {
+            let frac = Double(step) / 20.0
+            if let coord = store.rideDetailScrubCoordinate(for: frac) {
+                let distFromHome = LiveLocationFixFilter.haversineMeters(
+                    lat1: coord.latDeg,
+                    lon1: coord.lonDeg,
+                    lat2: homeCenter.latDeg,
+                    lon2: homeCenter.lonDeg
+                )
+                XCTAssertGreaterThan(
+                    distFromHome,
+                    500.0,
+                    "Scrubber at fraction \(frac) leaked coordinate \(distFromHome)m inside 500m Privacy Zone"
+                )
+            }
+        }
+
+        // Toggle privacy preview OFF -> scrub at 0.0 now reveals start point and clears stale scrub fraction
+        store.scrubRideDetailElevation(fraction: 0.5)
+        store.toggleRideDetailPrivacyPreview()
+        XCTAssertFalse(store.rideDetail.isMaskPrivacyZonesOnPreview)
+        XCTAssertNil(store.rideDetail.elevationScrubFraction, "Toggling privacy preview must reset stale scrub fraction")
+        let unmaskedStart = store.rideDetailScrubCoordinate(for: 0.0)
+        XCTAssertNotNil(unmaskedStart)
+        XCTAssertEqual(unmaskedStart?.latDeg ?? 0, homeCenter.latDeg, accuracy: 1e-4)
+
+        // Toggle privacy preview back ON -> scrubber is rebuilt from masked segments and 0.0 never leaks home
+        store.scrubRideDetailElevation(fraction: 0.0)
+        store.toggleRideDetailPrivacyPreview()
+        XCTAssertTrue(store.rideDetail.isMaskPrivacyZonesOnPreview)
+        XCTAssertNil(store.rideDetail.elevationScrubFraction)
+        if let maskedStart = store.rideDetailScrubCoordinate(for: 0.0) {
+            let dist = LiveLocationFixFilter.haversineMeters(
+                lat1: maskedStart.latDeg,
+                lon1: maskedStart.lonDeg,
+                lat2: homeCenter.latDeg,
+                lon2: homeCenter.lonDeg
+            )
+            XCTAssertGreaterThan(dist, 500.0)
+        }
+    }
+
+    func testR5_2OdinMultiLegRouteEmitsSingleArriveGoalOnlyAtFinalDestination() {
+        // Multi-leg route A -> B -> C where Valhalla Odin emits `.destination` at intermediate waypoint B
+        // followed by leg 2 `.start`, a left turn, and final `.destinationRight` at C.
+        let routePoints: [RedactedGeoPoint] = [
+            RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6000), // 0: A (0 m)
+            RedactedGeoPoint(latDeg: 55.7530, lonDeg: 37.6000), // 1: turn right (~334 m)
+            RedactedGeoPoint(latDeg: 55.7530, lonDeg: 37.6060), // 2: B intermediate destination (~710 m)
+            RedactedGeoPoint(latDeg: 55.7530, lonDeg: 37.6120), // 3: turn left (~1085 m)
+            RedactedGeoPoint(latDeg: 55.7560, lonDeg: 37.6120), // 4: C final destination (~1419 m)
+        ]
+        let multiLegOdin: [NativeOdinManeuver] = [
+            NativeOdinManeuver(type: .start, beginShapeIndex: 0, endShapeIndex: 1, lengthMeters: 334, streetName: "Улица А"),
+            NativeOdinManeuver(type: .right, beginShapeIndex: 1, endShapeIndex: 2, lengthMeters: 376, streetName: "Улица Б"),
+            NativeOdinManeuver(type: .destination, beginShapeIndex: 2, endShapeIndex: 2, lengthMeters: 0, streetName: "Точка Б"),
+            NativeOdinManeuver(type: .start, beginShapeIndex: 2, endShapeIndex: 3, lengthMeters: 375, streetName: "Улица Б"),
+            NativeOdinManeuver(type: .left, beginShapeIndex: 3, endShapeIndex: 4, lengthMeters: 334, streetName: "Улица В"),
+            NativeOdinManeuver(type: .destinationRight, beginShapeIndex: 4, endShapeIndex: 4, lengthMeters: 0, streetName: "Финиш В"),
+        ]
+
+        let extracted = RouteManeuverExtractor.extractFromOdin(multiLegOdin, routePoints: routePoints)
+        let arriveGoals = extracted.filter { $0.type == .arriveGoal }
+        XCTAssertEqual(arriveGoals.count, 1, "Multi-leg A-B-C route must emit exactly ONE .arriveGoal at C, never at intermediate B")
+        XCTAssertEqual(arriveGoals.first?.lat ?? 0, routePoints[4].latDeg, accuracy: 1e-5)
+        XCTAssertEqual(arriveGoals.first?.lon ?? 0, routePoints[4].lonDeg, accuracy: 1e-5)
+
+        // While riding near B (just past turn 1), next maneuver must be the left turn at index 3, NOT premature arrival at B
+        let progressNearB = RouteManeuverExtractor.computeProgress(
+            location: RedactedGeoPoint(latDeg: 55.7530, lonDeg: 37.6050),
+            routePoints: routePoints,
+            maneuvers: extracted
+        )
+        XCTAssertEqual(progressNearB?.nextManeuver?.type, .turnLeft)
+        XCTAssertEqual(progressNearB?.nextManeuver?.streetName, "Улица В")
+    }
 }
