@@ -152,12 +152,19 @@ struct PyramidLevel {
 void run_push_pull_inpainting(
     uint32_t w,
     uint32_t h,
+    float px_m_avg,
     std::vector<float>& elev,
     std::vector<float>& conf
 ) {
-    constexpr int kMaxLevels = 4;
+    const int max_levels = std::clamp(
+        static_cast<int>(std::ceil(std::log2(
+            std::max(16.0f, kMaxInfluenceMeters / std::max(0.5f, px_m_avg))
+        ))),
+        4,
+        11
+    );
     std::vector<PyramidLevel> levels;
-    levels.reserve(static_cast<size_t>(kMaxLevels) + 1u);
+    levels.reserve(static_cast<size_t>(max_levels) + 1u);
 
     PyramidLevel base;
     base.w = w;
@@ -166,8 +173,8 @@ void run_push_pull_inpainting(
     base.conf.swap(conf);
     levels.push_back(std::move(base));
 
-    // Push (downsample 4 levels)
-    for (int lvl = 0; lvl < kMaxLevels; ++lvl) {
+    // Push (downsample dynamically to cover <= 650 m influence radius in pixels)
+    for (int lvl = 0; lvl < max_levels; ++lvl) {
         const auto& prev = levels.back();
         if (prev.w <= 2u && prev.h <= 2u) {
             break;
@@ -1174,8 +1181,8 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
         dist_sq_px.clear();
         dist_sq_px.shrink_to_fit();
 
-        // 4-level multiscale Push-Pull pyramid inpainting.
-        run_push_pull_inpainting(width, height, elev, conf);
+        // Metric-scaled multiscale Push-Pull pyramid inpainting (4..11 levels; cov_alpha clamps <= 650 m).
+        run_push_pull_inpainting(width, height, px_m_avg, elev, conf);
 
         // Mask out pixels strictly beyond 650 m influence radius before Gaussian smoothing.
         for (size_t i = 0u; i < total_px; ++i) {

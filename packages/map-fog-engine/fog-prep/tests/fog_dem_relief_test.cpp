@@ -212,6 +212,62 @@ void test_synthetic_hill_bluff_with_river_void() {
     tv_fog_dem_output_free(&out);
 }
 
+void test_high_res_1024px_river_gap_continuity() {
+    // Regression (PRRT_kwDOWJDyy87I7P-7): 1024x1024 raster over [0, 0.01] x [0, 0.01] (~1.1 km)
+    // with a ~223 m INT16_MIN river gap across lat in (0.004, 0.006) must fill the center row
+    // smoothly and keep all 19 sloped contours continuous (not split into 38 fragments).
+    tv_fog_dem_bbox_t bbox{0.0, 0.01, 0.0, 0.01, 1024u, 10u, 20u};
+    std::vector<tv_fog_dem_sample_t> samples;
+    samples.reserve(static_cast<size_t>(120u) * 120u);
+    for (int r = 0; r < 120; ++r) {
+        const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 120.0 * (bbox.max_lat - bbox.min_lat);
+        for (int c = 0; c < 120; ++c) {
+            const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 120.0 * (bbox.max_lon - bbox.min_lon);
+            if (lat > 0.004 && lat < 0.006) {
+                samples.push_back(tv_fog_dem_sample_t{lat, lon, std::numeric_limits<int16_t>::min(), 0});
+                continue;
+            }
+            const double elev = 100.0 + lon * 20000.0;
+            samples.push_back(tv_fog_dem_sample_t{lat, lon, static_cast<int16_t>(std::llround(elev)), 0});
+        }
+    }
+
+    tv_fog_dem_output_t out{};
+    CHECK(tv_fog_dem_build_relief(samples.data(), samples.size(), &bbox, &out) == TV_FOG_OK);
+    CHECK(out.width == 1024u && out.height == 1024u);
+
+    const uint32_t mid_row = out.height / 2u;
+    size_t mid_row_shaded_px = 0u;
+    for (uint32_t c = 0u; c < out.width; ++c) {
+        const size_t idx = (static_cast<size_t>(mid_row) * static_cast<size_t>(out.width) + c) * 4u;
+        if (out.rgba_pixels[idx + 3u] > 0u) {
+            ++mid_row_shaded_px;
+        }
+    }
+    CHECK(mid_row_shaded_px > 500u);
+
+    std::string_view gj(out.contours_geojson_utf8, out.contours_geojson_len);
+    size_t linestring_count = 0u;
+    size_t pos = 0u;
+    while ((pos = gj.find("\"LineString\"", pos)) != std::string_view::npos) {
+        ++linestring_count;
+        pos += 12u;
+    }
+    CHECK(linestring_count >= 19u && linestring_count <= 21u);
+    // Every interior contour (120..280 m) must cross the 223 m river gap as a single unbroken LineString.
+    for (int ele = 120; ele <= 280; ele += 10) {
+        char tag[32];
+        const int n = std::snprintf(tag, sizeof(tag), "\"ele\":%d,", ele);
+        CHECK(n > 0);
+        const std::string_view needle(tag, static_cast<size_t>(n));
+        const size_t first = gj.find(needle);
+        CHECK(first != std::string_view::npos);
+        CHECK(gj.find(needle, first + needle.size()) == std::string_view::npos);
+    }
+
+    tv_fog_dem_output_free(&out);
+}
+
 void test_dimension_clamp_and_1024_perf() {
     tv_fog_dem_bbox_t bbox{55.55, 55.90, 37.35, 37.85, 1024u, 10u, 20u};
     std::vector<tv_fog_dem_sample_t> samples;
@@ -256,6 +312,7 @@ int main() {
         test_flat_plane_transparent_zero_contours();
         test_sparse_flat_grid_1536px_zero_spurious_contours();
         test_synthetic_hill_bluff_with_river_void();
+        test_high_res_1024px_river_gap_continuity();
         test_dimension_clamp_and_1024_perf();
         std::printf("fog_dem_relief_test: PASS\n");
         return EXIT_SUCCESS;
