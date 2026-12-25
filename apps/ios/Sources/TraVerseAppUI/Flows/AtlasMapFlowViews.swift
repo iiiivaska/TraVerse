@@ -22,7 +22,8 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 
 private struct AtlasTopStatusCapsule: View {
     @Environment(\.tvTheme) private var theme
-    let title: String
+    let cityTitle: String
+    let unlockedPercentText: String
     let isDegraded: Bool
     let degradedHint: String?
     let surfacePreference: TvSurfaceGlassPreference
@@ -31,58 +32,81 @@ private struct AtlasTopStatusCapsule: View {
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let dotColor = isDegraded ? theme.colors.statusWarn : theme.colors.accentSecondary
+        let searchCircleSize = theme.metrics.spacing2xl + theme.metrics.spacingSm
+
         Button(action: onTap) {
             HStack(spacing: theme.metrics.spacingSm) {
-                Image(systemName: "magnifyingglass")
-                    .font(theme.typography.symbolFont(size: theme.metrics.spacingMd + sizing.borderStrong, weight: .semibold))
-                    .foregroundStyle(theme.colors.inkSecondary)
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
+                    .accessibilityHidden(true)
 
-                Text(title)
-                    .tvTextStyle(theme.typography.bodySecondary)
+                Text(cityTitle)
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .fontWeight(.semibold)
                     .foregroundStyle(theme.colors.inkPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
 
-                if isDegraded {
+                Text("·")
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .foregroundStyle(theme.colors.inkTertiary)
+                    .accessibilityHidden(true)
+
+                Text(unlockedPercentText)
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.colors.accentPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: theme.metrics.spacingSm)
+
+                ZStack {
                     Circle()
-                        .fill(theme.colors.accentSecondary)
-                        .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
-                        .accessibilityHidden(true)
+                        .fill(theme.colors.surfaceSunken)
+                        .frame(width: searchCircleSize, height: searchCircleSize)
+                    Image(systemName: "magnifyingglass")
+                        .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .semibold))
+                        .foregroundStyle(theme.colors.inkPrimary)
                 }
+                .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
             }
-            .padding(.horizontal, theme.metrics.spacingLg)
-            .padding(.vertical, theme.metrics.spacingSm)
-            .frame(minHeight: theme.metrics.touchMin)
-            .tvSurfaceGlass(
+            .padding(.leading, theme.metrics.spacingMd + sizing.borderStrong)
+            .padding(.trailing, theme.metrics.spacingXs)
+            .frame(minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
+            .tvMachinedGlass(
                 role: .floatingControl,
                 cornerRadius: theme.metrics.radiusPill,
                 preference: surfacePreference,
                 overrideReduceTransparency: overrideReduceTransparency
             )
-            .overlay(
-                Capsule()
-                    .strokeBorder(theme.colors.surfaceGlassStroke, lineWidth: sizing.hairline)
-            )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(degradedHint.map { "\(title). \($0). Офлайн-поиск" } ?? "\(title). Офлайн-поиск")
+        .padding(.horizontal, theme.metrics.safeAreaSide)
+        .accessibilityLabel(
+            degradedHint.map { "\(cityTitle), открыто \(unlockedPercentText). \($0). Офлайн-поиск" }
+                ?? "\(cityTitle), открыто \(unlockedPercentText). Офлайн-поиск"
+        )
     }
 }
 
 private struct AtlasThumbZoneControls: View {
     @Environment(\.tvTheme) private var theme
     let trackingMode: MapCameraTrackingMode
+    let is3DActive: Bool
+    let isReliefActive: Bool
     let showCompass: Bool
     let surfacePreference: TvSurfaceGlassPreference
     let overrideReduceTransparency: Bool?
     let onOpenLayers: () -> Void
+    let onToggle3D: () -> Void
     let onTapCompass: () -> Void
     let onTapTracking: () -> Void
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let isFollowing = trackingMode != .freePan
-        // B8: Honest 3-state 2D/3D camera cycle icon: location.fill (2D) -> location.north.line.fill (3D 50°) -> location (2D overview).
         let trackingSymbol: String = {
             switch trackingMode {
             case .followNorthUp: return "location.fill"
@@ -92,68 +116,86 @@ private struct AtlasThumbZoneControls: View {
         }()
         let trackingA11y: String = {
             switch trackingMode {
-            case .followNorthUp: return "Режим 2D по позиции"
-            case .followHeadingUp: return "Режим 3D по курсу 50 градусов"
-            case .freePan: return "Обзор 2D"
+            case .followNorthUp: return "По моей геопозиции"
+            case .followHeadingUp: return "Следование по курсу"
+            case .freePan: return "Центрировать карту"
             }
         }()
 
-        VStack(spacing: theme.metrics.spacingSm + sizing.borderStrong) {
+        VStack(spacing: theme.metrics.spacingSm) {
             if showCompass {
-                circleGlassButton(
-                    icon: .compass,
-                    color: theme.colors.accentPrimary,
-                    filled: false,
-                    accessibilityLabel: "Сбросить компас на север",
-                    action: onTapCompass
-                )
+                Button(action: onTapCompass) {
+                    TvIconView(.compass, size: theme.metrics.spacingLg + sizing.borderStrong, color: theme.colors.accentPrimary, weight: .medium)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                        .tvMachinedGlass(
+                            role: .floatingControl,
+                            cornerRadius: theme.metrics.radiusPill,
+                            preference: surfacePreference,
+                            overrideReduceTransparency: overrideReduceTransparency
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Сбросить компас на север")
             }
 
-            circleGlassButton(
-                icon: .layers,
-                color: theme.colors.inkPrimary,
-                filled: false,
-                accessibilityLabel: "Слои карты и оформление",
-                action: onOpenLayers
+            // Unified vertical Liquid Glass Controls Stack (44 x 140pt, R: 22, 0.5pt hairline dividers)
+            VStack(spacing: 0) {
+                Button(action: onOpenLayers) {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "square.3.layers.3d")
+                            .font(theme.typography.symbolFont(size: theme.metrics.spacingLg + sizing.borderStrong, weight: .medium))
+                            .foregroundStyle(isReliefActive ? theme.colors.accentPrimary : theme.colors.inkPrimary)
+                        if isReliefActive {
+                            Circle()
+                                .fill(theme.colors.accentPrimary)
+                                .frame(width: theme.metrics.spacingXs + sizing.hairline, height: theme.metrics.spacingXs + sizing.hairline)
+                                .offset(x: theme.metrics.spacingXs, y: -theme.metrics.spacingXs * 0.5)
+                        }
+                    }
+                    .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin + sizing.borderStrong)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Слои карты и оформление")
+
+                Rectangle()
+                    .fill(theme.colors.borderSubtle)
+                    .frame(width: theme.metrics.spacing2xl, height: sizing.hairline)
+
+                Button(action: onToggle3D) {
+                    Text(is3DActive ? "3D" : "2D")
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .fontWeight(.bold)
+                        .monospacedDigit()
+                        .foregroundStyle(is3DActive ? theme.colors.accentPrimary : theme.colors.inkPrimary)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin + sizing.borderStrong)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(is3DActive ? "Переключить на 2D" : "Переключить на 3D")
+
+                Rectangle()
+                    .fill(theme.colors.borderSubtle)
+                    .frame(width: theme.metrics.spacing2xl, height: sizing.hairline)
+
+                Button(action: onTapTracking) {
+                    Image(systemName: trackingSymbol)
+                        .font(theme.typography.symbolFont(size: theme.metrics.spacingLg + sizing.borderStrong, weight: .medium))
+                        .foregroundStyle(isFollowing ? theme.colors.accentPrimary : theme.colors.inkPrimary)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin + sizing.borderStrong)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(trackingA11y)
+            }
+            .frame(width: theme.metrics.touchMin)
+            .tvMachinedGlass(
+                role: .floatingControl,
+                cornerRadius: sizing.controlsStackRadius,
+                preference: surfacePreference,
+                overrideReduceTransparency: overrideReduceTransparency
             )
-
-            Button(action: onTapTracking) {
-                Image(systemName: trackingSymbol)
-                    .font(theme.typography.symbolFont(size: theme.metrics.spacingLg + sizing.borderStrong, weight: .medium))
-                    .foregroundStyle(isFollowing ? theme.colors.accentPrimary : theme.colors.inkPrimary)
-                    .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-                    .tvSurfaceGlass(
-                        role: .floatingControl,
-                        cornerRadius: theme.metrics.radiusPill,
-                        preference: surfacePreference,
-                        overrideReduceTransparency: overrideReduceTransparency
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(trackingA11y)
         }
-    }
-
-    private func circleGlassButton(
-        icon: TvIcon,
-        color: Color,
-        filled: Bool,
-        accessibilityLabel: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        return Button(action: action) {
-            TvIconView(icon, size: theme.metrics.spacingLg + sizing.borderStrong, color: color, weight: .medium, filled: filled)
-                .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-                .tvSurfaceGlass(
-                    role: .floatingControl,
-                    cornerRadius: theme.metrics.radiusPill,
-                    preference: surfacePreference,
-                    overrideReduceTransparency: overrideReduceTransparency
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
     }
 }
 
@@ -165,25 +207,51 @@ private struct AtlasPeekSheetContent: View {
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let buttonShape = RoundedRectangle(cornerRadius: sizing.cardMediumRadius, style: .continuous)
-        // B7: Never show hardcoded "+18 новых гексов" fallback — only real computed hex count or clean distance summary.
+        // Concentric geometry: Sheet R_top = 32pt with 16pt padding -> inner buttons R = 16pt (radiusLg).
+        let buttonShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let computedHexes = max(0, store.atlasMap.manualRouteNewHexCount)
         let peekSummaryLine: String = computedHexes > 0
-            ? "Свежий круг в туман · \(store.atlasMap.smartLoopPreset.labelRu) · +\(computedHexes) новых гексов"
-            : "Свежий круг в туман · \(store.atlasMap.smartLoopPreset.labelRu)"
+            ? "Петля в туман · \(store.atlasMap.smartLoopPreset.labelRu) · +\(computedHexes) \(TraVerseUiStore.russianNewHexPhrase(for: computedHexes))"
+            : "Петля в туман · \(store.atlasMap.smartLoopPreset.labelRu) · \(store.atlasMap.locationTitle)"
 
-        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+        VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+            // Keep visual row at 20pt (24 + 20 + 12 + 48 = 104pt <= 116pt peek detent) while extending invisible 44pt hit-box upward into grab-handle area.
             HStack(spacing: theme.metrics.spacingSm) {
+                Text(peekSummaryLine)
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                TvIconView(.chevronForward, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkTertiary, weight: .semibold)
+            }
+            .frame(minHeight: theme.metrics.spacingXl)
+            .accessibilityHidden(true)
+            .overlay(alignment: .bottom) {
+                Button(action: onExpandToHalf) {
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                        .frame(height: theme.metrics.touchMin)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Открыть подбор петли в туман")
+                .accessibilityValue(peekSummaryLine)
+            }
+
+            HStack(spacing: theme.metrics.spacingSm + sizing.borderStrong) {
                 Button(action: onOpenRouteBuilder) {
                     HStack(spacing: theme.metrics.spacingSm) {
-                        TvIconView(.route, size: theme.metrics.spacingLg + sizing.borderStrong, color: theme.colors.inkPrimary, weight: .semibold)
+                        TvIconView(.route, size: theme.metrics.spacingLg, color: theme.colors.inkPrimary, weight: .semibold)
                         Text("Маршрут")
                             .tvTextStyle(theme.typography.buttonLabel)
                             .foregroundStyle(theme.colors.inkPrimary)
                             .lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                    .background(theme.colors.surfaceElevated, in: buttonShape)
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
+                    .background(theme.colors.surfaceSunken, in: buttonShape)
+                    .overlay(buttonShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Построить маршрут")
@@ -194,33 +262,17 @@ private struct AtlasPeekSheetContent: View {
                 } label: {
                     HStack(spacing: theme.metrics.spacingSm) {
                         TvIconView(.play, size: theme.metrics.spacingLg, color: theme.colors.inkOnAccent, weight: .semibold)
-                        Text("Поехать")
+                        Text("Поехали")
                             .tvTextStyle(theme.typography.buttonLabel)
                             .foregroundStyle(theme.colors.inkOnAccent)
                             .lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
                     .background(theme.colors.accentPrimary, in: buttonShape)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Начать поездку")
             }
-
-            Button(action: onExpandToHalf) {
-                HStack(spacing: theme.metrics.spacingSm) {
-                    Text(peekSummaryLine)
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    TvIconView(.chevronForward, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkTertiary, weight: .semibold)
-                }
-                .frame(minHeight: theme.metrics.spacingXl)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Открыть подбор петли в туман")
         }
     }
 }
@@ -395,14 +447,44 @@ private struct SavedRouteRowView: View {
     }
 }
 
+private enum OfflineSearchCategoryFilter: String, CaseIterable, Identifiable {
+    case all
+    case inFog
+    case parks
+    case water
+
+    var id: String { rawValue }
+    var titleRu: String {
+        switch self {
+        case .all: return "Все"
+        case .inFog: return "В тумане"
+        case .parks: return "Парки"
+        case .water: return "Набережные"
+        }
+    }
+}
+
 private struct OfflineSearchSheetView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject var store: TraVerseUiStore
+    @State private var selectedFilter: OfflineSearchCategoryFilter = .all
     let onDismiss: () -> Void
 
+    private var filteredResults: [GazetteerSearchResult] {
+        let base = store.atlasMap.offlineSearchResults
+        switch selectedFilter {
+        case .all: return base
+        case .inFog: return base.filter { $0.isExplored != true }
+        case .parks: return base.filter { $0.entry.kind == .park }
+        case .water: return base.filter { $0.entry.kind == .water }
+        }
+    }
+
     var body: some View {
-        let inputShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let inputShape = RoundedRectangle(cornerRadius: sizing.cardMediumRadius, style: .continuous)
+        let chipShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let tagShape = RoundedRectangle(cornerRadius: theme.metrics.spacingSm, style: .continuous)
 
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
             HStack(spacing: theme.metrics.spacingSm) {
@@ -412,9 +494,11 @@ private struct OfflineSearchSheetView: View {
                     .lineLimit(1)
                 Spacer()
                 Button(action: onDismiss) {
-                    TvIconView(.close, size: theme.metrics.spacingLg, color: theme.colors.inkSecondary, weight: .semibold)
-                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-                        .background(theme.colors.surfaceElevated, in: Circle())
+                    Text("Отмена")
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.accentPrimary)
+                        .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Закрыть поиск")
@@ -448,26 +532,60 @@ private struct OfflineSearchSheetView: View {
                 }
             }
             .padding(.horizontal, theme.metrics.spacingMd)
-            .frame(minHeight: theme.metrics.touchMin)
-            .background(theme.colors.surfaceElevated, in: inputShape)
+            .frame(minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
+            .background(theme.colors.surfaceSunken, in: inputShape)
+            .overlay(inputShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: theme.metrics.spacingSm) {
+                    ForEach(OfflineSearchCategoryFilter.allCases) { filter in
+                        let isSelected = selectedFilter == filter
+                        Button {
+                            TvHaptics.trigger(.selection)
+                            selectedFilter = filter
+                        } label: {
+                            Text(filter.titleRu)
+                                .tvTextStyle(theme.typography.captionMetric)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkPrimary)
+                                .padding(.horizontal, theme.metrics.spacingMd)
+                                .frame(minHeight: theme.metrics.spacing2xl + theme.metrics.spacingXs)
+                                .background(
+                                    isSelected ? theme.colors.accentPrimarySoft : theme.colors.surfaceSunken,
+                                    in: chipShape
+                                )
+                                .overlay(
+                                    chipShape.strokeBorder(
+                                        isSelected ? theme.colors.accentPrimary : theme.colors.borderSubtle,
+                                        lineWidth: isSelected ? sizing.borderMedium : sizing.hairline
+                                    )
+                                )
+                                .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    }
+                }
+            }
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                     if store.atlasMap.offlineSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("100% офлайн-индекс из карты города · поддерживает кириллицу и ё/е.")
+                        Text("Офлайн-база \(store.atlasMap.locationTitle) · поиск улиц, парков и набережных без интернета.")
                             .tvTextStyle(theme.typography.bodySecondary)
                             .foregroundStyle(theme.colors.inkSecondary)
                             .padding(.top, theme.metrics.spacingSm)
-                    } else if store.atlasMap.offlineSearchResults.isEmpty {
-                        Text("Ничего не найдено в текущем регионе.")
+                    } else if filteredResults.isEmpty {
+                        Text("Ничего не найдено по выбранному фильтру.")
                             .tvTextStyle(theme.typography.bodySecondary)
                             .foregroundStyle(theme.colors.inkSecondary)
                             .padding(.top, theme.metrics.spacingSm)
                     } else {
-                        ForEach(store.atlasMap.offlineSearchResults) { result in
+                        ForEach(filteredResults) { result in
                             OfflineSearchResultRow(
                                 result: result,
-                                pillShape: pillShape,
+                                tagShape: tagShape,
                                 onShow: {
                                     TvHaptics.trigger(.selection)
                                     store.flyToSearchResult(result)
@@ -481,11 +599,16 @@ private struct OfflineSearchSheetView: View {
                             )
                         }
                     }
+
+                    Text("Офлайн-база · \(store.atlasMap.locationTitle)")
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .foregroundStyle(theme.colors.inkTertiary)
+                        .padding(.top, theme.metrics.spacingSm)
                 }
             }
         }
         .padding(theme.metrics.spacingLg)
-        .background(theme.colors.surfaceBase)
+        .background(theme.colors.surfaceCanvas)
         .tvTheme(theme)
         .onAppear {
             store.ensureOfflineGazetteerLoaded()
@@ -496,12 +619,24 @@ private struct OfflineSearchSheetView: View {
 private struct OfflineSearchResultRow: View {
     @Environment(\.tvTheme) private var theme
     let result: GazetteerSearchResult
-    let pillShape: RoundedRectangle
+    let tagShape: RoundedRectangle
     let onShow: () -> Void
     let onAddPin: () -> Void
 
+    private var categorySymbol: String {
+        switch result.entry.kind {
+        case .park: return "tree"
+        case .water: return "water.waves"
+        case .placeCity, .placeDistrict: return "building.2"
+        case .street: return "mappin.and.ellipse"
+        }
+    }
+
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let iconShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd - sizing.borderStrong, style: .continuous)
+        let actionShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let isExplored = result.isExplored == true
         let statusLabel = isExplored ? "Открыто" : "В тумане"
         let distPart: String = {
@@ -512,54 +647,67 @@ private struct OfflineSearchResultRow: View {
             return " · \(Int(meters.rounded())) м"
         }()
 
-        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            HStack(spacing: theme.metrics.spacingSm) {
-                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text(result.entry.nameRu)
-                        .tvTextStyle(theme.typography.bodyPrimary)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .lineLimit(1)
+        HStack(alignment: .center, spacing: theme.metrics.spacingMd) {
+            ZStack {
+                iconShape.fill(theme.colors.surfaceSunken)
+                Image(systemName: categorySymbol)
+                    .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .medium))
+                    .foregroundStyle(theme.colors.inkSecondary)
+            }
+            .frame(width: theme.metrics.spacing2xl + theme.metrics.spacingSm, height: theme.metrics.spacing2xl + theme.metrics.spacingSm)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                Text(result.entry.nameRu)
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: theme.metrics.spacingSm) {
                     Text("\(result.entry.kind.labelRu)\(distPart)")
                         .tvTextStyle(theme.typography.captionMetric)
+                        .monospacedDigit()
                         .foregroundStyle(theme.colors.inkSecondary)
                         .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(statusLabel)
-                    .tvTextStyle(theme.typography.captionMetric)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(isExplored ? theme.colors.wearOk : theme.colors.inkSecondary)
-                    .padding(.horizontal, theme.metrics.spacingSm)
-                    .padding(.vertical, theme.metrics.spacingXs)
-                    .background(isExplored ? theme.colors.wearOkTint : theme.colors.surfaceCard, in: pillShape)
-            }
-
-            HStack(spacing: theme.metrics.spacingSm) {
-                Button(action: onShow) {
-                    Text("Показать")
-                        .tvTextStyle(theme.typography.bodySecondary)
+                    Text(statusLabel)
+                        .tvTextStyle(theme.typography.captionMetric)
                         .fontWeight(.semibold)
+                        .foregroundStyle(isExplored ? theme.colors.statusOk : theme.colors.accentSecondary)
+                        .padding(.horizontal, theme.metrics.spacingSm)
+                        .padding(.vertical, sizing.borderStrong)
+                        .background(isExplored ? theme.colors.statusOkSoft : theme.colors.accentSecondarySoft, in: tagShape)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: theme.metrics.spacingXs) {
+                Button(action: onShow) {
+                    Image(systemName: "map")
+                        .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .medium))
                         .foregroundStyle(theme.colors.inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                        .background(theme.colors.surfaceCard, in: cardShape)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                        .background(theme.colors.surfaceSunken, in: actionShape)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Показать \(result.entry.nameRu) на карте")
 
                 Button(action: onAddPin) {
-                    Text("+ Точка")
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.inkOnAccent)
-                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                        .background(theme.colors.accentPrimary, in: cardShape)
+                    Image(systemName: "plus")
+                        .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .semibold))
+                        .foregroundStyle(theme.colors.accentPrimary)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                        .background(theme.colors.accentPrimarySoft, in: actionShape)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Добавить \(result.entry.nameRu) как точку маршрута")
             }
         }
-        .padding(theme.metrics.spacingMd)
-        .background(theme.colors.surfaceElevated, in: cardShape)
+        .padding(.horizontal, theme.metrics.spacingMd)
+        .padding(.vertical, theme.metrics.spacingMd)
+        .background(theme.colors.surfacePrimary, in: cardShape)
+        .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
     }
 }
 
@@ -790,7 +938,10 @@ private struct AtlasRoutingPreferencesPanel: View {
         shape: RoundedRectangle,
         onSelect: @escaping (Item) -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let trackShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
             Text(label)
                 .tvTextStyle(theme.typography.captionMetric)
                 .foregroundStyle(theme.colors.inkSecondary)
@@ -804,14 +955,26 @@ private struct AtlasRoutingPreferencesPanel: View {
                     } label: {
                         Text(titleFor(item))
                             .tvTextStyle(theme.typography.bodySecondary)
-                            .fontWeight(isSelected ? .semibold : .regular)
+                            .fontWeight(isSelected ? .semibold : .medium)
                             .foregroundStyle(isSelected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                             .background(
-                                isSelected ? theme.colors.surfaceCard : Color.clear,
+                                isSelected ? theme.colors.surfaceElevated : Color.clear,
                                 in: shape
+                            )
+                            .overlay {
+                                if isSelected {
+                                    shape
+                                        .strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline)
+                                }
+                            }
+                            .shadow(
+                                color: isSelected ? theme.colors.inkPrimary.opacity(0.08) : Color.clear,
+                                radius: theme.metrics.spacingXs,
+                                x: 0,
+                                y: sizing.borderStrong * 0.5
                             )
                     }
                     .buttonStyle(.plain)
@@ -819,7 +982,8 @@ private struct AtlasRoutingPreferencesPanel: View {
                 }
             }
             .padding(theme.metrics.spacingXs)
-            .background(theme.colors.surfaceElevated, in: shape)
+            .background(theme.colors.surfaceSunken, in: trackShape)
+            .overlay(trackShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
         }
     }
 }
@@ -897,7 +1061,8 @@ private struct AtlasRouteBuilderTopBar: View {
             let gainPart = store.atlasMap.manualRouteHasDemData
                 ? " · +\(Int(store.atlasMap.manualRouteElevationGainMeters.rounded())) м"
                 : ""
-            let hexPart = " · +\(store.atlasMap.manualRouteNewHexCount) гексов"
+            let hexCount = store.atlasMap.manualRouteNewHexCount
+            let hexPart = " · +\(hexCount) \(TraVerseUiStore.russianHexWord(for: hexCount))"
             return "\(km) км\(gainPart)\(hexPart)"
         }
         if store.atlasMap.exactWaypoints.isEmpty {
@@ -1183,126 +1348,240 @@ private struct AtlasLayersSheetView: View {
     @ObservedObject var store: TraVerseUiStore
     let onDismiss: () -> Void
 
+    private static let paletteCards: [(selection: TraVerseVisualThemeSelection, subtitleRu: String, preview: TvTheme)] = [
+        (.alabaster, "День", TvTheme.alabasterLight),
+        (.alpine, "Топо", TvTheme.alpineLight),
+        (.obsidian, "Ночь", TvTheme.obsidianDark),
+    ]
+
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        let isAutoSunset = store.visualThemeSelection == .auto
 
-        VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
-            HStack {
-                Text("Слои карты")
-                    .tvTextStyle(theme.typography.titleScreen)
-                    .foregroundStyle(theme.colors.inkPrimary)
-                Spacer()
-                Button(action: onDismiss) {
-                    TvIconView(.close, size: theme.metrics.spacingLg, color: theme.colors.inkSecondary, weight: .semibold)
-                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-                        .background(theme.colors.surfaceElevated, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Закрыть слои карты")
-            }
-
-            VStack(spacing: 0) {
-                layerToggleRow(
-                    title: "Туман войны",
-                    isOn: Binding(
-                        get: { store.atlasMap.isFogOverlayVisible },
-                        set: { store.setFogOverlayVisible($0) }
-                    )
-                )
-                Divider().background(theme.colors.borderSeparator)
-                layerToggleRow(
-                    title: "Велодорожки",
-                    isOn: Binding(
-                        get: { store.atlasMap.isCyclewaysLayerVisible },
-                        set: { store.setCyclewaysLayerVisible($0) }
-                    )
-                )
-                Divider().background(theme.colors.borderSeparator)
-                layerToggleRow(
-                    title: "Объёмные здания",
-                    isOn: Binding(
-                        get: { store.atlasMap.isBuildings3DLayerVisible },
-                        set: { store.setBuildings3DLayerVisible($0) }
-                    )
-                )
-            }
-            .padding(.horizontal, theme.metrics.spacingLg)
-            .background(theme.colors.surfaceCard, in: cardShape)
-
-            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                Text("Оформление")
-                    .tvTextStyle(theme.typography.sectionTitle)
-                    .foregroundStyle(theme.colors.inkPrimary)
-
-                HStack(spacing: theme.metrics.spacingSm) {
-                    ForEach(TraVerseVisualThemeSelection.allCases) { option in
-                        themeSwatchButton(option: option, sizing: sizing)
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+                HStack {
+                    Text("Слои и вид карты")
+                        .tvTextStyle(theme.typography.titleScreen)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                    Spacer()
+                    Button(action: onDismiss) {
+                        TvIconView(.close, size: theme.metrics.spacingLg, color: theme.colors.inkSecondary, weight: .semibold)
+                            .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                            .background(theme.colors.surfaceSunken, in: Circle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Закрыть слои карты")
                 }
-            }
 
-            Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    Text("Стиль карты")
+                        .tvTextStyle(theme.typography.sectionTitle)
+                        .foregroundStyle(theme.colors.inkPrimary)
+
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        ForEach(Self.paletteCards, id: \.selection) { card in
+                            paletteCardButton(
+                                selection: card.selection,
+                                subtitleRu: card.subtitleRu,
+                                previewTheme: card.preview,
+                                sizing: sizing
+                            )
+                        }
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { isAutoSunset },
+                        set: { enabled in
+                            TvHaptics.trigger(.selection)
+                            withAnimation(TvMotion.resolvedEaseInOut(TvMotion.themeCrossfade, reduceMotion: reduceMotion)) {
+                                store.setVisualThemeSelection(enabled ? .auto : .alabaster)
+                            }
+                        }
+                    )) {
+                        Text("Авто по заходу солнца")
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                    }
+                    .tint(theme.colors.accentPrimary)
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .frame(minHeight: theme.metrics.touchMin)
+                    .background(theme.colors.surfacePrimary, in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+                            .strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline)
+                    )
+                }
+
+                VStack(spacing: 0) {
+                    layerToggleRow(
+                        symbol: "mountain.2",
+                        title: "Рельеф и высоты",
+                        subtitle: "Светотень и горизонтали",
+                        isOn: Binding(
+                            get: { store.atlasMap.isReliefMode },
+                            set: { store.setReliefModeEnabled($0) }
+                        ),
+                        sizing: sizing
+                    )
+                    Rectangle().fill(theme.colors.borderSubtle).frame(height: sizing.hairline).padding(.leading, theme.metrics.touchMin + theme.metrics.spacingMd)
+                    layerToggleRow(
+                        symbol: "building.2",
+                        title: "Объёмные здания",
+                        subtitle: nil,
+                        isOn: Binding(
+                            get: { store.atlasMap.isBuildings3DLayerVisible },
+                            set: { store.setBuildings3DLayerVisible($0) }
+                        ),
+                        sizing: sizing
+                    )
+                    Rectangle().fill(theme.colors.borderSubtle).frame(height: sizing.hairline).padding(.leading, theme.metrics.touchMin + theme.metrics.spacingMd)
+                    layerToggleRow(
+                        symbol: "bicycle",
+                        title: "Велодорожки",
+                        subtitle: nil,
+                        isOn: Binding(
+                            get: { store.atlasMap.isCyclewaysLayerVisible },
+                            set: { store.setCyclewaysLayerVisible($0) }
+                        ),
+                        sizing: sizing
+                    )
+                    Rectangle().fill(theme.colors.borderSubtle).frame(height: sizing.hairline).padding(.leading, theme.metrics.touchMin + theme.metrics.spacingMd)
+                    layerToggleRow(
+                        symbol: "hexagon",
+                        title: "Туман войны",
+                        subtitle: nil,
+                        isOn: Binding(
+                            get: { store.atlasMap.isFogOverlayVisible },
+                            set: { store.setFogOverlayVisible($0) }
+                        ),
+                        sizing: sizing
+                    )
+                }
+                .padding(.horizontal, theme.metrics.spacingMd)
+                .background(theme.colors.surfacePrimary, in: cardShape)
+                .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+            }
+            .padding(theme.metrics.spacingLg)
         }
-        .padding(theme.metrics.spacingLg)
-        .background(theme.colors.surfaceBase)
+        .background(theme.colors.surfaceCanvas)
         .tvTheme(theme)
     }
 
-    private func layerToggleRow(title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .tvTextStyle(theme.typography.bodyPrimary)
-                .foregroundStyle(theme.colors.inkPrimary)
+    private func layerToggleRow(
+        symbol: String,
+        title: String,
+        subtitle: String?,
+        isOn: Binding<Bool>,
+        sizing: TraVerseUiLayoutMetrics
+    ) -> some View {
+        let iconShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd - sizing.borderStrong, style: .continuous)
+        return HStack(spacing: theme.metrics.spacingMd) {
+            ZStack {
+                iconShape.fill(theme.colors.surfaceSunken)
+                Image(systemName: symbol)
+                    .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .medium))
+                    .foregroundStyle(theme.colors.inkPrimary)
+            }
+            .frame(width: theme.metrics.spacing2xl, height: theme.metrics.spacing2xl)
+
+            Toggle(isOn: isOn) {
+                VStack(alignment: .leading, spacing: sizing.hairline) {
+                    Text(title)
+                        .tvTextStyle(theme.typography.bodyPrimary)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .tvTextStyle(theme.typography.captionMetric)
+                            .foregroundStyle(theme.colors.inkSecondary)
+                    }
+                }
+            }
+            .tint(theme.colors.accentPrimary)
         }
-        .tint(theme.colors.accentPrimary)
-        .frame(minHeight: theme.metrics.touchMin)
+        .padding(.vertical, theme.metrics.spacingSm)
+        .frame(minHeight: theme.metrics.touchHudSecondary)
     }
 
-    private func themeSwatchButton(option: TraVerseVisualThemeSelection, sizing: TraVerseUiLayoutMetrics) -> some View {
-        let isSelected = store.visualThemeSelection == option
+    private func paletteCardButton(
+        selection: TraVerseVisualThemeSelection,
+        subtitleRu: String,
+        previewTheme: TvTheme,
+        sizing: TraVerseUiLayoutMetrics
+    ) -> some View {
+        let isSelected = store.visualThemeSelection == selection
+            || (store.visualThemeSelection == .auto && store.resolvedVisualPreset == previewTheme.preset)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let swatchShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let previewTheme: TvTheme = {
-            switch option {
-            case .auto: return TvTheme.resolve(preset: .alabaster, mode: .atlasLight)
-            case .alabaster: return TvTheme.alabasterLight
-            case .alpine: return TvTheme.alpineLight
-            case .obsidian: return TvTheme.obsidianDark
-            }
-        }()
 
         return Button {
             TvHaptics.trigger(.lightImpact)
             withAnimation(TvMotion.resolvedEaseInOut(TvMotion.themeCrossfade, reduceMotion: reduceMotion)) {
-                store.setVisualThemeSelection(option)
+                store.setVisualThemeSelection(selection)
             }
         } label: {
             VStack(spacing: theme.metrics.spacingXs) {
-                ZStack {
-                    swatchShape.fill(previewTheme.mapFog.ground.color)
-                    Capsule()
-                        .fill(previewTheme.colors.mapRouteCasing)
-                        .frame(width: theme.metrics.spacing2xl + theme.metrics.spacingSm, height: theme.metrics.spacingSm + sizing.borderStrong)
-                    Capsule()
-                        .fill(previewTheme.colors.mapPlannedRoute)
-                        .frame(width: theme.metrics.spacing2xl, height: theme.metrics.spacingXs + sizing.hairline)
-                }
-                .frame(height: theme.metrics.touchMin)
-                .overlay(
-                    swatchShape.strokeBorder(
-                        isSelected ? theme.colors.accentPrimary : theme.colors.borderControl,
-                        lineWidth: isSelected ? sizing.borderStrong : sizing.hairline
+                Canvas { context, size in
+                    let w = size.width
+                    let h = size.height
+                    guard w > 2, h > 2 else { return }
+                    context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(previewTheme.mapFog.land.color))
+                    context.fill(
+                        Path(roundedRect: CGRect(x: w * 0.06, y: h * 0.08, width: w * 0.36, height: h * 0.36), cornerRadius: 5),
+                        with: .color(previewTheme.mapFog.park.color)
                     )
-                )
+                    var river = Path()
+                    river.move(to: CGPoint(x: 0, y: h * 0.78))
+                    river.addQuadCurve(to: CGPoint(x: w, y: h * 0.44), control: CGPoint(x: w * 0.55, y: h * 0.72))
+                    context.stroke(river, with: .color(previewTheme.mapFog.water.color), style: StrokeStyle(lineWidth: 7, lineCap: .round))
 
-                Text(option.displayNameRu)
-                    .tvTextStyle(theme.typography.captionMetric)
-                    .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary)
-                    .lineLimit(1)
+                    // Sharp geometric hex frontier corner preview
+                    var hex = Path()
+                    let cx = w * 0.66
+                    let cy = h * 0.52
+                    let r = min(w, h) * 0.28
+                    for i in 0..<6 {
+                        let a = (Double.pi / 3.0) * Double(i) + (Double.pi / 6.0)
+                        let pt = CGPoint(x: cx + r * CGFloat(cos(a)), y: cy + r * CGFloat(sin(a)))
+                        if i == 0 { hex.move(to: pt) } else { hex.addLine(to: pt) }
+                    }
+                    hex.closeSubpath()
+                    context.stroke(hex, with: .color(previewTheme.mapFog.fogFrontier.color), style: StrokeStyle(lineWidth: 1.8, lineJoin: .miter))
+
+                    var route = Path()
+                    route.move(to: CGPoint(x: w * 0.16, y: h * 0.72))
+                    route.addQuadCurve(to: CGPoint(x: w * 0.84, y: h * 0.26), control: CGPoint(x: w * 0.46, y: h * 0.24))
+                    context.stroke(route, with: .color(previewTheme.colors.accentRouteCasing), style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
+                    context.stroke(route, with: .color(previewTheme.colors.accentRoutePrimary), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+                }
+                .frame(height: theme.metrics.touchHudSecondary)
+                .clipShape(swatchShape)
+
+                VStack(spacing: 0) {
+                    Text(selection.displayNameRu)
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkPrimary)
+                        .lineLimit(1)
+                    Text(subtitleRu)
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .lineLimit(1)
+                }
             }
+            .padding(theme.metrics.spacingXs + sizing.borderStrong)
             .frame(maxWidth: .infinity)
+            .background(theme.colors.surfacePrimary, in: cardShape)
+            .overlay(
+                cardShape.strokeBorder(
+                    isSelected ? theme.colors.accentPrimary : theme.colors.borderSubtle,
+                    lineWidth: isSelected ? sizing.borderStrong : sizing.hairline
+                )
+            )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(selection.displayNameRu), \(subtitleRu)")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
@@ -1325,12 +1604,12 @@ private struct AtlasHomeShellView: View {
             || store.atlasMap.locationAuthorization == .denied
             || store.atlasMap.locationAuthorization == .restricted
         let isOutsidePack = store.atlasMap.isUserOutsideInstalledPackBounds
-        let topTitle = "\(store.atlasMap.locationTitle) · открыто \(store.atlasMap.formattedUnlockedPercentRu)"
+        let is3DActive = store.atlasMap.cameraPitchDeg >= 20.0
 
         GeometryReader { proxy in
             let sizing = TraVerseUiLayoutMetrics(theme: theme)
             let tabBarBottomOffset: TvDimension = store.showsBottomTabBar
-                ? sizing.floatingTabBarHeight + theme.metrics.spacingSm + theme.metrics.spacingSm + sizing.borderStrong
+                ? sizing.floatingTabBarHeight + theme.metrics.spacingMd
                 : 0
             let effectiveSheetContainerHeight = max(
                 proxy.size.height - tabBarBottomOffset,
@@ -1342,7 +1621,7 @@ private struct AtlasHomeShellView: View {
                 peekMinHeight: Double(theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary)
             )
             let isFloatingPeekCard = store.showsBottomTabBar && sheetDetent == .peek
-            let floatingPeekShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+            let floatingPeekShape = RoundedRectangle(cornerRadius: sizing.sheetTopRadius, style: .continuous)
 
             ZStack(alignment: .bottom) {
                 TraVerseMapViewportBackdrop(
@@ -1352,7 +1631,7 @@ private struct AtlasHomeShellView: View {
                         ? { coord in store.handleExactRouteMapTap(at: coord) }
                         : nil
                 )
-                .ignoresSafeArea(edges: .top)
+                .ignoresSafeArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .top) {
                     VStack(spacing: theme.metrics.spacingSm) {
@@ -1372,7 +1651,8 @@ private struct AtlasHomeShellView: View {
                             )
                         } else {
                             AtlasTopStatusCapsule(
-                                title: topTitle,
+                                cityTitle: store.atlasMap.locationTitle,
+                                unlockedPercentText: store.atlasMap.formattedUnlockedPercentRu,
                                 isDegraded: isGpsDegraded || isOutsidePack,
                                 degradedHint: isOutsidePack
                                     ? "Вне загруженной карты города"
@@ -1392,7 +1672,7 @@ private struct AtlasHomeShellView: View {
                             .padding(.horizontal, theme.metrics.safeAreaSide)
                         }
                     }
-                    .padding(.top, theme.metrics.spacingSm)
+                    .padding(.top, theme.metrics.spacingXs)
                 }
 
                 if !isRouteBuilder && sheetDetent != .full {
@@ -1400,12 +1680,18 @@ private struct AtlasHomeShellView: View {
                         Spacer()
                         AtlasThumbZoneControls(
                             trackingMode: store.atlasMap.cameraTrackingMode,
+                            is3DActive: is3DActive,
+                            isReliefActive: store.atlasMap.isReliefMode,
                             showCompass: store.atlasMap.shouldShowCompassRose,
                             surfacePreference: store.surfaceGlassPreference,
                             overrideReduceTransparency: store.overrideReduceTransparency,
                             onOpenLayers: {
                                 TvHaptics.trigger(.lightImpact)
                                 isLayersSheetPresented = true
+                            },
+                            onToggle3D: {
+                                TvHaptics.trigger(.selection)
+                                store.toggleMap3DPitch()
                             },
                             onTapCompass: {
                                 TvHaptics.trigger(.selection)
@@ -1429,6 +1715,17 @@ private struct AtlasHomeShellView: View {
                             }
                         }
                     }
+                    .background(
+                        GeometryReader { sheetProxy in
+                            Color.clear
+                                .onAppear {
+                                    store.updateMapSheetBottomPadding(Double(sheetProxy.size.height + proxy.safeAreaInsets.bottom))
+                                }
+                                .onChange(of: sheetProxy.size.height) { newHeight in
+                                    store.updateMapSheetBottomPadding(Double(newHeight + proxy.safeAreaInsets.bottom))
+                                }
+                        }
+                    )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     TvMapDetentSheet(
@@ -1437,7 +1734,8 @@ private struct AtlasHomeShellView: View {
                         surfacePreference: store.surfaceGlassPreference,
                         overrideReduceTransparency: store.overrideReduceTransparency,
                         onMapBottomPaddingChange: { pad in
-                            store.updateMapSheetBottomPadding(Double(pad + tabBarBottomOffset))
+                            let safeBottom = proxy.safeAreaInsets.bottom
+                            store.updateMapSheetBottomPadding(Double(pad + tabBarBottomOffset + safeBottom + theme.metrics.spacingXl))
                         }
                     ) { activeDetent in
                         if activeDetent == .peek {
@@ -1475,10 +1773,10 @@ private struct AtlasHomeShellView: View {
                     .overlay {
                         if isFloatingPeekCard {
                             floatingPeekShape
-                                .strokeBorder(theme.colors.surfaceGlassStroke, lineWidth: sizing.hairline)
+                                .strokeBorder(theme.colors.surfaceGlassBorder, lineWidth: sizing.hairline)
                         }
                     }
-                    .padding(.horizontal, isFloatingPeekCard ? theme.metrics.spacingMd : 0)
+                    .padding(.horizontal, isFloatingPeekCard ? theme.metrics.safeAreaSide : 0)
                     .padding(.bottom, tabBarBottomOffset)
                 }
             }
@@ -1491,6 +1789,12 @@ private struct AtlasHomeShellView: View {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("--qa-open-search") {
                 isOfflineSearchPresented = true
+            }
+            if args.contains("--qa-open-layers") {
+                isLayersSheetPresented = true
+            }
+            if args.contains("--qa-3d") && store.atlasMap.cameraPitchDeg < 20.0 {
+                store.toggleMap3DPitch()
             }
             if args.contains("--qa-sheet-half") {
                 sheetDetent = .half
@@ -1524,7 +1828,7 @@ private struct AtlasHomeShellView: View {
             AtlasLayersSheetView(store: store) {
                 isLayersSheetPresented = false
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.fraction(0.58), .large])
             .presentationDragIndicator(.visible)
         }
         #if canImport(UIKit)

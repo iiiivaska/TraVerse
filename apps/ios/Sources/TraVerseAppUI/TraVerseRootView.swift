@@ -34,7 +34,7 @@ public struct TraVerseRootView: View {
                         .background(InteractivePopGestureEnabler())
                 }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .overlay(alignment: .bottom) {
             if store.showsBottomTabBar {
                 TraVerseBottomTabBar(store: store)
             }

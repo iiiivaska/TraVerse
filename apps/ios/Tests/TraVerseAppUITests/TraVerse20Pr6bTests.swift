@@ -670,12 +670,12 @@ final class TraVerse20Pr6bTests: XCTestCase {
 
         var cells: [FogCellInput] = []
         var id: UInt64 = 1
-        // East leg: 0 m .. 12_600 m (includes x = 12_577 m northern avenue junction)
+        // East leg: 0 m .. 12_600 m (includes x = 12_577 m northern avenue junction), contiguous H3 Res 10 step (60 m)
         var x = 0.0
         while x <= 12_600.0 {
             cells.append(FogCellInput(cellId: id, parentBucketId: 1, centerLat: originLat, centerLon: originLon + x / metersPerDegLon))
             id += 1
-            x += 105.0
+            x += 60.0
         }
         // Explicitly include exact x = 12_577 m point and north avenue from there up to 12_500 m north
         let junctionLon = originLon + 12_577.0 / metersPerDegLon
@@ -683,7 +683,7 @@ final class TraVerse20Pr6bTests: XCTestCase {
         while y <= 12_500.0 {
             cells.append(FogCellInput(cellId: id, parentBucketId: 2, centerLat: originLat + y / metersPerDegLat, centerLon: junctionLon))
             id += 1
-            y += 105.0
+            y += 60.0
         }
 
         let geometry = FogUnionContourBuilder.build(cells: cells)

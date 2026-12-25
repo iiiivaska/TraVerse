@@ -615,7 +615,7 @@ public struct SettingsHubView: View {
                     .tvTextStyle(theme.typography.titleLarge)
                     .foregroundStyle(theme.colors.inkPrimary)
 
-            // Group 1 — Оформление (4 clean theme preview tiles: Авто, Cube, Horizon, Vice)
+            // Group 1 — Оформление (Alabaster / Alpine / Obsidian + Авто)
             VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                 Text("Оформление")
                     .tvTextStyle(theme.typography.sectionTitle)
@@ -637,7 +637,8 @@ public struct SettingsHubView: View {
                     }
                 }
                 .padding(theme.metrics.spacingMd)
-                .background(theme.colors.surfaceCard, in: cardShape)
+                .background(theme.colors.surfacePrimary, in: cardShape)
+                .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
             }
 
             // Group 2 — Карта и приватность
@@ -762,12 +763,12 @@ public struct SettingsHubView: View {
                                 .tvTextStyle(theme.typography.bodyPrimary)
                                 .foregroundStyle(theme.colors.inkPrimary)
                             Spacer(minLength: theme.metrics.spacingSm)
-                            Text("Версия 2.0")
+                            Text("Версия 3.0")
                                 .tvTextStyle(theme.typography.bodySecondary)
                                 .foregroundStyle(theme.colors.inkSecondary)
                         }
 
-                        Text("Картографические данные © OpenStreetMap contributors (ODbL). Маршрутизация построена на офлайн-движке Valhalla. Все поездки хранятся локально на устройстве.")
+                        Text("Картографические данные © OpenStreetMap contributors (ODbL). Маршрутизация и туман войны работают полностью офлайн на вашем устройстве.")
                             .tvTextStyle(theme.typography.captionMetric)
                             .foregroundStyle(theme.colors.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1341,7 +1342,7 @@ public struct GarageBikeDetailView: View {
             TraVerseScrollableColumn(bottomInsetExtra: theme.metrics.spacingLg) {
                 HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                     Text("Гараж")
-                        .tvTextStyle(theme.typography.titleLarge)
+                        .font(theme.typography.symbolFont(size: theme.typography.titleLarge.fontSize, weight: .bold))
                         .foregroundStyle(theme.colors.inkPrimary)
 
                     Spacer(minLength: theme.metrics.spacingSm)
@@ -1419,22 +1420,71 @@ public struct GarageBikeDetailView: View {
                         }
                     }
 
-                    // Section: Уход и износ (24pt top whitespace, 1 calm surface.card, 0.5pt divider)
+                    // Section: Уход и износ (100% -> 0% remaining bars, inner 4x44pt rounded red capsule at 0%, 1-tap + 5s Undo)
                     VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                        Text("Уход и износ")
-                            .tvTextStyle(theme.typography.sectionTitle)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                            .padding(.top, theme.metrics.spacingMd)
+                        HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
+                            Text("Уход и износ")
+                                .font(theme.typography.symbolFont(size: theme.typography.sectionTitle.fontSize, weight: .bold))
+                                .foregroundStyle(theme.colors.inkPrimary)
+
+                            Spacer(minLength: theme.metrics.spacingXs)
+
+                            Button {
+                                TvHaptics.trigger(.selection)
+                                store.selectTab(.data)
+                            } label: {
+                                Text("История")
+                                    .tvTextStyle(theme.typography.captionMetric)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.colors.inkSecondary)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .frame(minHeight: theme.metrics.touchMin)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("История обслуживания и поездок")
+
+                            Button {
+                                TvHaptics.trigger(.selection)
+                                store.openEditBikeScreen()
+                            } label: {
+                                Text("+ Компонент")
+                                    .tvTextStyle(theme.typography.captionMetric)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.colors.accentPrimary)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .frame(minHeight: theme.metrics.touchMin)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Добавить или настроить компонент велосипеда")
+                        }
+                        .padding(.top, theme.metrics.spacingMd)
+
+                        let chainOverdueKm = max(0, store.bikeGarage.chainKmCurrent - store.bikeGarage.chainKmLimit)
+                        let padsOverdueKm = max(0, store.bikeGarage.padsKmCurrent - store.bikeGarage.padsKmLimit)
+                        let chainSubtitle: String = {
+                            if store.bikeGarage.chainRemainingPercent == 0 {
+                                return chainOverdueKm > 0
+                                    ? "Пробег превышен на \(TraVerseUiStore.formatGroupedInt(chainOverdueKm)) км"
+                                    : "Пора смазать цепь"
+                            }
+                            return "Осталось \(TraVerseUiStore.formatGroupedInt(store.bikeGarage.chainRemainingKm)) км"
+                        }()
+                        let padsSubtitle: String = {
+                            if store.bikeGarage.padsRemainingPercent == 0 {
+                                return padsOverdueKm > 0
+                                    ? "Пробег превышен на \(TraVerseUiStore.formatGroupedInt(padsOverdueKm)) км"
+                                    : "Пора заменить колодки"
+                            }
+                            return "Осталось \(TraVerseUiStore.formatGroupedInt(store.bikeGarage.padsRemainingKm)) км"
+                        }()
 
                         VStack(spacing: 0) {
                             maintenanceWearRow(
                                 id: "garage-wear-chain",
                                 icon: .link,
                                 title: "Цепь",
-                                subtitle: store.bikeGarage.chainRemainingKm > 0
-                                    ? "Через \(TraVerseUiStore.formatGroupedInt(store.bikeGarage.chainRemainingKm)) км пора смазать"
-                                    : "Пора смазать цепь",
-                                remainingPercent: store.bikeGarage.chainRemainingPercent,
+                                subtitle: chainSubtitle,
+                                remainingPercent: max(0, min(100, store.bikeGarage.chainRemainingPercent)),
                                 severity: chainSeverity,
                                 actionTitle: "Смазал",
                                 isFocused: store.bikeGarage.focusedMaintenanceComponent == .chain,
@@ -1446,18 +1496,16 @@ public struct GarageBikeDetailView: View {
                             }
 
                             Rectangle()
-                                .fill(theme.colors.borderSeparator)
+                                .fill(theme.colors.borderSubtle)
                                 .frame(height: sizing.hairline)
                                 .padding(.leading, theme.metrics.spacingLg)
 
                             maintenanceWearRow(
                                 id: "garage-wear-pads",
                                 icon: .wrench,
-                                title: "Колодки",
-                                subtitle: store.bikeGarage.padsRemainingKm > 0
-                                    ? "Осталось ~\(TraVerseUiStore.formatGroupedInt(store.bikeGarage.padsRemainingKm)) км"
-                                    : "Пора заменить колодки",
-                                remainingPercent: store.bikeGarage.padsRemainingPercent,
+                                title: "Тормозные колодки",
+                                subtitle: padsSubtitle,
+                                remainingPercent: max(0, min(100, store.bikeGarage.padsRemainingPercent)),
                                 severity: padsSeverity,
                                 actionTitle: "Заменил",
                                 isFocused: store.bikeGarage.focusedMaintenanceComponent == .pads,
@@ -1468,25 +1516,37 @@ public struct GarageBikeDetailView: View {
                                 }
                             }
                         }
-                        .background(theme.colors.surfaceCard, in: cardShape)
+                        .clipShape(cardShape)
+                        .background(theme.colors.surfacePrimary, in: cardShape)
+                        .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
                     }
 
                     if let undoMessage = store.bikeGarage.pendingMaintenanceUndoMessage {
-                        HStack(spacing: theme.metrics.spacingMd) {
-                            Text(undoMessage)
+                        let toastShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+                        VStack(spacing: 0) {
+                            HStack(spacing: theme.metrics.spacingMd) {
+                                TvIconView(.check, size: theme.metrics.spacingLg, color: theme.colors.statusOk, weight: .semibold)
+                                Text(undoMessage)
+                                    .tvTextStyle(theme.typography.bodySecondary)
+                                    .foregroundStyle(theme.colors.inkPrimary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Button("Отменить") {
+                                    store.undoLastMaintenanceReset()
+                                }
                                 .tvTextStyle(theme.typography.bodySecondary)
-                                .foregroundStyle(theme.colors.inkPrimary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Отменить") {
-                                store.undoLastMaintenanceReset()
+                                .fontWeight(.semibold)
+                                .foregroundStyle(theme.colors.accentPrimary)
+                                .frame(minHeight: theme.metrics.touchMin)
                             }
-                            .tvTextStyle(theme.typography.bodySecondary)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(theme.colors.accentPrimary)
-                            .frame(minHeight: theme.metrics.touchMin)
+                            .padding(.horizontal, theme.metrics.spacingLg)
+
+                            Rectangle()
+                                .fill(theme.colors.accentPrimary)
+                                .frame(height: sizing.borderStrong)
                         }
-                        .padding(.horizontal, theme.metrics.spacingLg)
-                        .background(theme.colors.surfaceCard, in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous))
+                        .clipShape(toastShape)
+                        .background(theme.colors.surfaceElevated, in: toastShape)
+                        .overlay(toastShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
                     }
                 }
 
@@ -1509,61 +1569,85 @@ public struct GarageBikeDetailView: View {
         sizing: TraVerseUiLayoutMetrics,
         onAction: @escaping () -> Void
     ) -> some View {
-        let wearColor = Bike3DShowcaseLogic.wearSeverityColor(severity, colors: theme.colors)
-        let wearTint = Bike3DShowcaseLogic.wearSeverityTintColor(severity, colors: theme.colors)
-        let remainingFraction = min(max(Double(remainingPercent) / 100.0, 0.0), 1.0)
-        let statusText: String = {
-            switch severity {
-            case .ok: return "\(remainingPercent)%"
-            case .dueSoon: return "Скоро ТО"
-            case .overdue: return "Пора на ТО"
-            }
+        let clampedPercent = max(0, min(100, remainingPercent))
+        let isOverdue = clampedPercent == 0 || severity == .overdue
+        let wearColor: Color = {
+            if isOverdue || clampedPercent <= 15 { return theme.colors.statusDanger }
+            if clampedPercent <= 35 || severity == .dueSoon { return theme.colors.statusWarn }
+            return theme.colors.statusOk
         }()
+        let wearTint: Color = {
+            if isOverdue || clampedPercent <= 15 { return theme.colors.statusDangerSoft }
+            if clampedPercent <= 35 || severity == .dueSoon { return theme.colors.statusWarnSoft }
+            return theme.colors.statusOkSoft
+        }()
+        let remainingFraction = Double(clampedPercent) / 100.0
+        let actionShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
 
-        return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
-                TvIconView(icon, size: theme.metrics.spacingLg, color: wearColor, weight: .medium)
-
-                VStack(alignment: .leading, spacing: sizing.hairline) {
-                    Text(title)
-                        .tvTextStyle(theme.typography.bodyPrimary)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                    Text(subtitle)
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(statusText)
-                    .tvTextStyle(theme.typography.captionMetric)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(wearColor)
-
-                Button(action: onAction) {
-                    Text(actionTitle)
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.accentPrimary)
-                        .padding(.horizontal, theme.metrics.spacingSm)
-                        .frame(minHeight: theme.metrics.touchMin)
-                }
-                .buttonStyle(.plain)
+        return HStack(alignment: .center, spacing: 0) {
+            if isOverdue {
+                Capsule()
+                    .fill(theme.colors.statusDanger)
+                    .frame(width: theme.metrics.spacingXs, height: theme.metrics.touchMin)
+                    .padding(.leading, theme.metrics.spacingSm + sizing.borderStrong)
             }
 
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(theme.colors.surfaceElevated)
-                    Capsule()
-                        .fill(wearColor)
-                        .frame(width: max(0, geo.size.width * CGFloat(remainingFraction)))
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
+                    TvIconView(icon, size: theme.metrics.spacingLg, color: wearColor, weight: .medium)
+
+                    VStack(alignment: .leading, spacing: sizing.borderStrong) {
+                        HStack(spacing: theme.metrics.spacingSm) {
+                            Text(title)
+                                .tvTextStyle(theme.typography.bodyPrimary)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: theme.metrics.spacingXs)
+                            Text("\(clampedPercent)%")
+                                .tvTextStyle(theme.typography.captionMetric)
+                                .fontWeight(.bold)
+                                .monospacedDigit()
+                                .foregroundStyle(wearColor)
+                        }
+
+                        Text(subtitle)
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .foregroundStyle(isOverdue ? theme.colors.statusDanger : theme.colors.inkSecondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button(action: onAction) {
+                        Text(actionTitle)
+                            .tvTextStyle(theme.typography.captionMetric)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(isOverdue ? theme.colors.accentPrimary : theme.colors.inkPrimary)
+                            .padding(.horizontal, theme.metrics.spacingMd)
+                            .frame(minHeight: theme.metrics.touchMin)
+                            .background(
+                                isOverdue ? theme.colors.accentPrimarySoft : theme.colors.surfaceSunken,
+                                in: actionShape
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(theme.colors.surfaceSunken)
+                        if clampedPercent > 0 {
+                            Capsule()
+                                .fill(wearColor)
+                                .frame(width: max(sizing.progressBarHeight, geo.size.width * CGFloat(remainingFraction)))
+                        }
+                    }
+                }
+                .frame(height: sizing.progressBarHeight)
             }
-            .frame(height: sizing.progressBarHeight)
+            .padding(theme.metrics.spacingLg)
         }
-        .padding(theme.metrics.spacingLg)
         .background(isFocused ? wearTint : Color.clear)
         .id(id)
     }

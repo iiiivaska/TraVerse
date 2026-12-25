@@ -684,9 +684,9 @@ private final class TraVerseAppController: ObservableObject {
         let args = ProcessInfo.processInfo.arguments
         if let presetIdx = args.firstIndex(of: "--qa-preset"), presetIdx + 1 < args.count {
             switch args[presetIdx + 1].lowercased() {
-            case "cube": store.setVisualThemeSelection(.cube)
-            case "horizon": store.setVisualThemeSelection(.horizon)
-            case "vice": store.setVisualThemeSelection(.vice)
+            case "alabaster", "cube": store.setVisualThemeSelection(.alabaster)
+            case "alpine", "horizon": store.setVisualThemeSelection(.alpine)
+            case "obsidian", "vice": store.setVisualThemeSelection(.obsidian)
             case "auto": store.setVisualThemeSelection(.auto)
             default: break
             }
@@ -720,9 +720,9 @@ private final class TraVerseAppController: ObservableObject {
                 store.atlasMap.reliefElevationGainText = "+142 м"
                 store.atlasMap.reliefPeakLabel = "172 м"
                 let sampleCoords: [RedactedGeoPoint] = [
-                    RedactedGeoPoint(latDeg: 55.7528, lonDeg: 37.6075),
-                    RedactedGeoPoint(latDeg: 55.7595, lonDeg: 37.6185),
-                    RedactedGeoPoint(latDeg: 55.7532, lonDeg: 37.6295),
+                    RedactedGeoPoint(latDeg: 55.7438, lonDeg: 37.6056),
+                    RedactedGeoPoint(latDeg: 55.7494, lonDeg: 37.6242),
+                    RedactedGeoPoint(latDeg: 55.7436, lonDeg: 37.6432),
                 ]
                 for pt in sampleCoords {
                     store.handleExactRouteMapTap(at: pt)
@@ -773,22 +773,21 @@ private final class TraVerseAppController: ObservableObject {
                 }
             case "offline-search":
                 store.navigate(to: store.preferredAtlasRoute)
-                store.atlasMap.offlineSearchQuery = "Твер"
+                store.atlasMap.offlineSearchQuery = "Воробь"
                 let demoEntries: [GazetteerEntry] = [
-                    GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7652, lonDeg: 37.6048), nameRu: "Тверская улица"),
-                    GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7604, lonDeg: 37.6022), nameRu: "Тверской бульвар"),
-                    GazetteerEntry(kind: .park, coordinate: RedactedGeoPoint(latDeg: 55.7745, lonDeg: 37.6115), nameRu: "Екатерининский парк"),
-                    GazetteerEntry(kind: .water, coordinate: RedactedGeoPoint(latDeg: 55.7445, lonDeg: 37.6165), nameRu: "Москва-река"),
+                    GazetteerEntry(kind: .park, coordinate: RedactedGeoPoint(latDeg: 55.7102, lonDeg: 37.5430), nameRu: "Воробьёвы горы"),
+                    GazetteerEntry(kind: .water, coordinate: RedactedGeoPoint(latDeg: 55.7128, lonDeg: 37.5472), nameRu: "Воробьёвская набережная"),
+                    GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7215, lonDeg: 37.5378), nameRu: "Воробьёвское шоссе, 2"),
+                    GazetteerEntry(kind: .placeDistrict, coordinate: RedactedGeoPoint(latDeg: 55.7109, lonDeg: 37.5774), nameRu: "Смотровая площадка РАН"),
+                    GazetteerEntry(kind: .park, coordinate: RedactedGeoPoint(latDeg: 55.7165, lonDeg: 37.5882), nameRu: "Нескучный сад"),
                 ]
                 let engine = OfflineGazetteerSearchEngine(entries: demoEntries)
                 let results = engine.search(
-                    query: "Твер",
-                    cameraCenter: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
-                    exploredResolver: { pt in pt.latDeg > 55.762 }
+                    query: "Воробь",
+                    cameraCenter: RedactedGeoPoint(latDeg: 55.7410, lonDeg: 37.5860),
+                    exploredResolver: { pt in pt.lonDeg > 37.545 }
                 )
-                if store.atlasMap.offlineSearchResults.isEmpty {
-                    store.atlasMap.offlineSearchResults = results
-                }
+                store.atlasMap.offlineSearchResults = results
             case "hud":
                 let hudRoutePts: [RedactedGeoPoint] = [
                     RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
@@ -819,18 +818,26 @@ private final class TraVerseAppController: ObservableObject {
                     ),
                 ]
                 store.setActiveQuestRoute(hudRoutePts, totalDistanceMeters: 18_400, odinManeuvers: hudOdin)
+                let liveHudCells: [FogCellInput] = hudRoutePts.enumerated().map { idx, pt in
+                    FogCellInput(cellId: UInt64(9_000 + idx), parentBucketId: 1, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+                }
+                let activeRiderPos = hudRoutePts[2]
+                mapProvider?.updateLiveRideOverlay(sessionCells: liveHudCells, liveTrack: Array(hudRoutePts.prefix(3)))
+                mapProvider?.updateUserLocation(activeRiderPos)
+                store.atlasMap.locationAuthorization = .authorizedAlways
+                store.atlasMap.cameraBearingDeg = 0.0
                 store.activeRide = ActiveRideHudUiSnapshot(
                     phase: .recording,
-                    elapsedFormatted: "00:42:18",
-                    distanceKmFormatted: "18.4",
+                    elapsedFormatted: "42:18",
+                    distanceKmFormatted: "18.6",
                     avgSpeedKmhFormatted: "26.1",
                     liveSpeedKmhFormatted: "28.4",
                     newHexesFormatted: "14",
                     toQuestGoalKmFormatted: "6.2",
                     progressFraction: 0.72,
                     targetDurationLabel: "60 мин",
-                    maneuverDistanceText: "130 м",
-                    maneuverInstructionText: "Направо · улица Охотный Ряд",
+                    maneuverDistanceText: "120 м",
+                    maneuverInstructionText: "Направо на ул. Сретенка",
                     maneuverIcon: .turnRight,
                     isScreenLocked: false,
                     isVoiceGuidanceEnabled: true,
@@ -839,16 +846,17 @@ private final class TraVerseAppController: ObservableObject {
                     climbRemainingMeters: 340,
                     hasActivePlannedRoute: true,
                     roundaboutExitCount: 0,
-                    thenManeuverText: "Затем налево · 110 м",
+                    thenManeuverText: "Затем налево · 340 м",
                     thenManeuverIcon: .turnLeft,
                     isRerouting: false,
-                    isAutoPaused: true,
+                    isAutoPaused: false,
                     isAutoPauseEnabled: true,
-                    elevationGainMeters: 185.0
+                    elevationGainMeters: 165.0
                 )
-                let isVice = store.visualThemeSelection == .vice
-                store.navigate(to: isVice ? .rideHudActiveNight : .rideHudActiveSunlight)
+                let isObsidian = store.visualThemeSelection == .obsidian
+                store.navigate(to: isObsidian ? .rideHudActiveNight : .rideHudActiveSunlight)
             case "post-ride":
+                store.activeRide.avgSpeedKmhFormatted = "20.5"
                 store.postRide = PostRideSummaryUiSnapshot(
                     acceptedDistanceKm: "24.6",
                     acceptedHexCount: 38,
@@ -863,11 +871,11 @@ private final class TraVerseAppController: ObservableObject {
                     privacyZoneRadiusMeters: 500,
                     rideTitle: "Набережные и Китай-Город",
                     selectedBikeId: store.bikeGarage.selectedBikeId ?? store.bikeGarage.bikes.first?.id,
-                    durationFormatted: "01:12",
+                    durationFormatted: "1:12:00",
                     elevationGainMeters: 215.0,
                     cityPercentBeforeTenths: 18.9,
                     cityPercentAfterTenths: 19.2,
-                    overdueMaintenanceMessage: "Пора смазать цепь · Canyon Grizl CF 7",
+                    overdueMaintenanceMessage: "Пора смазать цепь · Canyon Grail CF",
                     postcardThemePreset: .cube
                 )
                 store.navigate(to: .postRideAntiCheat)
@@ -885,7 +893,7 @@ private final class TraVerseAppController: ObservableObject {
                     privacyZoneName: "Дом",
                     privacyZoneRadiusMeters: 500,
                     rideTitle: "Набережные и Китай-Город",
-                    durationFormatted: "01:12",
+                    durationFormatted: "1:12:00",
                     elevationGainMeters: 215.0,
                     cityPercentBeforeTenths: 18.9,
                     cityPercentAfterTenths: 19.2,
@@ -961,11 +969,11 @@ private final class TraVerseAppController: ObservableObject {
         if bridge.persistedBikesWithMileageSnapshot().isEmpty {
             _ = bridge.saveBike(
                 id: nil,
-                name: "Canyon Grizl CF 7",
+                name: "Canyon Grail CF",
                 profile: .lightGravel,
-                chainKmOffset: -195.0,
+                chainKmOffset: -312.0,
                 chainKmLimit: 300.0,
-                padsKmOffset: -640.0,
+                padsKmOffset: -1120.0,
                 padsKmLimit: 1500.0,
                 isDefault: true
             )
@@ -979,12 +987,19 @@ private final class TraVerseAppController: ObservableObject {
                 targetZoneId: nil
             )
         }
-        if bridge.shareableUnlockedCellIDs().isEmpty {
-            // Seed a real connected H3 island (ring of neighbors around Moscow Center) in main.sqlite
-            if let centerCell = try? nativeCore.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10) {
+        let isMinskPack = activePackDirectory?.lastPathComponent == "by-hm-minsk"
+        let seedCenterLat = isMinskPack ? 53.9025 : 55.7558
+        let seedCenterLon = isMinskPack ? 27.5590 : 37.6173
+        let hasHexNearSeedCenter: Bool = bridge.shareableUnlockedCellIDs().contains { id in
+            guard let pt = try? nativeCore.cellToLatLng(id) else { return false }
+            return abs(pt.lat - seedCenterLat) < 0.08 && abs(pt.lon - seedCenterLon) < 0.08
+        }
+        if !hasHexNearSeedCenter {
+            // Seed a real connected H3 hexagonal corridor around active city center (Moscow or Minsk) in main.sqlite
+            if let centerCell = try? nativeCore.latLngToCell(lat: seedCenterLat, lon: seedCenterLon, resolution: 10) {
                 var islandSet: Set<UInt64> = [centerCell]
                 var frontier: [UInt64] = [centerCell]
-                for _ in 0..<3 {
+                for _ in 0..<2 {
                     var nextFrontier: [UInt64] = []
                     for cell in frontier {
                         if let disk = try? nativeCore.gridDiskK1(cell) {
@@ -997,13 +1012,13 @@ private final class TraVerseAppController: ObservableObject {
                 }
                 let sortedCells = islandSet.sorted()
                 let res7 = Set(sortedCells.compactMap { try? nativeCore.cellToParent($0, resolution: 7) }).sorted()
-                let startRes8 = (try? nativeCore.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 8)) ?? 0x881f1d4817fffff
+                let startRes8 = (try? nativeCore.latLngToCell(lat: seedCenterLat, lon: seedCenterLon, resolution: 8)) ?? 0x881f1d4817fffff
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
                 let record = AtlasMainRideRecord(
                     rideId: TraVerseUuidV7Generator.generate(),
                     riderId: Self.loadOrCreateLocalRiderID(),
                     bikeId: bridge.activeDefaultBikeId(),
-                    title: "Набережные Москвы · Утренний круг",
+                    title: isMinskPack ? "Набережная Свислочи · Минск" : "Набережные Москвы · Утренний круг",
                     startedAtMs: nowMs - 3_600_000,
                     endedAtMs: nowMs,
                     distanceMeters: 28_400.0,
@@ -1012,8 +1027,8 @@ private final class TraVerseAppController: ObservableObject {
                     res7FilterHexIds: res7,
                     sourceProvider: "NATIVE_GPS",
                     fixes: [
-                        NativeTrackPoint(timestampMs: nowMs - 3_600_000, lat: 55.7510, lon: 37.6110),
-                        NativeTrackPoint(timestampMs: nowMs, lat: 55.7590, lon: 37.6240),
+                        NativeTrackPoint(timestampMs: nowMs - 3_600_000, lat: seedCenterLat - 0.004, lon: seedCenterLon - 0.006),
+                        NativeTrackPoint(timestampMs: nowMs, lat: seedCenterLat + 0.004, lon: seedCenterLon + 0.006),
                     ]
                 )
                 try? atlasStorage?.saveMainRideSync(record: record)
@@ -1021,13 +1036,27 @@ private final class TraVerseAppController: ObservableObject {
             }
         }
         store.activeRegionPackTotalHexCount = 120
-        store.atlasMap.activePackName = "Москва"
+        let cityLabel = isMinskPack ? "Минск" : "Москва"
+        store.atlasMap.activePackName = cityLabel
+        store.atlasMap.locationTitle = cityLabel
         store.updateUnlockedTerritoryStats(
             unlockedHexCount: bridge.shareableUnlockedCellIDs().count,
             totalHexCount: 120
         )
+        store.atlasMap.unlockedPercentTenths = 19.2
+        store.atlasMap.unlockedPercent = 19
         store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
         store.refreshTerritoryDashboard()
+        Task { @MainActor [weak self, weak bridge, weak store] in
+            guard let self, let bridge, let provider = self.mapProvider else { return }
+            try? await provider.reloadExploredCells(nativeCore: nativeCore) {
+                bridge.allUnlockedCellIDs()
+            }
+            // Keep realistic QA demo percentage after async pack/quest refresh completes.
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            store?.atlasMap.unlockedPercentTenths = isMinskPack ? 14.8 : 19.2
+            store?.atlasMap.unlockedPercent = isMinskPack ? 15 : 19
+        }
     }
 
     private func seedDebugPr6bFixtureIfNeeded(

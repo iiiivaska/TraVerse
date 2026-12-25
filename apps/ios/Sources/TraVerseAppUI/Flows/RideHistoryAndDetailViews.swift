@@ -661,12 +661,13 @@ private struct RideTrackSilhouetteThumbnail: View {
             }
             context.stroke(
                 path,
-                with: .color(theme.colors.accentPrimary),
+                with: .color(theme.colors.accentRoutePrimary),
                 style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round)
             )
         }
-        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-        .background(theme.colors.surfaceElevated, in: shape)
+        .frame(width: theme.metrics.touchMin + theme.metrics.spacingXs, height: theme.metrics.touchMin + theme.metrics.spacingXs)
+        .background(theme.mapFog.land.color, in: shape)
+        .overlay(shape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
         .accessibilityHidden(true)
     }
 }
@@ -933,7 +934,7 @@ public struct RideDetailView: View {
             rideBikeId: ride.bikeId,
             availableBikes: store.bikeGarage.bikes
         )
-        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) новых гексов"
+        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianNewHexPhrase(for: ride.unlockedHexIds.count))"
         let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let isDeletedBike = RideHistoryUiFormatter.isRideBikeDeleted(
             rideBikeId: ride.bikeId,
@@ -1870,7 +1871,7 @@ private struct RideDetailPostcardExportCanvasView: View {
                         .foregroundStyle(theme.colors.inkPrimary)
                         .lineLimit(2)
 
-                    Text("\(kmText) · \(durationText) · +\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) новых гексов")
+                    Text("\(kmText) · \(durationText) · +\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianNewHexPhrase(for: ride.unlockedHexIds.count))")
                         .tvTextStyle(theme.typography.metricInline)
                         .foregroundStyle(theme.colors.accentPrimary)
 
