@@ -601,6 +601,9 @@ private final class TraVerseAppController: ObservableObject {
             bridge?.setAutoPauseEnabled(enabled)
         }
         bridge.setAutoPauseEnabled(uiStore.activeRide.isAutoPauseEnabled)
+        uiStore.onSelectActiveGarageBike = { [weak bridge] bikeId in
+            bridge?.setSelectedBikeId(bikeId)
+        }
         syncRegionPackManagerState(for: uiStore)
 
         let restoredPersistedZones = bridge.persistedZonesSnapshot()
@@ -641,6 +644,7 @@ private final class TraVerseAppController: ObservableObject {
         }
         bridge.updateFallbackRidingStyle(uiStore.selectedOnboardingRidingStyle)
         uiStore.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        bridge.setSelectedBikeId(uiStore.bikeGarage.selectedBikeId)
         await refreshDatabaseSummary(for: uiStore)
 
         if let installedPack {

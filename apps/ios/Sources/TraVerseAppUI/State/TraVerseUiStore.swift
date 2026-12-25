@@ -121,6 +121,7 @@ public final class TraVerseUiStore: ObservableObject {
     public var onPlannedRouteManeuvers: (() -> [NativeOdinManeuver])?
     public var onLoadRideSilhouettes: (@Sendable () async throws -> [String: [NormalizedSilhouettePoint]])?
     public var onSetAutoPauseEnabled: ((_ enabled: Bool) -> Void)?
+    public var onSelectActiveGarageBike: ((_ bikeId: String?) -> Void)?
     @Published public var rideTrackSilhouettes: [String: [NormalizedSilhouettePoint]] = [:]
     private var activeElevationScrubber: ElevationProfileScrubber = .empty
     private var rideDetailElevationScrubber: ElevationProfileScrubber = .empty
@@ -831,6 +832,7 @@ public final class TraVerseUiStore: ObservableObject {
         questId: String? = nil,
         odinManeuvers: [NativeOdinManeuver]? = nil
     ) {
+        activeRide.isRerouting = false
         activeQuestRoutePoints = points
         let resolvedManeuvers = odinManeuvers ?? onPlannedRouteManeuvers?() ?? []
         voiceGuidance.updatePlannedRoute(points, odinManeuvers: resolvedManeuvers)
@@ -2014,6 +2016,7 @@ public final class TraVerseUiStore: ObservableObject {
         manualRouteTask?.cancel()
         manualRouteTask = nil
         atlasMap.isRoutingInProgress = false
+        activeRide.isRerouting = false
     }
 
     public func loadSavedRouteForNavigation(_ route: SavedRouteRecord, startImmediately: Bool = false) {
@@ -2154,6 +2157,7 @@ public final class TraVerseUiStore: ObservableObject {
         bikeGarage.selectedBikeId = bikeId
         bikeGarage.valhallaProfile = target.bike.valhallaProfile
         bikeGarage.bikeName = target.bike.name
+        onSelectActiveGarageBike?(bikeId)
         TvHaptics.trigger(.selection)
         if atlasMap.isManualRouteBuilderActive && !atlasMap.exactWaypoints.isEmpty {
             launchExactRouteComputation(
@@ -3199,6 +3203,7 @@ public final class TraVerseUiStore: ObservableObject {
         guard !activeRide.isScreenLocked,
               activeRide.phase == .recording || activeRide.phase == .paused else { return }
         pauseRideElapsedTimer()
+        activeRide.isRerouting = false
         activeRide.errorMessage = nil
         activeRide.phase = .finalizing
         syncLiveActivity(phase: .finalizing)
@@ -3329,6 +3334,7 @@ public final class TraVerseUiStore: ObservableObject {
         )
         activeRide.completedRideId = rideId
         activeRide.phase = .summary
+        activeRide.isRerouting = false
         activeRide.errorMessage = nil
         if appGraph != nil {
             postRide.quarantinedSegmentCount = 0
@@ -3353,6 +3359,7 @@ public final class TraVerseUiStore: ObservableObject {
         voiceGuidance.onRideDiscarded()
         endLiveActivity(showSummaryFlash: false)
         activeRide.phase = .idle
+        activeRide.isRerouting = false
         activeRide.completedRideId = nil
         activeRide.errorMessage = nil
         appGraph?.locationSession.stopBackgroundSession()
@@ -3367,6 +3374,7 @@ public final class TraVerseUiStore: ObservableObject {
         voiceGuidance.onRideDiscarded()
         endLiveActivity(showSummaryFlash: false)
         activeRide.phase = .idle
+        activeRide.isRerouting = false
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
         appGraph?.locationSession.stopBackgroundSession()
@@ -3382,6 +3390,7 @@ public final class TraVerseUiStore: ObservableObject {
         voiceGuidance.onRideDiscarded()
         endLiveActivity(showSummaryFlash: false)
         activeRide.phase = .idle
+        activeRide.isRerouting = false
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
         appGraph?.locationSession.stopBackgroundSession()
@@ -4125,6 +4134,7 @@ public final class TraVerseUiStore: ObservableObject {
         guard !items.isEmpty else {
             let fallbackProfile = selectedOnboardingRidingStyle
             bikeGarage.selectedBikeId = nil
+            onSelectActiveGarageBike?(nil)
             bikeGarage.bikeName = "Мой велосипед"
             bikeGarage.valhallaProfile = fallbackProfile
             bikeGarage.valhallaProfileSubtitle = "Valhalla: \(fallbackProfile.displayName) · По умолч."
@@ -4387,6 +4397,7 @@ public final class TraVerseUiStore: ObservableObject {
         bikeGarage.selectedBikeId = item.id
         bikeGarage.bikeName = item.bike.name
         bikeGarage.valhallaProfile = item.bike.valhallaProfile
+        onSelectActiveGarageBike?(item.id)
         let defaultSuffix = item.bike.isDefault ? " · По умолч." : ""
         bikeGarage.valhallaProfileSubtitle = "Valhalla: \(item.bike.valhallaProfile.displayName)\(defaultSuffix)"
         bikeGarage.valhallaProfileTag = item.bike.valhallaProfile.upperTag

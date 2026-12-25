@@ -1117,4 +1117,219 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
         await Task.yield()
         XCTAssertTrue(refreshCalled)
     }
+
+    // MARK: - 10. PR #273 Round 4 Regression Tests (inFlight reset & Selected Garage Bike sync)
+
+    @MainActor
+    func testR4_1CancellingInFlightAutoRerouteResetsOffRouteEngineAndAllowsNextTrigger() async throws {
+        // 1. Engine-level verification: cancelInFlight() and setRoute() both clear inFlight so subsequent off-route triggers again.
+        let engine = OffRouteAutoRerouteEngine()
+        let routeA = [
+            RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6000),
+            RedactedGeoPoint(latDeg: 55.7600, lonDeg: 37.6000),
+        ]
+        engine.setRoute(waypoints: routeA, routePoints: routeA, preferredOptimization: .fastest)
+
+        let off1 = RedactedGeoPoint(latDeg: 55.7520, lonDeg: 37.6030)
+        let off2 = RedactedGeoPoint(latDeg: 55.7524, lonDeg: 37.6030)
+        let off3 = RedactedGeoPoint(latDeg: 55.7528, lonDeg: 37.6030)
+        _ = engine.evaluate(riderCoordinate: off1, crossTrackMeters: 120, alongRouteMeters: 200, horizontalAccuracyMeters: 5, speedMps: 5.0, nowMs: 1_000)
+        _ = engine.evaluate(riderCoordinate: off2, crossTrackMeters: 120, alongRouteMeters: 240, horizontalAccuracyMeters: 5, speedMps: 5.0, nowMs: 2_000)
+        let d1 = engine.evaluate(riderCoordinate: off3, crossTrackMeters: 120, alongRouteMeters: 280, horizontalAccuracyMeters: 5, speedMps: 5.0, nowMs: 3_000)
+        guard case .triggerReroute = d1 else {
+            return XCTFail("Expected initial .triggerReroute, got \(d1)")
+        }
+        engine.markRerouteStarted()
+        let whileInFlight = engine.evaluate(riderCoordinate: off3, crossTrackMeters: 120, alongRouteMeters: 280, horizontalAccuracyMeters: 5, speedMps: 5.0, nowMs: 4_000)
+        XCTAssertEqual(whileInFlight, .coolingDown(remainingMs: 0, inFlight: true))
+
+        // Cancel in-flight reroute and switch route -> must NOT stay stuck in inFlight: true
+        engine.cancelInFlight()
+        let routeB = [
+            RedactedGeoPoint(latDeg: 55.7700, lonDeg: 37.6200),
+            RedactedGeoPoint(latDeg: 55.7800, lonDeg: 37.6200),
+        ]
+        engine.setRoute(waypoints: routeB, routePoints: routeB, preferredOptimization: .fastest)
+        let offB1 = RedactedGeoPoint(latDeg: 55.7720, lonDeg: 37.6230)
+        let offB2 = RedactedGeoPoint(latDeg: 55.7724, lonDeg: 37.6230)
+        let offB3 = RedactedGeoPoint(latDeg: 55.7728, lonDeg: 37.6230)
+        _ = engine.evaluate(riderCoordinate: offB1, crossTrackMeters: 120, alongRouteMeters: 200, horizontalAccuracyMeters: 5, speedMps: 5.0, nowMs: 5_000)
+        _ = engine.evaluate(riderCoordinate: offB2, crossTrackMeters: 120, alongRouteMeters: 240, horizontalAccuracyMeters: 5, speedMps: 5.0, nowMs: 6_000)
+        let d2 = engine.evaluate(riderCoordinate: offB3, crossTrackMeters: 120, alongRouteMeters: 280, horizontalAccuracyMeters: 5, speedMps: 5.0, nowMs: 7_000)
+        guard case .triggerReroute = d2 else {
+            return XCTFail("Expected second .triggerReroute after cancelInFlight/setRoute, got \(d2)")
+        }
+
+        // 2. End-to-end bridge + store check: cancelling an active reroute via new route resets isRerouting and allows next reroute.
+        final class CountingRerouteBridge: NativeCoreBridging, @unchecked Sendable {
+            private let lock = NSLock()
+            var callCount = 0
+            let firstStarted = DispatchSemaphore(value: 0)
+            let firstRelease = DispatchSemaphore(value: 0)
+            let secondStarted = DispatchSemaphore(value: 0)
+
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { 0x8a11aa634807fff }
+            func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { (55.7558, 37.6173) }
+            func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { 0x8711aa634ffffff }
+            func bicycleRouteWithManeuvers(
+                packDirectory: URL,
+                waypoints: [RedactedGeoPoint],
+                preferences: NativeRoutingPreferences,
+                language: NativeRouteLanguage
+            ) throws -> NativeRouteResult {
+                let n = lock.withLock { () -> Int in
+                    callCount += 1
+                    return callCount
+                }
+                if n == 1 {
+                    firstStarted.signal()
+                    _ = firstRelease.wait(timeout: .now() + .seconds(5))
+                } else if n == 2 {
+                    secondStarted.signal()
+                }
+                return NativeRouteResult(points: waypoints, maneuvers: [], distanceMeters: 2_000.0)
+            }
+            func close() {}
+        }
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("r4-inflight-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let spy = CountingRerouteBridge()
+        let sqlite = try SqliteAtlasMainStore(mainSqliteURL: tmp.appendingPathComponent("main.sqlite"))
+        let wal = LiveWalRideRecorder(walDirectoryURL: tmp.appendingPathComponent("wal"), nativeCore: spy)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqlite,
+            riderID: "rider-r4-1",
+            nativeCore: spy,
+            walRecorder: wal,
+            installedPackDirectory: tmp
+        )
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        bridge.attach(store: store)
+        store.onApplyExternalPlannedRoute = { pts, wps, mans, prefs in
+            bridge.applyExternalPlannedRoute(points: pts, waypoints: wps, odinManeuvers: mans, preferences: prefs)
+        }
+
+        _ = bridge.startRide(title: "Маршрут A")
+        store.startQuestRide(questTitle: "Маршрут A")
+        bridge.applyExternalPlannedRoute(points: routeA, waypoints: routeA)
+
+        // 3 moving off-route fixes trigger reroute #1 (inFlight == true)
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 10_000, lat: off1.latDeg, lon: off1.lonDeg, accuracy: 5, speed: 5.0))
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 11_000, lat: off2.latDeg, lon: off2.lonDeg, accuracy: 5, speed: 5.0))
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 12_000, lat: off3.latDeg, lon: off3.lonDeg, accuracy: 5, speed: 5.0))
+        XCTAssertEqual(spy.firstStarted.wait(timeout: .now() + .seconds(2)), .success)
+
+        // Load a new saved route while reroute #1 is still in flight -> cancels reroute #1 & clears inFlight + isRerouting
+        let savedRouteB = try SavedRouteRecord(
+            title: "Маршрут B",
+            regionPackId: "ru-mow-moscow",
+            encodedPolyline6: Polyline6Codec.encode(routeB),
+            waypointsJson: SavedRouteRecord.encodeWaypointsJson(routeB),
+            distanceMeters: 2_000.0,
+            elevationGainMeters: 20.0,
+            estimatedMinutes: 8,
+            bikeProfile: "GRAVEL",
+            roadPreference: "BIKE_PATHS_QUIET",
+            routeOptimization: "FASTEST",
+            isLoop: false,
+            sourceKind: SavedRouteRecord.sourceUserPlanned
+        )
+        store.loadSavedRouteForNavigation(savedRouteB, startImmediately: false)
+        XCTAssertFalse(store.activeRide.isRerouting, "Switching routes must reset activeRide.isRerouting")
+        spy.firstRelease.signal()
+
+        // 3 moving off-route fixes on route B MUST trigger reroute #2 (proving offRouteEngine.inFlight was cleared)
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 13_000, lat: offB1.latDeg, lon: offB1.lonDeg, accuracy: 5, speed: 5.0))
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 14_000, lat: offB2.latDeg, lon: offB2.lonDeg, accuracy: 5, speed: 5.0))
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 15_000, lat: offB3.latDeg, lon: offB3.lonDeg, accuracy: 5, speed: 5.0))
+        XCTAssertEqual(spy.secondStarted.wait(timeout: .now() + .seconds(2)), .success, "Next off-route after cancellation must trigger reroute #2")
+    }
+
+    @MainActor
+    func testR4_2SelectedGarageBikeSyncsWithBridgeProfilePocketRerouteAndPersistedRideMileage() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("r4-bike-sync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let sqlite = try SqliteAtlasMainStore(mainSqliteURL: tmp.appendingPathComponent("main.sqlite"))
+        let spy = RecordingSpyNativeBridge()
+        let wal = LiveWalRideRecorder(walDirectoryURL: tmp.appendingPathComponent("wal"), nativeCore: spy)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqlite,
+            riderID: "rider-r4-2",
+            nativeCore: spy,
+            walRecorder: wal,
+            installedPackDirectory: tmp
+        )
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.onSelectActiveGarageBike = { bikeId in
+            bridge.setSelectedBikeId(bikeId)
+        }
+        bridge.attach(store: store)
+
+        // Save 2 bikes: default ROAD bike and secondary GRAVEL bike
+        let roadBikeId = TraVerseUuidV7Generator.generate()
+        let gravelBikeId = TraVerseUuidV7Generator.generate()
+        XCTAssertTrue(bridge.saveBike(id: roadBikeId, name: "Trek Domane", profile: .road, chainKmOffset: 0, isDefault: true))
+        XCTAssertTrue(bridge.saveBike(id: gravelBikeId, name: "Canyon Grizl", profile: .lightGravel, chainKmOffset: 0, isDefault: false))
+
+        store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        store.selectActiveGarageBike(bikeId: roadBikeId)
+        XCTAssertEqual(bridge.activeBikeProfile(), .road)
+        XCTAssertEqual(bridge.activeBikeIdForRide(), roadBikeId)
+
+        // Select non-default GRAVEL bike via Atlas switcher -> must sync immediately to bridge
+        store.selectActiveGarageBike(bikeId: gravelBikeId)
+        XCTAssertEqual(bridge.activeBikeProfile(), .lightGravel, "Bridge activeBikeProfile must reflect selected non-default bike")
+        XCTAssertEqual(bridge.activeBikeIdForRide(), gravelBikeId)
+
+        // Start ride and verify pocket auto-reroute uses GRAVEL profile + persisted ride credits GRAVEL bike (not default ROAD bike)
+        XCTAssertTrue(bridge.startRide(title: "Гравийный тест"))
+        let recovered = RecoveredWalRide(
+            rideId: TraVerseUuidV7Generator.generate(),
+            fixes: [
+                NativeTrackPoint(timestampMs: 1_750_000_001_000, lat: 55.7500, lon: 37.6000, accuracy: 5, speed: 6.0),
+                NativeTrackPoint(timestampMs: 1_750_000_011_000, lat: 55.7600, lon: 37.6000, accuracy: 5, speed: 6.0),
+            ],
+            unlockedCells: [0x8a11aa634807fff],
+            startH3Res8: 0x8811aa6349fffff,
+            distanceMeters: 1_113.0,
+            startedAtMs: 1_750_000_001_000,
+            endedAtMs: 1_750_000_011_000,
+            segmentCount: 1,
+            gapBreakCount: 0,
+            droppedCorruptTail: false,
+            integrityFlag: .clean,
+            suspectedMotorizedCount: 0
+        )
+        let savedRecord = try bridge.persistRecoveredRideSync(recovered, title: "Гравийный тест")
+        XCTAssertEqual(savedRecord.bikeId, gravelBikeId, "Persisted ride record must use selected GRAVEL bike, not default ROAD bike")
+
+        let bikesAfterRide = bridge.persistedBikesWithMileageSnapshot()
+        let roadAfter = try XCTUnwrap(bikesAfterRide.first(where: { $0.id == roadBikeId }))
+        let gravelAfter = try XCTUnwrap(bikesAfterRide.first(where: { $0.id == gravelBikeId }))
+        XCTAssertEqual(roadAfter.rideCount, 0, "Default ROAD bike must NOT receive ride count when GRAVEL bike was selected")
+        XCTAssertEqual(roadAfter.totalDistanceKm, 0.0, accuracy: 0.01)
+        XCTAssertEqual(gravelAfter.rideCount, 1, "Selected GRAVEL bike must receive the finalized ride")
+        XCTAssertGreaterThan(gravelAfter.totalDistanceKm, 0.5)
+
+        if let detail = try bridge.rideDetail(rideId: recovered.rideId) {
+            XCTAssertEqual(detail.bikeId, gravelBikeId, "Persisted ride bike_id in SQLite must match selected GRAVEL bike")
+        } else {
+            XCTFail("Expected finalized ride detail in SQLite")
+        }
+
+        // Deleting the selected GRAVEL bike must fall back cleanly to default ROAD bike, and deleting last bike clears selection
+        XCTAssertTrue(bridge.deleteBike(id: gravelBikeId))
+        XCTAssertEqual(bridge.selectedBikeIdSnapshot(), roadBikeId)
+        XCTAssertEqual(bridge.activeBikeProfile(), .road)
+        XCTAssertEqual(bridge.activeBikeIdForRide(), roadBikeId)
+        XCTAssertTrue(bridge.deleteBike(id: roadBikeId))
+        XCTAssertNil(bridge.selectedBikeIdSnapshot())
+    }
 }

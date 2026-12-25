@@ -80,6 +80,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var installedPackDirectory: URL?
     private var activeRideTitle: String?
     private var activeRideQuestId: String?
+    private var selectedBikeId: String?
+    private var activeRideBikeId: String?
     private var isPaused = false
     private var lastFix: NativeTrackPoint?
     private var activeDistanceMeters: Double = 0
@@ -163,6 +165,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         navigationSessionGeneration &+= 1
         activeAutoRerouteTask?.cancel()
         activeAutoRerouteTask = nil
+        offRouteEngine.cancelInFlight()
     }
 
     private func isRerouteGenerationStillCurrent(_ expectedGeneration: UInt64, expectedPackPath: String) -> Bool {
@@ -736,12 +739,39 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         )
     }
 
+    public func setSelectedBikeId(_ bikeId: String?) {
+        let normalized = bikeId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.withLock {
+            selectedBikeId = (normalized?.isEmpty == false) ? normalized : nil
+        }
+    }
+
+    internal func selectedBikeIdSnapshot() -> String? {
+        lock.withLock { selectedBikeId }
+    }
+
     public func activeDefaultBikeId() -> String? {
         if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
             return (bikes.first(where: \.isDefault) ?? bikes.first)?.id
         }
         return lock.withLock {
             (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.id
+        }
+    }
+
+    public func activeBikeIdForRide(preferredBikeId: String? = nil) -> String? {
+        let requestedId = preferredBikeId ?? lock.withLock { activeRideBikeId ?? selectedBikeId }
+        if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
+            if let requestedId, let matched = bikes.first(where: { $0.id == requestedId }) {
+                return matched.id
+            }
+            return (bikes.first(where: \.isDefault) ?? bikes.first)?.id
+        }
+        return lock.withLock {
+            if let requestedId, let matched = cachedBikes.first(where: { $0.id == requestedId }) {
+                return matched.id
+            }
+            return (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.id
         }
     }
 
@@ -752,11 +782,18 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func activeBikeProfile() -> BikeValhallaProfile {
+        let requestedId = lock.withLock { activeRideBikeId ?? selectedBikeId }
         if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
+            if let requestedId, let matched = bikes.first(where: { $0.id == requestedId }) {
+                return matched.valhallaProfile
+            }
             return (bikes.first(where: \.isDefault) ?? bikes.first)?.valhallaProfile ?? lock.withLock { fallbackRidingStyle }
         }
         return lock.withLock {
-            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? fallbackRidingStyle
+            if let requestedId, let matched = cachedBikes.first(where: { $0.id == requestedId }) {
+                return matched.bike.valhallaProfile
+            }
+            return (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? fallbackRidingStyle
         }
     }
 
@@ -880,6 +917,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             let updated = try persistence.listBikesWithMileageSync()
             let (storeRef, revision) = lock.withLock { () -> (TraVerseUiStore?, UInt64) in
                 cachedBikes = updated
+                if selectedBikeId == id { selectedBikeId = nil }
+                if activeRideBikeId == id { activeRideBikeId = nil }
                 garageRevision &+= 1
                 return (store, garageRevision)
             }
@@ -940,6 +979,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             let updated = try persistence.listBikesWithMileageSync()
             let (storeRef, revision) = lock.withLock { () -> (TraVerseUiStore?, UInt64) in
                 cachedBikes = updated
+                if selectedBikeId == id { selectedBikeId = nil }
+                if activeRideBikeId == id { activeRideBikeId = nil }
                 garageRevision &+= 1
                 return (store, garageRevision)
             }
@@ -1082,7 +1123,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     @discardableResult
-    public func persistRecoveredRideSync(_ ride: RecoveredWalRide, title: String?, questId: String? = nil) throws -> AtlasMainRideRecord {
+    public func persistRecoveredRideSync(
+        _ ride: RecoveredWalRide,
+        title: String?,
+        questId: String? = nil,
+        bikeId: String? = nil
+    ) throws -> AtlasMainRideRecord {
         let res7Parents = try Set(ride.unlockedCells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
         let effectiveClassification: NativeTrackClassification?
         if let existing = ride.classification {
@@ -1095,7 +1141,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let record = AtlasMainRideRecord(
             rideId: ride.rideId,
             riderId: riderID,
-            bikeId: activeDefaultBikeId(),
+            bikeId: activeBikeIdForRide(preferredBikeId: bikeId),
             questId: questId,
             title: title,
             startedAtMs: ride.startedAtMs,
@@ -1581,6 +1627,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             rideBaselineCells = unlockedCells
             activeRideTitle = title
             activeRideQuestId = normalizedQuestId
+            activeRideBikeId = selectedBikeId
             isPaused = false
             lastFix = nil
             activeDistanceMeters = 0
@@ -1600,16 +1647,18 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     @discardableResult
     public func finalizeActiveRideFromWal() -> RecoveredWalRide? {
-        let (storeRef, rideTitle, rideQuestId, pauseControllerRef, sessionActiveElapsedMs) = lock.withLock {
+        let (storeRef, rideTitle, rideQuestId, rideBikeId, pauseControllerRef, sessionActiveElapsedMs) = lock.withLock {
             invalidateActiveAutoRerouteLocked()
             isRideSessionActive = false
             isPaused = false
             lastFix = nil
             let capturedQuestId = activeRideQuestId
+            let capturedBikeId = activeRideBikeId ?? selectedBikeId
             let capturedElapsedMs = activeElapsedMs
             lastFinalizedActiveElapsedMs = capturedElapsedMs
             activeRideQuestId = nil
-            return (store, activeRideTitle, capturedQuestId, pauseController, capturedElapsedMs)
+            activeRideBikeId = nil
+            return (store, activeRideTitle, capturedQuestId, capturedBikeId, pauseController, capturedElapsedMs)
         }
         let activeRideId = walRecorder.currentRideId
         // INVARIANT: ADR-003 §2.3 — keep WAL intact during recovery; delete WAL only after main.sqlite commit succeeds.
@@ -1636,7 +1685,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
 
         do {
-            _ = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId)
+            _ = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId, bikeId: rideBikeId)
         } catch {
             pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in

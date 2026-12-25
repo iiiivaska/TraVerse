@@ -643,8 +643,15 @@ public final class OffRouteAutoRerouteEngine: @unchecked Sendable {
         self.routeWaypoints = waypoints
         self.visitedWaypointIndex = waypoints.count >= 2 ? 0 : -1
         self.waypointAlongRouteMeters = computeMonotonicWaypointAlongMeters(waypoints: waypoints, routePoints: routePoints)
+        self.inFlight = false
         self.consecutiveOffRouteCount = 0
         self.lastOffRouteAnchor = nil
+    }
+
+    public func cancelInFlight() {
+        inFlight = false
+        consecutiveOffRouteCount = 0
+        lastOffRouteAnchor = nil
     }
 
     public func reset() {
