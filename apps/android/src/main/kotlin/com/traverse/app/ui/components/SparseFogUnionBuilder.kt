@@ -130,6 +130,15 @@ internal object SparseFogUnionBuilder {
 
     private data class Point2D(val x: Double, val y: Double)
 
+    private data class UnwrappedGeo(val latDeg: Double, val lonDeg: Double)
+
+    private data class UnwrappedNeighbor(
+        val rawId: Long,
+        val latDeg: Double,
+        val unwrappedLonDeg: Double,
+        val angleRad: Double,
+    )
+
     private data class CanonicalVertexTriple(
         val a: Long,
         val b: Long,
@@ -223,30 +232,33 @@ internal object SparseFogUnionBuilder {
             val hexId = HexId(rawId)
             val disk = neighborResolver(hexId)
             val cosLat = cos(Math.toRadians(center.latDeg)).coerceAtLeast(1e-6)
-            val neighborEntries = ArrayList<Triple<Long, GeoCoordinate, Double>>(6)
+            val neighborEntries = ArrayList<UnwrappedNeighbor>(6)
             for (n in disk) {
                 if (n.raw == rawId) continue
                 val nCoord = exploredCenters[n.raw] ?: hexCenterResolver(n) ?: continue
                 if (!nCoord.latDeg.isFinite() || !nCoord.lonDeg.isFinite()) continue
-                val dx = (nCoord.lonDeg - center.lonDeg) * cosLat
+                val dLon = normalizeDeltaLon(nCoord.lonDeg - center.lonDeg)
+                val unwrappedLon = center.lonDeg + dLon
+                val dx = dLon * cosLat
                 val dy = nCoord.latDeg - center.latDeg
-                neighborEntries.add(Triple(n.raw, nCoord, atan2(dy, dx)))
+                neighborEntries.add(UnwrappedNeighbor(n.raw, nCoord.latDeg, unwrappedLon, atan2(dy, dx)))
             }
             if (neighborEntries.size < 5) {
                 fallbackCenters.add(center)
                 continue
             }
-            neighborEntries.sortBy { it.third }
+            neighborEntries.sortBy { it.angleRad }
             val kCount = neighborEntries.size
             val ringVertices = ArrayList<CanonicalVertexTriple>(kCount)
             for (k in 0 until kCount) {
                 val nA = neighborEntries[k]
                 val nB = neighborEntries[(k + 1) % kCount]
-                val key = CanonicalVertexTriple.of(rawId, nA.first, nB.first)
+                val key = CanonicalVertexTriple.of(rawId, nA.rawId, nB.rawId)
                 if (!vertexCoords.containsKey(key)) {
+                    val avgLon = (center.lonDeg + nA.unwrappedLonDeg + nB.unwrappedLonDeg) / 3.0
                     vertexCoords[key] = GeoCoordinate(
-                        latDeg = (center.latDeg + nA.second.latDeg + nB.second.latDeg) / 3.0,
-                        lonDeg = (center.lonDeg + nA.second.lonDeg + nB.second.lonDeg) / 3.0,
+                        latDeg = (center.latDeg + nA.latDeg + nB.latDeg) / 3.0,
+                        lonDeg = normalizeLon(avgLon),
                     )
                 }
                 ringVertices.add(key)
@@ -281,7 +293,13 @@ internal object SparseFogUnionBuilder {
                     outgoing.getOrPut(edge.first) { ArrayList(2) }.add(edge.second)
                 }
             }
-            val stitched = stitchVertexLoops(outgoing)
+            val stitched = stitchVertexLoops(
+                outgoing = outgoing,
+                isGeographic = true,
+            ) { key ->
+                val c = vertexCoords[key]
+                if (c != null) c.lonDeg to c.latDeg else null
+            }
             for (loop in stitched) {
                 val geoRing = loop.mapNotNull { vertexCoords[it] }
                 if (geoRing.size < 3) continue
@@ -389,10 +407,12 @@ internal object SparseFogUnionBuilder {
         rings.add(worldOuter)
         for (ring in geometry.exploredOuterRings) {
             if (ring.size < 3) continue
-            // GeoJSON Polygon holes must be clockwise (opposite of CCW outer ring).
-            val cwPoints = ensureWinding(ring, wantCcw = false).toClosedGeoJsonPoints()
-            if (cwPoints.size >= 4) {
-                rings.add(cwPoints)
+            for (piece in splitRingAcrossAntimeridian(ring)) {
+                // GeoJSON Polygon holes must be clockwise (opposite of CCW outer ring).
+                val cwPoints = ensureWinding(piece, wantCcw = false).toClosedGeoJsonPoints()
+                if (cwPoints.size >= 4) {
+                    rings.add(cwPoints)
+                }
             }
         }
 
@@ -402,9 +422,11 @@ internal object SparseFogUnionBuilder {
         // Any genuine unexplored courtyard enclosed inside a large loop stays fogged as a standalone filled polygon.
         for (courtyard in geometry.unexploredInnerRings) {
             if (courtyard.size < 3) continue
-            val ccwPoints = ensureWinding(courtyard, wantCcw = true).toClosedGeoJsonPoints()
-            if (ccwPoints.size >= 4) {
-                features.add(Feature.fromGeometry(Polygon.fromLngLats(listOf(ccwPoints))))
+            for (piece in splitRingAcrossAntimeridian(courtyard)) {
+                val ccwPoints = ensureWinding(piece, wantCcw = true).toClosedGeoJsonPoints()
+                if (ccwPoints.size >= 4) {
+                    features.add(Feature.fromGeometry(Polygon.fromLngLats(listOf(ccwPoints))))
+                }
             }
         }
         return FeatureCollection.fromFeatures(features)
@@ -414,9 +436,11 @@ internal object SparseFogUnionBuilder {
         if (geometry.frontierRings.isEmpty()) return FeatureCollection.fromFeatures(emptyList())
         val features = ArrayList<Feature>(geometry.frontierRings.size)
         for (ring in geometry.frontierRings) {
-            val closed = ring.toClosedGeoJsonPoints()
-            if (closed.size >= 4) {
-                features.add(Feature.fromGeometry(LineString.fromLngLats(closed)))
+            for (piece in splitRingAcrossAntimeridian(ring)) {
+                val closed = piece.toClosedGeoJsonPoints()
+                if (closed.size >= 4) {
+                    features.add(Feature.fromGeometry(LineString.fromLngLats(closed)))
+                }
             }
         }
         return FeatureCollection.fromFeatures(features)
@@ -426,16 +450,18 @@ internal object SparseFogUnionBuilder {
         if (geometry.internalFacetSegments.isEmpty()) return FeatureCollection.fromFeatures(emptyList())
         val features = ArrayList<Feature>(geometry.internalFacetSegments.size)
         for ((a, b) in geometry.internalFacetSegments) {
-            features.add(
-                Feature.fromGeometry(
-                    LineString.fromLngLats(
-                        listOf(
-                            Point.fromLngLat(a.lonDeg, a.latDeg),
-                            Point.fromLngLat(b.lonDeg, b.latDeg),
+            for ((sa, sb) in splitSegmentAcrossAntimeridian(a, b)) {
+                features.add(
+                    Feature.fromGeometry(
+                        LineString.fromLngLats(
+                            listOf(
+                                Point.fromLngLat(sa.lonDeg, sa.latDeg),
+                                Point.fromLngLat(sb.lonDeg, sb.latDeg),
+                            ),
                         ),
                     ),
-                ),
-            )
+                )
+            }
         }
         return FeatureCollection.fromFeatures(features)
     }
@@ -443,7 +469,7 @@ internal object SparseFogUnionBuilder {
     private fun isInsidePrivacyZone(coord: GeoCoordinate, zone: PrivacyZone): Boolean {
         val dLat = (coord.latDeg - zone.effectiveCenterLatDeg) * METERS_PER_DEG_LAT
         val cosLat = cos(Math.toRadians(zone.effectiveCenterLatDeg)).coerceAtLeast(1e-6)
-        val dLon = (coord.lonDeg - zone.effectiveCenterLonDeg) * METERS_PER_DEG_LAT * cosLat
+        val dLon = normalizeDeltaLon(coord.lonDeg - zone.effectiveCenterLonDeg) * METERS_PER_DEG_LAT * cosLat
         return hypot(dLat, dLon) <= zone.radiusMeters
     }
 
@@ -637,7 +663,13 @@ internal object SparseFogUnionBuilder {
             }
         }
 
-        val stitched = stitchVertexLoops(outgoing)
+        val stitched = stitchVertexLoops(
+            outgoing = outgoing,
+            isGeographic = false,
+        ) { vk ->
+            val p = vertexToPoint2D(vk)
+            p.x to p.y
+        }
         for (loop in stitched) {
             val pts = loop.map(::vertexToPoint2D)
             if (pts.size < 3) continue
@@ -669,11 +701,14 @@ internal object SparseFogUnionBuilder {
         return rq.toInt() to rr.toInt()
     }
 
-    private fun <K> stitchVertexLoops(
+    internal fun <K> stitchVertexLoops(
         outgoing: HashMap<K, MutableList<K>>,
+        isGeographic: Boolean = false,
+        coordLookup: (K) -> Pair<Double, Double>? = { null },
     ): List<List<K>> {
         val loops = ArrayList<List<K>>()
         val keys = outgoing.keys.toList()
+        val twoPi = 2.0 * PI
         for (startKey in keys) {
             while (true) {
                 val bucket = outgoing[startKey]
@@ -681,6 +716,7 @@ internal object SparseFogUnionBuilder {
                 val nextStart = bucket.removeAt(bucket.lastIndex)
                 val ring = ArrayList<K>(32)
                 ring.add(startKey)
+                var prevKey = startKey
                 var currentKey = nextStart
                 var guard = 0
                 val maxSteps = 200_000
@@ -688,7 +724,20 @@ internal object SparseFogUnionBuilder {
                     ring.add(currentKey)
                     val nextBucket = outgoing[currentKey]
                     if (nextBucket.isNullOrEmpty()) break
-                    currentKey = nextBucket.removeAt(nextBucket.lastIndex)
+                    val chosenIdx = if (nextBucket.size == 1) {
+                        0
+                    } else {
+                        selectNextPinchBranchIndex(
+                            prevKey = prevKey,
+                            currentKey = currentKey,
+                            candidates = nextBucket,
+                            isGeographic = isGeographic,
+                            coordLookup = coordLookup,
+                            twoPi = twoPi,
+                        )
+                    }
+                    prevKey = currentKey
+                    currentKey = nextBucket.removeAt(chosenIdx)
                     guard++
                 }
                 if (currentKey == startKey && ring.size >= 3) {
@@ -697,6 +746,177 @@ internal object SparseFogUnionBuilder {
             }
         }
         return loops
+    }
+
+    /**
+     * At degree >= 2 pinch vertices (e.g., hourglass hexes touching at one vertex), selects the branch
+     * with the smallest positive clockwise sweep from the reverse incoming vector so explored interior
+     * stays strictly on the left and produces simple non-self-intersecting contours.
+     */
+    private fun <K> selectNextPinchBranchIndex(
+        prevKey: K,
+        currentKey: K,
+        candidates: List<K>,
+        isGeographic: Boolean,
+        coordLookup: (K) -> Pair<Double, Double>?,
+        twoPi: Double,
+    ): Int {
+        val curr = coordLookup(currentKey) ?: return candidates.lastIndex
+        val prev = coordLookup(prevKey) ?: return candidates.lastIndex
+        val rawDxBack = prev.first - curr.first
+        val dxBack = if (isGeographic) normalizeDeltaLon(rawDxBack) else rawDxBack
+        val dyBack = prev.second - curr.second
+        val backAngle = atan2(dyBack, dxBack)
+        var bestIdx = 0
+        var bestCwAngle = Double.POSITIVE_INFINITY
+        for (i in candidates.indices) {
+            val cand = coordLookup(candidates[i]) ?: continue
+            val rawDxOut = cand.first - curr.first
+            val dxOut = if (isGeographic) normalizeDeltaLon(rawDxOut) else rawDxOut
+            val dyOut = cand.second - curr.second
+            val outAngle = atan2(dyOut, dxOut)
+            var cwSweep = ((backAngle - outAngle) % twoPi + twoPi) % twoPi
+            if (cwSweep <= 1e-9) cwSweep = twoPi
+            if (cwSweep < bestCwAngle) {
+                bestCwAngle = cwSweep
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    internal fun normalizeDeltaLon(deltaDeg: Double): Double {
+        var d = ((deltaDeg + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+        if (d == -180.0 && deltaDeg > 0.0) d = 180.0
+        return d
+    }
+
+    internal fun normalizeLon(lonDeg: Double): Double {
+        var n = ((lonDeg + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+        if (n == -180.0 && lonDeg > 0.0) n = 180.0
+        return n
+    }
+
+    private fun unwrapRingLongitudes(ring: List<GeoCoordinate>): List<UnwrappedGeo> {
+        if (ring.isEmpty()) return emptyList()
+        val unwrapped = ArrayList<UnwrappedGeo>(ring.size)
+        var runningLon = ring[0].lonDeg
+        unwrapped.add(UnwrappedGeo(ring[0].latDeg, runningLon))
+        for (i in 1 until ring.size) {
+            runningLon += normalizeDeltaLon(ring[i].lonDeg - unwrapped[i - 1].lonDeg)
+            unwrapped.add(UnwrappedGeo(ring[i].latDeg, runningLon))
+        }
+        return unwrapped
+    }
+
+    /**
+     * RFC 7946 §3.1.9 antimeridian split: clips any unwrapped ring crossing ±180° into valid sub-rings
+     * strictly within [-180.0, 180.0] using Sutherland-Hodgman half-plane clipping.
+     */
+    internal fun splitRingAcrossAntimeridian(ring: List<GeoCoordinate>): List<List<GeoCoordinate>> {
+        if (ring.size < 3) return emptyList()
+        val unwrapped = unwrapRingLongitudes(ring)
+        var minLon = Double.POSITIVE_INFINITY
+        var maxLon = Double.NEGATIVE_INFINITY
+        for (c in unwrapped) {
+            if (c.lonDeg < minLon) minLon = c.lonDeg
+            if (c.lonDeg > maxLon) maxLon = c.lonDeg
+        }
+        if (minLon >= -180.0 && maxLon <= 180.0) {
+            return listOf(ring)
+        }
+        val pieces = ArrayList<List<GeoCoordinate>>(2)
+        if (maxLon > 180.0) {
+            val westSide = clipPolygonHalfPlane(unwrapped, boundaryLon = 180.0, keepLessOrEqual = true)
+                .map { GeoCoordinate(it.latDeg, it.lonDeg.coerceIn(-180.0, 180.0)) }
+            if (westSide.size >= 3 && abs(signedAreaGeoSqMeters(westSide)) >= 1.0) {
+                pieces.add(westSide)
+            }
+            val eastOverflow = clipPolygonHalfPlane(unwrapped, boundaryLon = 180.0, keepLessOrEqual = false)
+                .map { GeoCoordinate(it.latDeg, (it.lonDeg - 360.0).coerceIn(-180.0, 180.0)) }
+            if (eastOverflow.size >= 3 && abs(signedAreaGeoSqMeters(eastOverflow)) >= 1.0) {
+                pieces.add(eastOverflow)
+            }
+        } else if (minLon < -180.0) {
+            val eastSide = clipPolygonHalfPlane(unwrapped, boundaryLon = -180.0, keepLessOrEqual = false)
+                .map { GeoCoordinate(it.latDeg, it.lonDeg.coerceIn(-180.0, 180.0)) }
+            if (eastSide.size >= 3 && abs(signedAreaGeoSqMeters(eastSide)) >= 1.0) {
+                pieces.add(eastSide)
+            }
+            val westOverflow = clipPolygonHalfPlane(unwrapped, boundaryLon = -180.0, keepLessOrEqual = true)
+                .map { GeoCoordinate(it.latDeg, (it.lonDeg + 360.0).coerceIn(-180.0, 180.0)) }
+            if (westOverflow.size >= 3 && abs(signedAreaGeoSqMeters(westOverflow)) >= 1.0) {
+                pieces.add(westOverflow)
+            }
+        }
+        return pieces
+    }
+
+    private fun clipPolygonHalfPlane(
+        ring: List<UnwrappedGeo>,
+        boundaryLon: Double,
+        keepLessOrEqual: Boolean,
+    ): List<UnwrappedGeo> {
+        fun isInside(c: UnwrappedGeo): Boolean =
+            if (keepLessOrEqual) c.lonDeg <= boundaryLon else c.lonDeg >= boundaryLon
+
+        fun intersect(a: UnwrappedGeo, b: UnwrappedGeo): UnwrappedGeo {
+            val denom = b.lonDeg - a.lonDeg
+            val t = if (abs(denom) < 1e-12) 0.5 else ((boundaryLon - a.lonDeg) / denom).coerceIn(0.0, 1.0)
+            return UnwrappedGeo(
+                latDeg = a.latDeg + (b.latDeg - a.latDeg) * t,
+                lonDeg = boundaryLon,
+            )
+        }
+
+        val out = ArrayList<UnwrappedGeo>(ring.size + 2)
+        fun appendUnique(pt: UnwrappedGeo) {
+            val last = out.lastOrNull()
+            if (last == null || abs(last.latDeg - pt.latDeg) > 1e-11 || abs(last.lonDeg - pt.lonDeg) > 1e-11) {
+                out.add(pt)
+            }
+        }
+        val n = ring.size
+        for (i in 0 until n) {
+            val a = ring[i]
+            val b = ring[(i + 1) % n]
+            val aIn = isInside(a)
+            val bIn = isInside(b)
+            when {
+                aIn && bIn -> appendUnique(b)
+                aIn && !bIn -> appendUnique(intersect(a, b))
+                !aIn && bIn -> {
+                    appendUnique(intersect(a, b))
+                    appendUnique(b)
+                }
+            }
+        }
+        if (out.size >= 2) {
+            val first = out.first()
+            val last = out.last()
+            if (abs(first.latDeg - last.latDeg) <= 1e-11 && abs(first.lonDeg - last.lonDeg) <= 1e-11) {
+                out.removeAt(out.lastIndex)
+            }
+        }
+        return out
+    }
+
+    private fun splitSegmentAcrossAntimeridian(
+        a: GeoCoordinate,
+        b: GeoCoordinate,
+    ): List<Pair<GeoCoordinate, GeoCoordinate>> {
+        val dLon = normalizeDeltaLon(b.lonDeg - a.lonDeg)
+        val bUnwrappedLon = a.lonDeg + dLon
+        if (bUnwrappedLon in -180.0..180.0) {
+            return listOf(a to b)
+        }
+        val boundary = if (bUnwrappedLon > 180.0) 180.0 else -180.0
+        val denom = bUnwrappedLon - a.lonDeg
+        val t = if (abs(denom) < 1e-12) 0.5 else ((boundary - a.lonDeg) / denom).coerceIn(0.0, 1.0)
+        val crossLat = a.latDeg + (b.latDeg - a.latDeg) * t
+        val crossA = GeoCoordinate(crossLat, boundary)
+        val crossB = GeoCoordinate(crossLat, -boundary)
+        return listOf(a to crossA, crossB to b)
     }
 
     private fun signedAreaMeters(ring: List<Point2D>): Double {
@@ -711,12 +931,19 @@ internal object SparseFogUnionBuilder {
     }
 
     private fun signedAreaGeo(ring: List<GeoCoordinate>): Double {
+        if (ring.size < 3) return 0.0
+        val unwrapped = unwrapRingLongitudes(ring)
+        val originLon = unwrapped[0].lonDeg
+        val originLat = unwrapped[0].latDeg
         var area = 0.0
-        val n = ring.size
+        val n = unwrapped.size
         for (i in 0 until n) {
-            val a = ring[i]
-            val b = ring[(i + 1) % n]
-            area += a.lonDeg * b.latDeg - b.lonDeg * a.latDeg
+            val ax = unwrapped[i].lonDeg - originLon
+            val ay = unwrapped[i].latDeg - originLat
+            val next = unwrapped[(i + 1) % n]
+            val bx = next.lonDeg - originLon
+            val by = next.latDeg - originLat
+            area += ax * by - bx * ay
         }
         return 0.5 * area
     }

@@ -467,6 +467,17 @@ fun SettingsPrivacyZoneEditScreen(
     }
 }
 
+internal object GarageMaintenanceDialogFormatter {
+    val CHAIN_LIMIT_PRESETS_KM: List<Double> = listOf(300.0, 500.0, 800.0)
+    val PADS_LIMIT_PRESETS_KM: List<Double> = listOf(1_000.0, 1_500.0, 2_500.0)
+
+    fun buildServiceHistoryLines(garage: GarageDisplayProjection): List<String> = listOf(
+        "Велосипед: ${garage.bikeName} (${garage.bikeOdometerHumanText})",
+        "Цепь: ${garage.chainStatusSubtitleRu}",
+        "Колодки: ${garage.padsStatusSubtitleRu}",
+    )
+}
+
 @Composable
 fun GarageBikeDetailDefaultScreen(
     garage: GarageDisplayProjection,
@@ -478,6 +489,8 @@ fun GarageBikeDetailDefaultScreen(
     onSelectValhallaProfile: (BikeValhallaProfile) -> Unit,
     onResetChainLubrication: () -> Unit,
     onResetPadsWear: () -> Unit = {},
+    onOpenRideLogbook: () -> Unit = {},
+    onUpdateComponentLimits: ((chainLimitKm: Double, padsLimitKm: Double) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -487,6 +500,158 @@ fun GarageBikeDetailDefaultScreen(
     val coroutineScope = rememberCoroutineScope()
     val addButtonSize = theme.metrics.touchMin + theme.metrics.spacingXs
     var focusedComponent by remember { mutableStateOf<GarageWearComponent?>(null) }
+    var showServiceHistoryDialog by remember { mutableStateOf(false) }
+    var showComponentLimitsDialog by remember { mutableStateOf(false) }
+    var selectedChainLimitKm by remember(garage.activeBikeId, garage.chainLimitKm) {
+        mutableStateOf(garage.chainLimitKm.toDouble())
+    }
+    var selectedPadsLimitKm by remember(garage.activeBikeId, garage.padsLimitKm) {
+        mutableStateOf(garage.padsLimitKm.toDouble())
+    }
+
+    if (showServiceHistoryDialog) {
+        val historyLines = remember(garage) { GarageMaintenanceDialogFormatter.buildServiceHistoryLines(garage) }
+        AlertDialog(
+            onDismissRequest = { showServiceHistoryDialog = false },
+            containerColor = theme.colors.surfaceElevated,
+            title = {
+                Text(
+                    text = "История обслуживания",
+                    style = theme.typography.sectionTitle.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
+                    historyLines.forEach { line ->
+                        Text(
+                            text = line,
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.inkSecondary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showServiceHistoryDialog = false
+                        onOpenRideLogbook()
+                    },
+                ) {
+                    Text(text = "Журнал заездов", style = theme.typography.buttonLabel.textStyle)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showServiceHistoryDialog = false }) {
+                    Text(text = "Закрыть", style = theme.typography.buttonLabel.textStyle)
+                }
+            },
+        )
+    }
+
+    if (showComponentLimitsDialog) {
+        AlertDialog(
+            onDismissRequest = { showComponentLimitsDialog = false },
+            containerColor = theme.colors.surfaceElevated,
+            title = {
+                Text(
+                    text = "Ресурс компонентов",
+                    style = theme.typography.sectionTitle.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd)) {
+                    Text(
+                        text = "Интервал смазки цепи",
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
+                        GarageMaintenanceDialogFormatter.CHAIN_LIMIT_PRESETS_KM.forEach { presetKm ->
+                            val selected = selectedChainLimitKm == presetKm
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = theme.metrics.touchMin)
+                                    .semantics { role = Role.RadioButton },
+                                shape = RoundedCornerShape(theme.metrics.radiusChip),
+                                color = if (selected) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken,
+                                border = BorderStroke(
+                                    theme.hairlineBorder,
+                                    if (selected) theme.colors.accentPrimary else theme.colors.borderSubtle,
+                                ),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { selectedChainLimitKm = presetKm }
+                                        .padding(horizontal = theme.metrics.spacingSm),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${presetKm.toInt()} км",
+                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (selected) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Ресурс тормозных колодок",
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
+                        GarageMaintenanceDialogFormatter.PADS_LIMIT_PRESETS_KM.forEach { presetKm ->
+                            val selected = selectedPadsLimitKm == presetKm
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = theme.metrics.touchMin)
+                                    .semantics { role = Role.RadioButton },
+                                shape = RoundedCornerShape(theme.metrics.radiusChip),
+                                color = if (selected) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken,
+                                border = BorderStroke(
+                                    theme.hairlineBorder,
+                                    if (selected) theme.colors.accentPrimary else theme.colors.borderSubtle,
+                                ),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { selectedPadsLimitKm = presetKm }
+                                        .padding(horizontal = theme.metrics.spacingSm),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${presetKm.toInt()} км",
+                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (selected) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showComponentLimitsDialog = false
+                        onUpdateComponentLimits?.invoke(selectedChainLimitKm, selectedPadsLimitKm)
+                    },
+                ) {
+                    Text(text = "Сохранить", style = theme.typography.buttonLabel.textStyle)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showComponentLimitsDialog = false }) {
+                    Text(text = "Отмена", style = theme.typography.buttonLabel.textStyle)
+                }
+            },
+        )
+    }
 
     LaunchedEffect(focusedComponent) {
         if (focusedComponent != null) {
@@ -807,44 +972,72 @@ fun GarageBikeDetailDefaultScreen(
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
-                            modifier = Modifier.semantics { role = Role.Button },
-                            shape = RoundedCornerShape(theme.metrics.radiusPill),
-                            color = theme.colors.surfaceSunken,
-                            border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = theme.metrics.touchMin)
+                                .clickable {
+                                    TvHaptics.perform(view, TvHapticCue.Selection)
+                                    showServiceHistoryDialog = true
+                                }
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "История обслуживания велосипеда"
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clickable(onClick = onOpenEditBike)
-                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs + theme.strongBorder),
-                                contentAlignment = Alignment.Center,
+                            Surface(
+                                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                color = theme.colors.surfaceSunken,
+                                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
                             ) {
-                                Text(
-                                    text = "История",
-                                    style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Medium),
-                                    color = theme.colors.inkSecondary,
-                                    maxLines = 1,
-                                )
+                                Box(
+                                    modifier = Modifier.padding(
+                                        horizontal = theme.metrics.spacingMd,
+                                        vertical = theme.metrics.spacingXs + theme.strongBorder,
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "История",
+                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Medium),
+                                        color = theme.colors.inkSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
-                        Surface(
-                            modifier = Modifier.semantics { role = Role.Button },
-                            shape = RoundedCornerShape(theme.metrics.radiusPill),
-                            color = theme.colors.accentPrimarySoft,
-                            border = BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary.copy(alpha = 0.25f)),
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = theme.metrics.touchMin)
+                                .clickable {
+                                    TvHaptics.perform(view, TvHapticCue.Selection)
+                                    showComponentLimitsDialog = true
+                                }
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Настроить интервалы компонентов"
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clickable(onClick = onOpenEditBike)
-                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs + theme.strongBorder),
-                                contentAlignment = Alignment.Center,
+                            Surface(
+                                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                color = theme.colors.accentPrimarySoft,
+                                border = BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary.copy(alpha = 0.25f)),
                             ) {
-                                Text(
-                                    text = "+ Компонент",
-                                    style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                                    color = theme.colors.accentPrimary,
-                                    maxLines = 1,
-                                )
+                                Box(
+                                    modifier = Modifier.padding(
+                                        horizontal = theme.metrics.spacingMd,
+                                        vertical = theme.metrics.spacingXs + theme.strongBorder,
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "+ Компонент",
+                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                        color = theme.colors.accentPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }

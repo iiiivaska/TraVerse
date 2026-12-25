@@ -1452,6 +1452,7 @@ private fun JournalProgressSegmentContent(
 fun RideDetailScreen(
     state: RideDetailUiState,
     primaryPrivacyRadiusLabel: String? = null,
+    activePrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
     statusMessage: String?,
     statusTone: TvToastTone,
     onBack: () -> Unit,
@@ -1622,6 +1623,8 @@ fun RideDetailScreen(
                 // 42% live MapLibre map with solid 2-layer track + floating glass Таймлапс button
                 RideDetailTrackMapHero(
                     displaySegments = state.displaySegments,
+                    unlockedHexIds = ride.unlockedHexIds,
+                    maskedPrivacyZones = if (state.isMaskPrivacyZonesOnPreview) activePrivacyZones else emptyList(),
                     scrubCoordinate = scrubReadout?.coordinate,
                     isMaskPrivacyZonesOnPreview = state.isMaskPrivacyZonesOnPreview,
                     activePrivacyZoneCount = state.activePrivacyZoneCount,
@@ -2019,6 +2022,8 @@ fun RideDetailScreen(
 @Composable
 private fun RideDetailTrackMapHero(
     displaySegments: List<TrackSegment>,
+    unlockedHexIds: Set<HexId>,
+    maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone>,
     scrubCoordinate: GeoCoordinate?,
     isMaskPrivacyZonesOnPreview: Boolean,
     activePrivacyZoneCount: Int,
@@ -2043,6 +2048,8 @@ private fun RideDetailTrackMapHero(
                 host = host,
                 displaySegments = displaySegments,
                 scrubCoordinate = scrubCoordinate,
+                unlockedHexIds = unlockedHexIds,
+                maskedPrivacyZones = maskedPrivacyZones,
             )
         } else {
             RideDetailFallbackTrackCanvas(displaySegments = displaySegments)
@@ -2136,12 +2143,37 @@ private fun RideDetailTrackMapHero(
     }
 }
 
+internal fun resolveRideDetailFogHexIds(
+    unlockedHexIds: Set<HexId>,
+    displaySegments: List<TrackSegment>,
+    allowSegmentFallback: Boolean = true,
+    cellResolver: (GeoCoordinate) -> HexId?,
+): Set<HexId> {
+    if (unlockedHexIds.isNotEmpty()) return unlockedHexIds
+    if (!allowSegmentFallback) return emptySet()
+    // INVARIANT: Legacy rides without stored hex IDs fall back strictly to non-motorized segments;
+    // a 100% quarantined ride (all segments suspectedMotorized) never opens Fog of War.
+    val cleanSegments = displaySegments.filter { !it.suspectedMotorized }
+    if (cleanSegments.isEmpty()) return emptySet()
+    val resolved = LinkedHashSet<HexId>()
+    for (seg in cleanSegments) {
+        for (pt in seg.points) {
+            if (pt.latDeg.isFinite() && pt.lonDeg.isFinite()) {
+                cellResolver(GeoCoordinate(pt.latDeg, pt.lonDeg))?.let(resolved::add)
+            }
+        }
+    }
+    return resolved
+}
+
 @Composable
 internal fun RideDetailLiveMapLibreView(
     host: LiveMapHost,
     displaySegments: List<TrackSegment>,
     scrubCoordinate: GeoCoordinate?,
     unlockedHexIds: Set<HexId> = emptySet(),
+    maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
+    allowSegmentFallback: Boolean = true,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -2257,37 +2289,15 @@ internal fun RideDetailLiveMapLibreView(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
-                // Render crisp geometric H3 hex cutouts + subtle internal hex facet hairlines on Post-Ride & Ride Detail map
-                val rideHexes = LinkedHashSet<HexId>().apply {
-                    addAll(unlockedHexIds)
-                    if (isEmpty()) {
-                        for (seg in displaySegments) {
-                            for (pt in seg.points) {
-                                if (pt.latDeg.isFinite() && pt.lonDeg.isFinite()) {
-                                    runCatching {
-                                        host.graph.h3.cell(GeoCoordinate(pt.latDeg, pt.lonDeg), 10)
-                                    }.getOrNull()?.let(::add)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (rideHexes.isNotEmpty()) {
-                    val geom = SparseFogUnionBuilder.buildHexUnion(
-                        hexIds = rideHexes,
-                        hexCenterResolver = { id -> host.graph.cachedHexCenter(id) },
-                        neighborResolver = { id -> runCatching { host.graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
-                    )
-                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
-                        ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(geom))
-                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
-                        ?.setGeoJson(SparseFogUnionBuilder.buildHexFacetsFeatureCollection(geom))
-                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
-                        ?.setGeoJson(SparseFogUnionBuilder.buildFrontierFeatureCollection(geom))
-                } else {
-                    loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
-                        ?.setProperties(PropertyFactory.visibility("none"))
-                }
+                // Fog GeoJSON is computed off-main-thread in LaunchedEffect below; start hidden until ready.
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
                 val source = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SOURCE_ID, trackGeoJson)
                 loaded.addSource(source)
                 // INVARIANT: Anti-Slop Law #7 — solid 2-layer cased route track (zero dashes on clean track).
@@ -2347,6 +2357,49 @@ internal fun RideDetailLiveMapLibreView(
             }
         }
         onDispose { valid = false }
+    }
+
+    LaunchedEffect(style, displaySegments, unlockedHexIds, maskedPrivacyZones, allowSegmentFallback) {
+        val loaded = style ?: return@LaunchedEffect
+        val fogResult = withContext(Dispatchers.Default) {
+            val rideHexes = resolveRideDetailFogHexIds(
+                unlockedHexIds = unlockedHexIds,
+                displaySegments = displaySegments,
+                allowSegmentFallback = allowSegmentFallback,
+                cellResolver = { coord -> runCatching { host.graph.h3.cell(coord, 10) }.getOrNull() },
+            )
+            if (rideHexes.isEmpty()) {
+                null
+            } else {
+                val geom = SparseFogUnionBuilder.buildHexUnion(
+                    hexIds = rideHexes,
+                    hexCenterResolver = { id -> host.graph.cachedHexCenter(id) },
+                    neighborResolver = { id -> runCatching { host.graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                    maskedPrivacyZones = maskedPrivacyZones,
+                )
+                if (geom.isEmpty) {
+                    null
+                } else {
+                    Triple(
+                        SparseFogUnionBuilder.buildMaskFeatureCollection(geom),
+                        SparseFogUnionBuilder.buildHexFacetsFeatureCollection(geom),
+                        SparseFogUnionBuilder.buildFrontierFeatureCollection(geom),
+                    )
+                }
+            }
+        }
+        val visProp = PropertyFactory.visibility(if (fogResult != null) "visible" else "none")
+        val emptyFc = FeatureCollection.fromFeatures(emptyList())
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+            ?.setGeoJson(fogResult?.first ?: emptyFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
+            ?.setGeoJson(fogResult?.second ?: emptyFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
+            ?.setGeoJson(fogResult?.third ?: emptyFc)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(visProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(visProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(visProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(visProp)
     }
 
     LaunchedEffect(style, trackGeoJson) {

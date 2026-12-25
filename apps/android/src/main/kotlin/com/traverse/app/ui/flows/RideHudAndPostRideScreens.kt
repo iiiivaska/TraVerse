@@ -149,6 +149,7 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.FeatureCollection
 
 internal object ActiveRideHudPolicy {
     const val RAIN_LOCK_UNLOCK_HOLD_MS: Int = 1_000
@@ -647,7 +648,7 @@ fun RideHudActiveSunlightScreen(
                         .fillMaxWidth()
                         .clickable(enabled = !rainLocked) {
                             TvHaptics.perform(view, TvHapticCue.Selection)
-                            leftMetricCycleIdx = (leftMetricCycleIdx + 1) % 3
+                            leftMetricCycleIdx = (leftMetricCycleIdx + 1) % 2
                         }
                         .semantics {
                             role = Role.Button
@@ -655,7 +656,7 @@ fun RideHudActiveSunlightScreen(
                         },
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    val (firstLabel, firstVal) = when (leftMetricCycleIdx % 3) {
+                    val (firstLabel, firstVal) = when (leftMetricCycleIdx % 2) {
                         1 -> "Средняя" to hud.averageSpeedKmhText
                         else -> "Дистанция" to hud.hudDistanceCleanText
                     }
@@ -1217,6 +1218,9 @@ fun PostRideAntiCheatQuarantineScreen(
     modifier: Modifier = Modifier,
     rideSegments: List<TrackSegment> = emptyList(),
     rideUnlockedHexIds: Set<HexId> = emptySet(),
+    maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
+    primaryPrivacyRadiusLabel: String? = null,
+    isPrivacyMaskApplied: Boolean = false,
     onUpdateRideTitle: (String) -> Unit = {},
 ) {
     val theme = LocalTvTheme.current
@@ -1224,7 +1228,12 @@ fun PostRideAntiCheatQuarantineScreen(
     val host = LocalMapHost.current
     var trimConfirmed by remember { mutableStateOf(false) }
     var draftTitle by remember(summary.rideId, summary.rideTitle) { mutableStateOf(summary.rideTitle) }
-    val hasActivePrivacyZone = summary.activePrivacyZoneCount > 0
+    val showPrivacyShield = isPrivacyMaskApplied && (summary.activePrivacyZoneCount > 0 || maskedPrivacyZones.isNotEmpty())
+    val privacyShieldLabel = if (!primaryPrivacyRadiusLabel.isNullOrBlank()) {
+        "Дом скрыт · $primaryPrivacyRadiusLabel"
+    } else {
+        "Дом скрыт"
+    }
 
     Column(
         modifier = modifier
@@ -1242,6 +1251,8 @@ fun PostRideAntiCheatQuarantineScreen(
                     displaySegments = rideSegments,
                     scrubCoordinate = null,
                     unlockedHexIds = rideUnlockedHexIds,
+                    maskedPrivacyZones = maskedPrivacyZones,
+                    allowSegmentFallback = !isPrivacyMaskApplied,
                 )
             } else {
                 AtlasMapBackdrop(
@@ -1278,8 +1289,8 @@ fun PostRideAntiCheatQuarantineScreen(
                 }
             }
 
-            // TraVerse 3.0 Privacy Zone Shield Badge on bottom-right of Post-Ride map
-            if (hasActivePrivacyZone) {
+            // TraVerse 3.0 Privacy Zone Shield Badge on bottom-right of Post-Ride map (shown strictly when masking is applied)
+            if (showPrivacyShield) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1295,7 +1306,7 @@ fun PostRideAntiCheatQuarantineScreen(
                     ) {
                         TvIconView(icon = TvIcon.Shield, size = theme.metrics.spacingLg, tint = theme.colors.statusOk)
                         Text(
-                            text = "Дом скрыт · 500 м",
+                            text = privacyShieldLabel,
                             style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
                             color = theme.colors.inkPrimary,
                             maxLines = 1,
@@ -1634,15 +1645,25 @@ fun PostRideShareCardPrivacyZoneScreen(
     modifier: Modifier = Modifier,
     exportPreview: UnifiedExportSnapshot? = null,
     onMapSnapshotCaptured: ((Bitmap) -> Unit)? = null,
+    selectedPreset: TvVisualPreset? = null,
+    onSelectPreset: ((TvVisualPreset) -> Unit)? = null,
+    maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
+    primaryPrivacyRadiusLabel: String? = null,
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
     val host = LocalMapHost.current
     val hasActivePrivacyZone = summary.activePrivacyZoneCount > 0 ||
         (exportPreview != null && exportPreview.appliedZoneIds.isNotEmpty())
-    var postcardPreset by remember(theme.preset) {
+    val postcardPrivacyLabel = if (!primaryPrivacyRadiusLabel.isNullOrBlank()) {
+        "Дом скрыт · $primaryPrivacyRadiusLabel"
+    } else {
+        "Дом скрыт"
+    }
+    var localPostcardPreset by remember(theme.preset) {
         mutableStateOf(if (theme.isDarkAppearance) TvVisualPreset.OBSIDIAN else TvVisualPreset.ALABASTER)
     }
+    val postcardPreset = selectedPreset ?: localPostcardPreset
 
     Column(
         modifier = modifier
@@ -1708,6 +1729,7 @@ fun PostRideShareCardPrivacyZoneScreen(
                         PostcardLiveMapLibreSnapshot(
                             host = host,
                             snapshot = exportPreview,
+                            maskedPrivacyZones = maskedPrivacyZones,
                             onSnapshotCaptured = onMapSnapshotCaptured,
                         )
                     } else if (exportPreview != null) {
@@ -1757,7 +1779,7 @@ fun PostRideShareCardPrivacyZoneScreen(
                                 ) {
                                     TvIconView(icon = TvIcon.Shield, size = theme.metrics.spacingMd + theme.strongBorder, tint = posterTheme.colors.statusOk)
                                     Text(
-                                        text = "Дом скрыт · 500 м",
+                                        text = postcardPrivacyLabel,
                                         style = posterTheme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
                                         color = posterTheme.colors.inkPrimary,
                                     )
@@ -1861,7 +1883,10 @@ fun PostRideShareCardPrivacyZoneScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable { postcardPreset = preset },
+                            .clickable {
+                                localPostcardPreset = preset
+                                onSelectPreset?.invoke(preset)
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -1956,6 +1981,7 @@ private fun TraVerse20PrimaryActionButton(
 private fun PostcardLiveMapLibreSnapshot(
     host: LiveMapHost,
     snapshot: UnifiedExportSnapshot,
+    maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
     onSnapshotCaptured: ((Bitmap) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1999,7 +2025,8 @@ private fun PostcardLiveMapLibreSnapshot(
         }
     }
     var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
-    var styleReady by remember(view) { mutableStateOf(false) }
+    var style by remember(view) { mutableStateOf<Style?>(null) }
+    var fogReady by remember(view) { mutableStateOf(false) }
     var cameraPositioned by remember(view) { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -2051,7 +2078,8 @@ private fun PostcardLiveMapLibreSnapshot(
     DisposableEffect(map, theme, regionalTiles, overviewTilesFile, packBBox, trackGeoJson) {
         val active = map
         var valid = true
-        styleReady = false
+        style = null
+        fogReady = false
         if (active != null) {
             active.uiSettings.isLogoEnabled = false
             active.uiSettings.isAttributionEnabled = false
@@ -2066,35 +2094,15 @@ private fun PostcardLiveMapLibreSnapshot(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
-                // Render crisp geometric H3 hex cutouts + subtle internal hex facet hairlines on the 9:16 postcard!
-                val postcardHexIds = LinkedHashSet<HexId>().apply {
-                    addAll(snapshot.maskedHexIds)
-                    for (seg in snapshot.maskedTrackSegments) {
-                        for (pt in seg.points) {
-                            if (pt.latDeg.isFinite() && pt.lonDeg.isFinite()) {
-                                runCatching {
-                                    host.graph.h3.cell(GeoCoordinate(pt.latDeg, pt.lonDeg), 10)
-                                }.getOrNull()?.let(::add)
-                            }
-                        }
-                    }
-                }
-                if (postcardHexIds.isNotEmpty()) {
-                    val geom = SparseFogUnionBuilder.buildHexUnion(
-                        hexIds = postcardHexIds,
-                        hexCenterResolver = { id -> host.graph.cachedHexCenter(id) },
-                        neighborResolver = { id -> runCatching { host.graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
-                    )
-                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
-                        ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(geom))
-                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
-                        ?.setGeoJson(SparseFogUnionBuilder.buildHexFacetsFeatureCollection(geom))
-                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
-                        ?.setGeoJson(SparseFogUnionBuilder.buildFrontierFeatureCollection(geom))
-                } else {
-                    loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
-                        ?.setProperties(PropertyFactory.visibility("none"))
-                }
+                // Fog union is computed off-main-thread strictly from snapshot.maskedHexIds in LaunchedEffect below.
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
                 loaded.addSource(GeoJsonSource("postcard-route-src", trackGeoJson))
                 loaded.addLayer(
                     LineLayer("postcard-route-casing", "postcard-route-src").withProperties(
@@ -2112,15 +2120,55 @@ private fun PostcardLiveMapLibreSnapshot(
                         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                     ),
                 )
-                styleReady = true
+                style = loaded
             }
         }
         onDispose { valid = false }
     }
 
-    DisposableEffect(view, map, styleReady, cameraPositioned, snapshot.rideId, theme.preset) {
+    LaunchedEffect(style, snapshot.maskedHexIds, maskedPrivacyZones) {
+        val loaded = style ?: return@LaunchedEffect
+        fogReady = false
+        // INVARIANT (Privacy Zone): NEVER re-derive H3 cells from maskedTrackSegments — render STRICTLY snapshot.maskedHexIds + maskedPrivacyZones.
+        val fogResult = withContext(Dispatchers.Default) {
+            if (snapshot.maskedHexIds.isEmpty()) {
+                null
+            } else {
+                val geom = SparseFogUnionBuilder.buildHexUnion(
+                    hexIds = snapshot.maskedHexIds,
+                    hexCenterResolver = { id -> host.graph.cachedHexCenter(id) },
+                    neighborResolver = { id -> runCatching { host.graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                    maskedPrivacyZones = maskedPrivacyZones,
+                )
+                if (geom.isEmpty) {
+                    null
+                } else {
+                    Triple(
+                        SparseFogUnionBuilder.buildMaskFeatureCollection(geom),
+                        SparseFogUnionBuilder.buildHexFacetsFeatureCollection(geom),
+                        SparseFogUnionBuilder.buildFrontierFeatureCollection(geom),
+                    )
+                }
+            }
+        }
+        val visProp = PropertyFactory.visibility(if (fogResult != null) "visible" else "none")
+        val emptyFc = FeatureCollection.fromFeatures(emptyList())
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+            ?.setGeoJson(fogResult?.first ?: emptyFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
+            ?.setGeoJson(fogResult?.second ?: emptyFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
+            ?.setGeoJson(fogResult?.third ?: emptyFc)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(visProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(visProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(visProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(visProp)
+        fogReady = true
+    }
+
+    DisposableEffect(view, map, style, fogReady, cameraPositioned, snapshot.rideId, theme.preset) {
         val active = map
-        if (active == null || !styleReady || !cameraPositioned) {
+        if (active == null || style == null || !fogReady || !cameraPositioned) {
             return@DisposableEffect onDispose { }
         }
         var captured = false
@@ -2140,9 +2188,9 @@ private fun PostcardLiveMapLibreSnapshot(
         }
     }
 
-    LaunchedEffect(map, styleReady, trackBounds, boundsPaddingPx) {
+    LaunchedEffect(map, style, fogReady, trackBounds, boundsPaddingPx) {
         val active = map ?: return@LaunchedEffect
-        if (!styleReady || trackBounds == null) return@LaunchedEffect
+        if (style == null || !fogReady || trackBounds == null) return@LaunchedEffect
         cameraPositioned = false
         if (trackBounds.isDegenerate) {
             active.moveCamera(
