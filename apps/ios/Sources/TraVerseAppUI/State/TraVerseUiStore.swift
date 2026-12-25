@@ -182,6 +182,8 @@ public final class TraVerseUiStore: ObservableObject {
     private var cachedPersonalHexTimeline: [PersistedTimedHexUnlock] = []
     private var rideAccumulatedActiveMs: Int64 = 0
     private var rideActiveSegmentStartUptimeNs: UInt64?
+    private var lastCompletedRideActiveElapsedMs: Int64?
+    private var lastCompletedRideSessionNewHexCount: Int?
     internal var rideTimerTickNanoseconds: UInt64 = 1_000_000_000
     internal var monotonicUptimeNs: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
     internal var voiceClockEpochMs: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000.0) }
@@ -1242,6 +1244,13 @@ public final class TraVerseUiStore: ObservableObject {
         if let onRefreshTerritoryStats {
             await onRefreshTerritoryStats()
         }
+        if postRide.completedRideId != nil {
+            let refreshedPct = atlasMap.unlockedPercentTenths > 0
+                ? atlasMap.unlockedPercentTenths
+                : Double(atlasMap.unlockedPercent)
+            postRide.cityPercentAfterTenths = max(postRide.cityPercentBeforeTenths, refreshedPct)
+            postRide.districtSummaryTitle = "\(atlasMap.locationTitle) · Открыто \(atlasMap.formattedUnlockedPercentRu)"
+        }
         if let onRefreshDatabaseSummary {
             await onRefreshDatabaseSummary()
         }
@@ -1996,7 +2005,19 @@ public final class TraVerseUiStore: ObservableObject {
         refreshSavedRoutes()
     }
 
+    private func cancelPendingRouteCalculations() {
+        manualRouteGeneration &+= 1
+        smartLoopTask?.cancel()
+        smartLoopTask = nil
+        exactRouteDebounceTask?.cancel()
+        exactRouteDebounceTask = nil
+        manualRouteTask?.cancel()
+        manualRouteTask = nil
+        atlasMap.isRoutingInProgress = false
+    }
+
     public func loadSavedRouteForNavigation(_ route: SavedRouteRecord, startImmediately: Bool = false) {
+        cancelPendingRouteCalculations()
         let points = route.decodedRoutePoints()
         guard points.count >= 2 else { return }
         let rawWaypoints = route.decodedWaypoints()
@@ -2044,6 +2065,7 @@ public final class TraVerseUiStore: ObservableObject {
     // INVARIANT: GPX-to-Navigate imports strictly as a planned route into saved_routes — NEVER pollutes Logbook or Fog of War.
     @discardableResult
     public func importGpxRouteForNavigation(data: Data) -> SavedRouteRecord? {
+        cancelPendingRouteCalculations()
         do {
             let draft = try GpxRouteImporter.parse(data: data)
             let packId = regionPackManager.activePackId ?? RegionPackCatalogSelector.preferredFullMoscowPackId
@@ -2077,11 +2099,11 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
-    // INVARIANT: Apple 5.1.3 — APPLE_HEALTHKIT rides MUST NEVER be saved into main.sqlite saved_routes.
+    // INVARIANT: Apple 5.1.3 — APPLE_HEALTHKIT rides MUST NEVER be converted to or saved as reusable routes.
     @discardableResult
     public func repeatRideAsRoute(_ ride: PersistedRideDetail, saveToLibrary: Bool = true) -> Bool {
-        if saveToLibrary && ride.provenance.sourceProvider.isHealthKit {
-            rideDetail.errorMessage = "Поездки из Apple Health нельзя сохранять в библиотеку маршрутов (Apple 5.1.3)."
+        if ride.provenance.sourceProvider.isHealthKit {
+            rideDetail.errorMessage = "Поездки из Apple Health нельзя использовать для повторных маршрутов (Apple 5.1.3)."
             return false
         }
         let points = (ride.track?.segments ?? []).flatMap(\.points)
@@ -2091,9 +2113,10 @@ public final class TraVerseUiStore: ObservableObject {
             rideDetail.errorMessage = "У этой поездки недостаточно GPS-точек для повтора."
             return false
         }
+        cancelPendingRouteCalculations()
         let title = RideHistoryUiFormatter.formatRideTitle(title: ride.title, startedAtMs: ride.startedAtMs)
         let waypoints = [points[0], points[points.count - 1]]
-        if saveToLibrary && !ride.provenance.sourceProvider.isHealthKit {
+        if saveToLibrary {
             let packId = regionPackManager.activePackId ?? RegionPackCatalogSelector.preferredFullMoscowPackId
             if let record = try? SavedRouteRecord(
                 title: title,
@@ -2153,6 +2176,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func handleAutoRerouteStarted() {
+        guard activeRide.isRideActive else { return }
         activeRide.isRerouting = true
         TvHaptics.trigger(.warning)
     }
@@ -2163,6 +2187,8 @@ public final class TraVerseUiStore: ObservableObject {
         totalDistanceMeters: Double
     ) {
         activeRide.isRerouting = false
+        // INVARIANT: Never speak reroute cues or revive a zombie Live Activity after ride completion/discard.
+        guard activeRide.isRideActive else { return }
         setActiveQuestRoute(routePoints, totalDistanceMeters: totalDistanceMeters, odinManeuvers: odinManeuvers)
         (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(routePoints)
         voiceGuidance.onRouteRerouted()
@@ -2170,7 +2196,8 @@ public final class TraVerseUiStore: ObservableObject {
             lastLiveActivityProgress = progress
             applyRouteProgressToHud(progress)
         }
-        syncLiveActivity(phase: activeRide.isAutoPaused ? .paused : .recording)
+        let livePhase: RideLiveActivityPhase = (activeRide.phase == .paused || activeRide.isAutoPaused) ? .paused : .recording
+        syncLiveActivity(phase: livePhase)
     }
 
     public func handleAutoRerouteFailed() {
@@ -2763,6 +2790,8 @@ public final class TraVerseUiStore: ObservableObject {
         }
 
         rideAccumulatedActiveMs = 0
+        lastCompletedRideActiveElapsedMs = nil
+        lastCompletedRideSessionNewHexCount = nil
         lastActiveRideDistanceMeters = 0.0
         lastActiveRideNewHexCount = 0
         rideStartCityPercentTenths = atlasMap.unlockedPercentTenths > 0 ? atlasMap.unlockedPercentTenths : Double(atlasMap.unlockedPercent)
@@ -3014,14 +3043,32 @@ public final class TraVerseUiStore: ObservableObject {
         rideAccumulatedActiveMs = 0
     }
 
-    public func applyRecoveredWalRide(_ recovered: RecoveredWalRide) {
+    public func applyRecoveredWalRide(
+        _ recovered: RecoveredWalRide,
+        sessionNewHexCount: Int? = nil,
+        activeDurationMs: Int64? = nil
+    ) {
         activeRide.completedRideId = recovered.rideId
         postRide.completedRideId = recovered.rideId
         postRide.errorMessage = nil
         postRide.acceptedDistanceKm = String(format: "%.1f", max(0.0, recovered.distanceMeters) / 1000.0)
-        postRide.acceptedHexCount = recovered.unlockedCells.count
-        postRide.postcardHeroHexes = recovered.unlockedCells.count
-        postRide.durationFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: max(0, recovered.endedAtMs - recovered.startedAtMs))
+        let hasLiveSessionNewCount = (sessionNewHexCount != nil || lastCompletedRideSessionNewHexCount != nil)
+        let resolvedNewHexCount = max(0, sessionNewHexCount ?? lastCompletedRideSessionNewHexCount ?? recovered.unlockedCells.count)
+        let wallElapsedMs = max(0, recovered.endedAtMs - recovered.startedAtMs)
+        let resolvedDurationMs: Int64 = {
+            if let activeDurationMs {
+                return max(0, activeDurationMs)
+            }
+            if let captured = lastCompletedRideActiveElapsedMs {
+                return max(0, captured)
+            }
+            return wallElapsedMs
+        }()
+        lastCompletedRideActiveElapsedMs = nil
+        lastCompletedRideSessionNewHexCount = nil
+        postRide.acceptedHexCount = resolvedNewHexCount
+        postRide.postcardHeroHexes = resolvedNewHexCount
+        postRide.durationFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: resolvedDurationMs)
         postRide.elevationGainMeters = activeRide.elevationGainMeters
         postRide.rideTitle = activeRideTitleForBanner ?? atlasMap.questTitleLight
         postRide.selectedBikeId = bikeGarage.selectedBikeId ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })?.id ?? bikeGarage.bikes.first?.id
@@ -3062,7 +3109,11 @@ public final class TraVerseUiStore: ObservableObject {
             postRide.quarantinedSegmentCount = 0
             postRide.canOverrideDescent = false
         }
-        if refreshMapCells == nil && onRefreshTerritoryStats == nil {
+        if hasLiveSessionNewCount {
+            if resolvedNewHexCount > 0 {
+                updateUnlockedTerritoryStats(unlockedHexCount: atlasMap.unlockedHexCount + resolvedNewHexCount)
+            }
+        } else if refreshMapCells == nil && onRefreshTerritoryStats == nil {
             updateUnlockedTerritoryStats(unlockedHexCount: max(atlasMap.unlockedHexCount, recovered.unlockedCells.count))
         }
         postRide.cityPercentAfterTenths = max(
@@ -3261,6 +3312,8 @@ public final class TraVerseUiStore: ObservableObject {
         newHexCount: Int? = nil
     ) {
         let finalElapsedMs = currentActiveRideElapsedMs()
+        lastCompletedRideActiveElapsedMs = finalElapsedMs
+        lastCompletedRideSessionNewHexCount = newHexCount ?? lastActiveRideNewHexCount
         stopAndResetRideElapsedTimer()
         let finalDistance = distanceMeters ?? lastActiveRideDistanceMeters
         let finalHexes = newHexCount ?? lastActiveRideNewHexCount
@@ -3294,6 +3347,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func notifyRideDiscardedEmpty() {
         stopAndResetRideElapsedTimer()
+        lastCompletedRideActiveElapsedMs = nil
+        lastCompletedRideSessionNewHexCount = nil
         hasActiveVoiceRideSession = false
         voiceGuidance.onRideDiscarded()
         endLiveActivity(showSummaryFlash: false)

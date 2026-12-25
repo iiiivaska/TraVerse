@@ -784,4 +784,337 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
             "Дом скрыт · 500 м"
         )
     }
+
+    // MARK: - 9. PR #273 Round 3 Regression Tests (Async/WAL P1 Defects)
+
+    @MainActor
+    func testR3_1LoadSavedRouteAndRepeatRideCancelPendingCalculationsAndBlockHealthKitUnconditionally() async throws {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty)
+        let savedPts = [
+            RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6000),
+            RedactedGeoPoint(latDeg: 55.7580, lonDeg: 37.6120),
+        ]
+        let stalePts = [
+            RedactedGeoPoint(latDeg: 55.7700, lonDeg: 37.6400),
+            RedactedGeoPoint(latDeg: 55.7800, lonDeg: 37.6500),
+        ]
+        let savedRoute = try SavedRouteRecord(
+            title: "Выбранный маршрут",
+            regionPackId: "ru-mow-moscow",
+            encodedPolyline6: Polyline6Codec.encode(savedPts),
+            waypointsJson: SavedRouteRecord.encodeWaypointsJson(savedPts),
+            distanceMeters: 6_400.0,
+            elevationGainMeters: 45.0,
+            estimatedMinutes: 22,
+            bikeProfile: "GRAVEL",
+            roadPreference: "BIKE_PATHS_QUIET",
+            routeOptimization: "FASTEST",
+            isLoop: false,
+            sourceKind: SavedRouteRecord.sourceUserPlanned
+        )
+
+        var pendingContinuation: CheckedContinuation<SmartFogLoopResult?, Never>?
+        store.onComputeSmartFogLoop = { _, _, _, _, _ in
+            await withCheckedContinuation { cont in
+                pendingContinuation = cont
+            }
+        }
+
+        // Start a slow smart-loop calculation, then immediately load a saved route and start riding
+        store.generateSmartFogLoop()
+        await Task.yield()
+        XCTAssertTrue(store.atlasMap.isRoutingInProgress)
+        XCTAssertNotNil(pendingContinuation)
+
+        store.loadSavedRouteForNavigation(savedRoute, startImmediately: true)
+        XCTAssertFalse(store.atlasMap.isRoutingInProgress, "loadSavedRouteForNavigation must clear isRoutingInProgress")
+        XCTAssertEqual(store.atlasMap.manualRouteTitle, "Выбранный маршрут")
+        XCTAssertEqual(store.activeRide.phase, .recording)
+
+        // Now deliver the stale smart-loop result — it MUST be ignored and NEVER overwrite active route
+        let staleCandidate = SmartFogLoopCandidate(
+            waypoints: stalePts,
+            anchorHexIds: [],
+            sectorIndex: 0,
+            sectorTitleRu: "Устаревшая петля",
+            preset: .short15Km,
+            strategy: .maxNewHexes
+        )
+        let staleMetrics = QuestRouteMetrics(
+            distanceMeters: 15_000.0,
+            estimatedMinutes: 48,
+            newHexCount: 25,
+            totalRouteHexCount: 30,
+            elevationGainMeters: 90.0,
+            maxGradePercent: 3.5,
+            peakElevationMeters: 165.0,
+            elevationProfileMeters: [130.0, 165.0],
+            hasDemData: true,
+            profile: .lightGravel,
+            questTitle: "Устаревшая петля",
+            questSubtitle: "Москва · 15 км"
+        )
+        let staleResult = SmartFogLoopResult(
+            routePoints: stalePts,
+            metrics: staleMetrics,
+            candidate: staleCandidate,
+            distanceErrorRatio: 0.05
+        )
+        pendingContinuation?.resume(returning: staleResult)
+        pendingContinuation = nil
+        await Task.yield()
+        await Task.yield()
+
+        XCTAssertEqual(store.atlasMap.manualRouteTitle, "Выбранный маршрут", "Stale smart loop must NOT overwrite loaded saved route")
+        XCTAssertEqual(store.atlasMap.questTitleLight, "Выбранный маршрут")
+
+        // Apple 5.1.3: repeatRideAsRoute MUST reject APPLE_HEALTHKIT unconditionally even when saveToLibrary == false
+        let hkRide = PersistedRideDetail(
+            id: "hk-unconditional-1",
+            riderId: "rider-r3",
+            title: "HealthKit Cycling",
+            startedAtMs: 1_750_000_000_000,
+            endedAtMs: 1_750_003_600_000,
+            distanceMeters: 12_000.0,
+            unlockedHexIds: [1, 2, 3, 4, 5],
+            track: PersistedTrack(
+                id: "track-hk-1",
+                rideId: "hk-unconditional-1",
+                segments: [
+                    PersistedTrackSegment(
+                        index: 0,
+                        points: [
+                            PersistedTrackPoint(latDeg: 55.750, lonDeg: 37.600, timestampMs: 1_750_000_000_000),
+                            PersistedTrackPoint(latDeg: 55.760, lonDeg: 37.610, timestampMs: 1_750_003_600_000),
+                        ]
+                    )
+                ]
+            ),
+            provenance: PersistedRideProvenance(
+                sourceProvider: .appleHealthKit,
+                integrityFlag: .clean,
+                socialVisibilityEligible: false
+            )
+        )
+        XCTAssertFalse(
+            store.repeatRideAsRoute(hkRide, saveToLibrary: false),
+            "Apple 5.1.3: HealthKit rides must be rejected unconditionally even with saveToLibrary: false"
+        )
+        XCTAssertFalse(store.repeatRideAsRoute(hkRide, saveToLibrary: true))
+
+        // Valid native GPS ride repeat must also cancel any pending smart-loop calculation
+        var secondContinuation: CheckedContinuation<SmartFogLoopResult?, Never>?
+        store.onComputeSmartFogLoop = { _, _, _, _, _ in
+            await withCheckedContinuation { cont in
+                secondContinuation = cont
+            }
+        }
+        store.generateSmartFogLoop()
+        await Task.yield()
+        XCTAssertTrue(store.atlasMap.isRoutingInProgress)
+
+        let gpsRide = PersistedRideDetail(
+            id: "gps-repeat-1",
+            riderId: "rider-r3",
+            title: "Повтор по набережным",
+            startedAtMs: 1_750_000_000_000,
+            endedAtMs: 1_750_001_800_000,
+            distanceMeters: 9_000.0,
+            unlockedHexIds: [10, 11, 12],
+            track: PersistedTrack(
+                id: "track-gps-1",
+                rideId: "gps-repeat-1",
+                segments: [
+                    PersistedTrackSegment(
+                        index: 0,
+                        points: [
+                            PersistedTrackPoint(latDeg: 55.751, lonDeg: 37.601, timestampMs: 1_750_000_000_000),
+                            PersistedTrackPoint(latDeg: 55.759, lonDeg: 37.615, timestampMs: 1_750_001_800_000),
+                        ]
+                    )
+                ]
+            ),
+            provenance: PersistedRideProvenance(
+                sourceProvider: .nativeGps,
+                integrityFlag: .clean,
+                socialVisibilityEligible: true
+            )
+        )
+        XCTAssertTrue(store.repeatRideAsRoute(gpsRide, saveToLibrary: false))
+        XCTAssertFalse(store.atlasMap.isRoutingInProgress)
+        secondContinuation?.resume(returning: staleResult)
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(store.atlasMap.manualRouteTitle, "Повтор по набережным", "Stale calculation must NOT overwrite repeated ride")
+    }
+
+    @MainActor
+    func testR3_2PocketAutoRerouteDiscardsStaleResultPreventsZombieLiveActivityAndPreservesManualPause() async throws {
+        final class GatedRerouteBridge: NativeCoreBridging, @unchecked Sendable {
+            let started = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let staleRoute: [RedactedGeoPoint]
+
+            init(staleRoute: [RedactedGeoPoint]) {
+                self.staleRoute = staleRoute
+            }
+
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { 0x8a11aa634807fff }
+            func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { (55.7558, 37.6173) }
+            func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { 0x8711aa634ffffff }
+            func bicycleRouteWithManeuvers(
+                packDirectory: URL,
+                waypoints: [RedactedGeoPoint],
+                preferences: NativeRoutingPreferences,
+                language: NativeRouteLanguage
+            ) throws -> NativeRouteResult {
+                started.signal()
+                _ = release.wait(timeout: .now() + .seconds(5))
+                return NativeRouteResult(points: staleRoute, maneuvers: [], distanceMeters: 4_200.0)
+            }
+            func close() {}
+        }
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("r3-reroute-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let packA = tmp.appendingPathComponent("ru-mow-moscow")
+        let packB = tmp.appendingPathComponent("by-hm-minsk")
+        try FileManager.default.createDirectory(at: packA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: packB, withIntermediateDirectories: true)
+
+        let staleReroutePts = [
+            RedactedGeoPoint(latDeg: 55.7900, lonDeg: 37.6900),
+            RedactedGeoPoint(latDeg: 55.7990, lonDeg: 37.6990),
+        ]
+        let newRoutePts = [
+            RedactedGeoPoint(latDeg: 53.9000, lonDeg: 27.5590),
+            RedactedGeoPoint(latDeg: 53.9100, lonDeg: 27.5690),
+        ]
+        let spyCore = GatedRerouteBridge(staleRoute: staleReroutePts)
+        let sqlite = try SqliteAtlasMainStore(mainSqliteURL: tmp.appendingPathComponent("main.sqlite"))
+        let wal = LiveWalRideRecorder(walDirectoryURL: tmp.appendingPathComponent("wal"), nativeCore: spyCore)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqlite,
+            riderID: "rider-r3-2",
+            nativeCore: spyCore,
+            walRecorder: wal,
+            installedPackDirectory: packA
+        )
+
+        let liveActivityClient = SpyLiveActivityClientV21()
+        let liveController = IosRideLiveActivityController(client: liveActivityClient, clockEpochMs: { 200_000 })
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.attachLiveActivityController(liveController)
+        bridge.attach(store: store)
+
+        // Start ride and launch a background pocket auto-reroute that blocks mid-flight
+        _ = bridge.startRide(title: "Гонка автоперестроения")
+        store.startQuestRide(questTitle: "Гонка автоперестроения")
+        let task = bridge.triggerPocketAutoRerouteForTesting(
+            remainingWaypoints: staleReroutePts,
+            packDirectory: packA,
+            nowMs: 200_000
+        )
+        XCTAssertNotNil(task)
+        XCTAssertEqual(spyCore.started.wait(timeout: .now() + .seconds(2)), .success)
+
+        // Finish the ride and switch pack + apply a new route BEFORE the detached reroute returns
+        store.finishActiveRide()
+        _ = bridge.finalizeActiveRideFromWal()
+        bridge.updateInstalledPackDirectory(packB)
+        bridge.applyExternalPlannedRoute(points: newRoutePts, waypoints: newRoutePts)
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        let liveStatesAfterFinish = liveActivityClient.states.count
+
+        // Release stale detached reroute and await its completion
+        spyCore.release.signal()
+        await task?.value
+        try? await Task.sleep(nanoseconds: 20_000_000)
+
+        // Stale reroute MUST NOT overwrite the new route or spawn a zombie Live Activity
+        let currentRoute = bridge.plannedRoutePoints()
+        XCTAssertEqual(currentRoute.count, 2)
+        XCTAssertEqual(currentRoute[0].lat, newRoutePts[0].latDeg, accuracy: 1e-5)
+        XCTAssertEqual(liveActivityClient.states.count, liveStatesAfterFinish, "Stale reroute MUST NOT revive a zombie Live Activity after finish")
+
+        // Direct call to handleAutoRerouteSucceeded after finish must also be a strict no-op
+        store.handleAutoRerouteSucceeded(routePoints: staleReroutePts, odinManeuvers: [], totalDistanceMeters: 4_200.0)
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertEqual(liveActivityClient.states.count, liveStatesAfterFinish)
+
+        // Manual pause preservation: if a valid reroute completes while manually paused, Live Activity stays .paused
+        let liveClient2 = SpyLiveActivityClientV21()
+        let liveController2 = IosRideLiveActivityController(client: liveClient2, clockEpochMs: { 300_000 })
+        let store2 = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store2.attachLiveActivityController(liveController2)
+        store2.startQuestRide(questTitle: "Ручная пауза")
+        store2.toggleRidePause()
+        XCTAssertEqual(store2.activeRide.phase, .paused)
+        XCTAssertFalse(store2.activeRide.isAutoPaused)
+        store2.handleAutoRerouteSucceeded(routePoints: newRoutePts, odinManeuvers: [], totalDistanceMeters: 3_000.0)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(liveClient2.states.last?.phase, .paused, "Valid reroute during manual pause must preserve .paused phase in Live Activity")
+    }
+
+    @MainActor
+    func testR3_3LiveWalFinishReportsActiveDurationSessionNewHexesAndCityPercentDeltaWithRefreshMapCells() async {
+        var clockNs: UInt64 = 500_000_000_000
+        let sec: UInt64 = 1_000_000_000
+        var refreshCalled = false
+        let store = TraVerseUiStore(
+            initialRoute: .mapHomeDefault,
+            refreshMapCells: {
+                refreshCalled = true
+            },
+            atlasMap: .liveEmpty,
+            activeRide: .liveEmpty
+        )
+        store.monotonicUptimeNs = { clockNs }
+        store.rideTimerTickNanoseconds = 3_600 * sec
+        store.updateUnlockedTerritoryStats(unlockedHexCount: 10, totalHexCount: 100) // 10.0%
+
+        store.startQuestRide(questTitle: "Живой финиш WAL")
+        XCTAssertEqual(store.atlasMap.unlockedPercentTenths, 10.0, accuracy: 0.01)
+
+        // 5 min moving + 5 min auto-pause + 1 min moving = 6 min active (11 min wall time)
+        clockNs += 300 * sec
+        store.handleLiveWalFixRecorded(distanceMeters: 2_000, elapsedMs: 300_000, newHexCount: 2, currentSpeedMps: 6.5, isAutoPaused: false)
+        store.handleLiveWalFixRecorded(distanceMeters: 2_000, elapsedMs: 300_000, newHexCount: 2, currentSpeedMps: 0.0, isAutoPaused: true)
+        clockNs += 300 * sec
+        store.handleLiveWalFixRecorded(distanceMeters: 2_000, elapsedMs: 300_000, newHexCount: 2, currentSpeedMps: 0.0, isAutoPaused: true)
+        store.handleLiveWalFixRecorded(distanceMeters: 2_050, elapsedMs: 300_000, newHexCount: 2, currentSpeedMps: 5.5, isAutoPaused: false)
+        clockNs += 60 * sec
+        store.handleLiveWalFixRecorded(distanceMeters: 2_500, elapsedMs: 360_000, newHexCount: 3, currentSpeedMps: 6.0, isAutoPaused: false)
+
+        // WAL recovery carries 11 min wall duration (660_000 ms) and 8 total cells (5 old + 3 newly unlocked)
+        let recovered = RecoveredWalRide(
+            rideId: "wal-live-finish-1",
+            fixes: [],
+            unlockedCells: [1, 2, 3, 4, 5, 101, 102, 103],
+            startH3Res8: 1,
+            distanceMeters: 2_500.0,
+            startedAtMs: 1_750_000_000_000,
+            endedAtMs: 1_750_000_660_000, // 11 min wall clock!
+            segmentCount: 1,
+            gapBreakCount: 0,
+            droppedCorruptTail: false,
+            integrityFlag: .clean,
+            suspectedMotorizedCount: 0
+        )
+
+        store.notifyCompletedRideAvailable(rideId: recovered.rideId, distanceMeters: recovered.distanceMeters, newHexCount: 3)
+        store.applyRecoveredWalRide(recovered, sessionNewHexCount: 3, activeDurationMs: 360_000)
+
+        XCTAssertEqual(store.postRide.durationFormatted, "06:00", "Post-ride duration must exclude auto-pause & manual pause")
+        XCTAssertEqual(store.postRide.acceptedHexCount, 3, "Post-ride acceptedHexCount must report sessionNewHexCount (not all 8 cells)")
+        XCTAssertEqual(store.postRide.postcardHeroHexes, 3, "Postcard hero hexes must report sessionNewHexCount")
+        XCTAssertEqual(store.postRide.cityPercentBeforeTenths, 10.0, accuracy: 0.01)
+        XCTAssertEqual(store.postRide.cityPercentAfterTenths, 13.0, accuracy: 0.01, "City % delta must reflect newly unlocked hexes even when refreshMapCells != nil")
+        await Task.yield()
+        XCTAssertTrue(refreshCalled)
+    }
 }
