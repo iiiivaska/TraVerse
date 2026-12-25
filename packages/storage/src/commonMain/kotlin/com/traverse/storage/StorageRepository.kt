@@ -26,6 +26,8 @@ import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.hk.Hk_rides
 import com.traverse.storage.db.hk.SelectAllHkRideSummaries
 import com.traverse.storage.db.main.MainDatabase
+import com.traverse.storage.db.main.Maintenance_history
+import com.traverse.storage.db.main.Maintenance_schedule_meta
 import com.traverse.storage.db.main.Maintenance_schedules
 import com.traverse.storage.db.main.Rides
 import com.traverse.storage.db.main.Saved_routes
@@ -58,7 +60,12 @@ class StorageRepository(
     private val hkDb: HealthKitDatabase,
     private val cacheDb: UnlockedHexCacheDatabase,
     private val json: Json = DEFAULT_JSON,
-) : StoragePort, SavedRouteStorage {
+) : StoragePort, SavedRouteStorage, SmartGarageStorage {
+
+    internal fun <T> inStorageTransaction(block: suspend () -> T): T = storageTransaction(block)
+
+    internal fun <T> inMainTransaction(block: suspend () -> T): T =
+        mainDb.transactionWithResult { runBlocking { block() } }
 
     internal fun exportAtlasEntries(exportedAtMs: Long): Map<String, ByteArray> = mainDb.transactionWithResult {
         runBlocking { AtlasBackupService.Contents(this@StorageRepository).exportEntries(exportedAtMs) }
@@ -129,6 +136,72 @@ class StorageRepository(
     internal fun deleteMaintenanceSchedulesForBikeBlocking(bikeId: String) = mainDb.transaction {
         runBlocking { deleteMaintenanceSchedulesForBike(UuidV7(bikeId)) }
     }
+
+    internal fun upsertMaintenanceScheduleMetaBlocking(record: MaintenanceScheduleMetaRecord) =
+        runBlocking { upsertMaintenanceScheduleMeta(record) }
+
+    internal fun listMaintenanceScheduleMetaForBikeBlocking(bikeId: String): List<MaintenanceScheduleMetaRecord> =
+        runBlocking { listMaintenanceScheduleMetaForBike(bikeId) }
+
+    internal fun maintenanceScheduleMetaForBikeJsonBlocking(bikeId: String): String =
+        BRIDGE_JSON.encodeToString(listMaintenanceScheduleMetaForBikeBlocking(bikeId))
+
+    internal fun stampMaintenanceAlertCycleTokensBlocking(tokensByScheduleId: Map<String, String>) =
+        runBlocking { stampMaintenanceAlertCycleTokens(tokensByScheduleId) }
+
+    internal fun recordMaintenanceServiceAndHistoryBlocking(
+        historyEntryId: String,
+        bikeId: String,
+        scheduleId: String,
+        componentName: String,
+        presetKind: String = MaintenanceScheduleMetaRecord.DEFAULT_PRESET_KIND,
+        actionLabel: String,
+        servicedAtMs: Long,
+        backupEligibleOdometerMeters: Double,
+        notes: String? = null,
+        newAlertCycleToken: String? = null,
+    ): MaintenanceHistoryRecord = runBlocking {
+        recordMaintenanceServiceAndHistory(
+            historyEntryId = historyEntryId,
+            bikeId = bikeId,
+            scheduleId = scheduleId,
+            componentName = componentName,
+            presetKind = presetKind,
+            actionLabel = actionLabel,
+            servicedAtMs = servicedAtMs,
+            backupEligibleOdometerMeters = backupEligibleOdometerMeters,
+            notes = notes,
+            newAlertCycleToken = newAlertCycleToken,
+        )
+    }
+
+    internal fun undoMaintenanceServiceBlocking(
+        historyEntryId: String,
+        scheduleId: String,
+        previousServicedAtMs: Long?,
+        previousServicedOdometerMeters: Double,
+        previousAlertCycleToken: String?,
+    ): Boolean = runBlocking {
+        undoMaintenanceService(
+            historyEntryId = historyEntryId,
+            scheduleId = scheduleId,
+            previousServicedAtMs = previousServicedAtMs,
+            previousServicedOdometerMeters = previousServicedOdometerMeters,
+            previousAlertCycleToken = previousAlertCycleToken,
+        )
+    }
+
+    internal fun listMaintenanceHistoryForBikeBlocking(bikeId: String): List<MaintenanceHistoryRecord> =
+        runBlocking { listMaintenanceHistoryForBike(bikeId) }
+
+    internal fun maintenanceHistoryForBikeJsonBlocking(bikeId: String): String =
+        BRIDGE_JSON.encodeToString(listMaintenanceHistoryForBikeBlocking(bikeId))
+
+    internal fun updateMaintenanceHistoryNotesBlocking(entryId: String, notes: String?): Boolean =
+        runBlocking { updateMaintenanceHistoryNotes(entryId, notes) }
+
+    internal fun deleteMaintenanceHistoryEntryBlocking(entryId: String): Boolean =
+        runBlocking { deleteMaintenanceHistoryEntry(entryId) }
 
     internal fun allRideSummariesJsonBlocking(): String = mainDb.transactionWithResult {
         hkDb.transactionWithResult {
@@ -802,15 +875,28 @@ class StorageRepository(
     }
 
     override suspend fun saveMaintenanceSchedule(schedule: MaintenanceSchedule) {
-        mainDb.mainDatabaseQueries.upsertMaintenanceSchedule(
-            id = schedule.id.value,
-            bike_id = schedule.bikeId.value,
-            component_name = schedule.componentName,
-            interval_meters = schedule.intervalMeters,
-            interval_days = schedule.intervalDays?.toLong(),
-            last_serviced_at_ms = schedule.lastServicedAtMs,
-            last_serviced_odometer_meters = schedule.lastServicedOdometerMeters,
-        )
+        // INVARIANT: Never use INSERT OR REPLACE on maintenance_schedules — preserves FK child
+        // maintenance_schedule_meta (ON DELETE CASCADE) and maintenance_history.schedule_id (ON DELETE SET NULL).
+        mainDb.transaction {
+            mainDb.mainDatabaseQueries.insertMaintenanceScheduleIfAbsent(
+                id = schedule.id.value,
+                bike_id = schedule.bikeId.value,
+                component_name = schedule.componentName,
+                interval_meters = schedule.intervalMeters,
+                interval_days = schedule.intervalDays?.toLong(),
+                last_serviced_at_ms = schedule.lastServicedAtMs,
+                last_serviced_odometer_meters = schedule.lastServicedOdometerMeters,
+            )
+            mainDb.mainDatabaseQueries.updateMaintenanceSchedule(
+                bike_id = schedule.bikeId.value,
+                component_name = schedule.componentName,
+                interval_meters = schedule.intervalMeters,
+                interval_days = schedule.intervalDays?.toLong(),
+                last_serviced_at_ms = schedule.lastServicedAtMs,
+                last_serviced_odometer_meters = schedule.lastServicedOdometerMeters,
+                id = schedule.id.value,
+            )
+        }
     }
 
     override suspend fun getAllMaintenanceSchedules(): List<MaintenanceSchedule> =
@@ -837,6 +923,236 @@ class StorageRepository(
     override suspend fun deleteMaintenanceSchedulesForBike(bikeId: UuidV7) {
         mainDb.mainDatabaseQueries.deleteMaintenanceSchedulesByBikeId(bikeId.value)
     }
+
+    override suspend fun upsertMaintenanceScheduleMeta(record: MaintenanceScheduleMetaRecord) {
+        mainDb.transaction {
+            mainDb.mainDatabaseQueries.upsertMaintenanceScheduleMeta(
+                schedule_id = record.scheduleId,
+                preset_kind = record.presetKind,
+                notes = record.notes,
+                last_alerted_cycle_token = record.lastAlertedCycleToken,
+                created_at_ms = record.createdAtMs,
+            )
+        }
+    }
+
+    override suspend fun getMaintenanceScheduleMeta(scheduleId: String): MaintenanceScheduleMetaRecord? =
+        mainDb.mainDatabaseQueries
+            .selectMaintenanceScheduleMetaByScheduleId(scheduleId)
+            .executeAsOneOrNull()
+            ?.let(::mapMaintenanceScheduleMeta)
+
+    override suspend fun listAllMaintenanceScheduleMeta(): List<MaintenanceScheduleMetaRecord> =
+        mainDb.mainDatabaseQueries
+            .selectAllMaintenanceScheduleMeta()
+            .executeAsList()
+            .map(::mapMaintenanceScheduleMeta)
+
+    override suspend fun listMaintenanceScheduleMetaForBike(bikeId: String): List<MaintenanceScheduleMetaRecord> =
+        mainDb.mainDatabaseQueries
+            .selectMaintenanceScheduleMetaForBike(bikeId)
+            .executeAsList()
+            .map(::mapMaintenanceScheduleMeta)
+
+    override suspend fun deleteMaintenanceScheduleMeta(scheduleId: String): Boolean =
+        mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectMaintenanceScheduleMetaByScheduleId(scheduleId).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.deleteMaintenanceScheduleMetaByScheduleId(scheduleId)
+            true
+        }
+
+    override suspend fun stampMaintenanceAlertCycleTokens(tokensByScheduleId: Map<String, String>) {
+        if (tokensByScheduleId.isEmpty()) return
+        for ((scheduleId, token) in tokensByScheduleId) {
+            require(scheduleId.isNotBlank()) { "scheduleId must not be blank" }
+            require(token.isNotBlank()) { "cycle token must not be blank" }
+        }
+        mainDb.transaction {
+            for ((scheduleId, token) in tokensByScheduleId) {
+                mainDb.mainDatabaseQueries.insertMaintenanceScheduleMetaIfAbsent(
+                    schedule_id = scheduleId,
+                    preset_kind = MaintenanceScheduleMetaRecord.DEFAULT_PRESET_KIND,
+                    notes = null,
+                    last_alerted_cycle_token = token,
+                    created_at_ms = 0L,
+                )
+                mainDb.mainDatabaseQueries.updateMaintenanceScheduleAlertToken(
+                    last_alerted_cycle_token = token,
+                    schedule_id = scheduleId,
+                )
+            }
+        }
+    }
+
+    override suspend fun recordMaintenanceServiceAndHistory(
+        historyEntryId: String,
+        bikeId: String,
+        scheduleId: String,
+        componentName: String,
+        presetKind: String,
+        actionLabel: String,
+        servicedAtMs: Long,
+        backupEligibleOdometerMeters: Double,
+        notes: String?,
+        newAlertCycleToken: String?,
+    ): MaintenanceHistoryRecord {
+        // INVARIANT: Apple 5.1.3 — only backup-eligible (non-HealthKit) odometer enters main.sqlite.
+        val historyRecord = MaintenanceHistoryRecord(
+            id = historyEntryId,
+            bikeId = bikeId,
+            scheduleId = scheduleId,
+            componentName = componentName,
+            presetKind = presetKind,
+            actionLabel = actionLabel,
+            servicedAtMs = servicedAtMs,
+            odometerMeters = backupEligibleOdometerMeters,
+            notes = notes,
+        )
+        return mainDb.transactionWithResult {
+            val scheduleRow = mainDb.mainDatabaseQueries
+                .selectMaintenanceScheduleById(scheduleId)
+                .executeAsOneOrNull()
+                ?: throw IllegalArgumentException("MaintenanceSchedule '$scheduleId' does not exist")
+            require(scheduleRow.bike_id == bikeId) {
+                "MaintenanceSchedule '$scheduleId' does not belong to bike '$bikeId'"
+            }
+            mainDb.mainDatabaseQueries.updateMaintenanceScheduleServiceState(
+                last_serviced_at_ms = servicedAtMs,
+                last_serviced_odometer_meters = backupEligibleOdometerMeters,
+                id = scheduleId,
+            )
+            mainDb.mainDatabaseQueries.insertMaintenanceHistoryEntry(
+                id = historyRecord.id,
+                bike_id = historyRecord.bikeId,
+                schedule_id = historyRecord.scheduleId,
+                component_name = historyRecord.componentName,
+                preset_kind = historyRecord.presetKind,
+                action_label = historyRecord.actionLabel,
+                serviced_at_ms = historyRecord.servicedAtMs,
+                odometer_meters = historyRecord.odometerMeters,
+                notes = historyRecord.notes,
+            )
+            val existingMeta = mainDb.mainDatabaseQueries
+                .selectMaintenanceScheduleMetaByScheduleId(scheduleId)
+                .executeAsOneOrNull()
+            if (existingMeta != null) {
+                mainDb.mainDatabaseQueries.updateMaintenanceScheduleAlertToken(
+                    last_alerted_cycle_token = newAlertCycleToken,
+                    schedule_id = scheduleId,
+                )
+            } else if (newAlertCycleToken != null) {
+                mainDb.mainDatabaseQueries.insertMaintenanceScheduleMetaIfAbsent(
+                    schedule_id = scheduleId,
+                    preset_kind = historyRecord.presetKind,
+                    notes = null,
+                    last_alerted_cycle_token = newAlertCycleToken,
+                    created_at_ms = servicedAtMs,
+                )
+            }
+            historyRecord
+        }
+    }
+
+    override suspend fun undoMaintenanceService(
+        historyEntryId: String,
+        scheduleId: String,
+        previousServicedAtMs: Long?,
+        previousServicedOdometerMeters: Double,
+        previousAlertCycleToken: String?,
+    ): Boolean {
+        require(previousServicedOdometerMeters.isFinite()) {
+            "previousServicedOdometerMeters must be finite"
+        }
+        previousServicedAtMs?.let {
+            require(it >= 0L) { "previousServicedAtMs must be >= 0" }
+        }
+        return mainDb.transactionWithResult {
+            val historyRow = mainDb.mainDatabaseQueries
+                .selectMaintenanceHistoryById(historyEntryId)
+                .executeAsOneOrNull() ?: return@transactionWithResult false
+            if (historyRow.schedule_id != null && historyRow.schedule_id != scheduleId) {
+                return@transactionWithResult false
+            }
+            if (mainDb.mainDatabaseQueries.selectMaintenanceScheduleById(scheduleId).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.deleteMaintenanceHistoryEntryById(historyEntryId)
+            mainDb.mainDatabaseQueries.updateMaintenanceScheduleServiceState(
+                last_serviced_at_ms = previousServicedAtMs,
+                last_serviced_odometer_meters = previousServicedOdometerMeters,
+                id = scheduleId,
+            )
+            val existingMeta = mainDb.mainDatabaseQueries
+                .selectMaintenanceScheduleMetaByScheduleId(scheduleId)
+                .executeAsOneOrNull()
+            if (existingMeta != null) {
+                mainDb.mainDatabaseQueries.updateMaintenanceScheduleAlertToken(
+                    last_alerted_cycle_token = previousAlertCycleToken,
+                    schedule_id = scheduleId,
+                )
+            } else if (previousAlertCycleToken != null) {
+                mainDb.mainDatabaseQueries.insertMaintenanceScheduleMetaIfAbsent(
+                    schedule_id = scheduleId,
+                    preset_kind = MaintenanceScheduleMetaRecord.DEFAULT_PRESET_KIND,
+                    notes = null,
+                    last_alerted_cycle_token = previousAlertCycleToken,
+                    created_at_ms = 0L,
+                )
+            }
+            true
+        }
+    }
+
+    override suspend fun listMaintenanceHistoryForBike(bikeId: String): List<MaintenanceHistoryRecord> =
+        mainDb.mainDatabaseQueries
+            .selectMaintenanceHistoryForBike(bikeId)
+            .executeAsList()
+            .map(::mapMaintenanceHistory)
+
+    override suspend fun listAllMaintenanceHistory(): List<MaintenanceHistoryRecord> =
+        mainDb.mainDatabaseQueries
+            .selectAllMaintenanceHistory()
+            .executeAsList()
+            .map(::mapMaintenanceHistory)
+
+    override suspend fun insertMaintenanceHistoryEntry(record: MaintenanceHistoryRecord) {
+        mainDb.transaction {
+            mainDb.mainDatabaseQueries.insertMaintenanceHistoryEntry(
+                id = record.id,
+                bike_id = record.bikeId,
+                schedule_id = record.scheduleId,
+                component_name = record.componentName,
+                preset_kind = record.presetKind,
+                action_label = record.actionLabel,
+                serviced_at_ms = record.servicedAtMs,
+                odometer_meters = record.odometerMeters,
+                notes = record.notes,
+            )
+        }
+    }
+
+    override suspend fun updateMaintenanceHistoryNotes(entryId: String, notes: String?): Boolean =
+        mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectMaintenanceHistoryById(entryId).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.updateMaintenanceHistoryNotes(
+                notes = notes,
+                id = entryId,
+            )
+            true
+        }
+
+    override suspend fun deleteMaintenanceHistoryEntry(entryId: String): Boolean =
+        mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectMaintenanceHistoryById(entryId).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.deleteMaintenanceHistoryEntryById(entryId)
+            true
+        }
 
     suspend fun getDatabaseSummary(mainDatabaseSizeBytes: Long = 0L): AtlasDatabaseSummary {
         val mainRides = getMainRidesOnly()
@@ -1228,6 +1544,28 @@ class StorageRepository(
             intervalDays = row.interval_days?.toInt(),
             lastServicedAtMs = row.last_serviced_at_ms,
             lastServicedOdometerMeters = row.last_serviced_odometer_meters,
+        )
+
+    private fun mapMaintenanceScheduleMeta(row: Maintenance_schedule_meta): MaintenanceScheduleMetaRecord =
+        MaintenanceScheduleMetaRecord(
+            scheduleId = row.schedule_id,
+            presetKind = row.preset_kind,
+            notes = row.notes,
+            lastAlertedCycleToken = row.last_alerted_cycle_token,
+            createdAtMs = row.created_at_ms,
+        )
+
+    private fun mapMaintenanceHistory(row: Maintenance_history): MaintenanceHistoryRecord =
+        MaintenanceHistoryRecord(
+            id = row.id,
+            bikeId = row.bike_id,
+            scheduleId = row.schedule_id,
+            componentName = row.component_name,
+            presetKind = row.preset_kind,
+            actionLabel = row.action_label,
+            servicedAtMs = row.serviced_at_ms,
+            odometerMeters = row.odometer_meters,
+            notes = row.notes,
         )
 
     private fun mapSavedRoute(row: Saved_routes): SavedRouteRecord =
