@@ -56,7 +56,18 @@ class RegionPackInstallCoordinator(
     private val onActivePackIdChanged: (String) -> Unit = {},
     private val lastKnownLocationProvider: () -> GeoCoordinate? = { null },
     private val onPackMounted: (suspend (InstalledRegionPackMetadata) -> Unit)? = null,
+    private val activePackIdProvider: () -> String = { defaultPackId },
 ) {
+    private val stateLock = Any()
+    private var catalogJob: Job? = null
+    private var downloadJob: Job? = null
+    private var softUpgradeJob: Job? = null
+    private var activePackId: String? = null
+    private var isDeferredToWifi: Boolean = false
+    private var lastDownloadedBytes: Long = 0L
+    private var lastTotalBytes: Long = 0L
+    private var lastFraction: Double = 0.0
+
     private val _catalog = MutableStateFlow<RegionPackCatalog?>(
         runCatching { catalogClient.loadCachedCatalog() }.getOrNull(),
     )
@@ -67,16 +78,6 @@ class RegionPackInstallCoordinator(
 
     private val _secondaryDownloadFraction = MutableStateFlow<Double?>(null)
     val secondaryDownloadFraction: StateFlow<Double?> = _secondaryDownloadFraction.asStateFlow()
-
-    private val stateLock = Any()
-    private var catalogJob: Job? = null
-    private var downloadJob: Job? = null
-    private var softUpgradeJob: Job? = null
-    private var activePackId: String? = null
-    private var isDeferredToWifi: Boolean = false
-    private var lastDownloadedBytes: Long = 0L
-    private var lastTotalBytes: Long = 0L
-    private var lastFraction: Double = 0.0
 
     internal val isDeferredToWifiState: Boolean
         get() = synchronized(stateLock) { isDeferredToWifi }
@@ -91,13 +92,16 @@ class RegionPackInstallCoordinator(
 
     private fun findBestInstalledPackIdOnDisk(): String? {
         val candidates = linkedSetOf<String>()
-        if (defaultPackId == AndroidLocalPreferences.FULL_MOSCOW_PACK_ID ||
-            defaultPackId == AndroidLocalPreferences.LEGACY_MOSCOW_CENTER_PACK_ID
+        synchronized(stateLock) { activePackId }?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
+        activePackIdProvider().trim().takeIf { it.isNotEmpty() }?.let { candidates.add(it) }
+        candidates.add(defaultPackId)
+        val preferredFirst = candidates.firstOrNull()
+        if (preferredFirst == AndroidLocalPreferences.FULL_MOSCOW_PACK_ID ||
+            preferredFirst == AndroidLocalPreferences.LEGACY_MOSCOW_CENTER_PACK_ID
         ) {
             candidates.add(AndroidLocalPreferences.FULL_MOSCOW_PACK_ID)
+            candidates.add(AndroidLocalPreferences.LEGACY_MOSCOW_CENTER_PACK_ID)
         }
-        candidates.add(defaultPackId)
-        candidates.add(AndroidLocalPreferences.LEGACY_MOSCOW_CENTER_PACK_ID)
         candidates.firstOrNull { id ->
             RegionPackPathValidator.isValidPackId(id) && isPackInstalledOnDisk(File(regionPacksRoot, id))
         }?.let { return it }
@@ -281,6 +285,7 @@ class RegionPackInstallCoordinator(
         )
         onActivePackIdChanged(packId)
         synchronized(stateLock) {
+            activePackId = packId
             lastFraction = 1.0
             _uiState.value = RegionPackDownloadUiState.Installed(
                 packDir = packDir,

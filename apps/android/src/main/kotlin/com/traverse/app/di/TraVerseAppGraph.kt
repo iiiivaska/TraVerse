@@ -17,10 +17,14 @@ import com.traverse.adapters.healthkit.HealthKitFetchResult
 import com.traverse.adapters.healthkit.HealthKitSourceClient
 import com.traverse.adapters.location.LocationSessionAdapter
 import com.traverse.adapters.nativebridge.DemElevationProvider
+import com.traverse.adapters.nativebridge.GazetteerIndexPort
+import com.traverse.adapters.nativebridge.JvmGazetteerIndexFactory
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
 import com.traverse.adapters.nativebridge.NativeCircleClipperAdapter
 import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
 import com.traverse.adapters.nativebridge.NativeFogPrepBridge
+import com.traverse.adapters.nativebridge.NativeGazetteerBridge
+import com.traverse.adapters.nativebridge.NativeGazetteerBuildOutcome
 import com.traverse.adapters.nativebridge.NativeLoaderConfig
 import com.traverse.adapters.nativebridge.NativeH3Resolver
 import com.traverse.adapters.nativebridge.NativeRecordingAdapter
@@ -28,6 +32,7 @@ import com.traverse.adapters.nativebridge.NativeRecordingBridge
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.adapters.nativebridge.NativeRoutingBridge
 import com.traverse.adapters.nativebridge.RegionPackDemProvider
+import com.traverse.adapters.nativebridge.TvGazetteerStatus
 import com.traverse.adapters.observability.AllowlistPrivacyFirewall
 import com.traverse.adapters.observability.DiagnosticStorageGuard
 import com.traverse.adapters.observability.JvmDiagnosticFileSystem
@@ -50,9 +55,11 @@ import com.traverse.app.observability.AndroidInstallSourceDetector
 import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
 import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.AndroidOfflineVoiceAnnouncer
+import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.NoOpRideVoiceAnnouncer
 import com.traverse.app.ui.io.RideVoiceAnnouncing
 import com.traverse.app.ui.io.RideVoiceGuidanceController
+import com.traverse.app.ui.io.defaultVoiceLocale
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
@@ -66,6 +73,7 @@ import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RecordingPort
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.territory.HexNeighborResolver
+import com.traverse.presentation.atlas.AtlasGazetteerPort
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
@@ -83,6 +91,7 @@ import com.traverse.presentation.paywall.BillingActionPort
 import com.traverse.presentation.paywall.BillingActionResult
 import com.traverse.presentation.paywall.PaywallViewModel
 import com.traverse.presentation.privacy.PrivacyZoneViewModel
+import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudViewModel
 import com.traverse.presentation.ride.StartCellResolverPort
 import com.traverse.presentation.summary.PostRideSummaryViewModel
@@ -100,12 +109,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
@@ -180,6 +194,7 @@ data class TraVerseNativeBridges(
     val recording: NativeRecordingBridge,
     val routing: NativeRoutingBridge,
     val fogPrep: NativeFogPrepBridge,
+    val gazetteer: NativeGazetteerBridge? = null,
 )
 
 class TraVerseAppGraph private constructor(
@@ -200,6 +215,8 @@ class TraVerseAppGraph private constructor(
     val demElevationProvider: DemElevationProvider,
     val regionPackHexIndex: RegionPackHexIndexPort,
     val h3: NativeH3Resolver,
+    private val hexCenterLookup: (HexId) -> GeoCoordinate?,
+    val gazetteerIndex: GazetteerIndexPort,
     val recordingAdapter: NativeRecordingAdapter,
     val circleClipperAdapter: NativeCircleClipperAdapter,
     val routingAdapter: NativeRoutingAdapter,
@@ -211,6 +228,7 @@ class TraVerseAppGraph private constructor(
     val healthKitAdapter: HealthKitAdapter,
     val atlasMapViewModel: AtlasMapViewModel,
     val activeRideHudViewModel: ActiveRideHudViewModel,
+    private val activeRideHudUiEffectsChannel: Channel<ActiveRideHudEffect>,
     val postRideSummaryViewModel: PostRideSummaryViewModel,
     val bulkImportViewModel: BulkImportViewModel,
     val privacyZoneViewModel: PrivacyZoneViewModel,
@@ -234,6 +252,16 @@ class TraVerseAppGraph private constructor(
     private val ownsScope: Boolean,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
+    private val hexCenterCache = ConcurrentHashMap<Long, GeoCoordinate>()
+
+    fun cachedHexCenter(hexId: HexId): GeoCoordinate? {
+        hexCenterCache[hexId.raw]?.let { return it }
+        val resolved = runCatching { hexCenterLookup(hexId) }.getOrNull() ?: return null
+        hexCenterCache.putIfAbsent(hexId.raw, resolved)
+        return resolved
+    }
+
+    internal fun hexCenterCacheSize(): Int = hexCenterCache.size
 
     val lastLiveCoordinate: StateFlow<GeoCoordinate?> = _lastLiveCoordinate.asStateFlow()
     val lastLocationSignal: StateFlow<AndroidLocationSignalSample?> = _lastLocationSignal.asStateFlow()
@@ -267,6 +295,8 @@ class TraVerseAppGraph private constructor(
         return (dbBytes + walBytes).coerceAtLeast(0L)
     }
 
+    val activeRideHudEffects: Flow<ActiveRideHudEffect> = activeRideHudUiEffectsChannel.receiveAsFlow()
+
     val storage: StorageRepository
         get() = storageHandle.repository
 
@@ -282,6 +312,7 @@ class TraVerseAppGraph private constructor(
         if (ownsScope) {
             appScope.cancel()
         }
+        activeRideHudUiEffectsChannel.close()
         runBlocking {
             recordingAdapter.closeAllActiveSessions()
             routingAdapter.close()
@@ -335,6 +366,7 @@ class TraVerseAppGraph private constructor(
                 recording = jniBridge.recording,
                 routing = jniBridge.routing,
                 fogPrep = jniBridge.fogPrep,
+                gazetteer = jniBridge.gazetteer,
             )
 
             val idGen = UuidV7Generator(clock)
@@ -695,7 +727,42 @@ class TraVerseAppGraph private constructor(
 
             val vmScope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job]))
 
-            val resolvedHexCenter = hexCenterResolver ?: h3::center
+            val rawHexCenter = hexCenterResolver ?: h3::center
+            val sharedHexCenterCache = ConcurrentHashMap<Long, GeoCoordinate>()
+            val cachedHexCenterResolver: (HexId) -> GeoCoordinate? = { hexId ->
+                sharedHexCenterCache[hexId.raw] ?: runCatching { rawHexCenter(hexId) }.getOrNull()?.also { coord ->
+                    sharedHexCenterCache.putIfAbsent(hexId.raw, coord)
+                }
+            }
+            val effectiveGazetteerBridge = nativeBridges.gazetteer ?: object : NativeGazetteerBridge {
+                override fun buildFromPmtiles(
+                    pmtilesPath: String,
+                    outputBinPath: String,
+                ): NativeGazetteerBuildOutcome = NativeGazetteerBuildOutcome(status = TvGazetteerStatus.ERR_UNSUPPORTED)
+            }
+            val gazetteerIndex: GazetteerIndexPort = JvmGazetteerIndexFactory.create(
+                bridge = effectiveGazetteerBridge,
+                redactor = redactor,
+                onDiagnostic = diagnosticHook,
+            )
+            val atlasGazetteerPort = AtlasGazetteerPort { packId ->
+                val packDir = File(regionPacksRoot, packId)
+                val pmtiles = File(packDir, "basemap.pmtiles")
+                withContext(Dispatchers.IO) {
+                    if (pmtiles.isFile) {
+                        runCatching {
+                            gazetteerIndex.ensureBuilt(
+                                packDir = packDir.absolutePath,
+                                pmtilesPath = pmtiles.absolutePath,
+                            )
+                        }
+                    }
+                    runCatching { gazetteerIndex.loadEntries(packDir.absolutePath) }.getOrDefault(emptyList())
+                }
+            }
+            val neighborResolver = HexNeighborResolver { cell ->
+                runCatching { h3.gridDiskK1(cell) }.getOrDefault(emptyList())
+            }
             val atlasMapViewModel = AtlasMapViewModel(
                 riderId = riderId,
                 storagePort = storageHandle.repository,
@@ -704,17 +771,16 @@ class TraVerseAppGraph private constructor(
                 scope = vmScope,
                 regionPackHexIndex = resolvedRegionPackHexIndex,
                 cellResolver = { coord -> runCatching { h3.cell(coord, 10) }.getOrNull() },
-                hexCenterResolver = resolvedHexCenter,
+                hexCenterResolver = cachedHexCenterResolver,
                 elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
                 rideableHexSnapshotProvider = { packId ->
                     (resolvedDemProvider as? RegionPackDemProvider)?.rideableHexSnapshot(packId)
                 },
-                neighborResolver = HexNeighborResolver { cell ->
-                    runCatching { h3.gridDiskK1(cell) }.getOrDefault(emptyList())
-                },
+                neighborResolver = neighborResolver,
                 entitlementEngine = entitlementEngine,
                 clock = clock,
                 waypointIdGenerator = idGenerator::next,
+                gazetteerPort = atlasGazetteerPort,
             ).apply {
                 onIntent(AtlasMapIntent.SetRoutingPreferences(localPreferences.routingPreferences))
             }
@@ -737,12 +803,25 @@ class TraVerseAppGraph private constructor(
                 onActivePackIdChanged = { packId ->
                     localPreferences.activeRegionPackId = packId
                 },
+                activePackIdProvider = { localPreferences.activeRegionPackId },
                 lastKnownLocationProvider = { lastLiveCoordFlow.value },
-                onPackMounted = {
+                onPackMounted = { mountedMeta ->
                     val opened = runCatching { graphRef.get()?.ensureRoutingOpenForPack() == true }
                         .getOrDefault(false)
                     if (!opened) {
                         diagnosticHook("region-pack-routing: pack mounted but routing actor did not open")
+                    }
+                    // Lazy background gazetteer build (< 45 ms) when a region pack mounts.
+                    vmScope.launch(Dispatchers.IO) {
+                        val pmtiles = File(mountedMeta.packDirectory, "basemap.pmtiles")
+                        if (pmtiles.isFile) {
+                            runCatching {
+                                gazetteerIndex.ensureBuilt(
+                                    packDir = mountedMeta.packDirectory.absolutePath,
+                                    pmtilesPath = pmtiles.absolutePath,
+                                )
+                            }
+                        }
                     }
                 },
             )
@@ -761,6 +840,12 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
                 startCellResolver = resolvedStart,
+                routingEngine = routingAdapter,
+                voiceLocale = defaultVoiceLocale(),
+                autoPauseEnabledByDefault = localPreferences.isAutoPauseEnabled,
+                elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
+                neighborResolver = neighborResolver,
+                regionPackHexIndex = resolvedRegionPackHexIndex,
             )
             // INVARIANT: ADR-006 §4.3 — mirror canonical HUD active-ride phase (RECORDING/PAUSED/FINALIZING -> IDLE/SUMMARY) so failed finalize/resume never unblocks non-fatal network I/O during an active Ride.
             var wasRideActive = false
@@ -774,10 +859,42 @@ class TraVerseAppGraph private constructor(
                         wasRideActive = false
                         resolvedObsHub.onRideFinished()
                     }
+                    voiceGuidanceController.setViewModelOwnsRouteVoiceCues(hudState.activeRoute != null)
                     voiceGuidanceController.onHudStateChanged(
                         state = hudState,
                         latestCoordinate = lastLiveCoordFlow.value,
                     )
+                }
+            }
+            // INVARIANT: ADR-003 §2.3 — unlink finalized/discarded WAL immediately in Application-scoped TraVerseAppGraph (even if Activity is recreating) and buffer UI lifecycle effects in Channel.BUFFERED so 0 UI subscribers never drop RideFinalized/EmptyRideDiscarded.
+            val activeRideHudUiEffectsChannel = Channel<ActiveRideHudEffect>(Channel.BUFFERED)
+            vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                activeRideHudViewModel.effects.collect { effect ->
+                    when (effect) {
+                        is ActiveRideHudEffect.VoiceCue -> {
+                            voiceGuidanceController.speakExternalUtterance(effect.utterance)
+                        }
+                        is ActiveRideHudEffect.RouteRecalculated -> {
+                            val points = QuestRouteMetricsCalculator.decodePolyline(
+                                encoded = effect.route.encodedPolyline,
+                                precision = effect.route.polylinePrecision,
+                            )
+                            voiceGuidanceController.updatePlannedRoute(points)
+                        }
+                        is ActiveRideHudEffect.WalAppendRejected -> Unit
+                        is ActiveRideHudEffect.RideFinalized -> {
+                            // WHY: runs on vmScope's background dispatcher (Dispatchers.Default in prod, StandardTestDispatcher in tests) — off Main thread and race-free without hopping to Dispatchers.IO.
+                            AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.ride.id)
+                            activeRideHudUiEffectsChannel.trySend(effect)
+                        }
+                        is ActiveRideHudEffect.EmptyRideDiscarded -> {
+                            AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.rideId)
+                            activeRideHudUiEffectsChannel.trySend(effect)
+                        }
+                        else -> {
+                            activeRideHudUiEffectsChannel.trySend(effect)
+                        }
+                    }
                 }
             }
             var lastVoiceRouteKey: Pair<UuidV7, String>? = null
@@ -806,6 +923,9 @@ class TraVerseAppGraph private constructor(
                 scope = vmScope,
                 trackHexResolver = trackHexResolver ?: TrackHexResolverPort { h3.confirmedDescentCells(it) },
                 res7ParentResolver = { hex -> h3.parent(hex, 7) },
+                regionPackHexIndex = resolvedRegionPackHexIndex,
+                elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
+                autoPauseEnabledProvider = { localPreferences.isAutoPauseEnabled },
             )
             val bulkImportViewModel = BulkImportViewModel(
                 storagePort = storageHandle.repository,
@@ -846,12 +966,20 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
                 elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
+                onRepeatRideAsRoute = { ride, reverse ->
+                    atlasMapViewModel.onIntent(
+                        AtlasMapIntent.RepeatPastRideAsRoute(
+                            rideId = ride.id.value,
+                            reverse = reverse,
+                        ),
+                    )
+                },
             )
             val atlasTimeLapseViewModel = AtlasTimeLapseViewModel(
                 storagePort = storageHandle.repository,
                 redactor = redactor,
                 scope = vmScope,
-                hexCenterResolver = resolvedHexCenter,
+                hexCenterResolver = cachedHexCenterResolver,
                 privacyTrimSeed = clock.nowEpochMs(),
                 maskPrivacyZonesByDefault = true,
             )
@@ -867,8 +995,8 @@ class TraVerseAppGraph private constructor(
                 override suspend fun loadCatalog(): List<RegionPackCatalogDescriptor> {
                     val catalog = runCatching { regionPackCatalogClient.fetchCatalog() }.getOrNull()
                         ?: runCatching { regionPackCatalogClient.loadCachedCatalog() }.getOrNull()
-                        ?: return emptyList()
-                    return catalog.packs.map { entry ->
+                        ?: return AndroidRegionPackDownloadAdapter.FALLBACK_CATALOG_DESCRIPTORS
+                    val remote = catalog.packs.map { entry ->
                         RegionPackCatalogDescriptor(
                             packId = entry.packId,
                             displayName = entry.displayName,
@@ -876,8 +1004,13 @@ class TraVerseAppGraph private constructor(
                             totalRideableHexCount = entry.hexCount.toLong(),
                             packVersion = entry.epoch,
                             graphEpochId = entry.epoch,
+                            minLatDeg = entry.bbox.minLat,
+                            maxLatDeg = entry.bbox.maxLat,
+                            minLonDeg = entry.bbox.minLon,
+                            maxLonDeg = entry.bbox.maxLon,
                         )
                     }
+                    return remote.ifEmpty { AndroidRegionPackDownloadAdapter.FALLBACK_CATALOG_DESCRIPTORS }
                 }
 
                 override suspend fun downloadPack(
@@ -986,6 +1119,8 @@ class TraVerseAppGraph private constructor(
                 demElevationProvider = resolvedDemProvider,
                 regionPackHexIndex = resolvedRegionPackHexIndex,
                 h3 = h3,
+                hexCenterLookup = cachedHexCenterResolver,
+                gazetteerIndex = gazetteerIndex,
                 recordingAdapter = recordingAdapter,
                 circleClipperAdapter = circleClipperAdapter,
                 routingAdapter = routingAdapter,
@@ -997,6 +1132,7 @@ class TraVerseAppGraph private constructor(
                 healthKitAdapter = healthKitAdapter,
                 atlasMapViewModel = atlasMapViewModel,
                 activeRideHudViewModel = activeRideHudViewModel,
+                activeRideHudUiEffectsChannel = activeRideHudUiEffectsChannel,
                 postRideSummaryViewModel = postRideSummaryViewModel,
                 bulkImportViewModel = bulkImportViewModel,
                 privacyZoneViewModel = privacyZoneViewModel,

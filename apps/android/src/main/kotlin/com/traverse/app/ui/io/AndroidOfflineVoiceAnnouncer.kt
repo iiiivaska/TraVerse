@@ -427,6 +427,8 @@ class RideVoiceGuidanceController(
     private var lastEvaluatedFixKey: Pair<Double, Double>? = null
     private var lastObservedConfirmedFixCount: Int = 0
     private var lastObservedNewHexCount: Int = 0
+    @Volatile
+    private var viewModelOwnsRouteVoiceCues: Boolean = false
 
     val isVoiceEnabled: StateFlow<Boolean> = _isVoiceEnabled.asStateFlow()
     val routeProgress: StateFlow<RouteProgress?> = _routeProgress.asStateFlow()
@@ -439,6 +441,18 @@ class RideVoiceGuidanceController(
                 announcer.stopAndAbandonFocus()
             }
         }
+    }
+
+    fun speakExternalUtterance(
+        utterance: RideVoiceUtterance,
+        locale: VoiceLocale = localeProvider(),
+    ) {
+        if (!_isVoiceEnabled.value) return
+        announcer.speak(utterance, locale)
+    }
+
+    fun setViewModelOwnsRouteVoiceCues(owns: Boolean) {
+        viewModelOwnsRouteVoiceCues = owns
     }
 
     fun toggleVoiceEnabled(): Boolean {
@@ -619,6 +633,9 @@ class RideVoiceGuidanceController(
 
         val locale = localeProvider()
         cueEngine.locale = locale
+        if (viewModelOwnsRouteVoiceCues) {
+            return null
+        }
         val utterance = cueEngine.evaluateTick(
             alongRouteMeters = progress?.alongRouteMeters ?: Double.NaN,
             crossTrackMeters = progress?.crossTrackMeters ?: Double.NaN,

@@ -397,6 +397,56 @@ object RideDetailExportHelper {
     }
 }
 
+object RideSilhouetteBuilder {
+    private const val MAX_SILHOUETTE_POINTS = 28
+
+    /**
+     * Simplifies a ride's real GPS segments into normalized `[0f..1f] x [0f..1f]` vector points
+     * for 2dp mini-silhouettes inside the Logbook 44×44dp tiles.
+     */
+    fun buildNormalizedSilhouette(segments: List<TrackSegment>): List<List<Pair<Float, Float>>> {
+        val sourceSegments = segments.filterNot { it.suspectedMotorized }.ifEmpty { segments }
+        val validSegments = sourceSegments.mapNotNull { seg ->
+            val pts = seg.points.filter { it.latDeg.isFinite() && it.lonDeg.isFinite() }
+            pts.takeIf { it.size >= 2 }
+        }
+        if (validSegments.isEmpty()) return emptyList()
+        val allPts = validSegments.flatten()
+        val minLat = allPts.minOf { it.latDeg }
+        val maxLat = allPts.maxOf { it.latDeg }
+        val minLon = allPts.minOf { it.lonDeg }
+        val maxLon = allPts.maxOf { it.lonDeg }
+        val midLatRad = Math.toRadians((minLat + maxLat) * 0.5)
+        val lonScale = cos(midLatRad).coerceIn(0.15, 1.0)
+        val spanX = maxOf((maxLon - minLon) * lonScale, 1e-5)
+        val spanY = maxOf(maxLat - minLat, 1e-5)
+        val maxSpan = maxOf(spanX, spanY)
+        val offsetX = (1.0 - spanX / maxSpan) * 0.5
+        val offsetY = (1.0 - spanY / maxSpan) * 0.5
+
+        val totalPoints = allPts.size.coerceAtLeast(1)
+        return validSegments.map { seg ->
+            val quota = ((seg.size.toDouble() / totalPoints) * MAX_SILHOUETTE_POINTS)
+                .roundToInt()
+                .coerceIn(2, MAX_SILHOUETTE_POINTS)
+            val sampled = if (seg.size <= quota) {
+                seg
+            } else {
+                val last = seg.lastIndex
+                List(quota) { i ->
+                    val srcIdx = ((i.toDouble() / (quota - 1).toDouble()) * last).roundToInt().coerceIn(0, last)
+                    seg[srcIdx]
+                }
+            }
+            sampled.map { pt ->
+                val nx = (offsetX + ((pt.lonDeg - minLon) * lonScale) / maxSpan).toFloat().coerceIn(0f, 1f)
+                val ny = (offsetY + (maxLat - pt.latDeg) / maxSpan).toFloat().coerceIn(0f, 1f)
+                nx to ny
+            }
+        }
+    }
+}
+
 private const val INITIAL_VISIBLE_HISTORY_RIDES = 30
 
 @Composable
@@ -411,6 +461,7 @@ fun JournalLogbookScreen(
     onResetRideHistoryFilters: () -> Unit,
     onOpenTimeLapse: () -> Unit,
     onOpenMilestonePostcard: () -> Unit,
+    rideSilhouettes: Map<UuidV7, List<List<Pair<Float, Float>>>> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -528,6 +579,7 @@ fun JournalLogbookScreen(
             JournalSegment.RIDES -> {
                 JournalRidesSegmentContent(
                     state = rideHistory,
+                    rideSilhouettes = rideSilhouettes,
                     onStartFirstRide = onStartFirstRide,
                     onImportFile = onQuickImportFile,
                     onSelectSourceFilter = onSelectRideHistorySource,
@@ -558,6 +610,7 @@ fun JournalLogbookScreen(
 @Composable
 private fun JournalRidesSegmentContent(
     state: RideHistoryUiState,
+    rideSilhouettes: Map<UuidV7, List<List<Pair<Float, Float>>>>,
     onStartFirstRide: () -> Unit,
     onImportFile: () -> Unit,
     onSelectSourceFilter: (RideSourceFilter) -> Unit,
@@ -731,6 +784,7 @@ private fun JournalRidesSegmentContent(
                                                 JournalRideRow(
                                                     summary = summary,
                                                     bikes = state.bikes,
+                                                    silhouetteSegments = rideSilhouettes[summary.id].orEmpty(),
                                                     onClick = { onOpenRideDetail(summary.id) },
                                                 )
                                                 if (idx < group.rides.lastIndex) {
@@ -941,6 +995,7 @@ private fun JournalRidesEmptyState(
 private fun JournalRideRow(
     summary: RideSummary,
     bikes: List<Bike>,
+    silhouetteSegments: List<List<Pair<Float, Float>>> = emptyList(),
     onClick: () -> Unit,
 ) {
     val theme = LocalTvTheme.current
@@ -963,7 +1018,6 @@ private fun JournalRideRow(
     val distanceText = remember(summary.distanceMeters) {
         "${TraVerseUiProjector.formatDecimalCommaRu(summary.distanceMeters / 1000.0, 1)} км"
     }
-    val seed = remember(summary.id) { summary.id.value.hashCode() }
 
     Row(
         modifier = Modifier
@@ -978,7 +1032,7 @@ private fun JournalRideRow(
         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 44×44dp track silhouette preview
+        // 44×44dp matte surface.elevated tile with real simplified 2dp vector track silhouette
         Box(
             modifier = Modifier
                 .size(theme.metrics.touchMin)
@@ -986,29 +1040,36 @@ private fun JournalRideRow(
                 .background(theme.colors.surfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(theme.metrics.spacingSm),
-            ) {
-                val w = size.width
-                val h = size.height
-                val phase = (abs(seed) % 5) * 0.45f
-                val path = Path().apply {
-                    moveTo(w * 0.12f, h * (0.72f - 0.12f * sin(phase)))
-                    cubicTo(
-                        w * 0.36f,
-                        h * (0.18f + 0.14f * cos(phase)),
-                        w * 0.62f,
-                        h * (0.82f - 0.16f * sin(phase + 1f)),
-                        w * 0.88f,
-                        h * (0.28f + 0.12f * cos(phase + 1f)),
-                    )
+            if (silhouetteSegments.isNotEmpty()) {
+                val strokeWidthDp = theme.strongBorder
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(theme.metrics.spacingSm),
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val strokePx = strokeWidthDp.toPx()
+                    for (seg in silhouetteSegments) {
+                        if (seg.size < 2) continue
+                        val path = Path().apply {
+                            moveTo(seg[0].first * w, seg[0].second * h)
+                            for (i in 1 until seg.size) {
+                                lineTo(seg[i].first * w, seg[i].second * h)
+                            }
+                        }
+                        drawPath(
+                            path = path,
+                            color = theme.colors.accentPrimary,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        )
+                    }
                 }
-                drawPath(
-                    path = path,
-                    color = theme.colors.accentPrimary,
-                    style = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            } else {
+                TvIconView(
+                    icon = TvIcon.Route,
+                    size = theme.metrics.spacingXl,
+                    tint = theme.colors.accentPrimary,
                 )
             }
         }
@@ -1284,6 +1345,8 @@ fun RideDetailScreen(
     onExportPostcard: () -> Unit,
     onExportGpx: () -> Unit,
     onConfirmDelete: () -> Unit,
+    onRepeatRoute: ((reverse: Boolean) -> Unit)? = null,
+    sampleElevationAt: ((Double) -> com.traverse.domain.navigation.ElevationScrubSample?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -1313,14 +1376,27 @@ fun RideDetailScreen(
         flattenedTrackPoints,
         state.elevationProfileMeters,
         ride?.distanceMeters,
+        sampleElevationAt,
     ) {
         val frac = scrubbedElevationFraction ?: return@remember null
-        TraVerseUiProjector.computeElevationScrubReadout(
-            fraction = frac,
-            routePoints = flattenedTrackPoints,
-            elevationProfileMeters = state.elevationProfileMeters,
-            totalDistanceKm = (ride?.distanceMeters ?: 0.0) / 1000.0,
-        )
+        val exactSample = sampleElevationAt?.invoke(frac.toDouble())
+        if (exactSample != null) {
+            val sign = if (exactSample.gradePercent >= 0.05) "+" else ""
+            com.traverse.app.ui.model.ElevationScrubReadout(
+                fraction = frac,
+                coordinate = exactSample.coordinate,
+                distanceKmText = "${TraVerseUiProjector.formatDecimalCommaRu(exactSample.distanceKm, 1)} км",
+                altitudeMetersText = "${exactSample.elevationMeters.roundToInt()} м",
+                gradePercentText = "$sign${TraVerseUiProjector.formatDecimalCommaRu(exactSample.gradePercent, 1)}%",
+            )
+        } else {
+            TraVerseUiProjector.computeElevationScrubReadout(
+                fraction = frac,
+                routePoints = flattenedTrackPoints,
+                elevationProfileMeters = state.elevationProfileMeters,
+                totalDistanceKm = (ride?.distanceMeters ?: 0.0) / 1000.0,
+            )
+        }
     }
 
     if (showDeleteDialog && ride != null) {
@@ -1663,8 +1739,80 @@ fun RideDetailScreen(
                         TvToast(message = detailError, tone = TvToastTone.Error)
                     }
 
-                    // Bottom 2 buttons in row (48dp): Открытка 9:16 + Экспорт GPX
+                    // Repeat Route action (strictly hidden/blocked for Apple HealthKit rides per Apple 5.1.3)
                     val actionHeight = theme.metrics.touchMin + theme.metrics.spacingXs
+                    if (onRepeatRoute != null && state.isExternalShareAllowed) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .heightIn(min = actionHeight)
+                                    .semantics { role = Role.Button },
+                                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                color = theme.colors.surfaceElevated,
+                                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = actionHeight)
+                                        .clickable {
+                                            TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                                            onRepeatRoute(false)
+                                        }
+                                        .padding(horizontal = theme.metrics.spacingMd),
+                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TvIconView(icon = TvIcon.Route, size = theme.metrics.spacingLg, tint = theme.colors.accentPrimary)
+                                    Text(
+                                        text = "Повторить маршрут",
+                                        style = theme.typography.buttonLabel.textStyle,
+                                        color = theme.colors.inkPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .heightIn(min = actionHeight)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Повторить маршрут в обратном направлении"
+                                    },
+                                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                color = theme.colors.surfaceElevated,
+                                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = actionHeight)
+                                        .clickable {
+                                            TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                                            onRepeatRoute(true)
+                                        }
+                                        .padding(horizontal = theme.metrics.spacingSm),
+                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TvIconView(icon = TvIcon.Loop, size = theme.metrics.spacingLg, tint = theme.colors.inkPrimary)
+                                    Text(
+                                        text = "Обратно",
+                                        style = theme.typography.captionMetric.textStyle,
+                                        color = theme.colors.inkPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom 2 buttons in row (48dp): Открытка 9:16 + Экспорт GPX
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
@@ -1873,7 +2021,7 @@ private fun RideDetailTrackMapHero(
 }
 
 @Composable
-private fun RideDetailLiveMapLibreView(
+internal fun RideDetailLiveMapLibreView(
     host: LiveMapHost,
     displaySegments: List<TrackSegment>,
     scrubCoordinate: GeoCoordinate?,

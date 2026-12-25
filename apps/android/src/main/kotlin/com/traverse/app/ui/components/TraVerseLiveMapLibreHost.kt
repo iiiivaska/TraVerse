@@ -58,6 +58,7 @@ import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvVisualPreset
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.navigation.CameraTrackingSnapshot
 import com.traverse.domain.navigation.MapCameraTrackingEngine
@@ -252,6 +253,12 @@ internal data class DebugCameraOverride(
     val zoom: Double,
 )
 
+enum class MapCameraCycleStage {
+    CENTER_2D,
+    COURSE_3D_50,
+    OVERVIEW_2D,
+}
+
 internal class LiveMapHost(
     val graph: TraVerseAppGraph,
     val preview: Boolean,
@@ -270,8 +277,14 @@ internal class LiveMapHost(
     private val _cameraSnapshot = MutableStateFlow(cameraEngine.currentSnapshot())
     val cameraSnapshot: StateFlow<CameraTrackingSnapshot> = _cameraSnapshot.asStateFlow()
 
+    private val _cameraCycleStage = MutableStateFlow(MapCameraCycleStage.CENTER_2D)
+    val cameraCycleStage: StateFlow<MapCameraCycleStage> = _cameraCycleStage.asStateFlow()
+
     private val _recenterTrigger = MutableStateFlow(0L)
     val recenterTrigger: StateFlow<Long> = _recenterTrigger.asStateFlow()
+
+    private val _flyToTarget = MutableStateFlow<Pair<Long, GeoCoordinate>?>(null)
+    val flyToTarget: StateFlow<Pair<Long, GeoCoordinate>?> = _flyToTarget.asStateFlow()
 
     private val _hasLocationPermission = MutableStateFlow(false)
     val hasLocationPermission: StateFlow<Boolean> = _hasLocationPermission.asStateFlow()
@@ -288,11 +301,14 @@ internal class LiveMapHost(
     private val _activeCameraCenter = MutableStateFlow<GeoCoordinate?>(null)
     val activeCameraCenter: StateFlow<GeoCoordinate?> = _activeCameraCenter.asStateFlow()
 
+    private var reduceMotionEnabled: Boolean = false
+
     fun updateLocationPermission(granted: Boolean) {
         _hasLocationPermission.value = granted
     }
 
     fun updateReduceMotion(enabled: Boolean, nowMs: Long = System.currentTimeMillis(), isActiveRideRecording: Boolean = false) {
+        reduceMotionEnabled = enabled
         synchronized(cameraEngine) {
             _cameraSnapshot.value = cameraEngine.setReduceMotion(enabled, nowMs, isActiveRideRecording)
         }
@@ -302,16 +318,59 @@ internal class LiveMapHost(
         _recenterTrigger.value = _recenterTrigger.value + 1L
     }
 
+    fun requestFlyTo(
+        coordinate: GeoCoordinate,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        synchronized(cameraEngine) {
+            _cameraSnapshot.value = cameraEngine.onUserPanOrRotateGesture(
+                nowMs = nowMs,
+                currentCameraBearingDeg = _cameraSnapshot.value.cameraBearingDeg,
+                isActiveRideRecording = false,
+            )
+        }
+        val nextSeq = (_flyToTarget.value?.first ?: 0L) + 1L
+        _flyToTarget.value = nextSeq to coordinate
+    }
+
+    // 3-state camera cycle (B8): Центр (2D) -> 3D-курс (50°) -> 2D-обзор -> Центр
     fun cycleTrackingMode(
         nowMs: Long = System.currentTimeMillis(),
         isActiveRideRecording: Boolean = false,
     ): CameraTrackingSnapshot {
+        val nextStage = when (_cameraCycleStage.value) {
+            MapCameraCycleStage.CENTER_2D -> MapCameraCycleStage.COURSE_3D_50
+            MapCameraCycleStage.COURSE_3D_50 -> MapCameraCycleStage.OVERVIEW_2D
+            MapCameraCycleStage.OVERVIEW_2D -> MapCameraCycleStage.CENTER_2D
+        }
+        _cameraCycleStage.value = nextStage
         val next = synchronized(cameraEngine) {
-            cameraEngine.onCycleTrackingButtonTapped(nowMs, isActiveRideRecording)
+            when (nextStage) {
+                MapCameraCycleStage.CENTER_2D ->
+                    cameraEngine.setMode(MapCameraTrackingMode.FOLLOW_NORTH_UP, nowMs, isActiveRideRecording)
+                MapCameraCycleStage.COURSE_3D_50 -> {
+                    val base = cameraEngine.setMode(MapCameraTrackingMode.FOLLOW_HEADING_UP, nowMs, isActiveRideRecording)
+                    base.copy(cameraPitchDeg = if (reduceMotionEnabled) 0.0 else COURSE_3D_PITCH_DEG)
+                }
+                MapCameraCycleStage.OVERVIEW_2D ->
+                    cameraEngine.setMode(MapCameraTrackingMode.FOLLOW_NORTH_UP, nowMs, isActiveRideRecording)
+                        .copy(cameraBearingDeg = 0.0, cameraPitchDeg = 0.0)
+            }
         }
         _cameraSnapshot.value = next
         _recenterTrigger.value = _recenterTrigger.value + 1L
         return next
+    }
+
+    companion object {
+        const val COURSE_3D_PITCH_DEG: Double = 50.0
+        const val OVERVIEW_2D_ZOOM: Double = 11.4
+        const val FLY_TO_ZOOM: Double = 14.8
+        const val LIVE_FOG_THROTTLE_MS: Long = 650L
+        const val SOURCE_ELEVATION_SCRUB_CURSOR_ID: String = "elevation-scrub-cursor"
+        const val SOURCE_LIVE_SESSION_TRACK_ID: String = "live-session-track"
+        const val LAYER_LIVE_SESSION_TRACK_CASING_ID: String = "live-session-track-casing"
+        const val LAYER_LIVE_SESSION_TRACK_ID: String = "live-session-track"
     }
 
     fun resetCompassToNorth(
@@ -520,7 +579,8 @@ internal fun offlineStyle(
     sources += """"manual-hex-polygons":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"manual-hex-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"exact-waypoint-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
-    sources += """"elevation-scrub":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"${LiveMapHost.SOURCE_ELEVATION_SCRUB_CURSOR_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]}}]}}"""
     sources += """"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
@@ -1026,10 +1086,12 @@ internal fun offlineStyle(
     val amberCss = theme.colors.accentAmber.css()
     layers += """{"id":"manual-hex-fill","type":"fill","source":"manual-hex-polygons","paint":{"fill-color":"$amberCss","fill-opacity":0.30}}"""
     layers += """{"id":"manual-hex-stroke","type":"line","source":"manual-hex-polygons","paint":{"line-color":"$amberCss","line-width":2.5}}"""
-    // INVARIANT: Anti-Slop Law #7 — user routes are ALWAYS 100% solid 2-layer cased lines (zero line-dasharray).
+    // INVARIANT: Anti-Slop Law #7 — user routes and live tracks are ALWAYS 100% solid 2-layer cased lines (zero line-dasharray).
     layers += """{"id":"planned-route-casing","type":"line","source":"route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.routeCasingHex}","line-width":["interpolate",["linear"],["zoom"],10,5.5,15,9.0],"line-opacity":0.94}}"""
     layers += """{"id":"planned-route","type":"line","source":"route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.plannedRouteHex}","line-width":["interpolate",["linear"],["zoom"],10,3.5,15,5.5]}}"""
-    layers += """{"id":"elevation-scrub-marker","type":"circle","source":"elevation-scrub","paint":{"circle-color":"${m.pinFillHex}","circle-radius":7.0,"circle-stroke-color":"${m.pinBorderHex}","circle-stroke-width":2.5}}"""
+    layers += """{"id":"${LiveMapHost.LAYER_LIVE_SESSION_TRACK_CASING_ID}","type":"line","source":"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.routeCasingHex}","line-width":["interpolate",["linear"],["zoom"],10,5.5,15,8.5],"line-opacity":0.94}}"""
+    layers += """{"id":"${LiveMapHost.LAYER_LIVE_SESSION_TRACK_ID}","type":"line","source":"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.trackHex}","line-width":["interpolate",["linear"],["zoom"],10,3.5,15,5.2]}}"""
+    layers += """{"id":"elevation-scrub-marker","type":"circle","source":"${LiveMapHost.SOURCE_ELEVATION_SCRUB_CURSOR_ID}","paint":{"circle-color":"${m.pinFillHex}","circle-radius":7.0,"circle-stroke-color":"${m.pinBorderHex}","circle-stroke-width":2.5}}"""
     layers += """{"id":"manual-hex-pins","type":"symbol","source":"manual-hex-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
     layers += """{"id":"exact-waypoint-pins","type":"symbol","source":"exact-waypoint-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
     return """{"version":8,"glyphs":"$OFFLINE_GLYPHS_URL","light":{"anchor":"viewport","intensity":0.32,"position":[1.2,210,45]},"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
@@ -1108,6 +1170,15 @@ internal fun buildElevationScrubFeatureCollection(coordinate: GeoCoordinate?): F
     )
 }
 
+internal fun buildLiveSessionTrackFeatureCollection(coordinates: List<GeoCoordinate>): FeatureCollection {
+    if (coordinates.size < 2) return FeatureCollection.fromFeatures(emptyList())
+    val points = coordinates
+        .filter { it.latDeg.isFinite() && it.lonDeg.isFinite() }
+        .map { Point.fromLngLat(it.lonDeg, it.latDeg) }
+    if (points.size < 2) return FeatureCollection.fromFeatures(emptyList())
+    return FeatureCollection.fromFeatures(listOf(Feature.fromGeometry(LineString.fromLngLats(points))))
+}
+
 private fun renderNumberedPinBitmap(
     number: Int,
     fillArgb: Int,
@@ -1180,7 +1251,9 @@ internal fun TraVerseLiveMapLibreHost(
     }
     val hasLocationPermission by host.hasLocationPermission.collectAsStateWithLifecycle()
     val recenterTrigger by host.recenterTrigger.collectAsStateWithLifecycle()
+    val flyToTarget by host.flyToTarget.collectAsStateWithLifecycle()
     val cameraSnapshot by host.cameraSnapshot.collectAsStateWithLifecycle()
+    val cameraCycleStage by host.cameraCycleStage.collectAsStateWithLifecycle()
     val layerVisibility by host.layerVisibility.collectAsStateWithLifecycle()
     val elevationScrubCoordinate by host.elevationScrubCoordinate.collectAsStateWithLifecycle()
     val bottomMapPaddingPx by host.bottomMapPaddingPx.collectAsStateWithLifecycle()
@@ -1198,6 +1271,7 @@ internal fun TraVerseLiveMapLibreHost(
     val isActiveRideBackdrop = backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION
     val graph = host.graph
     val atlas by graph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+    val activeRide by graph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val lastLiveCoordinate by graph.lastLiveCoordinate.collectAsStateWithLifecycle()
 
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
@@ -1448,14 +1522,38 @@ internal fun TraVerseLiveMapLibreHost(
             installedPackBBox = host.resolvePackBBox(downloadState),
         )
         val snap = cameraSnapshot
+        val targetZoom = when (cameraCycleStage) {
+            MapCameraCycleStage.OVERVIEW_2D -> LiveMapHost.OVERVIEW_2D_ZOOM
+            MapCameraCycleStage.COURSE_3D_50 -> maxOf(active.cameraPosition.zoom, 15.2)
+            MapCameraCycleStage.CENTER_2D -> maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
+        }
+        val targetTilt = when {
+            relief -> 48.0
+            cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ->
+                if (snap.animateCamera) LiveMapHost.COURSE_3D_PITCH_DEG else 0.0
+            else -> snap.cameraPitchDeg
+        }
         val nextCamera = CameraPosition.Builder(active.cameraPosition)
             .target(LatLng(target.latDeg, target.lonDeg))
-            .zoom(maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM))
-            .bearing(snap.cameraBearingDeg)
-            .tilt(if (relief) 48.0 else snap.cameraPitchDeg)
+            .zoom(targetZoom)
+            .bearing(if (cameraCycleStage == MapCameraCycleStage.OVERVIEW_2D) 0.0 else snap.cameraBearingDeg)
+            .tilt(targetTilt)
             .build()
         val update = CameraUpdateFactory.newCameraPosition(nextCamera)
         if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
+    }
+
+    LaunchedEffect(map, style, flyToTarget) {
+        val targetCoord = flyToTarget?.second ?: return@LaunchedEffect
+        val active = map ?: return@LaunchedEffect
+        if (style == null) return@LaunchedEffect
+        val nextCamera = CameraPosition.Builder(active.cameraPosition)
+            .target(LatLng(targetCoord.latDeg, targetCoord.lonDeg))
+            .zoom(maxOf(active.cameraPosition.zoom, LiveMapHost.FLY_TO_ZOOM))
+            .tilt(0.0)
+            .build()
+        val update = CameraUpdateFactory.newCameraPosition(nextCamera)
+        if (cameraSnapshot.animateCamera) active.animateCamera(update, 480) else active.moveCamera(update)
     }
 
     LaunchedEffect(map, style, backdrop, cameraSnapshot, lastLiveCoordinate) {
@@ -1507,8 +1605,15 @@ internal fun TraVerseLiveMapLibreHost(
 
     LaunchedEffect(style, elevationScrubCoordinate) {
         val loaded = style ?: return@LaunchedEffect
-        loaded.getSourceAs<GeoJsonSource>("elevation-scrub")
+        loaded.getSourceAs<GeoJsonSource>(LiveMapHost.SOURCE_ELEVATION_SCRUB_CURSOR_ID)
             ?.setGeoJson(buildElevationScrubFeatureCollection(elevationScrubCoordinate))
+    }
+
+    LaunchedEffect(style, activeRide.liveSessionCoordinates, activeRide.isRideActive) {
+        val loaded = style ?: return@LaunchedEffect
+        val coords = if (activeRide.isRideActive) activeRide.liveSessionCoordinates else emptyList()
+        loaded.getSourceAs<GeoJsonSource>(LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID)
+            ?.setGeoJson(buildLiveSessionTrackFeatureCollection(coords))
     }
 
     var hasCenteredPrivacyCamera by remember(backdrop, isPrivacyCenterLocked) { mutableStateOf(false) }
@@ -1841,20 +1946,27 @@ internal fun TraVerseLiveMapLibreHost(
     val route = remember(
         backdrop,
         atlas.plannedRoute,
+        activeRide.activeRoute,
+        activeRide.isRideActive,
         previewLine,
         atlas.isManualRouteBuilderActive,
         atlas.isExactRouteBuilderActive,
     ) {
+        val effectiveRoute = if (activeRide.isRideActive && activeRide.activeRoute != null) {
+            activeRide.activeRoute
+        } else {
+            atlas.plannedRoute
+        }
         if (!LiveMapOverlayPolicy.shouldRenderPlannedRoute(
                 backdrop = backdrop,
                 isManualRouteBuilderActive = atlas.isManualRouteBuilderActive,
                 isExactRouteBuilderActive = atlas.isExactRouteBuilderActive,
-                hasPlannedRoute = atlas.plannedRoute != null,
+                hasPlannedRoute = effectiveRoute != null,
             )
         ) {
             null
         } else {
-            atlas.plannedRoute?.let {
+            effectiveRoute?.let {
                 LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
             } ?: previewLine
         }
@@ -1869,10 +1981,25 @@ internal fun TraVerseLiveMapLibreHost(
     }
 
     var fogUnionGeometry by remember(host) { mutableStateOf(FogUnionGeometry.EMPTY) }
-    LaunchedEffect(host, atlas.territory, previewLine, backdrop) {
+    val liveSessionHexCount = if (activeRide.isRideActive) activeRide.liveSessionHexIds.size else 0
+    var lastLiveFogRebuildMs by remember(host) { mutableStateOf(0L) }
+    LaunchedEffect(host, atlas.territory, liveSessionHexCount, previewLine, backdrop) {
+        if (activeRide.isRideActive && liveSessionHexCount > 1) {
+            val elapsed = System.currentTimeMillis() - lastLiveFogRebuildMs
+            val waitMs = LiveMapHost.LIVE_FOG_THROTTLE_MS - elapsed
+            if (waitMs > 0L) {
+                delay(waitMs)
+            }
+        }
         fogUnionGeometry = withContext(Dispatchers.Default) {
             val ids = if (LiveMapOverlayPolicy.shouldRenderExploredCells(backdrop)) {
-                atlas.territory.unlockedHexes.mapTo(LinkedHashSet()) { it.id }
+                atlas.territory.unlockedHexes.mapTo(LinkedHashSet()) { it.id }.apply {
+                    if (activeRide.isRideActive) {
+                        for (rawHex in activeRide.liveSessionHexIds) {
+                            add(HexId(rawHex))
+                        }
+                    }
+                }
             } else {
                 LinkedHashSet()
             }
@@ -1890,7 +2017,8 @@ internal fun TraVerseLiveMapLibreHost(
                     }
                 }
             }
-            val centers = ids.mapNotNull { id -> graph.h3.center(id) }
+            // INVARIANT: cachedHexCenter avoids redundant JNI h3.center(id) calls on 10,000+ hex updates.
+            val centers = ids.mapNotNull { id -> graph.cachedHexCenter(id) }
             val revision = SparseFogUnionBuilder.computeCentersRevision(centers)
             host.fogUnionCache.getOrCompute(
                 cellsRevision = revision,
@@ -1902,6 +2030,9 @@ internal fun TraVerseLiveMapLibreHost(
                     privacyZonesSignature = 0L,
                 )
             }
+        }
+        if (activeRide.isRideActive && liveSessionHexCount > 0) {
+            lastLiveFogRebuildMs = System.currentTimeMillis()
         }
     }
 

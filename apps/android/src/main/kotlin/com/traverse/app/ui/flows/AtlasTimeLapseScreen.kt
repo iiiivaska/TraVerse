@@ -103,6 +103,7 @@ import com.traverse.mapfog.FogLodMode
 import com.traverse.mapfog.MapEngineController
 import com.traverse.presentation.timelapse.AtlasTimeLapseShareSnapshot
 import com.traverse.presentation.timelapse.AtlasTimeLapseUiState
+import com.traverse.presentation.timelapse.TimeLapsePeriodFilter
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -216,6 +217,7 @@ fun AtlasTimeLapseScreen(
     onScrubToKeyframe: (Int) -> Unit,
     onStepDelta: (Int) -> Unit,
     onSelectSpeed: (TimeLapsePlaybackSpeed) -> Unit,
+    onSelectPeriodFilter: (TimeLapsePeriodFilter) -> Unit = {},
     onShareEraPostcard: () -> Unit,
     onStartFirstRide: () -> Unit,
     onOpenPrivacyZones: (() -> Unit)? = null,
@@ -338,7 +340,7 @@ fun AtlasTimeLapseScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
             shape = RoundedCornerShape(dockCorner),
-            color = theme.colors.surfaceGlass,
+            color = theme.colors.surfaceCard.copy(alpha = 0.95f),
             border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
             shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.dock.elevation,
         ) {
@@ -457,6 +459,54 @@ fun AtlasTimeLapseScreen(
                                 points = state.growthCurveNormalized,
                                 progressFraction = state.progressFraction.toFloat(),
                             )
+                        }
+
+                        // Period filter chips (30 дн / Сезон / Год / Всё время)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        ) {
+                            val periodOptions = remember {
+                                listOf(
+                                    TimeLapsePeriodFilter.LAST_30_DAYS to "30 дн",
+                                    TimeLapsePeriodFilter.THIS_SEASON to "Сезон",
+                                    TimeLapsePeriodFilter.THIS_YEAR to "Год",
+                                    TimeLapsePeriodFilter.ALL_TIME to "Всё время",
+                                )
+                            }
+                            periodOptions.forEach { (filter, label) ->
+                                val isSelected = state.periodFilter == filter
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(theme.metrics.spacing3xl)
+                                        .semantics {
+                                            role = Role.Tab
+                                            contentDescription = "Период таймлапса: $label"
+                                        },
+                                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                    color = if (isSelected) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
+                                    border = if (isSelected) BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary) else null,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable {
+                                                TvHaptics.perform(view, TvHapticCue.Selection)
+                                                onSelectPeriodFilter(filter)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = theme.typography.captionMetric.textStyle,
+                                            color = if (isSelected) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Timeline scrubber with >= 20dp outer horizontal safe inset for Android Predictive Back
@@ -842,7 +892,7 @@ private fun AtlasTimeLapseLiveMapView(
     var unionGeometry by remember(view) { mutableStateOf(FogUnionGeometry.EMPTY) }
     LaunchedEffect(visibleHexes, maskedPrivacyZones) {
         unionGeometry = withContext(Dispatchers.Default) {
-            val centers = visibleHexes.mapNotNull { unlock -> graph.h3.center(unlock.hexId) }
+            val centers = visibleHexes.mapNotNull { unlock -> graph.cachedHexCenter(unlock.hexId) }
             val rev = SparseFogUnionBuilder.computeCentersRevision(centers)
             val pzSig = SparseFogUnionBuilder.computePrivacyZonesSignature(maskedPrivacyZones)
             timeLapseUnionCache.getOrCompute(rev, pzSig) {

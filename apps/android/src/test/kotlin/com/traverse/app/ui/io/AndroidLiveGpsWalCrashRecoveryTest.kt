@@ -504,8 +504,10 @@ class AndroidLiveGpsWalCrashRecoveryTest {
             advanceUntilIdle()
 
             val completedRide = assertNotNull(graph1.activeRideHudViewModel.uiState.value.completedRide)
-            assertTrue(AndroidWalCrashRecovery.deleteWalFile(paths.walDirectory, completedRide.id))
+            // INVARIANT: ADR-003 §2.3 — TraVerseAppGraph immediately unlinks finalized WAL even with 0 UI subscribers;
+            // subsequent UI-layer cleanup is a safe idempotent no-op.
             assertFalse(AndroidWalCrashRecovery.walFileFor(paths.walDirectory, completedRide.id).exists())
+            assertFalse(AndroidWalCrashRecovery.deleteWalFile(paths.walDirectory, completedRide.id))
 
             // 2. Rider deletes the finished Ride
             assertTrue(graph1.storage.deleteRide(completedRide.id))

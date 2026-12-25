@@ -1,9 +1,13 @@
 package com.traverse.app.ui.flows
 
+import android.content.ComponentCallbacks
+import android.content.res.Configuration
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,11 +27,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
+import com.traverse.app.R
+import com.traverse.app.ui.model.ThenManeuverIconKind
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,8 +57,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -56,9 +73,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
+import com.traverse.app.ui.components.LiveMapHost
+import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.offlineStyle
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.PostcardGeometryLayout
 import com.traverse.app.ui.model.HudBannerDirection
@@ -84,8 +110,24 @@ import com.traverse.designsystem.components.TvWarningActionCard
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvColorTokens
 import com.traverse.designsystem.generated.TvTheme
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
 
 internal object ActiveRideHudPolicy {
     const val RAIN_LOCK_UNLOCK_HOLD_MS: Int = 1_000
@@ -137,13 +179,21 @@ fun RideHudActiveSunlightScreen(
     onToggleVoiceGuidance: () -> Unit = {},
     signalHud: MapSignalHudProjection = MapSignalHudProjection(),
     onRecenterInHud: () -> Unit = {},
+    initialShowMapOverlay: Boolean = false,
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
     val view = LocalView.current
     var rainLocked by remember { mutableStateOf(false) }
-    var showMapOverlay by remember { mutableStateOf(false) }
+    var showMapOverlay by remember(initialShowMapOverlay) { mutableStateOf(initialShowMapOverlay) }
     var finishUndoRemainingSec by remember { mutableIntStateOf(0) }
+    var leftMetricCycleIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(hud.isRerouting) {
+        if (hud.isRerouting) {
+            TvHaptics.perform(view, TvHapticCue.LightImpact)
+        }
+    }
 
     BackHandler(enabled = rainLocked) {
         // Swallow wet-screen back gestures while Rain Lock is enabled.
@@ -179,14 +229,14 @@ fun RideHudActiveSunlightScreen(
             .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
-        // 1. Top Maneuver Banner (guided) OR quiet Recording Strip (free ride)
-        if (hud.hasPlannedRoute) {
+        // 1. Top Maneuver Banner (rerouting amber / Odin street-name maneuver / quiet free-ride strip)
+        if (hud.isRerouting) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = theme.metrics.touchHudPrimary + theme.metrics.spacingMd),
                 shape = RoundedCornerShape(theme.metrics.radiusXl),
-                color = theme.colors.hudManeuverBg,
+                color = theme.colors.accentAmber,
                 shadowElevation = 0.dp,
             ) {
                 Row(
@@ -197,34 +247,143 @@ fun RideHudActiveSunlightScreen(
                     horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
                 ) {
                     TvIconView(
-                        icon = bannerIcon,
-                        size = theme.metrics.spacing2xl + theme.metrics.spacingXs,
-                        tint = theme.colors.hudManeuverArrow,
+                        icon = TvIcon.Refresh,
+                        size = theme.metrics.spacing2xl,
+                        tint = theme.colors.inkOnAccent,
                     )
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                     ) {
                         Text(
-                            text = hud.hudManeuverCleanDistanceText,
-                            style = theme.typography.hudManeuverDistance.resolvedForFontScale(fontScale),
-                            color = theme.colors.hudManeuverInk,
+                            text = "Перестраиваю маршрут…",
+                            style = theme.typography.sectionTitle.textStyle,
+                            color = theme.colors.inkOnAccent,
                             maxLines = 1,
                         )
                         Text(
-                            text = hud.hudManeuverCleanInstructionText,
+                            text = "Офлайн-перерасчёт Valhalla",
                             style = theme.typography.bodySecondary.textStyle,
-                            color = theme.colors.hudManeuverInk,
+                            color = theme.colors.inkOnAccent,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     HudMapToggleButton(
                         isMapVisible = showMapOverlay,
                         enabled = !rainLocked,
                         onClick = { showMapOverlay = !showMapOverlay },
-                        onDarkBanner = true,
+                        onDarkBanner = false,
                     )
+                }
+            }
+        } else if (hud.hasPlannedRoute) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = theme.metrics.touchHudPrimary + theme.metrics.spacingMd),
+                    shape = RoundedCornerShape(theme.metrics.radiusXl),
+                    color = theme.colors.hudManeuverBg,
+                    shadowElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                    ) {
+                        TvIconView(
+                            icon = bannerIcon,
+                            size = theme.metrics.spacing2xl + theme.metrics.spacingXs,
+                            tint = theme.colors.hudManeuverArrow,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        ) {
+                            Text(
+                                text = hud.hudManeuverCleanDistanceText,
+                                style = theme.typography.hudManeuverDistance.resolvedForFontScale(fontScale),
+                                color = theme.colors.hudManeuverInk,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = hud.hudManeuverCleanInstructionText,
+                                style = theme.typography.bodySecondary.textStyle,
+                                color = theme.colors.hudManeuverInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        HudMapToggleButton(
+                            isMapVisible = showMapOverlay,
+                            enabled = !rainLocked,
+                            onClick = { showMapOverlay = !showMapOverlay },
+                            onDarkBanner = true,
+                        )
+                    }
+                }
+                // Compact 32dp (spacing3xl) second maneuver pill strictly when thenManeuver != null (<= 180 m between turns)
+                val thenText = hud.thenManeuverText
+                if (!thenText.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .height(theme.metrics.spacing3xl),
+                        shape = RoundedCornerShape(theme.metrics.radiusPill),
+                        color = theme.colors.surfaceHudCard,
+                        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+                        shadowElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = theme.metrics.spacingMd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        ) {
+                            val thenIconSize = theme.metrics.spacingMd + theme.strongBorder
+                            when (hud.thenManeuverIcon) {
+                                ThenManeuverIconKind.ROUNDABOUT -> Icon(
+                                    painter = painterResource(id = R.drawable.ic_nav_roundabout),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(thenIconSize),
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.TURN_LEFT -> TvIconView(
+                                    icon = TvIcon.TurnLeft,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.TURN_RIGHT -> TvIconView(
+                                    icon = TvIcon.TurnRight,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.U_TURN -> TvIconView(
+                                    icon = TvIcon.Undo,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.STRAIGHT,
+                                null,
+                                -> TvIconView(
+                                    icon = TvIcon.Straight,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                            }
+                            Text(
+                                text = thenText,
+                                style = theme.typography.captionMetric.textStyle,
+                                color = theme.colors.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         } else {
@@ -251,10 +410,20 @@ fun RideHudActiveSunlightScreen(
                             modifier = Modifier
                                 .size(theme.metrics.spacingSm)
                                 .clip(CircleShape)
-                                .background(if (hud.isPaused) theme.colors.wearSoon else theme.colors.wearOk),
+                                .background(
+                                    when {
+                                        hud.isAutoPaused -> theme.colors.accentAmber
+                                        hud.isPaused -> theme.colors.wearSoon
+                                        else -> theme.colors.wearOk
+                                    },
+                                ),
                         )
                         Text(
-                            text = if (hud.isPaused) "Пауза" else "Запись идёт",
+                            text = when {
+                                hud.isAutoPaused -> "Автопауза"
+                                hud.isPaused -> "Пауза"
+                                else -> "Запись идёт"
+                            },
                             style = theme.typography.bodySecondary.textStyle,
                             color = theme.colors.inkPrimary,
                         )
@@ -365,11 +534,33 @@ fun RideHudActiveSunlightScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterVertically),
             ) {
-                Text(
-                    text = if (rainLocked) "Защита от дождя" else "Скорость, км/ч",
-                    style = theme.typography.captionMetric.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (rainLocked) "Защита от дождя" else "Скорость, км/ч",
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                    if (hud.isAutoPaused) {
+                        Surface(
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = theme.colors.accentAmber,
+                            shadowElevation = 0.dp,
+                        ) {
+                            Text(
+                                text = "Автопауза",
+                                style = theme.typography.captionMetric.textStyle,
+                                color = theme.colors.inkOnAccent,
+                                modifier = Modifier.padding(
+                                    horizontal = theme.metrics.spacingSm,
+                                    vertical = theme.strongBorder,
+                                ),
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = hud.hudSpeedCleanText,
                     style = scaledHeroSpeedStyle,
@@ -435,7 +626,16 @@ fun RideHudActiveSunlightScreen(
             }
         }
 
-        // 5. Two Calm Opaque Metric Cards (Дистанция + Новые участки, strictly matched height)
+        // 5. Two Calm Opaque Metric Cards (tappable Дистанция / Ср. скорость / Набор +м + Новые участки)
+        val (leftCardLabel, leftCardValue, leftCardSub) = when (leftMetricCycleIdx % 3) {
+            1 -> Triple("Ср. скорость", hud.averageSpeedKmhText, "Нажмите для переключения")
+            2 -> Triple("Набор высоты", hud.elevationGainMetersText, "Нажмите для переключения")
+            else -> Triple(
+                "Дистанция",
+                hud.hudDistanceCleanText,
+                hud.hudRemainingCleanText ?: "Ср. ${hud.averageSpeedKmhText}",
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -445,32 +645,41 @@ fun RideHudActiveSunlightScreen(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Переключить метрику: $leftCardLabel"
+                    },
                 shape = RoundedCornerShape(theme.metrics.radiusXl),
                 color = theme.colors.surfaceHudCard,
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .clickable(enabled = !rainLocked) {
+                            TvHaptics.perform(view, TvHapticCue.Selection)
+                            leftMetricCycleIdx = (leftMetricCycleIdx + 1) % 3
+                        }
                         .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingXl),
                     verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                 ) {
                     Text(
-                        text = "Дистанция",
+                        text = leftCardLabel,
                         style = theme.typography.captionMetric.textStyle,
                         color = theme.colors.inkSecondary,
                     )
                     Text(
-                        text = hud.hudDistanceCleanText,
+                        text = leftCardValue,
                         style = theme.typography.metricLarge.resolvedForFontScale(fontScale),
                         color = theme.colors.inkPrimary,
                         maxLines = 1,
                     )
                     Text(
-                        text = hud.hudRemainingCleanText ?: "Пройдено за поездку",
+                        text = leftCardSub,
                         style = theme.typography.captionMetric.textStyle,
                         color = theme.colors.inkSecondary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -841,9 +1050,14 @@ fun PostRideAntiCheatQuarantineScreen(
     onSaveAndOpenShareCard: () -> Unit,
     onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
+    rideSegments: List<TrackSegment> = emptyList(),
+    onUpdateRideTitle: (String) -> Unit = {},
 ) {
     val theme = LocalTvTheme.current
+    val fontScale = LocalDensity.current.fontScale
+    val host = LocalMapHost.current
     var trimConfirmed by remember { mutableStateOf(false) }
+    var draftTitle by remember(summary.rideId, summary.rideTitle) { mutableStateOf(summary.rideTitle) }
 
     Column(
         modifier = modifier
@@ -853,9 +1067,23 @@ fun PostRideAntiCheatQuarantineScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(0.95f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.QUARANTINE_TAIL)
+            if (host != null && rideSegments.isNotEmpty()) {
+                RideDetailLiveMapLibreView(
+                    host = host,
+                    displaySegments = rideSegments,
+                    scrubCoordinate = null,
+                )
+            } else {
+                AtlasMapBackdrop(
+                    style = if (summary.hasQuarantinedTail) {
+                        AtlasBackdropStyle.QUARANTINE_TAIL
+                    } else {
+                        AtlasBackdropStyle.STANDARD_QUEST
+                    },
+                )
+            }
 
             Surface(
                 modifier = Modifier
@@ -863,8 +1091,8 @@ fun PostRideAntiCheatQuarantineScreen(
                     .statusBarsPadding()
                     .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
                 shape = RoundedCornerShape(theme.metrics.radiusPill),
-                color = theme.colors.surfaceGlass,
-                border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+                color = theme.colors.surfaceCard.copy(alpha = 0.96f),
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
             ) {
                 Row(
                     modifier = Modifier
@@ -881,10 +1109,36 @@ fun PostRideAntiCheatQuarantineScreen(
                     )
                 }
             }
+
+            if (!summary.cityDeltaText.isNullOrBlank() && !summary.hasQuarantinedTail) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                    color = theme.colors.surfaceCard.copy(alpha = 0.96f),
+                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(icon = TvIcon.Hexagon, size = theme.metrics.spacingLg, tint = theme.colors.accentPrimary)
+                        Text(
+                            text = summary.cityDeltaText,
+                            style = theme.typography.metricInline.textStyle,
+                            color = theme.colors.inkPrimary,
+                        )
+                    }
+                }
+            }
         }
 
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1.15f),
             shape = RoundedCornerShape(
                 topStart = theme.metrics.radiusXl + theme.metrics.spacingXs,
                 topEnd = theme.metrics.radiusXl + theme.metrics.spacingXs,
@@ -897,21 +1151,172 @@ fun PostRideAntiCheatQuarantineScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(theme.metrics.spacingLg),
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
             ) {
-                Text(
-                    text = "Итог поездки",
-                    style = theme.typography.titleScreen.textStyle,
-                    color = theme.colors.inkPrimary,
-                )
-                Text(
-                    text = "${summary.distanceKmText.replace('.', ',')} км · +${summary.unlockedHexCount} новых участков",
-                    style = theme.typography.metricInline.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
+                if (!summary.hasQuarantinedTail) {
+                    // Emotional Post-Ride Celebration for clean rides
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Отличный заезд!",
+                            style = theme.typography.titleScreen.textStyle,
+                            color = theme.colors.inkPrimary,
+                        )
+                        if (!summary.selectedBikeLabel.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                color = theme.colors.surfaceElevated,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        horizontal = theme.metrics.spacingMd,
+                                        vertical = theme.metrics.spacingXs,
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TvIconView(
+                                        icon = TvIcon.Bicycle,
+                                        size = theme.metrics.spacingLg,
+                                        tint = theme.colors.accentPrimary,
+                                    )
+                                    Text(
+                                        text = summary.selectedBikeLabel,
+                                        style = theme.typography.captionMetric.textStyle,
+                                        color = theme.colors.inkPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                if (summary.hasQuarantinedTail) {
+                    // 3 clean tnum celebration metrics
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    ) {
+                        PostRideMetricTile(
+                            value = "+${summary.unlockedHexCount}",
+                            label = "новых участков",
+                            accent = true,
+                            fontScale = fontScale,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PostRideMetricTile(
+                            value = "${summary.distanceKmText.replace('.', ',')} км",
+                            label = summary.averageSpeedKmhText,
+                            accent = false,
+                            fontScale = fontScale,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PostRideMetricTile(
+                            value = summary.activeDurationText,
+                            label = summary.elevationGainMetersText,
+                            accent = false,
+                            fontScale = fontScale,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    // Inline ride title editor
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = draftTitle,
+                            onValueChange = { draftTitle = it },
+                            label = {
+                                Text(
+                                    text = "Название заезда",
+                                    style = theme.typography.bodySecondary.textStyle,
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = theme.typography.bodyPrimary.textStyle,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (draftTitle.trim().isNotEmpty() && draftTitle.trim() != summary.rideTitle.trim()) {
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = theme.metrics.touchMin)
+                                    .semantics { role = Role.Button },
+                                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                color = theme.colors.accentPrimary,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { onUpdateRideTitle(draftTitle.trim()) }
+                                        .padding(horizontal = theme.metrics.spacingMd),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TvIconView(
+                                        icon = TvIcon.Check,
+                                        size = theme.metrics.spacingXl,
+                                        tint = theme.colors.inkOnAccent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!summary.overdueMaintenanceAlert.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(theme.metrics.radiusMd),
+                            color = theme.colors.accentPrimaryTint,
+                            border = BorderStroke(theme.hairlineBorder, theme.colors.accentAmber),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TvIconView(
+                                    icon = TvIcon.Wrench,
+                                    size = theme.metrics.spacingLg,
+                                    tint = theme.colors.accentAmber,
+                                )
+                                Text(
+                                    text = summary.overdueMaintenanceAlert,
+                                    style = theme.typography.bodySecondary.textStyle,
+                                    color = theme.colors.inkPrimary,
+                                )
+                            }
+                        }
+                    }
+
+                    if (summary.unlockedAchievementTitles.isNotEmpty()) {
+                        TvToast(
+                            message = "Новое достижение: ${summary.unlockedAchievementTitles.first()}",
+                            tone = TvToastTone.Success,
+                        )
+                    } else if (summary.isDescentOverridden) {
+                        TvToast(
+                            message = "Спуск подтверждён — участки восстановлены на карте",
+                            tone = TvToastTone.Info,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Итог поездки",
+                        style = theme.typography.titleScreen.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                    Text(
+                        text = "${summary.distanceKmText.replace('.', ',')} км · +${summary.unlockedHexCount} новых участков",
+                        style = theme.typography.metricInline.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
                     TvWarningActionCard(
                         title = "Найден быстрый участок трека",
                         message = summary.quarantinedMessage,
@@ -926,35 +1331,69 @@ fun PostRideAntiCheatQuarantineScreen(
                             onOverrideDescent()
                         },
                     )
-                } else if (!summary.isDescentOverridden) {
-                    TvToast(
-                        message = "Поездка сохранена — все новые улицы открыты на карте",
-                        tone = TvToastTone.Success,
-                    )
-                }
-
-                if (summary.hasQuarantinedTail && trimConfirmed) {
-                    TvToast(
-                        message = "Обрезка сохранена — быстрый участок исключён",
-                        tone = TvToastTone.Success,
-                    )
-                } else if (summary.isDescentOverridden) {
-                    TvToast(
-                        message = "Спуск подтверждён — участки восстановлены на карте",
-                        tone = TvToastTone.Info,
-                    )
+                    if (trimConfirmed) {
+                        TvToast(
+                            message = "Обрезка сохранена — быстрый участок исключён",
+                            tone = TvToastTone.Success,
+                        )
+                    }
                 }
 
                 if (!summary.errorMessage.isNullOrBlank()) {
                     TvToast(message = summary.errorMessage, tone = TvToastTone.Error)
                 }
 
-                TvPrimaryButton(
+                TraVerse20PrimaryActionButton(
                     title = "Открытка 9:16",
-                    onClick = onSaveAndOpenShareCard,
-                    state = if (summary.isPreparingExport) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+                    onClick = {
+                        val trimmed = draftTitle.trim()
+                        if (trimmed.isNotEmpty() && trimmed != summary.rideTitle.trim()) {
+                            onUpdateRideTitle(trimmed)
+                        }
+                        onSaveAndOpenShareCard()
+                    },
+                    isLoading = summary.isPreparingExport,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PostRideMetricTile(
+    value: String,
+    label: String,
+    accent: Boolean,
+    fontScale: Float,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(theme.metrics.radiusMd),
+        color = theme.colors.surfaceElevated,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingMd),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        ) {
+            Text(
+                text = value,
+                style = theme.typography.metricInline.resolvedForFontScale(fontScale),
+                color = if (accent) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = label,
+                style = theme.typography.captionMetric.textStyle,
+                color = theme.colors.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -968,9 +1407,11 @@ fun PostRideShareCardPrivacyZoneScreen(
     onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
     exportPreview: UnifiedExportSnapshot? = null,
+    onMapSnapshotCaptured: ((Bitmap) -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
+    val host = LocalMapHost.current
     val hasActivePrivacyZone = summary.activePrivacyZoneCount > 0 ||
         (exportPreview != null && exportPreview.appliedZoneIds.isNotEmpty())
 
@@ -995,6 +1436,7 @@ fun PostRideShareCardPrivacyZoneScreen(
                 .weight(1f),
             shape = RoundedCornerShape(theme.metrics.radiusXl),
             color = theme.colors.surfaceCard,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(
@@ -1002,7 +1444,13 @@ fun PostRideShareCardPrivacyZoneScreen(
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
-                    if (exportPreview != null) {
+                    if (exportPreview != null && host != null) {
+                        PostcardLiveMapLibreSnapshot(
+                            host = host,
+                            snapshot = exportPreview,
+                            onSnapshotCaptured = onMapSnapshotCaptured,
+                        )
+                    } else if (exportPreview != null) {
                         PostcardMaskedTrackCanvas(
                             snapshot = exportPreview,
                             showPrivacyZoneIndicator = hasActivePrivacyZone,
@@ -1012,7 +1460,7 @@ fun PostRideShareCardPrivacyZoneScreen(
                     }
 
                     TvOverlayBadge(
-                        leadingText = if (hasActivePrivacyZone) "Дом скрыт" else "Зона дома не задана",
+                        leadingText = if (hasActivePrivacyZone) "Дом скрыт · 500 м" else "Зона дома не задана",
                         trailingText = PostcardGeometryLayout.OSM_ATTRIBUTION_TEXT,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -1038,10 +1486,11 @@ fun PostRideShareCardPrivacyZoneScreen(
                         style = theme.typography.sectionTitle.textStyle,
                         color = theme.colors.inkPrimary,
                     )
-                    TvLeaderRow(
-                        label = "TraVerse",
-                        value = summary.privacySummaryText,
-                        accent = TvLeaderRowAccent.Default,
+                    Text(
+                        text = "traverse.bike",
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.inkSecondary,
+                        maxLines = 1,
                     )
                 }
             }
@@ -1061,14 +1510,11 @@ fun PostRideShareCardPrivacyZoneScreen(
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvPrimaryButton(
+            TraVerse20PrimaryActionButton(
                 title = "Поделиться",
                 onClick = onSharePostcard,
-                state = when {
-                    summary.isPreparingExport -> TvPrimaryButtonState.Loading
-                    summary.isSocialShareEligible && summary.hasExportPreview -> TvPrimaryButtonState.Default
-                    else -> TvPrimaryButtonState.Disabled
-                },
+                enabled = summary.isSocialShareEligible && summary.hasExportPreview,
+                isLoading = summary.isPreparingExport,
                 modifier = Modifier.weight(2f),
             )
             TvSecondaryButton(
@@ -1076,6 +1522,245 @@ fun PostRideShareCardPrivacyZoneScreen(
                 onClick = onBackToAtlas,
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+@Composable
+private fun TraVerse20PrimaryActionButton(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+) {
+    val theme = LocalTvTheme.current
+    val buttonHeight = theme.metrics.touchMin + theme.metrics.spacingXs + theme.strongBorder
+    val effectiveEnabled = enabled && !isLoading
+    Surface(
+        modifier = modifier
+            .heightIn(min = buttonHeight)
+            .semantics { role = Role.Button },
+        shape = RoundedCornerShape(theme.metrics.radiusLg),
+        color = if (effectiveEnabled || isLoading) theme.colors.accentPrimary else theme.colors.surfaceElevated,
+        shadowElevation = 0.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = buttonHeight)
+                .clickable(enabled = effectiveEnabled, onClick = onClick)
+                .padding(horizontal = theme.metrics.spacingLg),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(theme.metrics.spacingXl),
+                    color = theme.colors.inkOnAccent,
+                    strokeWidth = theme.strongBorder,
+                )
+            } else {
+                Text(
+                    text = title,
+                    style = theme.typography.buttonLabel.textStyle,
+                    color = if (effectiveEnabled) theme.colors.inkOnAccent else theme.colors.inkTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+// Fix B9: Real MapLibre map + masked solid 2-layer route snapshot for 9:16 Share Postcard (Cube/Horizon/Vice).
+@Composable
+private fun PostcardLiveMapLibreSnapshot(
+    host: LiveMapHost,
+    snapshot: UnifiedExportSnapshot,
+    onSnapshotCaptured: ((Bitmap) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val theme = LocalTvTheme.current
+    val density = LocalDensity.current
+    val boundsPaddingPx = remember(density, theme.metrics.spacing3xl) {
+        with(density) { theme.metrics.spacing3xl.roundToPx() }
+    }
+    val downloadState by host.downloadState.collectAsStateWithLifecycle()
+    val installedPackDir = remember(host, downloadState) { host.resolveInstalledPackDir(downloadState) }
+    val regionalTiles = remember(installedPackDir) {
+        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
+    }
+    val packBBox = remember(host, downloadState, regionalTiles) {
+        if (regionalTiles != null) host.resolvePackBBox(downloadState) else null
+    }
+    var overviewTilesFile by remember(context) {
+        mutableStateOf(
+            OverviewBasemapExtractor.destinationFile(context.noBackupFilesDir)
+                .takeIf { it.isFile && it.length() > 0L },
+        )
+    }
+    LaunchedEffect(context) {
+        val extracted = withContext(Dispatchers.IO) { OverviewBasemapExtractor.ensureExtracted(context) }
+        if (extracted != null && extracted.absolutePath != overviewTilesFile?.absolutePath) {
+            overviewTilesFile = extracted
+        }
+    }
+
+    val trackGeoJson = remember(snapshot.maskedTrackSegments) {
+        RideDetailTrackGeoJsonBuilder.buildSegmentsFeatureCollection(snapshot.maskedTrackSegments)
+    }
+    val trackBounds = remember(snapshot.maskedTrackSegments) {
+        RideDetailTrackGeoJsonBuilder.computeBounds(snapshot.maskedTrackSegments)
+    }
+    val view = remember(context, owner) {
+        MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true)).apply {
+            onCreate(null)
+        }
+    }
+    var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
+    var styleReady by remember(view) { mutableStateOf(false) }
+    var cameraPositioned by remember(view) { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+    }
+
+    DisposableEffect(view) {
+        var alive = true
+        var started = false
+        var resumed = false
+        val lifecycle = object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                view.onStart()
+                started = true
+            }
+
+            override fun onResume(owner: LifecycleOwner) {
+                view.onResume()
+                resumed = true
+            }
+
+            override fun onPause(owner: LifecycleOwner) {
+                if (resumed) view.onPause()
+                resumed = false
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                if (started) view.onStop()
+                started = false
+            }
+        }
+        val memory = object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            override fun onLowMemory() = view.onLowMemory()
+        }
+        owner.lifecycle.addObserver(lifecycle)
+        context.registerComponentCallbacks(memory)
+        view.getMapAsync { if (alive) map = it }
+        onDispose {
+            alive = false
+            owner.lifecycle.removeObserver(lifecycle)
+            context.unregisterComponentCallbacks(memory)
+            lifecycle.onPause(owner)
+            lifecycle.onStop(owner)
+            view.onDestroy()
+        }
+    }
+
+    DisposableEffect(map, theme, regionalTiles, overviewTilesFile, packBBox, trackGeoJson) {
+        val active = map
+        var valid = true
+        styleReady = false
+        if (active != null) {
+            active.uiSettings.isLogoEnabled = false
+            active.uiSettings.isAttributionEnabled = false
+            active.uiSettings.isCompassEnabled = false
+            active.uiSettings.setAllGesturesEnabled(false)
+            val styleJson = offlineStyle(
+                overviewTiles = overviewTilesFile,
+                regionalTiles = regionalTiles,
+                regionalPackBBox = packBBox,
+                theme = theme,
+                relief = false,
+            )
+            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
+                if (!valid) return@setStyle
+                // Hide full fog on postcard so city map and masked route are razor-sharp.
+                loaded.getLayer(com.traverse.app.ui.components.SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.addSource(GeoJsonSource("postcard-route-src", trackGeoJson))
+                loaded.addLayer(
+                    LineLayer("postcard-route-casing", "postcard-route-src").withProperties(
+                        PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
+                        PropertyFactory.lineWidth(9.0f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    ),
+                )
+                loaded.addLayer(
+                    LineLayer("postcard-route-line", "postcard-route-src").withProperties(
+                        PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
+                        PropertyFactory.lineWidth(5.5f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    ),
+                )
+                styleReady = true
+            }
+        }
+        onDispose { valid = false }
+    }
+
+    DisposableEffect(view, map, styleReady, cameraPositioned, snapshot.rideId, theme.preset) {
+        val active = map
+        if (active == null || !styleReady || !cameraPositioned) {
+            return@DisposableEffect onDispose { }
+        }
+        var captured = false
+        val listener = MapView.OnDidFinishRenderingMapListener { fully ->
+            if (fully && !captured) {
+                captured = true
+                runCatching {
+                    active.snapshot { bitmap ->
+                        onSnapshotCaptured?.invoke(bitmap)
+                    }
+                }
+            }
+        }
+        view.addOnDidFinishRenderingMapListener(listener)
+        onDispose {
+            view.removeOnDidFinishRenderingMapListener(listener)
+        }
+    }
+
+    LaunchedEffect(map, styleReady, trackBounds, boundsPaddingPx) {
+        val active = map ?: return@LaunchedEffect
+        if (!styleReady || trackBounds == null) return@LaunchedEffect
+        cameraPositioned = false
+        if (trackBounds.isDegenerate) {
+            active.moveCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(trackBounds.centerLat, trackBounds.centerLon))
+                        .zoom(14.5)
+                        .build(),
+                ),
+            )
+        } else {
+            val bounds = LatLngBounds.Builder()
+                .include(LatLng(trackBounds.minLat, trackBounds.minLon))
+                .include(LatLng(trackBounds.maxLat, trackBounds.maxLon))
+                .build()
+            active.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, boundsPaddingPx))
+        }
+        cameraPositioned = true
+        delay(1_800L)
+        runCatching {
+            active.snapshot { bitmap ->
+                onSnapshotCaptured?.invoke(bitmap)
+            }
         }
     }
 }
