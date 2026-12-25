@@ -28,6 +28,35 @@ internal enum ActiveRideHudControlPolicy {
     }
 }
 
+internal enum PostRideSpeedFormatter {
+    static func resolvedAvgSpeedLabel(
+        activeAvgSpeedRaw: String,
+        acceptedDistanceKmRaw: String,
+        durationFormatted: String
+    ) -> String {
+        let parsedActive = Double(activeAvgSpeedRaw.replacingOccurrences(of: ",", with: ".")) ?? 0
+        if parsedActive > 0.1 {
+            return "\(String(format: "%.1f", parsedActive).replacingOccurrences(of: ".", with: ",")) км/ч"
+        }
+        let distKm = Double(acceptedDistanceKmRaw.replacingOccurrences(of: ",", with: ".")) ?? 0
+        let parts = durationFormatted.split(separator: ":").compactMap { Double($0) }
+        let totalHours: Double
+        if parts.count == 2 {
+            // TraVerseUiFormatters.formatElapsed formats rides < 1h as MM:SS.
+            totalHours = parts[0] / 60.0 + parts[1] / 3600.0
+        } else if parts.count == 3 {
+            totalHours = parts[0] + parts[1] / 60.0 + parts[2] / 3600.0
+        } else {
+            totalHours = 0
+        }
+        if distKm > 0.1, totalHours > 0 {
+            let computed = min(99.9, distKm / totalHours)
+            return "\(String(format: "%.1f", computed).replacingOccurrences(of: ".", with: ",")) км/ч"
+        }
+        return "0,0 км/ч"
+    }
+}
+
 internal enum PostRidePrivacyBadgePolicy {
     struct ResolvedState: Equatable, Sendable {
         let isMaskedOnHeroMap: Bool
@@ -1235,25 +1264,11 @@ private struct PostRideCelebrationView: View {
         acceptedDistanceKmRaw: String,
         durationFormatted: String
     ) -> String {
-        let parsedActive = Double(activeAvgSpeedRaw.replacingOccurrences(of: ",", with: ".")) ?? 0
-        if parsedActive > 0.1 {
-            return "\(String(format: "%.1f", parsedActive).replacingOccurrences(of: ".", with: ",")) км/ч"
-        }
-        let distKm = Double(acceptedDistanceKmRaw.replacingOccurrences(of: ",", with: ".")) ?? 0
-        let parts = durationFormatted.split(separator: ":").compactMap { Double($0) }
-        let totalHours: Double
-        if parts.count == 2 {
-            totalHours = parts[0] + parts[1] / 60.0
-        } else if parts.count == 3 {
-            totalHours = parts[0] + parts[1] / 60.0 + parts[2] / 3600.0
-        } else {
-            totalHours = 0
-        }
-        if distKm > 0.1, totalHours > 0.01 {
-            let computed = min(99.9, distKm / totalHours)
-            return "\(String(format: "%.1f", computed).replacingOccurrences(of: ".", with: ",")) км/ч"
-        }
-        return "0,0 км/ч"
+        PostRideSpeedFormatter.resolvedAvgSpeedLabel(
+            activeAvgSpeedRaw: activeAvgSpeedRaw,
+            acceptedDistanceKmRaw: acceptedDistanceKmRaw,
+            durationFormatted: durationFormatted
+        )
     }
 }
 

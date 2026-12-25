@@ -1029,6 +1029,48 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertTrue(fogPlan.syncFog)
     }
 
+    func testPostRideAvgSpeedFallbackParsesTwoPartMinutesSecondsAndThreePartHoursMinutesSeconds() {
+        // Sub-1h ride formatted by TraVerseUiFormatters.formatElapsed as MM:SS ("30:00" -> 0.5 h -> 20,0 км/ч).
+        XCTAssertEqual(
+            PostRideSpeedFormatter.resolvedAvgSpeedLabel(
+                activeAvgSpeedRaw: "0.0",
+                acceptedDistanceKmRaw: "10.0",
+                durationFormatted: "30:00"
+            ),
+            "20,0 км/ч"
+        )
+
+        // Multi-hour ride formatted as H:MM:SS ("1:12:00" -> 1.2 h -> 20,5 км/ч).
+        XCTAssertEqual(
+            PostRideSpeedFormatter.resolvedAvgSpeedLabel(
+                activeAvgSpeedRaw: "0.0",
+                acceptedDistanceKmRaw: "24.6",
+                durationFormatted: "1:12:00"
+            ),
+            "20,5 км/ч"
+        )
+
+        // Very short ride (< 1 min, totalHours = 30/3600 < 0.01) still computes real speed without zeroing out.
+        XCTAssertEqual(
+            PostRideSpeedFormatter.resolvedAvgSpeedLabel(
+                activeAvgSpeedRaw: "0.0",
+                acceptedDistanceKmRaw: "0.2",
+                durationFormatted: "00:30"
+            ),
+            "24,0 км/ч"
+        )
+
+        // When live active speed is present, preserve it directly.
+        XCTAssertEqual(
+            PostRideSpeedFormatter.resolvedAvgSpeedLabel(
+                activeAvgSpeedRaw: "22.4",
+                acceptedDistanceKmRaw: "10.0",
+                durationFormatted: "30:00"
+            ),
+            "22,4 км/ч"
+        )
+    }
+
     func testRussianHexPluralizationFollowsSlavicRulesIncludingTeens() {
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 0), "гексов")
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 1), "гекс")
