@@ -1264,10 +1264,10 @@ private struct AtlasLayersSheetView: View {
         let swatchShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let previewTheme: TvTheme = {
             switch option {
-            case .auto: return TvTheme.resolve(preset: .cube, mode: .atlasLight)
-            case .cube: return TvTheme.cubeLight
-            case .horizon: return TvTheme.horizonLight
-            case .vice: return TvTheme.viceDark
+            case .auto: return TvTheme.resolve(preset: .alabaster, mode: .atlasLight)
+            case .alabaster: return TvTheme.alabasterLight
+            case .alpine: return TvTheme.alpineLight
+            case .obsidian: return TvTheme.obsidianDark
             }
         }()
 

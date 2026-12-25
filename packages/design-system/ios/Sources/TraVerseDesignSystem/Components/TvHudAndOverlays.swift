@@ -20,21 +20,22 @@ public struct TvManeuverBanner: View {
 
     public var body: some View {
         let sizing = TvComponentSizing(theme: theme)
-        let isDark = theme.mode == .atlasDark
+        let isSunlight = theme.isOpaqueSurfaceRequired
         let shape = RoundedRectangle(cornerRadius: sizing.maneuverRadius, style: .continuous)
         let iconShape = RoundedRectangle(cornerRadius: sizing.cardMediumRadius, style: .continuous)
         let shadow = theme.elevation.floatingControl
 
-        let bgColor = isDark ? theme.colors.surfaceDock : theme.colors.accentAmber
-        let borderColor = isDark ? theme.colors.accentAmber : theme.colors.borderStrong
-        let boxBg = isDark ? theme.colors.accentAmber : theme.colors.surfaceInversePill
-        let boxInk = isDark ? theme.colors.accentAmberInk : theme.colors.inkInverse
-        let distanceColor = isDark ? theme.colors.inkPrimary : theme.colors.accentAmberInk
-        let instructionColor = isDark ? theme.colors.accentAmber : theme.colors.accentAmberInk
+        let bgColor = theme.colors.hudManeuverBg
+        let borderColor = isSunlight ? theme.colors.borderStrong : theme.colors.hudManeuverBg
+        let boxBg = theme.colors.hudManeuverBg
+        let boxInk = theme.colors.hudManeuverInk
+        let distanceColor = theme.colors.hudManeuverInk
+        let instructionColor = theme.colors.hudManeuverInk
 
         HStack(spacing: sizing.spacingMediumPlus) {
             ZStack {
                 iconShape.fill(boxBg)
+                iconShape.strokeBorder(boxInk, lineWidth: sizing.borderMedium)
                 TvIconView(icon, size: sizing.iconHud, color: boxInk)
             }
             .frame(width: sizing.maneuverIconBox, height: sizing.maneuverIconBox)

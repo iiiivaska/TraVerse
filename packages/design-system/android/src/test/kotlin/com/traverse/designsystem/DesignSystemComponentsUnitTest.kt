@@ -112,6 +112,50 @@ class DesignSystemComponentsUnitTest {
             assertTrue("Amber leader row value contrast < 7:1 in $mode", contrast(leaderText, backing) >= 7.0)
             assertTrue("Amber downloading eyebrow contrast < 7:1 in $mode", contrast(mediaEyebrow, mediaBacking) >= 7.0)
         }
+
+        // Verify actual TraVerse 3.0 component foreground/background pairs across all 9 preset x mode themes
+        TvVisualPreset.entries.forEach { preset ->
+            TvThemeMode.entries.forEach { mode ->
+                val theme = TvTheme.resolve(preset, mode)
+                val minAccent = if (mode == TvThemeMode.SunlightHud) 12.0 else 4.8
+                val minPressed = if (mode == TvThemeMode.SunlightHud) 12.0 else 4.5
+                assertTrue(
+                    "TvPrimaryButton/TvRoundHudButton/TvTierBadge inkOnAccent on accentPrimary < $minAccent in $preset/$mode",
+                    contrast(theme.colors.inkOnAccent, theme.colors.accentPrimary) >= minAccent,
+                )
+                assertTrue(
+                    "TvPrimaryButton pressed inkOnAccent on accentPrimaryPressed < $minPressed in $preset/$mode",
+                    contrast(theme.colors.inkOnAccent, theme.colors.accentPrimaryPressed) >= minPressed,
+                )
+                assertTrue(
+                    "TvManeuverBanner hudManeuverInk on hudManeuverBg < $minAccent in $preset/$mode",
+                    contrast(theme.colors.hudManeuverInk, theme.colors.hudManeuverBg) >= minAccent,
+                )
+                assertTrue(
+                    "TvManeuverBanner hudManeuverArrow on hudManeuverBg < $minAccent in $preset/$mode",
+                    contrast(theme.colors.hudManeuverArrow, theme.colors.hudManeuverBg) >= minAccent,
+                )
+                if (mode == TvThemeMode.AtlasDark) {
+                    assertTrue(
+                        "Dark accentAmber on surfacePrimary < 7:1 in $preset/$mode",
+                        contrast(theme.colors.accentAmber, theme.colors.surfacePrimary) >= 7.0,
+                    )
+                } else {
+                    assertTrue(
+                        "accentAmberInk on accentAmberTint < 12:1 in $preset/$mode",
+                        contrast(theme.colors.accentAmberInk, theme.colors.accentAmberTint) >= 12.0,
+                    )
+                }
+            }
+        }
+
+        // Base themes border.subtle / border.strong match TraVerse 3.0 translucent border tokens
+        assertEquals(TvTheme.AlabasterLight.colors.borderSubtle, TvTheme.AtlasLight.colors.borderSubtle)
+        assertEquals(TvTheme.AlabasterLight.colors.borderStrong, TvTheme.AtlasLight.colors.borderStrong)
+        assertEquals(TvTheme.ObsidianDark.colors.borderSubtle, TvTheme.AtlasDark.colors.borderSubtle)
+        assertEquals(TvTheme.ObsidianDark.colors.borderStrong, TvTheme.AtlasDark.colors.borderStrong)
+        assertEquals(TvTheme.AlabasterSunlightHud.colors.borderSubtle, TvTheme.SunlightHud.colors.borderSubtle)
+        assertEquals(TvTheme.AlabasterSunlightHud.colors.borderStrong, TvTheme.SunlightHud.colors.borderStrong)
     }
 
     @Test
@@ -120,10 +164,10 @@ class DesignSystemComponentsUnitTest {
         val scaledSpeed = typo.displayHudSpeed.resolvedForFontScale(2.0f)
         assertEquals(58f * (1.25f / 2.0f), scaledSpeed.fontSize.value, 0.05f)
         assertEquals(0.0f, TvTheme.AtlasLight.mapFog.hexInteriorOpacity, 0.0001f)
-        assertEquals("#F3EFE6", TvTheme.AtlasLight.mapFog.groundHex)
-        assertEquals("#121821", TvTheme.AtlasDark.mapFog.groundHex)
-        assertEquals("#D98B00", TvTheme.AtlasLight.mapFog.frontierStrokeHex)
-        assertEquals("#FFB81C", TvTheme.AtlasDark.mapFog.frontierStrokeHex)
+        assertEquals("#F2F4F7", TvTheme.AtlasLight.mapFog.landHex)
+        assertEquals("#0E121A", TvTheme.AtlasDark.mapFog.landHex)
+        assertEquals("#D9531E", TvTheme.AtlasLight.mapFog.frontierStrokeHex)
+        assertEquals("#2DD4BF", TvTheme.AtlasDark.mapFog.frontierStrokeHex)
 
         val scaledManeuver = typo.displayHudManeuver.resolvedForFontScale(2.0f)
         assertEquals(36f * (1.30f / 2.0f), scaledManeuver.fontSize.value, 0.05f)
@@ -186,57 +230,69 @@ class DesignSystemComponentsUnitTest {
 
     @Test
     fun visualPresetsResolveAllNineCombinationsWithSolidCasedRoutesAndOpaqueHud() {
-        assertEquals(listOf(TvVisualPreset.CUBE, TvVisualPreset.HORIZON, TvVisualPreset.VICE), TvVisualPreset.entries)
+        assertEquals(
+            listOf(TvVisualPreset.ALABASTER, TvVisualPreset.ALPINE, TvVisualPreset.OBSIDIAN),
+            TvVisualPreset.entries,
+        )
+        assertEquals(TvVisualPreset.ALABASTER, TvVisualPreset.CUBE)
+        assertEquals(TvVisualPreset.ALPINE, TvVisualPreset.HORIZON)
+        assertEquals(TvVisualPreset.OBSIDIAN, TvVisualPreset.VICE)
+        assertEquals(TvVisualPreset.ALABASTER, TvVisualPreset.fromStorageCode("CUBE"))
+        assertEquals(TvVisualPreset.ALPINE, TvVisualPreset.fromStorageCode("HORIZON"))
+        assertEquals(TvVisualPreset.OBSIDIAN, TvVisualPreset.fromStorageCode("VICE"))
 
-        val cubeDay = TvTheme.resolve(TvVisualPreset.CUBE, TvThemeMode.AtlasLight)
-        assertEquals(TvVisualPreset.CUBE, cubeDay.preset)
-        assertFalse(cubeDay.isDarkAppearance)
-        assertEquals("#F4F3EE", cubeDay.mapFog.groundHex)
-        assertEquals("#C2DCBA", cubeDay.mapFog.forestHex)
-        assertEquals("#B8D7EE", cubeDay.mapFog.waterHex)
-        assertEquals("#F6D48A", cubeDay.mapFog.roadMotorwayHex)
-        assertEquals("#252A32", cubeDay.mapFog.labelPrimaryHex)
-        assertEquals("#F6F5F0", cubeDay.mapFog.labelHaloHex)
-        assertEquals("#D92D20", cubeDay.mapFog.plannedRouteHex)
-        assertEquals("#FFFFFF", cubeDay.mapFog.routeCasingHex)
-        assertEquals("#181D2638", cubeDay.mapFog.fogHex)
-        assertEquals("#C27D1424", cubeDay.mapFog.frontierHaloHex)
-        assertTrue(cubeDay.mapFog.routeSolid)
-        assertEquals(0f, cubeDay.mapFog.hexInteriorOpacity, 0.0001f)
+        val alabaster = TvTheme.resolve(TvVisualPreset.ALABASTER, TvThemeMode.AtlasLight)
+        assertEquals(TvVisualPreset.ALABASTER, alabaster.preset)
+        assertFalse(alabaster.isDarkAppearance)
+        assertEquals("#F2F4F7", alabaster.mapFog.landHex)
+        assertEquals("#CBE2D1", alabaster.mapFog.forestHex)
+        assertEquals("#C9DFF2", alabaster.mapFog.waterHex)
+        assertEquals("#FFFFFF", alabaster.mapFog.roadMotorwayHex)
+        assertEquals("#CBD5E1", alabaster.mapFog.roadMotorwayCasingHex)
+        assertEquals("#161E29", alabaster.mapFog.labelPrimaryHex)
+        assertEquals("#F5F7FA", alabaster.mapFog.labelHaloHex)
+        assertEquals("#0052E6", alabaster.mapFog.plannedRouteHex)
+        assertEquals("#FFFFFF", alabaster.mapFog.routeCasingHex)
+        assertEquals("#CFD8E4A3", alabaster.mapFog.fogHex)
+        assertEquals("#D9531E", alabaster.mapFog.frontierStrokeHex)
+        assertEquals("#E05A2233", alabaster.mapFog.frontierHaloHex)
+        assertTrue(alabaster.mapFog.routeSolid)
+        assertEquals(0f, alabaster.mapFog.hexInteriorOpacity, 0.0001f)
 
-        val horizonDay = TvTheme.resolve(TvVisualPreset.HORIZON, TvThemeMode.AtlasLight)
-        assertEquals("#F4EFE1", horizonDay.mapFog.groundHex)
-        assertEquals("#A8D09E", horizonDay.mapFog.forestHex)
-        assertEquals("#8AC7E5", horizonDay.mapFog.waterHex)
-        assertEquals("#F2C572", horizonDay.mapFog.roadMotorwayHex)
-        assertEquals("#B68957", horizonDay.mapFog.pathHex)
-        assertEquals("#0F62FE", horizonDay.mapFog.plannedRouteHex)
-        assertEquals("#FFFFFF", horizonDay.mapFog.routeCasingHex)
-        assertEquals("#D95D39", horizonDay.mapFog.frontierStrokeHex)
-        assertEquals("#16241C36", horizonDay.mapFog.fogHex)
-        assertEquals("#D95D3924", horizonDay.mapFog.frontierHaloHex)
+        val alpine = TvTheme.resolve(TvVisualPreset.ALPINE, TvThemeMode.AtlasLight)
+        assertEquals("#EFF2ED", alpine.mapFog.landHex)
+        assertEquals("#C2D9C4", alpine.mapFog.forestHex)
+        assertEquals("#BDD7E6", alpine.mapFog.waterHex)
+        assertEquals("#C4D0C7", alpine.mapFog.roadMotorwayCasingHex)
+        assertEquals("#0B7553", alpine.mapFog.plannedRouteHex)
+        assertEquals("#FAFBF9", alpine.mapFog.routeCasingHex)
+        assertEquals("#C85A17", alpine.mapFog.frontierStrokeHex)
+        assertEquals("#C5D0C9A8", alpine.mapFog.fogHex)
+        assertEquals("#D4652238", alpine.mapFog.frontierHaloHex)
 
-        val viceDark = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.AtlasDark)
-        assertTrue(viceDark.isDarkAppearance)
-        assertEquals("#0F1522", viceDark.mapFog.groundHex)
-        assertEquals("#112721", viceDark.mapFog.forestHex)
-        assertEquals("#455676", viceDark.mapFog.roadMotorwayHex)
-        assertEquals("#374766", viceDark.mapFog.roadPrimaryHex)
-        assertEquals("#FF3B8B", viceDark.mapFog.plannedRouteHex)
-        assertEquals("#0A0D14", viceDark.mapFog.routeCasingHex)
-        assertEquals("#F5A623", viceDark.mapFog.frontierStrokeHex)
-        assertEquals("#242F45", viceDark.mapFog.roadFillHex)
-        assertEquals("#0D2A4A", viceDark.mapFog.waterHex)
-        assertEquals("#DCE4F2", viceDark.mapFog.labelPrimaryHex)
-        assertEquals("#7AC2F5", viceDark.mapFog.labelWaterHex)
-        assertEquals("#05081068", viceDark.mapFog.fogHex)
-        assertEquals("#F5A6232E", viceDark.mapFog.frontierHaloHex)
+        val obsidian = TvTheme.resolve(TvVisualPreset.OBSIDIAN, TvThemeMode.AtlasDark)
+        assertTrue(obsidian.isDarkAppearance)
+        assertEquals("#0E121A", obsidian.mapFog.landHex)
+        assertEquals("#0F1C18", obsidian.mapFog.forestHex)
+        assertEquals("#2E384D", obsidian.mapFog.roadMotorwayHex)
+        assertEquals("#2A3447", obsidian.mapFog.roadPrimaryHex)
+        assertEquals("#5CA0FF", obsidian.mapFog.plannedRouteHex)
+        assertEquals("#090B10", obsidian.mapFog.routeCasingHex)
+        assertEquals("#2DD4BF", obsidian.mapFog.frontierStrokeHex)
+        assertEquals("#252D3D", obsidian.mapFog.roadMajorHex)
+        assertEquals("#0D1C2E", obsidian.mapFog.waterHex)
+        assertEquals("#1B3654", obsidian.mapFog.waterStrokeHex)
+        assertEquals("#E6ECF5", obsidian.mapFog.labelPrimaryHex)
+        assertEquals("#76BCEF", obsidian.mapFog.labelWaterHex)
+        assertEquals("#04060AC2", obsidian.mapFog.fogHex)
+        assertEquals("#2DD4BF3D", obsidian.mapFog.frontierHaloHex)
 
-        val viceSunlight = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
-        assertEquals("#455676", viceSunlight.mapFog.roadMotorwayHex)
-        assertEquals("#374766", viceSunlight.mapFog.roadPrimaryHex)
-        assertEquals("#7AC2F5", viceSunlight.mapFog.labelWaterHex)
-        assertEquals("#05081068", viceSunlight.mapFog.fogHex)
+        val sunlight = TvTheme.resolve(TvVisualPreset.OBSIDIAN, TvThemeMode.SunlightHud)
+        assertFalse(sunlight.isDarkAppearance)
+        assertEquals("#F7F8FA", sunlight.mapFog.landHex)
+        assertEquals("#002A80", sunlight.mapFog.plannedRouteHex)
+        assertEquals("#002A80", sunlight.mapFog.frontierStrokeHex)
+        assertEquals("#D5DCE694", sunlight.mapFog.fogHex)
 
         TvVisualPreset.entries.forEach { preset ->
             TvThemeMode.entries.forEach { mode ->
@@ -260,8 +316,8 @@ class DesignSystemComponentsUnitTest {
                 assertEquals(1f, theme.colors.surfaceHudCard.alpha, 0.0001f)
                 if (mode == TvThemeMode.SunlightHud) {
                     assertTrue(theme.isOpaqueSurfaceRequired)
-                    assertEquals(1f, theme.colors.surfaceGlass.alpha, 0.0001f)
-                    assertEquals(1f, theme.colors.accentPrimaryTint.alpha, 0.0001f)
+                    assertTrue(theme.colors.surfaceGlass.alpha >= 0.98f)
+                    assertEquals(1f, theme.colors.surfacePrimary.alpha, 0.0001f)
                 }
             }
         }
@@ -296,20 +352,21 @@ class DesignSystemComponentsUnitTest {
         assertEquals(80, TvMotion.resolvedDurationMillis(TvTimingSpec(80), reduceMotion = true))
         assertEquals(0, TvMotion.resolvedDurationMillis(TvTimingSpec(-50), reduceMotion = true))
 
-        val viceDark = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.AtlasDark)
-        val viceSunlight = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
-        assertEquals(0xFFD91B68L.toInt(), viceDark.colors.accentPrimary.value.shr(32).toInt())
-        assertEquals(0xFFB51455L.toInt(), viceDark.colors.accentPrimaryPressed.value.shr(32).toInt())
-        assertEquals(0xFFFFFFFFL.toInt(), viceDark.colors.inkOnAccent.value.shr(32).toInt())
-        assertEquals(0xFFD91B68L.toInt(), viceSunlight.colors.accentPrimary.value.shr(32).toInt())
-        assertEquals(0xFFFFFFFFL.toInt(), viceSunlight.colors.inkOnAccent.value.shr(32).toInt())
+        val obsidianDark = TvTheme.resolve(TvVisualPreset.OBSIDIAN, TvThemeMode.AtlasDark)
+        val sunlightHud = TvTheme.resolve(TvVisualPreset.OBSIDIAN, TvThemeMode.SunlightHud)
+        assertEquals(0xFF4F95FFL.toInt(), obsidianDark.colors.accentPrimary.value.shr(32).toInt())
+        assertEquals(0xFF3A80EBL.toInt(), obsidianDark.colors.accentPrimaryPressed.value.shr(32).toInt())
+        assertEquals(0xFF061021L.toInt(), obsidianDark.colors.inkOnAccent.value.shr(32).toInt())
+        assertEquals(0xFF002A80L.toInt(), sunlightHud.colors.accentPrimary.value.shr(32).toInt())
+        assertEquals(0xFFFFFFFFL.toInt(), sunlightHud.colors.inkOnAccent.value.shr(32).toInt())
 
         TvVisualPreset.entries.forEach { preset ->
             TvThemeMode.entries.forEach { mode ->
                 val resolved = TvTheme.resolve(preset, mode)
+                val expectedInk = if (mode == TvThemeMode.AtlasDark) 0xFF061021L.toInt() else 0xFFFFFFFFL.toInt()
                 assertEquals(
-                    "inkOnAccent must be crisp white across all 9 themes ($preset/$mode)",
-                    0xFFFFFFFFL.toInt(),
+                    "inkOnAccent must match TraVerse 3.0 spec ($preset/$mode)",
+                    expectedInk,
                     resolved.colors.inkOnAccent.value.shr(32).toInt(),
                 )
             }

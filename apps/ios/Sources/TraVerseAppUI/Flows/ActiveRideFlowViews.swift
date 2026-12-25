@@ -1475,9 +1475,9 @@ public struct PostRideShareCardView: View {
         )
         let cardTheme: TvTheme = {
             switch store.postRide.postcardThemePreset {
-            case .cube: return TvTheme.cubeLight
-            case .horizon: return TvTheme.horizonLight
-            case .vice: return TvTheme.viceDark
+            case .alabaster: return TvTheme.alabasterLight
+            case .alpine: return TvTheme.alpineLight
+            case .obsidian: return TvTheme.obsidianDark
             }
         }()
 
@@ -1552,9 +1552,9 @@ public struct PostRideShareCardView: View {
         guard store.postRide.exportConfirmed else { return }
         let selectedTheme: TvTheme = {
             switch store.postRide.postcardThemePreset {
-            case .cube: return TvTheme.cubeLight
-            case .horizon: return TvTheme.horizonLight
-            case .vice: return TvTheme.viceDark
+            case .alabaster: return TvTheme.alabasterLight
+            case .alpine: return TvTheme.alpineLight
+            case .obsidian: return TvTheme.obsidianDark
             }
         }()
         guard let pngURL = Self.renderPostcardPng(store: store, theme: selectedTheme) else {
@@ -1658,9 +1658,9 @@ private struct PostcardStylePresetPicker: View {
     let onSelect: (TvVisualPreset) -> Void
 
     private static let presets: [(TvVisualPreset, String)] = [
-        (.cube, "Cube"),
-        (.horizon, "Horizon"),
-        (.vice, "Vice"),
+        (.alabaster, "Alabaster"),
+        (.alpine, "Alpine"),
+        (.obsidian, "Obsidian"),
     ]
 
     var body: some View {

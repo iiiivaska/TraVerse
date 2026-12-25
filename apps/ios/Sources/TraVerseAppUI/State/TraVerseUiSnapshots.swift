@@ -41,18 +41,47 @@ public enum TraVerseBuildEntitlementPolicy {
 
 public enum TraVerseVisualThemeSelection: String, CaseIterable, Codable, Identifiable, Sendable, Equatable, Hashable {
     case auto
-    case cube
-    case horizon
-    case vice
+    case alabaster
+    case alpine
+    case obsidian
+
+    // Backward-compatible TraVerse 2.0 aliases (Cube -> Alabaster, Horizon -> Alpine, Vice -> Obsidian)
+    public static let cube: TraVerseVisualThemeSelection = .alabaster
+    public static let horizon: TraVerseVisualThemeSelection = .alpine
+    public static let vice: TraVerseVisualThemeSelection = .obsidian
+
+    public static func fromStorageCode(_ raw: String?) -> TraVerseVisualThemeSelection? {
+        guard let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else { return nil }
+        switch normalized {
+        case "auto": return .auto
+        case "alabaster", "cube": return .alabaster
+        case "alpine", "horizon": return .alpine
+        case "obsidian", "vice": return .obsidian
+        default: return nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let resolved = TraVerseVisualThemeSelection.fromStorageCode(raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown TraVerseVisualThemeSelection value: \(raw)"
+            )
+        }
+        self = resolved
+    }
 
     public var id: String { rawValue }
 
     public var displayNameRu: String {
         switch self {
         case .auto: return "Авто"
-        case .cube: return "Cube"
-        case .horizon: return "Horizon"
-        case .vice: return "Vice"
+        case .alabaster: return "Alabaster"
+        case .alpine: return "Alpine"
+        case .obsidian: return "Obsidian"
         }
     }
 }
@@ -862,7 +891,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
         cityPercentBeforeTenths: Double = 18.9,
         cityPercentAfterTenths: Double = 19.2,
         overdueMaintenanceMessage: String? = nil,
-        postcardThemePreset: TvVisualPreset = .cube
+        postcardThemePreset: TvVisualPreset = .alabaster
     ) {
         self.isLoading = isLoading
         self.isPreparingExport = isPreparingExport

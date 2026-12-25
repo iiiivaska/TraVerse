@@ -40,9 +40,11 @@ final class WorldOverviewAndPackManagerTests: XCTestCase {
             XCTAssertLessThan(regionalGroundIdx, regionalWaterIdx)
             XCTAssertLessThan(regionalWaterIdx, buildingsIdx)
 
-            // Overview layers must have NO maxzoom cap so MapLibre overzooms z6 everywhere outside packBBox.
+            // Overview layers (including overview-places) must have NO maxzoom cap so MapLibre overzooms z6 everywhere
+            // outside packBBox and when no regional pack is installed; regional place-city naturally wins inside packBBox.
             for layer in layers where (layer["source"] as? String) == "overview" {
-                XCTAssertNil(layer["maxzoom"], "Overview layer \(layer["id"] ?? "") must not cap maxzoom")
+                let id = layer["id"] as? String ?? ""
+                XCTAssertNil(layer["maxzoom"], "Overview layer \(id) must not cap maxzoom")
             }
 
             // regional-ground covers coarse z6 vectors strictly inside packBBox at minzoom 7.

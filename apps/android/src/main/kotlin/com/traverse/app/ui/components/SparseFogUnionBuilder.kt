@@ -97,9 +97,13 @@ internal object SparseFogUnionBuilder {
     const val CELL_RADIUS_METERS: Double = 92.0
     const val SIMPLIFY_TOLERANCE_METERS: Double = 2.5
     const val HEX_INTERIOR_OPACITY: Float = 0.0f
-    const val FRONTIER_STROKE_WIDTH_DP: Float = 2.0f
-    const val FRONTIER_HALO_WIDTH_DP: Float = 5.0f
-    const val FRONTIER_HALO_BLUR_DP: Float = 3.0f
+    const val FRONTIER_STROKE_WIDTH_MIN_DP: Float = 1.4f
+    const val FRONTIER_STROKE_WIDTH_MAX_DP: Float = 2.2f
+    const val FRONTIER_STROKE_WIDTH_DP: Float = 2.2f
+    const val FRONTIER_HALO_WIDTH_MIN_DP: Float = 4.0f
+    const val FRONTIER_HALO_WIDTH_MAX_DP: Float = 7.0f
+    const val FRONTIER_HALO_WIDTH_DP: Float = 7.0f
+    const val FRONTIER_HALO_BLUR_DP: Float = 4.0f
 
     const val SOURCE_FOG_MASK_ID: String = "fog-union-mask"
     const val LAYER_FOG_MASK_ID: String = "fog-union-mask"

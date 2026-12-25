@@ -4,16 +4,16 @@
     "dock": {
       "figmaStyle": "Elevation/Dock",
       "$type": "shadow",
-      "$description": "Tactile bottom sheet elevation above map canvas",
+      "$description": "Floating glass tab dock and bottom sheet elevation above map canvas",
       "offsetX": 0,
       "offsetY": -4,
-      "blurRadius": 20,
+      "blurRadius": 28,
       "spread": 0,
       "androidElevationDp": 8,
-      "shadowColor": "#0A0C0F",
+      "shadowColor": "#0D1117",
       "opacity": {
-        "atlas-light": 0.08,
-        "atlas-dark": 0.36,
+        "atlas-light": 0.11,
+        "atlas-dark": 0.48,
         "sunlight-hud": 0.0
       },
       "sunlightBorderWidth": 2
@@ -21,16 +21,16 @@
     "floating-control": {
       "figmaStyle": "Elevation/FloatingControl",
       "$type": "shadow",
-      "$description": "Floating map chip, recenter button, and HUD pill elevation",
+      "$description": "Floating map chip, recenter stack, and top status pill elevation",
       "offsetX": 0,
       "offsetY": 4,
-      "blurRadius": 12,
+      "blurRadius": 16,
       "spread": 0,
       "androidElevationDp": 6,
-      "shadowColor": "#0A0C0F",
+      "shadowColor": "#0D1117",
       "opacity": {
-        "atlas-light": 0.12,
-        "atlas-dark": 0.44,
+        "atlas-light": 0.09,
+        "atlas-dark": 0.42,
         "sunlight-hud": 0.0
       },
       "sunlightBorderWidth": 2
@@ -38,16 +38,16 @@
     "card-subtle": {
       "figmaStyle": "Elevation/CardSubtle",
       "$type": "shadow",
-      "$description": "Subtle card lift inside matte sheets",
+      "$description": "Subtle daylight card lift; zero muddy dark shadows in Obsidian night mode",
       "offsetX": 0,
-      "offsetY": 1,
-      "blurRadius": 4,
+      "offsetY": 2,
+      "blurRadius": 12,
       "spread": 0,
       "androidElevationDp": 2,
-      "shadowColor": "#0A0C0F",
+      "shadowColor": "#0D1117",
       "opacity": {
         "atlas-light": 0.05,
-        "atlas-dark": 0.24,
+        "atlas-dark": 0.0,
         "sunlight-hud": 0.0
       },
       "sunlightBorderWidth": 1
@@ -58,7 +58,7 @@
       "minIosVersion": "26.0",
       "swiftApi": "glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius))",
       "tintOpacity": 0.16,
-      "borderToken": "border/subtle",
+      "borderToken": "surface/glass-border",
       "allowedInSunlightHud": false,
       "allowedWithReduceTransparency": false
     },
@@ -67,13 +67,13 @@
       "maxIosVersion": "25.9",
       "swiftApi": ".ultraThinMaterial",
       "tintOpacity": 0.22,
-      "borderToken": "border/subtle",
+      "borderToken": "surface/glass-border",
       "allowedInSunlightHud": false,
       "allowedWithReduceTransparency": false
     },
     "reduceTransparencyFallback": {
-      "surfaceToken": "surface/dock",
-      "cardSurfaceToken": "surface/card",
+      "surfaceToken": "surface/primary",
+      "cardSurfaceToken": "surface/primary",
       "borderToken": "border/strong",
       "opacity": 1.0,
       "allowedInSunlightHud": true,

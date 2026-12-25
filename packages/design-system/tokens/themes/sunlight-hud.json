@@ -9,125 +9,125 @@
   },
   "surface": {
     "base": {
-      "$value": "{color.primitives.porcelain.0}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
-      "$description": "Strictly opaque pure white screen background for direct sunlight"
+      "$description": "Strictly opaque pure white screen canvas for direct sunlight (21:1)"
     },
     "dock": {
-      "$value": "{color.primitives.porcelain.0}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
-      "$description": "Strictly opaque matte dock surface for handlebar readability"
+      "$description": "Strictly opaque white dock surface for handlebar readability"
     },
     "card": {
-      "$value": "{color.primitives.porcelain.100}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
-      "$description": "Strictly opaque nested telemetry card surface"
+      "$description": "Strictly opaque primary card surface"
     },
     "elevated": {
-      "$value": "{color.primitives.porcelain.200}",
+      "$value": "{color.primitives.alabaster.100}",
       "$type": "color",
       "$description": "Strictly opaque raised HUD control surface"
     },
     "inverse-pill": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.1000}",
       "$type": "color",
-      "$description": "Strictly opaque maximum-contrast inverted capsule header"
+      "$description": "Strictly opaque pure black inverted capsule header"
     },
     "atlas-dock": {
-      "$value": "{color.primitives.porcelain.0}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
       "$description": "Strictly opaque white HUD dock surface"
     },
     "atlas-card": {
-      "$value": "{color.primitives.atlas.paper-card}",
+      "$value": "{color.primitives.alabaster.100}",
       "$type": "color",
-      "$description": "Strictly opaque warm paper HUD card surface"
+      "$description": "Strictly opaque elevated HUD card surface"
     }
   },
   "border": {
     "subtle": {
-      "$value": "{color.primitives.porcelain.400}",
+      "$value": "{color.primitives.border.sunlight-subtle}",
       "$type": "color",
-      "$description": "Strengthened hairline divider readable under direct sun"
+      "$description": "Strengthened hairline divider readable under direct sun (#000000 18%)"
     },
     "strong": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.1000}",
       "$type": "color",
-      "$description": "Maximum-contrast bezel outline for handlebar HUD controls"
+      "$description": "Maximum-contrast pure black bezel outline for handlebar HUD controls"
     },
     "focus": {
-      "$value": "{color.primitives.cobalt.600}",
+      "$value": "{color.primitives.cobalt.800}",
       "$type": "color",
-      "$description": "High-contrast control focus ring"
+      "$description": "High-contrast deep cobalt control focus ring"
     },
     "atlas-subtle": {
-      "$value": "{color.primitives.slate.900}",
+      "$value": "{color.primitives.border.sunlight-subtle}",
       "$type": "color",
-      "$description": "High-contrast bezel border for sunlight HUD"
+      "$description": "Sunlight HUD subtle hairline border (#000000 18%)"
     }
   },
   "ink": {
     "primary": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.1000}",
       "$type": "color",
-      "$description": "Maximum-contrast primary ink (>= 17:1 on white/card surfaces)"
+      "$description": "Maximum-contrast pure black primary ink (21.00:1 on white)"
     },
     "secondary": {
-      "$value": "{color.primitives.slate.700}",
+      "$value": "{color.primitives.titanium.750}",
       "$type": "color",
-      "$description": "High-contrast sunlight secondary ink (>= 12:1 on base/card)"
+      "$description": "High-contrast sunlight secondary ink (15.59:1 AAA)"
     },
     "muted": {
-      "$value": "{color.primitives.slate.600}",
+      "$value": "{color.primitives.titanium.700}",
       "$type": "color",
-      "$description": "High-contrast sunlight label ink (>= 7:1 AAA on base/card)"
+      "$description": "High-contrast sunlight tertiary ink (12.20:1 AAA)"
     },
     "inverse": {
-      "$value": "{color.primitives.porcelain.0}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
-      "$description": "Pure white ink on maximum-contrast inverse capsule (>= 19:1)"
+      "$description": "Pure white ink on pure black inverse capsule (21.00:1)"
     },
     "on-accent": {
-      "$value": "{color.primitives.porcelain.0}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
-      "$description": "Foreground ink on cobalt, emerald, and vermilion accent fills"
+      "$description": "Pure white ink on deep cobalt sunlight accent (12.78:1 AAA)"
     }
   },
   "accent": {
     "amber": {
-      "$value": "{color.primitives.amber.500}",
+      "$value": "{color.primitives.mandarin.800}",
       "$type": "color",
-      "$description": "Strictly opaque instrument amber HUD maneuver banner and pause fill"
+      "$description": "Strictly opaque sunlight warning amber (7.80:1)"
     },
     "amber-ink": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.1000}",
       "$type": "color",
-      "$description": "Deep graphite ink on instrument amber banner (WCAG AAA 9.64:1)"
+      "$description": "Pure black ink on soft sunlight warning surface"
     },
     "amber-tint": {
-      "$value": "{color.primitives.amber.50}",
+      "$value": "{color.primitives.mandarin.50}",
       "$type": "color",
-      "$description": "Strictly opaque amber callout surface tint"
+      "$description": "Strictly opaque sunlight warning surface tint"
     },
     "amber-border": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.1000}",
       "$type": "color",
-      "$description": "High-contrast bezel border around sunlight amber callouts"
+      "$description": "High-contrast pure black border around sunlight callouts"
     },
     "corridor": {
-      "$value": "{color.primitives.cobalt.600}",
+      "$value": "{color.primitives.cobalt.800}",
       "$type": "color",
-      "$description": "Explored corridor and hex discovery primary accent"
+      "$description": "Deep cobalt cockpit primary action and route accent (12.78:1)"
     },
     "cobalt-tint": {
       "$value": "{color.primitives.cobalt.50}",
       "$type": "color",
-      "$description": "Strictly opaque cobalt callout surface tint"
+      "$description": "Strictly opaque sunlight cobalt surface tint"
     },
     "record-green": {
-      "$value": "{color.primitives.emerald.600}",
+      "$value": "{color.primitives.emerald.800}",
       "$type": "color",
-      "$description": "Active 1Hz WAL recording and offline-ready status indicator"
+      "$description": "Deep emerald healthy status and cycleway accent (9.96:1)"
     },
     "record-green-tint": {
       "$value": "{color.primitives.emerald.50}",
@@ -135,123 +135,123 @@
       "$description": "Strictly opaque emerald status surface tint"
     },
     "timer-red": {
-      "$value": "{color.primitives.vermilion.600}",
+      "$value": "{color.primitives.crimson.800}",
       "$type": "color",
-      "$description": "Timer, anomaly warning, and GPS-loss alert accent"
+      "$description": "Deep crimson sunlight danger accent (11.44:1)"
     },
     "timer-red-tint": {
-      "$value": "{color.primitives.vermilion.50}",
+      "$value": "{color.primitives.crimson.50}",
       "$type": "color",
-      "$description": "Strictly opaque vermilion alert surface tint"
+      "$description": "Strictly opaque danger status surface tint"
     }
   },
   "map": {
     "fog": {
       "$value": "{color.primitives.fog.sunlight}",
       "$type": "color",
-      "$description": "Unified GPU fog overlay tint at 72% opacity for sunlight legibility"
+      "$description": "Sunlight HUD mineral Frontier Veil overlay at 58% opacity"
     },
     "route-highlight": {
-      "$value": "{color.primitives.amber.500}",
+      "$value": "{color.primitives.cobalt.800}",
       "$type": "color",
-      "$description": "High-visibility dashed route highlight stroke on sunlight map"
+      "$description": "High-visibility solid deep cobalt route stroke on sunlight map"
     },
     "privacy-zone": {
       "$value": "{color.primitives.privacy.light}",
       "$type": "color",
-      "$description": "Privacy mask overlay tint at 22% opacity for map canvas"
+      "$description": "Privacy mask overlay tint for sunlight map canvas"
     },
     "corridor-stroke": {
-      "$value": "{color.primitives.cobalt.600}",
+      "$value": "{color.primitives.cobalt.800}",
       "$type": "color",
-      "$description": "Explored corridor outline stroke on map canvas"
+      "$description": "Deep cobalt explored corridor outline stroke"
     },
     "ground": {
-      "$value": "{color.primitives.atlas.paper-ground}",
+      "$value": "{color.primitives.atlas.land-sunlight}",
       "$type": "color",
-      "$description": "Warm paper topographic basemap background"
+      "$description": "Sunlight HUD crisp mineral basemap land"
     },
     "park": {
-      "$value": "{color.primitives.atlas.park-light}",
+      "$value": "{color.primitives.atlas.park-sunlight}",
       "$type": "color",
-      "$description": "Parks, greens, and woodland fill"
+      "$description": "Sunlight HUD park fill"
     },
     "water": {
-      "$value": "{color.primitives.atlas.water-light}",
+      "$value": "{color.primitives.atlas.water-sunlight}",
       "$type": "color",
-      "$description": "Rivers, canals, and lakes fill"
+      "$description": "Sunlight HUD crisp river and lake fill"
     },
     "water-stroke": {
-      "$value": "{color.primitives.atlas.water-stroke-light}",
+      "$value": "{color.primitives.atlas.water-stroke-sunlight}",
       "$type": "color",
-      "$description": "Water shoreline casing stroke"
+      "$description": "Sunlight HUD water shoreline outline"
     },
     "road-fill": {
-      "$value": "{color.primitives.porcelain.0}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
-      "$description": "Primary and secondary road fill"
+      "$description": "Sunlight HUD crisp white major road fill"
     },
     "road-casing": {
-      "$value": "{color.primitives.atlas.road-casing-light}",
+      "$value": "{color.primitives.atlas.road-casing-sunlight}",
       "$type": "color",
-      "$description": "Sun-readable road casing outline"
+      "$description": "Sunlight HUD high-contrast road casing"
     },
     "cycleway": {
-      "$value": "{color.primitives.atlas.cycleway-light}",
+      "$value": "{color.primitives.emerald.800}",
       "$type": "color",
-      "$description": "Dashed cycleway and cycling lane stroke"
+      "$description": "Sunlight HUD opaque deep emerald cycleway stroke"
     },
     "contour": {
-      "$value": "{color.primitives.atlas.contour-light}",
+      "$value": "{color.primitives.atlas.contour-sunlight}",
       "$type": "color",
-      "$description": "Topographic relief contour line at 55% opacity"
+      "$description": "Sunlight HUD topographic relief contour at 55% opacity"
     },
     "frontier-stroke": {
-      "$value": "{color.primitives.atlas.frontier-light}",
+      "$value": "{color.primitives.cobalt.800}",
       "$type": "color",
-      "$description": "Outer frontier boundary stroke on revealed fog perimeter"
+      "$description": "Sunlight HUD deep cobalt opaque fog frontier stroke"
     },
     "frontier-halo": {
-      "$value": "{color.primitives.atlas.frontier-halo-light}",
+      "$value": "{color.primitives.atlas.frontier-glow-sunlight}",
       "$type": "color",
-      "$description": "Soft outer amber halo along fog frontier"
+      "$description": "Sunlight HUD directional fog frontier glow at 18% opacity"
     },
     "track": {
-      "$value": "{color.primitives.slate.900}",
+      "$value": "{color.primitives.titanium.1000}",
       "$type": "color",
-      "$description": "Recorded and active track stroke"
+      "$description": "Sunlight HUD pure black recorded track stroke"
     },
     "planned-route": {
-      "$value": "{color.primitives.atlas.route-light}",
+      "$value": "{color.primitives.cobalt.800}",
       "$type": "color",
-      "$description": "Dashed planned exploration route into fog"
+      "$description": "Sunlight HUD solid deep cobalt planned route stroke"
     },
     "hex-interior-opacity": {
       "$value": 0.0,
       "$type": "number",
-      "$description": "Zero interior H3 grid opacity inside revealed area (frontier-only boundary rule)"
+      "$description": "Zero interior cell grid opacity inside revealed area"
     }
   },
   "hud": {
     "maneuver-bg": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.cobalt.800}",
       "$type": "color",
-      "$description": "Strictly opaque amber turn maneuver banner background"
+      "$description": "Sunlight HUD deep cobalt Odin maneuver banner (12.78:1)"
     },
     "maneuver-ink": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.alabaster.0}",
       "$type": "color",
-      "$description": "Maximum-contrast ink on maneuver banner"
+      "$description": "Pure white ink on deep cobalt Odin maneuver banner (12.78:1)"
     },
     "timer-red": {
-      "$value": "{color.primitives.vermilion.600}",
+      "$value": "{color.primitives.crimson.800}",
       "$type": "color",
-      "$description": "High-legibility red ride timer readout"
+      "$description": "Sunlight HUD high-contrast danger readout (11.44:1)"
     },
     "metric-accent": {
-      "$value": "{color.primitives.atlas.metric-amber-light}",
+      "$value": "{color.primitives.mandarin.900}",
       "$type": "color",
-      "$description": "Amber HUD secondary metric highlight"
+      "$description": "Sunlight HUD high-contrast secondary exploration delta (7.32:1)"
     }
   }
 }

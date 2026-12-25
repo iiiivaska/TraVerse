@@ -1552,14 +1552,14 @@ private fun TraVerseThemePreviewTile(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    val cubePreview = remember { TvTheme.resolve(TvVisualPreset.CUBE) }
-    val vicePreview = remember { TvTheme.resolve(TvVisualPreset.VICE) }
+    val cubePreview = remember { TvTheme.resolve(TvVisualPreset.ALABASTER) }
+    val vicePreview = remember { TvTheme.resolve(TvVisualPreset.OBSIDIAN) }
     val previewTheme = remember(selection) {
         when (selection) {
             AppThemeSelection.AUTO -> cubePreview
-            AppThemeSelection.CUBE -> cubePreview
-            AppThemeSelection.HORIZON -> TvTheme.resolve(TvVisualPreset.HORIZON)
-            AppThemeSelection.VICE -> vicePreview
+            AppThemeSelection.ALABASTER -> cubePreview
+            AppThemeSelection.ALPINE -> TvTheme.resolve(TvVisualPreset.ALPINE)
+            AppThemeSelection.OBSIDIAN -> vicePreview
         }
     }
     Column(

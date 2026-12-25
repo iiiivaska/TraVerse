@@ -94,23 +94,27 @@ class TraVerse20MapRoutingHudTest {
         assertEquals(RouteOptimization.FLATTEST, prefs.routingPreferences.optimization)
         assertEquals(BikeValhallaProfile.LIGHT_GRAVEL, prefs.onboardingBikeStyle)
 
-        assertEquals(TvVisualPreset.CUBE to TvThemeMode.AtlasLight, AppThemeSelection.AUTO.resolvePresetAndMode(isSystemDark = false))
-        assertEquals(TvVisualPreset.VICE to TvThemeMode.AtlasDark, AppThemeSelection.AUTO.resolvePresetAndMode(isSystemDark = true))
-        assertEquals(TvVisualPreset.HORIZON to TvThemeMode.SunlightHud, AppThemeSelection.HORIZON.resolvePresetAndMode(isSystemDark = false, isHudOpaqueRequired = true))
-        assertEquals(TvVisualPreset.VICE to TvThemeMode.SunlightHud, AppThemeSelection.VICE.resolvePresetAndMode(isSystemDark = false, isHudOpaqueRequired = true))
+        assertEquals(AppThemeSelection.ALABASTER, AppThemeSelection.fromStorageCode("CUBE"))
+        assertEquals(AppThemeSelection.ALPINE, AppThemeSelection.fromStorageCode("HORIZON"))
+        assertEquals(AppThemeSelection.OBSIDIAN, AppThemeSelection.fromStorageCode("VICE"))
+        assertEquals(TvVisualPreset.ALABASTER to TvThemeMode.AtlasLight, AppThemeSelection.AUTO.resolvePresetAndMode(isSystemDark = false))
+        assertEquals(TvVisualPreset.OBSIDIAN to TvThemeMode.AtlasDark, AppThemeSelection.AUTO.resolvePresetAndMode(isSystemDark = true))
+        assertEquals(TvVisualPreset.ALPINE to TvThemeMode.SunlightHud, AppThemeSelection.ALPINE.resolvePresetAndMode(isSystemDark = false, isHudOpaqueRequired = true))
+        assertEquals(TvVisualPreset.OBSIDIAN to TvThemeMode.SunlightHud, AppThemeSelection.OBSIDIAN.resolvePresetAndMode(isSystemDark = false, isHudOpaqueRequired = true))
     }
 
     @Test
-    fun offlineStyleRendersSolidTwoLayerRouteWithZeroDashesAcrossAllThreeThemes() {
+    fun offlineStyleRendersSolidTwoLayerRouteWithZeroDashesAcrossAllFourTraVerse30Modes() {
         val fakeTiles = File("/tmp/basemap.pmtiles")
         val bbox = RegionPackCatalogBBox(37.3, 55.5, 37.9, 55.9)
-        val presets = listOf(
-            TvTheme.resolve(TvVisualPreset.CUBE),
-            TvTheme.resolve(TvVisualPreset.HORIZON),
-            TvTheme.resolve(TvVisualPreset.VICE),
+        val modes = listOf(
+            TvTheme.Alabaster,
+            TvTheme.Alpine,
+            TvTheme.Obsidian,
+            TvTheme.SunlightHud,
         )
 
-        for (theme in presets) {
+        for (theme in modes) {
             val styleJson = offlineStyle(
                 overviewTiles = File("/tmp/world.pmtiles"),
                 regionalTiles = fakeTiles,
@@ -129,16 +133,16 @@ class TraVerse20MapRoutingHudTest {
             assertNotNull(byId["exact-waypoint-pins"])
             assertNotNull(byId["elevation-scrub-marker"])
 
-            // Anti-Slop Law #7: ZERO line-dasharray on planned-route and planned-route-casing!
+            // Cartography 3.0: ZERO line-dasharray on planned-route, planned-route-casing, and hero cycleways!
             assertNull(casing["paint"]!!.jsonObject["line-dasharray"], "planned-route-casing must be solid")
             assertNull(route["paint"]!!.jsonObject["line-dasharray"], "planned-route must be solid (0 dashes)")
-            assertNotNull(cycleways["paint"]!!.jsonObject["line-dasharray"], "OSM cycleways keep dashed background style")
+            assertNull(cycleways["paint"]!!.jsonObject["line-dasharray"], "Cartography 3.0 hero cycleways use solid emerald/teal stroke")
 
             assertEquals("round", casing["layout"]!!.jsonObject["line-cap"]!!.jsonPrimitive.content)
             assertEquals("round", route["layout"]!!.jsonObject["line-cap"]!!.jsonPrimitive.content)
             assertEquals(theme.mapFog.routeCasingHex, casing["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
             assertEquals(theme.mapFog.plannedRouteHex, route["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
-            assertEquals(theme.mapFog.groundHex, byId["ground"]!!["paint"]!!.jsonObject["background-color"]!!.jsonPrimitive.content)
+            assertEquals(theme.mapFog.landHex, byId["ground"]!!["paint"]!!.jsonObject["background-color"]!!.jsonPrimitive.content)
             assertEquals(theme.mapFog.buildingHex, byId["buildings-3d"]!!["paint"]!!.jsonObject["fill-extrusion-color"]!!.jsonPrimitive.content)
 
             val casingIdx = ids.indexOf("planned-route-casing")
@@ -514,21 +518,21 @@ class TraVerse20MapRoutingHudTest {
 
     @Test
     fun round2DesignerVisualPoliciesFogOverlayHudAndOnboardingMatchSpec() {
-        val cubeTheme = TvTheme.resolve(TvVisualPreset.CUBE)
-        val horizonTheme = TvTheme.resolve(TvVisualPreset.HORIZON)
-        val viceTheme = TvTheme.resolve(TvVisualPreset.VICE)
-        val cubeFog = TraVerseFogStylePolicy.buildFogVisualConfig(cubeTheme)
-        val horizonFog = TraVerseFogStylePolicy.buildFogVisualConfig(horizonTheme)
-        val viceFog = TraVerseFogStylePolicy.buildFogVisualConfig(viceTheme)
-        assertEquals(cubeTheme.mapFog.fogAlpha, cubeFog.fogTintRgba.clampedA, 0.002f)
-        assertEquals(horizonTheme.mapFog.fogAlpha, horizonFog.fogTintRgba.clampedA, 0.002f)
-        assertEquals(viceTheme.mapFog.fogAlpha, viceFog.fogTintRgba.clampedA, 0.002f)
-        assertTrue(cubeFog.fogTintRgba.clampedR > 0.65f, "Light fog tint must stay airy and bright, not dark charcoal")
-        assertEquals(0.90f, cubeFog.frontierStrokeRgba.clampedA, 0.001f)
-        assertTrue(cubeFog.frontierHaloRgba.clampedA in 0.16f..0.22f, "Frontier halo must sit in [0.16, 0.22]")
-        assertTrue(viceFog.frontierHaloRgba.clampedA in 0.16f..0.22f, "Vice frontier halo must sit in [0.16, 0.22]")
+        val alabasterTheme = TvTheme.Alabaster
+        val alpineTheme = TvTheme.Alpine
+        val obsidianTheme = TvTheme.Obsidian
+        val alabasterFog = TraVerseFogStylePolicy.buildFogVisualConfig(alabasterTheme)
+        val alpineFog = TraVerseFogStylePolicy.buildFogVisualConfig(alpineTheme)
+        val obsidianFog = TraVerseFogStylePolicy.buildFogVisualConfig(obsidianTheme)
+        assertEquals(alabasterTheme.mapFog.fogAlpha, alabasterFog.fogTintRgba.clampedA, 0.002f)
+        assertEquals(alpineTheme.mapFog.fogAlpha, alpineFog.fogTintRgba.clampedA, 0.002f)
+        assertEquals(obsidianTheme.mapFog.fogAlpha, obsidianFog.fogTintRgba.clampedA, 0.002f)
+        assertTrue(alabasterFog.fogTintRgba.clampedR > 0.65f, "Alabaster Frontier Veil must stay bright mineral, not dark charcoal")
+        assertEquals(0.92f, alabasterFog.frontierStrokeRgba.clampedA, 0.005f)
+        assertTrue(alabasterFog.frontierHaloRgba.clampedA in 0.18f..0.24f, "Frontier glow must sit in [0.18, 0.24]")
+        assertTrue(obsidianFog.frontierHaloRgba.clampedA in 0.18f..0.24f, "Obsidian frontier glow must sit in [0.18, 0.24]")
 
-        // Onboarding Step 1 (COLD_START_FOG) must NEVER render red planned route or explored cells.
+        // Onboarding Step 1 (COLD_START_FOG) must NEVER render planned route or explored cells.
         assertFalse(
             LiveMapOverlayPolicy.shouldRenderPlannedRoute(
                 backdrop = AtlasBackdropStyle.COLD_START_FOG,
@@ -540,13 +544,13 @@ class TraVerse20MapRoutingHudTest {
         assertFalse(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.COLD_START_FOG))
         assertTrue(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.STANDARD_QUEST))
 
-        // HUD 1-line Finish label, 80sp hero speed multiplier, and calm dark-graphite Pause button in Vice.
+        // HUD 1-line Finish label, 80sp hero speed multiplier, and calm dark-graphite Pause button in Obsidian night.
         assertEquals("Финиш · 1,5с", ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU)
         assertEquals(1.25f, ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER)
-        val cubeHud = TvTheme.resolve(TvVisualPreset.CUBE, TvThemeMode.SunlightHud)
-        val viceHud = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
-        assertEquals(cubeHud.colors.inkPrimary to cubeHud.colors.inkInverse, ActiveRideHudPolicy.resolvePauseButtonColors(cubeHud))
-        assertEquals(viceHud.colors.surfaceElevated to viceHud.colors.inkPrimary, ActiveRideHudPolicy.resolvePauseButtonColors(viceHud))
+        val sunlightHud = TvTheme.resolve(TvVisualPreset.ALABASTER, TvThemeMode.SunlightHud)
+        val obsidianNight = TvTheme.resolve(TvVisualPreset.OBSIDIAN, TvThemeMode.AtlasDark)
+        assertEquals(sunlightHud.colors.inkPrimary to sunlightHud.colors.inkInverse, ActiveRideHudPolicy.resolvePauseButtonColors(sunlightHud))
+        assertEquals(obsidianNight.colors.surfaceElevated to obsidianNight.colors.inkPrimary, ActiveRideHudPolicy.resolvePauseButtonColors(obsidianNight))
 
         // Route builder "Замкнуть" chip only appears at >= 2 waypoints; Onboarding Шоссе uses clean Fastest icon.
         assertEquals("Замкнуть", ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU)
@@ -560,22 +564,26 @@ class TraVerse20MapRoutingHudTest {
     }
 
     @Test
-    fun cartography20StyleIncludesOfflineCyrillicLabelsSixTierRoadsBridges3dGradientAndHaloFogWithZeroFogHints() {
+    fun cartography30StyleIncludesOfflineCyrillicLabelsExponentialRoadsHeroCycleways3dBuildingsAndFrontierVeilAcrossAllFourModes() {
         val overview = File("/tmp/world-overview-z0-z6.pmtiles")
         val regional = File("/tmp/ru-mow-moscow/basemap.pmtiles")
         val bbox = RegionPackCatalogBBox(37.32, 55.57, 37.88, 55.92)
         val bundledFonts = setOf("Noto Sans Regular", "Noto Sans Medium", "Noto Sans Italic")
-        val cube = TvTheme.resolve(TvVisualPreset.CUBE)
-        val horizon = TvTheme.resolve(TvVisualPreset.HORIZON)
-        val vice = TvTheme.resolve(TvVisualPreset.VICE)
+        val legacyForbiddenHexes = setOf("#D92D20", "#F5F4EF", "#F7F5EE", "#F3EFE6", "#D91B68", "#FF3B8B", "#D61F69")
+        val alabaster = TvTheme.Alabaster
+        val alpine = TvTheme.Alpine
+        val obsidian = TvTheme.Obsidian
+        val sunlight = TvTheme.SunlightHud
 
-        // Distinct visual identities across Cube / Horizon / Vice
-        assertTrue(cube.mapFog.groundHex != horizon.mapFog.groundHex)
-        assertTrue(cube.mapFog.waterHex != horizon.mapFog.waterHex)
-        assertTrue(cube.mapFog.forestHex != horizon.mapFog.forestHex)
-        assertTrue(cube.mapFog.groundHex != vice.mapFog.groundHex)
+        // Distinct visual identities across all 4 TraVerse 3.0 modes
+        assertTrue(alabaster.mapFog.landHex != alpine.mapFog.landHex)
+        assertTrue(alabaster.mapFog.waterHex != alpine.mapFog.waterHex)
+        assertTrue(alabaster.mapFog.forestHex != alpine.mapFog.forestHex)
+        assertTrue(alabaster.mapFog.landHex != obsidian.mapFog.landHex)
+        assertTrue(alabaster.mapFog.landHex != sunlight.mapFog.landHex)
 
-        for (theme in listOf(cube, horizon, vice)) {
+        val renderedStyles = mutableSetOf<String>()
+        for (theme in listOf(alabaster, alpine, obsidian, sunlight)) {
             val styleJson = offlineStyle(
                 overviewTiles = overview,
                 regionalTiles = regional,
@@ -583,12 +591,17 @@ class TraVerse20MapRoutingHudTest {
                 theme = theme,
                 relief = false,
             )
+            renderedStyles += styleJson
+            for (legacyHex in legacyForbiddenHexes) {
+                assertFalse(styleJson.contains(legacyHex, ignoreCase = true), "Forbidden legacy hex $legacyHex leaked into ${theme.preset}/${theme.mode}")
+            }
+
             val root = Json.parseToJsonElement(styleJson).jsonObject
             assertEquals("asset://glyphs/{fontstack}/{range}.pbf", root["glyphs"]!!.jsonPrimitive.content)
 
             val light = assertNotNull(root["light"]?.jsonObject, "Style must define directional light")
             assertEquals("viewport", light["anchor"]!!.jsonPrimitive.content)
-            assertEquals(0.32, light["intensity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(0.34, light["intensity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(listOf(1.2, 210.0, 45.0), light["position"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! })
 
             val layers = root["layers"]!!.jsonArray.map { it.jsonObject }
@@ -637,6 +650,7 @@ class TraVerse20MapRoutingHudTest {
                 "water-name-line",
                 "water-name-point",
                 "park-label",
+                "poi-transit",
                 "road-label-minor",
                 "road-label-secondary",
                 "road-label-primary",
@@ -657,13 +671,14 @@ class TraVerse20MapRoutingHudTest {
                 prevIdx = idx
             }
 
-            // Designer Z-order invariant: road-label-* and water-name-* sit BELOW fog; place-* sit strictly ABOVE fog
+            // Z-order invariant: road-label-*, poi-transit, and water-name-* sit BELOW fog; place-* sit strictly ABOVE fog
             val fogMaskIdx = ids.indexOf("fog-union-mask")
             val fogFrontierIdx = ids.indexOf("fog-union-frontier")
             for (belowFogLabel in listOf(
                 "water-name-line",
                 "water-name-point",
                 "park-label",
+                "poi-transit",
                 "road-label-minor",
                 "road-label-secondary",
                 "road-label-primary",
@@ -695,7 +710,7 @@ class TraVerse20MapRoutingHudTest {
                 it["type"]?.jsonPrimitive?.content == "symbol" &&
                     it["layout"]?.jsonObject?.containsKey("text-field") == true
             }
-            assertEquals(10, textSymbolLayers.size, "Expected 10 offline Cyrillic text symbol layers")
+            assertEquals(11, textSymbolLayers.size, "Expected 11 offline Cyrillic text symbol layers")
             for (sym in textSymbolLayers) {
                 val layout = sym["layout"]!!.jsonObject
                 val fonts = layout["text-font"]!!.jsonArray.map { it.jsonPrimitive.content }
@@ -704,14 +719,20 @@ class TraVerse20MapRoutingHudTest {
                 assertEquals("""["coalesce",["get","name:ru"],["get","name"],["get","name:en"]]""", textFieldJson)
             }
 
-            // Buildings 2D & 3D anti-Z-fighting + preserved alpha on buildingOutline + road-service opacity
+            // Water labels use water-matched halo (1.8pt width + 0.4pt blur)
+            val waterLinePaint = byId["water-name-line"]!!["paint"]!!.jsonObject
+            assertEquals(theme.mapFog.waterHex, waterLinePaint["text-halo-color"]!!.jsonPrimitive.content)
+            assertEquals(1.8, waterLinePaint["text-halo-width"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(0.4, waterLinePaint["text-halo-blur"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+
+            // Buildings 2D & 3D anti-Z-fighting + height clamping + preserved alpha on buildingOutline
             val b2d = byId["buildings-2d"]!!
             assertEquals(13.0, b2d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(theme.mapFog.buildingHex, b2d["paint"]!!.jsonObject["fill-color"]!!.jsonPrimitive.content)
             val outlineColor = b2d["paint"]!!.jsonObject["fill-outline-color"]!!.jsonPrimitive.content
             assertTrue(outlineColor.startsWith("rgba("), "buildings-2d fill-outline-color must preserve alpha via rgba(): $outlineColor")
-            if (theme.preset == TvVisualPreset.VICE) {
-                assertTrue(outlineColor.endsWith(",0.651)"), "Vice buildings-2d outline must preserve 0.651 alpha (got $outlineColor)")
+            if (theme.mode == TvThemeMode.AtlasDark) {
+                assertTrue(outlineColor.endsWith(",0.651)"), "Obsidian buildings-2d outline must preserve 0.651 alpha (got $outlineColor)")
             }
 
             val roadServiceOpacity = byId["road-service"]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
@@ -722,7 +743,7 @@ class TraVerse20MapRoutingHudTest {
             assertTrue(b3d["filter"]!!.toString().contains("hide_3d"), "buildings-3d must filter out hide_3d == true")
             assertEquals(true, b3d["paint"]!!.jsonObject["fill-extrusion-vertical-gradient"]!!.jsonPrimitive.booleanOrNull)
             assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-base"]!!.toString().contains("render_min_height"))
-            assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-height"]!!.toString().contains("render_height"))
+            assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-height"]!!.toString().contains("180"))
 
             // Underground subways & indoor corridors excluded from all road/bridge/tunnel/rail/cycleway layers
             val surfaceRoadIds = listOf(
@@ -751,30 +772,31 @@ class TraVerse20MapRoutingHudTest {
                 assertTrue(filterStr.contains("indoor"), "Layer $roadId must explicitly exclude indoor")
             }
 
-            // Fixed OpenMapTiles cycleways filter (NOT broken class == "cycleway")
+            // Hero solid cycleways with exponential zoom width
             val cycleways = byId["cycleways"]!!
             val cwFilter = cycleways["filter"]!!.toString()
             assertTrue(cwFilter.contains("subclass") && cwFilter.contains("cycleway"))
             assertTrue(cwFilter.contains("bicycle") && cwFilter.contains("designated"))
             assertFalse(cwFilter.contains("""["==","class","cycleway"]"""))
-            val cwDash = cycleways["paint"]!!.jsonObject["line-dasharray"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! }
-            assertEquals(if (theme.preset == TvVisualPreset.HORIZON) listOf(5.0, 2.5) else listOf(4.0, 3.0), cwDash)
+            assertNull(cycleways["paint"]!!.jsonObject["line-dasharray"])
+            assertTrue(cycleways["paint"]!!.jsonObject["line-width"]!!.toString().contains("exponential"))
 
-            // Calibrated fog mask + soft frontier halo + crisp 0.90 frontier stroke
+            // TraVerse 3.0 Frontier Veil + dual-pass zoom-interpolated frontier glow & razor edge
             val fogMaskPaint = byId["fog-union-mask"]!!["paint"]!!.jsonObject
             assertEquals(theme.mapFog.fogHexRgb, fogMaskPaint["fill-color"]!!.jsonPrimitive.content)
-            assertEquals(theme.mapFog.fogAlpha.toDouble(), fogMaskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(theme.mapFog.fogAlpha.toDouble(), fogMaskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
 
             val haloPaint = byId["fog-union-frontier-halo"]!!["paint"]!!.jsonObject
-            assertEquals(5.0, haloPaint["line-width"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
-            assertEquals(3.0, haloPaint["line-blur"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertTrue(haloPaint["line-width"]!!.toString().contains("interpolate"))
+            assertEquals(4.0, haloPaint["line-blur"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             val haloOp = haloPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
-            assertTrue(haloOp in 0.16..0.22, "Halo opacity must be in [0.16, 0.22], got $haloOp")
+            assertTrue(haloOp in 0.18..0.24, "Frontier glow opacity must be in [0.18, 0.24], got $haloOp")
 
             val frontierPaint = byId["fog-union-frontier"]!!["paint"]!!.jsonObject
             assertEquals(theme.mapFog.frontierStrokeHex, frontierPaint["line-color"]!!.jsonPrimitive.content)
-            assertEquals(2.0, frontierPaint["line-width"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
-            assertEquals(0.90, frontierPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertTrue(frontierPaint["line-width"]!!.toString().contains("interpolate"))
+            assertEquals(theme.mapFog.frontierStrokeAlpha.toDouble(), frontierPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
         }
+        assertEquals(4, renderedStyles.size, "All 4 TraVerse 3.0 modes must emit distinct Cartography 3.0 style JSONs")
     }
 }

@@ -2,6 +2,7 @@ package com.traverse.designsystem.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.traverse.designsystem.TvSurfaceContainer
 import com.traverse.designsystem.TvSurfaceMode
 import com.traverse.designsystem.generated.LocalTvTheme
-import com.traverse.designsystem.generated.TvThemeMode
 
 @Composable
 fun TvManeuverBanner(
@@ -46,15 +46,14 @@ fun TvManeuverBanner(
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
     val fontScale = LocalDensity.current.fontScale
-    val isDark = theme.mode == TvThemeMode.AtlasDark
     val isSunlight = theme.isOpaqueSurfaceRequired
 
-    val bgColor = if (isDark) theme.colors.surfaceDock else theme.colors.accentAmber
-    val borderColor = if (isDark) theme.colors.accentAmber else theme.colors.borderStrong
-    val boxBg = if (isDark) theme.colors.accentAmber else theme.colors.surfaceInversePill
-    val boxInk = if (isDark) theme.colors.accentAmberInk else theme.colors.inkInverse
-    val distanceColor = if (isDark) theme.colors.inkPrimary else theme.colors.accentAmberInk
-    val instructionColor = if (isDark) theme.colors.accentAmber else theme.colors.accentAmberInk
+    val bgColor = theme.colors.hudManeuverBg
+    val borderColor = if (isSunlight) theme.colors.borderStrong else theme.colors.hudManeuverBg
+    val boxBg = theme.colors.hudManeuverBg
+    val boxInk = theme.colors.hudManeuverInk
+    val distanceColor = theme.colors.hudManeuverInk
+    val instructionColor = theme.colors.hudManeuverInk
 
     Surface(
         modifier = modifier
@@ -81,7 +80,12 @@ fun TvManeuverBanner(
                 modifier = Modifier
                     .size(sizing.maneuverIconBox)
                     .clip(RoundedCornerShape(sizing.cardMediumRadius))
-                    .background(boxBg),
+                    .background(boxBg)
+                    .border(
+                        width = sizing.borderMedium,
+                        color = boxInk,
+                        shape = RoundedCornerShape(sizing.cardMediumRadius),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 TvIconView(icon = icon, size = sizing.iconHud, tint = boxInk)

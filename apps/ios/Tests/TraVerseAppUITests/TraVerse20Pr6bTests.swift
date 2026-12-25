@@ -178,11 +178,11 @@ final class TraVerse20Pr6bTests: XCTestCase {
 
     func testOfflineAtlasStyleSupportsAllThreeThemesCubeHorizonViceAndLayerToggles() throws {
         let basemap = URL(fileURLWithPath: "/tmp/region_packs/ru-mow-moscow/basemap.pmtiles")
-        for (preset, mode) in [(TvVisualPreset.cube, TvThemeMode.atlasLight), (.horizon, .atlasLight), (.vice, .atlasDark)] {
+        for (preset, mode) in [(TvVisualPreset.alabaster, TvThemeMode.atlasLight), (.alpine, .atlasLight), (.obsidian, .atlasDark)] {
             let theme = TvTheme.resolve(preset: preset, mode: mode)
             XCTAssertTrue(theme.mapFog.routeSolid)
             XCTAssertEqual(theme.mapFog.routeWidth, 5.5)
-            XCTAssertEqual(theme.mapFog.routeCasingWidth, 9.0)
+            XCTAssertEqual(theme.mapFog.routeCasingWidth, 10.0)
             XCTAssertEqual(theme.mapFog.hexInteriorOpacity, 0.0)
             let json = try OfflineAtlasStyle.json(
                 basemap: basemap,
@@ -194,7 +194,7 @@ final class TraVerse20Pr6bTests: XCTestCase {
             )
             XCTAssertTrue(json.contains(theme.mapFog.ground.hex))
             XCTAssertTrue(json.contains(theme.mapFog.building.hex))
-            XCTAssertTrue(json.contains(theme.mapFog.cycleway.hex))
+            XCTAssertTrue(json.contains(String(theme.mapFog.cycleway.hex.prefix(7))))
             XCTAssertTrue(json.contains("\"visibility\":\"none\""))
         }
 
@@ -241,9 +241,16 @@ final class TraVerse20Pr6bTests: XCTestCase {
         XCTAssertEqual(store2.atlasMap.routingPreferences.roadPreference, .roadsFast)
         XCTAssertEqual(store2.atlasMap.routingPreferences.optimization, .moreFog)
 
-        store2.setVisualThemeSelection(.vice)
-        XCTAssertEqual(store2.resolvedTheme.preset, .vice)
+        store2.setVisualThemeSelection(.obsidian)
+        XCTAssertEqual(store2.resolvedTheme.preset, .obsidian)
         XCTAssertEqual(store2.resolvedTheme.mode, .atlasDark)
+
+        // Legacy persisted v2 theme keys migrate cleanly to TraVerse 3.0 presets.
+        for (legacyCode, expected) in [("cube", TraVerseVisualThemeSelection.alabaster), ("horizon", .alpine), ("vice", .obsidian)] {
+            defaults.set(legacyCode, forKey: TraVerseUiStore.visualThemeSelectionDefaultsKey)
+            let migrated = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: defaults)
+            XCTAssertEqual(migrated.visualThemeSelection, expected)
+        }
     }
 
     // MARK: - 4. Smart Fog Loops (15 / 30 / 50 km) & Compact-Pack Clover Guard
@@ -638,16 +645,15 @@ final class TraVerse20Pr6bTests: XCTestCase {
         let disjoint = FogUnionContourBuilder.build(cells: twoClusters)
         XCTAssertEqual(disjoint.revealedHoles.count, 2)
 
-        // 4. Honest PR #244 fog opacities (Cube ~0.20, Horizon ~0.188, Vice ~0.502 — zero 0.70 clamp!)
-        let cubeAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .cube, mode: .atlasLight))
-        let horizonAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .horizon, mode: .atlasLight))
-        let viceAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .vice, mode: .atlasDark))
-        XCTAssertLessThan(cubeAlpha, 0.25)
-        XCTAssertGreaterThan(cubeAlpha, 0.15)
-        XCTAssertLessThan(horizonAlpha, 0.25)
-        XCTAssertGreaterThan(horizonAlpha, 0.15)
-        XCTAssertLessThan(viceAlpha, 0.60)
-        XCTAssertGreaterThan(viceAlpha, 0.40)
+        // 4. TraVerse 3.0 Frontier Veil translucent mineral fog opacities (Alabaster 64%, Alpine 66%, Obsidian 76%, Sunlight 58%)
+        let alabasterAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .alabaster, mode: .atlasLight))
+        let alpineAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .alpine, mode: .atlasLight))
+        let obsidianAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .obsidian, mode: .atlasDark))
+        let sunlightAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .alabaster, mode: .sunlightHud))
+        XCTAssertEqual(alabasterAlpha, 0.64, accuracy: 0.02)
+        XCTAssertEqual(alpineAlpha, 0.66, accuracy: 0.02)
+        XCTAssertEqual(obsidianAlpha, 0.76, accuracy: 0.02)
+        XCTAssertEqual(sunlightAlpha, 0.58, accuracy: 0.02)
 
         // 5. Onboarding Step 1 (.coldStartFog) hides user location puck
         XCTAssertFalse(LiveMapLibreViewportProvider.shouldShowUserLocation(style: .coldStartFog, isLocationAuthorized: true))

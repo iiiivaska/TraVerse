@@ -53,7 +53,7 @@ final class DesignV11Pr2IosTests: XCTestCase {
             XCTAssertTrue(json.contains(theme.mapFog.roadCasing.hex))
             XCTAssertTrue(json.contains(theme.mapFog.roadPrimary.hex))
             XCTAssertTrue(json.contains(theme.mapFog.roadMotorway.hex))
-            XCTAssertTrue(json.contains(theme.mapFog.cycleway.hex))
+            XCTAssertTrue(json.contains(String(theme.mapFog.cycleway.hex.prefix(7))))
             XCTAssertTrue(json.contains(theme.mapFog.bridgeCasing.hex))
             XCTAssertTrue(json.contains("© OpenStreetMap contributors"))
         }

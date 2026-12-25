@@ -307,7 +307,7 @@ final class LivePortsTests: XCTestCase {
             XCTAssertTrue(json.contains(theme.mapFog.ground.hex))
             XCTAssertTrue(json.contains(theme.mapFog.park.hex))
             XCTAssertTrue(json.contains(theme.mapFog.water.hex))
-            XCTAssertTrue(json.contains(theme.mapFog.cycleway.hex))
+            XCTAssertTrue(json.contains(String(theme.mapFog.cycleway.hex.prefix(7))))
         }
     }
     func testStandaloneGzipAndZipUseNativeFITParser() async throws {

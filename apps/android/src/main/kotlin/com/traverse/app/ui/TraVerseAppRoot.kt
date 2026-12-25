@@ -251,7 +251,7 @@ fun TraVerseAppRoot(
             when {
                 initialThemeOverride == TvThemeMode.AtlasDark ||
                     initialDestination == TraVerseDestination.MapHomeDark ||
-                    initialDestination == TraVerseDestination.RideHudActiveNight -> AppThemeSelection.VICE
+                    initialDestination == TraVerseDestination.RideHudActiveNight -> AppThemeSelection.OBSIDIAN
                 else -> appGraph.localPreferences.themeSelection
             },
         )
@@ -268,7 +268,7 @@ fun TraVerseAppRoot(
     var gpsSignalLostDurationMs by remember { mutableStateOf(0L) }
     val isSystemDark = isSystemInDarkTheme()
     val userDarkThemeEnabled = remember(themeSelection, isSystemDark) {
-        themeSelection.resolvePreset(isSystemDark) == TvVisualPreset.VICE
+        themeSelection.resolvePreset(isSystemDark) == TvVisualPreset.OBSIDIAN
     }
     val density = LocalDensity.current
     var lastRoutedBikeProfile by remember { mutableStateOf<BikeValhallaProfile?>(null) }
@@ -1801,12 +1801,12 @@ fun TraVerseAppRoot(
         navState.current == TraVerseDestination.RideHudGpsLostTunnel
     val resolvedPresetAndMode = remember(themeSelection, isSystemDark, initialThemeOverride, navState.current) {
         when {
-            initialThemeOverride == TvThemeMode.AtlasDark -> TvVisualPreset.VICE to TvThemeMode.AtlasDark
+            initialThemeOverride == TvThemeMode.AtlasDark -> TvVisualPreset.OBSIDIAN to TvThemeMode.AtlasDark
             initialThemeOverride == TvThemeMode.SunlightHud ->
                 themeSelection.resolvePreset(isSystemDark) to TvThemeMode.SunlightHud
             isHudDestination -> {
                 val hudPreset = if (navState.current == TraVerseDestination.RideHudActiveNight) {
-                    TvVisualPreset.VICE
+                    TvVisualPreset.OBSIDIAN
                 } else {
                     themeSelection.resolvePreset(isSystemDark)
                 }
@@ -2182,7 +2182,7 @@ fun TraVerseAppRoot(
                     },
                     onResetCompassToNorth = { mapHost?.resetCompassToNorth(isActiveRideRecording = false) },
                     onOpenDarkTheme = {
-                        selectAppTheme(AppThemeSelection.VICE)
+                        selectAppTheme(AppThemeSelection.OBSIDIAN)
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = true)
                     },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
@@ -2334,7 +2334,7 @@ fun TraVerseAppRoot(
                     },
                     onResetCompassToNorth = { mapHost?.resetCompassToNorth(isActiveRideRecording = false) },
                     onOpenLightTheme = {
-                        selectAppTheme(AppThemeSelection.CUBE)
+                        selectAppTheme(AppThemeSelection.ALABASTER)
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = false)
                     },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },

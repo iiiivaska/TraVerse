@@ -824,14 +824,14 @@ public struct TvSelectableTierCard: View {
     private func badgeView(text: String, sizing: TvComponentSizing) -> some View {
         let bg: Color = {
             switch badgeTone {
-            case .highlighted: return theme.colors.accentAmber
+            case .highlighted: return theme.colors.accentPrimary
             case .subtle: return theme.colors.surfaceElevated
             case .accent: return theme.colors.accentCobaltTint
             }
         }()
         let fg: Color = {
             switch badgeTone {
-            case .highlighted: return theme.colors.accentAmberInk
+            case .highlighted: return theme.colors.inkOnAccent
             case .subtle: return theme.colors.inkSecondary
             case .accent: return theme.colors.accentCorridor
             }

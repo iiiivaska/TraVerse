@@ -322,40 +322,56 @@ final class DesignSystemComponentTests: XCTestCase {
                 }
                 XCTAssertNotNil(sheet.body)
                 XCTAssertEqual(theme.preset, preset)
-                XCTAssertEqual(theme.rawColors.inkOnAccent.hex, "#FFFFFF")
-                if preset == .vice && mode != .atlasLight {
-                    XCTAssertEqual(theme.rawColors.accentPrimary.hex, "#D91B68")
-                    XCTAssertEqual(theme.rawColors.accentPrimaryPressed.hex, "#B51455")
-                    XCTAssertEqual(theme.mapFog.ground.hex, "#0F1522")
-                    XCTAssertEqual(theme.mapFog.forest.hex, "#112721")
-                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#455676")
-                    XCTAssertEqual(theme.mapFog.roadPrimary.hex, "#374766")
-                    XCTAssertEqual(theme.mapFog.roadFill.hex, "#242F45")
-                    XCTAssertEqual(theme.mapFog.water.hex, "#0D2A4A")
-                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#DCE4F2")
-                    XCTAssertEqual(theme.mapFog.labelWater.hex, "#7AC2F5")
-                    XCTAssertEqual(theme.mapFog.labelHalo.hex, "#0B101BEB")
-                    XCTAssertEqual(theme.mapFog.fog.hex, "#05081068")
-                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#F5A6232E")
-                    XCTAssertEqual(theme.mapFog.plannedRoute.hex, "#FF3B8B")
+                if mode == .atlasDark {
+                    XCTAssertEqual(theme.rawColors.inkOnAccent.hex, "#061021")
+                } else {
+                    XCTAssertEqual(theme.rawColors.inkOnAccent.hex, "#FFFFFF")
                 }
-                if preset == .cube && mode != .atlasDark {
-                    XCTAssertEqual(theme.mapFog.ground.hex, "#F4F3EE")
-                    XCTAssertEqual(theme.mapFog.forest.hex, "#C2DCBA")
-                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#F6D48A")
-                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#252A32")
-                    XCTAssertEqual(theme.mapFog.fog.hex, "#181D2638")
-                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#C27D1424")
+                if preset == .obsidian && mode == .atlasDark {
+                    XCTAssertEqual(theme.rawColors.accentPrimary.hex, "#4F95FF")
+                    XCTAssertEqual(theme.rawColors.accentPrimaryPressed.hex, "#3A80EB")
+                    XCTAssertEqual(theme.mapFog.land.hex, "#0E121A")
+                    XCTAssertEqual(theme.mapFog.forest.hex, "#0F1C18")
+                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#2E384D")
+                    XCTAssertEqual(theme.mapFog.roadPrimary.hex, "#2A3447")
+                    XCTAssertEqual(theme.mapFog.roadMajor.hex, "#252D3D")
+                    XCTAssertEqual(theme.mapFog.water.hex, "#0D1C2E")
+                    XCTAssertEqual(theme.mapFog.waterStroke.hex, "#1B3654")
+                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#E6ECF5")
+                    XCTAssertEqual(theme.mapFog.labelWater.hex, "#76BCEF")
+                    XCTAssertEqual(theme.mapFog.labelHalo.hex, "#090B10EB")
+                    XCTAssertEqual(theme.mapFog.fogFill.hex, "#04060AC2")
+                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#2DD4BFE6")
+                    XCTAssertEqual(theme.mapFog.fogGlow.hex, "#2DD4BF3D")
+                    XCTAssertEqual(theme.mapFog.routePrimary.hex, "#5CA0FF")
                 }
-                if preset == .horizon && mode != .atlasDark {
-                    XCTAssertEqual(theme.mapFog.ground.hex, "#F4EFE1")
-                    XCTAssertEqual(theme.mapFog.forest.hex, "#A8D09E")
-                    XCTAssertEqual(theme.mapFog.water.hex, "#8AC7E5")
-                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#F2C572")
-                    XCTAssertEqual(theme.mapFog.path.hex, "#B68957")
-                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#1D2C23")
-                    XCTAssertEqual(theme.mapFog.fog.hex, "#16241C36")
-                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#D95D3924")
+                if preset == .alabaster && mode == .atlasLight {
+                    XCTAssertEqual(theme.mapFog.land.hex, "#F2F4F7")
+                    XCTAssertEqual(theme.mapFog.forest.hex, "#CBE2D1")
+                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#FFFFFF")
+                    XCTAssertEqual(theme.mapFog.roadMotorwayCasing.hex, "#CBD5E1")
+                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#161E29")
+                    XCTAssertEqual(theme.mapFog.fogFill.hex, "#CFD8E4A3")
+                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#D9531EEB")
+                    XCTAssertEqual(theme.mapFog.fogGlow.hex, "#E05A2233")
+                }
+                if preset == .alpine && mode == .atlasLight {
+                    XCTAssertEqual(theme.mapFog.land.hex, "#EFF2ED")
+                    XCTAssertEqual(theme.mapFog.forest.hex, "#C2D9C4")
+                    XCTAssertEqual(theme.mapFog.water.hex, "#BDD7E6")
+                    XCTAssertEqual(theme.mapFog.roadMotorwayCasing.hex, "#C4D0C7")
+                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#101C17")
+                    XCTAssertEqual(theme.mapFog.fogFill.hex, "#C5D0C9A8")
+                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#C85A17EB")
+                    XCTAssertEqual(theme.mapFog.fogGlow.hex, "#D4652238")
+                }
+                if mode == .sunlightHud {
+                    XCTAssertEqual(theme.rawColors.canvas.hex, "#FFFFFF")
+                    XCTAssertEqual(theme.rawColors.inkPrimary.hex, "#000000")
+                    XCTAssertEqual(theme.rawColors.accentPrimary.hex, "#002A80")
+                    XCTAssertEqual(theme.mapFog.land.hex, "#F7F8FA")
+                    XCTAssertEqual(theme.mapFog.fogFill.hex, "#D5DCE694")
+                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#002A80")
                 }
             }
         }
@@ -395,12 +411,42 @@ final class DesignSystemComponentTests: XCTestCase {
                     "Resting TvHoldActionButton contrast failed for \(preset.rawValue)/\(mode.rawValue)"
                 )
 
+                let onAccentMin = mode == .sunlightHud ? 12.0 : 4.8
+                let onAccentPressedMin = mode == .sunlightHud ? 12.0 : 4.5
                 let onAccentRatio = contrast(theme.rawColors.inkOnAccent, theme.rawColors.accentPrimary)
                 XCTAssertGreaterThanOrEqual(
                     onAccentRatio,
-                    4.8,
-                    "inkOnAccent contrast failed for \(preset.rawValue)/\(mode.rawValue)"
+                    onAccentMin,
+                    "TvPrimaryButton/TvRoundHudButton/TvTierBadge inkOnAccent on accentPrimary failed for \(preset.rawValue)/\(mode.rawValue)"
                 )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.rawColors.inkOnAccent, theme.rawColors.accentPrimaryPressed),
+                    onAccentPressedMin,
+                    "TvPrimaryButton pressed inkOnAccent on accentPrimaryPressed failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.rawColors.hudManeuverInk, theme.rawColors.hudManeuverBg),
+                    onAccentMin,
+                    "TvManeuverBanner hudManeuverInk on hudManeuverBg failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.rawColors.hudManeuverArrow, theme.rawColors.hudManeuverBg),
+                    onAccentMin,
+                    "TvManeuverBanner hudManeuverArrow on hudManeuverBg failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                if mode == .atlasDark {
+                    XCTAssertGreaterThanOrEqual(
+                        contrast(theme.rawColors.accentAmber, theme.rawColors.surfacePrimary),
+                        7.0,
+                        "Dark accentAmber on surfacePrimary failed for \(preset.rawValue)/\(mode.rawValue)"
+                    )
+                } else {
+                    XCTAssertGreaterThanOrEqual(
+                        contrast(theme.rawColors.accentAmberInk, theme.rawColors.accentAmberTint),
+                        12.0,
+                        "accentAmberInk on accentAmberTint failed for \(preset.rawValue)/\(mode.rawValue)"
+                    )
+                }
 
                 let secondaryMin = mode == .sunlightHud ? 12.0 : 7.0
                 XCTAssertGreaterThanOrEqual(
