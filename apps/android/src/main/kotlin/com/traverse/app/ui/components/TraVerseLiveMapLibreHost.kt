@@ -318,7 +318,17 @@ internal class LiveMapHost(
         _recenterTrigger.value = _recenterTrigger.value + 1L
     }
 
-    fun requestFlyTo(coordinate: GeoCoordinate) {
+    fun requestFlyTo(
+        coordinate: GeoCoordinate,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        synchronized(cameraEngine) {
+            _cameraSnapshot.value = cameraEngine.onUserPanOrRotateGesture(
+                nowMs = nowMs,
+                currentCameraBearingDeg = _cameraSnapshot.value.cameraBearingDeg,
+                isActiveRideRecording = false,
+            )
+        }
         val nextSeq = (_flyToTarget.value?.first ?: 0L) + 1L
         _flyToTarget.value = nextSeq to coordinate
     }

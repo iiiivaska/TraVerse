@@ -15,6 +15,7 @@ import com.traverse.app.ui.components.buildLiveSessionTrackFeatureCollection
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.app.ui.flows.RideSilhouetteBuilder
 import com.traverse.app.ui.flows.deduplicateGazetteerResults
+import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.AndroidRideNotificationUpdateController
 import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.RideVoiceAnnouncing
@@ -23,6 +24,7 @@ import com.traverse.app.ui.model.ThenManeuverIconKind
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvVisualPreset
+import com.traverse.domain.navigation.MapCameraTrackingMode
 import com.traverse.domain.search.GazetteerEntry
 import com.traverse.domain.search.GazetteerKind
 import com.traverse.domain.search.GazetteerSearchResult
@@ -816,6 +818,90 @@ class AndroidFieldNavigatorV21Test {
                     }
                     assertTrue(reattachedEffects2.any { it is ActiveRideHudEffect.EmptyRideDiscarded && it.rideId == emptyRideId })
                 }
+            } finally {
+                graph.close()
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun requestFlyToSwitchesToFreePanPreservingBearingAndIgnoresSubsequentLocationSignals() {
+        val tempRoot = Files.createTempDirectory("traverse-v21-flyto-freepan").toFile()
+        try {
+            val paths = TraVerseStoragePaths(
+                mainDbFile = File(tempRoot, "main/main.sqlite"),
+                healthKitDbFile = File(tempRoot, "hk/hk.sqlite"),
+                cacheDbFile = File(tempRoot, "cache/unlocked_hexes.sqlite"),
+                walDirectory = File(tempRoot, "wal"),
+            )
+            val mainDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { MainDatabase.Schema.create(it) }
+            val hkDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { HealthKitDatabase.Schema.create(it) }
+            val cacheDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { UnlockedHexCacheDatabase.Schema.create(it) }
+            val storageHandle = TraVerseAppGraph.openStorageHandle(paths, mainDriver, hkDriver, cacheDriver)
+            val graph = TraVerseAppGraph.create(
+                riderId = UuidV7.generate(1_770_000_000_000L),
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(
+                    recording = NoOpRecordingBridge,
+                    routing = NoOpRoutingBridge,
+                    fogPrep = NoOpFogPrepBridge,
+                ),
+            )
+            try {
+                val host = LiveMapHost(graph = graph, preview = false)
+
+                // 1. From FOLLOW_NORTH_UP -> requestFlyTo enters FREE_PAN and subsequent 1 Hz GPS fixes keep FREE_PAN.
+                assertEquals(MapCameraTrackingMode.FOLLOW_NORTH_UP, host.cameraSnapshot.value.mode)
+                val targetNorthUp = GeoCoordinate(55.7558, 37.6173)
+                host.requestFlyTo(targetNorthUp, nowMs = 1_000L)
+                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+                assertEquals(targetNorthUp, host.flyToTarget.value?.second)
+
+                host.onLocationSignal(
+                    signal = AndroidLocationSignalSample(
+                        coordinate = GeoCoordinate(55.7310, 37.6010),
+                        horizontalAccuracyMeters = 5.0,
+                        speedMps = 4.5,
+                        bearingDeg = 90.0,
+                        timestampMs = 2_000L,
+                    ),
+                )
+                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+
+                // 2. From FOLLOW_HEADING_UP -> requestFlyTo enters FREE_PAN preserving non-zero cameraBearingDeg, and subsequent GPS fixes keep FREE_PAN + bearing.
+                host.cycleTrackingMode(nowMs = 3_000L)
+                assertEquals(MapCameraTrackingMode.FOLLOW_HEADING_UP, host.cameraSnapshot.value.mode)
+                host.onLocationSignal(
+                    signal = AndroidLocationSignalSample(
+                        coordinate = GeoCoordinate(55.7320, 37.6020),
+                        horizontalAccuracyMeters = 5.0,
+                        speedMps = 6.0,
+                        bearingDeg = 135.0,
+                        timestampMs = 4_000L,
+                    ),
+                )
+                val bearingBeforeFlyTo = host.cameraSnapshot.value.cameraBearingDeg
+                assertTrue(bearingBeforeFlyTo != 0.0, "Expected non-zero heading bearing in FOLLOW_HEADING_UP")
+
+                val targetHeadingUp = GeoCoordinate(55.7290, 37.6010)
+                host.requestFlyTo(targetHeadingUp, nowMs = 5_000L)
+                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+                assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
+                assertEquals(targetHeadingUp, host.flyToTarget.value?.second)
+
+                host.onLocationSignal(
+                    signal = AndroidLocationSignalSample(
+                        coordinate = GeoCoordinate(55.7330, 37.6030),
+                        horizontalAccuracyMeters = 5.0,
+                        speedMps = 6.0,
+                        bearingDeg = 220.0,
+                        timestampMs = 6_000L,
+                    ),
+                )
+                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+                assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
             } finally {
                 graph.close()
             }
