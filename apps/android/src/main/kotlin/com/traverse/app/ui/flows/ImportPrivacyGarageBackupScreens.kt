@@ -551,8 +551,13 @@ fun GarageBikeDetailDefaultScreen(
     }
 
     if (showComponentLimitsDialog) {
+        val dismissAndResetLimits = {
+            selectedChainLimitKm = garage.chainLimitKm.toDouble()
+            selectedPadsLimitKm = garage.padsLimitKm.toDouble()
+            showComponentLimitsDialog = false
+        }
         AlertDialog(
-            onDismissRequest = { showComponentLimitsDialog = false },
+            onDismissRequest = dismissAndResetLimits,
             containerColor = theme.colors.surfaceElevated,
             title = {
                 Text(
@@ -646,7 +651,7 @@ fun GarageBikeDetailDefaultScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showComponentLimitsDialog = false }) {
+                TextButton(onClick = dismissAndResetLimits) {
                     Text(text = "Отмена", style = theme.typography.buttonLabel.textStyle)
                 }
             },
@@ -1011,6 +1016,8 @@ fun GarageBikeDetailDefaultScreen(
                                 .heightIn(min = theme.metrics.touchMin)
                                 .clickable {
                                     TvHaptics.perform(view, TvHapticCue.Selection)
+                                    selectedChainLimitKm = garage.chainLimitKm.toDouble()
+                                    selectedPadsLimitKm = garage.padsLimitKm.toDouble()
                                     showComponentLimitsDialog = true
                                 }
                                 .semantics {

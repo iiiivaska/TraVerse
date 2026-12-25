@@ -124,6 +124,7 @@ internal object SparseFogUnionBuilder {
     private const val CLUSTER_BUCKET_DEG_LAT: Double = 0.004
     private const val CLUSTER_BUCKET_DEG_LON: Double = 0.008
     private const val MIN_RING_AREA_SQ_METERS: Double = 400.0
+    private const val ANTIMERIDIAN_HOLE_INSET_DEG: Double = 1e-5
     private const val COORD_BIAS: Long = 1L shl 29
     private const val COORD_MASK: Long = (1L shl 30) - 1L
     private val SQRT3: Double = sqrt(3.0)
@@ -815,6 +816,7 @@ internal object SparseFogUnionBuilder {
      */
     internal fun splitRingAcrossAntimeridian(ring: List<GeoCoordinate>): List<List<GeoCoordinate>> {
         if (ring.size < 3) return emptyList()
+        val maxAbsLon = 180.0 - ANTIMERIDIAN_HOLE_INSET_DEG
         val unwrapped = unwrapRingLongitudes(ring)
         var minLon = Double.POSITIVE_INFINITY
         var maxLon = Double.NEGATIVE_INFINITY
@@ -823,28 +825,33 @@ internal object SparseFogUnionBuilder {
             if (c.lonDeg > maxLon) maxLon = c.lonDeg
         }
         if (minLon >= -180.0 && maxLon <= 180.0) {
-            return listOf(ring)
+            return if (minLon >= -maxAbsLon && maxLon <= maxAbsLon) {
+                listOf(ring)
+            } else {
+                listOf(ring.map { GeoCoordinate(it.latDeg, it.lonDeg.coerceIn(-maxAbsLon, maxAbsLon)) })
+            }
         }
+        // INVARIANT (earcut): inset split seam by 1e-5° into [-179.99999, 179.99999] so hole edges lie strictly inside worldOuter.
         val pieces = ArrayList<List<GeoCoordinate>>(2)
         if (maxLon > 180.0) {
             val westSide = clipPolygonHalfPlane(unwrapped, boundaryLon = 180.0, keepLessOrEqual = true)
-                .map { GeoCoordinate(it.latDeg, it.lonDeg.coerceIn(-180.0, 180.0)) }
+                .map { GeoCoordinate(it.latDeg, it.lonDeg.coerceIn(-maxAbsLon, maxAbsLon)) }
             if (westSide.size >= 3 && abs(signedAreaGeoSqMeters(westSide)) >= 1.0) {
                 pieces.add(westSide)
             }
             val eastOverflow = clipPolygonHalfPlane(unwrapped, boundaryLon = 180.0, keepLessOrEqual = false)
-                .map { GeoCoordinate(it.latDeg, (it.lonDeg - 360.0).coerceIn(-180.0, 180.0)) }
+                .map { GeoCoordinate(it.latDeg, (it.lonDeg - 360.0).coerceIn(-maxAbsLon, maxAbsLon)) }
             if (eastOverflow.size >= 3 && abs(signedAreaGeoSqMeters(eastOverflow)) >= 1.0) {
                 pieces.add(eastOverflow)
             }
         } else if (minLon < -180.0) {
             val eastSide = clipPolygonHalfPlane(unwrapped, boundaryLon = -180.0, keepLessOrEqual = false)
-                .map { GeoCoordinate(it.latDeg, it.lonDeg.coerceIn(-180.0, 180.0)) }
+                .map { GeoCoordinate(it.latDeg, it.lonDeg.coerceIn(-maxAbsLon, maxAbsLon)) }
             if (eastSide.size >= 3 && abs(signedAreaGeoSqMeters(eastSide)) >= 1.0) {
                 pieces.add(eastSide)
             }
             val westOverflow = clipPolygonHalfPlane(unwrapped, boundaryLon = -180.0, keepLessOrEqual = true)
-                .map { GeoCoordinate(it.latDeg, (it.lonDeg + 360.0).coerceIn(-180.0, 180.0)) }
+                .map { GeoCoordinate(it.latDeg, (it.lonDeg + 360.0).coerceIn(-maxAbsLon, maxAbsLon)) }
             if (westOverflow.size >= 3 && abs(signedAreaGeoSqMeters(westOverflow)) >= 1.0) {
                 pieces.add(westOverflow)
             }

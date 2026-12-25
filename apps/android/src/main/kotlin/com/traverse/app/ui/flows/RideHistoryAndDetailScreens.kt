@@ -79,6 +79,7 @@ import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.OSM_ATTRIBUTION
+import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseElevationChart
@@ -2289,9 +2290,12 @@ internal fun RideDetailLiveMapLibreView(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
-                // Fog GeoJSON is computed off-main-thread in LaunchedEffect below; start hidden until ready.
+                // INVARIANT (R2-01): Keep solid fog mask visible with 0 holes until off-main-thread union is ready;
+                // hide only facet/frontier accent layers until computed.
+                loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+                    ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
+                    ?.setProperties(PropertyFactory.visibility("visible"))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
                     ?.setProperties(PropertyFactory.visibility("none"))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
@@ -2388,18 +2392,18 @@ internal fun RideDetailLiveMapLibreView(
                 }
             }
         }
-        val visProp = PropertyFactory.visibility(if (fogResult != null) "visible" else "none")
+        val accentVisProp = PropertyFactory.visibility(if (fogResult != null) "visible" else "none")
         val emptyFc = FeatureCollection.fromFeatures(emptyList())
-        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
-            ?.setGeoJson(fogResult?.first ?: emptyFc)
+        val maskFc = fogResult?.first ?: SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
             ?.setGeoJson(fogResult?.second ?: emptyFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
             ?.setGeoJson(fogResult?.third ?: emptyFc)
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(visProp)
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(visProp)
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(visProp)
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(visProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(accentVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(accentVisProp)
     }
 
     LaunchedEffect(style, trackGeoJson) {

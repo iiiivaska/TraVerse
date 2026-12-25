@@ -3,6 +3,7 @@ package com.traverse.app.ui
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
 import com.traverse.adapters.nativebridge.NativeH3Resolver
 import com.traverse.app.di.BikeWearOffsets
+import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.flows.GarageMaintenanceDialogFormatter
 import com.traverse.app.ui.flows.resolveRideDetailFogHexIds
@@ -100,6 +101,16 @@ class SparseFogUnionAndPrivacyRegressionTest {
         createdAtMs = 1_770_000_000_000L,
         active = active,
     )
+
+    @Test
+    fun buildMaskFeatureCollectionEmptyEmitsSolidWorldFogWithZeroHoles() {
+        val maskFc = SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY)
+        val features = maskFc.features().orEmpty()
+        assertEquals(1, features.size, "Empty fog geometry must emit exactly 1 solid worldOuter polygon")
+        val poly = features.first().geometry() as Polygon
+        assertEquals(1, poly.coordinates().size, "Solid world fog must have 1 outer ring and 0 cutout holes")
+        assertEquals(5, poly.coordinates().first().size, "Closed worldOuter ring must have 5 points")
+    }
 
     @Test
     fun buildHexUnionEdgeCasesZeroAndSingleHexPreserveExactSixVertices() {
@@ -257,8 +268,8 @@ class SparseFogUnionAndPrivacyRegressionTest {
 
         val splitPieces = SparseFogUnionBuilder.splitRingAcrossAntimeridian(ring)
         assertEquals(2, splitPieces.size, "Antimeridian-straddling hex must split cleanly into 2 RFC 7946 polygons")
-        assertTrue(splitPieces.any { piece -> piece.all { it.lonDeg in 179.9..180.0 } })
-        assertTrue(splitPieces.any { piece -> piece.all { it.lonDeg in -180.0..-179.9 } })
+        assertTrue(splitPieces.any { piece -> piece.all { it.lonDeg in 179.9..179.99999 + 1e-9 } })
+        assertTrue(splitPieces.any { piece -> piece.all { it.lonDeg in -179.99999 - 1e-9..-179.9 } })
 
         val pair = SparseFogUnionBuilder.buildHexUnion(
             hexIds = listOf(straddlingHex, eastNeighbor),
