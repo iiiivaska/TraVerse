@@ -180,6 +180,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
     public let isContoursVisible: Bool
     public let isBuildings3DVisible: Bool
     public let isRouteBuilderActive: Bool
+    public let isRouteBuilderElevationExpanded: Bool
     public let cameraTrackingMode: MapCameraTrackingMode
     public let cameraBearingDeg: Double
     public let cameraPitchDeg: Double
@@ -205,6 +206,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         isContoursVisible: Bool = true,
         isBuildings3DVisible: Bool = true,
         isRouteBuilderActive: Bool = false,
+        isRouteBuilderElevationExpanded: Bool = false,
         cameraTrackingMode: MapCameraTrackingMode = .followNorthUp,
         cameraBearingDeg: Double = 0.0,
         cameraPitchDeg: Double = 0.0,
@@ -229,6 +231,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         self.isContoursVisible = isContoursVisible
         self.isBuildings3DVisible = isBuildings3DVisible
         self.isRouteBuilderActive = isRouteBuilderActive
+        self.isRouteBuilderElevationExpanded = isRouteBuilderElevationExpanded
         self.cameraTrackingMode = cameraTrackingMode
         self.cameraBearingDeg = cameraBearingDeg
         self.cameraPitchDeg = cameraPitchDeg
@@ -642,10 +645,23 @@ struct TraVerseElevationProfileChart: View {
         return (pts, peakIdx)
     }
 
+    private var resolvedPeakBadgeLabel: String {
+        guard let maxSample = elevationSamples.filter(\.isFinite).max() else {
+            return peakLabel
+        }
+        let maxRounded = Int(maxSample.rounded())
+        let digits = peakLabel.prefix { $0.isNumber }
+        if let parsed = Int(digits), parsed < maxRounded {
+            return "\(maxRounded) м"
+        }
+        return peakLabel
+    }
+
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let normalized = Self.normalizedChartPoints(samples: elevationSamples)
+        let effectivePeakLabel = resolvedPeakBadgeLabel
 
         GeometryReader { proxy in
             ZStack(alignment: .topTrailing) {
@@ -700,8 +716,9 @@ struct TraVerseElevationProfileChart: View {
                     }
                 }
 
-                Text(peakLabel)
+                Text(effectivePeakLabel)
                     .tvTextStyle(theme.typography.captionMetric)
+                    .monospacedDigit()
                     .foregroundStyle(theme.colors.inkSecondary)
                     .padding(.horizontal, theme.metrics.spacingSm)
                     .padding(.vertical, theme.metrics.spacingXs)
@@ -728,7 +745,7 @@ struct TraVerseElevationProfileChart: View {
         .frame(maxWidth: .infinity, minHeight: sizing.elevationChartHeight, maxHeight: sizing.elevationChartHeight)
         .background(theme.colors.surfaceElevated, in: shape)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(peakLabel)
+        .accessibilityLabel(effectivePeakLabel)
     }
 }
 
@@ -1203,6 +1220,7 @@ struct TraVerseGarageBikeHeroCard: View {
     }
 
     var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let segmentShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let segmentContainerShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous)
         let distanceSubtitle = Self.formatTotalDistanceSubtitle(totalDistanceLabel)
@@ -1218,7 +1236,7 @@ struct TraVerseGarageBikeHeroCard: View {
             HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
                     Text(bikeName)
-                        .tvTextStyle(theme.typography.titleScreen)
+                        .font(theme.typography.symbolFont(size: theme.typography.titleScreen.fontSize, weight: .bold))
                         .foregroundStyle(theme.colors.inkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -1234,6 +1252,7 @@ struct TraVerseGarageBikeHeroCard: View {
                         .foregroundStyle(theme.colors.inkPrimary)
                         .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
                         .background(theme.colors.surfaceElevated, in: Circle())
+                        .overlay(Circle().strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Редактировать велосипед")
@@ -1247,7 +1266,7 @@ struct TraVerseGarageBikeHeroCard: View {
                         case .lightGravel: return "Гравел"
                         case .road: return "Шоссе"
                         case .city: return "Город"
-                        case .mtb: return "MTB"
+                        case .mtb: return "МТБ"
                         }
                     }()
 
@@ -1259,14 +1278,26 @@ struct TraVerseGarageBikeHeroCard: View {
                     } label: {
                         Text(shortTitle)
                             .tvTextStyle(theme.typography.bodySecondary)
-                            .fontWeight(isSelected ? .semibold : .regular)
+                            .fontWeight(isSelected ? .semibold : .medium)
                             .foregroundStyle(isSelected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                             .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                             .background(
-                                isSelected ? theme.colors.surfaceCard : Color.clear,
+                                isSelected ? theme.colors.surfaceElevated : Color.clear,
                                 in: segmentShape
+                            )
+                            .overlay {
+                                if isSelected {
+                                    segmentShape
+                                        .strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline)
+                                }
+                            }
+                            .shadow(
+                                color: isSelected ? theme.colors.inkPrimary.opacity(0.08) : Color.clear,
+                                radius: theme.metrics.spacingXs,
+                                x: 0,
+                                y: sizing.borderStrong * 0.5
                             )
                     }
                     .buttonStyle(.plain)
@@ -1275,7 +1306,8 @@ struct TraVerseGarageBikeHeroCard: View {
                 }
             }
             .padding(theme.metrics.spacingXs)
-            .background(theme.colors.surfaceElevated, in: segmentContainerShape)
+            .background(theme.colors.surfaceSunken, in: segmentContainerShape)
+            .overlay(segmentContainerShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

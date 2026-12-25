@@ -418,4 +418,23 @@ final class Cartography20IosTests: XCTestCase {
             )
         }
     }
+
+    func testRussianHexPluralizationFollowsSlavicRulesIncludingTeens() {
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 0), "гексов")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 1), "гекс")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 2), "гекса")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 4), "гекса")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 5), "гексов")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 11), "гексов")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 12), "гексов")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 14), "гексов")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 21), "гекс")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 52), "гекса")
+        XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 112), "гексов")
+
+        XCTAssertEqual(TraVerseUiStore.russianNewHexPhrase(for: 1), "новый гекс")
+        XCTAssertEqual(TraVerseUiStore.russianNewHexPhrase(for: 3), "новых гекса")
+        XCTAssertEqual(TraVerseUiStore.russianNewHexPhrase(for: 12), "новых гексов")
+        XCTAssertEqual(TraVerseUiStore.russianNewHexPhrase(for: 52), "новых гекса")
+    }
 }

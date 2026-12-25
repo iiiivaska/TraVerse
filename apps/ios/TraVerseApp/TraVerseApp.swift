@@ -821,7 +821,11 @@ private final class TraVerseAppController: ObservableObject {
                 let liveHudCells: [FogCellInput] = hudRoutePts.enumerated().map { idx, pt in
                     FogCellInput(cellId: UInt64(9_000 + idx), parentBucketId: 1, centerLat: pt.latDeg, centerLon: pt.lonDeg)
                 }
+                let activeRiderPos = hudRoutePts[2]
                 mapProvider?.updateLiveRideOverlay(sessionCells: liveHudCells, liveTrack: Array(hudRoutePts.prefix(3)))
+                mapProvider?.updateUserLocation(activeRiderPos)
+                store.atlasMap.locationAuthorization = .authorizedAlways
+                store.atlasMap.cameraBearingDeg = 0.0
                 store.activeRide = ActiveRideHudUiSnapshot(
                     phase: .recording,
                     elapsedFormatted: "42:18",

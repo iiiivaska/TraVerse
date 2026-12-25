@@ -1435,16 +1435,18 @@ private struct AtlasMapView: UIViewRepresentable {
         map.contentInset.top = viewTopInset
         map.contentInset.bottom = viewDockInset
         let isPostcard = settings.style == .sharePostcard
+        let isActiveRideHud = settings.style == .sunlightActiveRide
         // INVARIANT: Never enable showsUserLocation while .notDetermined — MapLibre's MLNLocationManager would prematurely trigger the iOS GPS prompt on Welcome and bypass #166 delayed start.
-        map.showsUserLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
+        map.showsUserLocation = !isActiveRideHud && LiveMapLibreViewportProvider.shouldShowUserLocation(
             style: settings.style,
             isLocationAuthorized: settings.isLocationAuthorized
         )
         map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
         map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
         map.logoViewPosition = .bottomLeft
+        map.logoViewMargins = CGPoint(x: 18, y: 16)
         map.attributionButtonPosition = .bottomLeft
-        map.attributionButtonMargins = CGPoint(x: 102, y: 6)
+        map.attributionButtonMargins = CGPoint(x: 112, y: 16)
         map.compassView.isHidden = true
         let isLockedPrivacyEditor = settings.style == .privacyZoneEditor && settings.isPrivacyZoneCenterLocked
         map.isScrollEnabled = !isPostcard && !isLockedPrivacyEditor
@@ -1571,7 +1573,8 @@ private struct AtlasMapView: UIViewRepresentable {
         provider.registerMapView(map, style: settings.style)
 
         let isPostcard = settings.style == .sharePostcard
-        let shouldShowLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
+        let isActiveRideHud = settings.style == .sunlightActiveRide
+        let shouldShowLocation = !isActiveRideHud && LiveMapLibreViewportProvider.shouldShowUserLocation(
             style: settings.style,
             isLocationAuthorized: settings.isLocationAuthorized
         )
@@ -1581,8 +1584,9 @@ private struct AtlasMapView: UIViewRepresentable {
         map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
         map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
         map.logoViewPosition = .bottomLeft
+        map.logoViewMargins = CGPoint(x: 18, y: 16)
         map.attributionButtonPosition = .bottomLeft
-        map.attributionButtonMargins = CGPoint(x: 102, y: 6)
+        map.attributionButtonMargins = CGPoint(x: 112, y: 16)
         map.compassView.isHidden = true
         let isLockedPrivacyEditor = settings.style == .privacyZoneEditor && settings.isPrivacyZoneCenterLocked
         if delegate.draggingWaypointId == nil {
@@ -1644,10 +1648,15 @@ private struct AtlasMapView: UIViewRepresentable {
             )
         }
 
+        let routeSheetHeightChanged = abs((previous.dynamicBottomInset ?? 0) - (dynamicBottomInset ?? 0)) > 4.0
+            || previous.settings.isRouteBuilderElevationExpanded != settings.isRouteBuilderElevationExpanded
         if settings.isRouteBuilderActive,
            delegate.draggingWaypointId == nil,
-           (syncPlan.syncRoute || syncPlan.syncExactWaypoints || previous.settings.isRouteBuilderActive != settings.isRouteBuilderActive) {
-            delegate.fitCameraToRouteAndWaypoints(on: map, animated: settings.animateCamera)
+           (syncPlan.syncRoute
+            || syncPlan.syncExactWaypoints
+            || routeSheetHeightChanged
+            || previous.settings.isRouteBuilderActive != settings.isRouteBuilderActive) {
+            delegate.fitCameraToRouteAndWaypoints(on: map, animated: settings.animateCamera && !routeSheetHeightChanged)
         }
 
         if flyToRequested, let flyTarget = provider.flyToTarget, settings.style != .privacyZoneEditor {
@@ -1720,6 +1729,8 @@ private struct AtlasMapView: UIViewRepresentable {
         private static let userLocationSourceId = "user-location-source"
         private static let userLocationHaloLayerId = "user-location-halo"
         private static let userLocationDotLayerId = "user-location-dot"
+        private static let directionalPuckLayerId = "user-location-directional-puck"
+        private static let directionalPuckImageId = "traverse-directional-rider-puck"
         private static let privacyCircleSourceId = "privacy-zone-circle-source"
         private static let privacyFillLayerId = "privacy-zone-fill"
         private static let privacyStrokeLayerId = "privacy-zone-stroke"
@@ -1888,8 +1899,13 @@ private struct AtlasMapView: UIViewRepresentable {
                 sw: CLLocationCoordinate2D(latitude: minLat, longitude: minLon),
                 ne: CLLocationCoordinate2D(latitude: maxLat, longitude: maxLon)
             )
-            // INVARIANT: Safe Route Builder framing keeps every numbered pin clear of the top pill and bottom sheet.
-            let insets = UIEdgeInsets(top: 120, left: 48, bottom: 380, right: 48)
+            // INVARIANT: MLNMapView.setCamera applies map.contentInset.bottom on top of edgePadding; subtract existing contentInset.bottom to avoid double-counting and keep pins 1..8 + route centered in the visible top map window.
+            let measuredBottom = CGFloat(view.dynamicBottomInset ?? 0)
+            let desiredBottom: CGFloat = view.settings.isRouteBuilderElevationExpanded
+                ? max(measuredBottom + 24.0, 580.0)
+                : max(measuredBottom + 24.0, 380.0)
+            let remainingBottomPad = max(36.0, desiredBottom - map.contentInset.bottom)
+            let insets = UIEdgeInsets(top: 172, left: 56, bottom: remainingBottomPad, right: 56)
             let fitted = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: insets)
             map.setCamera(fitted, withDuration: animated ? 0.28 : 0.0, animationTimingFunction: nil)
         }
@@ -1924,7 +1940,7 @@ private struct AtlasMapView: UIViewRepresentable {
             if plan.syncManualHexes || plan.syncExactWaypoints || plan.syncElevationScrub || plan.syncRoute || plan.syncLiveRideOverlay {
                 ensurePinsAboveRoute(on: style)
             }
-            if plan.syncUserLocation {
+            if plan.syncUserLocation || plan.syncLiveRideOverlay || plan.syncRoute {
                 syncUserLocationPuck(on: map, style: style)
             }
         }
@@ -2119,13 +2135,19 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         private func syncUserLocationPuck(on map: MLNMapView, style: MLNStyle) {
-            let showPuck = LiveMapLibreViewportProvider.shouldShowUserLocation(
+            let isActiveRideHud = view.settings.style == .sunlightActiveRide
+            let showPuck = isActiveRideHud || LiveMapLibreViewportProvider.shouldShowUserLocation(
                 style: view.settings.style,
                 isLocationAuthorized: view.settings.isLocationAuthorized
             )
-            let coord = AtlasMapView.validCoordinate(from: map.userLocation?.location) ?? view.latestUserLocation
+            let coord: RedactedGeoPoint? = isActiveRideHud
+                ? (view.provider.liveSessionTrack.last
+                    ?? AtlasMapView.validCoordinate(from: map.userLocation?.location)
+                    ?? view.latestUserLocation)
+                : (AtlasMapView.validCoordinate(from: map.userLocation?.location) ?? view.latestUserLocation)
+
             guard showPuck, let coord else {
-                for layerId in [Self.userLocationDotLayerId, Self.userLocationHaloLayerId] {
+                for layerId in [Self.directionalPuckLayerId, Self.userLocationDotLayerId, Self.userLocationHaloLayerId] {
                     if let layer = style.layer(withIdentifier: layerId) {
                         style.removeLayer(layer)
                     }
@@ -2138,6 +2160,47 @@ private struct AtlasMapView: UIViewRepresentable {
 
             let feature = MLNPointFeature()
             feature.coordinate = CLLocationCoordinate2D(latitude: coord.latDeg, longitude: coord.lonDeg)
+
+            if isActiveRideHud {
+                let bearingDeg = Self.resolvedActiveRideBearingDegrees(
+                    liveTrack: view.provider.liveSessionTrack,
+                    plannedRoute: view.provider.route,
+                    fallbackHeading: view.settings.cameraBearingDeg
+                )
+                feature.attributes = ["bearing": bearingDeg]
+
+                for legacyId in [Self.userLocationDotLayerId, Self.userLocationHaloLayerId] {
+                    if let legacy = style.layer(withIdentifier: legacyId) {
+                        style.removeLayer(legacy)
+                    }
+                }
+                if let puckImage = Self.renderDirectionalRiderPuckImage(theme: view.theme) {
+                    style.setImage(puckImage, forName: Self.directionalPuckImageId)
+                }
+                if let source = style.source(withIdentifier: Self.userLocationSourceId) as? MLNShapeSource {
+                    source.shape = feature
+                } else {
+                    let source = MLNShapeSource(identifier: Self.userLocationSourceId, shape: feature, options: nil)
+                    style.addSource(source)
+                }
+                if let existing = style.layer(withIdentifier: Self.directionalPuckLayerId) {
+                    style.removeLayer(existing)
+                }
+                if let source = style.source(withIdentifier: Self.userLocationSourceId) {
+                    let symbolLayer = MLNSymbolStyleLayer(identifier: Self.directionalPuckLayerId, source: source)
+                    symbolLayer.iconImageName = NSExpression(forConstantValue: Self.directionalPuckImageId)
+                    symbolLayer.iconRotation = NSExpression(forKeyPath: "bearing")
+                    symbolLayer.iconRotationAlignment = NSExpression(forConstantValue: "map")
+                    symbolLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+                    symbolLayer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+                    style.addLayer(symbolLayer)
+                }
+                return
+            }
+
+            if let directional = style.layer(withIdentifier: Self.directionalPuckLayerId) {
+                style.removeLayer(directional)
+            }
 
             if let source = style.source(withIdentifier: Self.userLocationSourceId) as? MLNShapeSource {
                 source.shape = feature
@@ -2161,6 +2224,57 @@ private struct AtlasMapView: UIViewRepresentable {
             dotLayer.circleStrokeColor = NSExpression(forConstantValue: ringColor)
             dotLayer.circleStrokeWidth = NSExpression(forConstantValue: 3.0)
             style.addLayer(dotLayer)
+        }
+
+        private static func resolvedActiveRideBearingDegrees(
+            liveTrack: [RedactedGeoPoint],
+            plannedRoute: [RedactedGeoPoint],
+            fallbackHeading: Double
+        ) -> Double {
+            let pair: (RedactedGeoPoint, RedactedGeoPoint)? = {
+                if liveTrack.count >= 2 {
+                    return (liveTrack[liveTrack.count - 2], liveTrack[liveTrack.count - 1])
+                }
+                if plannedRoute.count >= 2 {
+                    return (plannedRoute[0], plannedRoute[1])
+                }
+                return nil
+            }()
+            guard let (from, to) = pair else { return fallbackHeading }
+            let dLat = to.latDeg - from.latDeg
+            let dLon = (to.lonDeg - from.lonDeg) * max(0.2, cos(from.latDeg * .pi / 180.0))
+            guard abs(dLat) > 1e-9 || abs(dLon) > 1e-9 else { return fallbackHeading }
+            let radians = atan2(dLon, dLat)
+            var degrees = radians * 180.0 / .pi
+            if degrees < 0 { degrees += 360.0 }
+            return degrees
+        }
+
+        private static func renderDirectionalRiderPuckImage(theme: TvTheme) -> UIImage? {
+            let outerDiameter = theme.metrics.spacing2xl + theme.metrics.spacingSm
+            let innerDiameter = theme.metrics.spacingXl + theme.metrics.spacingSm
+            let ringWidth = theme.metrics.spacingXs * 0.75
+            let puck = ZStack {
+                Circle()
+                    .fill(theme.colors.accentRoutePrimary.opacity(0.22))
+                    .frame(width: outerDiameter, height: outerDiameter)
+                Circle()
+                    .fill(theme.colors.accentRoutePrimary)
+                    .frame(width: innerDiameter, height: innerDiameter)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(theme.colors.surfacePrimary, lineWidth: ringWidth)
+                    )
+                Image(systemName: "location.north.fill")
+                    .font(theme.typography.symbolFont(size: theme.metrics.spacingMd + theme.metrics.spacingXs, weight: .bold))
+                    .foregroundStyle(theme.colors.inkOnAccent)
+            }
+            .frame(width: outerDiameter, height: outerDiameter)
+            .tvTheme(theme)
+
+            let renderer = ImageRenderer(content: puck)
+            renderer.scale = UIScreen.main.scale
+            return renderer.uiImage
         }
 
         private func syncFogOverlay(on map: MLNMapView, style: MLNStyle) {
@@ -2423,7 +2537,10 @@ private struct AtlasMapView: UIViewRepresentable {
 
             let coords = pts.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
             let polyline = MLNPolyline(coordinates: coords, count: UInt(coords.count))
-            let trackColor: UIColor = .init(view.theme.colors.mapTrack)
+            // INVARIANT: Active Ride HUD uses deep cobalt accentRoutePrimary (#002A80 in Sunlight HUD) matching Odin banner & H3 hexes.
+            let trackColor: UIColor = view.settings.style == .sunlightActiveRide
+                ? .init(view.theme.colors.accentRoutePrimary)
+                : .init(view.theme.colors.mapTrack)
             let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
 
             if let source = style.source(withIdentifier: Self.liveTrackSourceId) as? MLNShapeSource {
@@ -2493,7 +2610,7 @@ private struct AtlasMapView: UIViewRepresentable {
             let isPostcardTrack = view.settings.style == .sharePostcard
             let stroke: UIColor = isPostcardTrack
                 ? .init(view.theme.colors.mapTrack)
-                : .init(view.theme.colors.mapPlannedRoute)
+                : .init(view.theme.colors.accentRoutePrimary)
             let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
             let lineWidthExpr: NSExpression = isPostcardTrack
                 ? NSExpression(forConstantValue: 4.5)

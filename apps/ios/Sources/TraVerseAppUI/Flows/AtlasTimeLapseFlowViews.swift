@@ -735,7 +735,7 @@ public struct AtlasTimeLapseView: View {
         }
         let distanceText = Self.formatKmRu(keyframe?.cumulativeDistanceKm ?? 0.0)
         let hexCount = keyframe?.cumulativeHexCount ?? 0
-        let counterText = "\(distanceText) · +\(TraVerseUiStore.formatGroupedInt(hexCount)) гексов"
+        let counterText = "\(distanceText) · +\(TraVerseUiStore.formatGroupedInt(hexCount)) \(TraVerseUiStore.russianHexWord(for: hexCount))"
         let dateText = keyframe?.dateLabelRu ?? "Таймлапс"
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let dockRadius = theme.metrics.radiusXl
@@ -1615,7 +1615,7 @@ private struct TimeLapseEraPostcardCanvasView: View {
                         .tvTextStyle(theme.typography.bodySecondary)
                         .foregroundStyle(theme.colors.inkSecondary)
 
-                    Text("+\(TraVerseUiStore.formatGroupedInt(keyframe.cumulativeHexCount)) гексов")
+                    Text("+\(TraVerseUiStore.formatGroupedInt(keyframe.cumulativeHexCount)) \(TraVerseUiStore.russianHexWord(for: keyframe.cumulativeHexCount))")
                         .tvTextStyle(theme.typography.titleLarge)
                         .foregroundStyle(theme.colors.accentPrimary)
 

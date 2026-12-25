@@ -1342,7 +1342,7 @@ public struct GarageBikeDetailView: View {
             TraVerseScrollableColumn(bottomInsetExtra: theme.metrics.spacingLg) {
                 HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                     Text("Гараж")
-                        .tvTextStyle(theme.typography.titleLarge)
+                        .font(theme.typography.symbolFont(size: theme.typography.titleLarge.fontSize, weight: .bold))
                         .foregroundStyle(theme.colors.inkPrimary)
 
                     Spacer(minLength: theme.metrics.spacingSm)
@@ -1420,12 +1420,44 @@ public struct GarageBikeDetailView: View {
                         }
                     }
 
-                    // Section: Уход и износ (100% -> 0% remaining bars, 6pt red bar + honest overdue copy at 0%, 1-tap + 5s Undo)
+                    // Section: Уход и износ (100% -> 0% remaining bars, inner 4x44pt rounded red capsule at 0%, 1-tap + 5s Undo)
                     VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                        Text("Уход и износ")
-                            .tvTextStyle(theme.typography.sectionTitle)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                            .padding(.top, theme.metrics.spacingMd)
+                        HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
+                            Text("Уход и износ")
+                                .font(theme.typography.symbolFont(size: theme.typography.sectionTitle.fontSize, weight: .bold))
+                                .foregroundStyle(theme.colors.inkPrimary)
+
+                            Spacer(minLength: theme.metrics.spacingXs)
+
+                            Button {
+                                TvHaptics.trigger(.selection)
+                                store.selectTab(.data)
+                            } label: {
+                                Text("История")
+                                    .tvTextStyle(theme.typography.captionMetric)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.colors.inkSecondary)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .frame(minHeight: theme.metrics.touchMin)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("История обслуживания и поездок")
+
+                            Button {
+                                TvHaptics.trigger(.selection)
+                                store.openEditBikeScreen()
+                            } label: {
+                                Text("+ Компонент")
+                                    .tvTextStyle(theme.typography.captionMetric)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.colors.accentPrimary)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .frame(minHeight: theme.metrics.touchMin)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Добавить или настроить компонент велосипеда")
+                        }
+                        .padding(.top, theme.metrics.spacingMd)
 
                         let chainOverdueKm = max(0, store.bikeGarage.chainKmCurrent - store.bikeGarage.chainKmLimit)
                         let padsOverdueKm = max(0, store.bikeGarage.padsKmCurrent - store.bikeGarage.padsKmLimit)
@@ -1551,14 +1583,13 @@ public struct GarageBikeDetailView: View {
         }()
         let remainingFraction = Double(clampedPercent) / 100.0
         let actionShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let overdueBarWidth = theme.metrics.spacingXs + sizing.borderStrong
 
-        return HStack(spacing: 0) {
-            // TraVerse 3.0 Spec §4.17: 6pt red vertical status indicator on leading edge strictly when 0% overdue.
+        return HStack(alignment: .center, spacing: 0) {
             if isOverdue {
-                Rectangle()
+                Capsule()
                     .fill(theme.colors.statusDanger)
-                    .frame(width: overdueBarWidth)
+                    .frame(width: theme.metrics.spacingXs, height: theme.metrics.touchMin)
+                    .padding(.leading, theme.metrics.spacingSm + sizing.borderStrong)
             }
 
             VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {

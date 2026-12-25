@@ -934,7 +934,7 @@ public struct RideDetailView: View {
             rideBikeId: ride.bikeId,
             availableBikes: store.bikeGarage.bikes
         )
-        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) новых гексов"
+        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianNewHexPhrase(for: ride.unlockedHexIds.count))"
         let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let isDeletedBike = RideHistoryUiFormatter.isRideBikeDeleted(
             rideBikeId: ride.bikeId,
@@ -1871,7 +1871,7 @@ private struct RideDetailPostcardExportCanvasView: View {
                         .foregroundStyle(theme.colors.inkPrimary)
                         .lineLimit(2)
 
-                    Text("\(kmText) · \(durationText) · +\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) новых гексов")
+                    Text("\(kmText) · \(durationText) · +\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianNewHexPhrase(for: ride.unlockedHexIds.count))")
                         .tvTextStyle(theme.typography.metricInline)
                         .foregroundStyle(theme.colors.accentPrimary)
 

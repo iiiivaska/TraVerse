@@ -721,10 +721,9 @@ private struct HudCockpitTelemetryDeck: View {
                     .disabled(isFinalizing)
                     .accessibilityLabel(isPaused ? "Продолжить поездку" : "Пауза поездки")
 
-                    TvHoldActionButton(
+                    HudDangerHoldFinishButton(
                         title: "Финиш · удерживайте",
                         holdingTitle: "Завершаем…",
-                        icon: .finishFlag,
                         holdDurationSeconds: TvMotion.holdConfirm.durationSeconds,
                         enabled: !isFinalizing && !store.activeRide.isPendingFinishUndoActive,
                         overrideReduceMotion: reduceMotion
@@ -761,6 +760,110 @@ private struct HudCockpitTelemetryDeck: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct HudDangerHoldFinishButton: View {
+    @Environment(\.tvTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @State private var isHolding = false
+    @State private var holdProgress: Double = 0
+    @State private var holdTask: Task<Void, Never>?
+
+    let title: String
+    let holdingTitle: String
+    let holdDurationSeconds: Double
+    let enabled: Bool
+    let overrideReduceMotion: Bool
+    let onComplete: () -> Void
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let isSunlight = theme.isOpaqueSurfaceRequired
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let reduceMotion = overrideReduceMotion || systemReduceMotion
+        let fgColor = enabled ? theme.colors.statusDanger : theme.colors.inkMuted
+        let bgColor = isSunlight ? theme.colors.surfacePrimary : theme.colors.statusDangerSoft
+        let borderColor = enabled
+            ? (isSunlight ? theme.colors.statusDanger : theme.colors.statusDanger.opacity(0.32))
+            : theme.colors.borderSubtle
+        let borderWidth = isSunlight ? sizing.borderStrong : sizing.hairline
+
+        ZStack(alignment: .leading) {
+            shape.fill(bgColor)
+
+            if isHolding && holdProgress > 0 {
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(theme.colors.statusDangerSoft)
+                        .frame(width: geo.size.width * CGFloat(min(max(holdProgress, 0), 1)))
+                }
+                .clipShape(shape)
+            }
+
+            HStack(spacing: theme.metrics.spacingSm) {
+                TvIconView(.finishFlag, size: theme.metrics.spacingLg, color: fgColor, weight: .semibold)
+                Text(isHolding ? holdingTitle : title)
+                    .tvTextStyle(theme.typography.buttonLabel)
+                    .fontWeight(.bold)
+                    .foregroundStyle(fgColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, theme.metrics.spacingMd)
+        }
+        .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .contentShape(shape)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard enabled, !isHolding else { return }
+                    startHold(reduceMotion: reduceMotion)
+                }
+                .onEnded { _ in
+                    cancelHold()
+                }
+        )
+        .onDisappear { cancelHold() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            guard enabled else { return }
+            TvHaptics.trigger(.heavyImpact)
+            onComplete()
+        }
+    }
+
+    private func startHold(reduceMotion: Bool) {
+        isHolding = true
+        holdProgress = 0
+        TvHaptics.trigger(.lightImpact)
+        let duration = max(0.35, holdDurationSeconds)
+        if !reduceMotion {
+            withAnimation(.linear(duration: duration)) {
+                holdProgress = 1.0
+            }
+        } else {
+            holdProgress = 1.0
+        }
+        holdTask?.cancel()
+        holdTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled, isHolding else { return }
+            isHolding = false
+            holdProgress = 0
+            TvHaptics.trigger(.heavyImpact)
+            onComplete()
+        }
+    }
+
+    private func cancelHold() {
+        holdTask?.cancel()
+        holdTask = nil
+        isHolding = false
+        holdProgress = 0
     }
 }
 
@@ -1377,11 +1480,12 @@ private struct PostRideQuarantineReviewView: View {
                     )
 
                     let quarantineMessage: String = {
+                        let hexWord = TraVerseUiStore.russianHexWord(for: store.postRide.acceptedHexCount)
                         if let tailKm = store.postRide.quarantinedTailKm,
                            let speedKmh = store.postRide.quarantinedSpeedKmh {
-                            return "Последние \(tailKm) км (ср. \(speedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
+                            return "Последние \(tailKm) км (ср. \(speedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) \(hexWord)) полностью сохранён."
                         }
-                        return "Исключено подозрительных сегментов: \(max(1, store.postRide.quarantinedSegmentCount)). Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
+                        return "Исключено подозрительных сегментов: \(max(1, store.postRide.quarantinedSegmentCount)). Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) \(hexWord)) полностью сохранён."
                     }()
                     let quarantineValue: String = {
                         if let tailKm = store.postRide.quarantinedTailKm,

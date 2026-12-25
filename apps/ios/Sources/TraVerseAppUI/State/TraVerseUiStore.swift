@@ -1036,6 +1036,7 @@ public final class TraVerseUiStore: ObservableObject {
             isContoursVisible: atlasMap.isContoursLayerVisible,
             isBuildings3DVisible: atlasMap.isBuildings3DLayerVisible,
             isRouteBuilderActive: atlasMap.isManualRouteBuilderActive,
+            isRouteBuilderElevationExpanded: atlasMap.isRouteBuilderElevationExpanded,
             cameraTrackingMode: atlasMap.cameraTrackingMode,
             cameraBearingDeg: atlasMap.cameraBearingDeg,
             cameraPitchDeg: atlasMap.cameraPitchDeg,
@@ -1735,12 +1736,17 @@ public final class TraVerseUiStore: ObservableObject {
             if computed.metrics.hasDemData {
                 let gainInt = Int(computed.metrics.elevationGainMeters.rounded())
                 self.atlasMap.reliefElevationGainText = "+\(gainInt) м"
-                if let peak = computed.metrics.peakElevationMeters {
+                let sampleMax = computed.metrics.elevationProfileMeters.filter(\.isFinite).max()
+                let resolvedPeak = [computed.metrics.peakElevationMeters, sampleMax].compactMap { $0 }.max()
+                if let peak = resolvedPeak {
                     self.atlasMap.reliefPeakLabel = "\(Int(peak.rounded())) м"
                 }
             }
             self.setActiveQuestRoute(computed.routePoints, totalDistanceMeters: computed.metrics.distanceMeters)
             (self.mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(computed.routePoints)
+            if let activeScrub = self.atlasMap.elevationScrubFraction {
+                self.scrubElevationProfile(fraction: activeScrub)
+            }
         }
     }
 
@@ -2606,7 +2612,7 @@ public final class TraVerseUiStore: ObservableObject {
             }
         case .limitReached(let maxHexes):
             atlasMap.manualRouteToastIsError = false
-            atlasMap.manualRouteToastMessage = "Максимум \(maxHexes) гексов в маршруте"
+            atlasMap.manualRouteToastMessage = "Максимум \(maxHexes) \(Self.russianHexWord(for: maxHexes)) в маршруте"
         case .outsideRegionPack:
             atlasMap.manualRouteToastIsError = false
             atlasMap.manualRouteToastMessage = "Точка вне границ активного пака"
@@ -2681,7 +2687,7 @@ public final class TraVerseUiStore: ObservableObject {
                 routeName: atlasMap.manualRouteTitle,
                 routePoints: manualRoutePoints,
                 selectedHexes: atlasMap.manualSelectedHexes,
-                metadataDescription: "TraVerse · Ручной маршрут (\(atlasMap.manualSelectedHexes.count) гексов)",
+                metadataDescription: "TraVerse · Ручной маршрут (\(atlasMap.manualSelectedHexes.count) \(Self.russianHexWord(for: atlasMap.manualSelectedHexes.count)))",
                 elevationProvider: onResolveElevationMeters
             )
             let url = FileManager.default.temporaryDirectory
@@ -2824,7 +2830,7 @@ public final class TraVerseUiStore: ObservableObject {
                 await reloadMapCells()
                 healthKitOnboarding.importedRideCount = result.importedRideCount
                 healthKitOnboarding.unlockedHexCount = result.unlockedHexCount
-                healthKitOnboarding.statusMessage = "Импортировано \(result.importedRideCount) Ride · +\(result.unlockedHexCount) гексов (hk.sqlite)"
+                healthKitOnboarding.statusMessage = "Импортировано \(result.importedRideCount) Ride · +\(result.unlockedHexCount) \(Self.russianHexWord(for: result.unlockedHexCount)) (hk.sqlite)"
                 refreshRideHistory()
                 navigate(to: .onboardingTrialSoftSkip)
             } catch TraVerseHealthKitImportError.authorizationDenied {
@@ -5596,6 +5602,24 @@ public final class TraVerseUiStore: ObservableObject {
         formatter.numberStyle = .decimal
         formatter.groupingSeparator = " "
         return formatter.string(from: NSNumber(value: max(0, value))) ?? "\(max(0, value))"
+    }
+
+    public nonisolated static func russianHexWord(for count: Int) -> String {
+        let n = abs(count) % 100
+        let rem10 = n % 10
+        if n >= 11 && n <= 14 { return "гексов" }
+        if rem10 == 1 { return "гекс" }
+        if rem10 >= 2 && rem10 <= 4 { return "гекса" }
+        return "гексов"
+    }
+
+    public nonisolated static func russianNewHexPhrase(for count: Int) -> String {
+        let n = abs(count) % 100
+        let rem10 = n % 10
+        if n >= 11 && n <= 14 { return "новых гексов" }
+        if rem10 == 1 { return "новый гекс" }
+        if rem10 >= 2 && rem10 <= 4 { return "новых гекса" }
+        return "новых гексов"
     }
 
     public static func russianHexWordUpper(_ count: Int) -> String {

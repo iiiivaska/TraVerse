@@ -211,7 +211,7 @@ private struct AtlasPeekSheetContent: View {
         let buttonShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let computedHexes = max(0, store.atlasMap.manualRouteNewHexCount)
         let peekSummaryLine: String = computedHexes > 0
-            ? "Петля в туман · \(store.atlasMap.smartLoopPreset.labelRu) · +\(computedHexes) новых гексов"
+            ? "Петля в туман · \(store.atlasMap.smartLoopPreset.labelRu) · +\(computedHexes) \(TraVerseUiStore.russianNewHexPhrase(for: computedHexes))"
             : "Петля в туман · \(store.atlasMap.smartLoopPreset.labelRu) · \(store.atlasMap.locationTitle)"
 
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
@@ -650,7 +650,8 @@ private struct OfflineSearchResultRow: View {
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .fontWeight(.semibold)
                     .foregroundStyle(theme.colors.inkPrimary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: theme.metrics.spacingSm) {
                     Text("\(result.entry.kind.labelRu)\(distPart)")
@@ -926,7 +927,10 @@ private struct AtlasRoutingPreferencesPanel: View {
         shape: RoundedRectangle,
         onSelect: @escaping (Item) -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let trackShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
             Text(label)
                 .tvTextStyle(theme.typography.captionMetric)
                 .foregroundStyle(theme.colors.inkSecondary)
@@ -940,14 +944,26 @@ private struct AtlasRoutingPreferencesPanel: View {
                     } label: {
                         Text(titleFor(item))
                             .tvTextStyle(theme.typography.bodySecondary)
-                            .fontWeight(isSelected ? .semibold : .regular)
+                            .fontWeight(isSelected ? .semibold : .medium)
                             .foregroundStyle(isSelected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                             .background(
-                                isSelected ? theme.colors.surfaceCard : Color.clear,
+                                isSelected ? theme.colors.surfaceElevated : Color.clear,
                                 in: shape
+                            )
+                            .overlay {
+                                if isSelected {
+                                    shape
+                                        .strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline)
+                                }
+                            }
+                            .shadow(
+                                color: isSelected ? theme.colors.inkPrimary.opacity(0.08) : Color.clear,
+                                radius: theme.metrics.spacingXs,
+                                x: 0,
+                                y: sizing.borderStrong * 0.5
                             )
                     }
                     .buttonStyle(.plain)
@@ -955,7 +971,8 @@ private struct AtlasRoutingPreferencesPanel: View {
                 }
             }
             .padding(theme.metrics.spacingXs)
-            .background(theme.colors.surfaceElevated, in: shape)
+            .background(theme.colors.surfaceSunken, in: trackShape)
+            .overlay(trackShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
         }
     }
 }
@@ -1033,7 +1050,8 @@ private struct AtlasRouteBuilderTopBar: View {
             let gainPart = store.atlasMap.manualRouteHasDemData
                 ? " · +\(Int(store.atlasMap.manualRouteElevationGainMeters.rounded())) м"
                 : ""
-            let hexPart = " · +\(store.atlasMap.manualRouteNewHexCount) гексов"
+            let hexCount = store.atlasMap.manualRouteNewHexCount
+            let hexPart = " · +\(hexCount) \(TraVerseUiStore.russianHexWord(for: hexCount))"
             return "\(km) км\(gainPart)\(hexPart)"
         }
         if store.atlasMap.exactWaypoints.isEmpty {
@@ -1686,6 +1704,17 @@ private struct AtlasHomeShellView: View {
                             }
                         }
                     }
+                    .background(
+                        GeometryReader { sheetProxy in
+                            Color.clear
+                                .onAppear {
+                                    store.updateMapSheetBottomPadding(Double(sheetProxy.size.height + proxy.safeAreaInsets.bottom))
+                                }
+                                .onChange(of: sheetProxy.size.height) { newHeight in
+                                    store.updateMapSheetBottomPadding(Double(newHeight + proxy.safeAreaInsets.bottom))
+                                }
+                        }
+                    )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     TvMapDetentSheet(
@@ -1694,7 +1723,8 @@ private struct AtlasHomeShellView: View {
                         surfacePreference: store.surfaceGlassPreference,
                         overrideReduceTransparency: store.overrideReduceTransparency,
                         onMapBottomPaddingChange: { pad in
-                            store.updateMapSheetBottomPadding(Double(pad + tabBarBottomOffset))
+                            let safeBottom = proxy.safeAreaInsets.bottom
+                            store.updateMapSheetBottomPadding(Double(pad + tabBarBottomOffset + safeBottom + theme.metrics.spacingXl))
                         }
                     ) { activeDetent in
                         if activeDetent == .peek {
