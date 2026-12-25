@@ -1463,4 +1463,174 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
         XCTAssertEqual(progressNearB?.nextManeuver?.type, .turnLeft)
         XCTAssertEqual(progressNearB?.nextManeuver?.streetName, "Улица В")
     }
+
+    // MARK: - Round 6 Regression Test (PRRT_kwDOWJDyy87I4iWd)
+
+    @MainActor
+    func testR6_RepeatLoopRidePreservesIntermediateWaypointsAndIsLoopForAutoReroute() {
+        // Loop ride A -> B -> C -> A (~3.5 km triangle in Moscow, 21 dense points).
+        let pointA = RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6100)
+        let pointB = RedactedGeoPoint(latDeg: 55.7600, lonDeg: 37.6100) // ~1.11 km north of A
+        let pointC = RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6300) // ~1.37 km SE of B, ~1.37 km NE of A
+        let vertices = [pointA, pointB, pointC, pointA]
+        var denseTrackPoints: [PersistedTrackPoint] = []
+        var tsMs: Int64 = 1_700_000_000_000
+        for leg in 0..<(vertices.count - 1) {
+            let from = vertices[leg]
+            let to = vertices[leg + 1]
+            let steps = 6
+            for step in 0..<steps {
+                let t = Double(step) / Double(steps)
+                denseTrackPoints.append(
+                    PersistedTrackPoint(
+                        latDeg: from.latDeg + (to.latDeg - from.latDeg) * t,
+                        lonDeg: from.lonDeg + (to.lonDeg - from.lonDeg) * t,
+                        timestampMs: tsMs,
+                        altitudeMeters: 150.0
+                    )
+                )
+                tsMs += 15_000
+            }
+        }
+        denseTrackPoints.append(
+            PersistedTrackPoint(
+                latDeg: pointA.latDeg,
+                lonDeg: pointA.lonDeg,
+                timestampMs: tsMs,
+                altitudeMeters: 150.0
+            )
+        )
+
+        let ride = PersistedRideDetail(
+            id: "ride-r6-loop-1",
+            riderId: "rider-r6",
+            title: "Петля по центру",
+            startedAtMs: 1_700_000_000_000,
+            endedAtMs: tsMs,
+            distanceMeters: 3_850.0,
+            unlockedHexIds: [101, 102, 103],
+            track: PersistedTrack(
+                id: "track-r6-loop-1",
+                rideId: "ride-r6-loop-1",
+                segments: [PersistedTrackSegment(index: 0, points: denseTrackPoints)]
+            ),
+            provenance: PersistedRideProvenance(
+                sourceProvider: .nativeGps,
+                integrityFlag: .clean,
+                socialVisibilityEligible: true
+            )
+        )
+
+        for saveToLibrary in [true, false] {
+            let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+            var savedRecord: SavedRouteRecord?
+            var appliedRoutePoints: [RedactedGeoPoint] = []
+            var appliedNavWaypoints: [RedactedGeoPoint] = []
+
+            store.onSaveSavedRoute = { record, _ in
+                savedRecord = record
+            }
+            store.onApplyExternalPlannedRoute = { pts, wps, _, _ in
+                appliedRoutePoints = pts
+                appliedNavWaypoints = wps
+            }
+
+            let ok = store.repeatRideAsRoute(ride, saveToLibrary: saveToLibrary)
+            let returnToOrigin = store.atlasMap.manualRouteReturnToOrigin
+            let sectorTitle = store.atlasMap.smartLoopSectorTitle
+            let exactPinCount = store.atlasMap.exactWaypoints.count
+            XCTAssertTrue(ok, "repeatRideAsRoute(saveToLibrary: \(saveToLibrary)) must succeed for native GPS loop")
+            XCTAssertTrue(returnToOrigin, "Loop ride must set manualRouteReturnToOrigin = true")
+            XCTAssertEqual(sectorTitle, "Петля по центру")
+            XCTAssertGreaterThanOrEqual(
+                appliedNavWaypoints.count,
+                4,
+                "Loop ride must preserve intermediate anchor waypoints, never collapsing to [A, A]"
+            )
+            // First and last navigation waypoints must close on start A.
+            let firstToStart = LiveLocationFixFilter.haversineMeters(
+                lat1: appliedNavWaypoints.first!.latDeg,
+                lon1: appliedNavWaypoints.first!.lonDeg,
+                lat2: pointA.latDeg,
+                lon2: pointA.lonDeg
+            )
+            let lastToStart = LiveLocationFixFilter.haversineMeters(
+                lat1: appliedNavWaypoints.last!.latDeg,
+                lon1: appliedNavWaypoints.last!.lonDeg,
+                lat2: pointA.latDeg,
+                lon2: pointA.lonDeg
+            )
+            XCTAssertLessThanOrEqual(firstToStart, 15.0)
+            XCTAssertLessThanOrEqual(lastToStart, 15.0)
+
+            // Intermediate waypoints must cover the B and C regions of the loop (not just A).
+            let intermediate = Array(appliedNavWaypoints.dropFirst().dropLast())
+            XCTAssertTrue(
+                intermediate.contains { wp in
+                    LiveLocationFixFilter.haversineMeters(lat1: wp.latDeg, lon1: wp.lonDeg, lat2: pointB.latDeg, lon2: pointB.lonDeg) < 400.0
+                },
+                "Intermediate waypoints must include an anchor near B"
+            )
+            XCTAssertTrue(
+                intermediate.contains { wp in
+                    LiveLocationFixFilter.haversineMeters(lat1: wp.latDeg, lon1: wp.lonDeg, lat2: pointC.latDeg, lon2: pointC.lonDeg) < 400.0
+                },
+                "Intermediate waypoints must include an anchor near C"
+            )
+
+            // Editable pins drop the closing duplicate start (parity with loadSavedRouteForNavigation).
+            XCTAssertEqual(exactPinCount, appliedNavWaypoints.count - 1)
+
+            if saveToLibrary {
+                XCTAssertNotNil(savedRecord)
+                XCTAssertEqual(savedRecord?.isLoop, true)
+                XCTAssertEqual(savedRecord?.decodedWaypoints().count, appliedNavWaypoints.count)
+            } else {
+                XCTAssertNil(savedRecord)
+            }
+
+            // Off-route near the A -> B leg must reroute through remaining intermediate anchors (B, C) and finally A, NOT shortcut straight back to A.
+            let rerouteEngine = OffRouteAutoRerouteEngine(preferredOptimization: .fastest)
+            rerouteEngine.setRoute(waypoints: appliedNavWaypoints, routePoints: appliedRoutePoints)
+            var decision: OffRouteDecision = .stayOnRoute
+            for i in 0..<3 {
+                let offRouteCoord = RedactedGeoPoint(
+                    latDeg: 55.7540 + Double(i) * 0.0003,
+                    lonDeg: 37.6070 // ~190m west of the A->B leg
+                )
+                decision = rerouteEngine.evaluate(
+                    riderCoordinate: offRouteCoord,
+                    crossTrackMeters: 190.0,
+                    alongRouteMeters: 450.0 + Double(i) * 35.0,
+                    horizontalAccuracyMeters: 5.0,
+                    speedMps: 5.0,
+                    nowMs: Int64(10_000 + i * 2_000)
+                )
+            }
+            guard case .triggerReroute(let remaining, _) = decision else {
+                XCTFail("Expected .triggerReroute for off-route on repeated loop (saveToLibrary=\(saveToLibrary)), got \(decision)")
+                return
+            }
+            // remaining = [riderCoord, ...remaining intermediates..., A] -> must have >= 4 waypoints and still route through B/C before closing on A.
+            XCTAssertGreaterThanOrEqual(
+                remaining.count,
+                4,
+                "Auto-reroute must route through remaining intermediate waypoints before returning to start A"
+            )
+            let remainingFinalToStart = LiveLocationFixFilter.haversineMeters(
+                lat1: remaining.last!.latDeg,
+                lon1: remaining.last!.lonDeg,
+                lat2: pointA.latDeg,
+                lon2: pointA.lonDeg
+            )
+            XCTAssertLessThanOrEqual(remainingFinalToStart, 15.0)
+            let remainingIntermediates = Array(remaining.dropFirst().dropLast())
+            XCTAssertTrue(
+                remainingIntermediates.contains { wp in
+                    LiveLocationFixFilter.haversineMeters(lat1: wp.latDeg, lon1: wp.lonDeg, lat2: pointC.latDeg, lon2: pointC.lonDeg) < 400.0
+                },
+                "Auto-reroute remaining waypoints must still pass through C rather than cutting directly back to A"
+            )
+        }
+    }
 }

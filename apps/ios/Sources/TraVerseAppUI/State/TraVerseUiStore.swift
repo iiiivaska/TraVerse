@@ -2102,6 +2102,81 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    internal static func extractRepresentativeWaypointsByDistance(
+        from points: [RedactedGeoPoint],
+        maxCount: Int = GpxRouteImporter.maxRepresentativeWaypoints
+    ) -> (distanceMeters: Double, waypoints: [RedactedGeoPoint]) {
+        guard points.count >= 2 else { return (0.0, points) }
+        var cumDist = [Double](repeating: 0.0, count: points.count)
+        for idx in 1..<points.count {
+            let seg = LiveLocationFixFilter.haversineMeters(
+                lat1: points[idx - 1].latDeg,
+                lon1: points[idx - 1].lonDeg,
+                lat2: points[idx].latDeg,
+                lon2: points[idx].lonDeg
+            )
+            cumDist[idx] = cumDist[idx - 1] + (seg.isFinite && seg > 0 ? seg : 0.0)
+        }
+        let totalDistance = cumDist.last ?? 0.0
+        let targetMax = max(2, maxCount)
+        if points.count <= targetMax {
+            var deduped: [RedactedGeoPoint] = []
+            deduped.reserveCapacity(points.count)
+            for idx in points.indices {
+                let pt = points[idx]
+                if idx > 0, idx < points.count - 1, let last = deduped.last,
+                   LiveLocationFixFilter.haversineMeters(
+                       lat1: last.latDeg,
+                       lon1: last.lonDeg,
+                       lat2: pt.latDeg,
+                       lon2: pt.lonDeg
+                   ) < 5.0 {
+                    continue
+                }
+                deduped.append(pt)
+            }
+            return (totalDistance, deduped)
+        }
+        guard totalDistance > 1e-6 else {
+            return (0.0, [points[0], points[points.count - 1]])
+        }
+        var result: [RedactedGeoPoint] = []
+        result.reserveCapacity(targetMax)
+        for slot in 0..<targetMax {
+            let candidate: RedactedGeoPoint
+            if slot == 0 {
+                candidate = points[0]
+            } else if slot == targetMax - 1 {
+                candidate = points[points.count - 1]
+            } else {
+                let targetDist = totalDistance * Double(slot) / Double(targetMax - 1)
+                var lo = 0
+                var hi = points.count - 1
+                while lo + 1 < hi {
+                    let mid = (lo + hi) >> 1
+                    if cumDist[mid] <= targetDist {
+                        lo = mid
+                    } else {
+                        hi = mid
+                    }
+                }
+                let bestIdx = abs(cumDist[lo] - targetDist) <= abs(cumDist[hi] - targetDist) ? lo : hi
+                candidate = points[bestIdx]
+            }
+            if slot > 0, slot < targetMax - 1, let last = result.last,
+               LiveLocationFixFilter.haversineMeters(
+                   lat1: last.latDeg,
+                   lon1: last.lonDeg,
+                   lat2: candidate.latDeg,
+                   lon2: candidate.lonDeg
+               ) < 5.0 {
+                continue
+            }
+            result.append(candidate)
+        }
+        return (totalDistance, result)
+    }
+
     // INVARIANT: Apple 5.1.3 — APPLE_HEALTHKIT rides MUST NEVER be converted to or saved as reusable routes.
     @discardableResult
     public func repeatRideAsRoute(_ ride: PersistedRideDetail, saveToLibrary: Bool = true) -> Bool {
@@ -2118,21 +2193,52 @@ public final class TraVerseUiStore: ObservableObject {
         }
         cancelPendingRouteCalculations()
         let title = RideHistoryUiFormatter.formatRideTitle(title: ride.title, startedAtMs: ride.startedAtMs)
-        let waypoints = [points[0], points[points.count - 1]]
+        let extracted = Self.extractRepresentativeWaypointsByDistance(from: points)
+        let effectiveDistanceMeters = extracted.distanceMeters > 0 ? extracted.distanceMeters : ride.distanceMeters
+        let startToEnd = LiveLocationFixFilter.haversineMeters(
+            lat1: points[0].latDeg,
+            lon1: points[0].lonDeg,
+            lat2: points[points.count - 1].latDeg,
+            lon2: points[points.count - 1].lonDeg
+        )
+        let isLoop = effectiveDistanceMeters >= GpxRouteImporter.minLoopDistanceMeters
+            && startToEnd <= GpxRouteImporter.loopClosureThresholdMeters
+        let navWaypoints = Self.normalizedNavigationWaypoints(
+            extracted.waypoints,
+            routePoints: points,
+            isLoop: isLoop
+        )
+        let editableWaypoints: [RedactedGeoPoint] = {
+            guard isLoop, navWaypoints.count >= 3,
+                  let first = navWaypoints.first, let last = navWaypoints.last,
+                  LiveLocationFixFilter.haversineMeters(
+                      lat1: first.latDeg,
+                      lon1: first.lonDeg,
+                      lat2: last.latDeg,
+                      lon2: last.lonDeg
+                  ) <= 15.0 else {
+                return navWaypoints
+            }
+            return Array(navWaypoints.dropLast())
+        }()
+        let pins = editableWaypoints.prefix(ExactWaypointRouteBuilder.maxWaypoints).map { PlannedWaypoint(coordinate: $0) }
+        let routeDistanceMeters = ride.distanceMeters > 0 ? ride.distanceMeters : effectiveDistanceMeters
+        let estimatedMinutes = max(1, Int(ride.durationMs / 60_000))
+        let gainMeters = rideDetail.elevationProfile.elevationGainMeters
         if saveToLibrary {
             let packId = regionPackManager.activePackId ?? RegionPackCatalogSelector.preferredFullMoscowPackId
             if let record = try? SavedRouteRecord(
                 title: title,
                 regionPackId: packId,
                 encodedPolyline6: Polyline6Codec.encode(points),
-                waypointsJson: SavedRouteRecord.encodeWaypointsJson(waypoints),
-                distanceMeters: ride.distanceMeters,
-                elevationGainMeters: rideDetail.elevationProfile.elevationGainMeters,
-                estimatedMinutes: max(1, Int(ride.durationMs / 60_000)),
+                waypointsJson: SavedRouteRecord.encodeWaypointsJson(navWaypoints),
+                distanceMeters: routeDistanceMeters,
+                elevationGainMeters: gainMeters,
+                estimatedMinutes: estimatedMinutes,
                 bikeProfile: bikeGarage.valhallaProfile.rawValue,
                 roadPreference: atlasMap.routingPreferences.roadPreference.rawValue,
                 routeOptimization: atlasMap.routingPreferences.optimization.rawValue,
-                isLoop: false,
+                isLoop: isLoop,
                 sourceKind: SavedRouteRecord.sourceRideRepeat
             ) {
                 try? onSaveSavedRoute?(record, ride.provenance.sourceProvider.rawValue)
@@ -2140,14 +2246,21 @@ public final class TraVerseUiStore: ObservableObject {
             }
         }
         manualRoutePoints = points
+        atlasMap.exactWaypoints = pins
+        atlasMap.manualRouteReturnToOrigin = isLoop
         atlasMap.manualRouteHasComputedRoute = true
-        atlasMap.manualRouteDistanceKm = ride.distanceMeters / 1_000.0
-        atlasMap.manualRouteEstimatedMinutes = max(1, Int(ride.durationMs / 60_000))
+        atlasMap.manualRouteDistanceKm = routeDistanceMeters / 1_000.0
+        atlasMap.manualRouteEstimatedMinutes = estimatedMinutes
+        atlasMap.manualRouteElevationGainMeters = gainMeters
+        atlasMap.manualRouteHasDemData = gainMeters > 0
         atlasMap.manualRouteTitle = title
         atlasMap.questTitleLight = title
-        onApplyExternalPlannedRoute?(points, waypoints, [], atlasMap.routingPreferences)
-        setActiveQuestRoute(points, totalDistanceMeters: ride.distanceMeters, odinManeuvers: [])
-        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(points)
+        atlasMap.smartLoopSectorTitle = isLoop ? title : nil
+        onApplyExternalPlannedRoute?(points, navWaypoints, [], atlasMap.routingPreferences)
+        setActiveQuestRoute(points, totalDistanceMeters: routeDistanceMeters, odinManeuvers: [])
+        let liveMap = mapViewportProvider as? LiveMapLibreViewportProvider
+        liveMap?.updateRoute(points)
+        liveMap?.updateExactWaypoints(atlasMap.isManualRouteBuilderActive ? pins : [])
         navigate(to: preferredAtlasRoute)
         return true
     }
