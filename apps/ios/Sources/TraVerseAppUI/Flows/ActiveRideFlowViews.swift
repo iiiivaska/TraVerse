@@ -1067,7 +1067,9 @@ private struct PostRideCelebrationView: View {
                             }
                             .padding(.horizontal, theme.metrics.spacingMd)
                             .padding(.vertical, theme.metrics.spacingMd)
+                            .frame(minHeight: theme.metrics.touchMin)
                             .background(theme.colors.statusWarnSoft, in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous))
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

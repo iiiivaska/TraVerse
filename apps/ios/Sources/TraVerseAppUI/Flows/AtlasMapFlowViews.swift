@@ -226,7 +226,8 @@ private struct AtlasPeekSheetContent: View {
 
                     TvIconView(.chevronForward, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkTertiary, weight: .semibold)
                 }
-                .frame(minHeight: theme.metrics.spacingXl)
+                .frame(minHeight: theme.metrics.touchMin)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Открыть подбор петли в туман")
@@ -551,6 +552,8 @@ private struct OfflineSearchSheetView: View {
                                         lineWidth: isSelected ? sizing.borderMedium : sizing.hairline
                                     )
                                 )
+                                .frame(minHeight: theme.metrics.touchMin)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
