@@ -597,6 +597,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private var privacyZonesRevision: UInt64 = 0
     private var cachedUnmaskedFogUnion: (cellsRevision: UInt64, geometry: FogUnionGeometry)?
     private var cachedLiveSessionFogUnion: (liveCellsRevision: UInt64, geometry: FogUnionGeometry)?
+    private var cachedCombinedLiveFogUnion: (cellsRevision: UInt64, liveCellsRevision: UInt64, geometry: FogUnionGeometry)?
     private var cachedMaskedFogUnion: (cellsRevision: UInt64, privacyRevision: UInt64, geometry: FogUnionGeometry)?
     private var maskedPrecomputeTask: Task<Void, Never>?
     public private(set) var center: RedactedGeoPoint
@@ -688,6 +689,47 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
         let radians = atan2(dLon, dLat)
         return normalizeDegrees(radians * 180.0 / .pi)
+    }
+
+    public nonisolated static func resolveUserLocationPuckCoordinate(
+        isActiveRideHud: Bool,
+        mapUserLocation: RedactedGeoPoint?,
+        latestUserLocation: RedactedGeoPoint?,
+        liveSessionTrackLast: RedactedGeoPoint?
+    ) -> RedactedGeoPoint? {
+        if let mapUserLocation, Self.isValidCoordinate(mapUserLocation) {
+            return mapUserLocation
+        }
+        if let latestUserLocation, Self.isValidCoordinate(latestUserLocation) {
+            return latestUserLocation
+        }
+        if isActiveRideHud, let liveSessionTrackLast, Self.isValidCoordinate(liveSessionTrackLast) {
+            return liveSessionTrackLast
+        }
+        return nil
+    }
+
+    public nonisolated static func buildCombinedFogUnionGeometry(
+        historicalCells: [FogCellInput],
+        liveSessionCells: [FogCellInput]
+    ) -> FogUnionGeometry {
+        if liveSessionCells.isEmpty {
+            return FogUnionContourBuilder.build(cells: historicalCells)
+        }
+        if historicalCells.isEmpty {
+            return FogUnionContourBuilder.build(cells: liveSessionCells)
+        }
+        var seen = Set<UInt64>()
+        seen.reserveCapacity(historicalCells.count + liveSessionCells.count)
+        var combined: [FogCellInput] = []
+        combined.reserveCapacity(historicalCells.count + liveSessionCells.count)
+        for cell in historicalCells where seen.insert(cell.cellId).inserted {
+            combined.append(cell)
+        }
+        for cell in liveSessionCells where seen.insert(cell.cellId).inserted {
+            combined.append(cell)
+        }
+        return FogUnionContourBuilder.build(cells: combined)
     }
 
     public nonisolated static func resolveRecenterTarget(
@@ -810,6 +852,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             liveSessionCells = sessionCells
             liveSessionCellsRevision &+= 1
             cachedLiveSessionFogUnion = nil
+            cachedCombinedLiveFogUnion = nil
         }
         if trackChanged {
             liveSessionTrack = liveTrack
@@ -823,6 +866,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         liveSessionTrack = []
         liveSessionCellsRevision &+= 1
         cachedLiveSessionFogUnion = nil
+        cachedCombinedLiveFogUnion = nil
         liveOverlayRevision &+= 1
     }
 
@@ -987,24 +1031,51 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         revision &+= 1
     }
 
-    public func cachedOrBuildFogUnionGeometry(maskPrivacyZones: Bool) -> FogUnionGeometry {
-        guard !cells.isEmpty else { return .empty }
-        if !maskPrivacyZones || maskedPrivacyZones.isEmpty {
-            if let cached = cachedUnmaskedFogUnion, cached.cellsRevision == cellsRevision {
+    public func cachedOrBuildFogUnionGeometry(
+        maskPrivacyZones: Bool,
+        includeLiveSessionCells: Bool = false
+    ) -> FogUnionGeometry {
+        if maskPrivacyZones {
+            guard !cells.isEmpty else { return .empty }
+            if maskedPrivacyZones.isEmpty {
+                if let cached = cachedUnmaskedFogUnion, cached.cellsRevision == cellsRevision {
+                    return cached.geometry
+                }
+                let built = FogUnionContourBuilder.build(cells: cells)
+                cachedUnmaskedFogUnion = (cellsRevision, built)
+                return built
+            }
+            if let cached = cachedMaskedFogUnion,
+               cached.cellsRevision == cellsRevision,
+               cached.privacyRevision == privacyZonesRevision {
                 return cached.geometry
             }
-            let built = FogUnionContourBuilder.build(cells: cells)
-            cachedUnmaskedFogUnion = (cellsRevision, built)
+            let filtered = Self.filterCells(cells, excluding: maskedPrivacyZones)
+            let built = FogUnionContourBuilder.build(cells: filtered)
+            cachedMaskedFogUnion = (cellsRevision, privacyZonesRevision, built)
             return built
         }
-        if let cached = cachedMaskedFogUnion,
-           cached.cellsRevision == cellsRevision,
-           cached.privacyRevision == privacyZonesRevision {
+
+        if includeLiveSessionCells && !liveSessionCells.isEmpty {
+            if let cached = cachedCombinedLiveFogUnion,
+               cached.cellsRevision == cellsRevision,
+               cached.liveCellsRevision == liveSessionCellsRevision {
+                return cached.geometry
+            }
+            let built = Self.buildCombinedFogUnionGeometry(
+                historicalCells: cells,
+                liveSessionCells: liveSessionCells
+            )
+            cachedCombinedLiveFogUnion = (cellsRevision, liveSessionCellsRevision, built)
+            return built
+        }
+
+        guard !cells.isEmpty else { return .empty }
+        if let cached = cachedUnmaskedFogUnion, cached.cellsRevision == cellsRevision {
             return cached.geometry
         }
-        let filtered = Self.filterCells(cells, excluding: maskedPrivacyZones)
-        let built = FogUnionContourBuilder.build(cells: filtered)
-        cachedMaskedFogUnion = (cellsRevision, privacyZonesRevision, built)
+        let built = FogUnionContourBuilder.build(cells: cells)
+        cachedUnmaskedFogUnion = (cellsRevision, built)
         return built
     }
 
@@ -2149,11 +2220,12 @@ private struct AtlasMapView: UIViewRepresentable {
                 isLocationAuthorized: view.settings.isLocationAuthorized,
                 privacyZoneMasked: view.settings.privacyZoneMasked
             )
-            let coord: RedactedGeoPoint? = isActiveRideHud
-                ? (view.provider.liveSessionTrack.last
-                    ?? AtlasMapView.validCoordinate(from: map.userLocation?.location)
-                    ?? view.latestUserLocation)
-                : (AtlasMapView.validCoordinate(from: map.userLocation?.location) ?? view.latestUserLocation)
+            let coord = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
+                isActiveRideHud: isActiveRideHud,
+                mapUserLocation: AtlasMapView.validCoordinate(from: map.userLocation?.location),
+                latestUserLocation: view.latestUserLocation,
+                liveSessionTrackLast: view.provider.liveSessionTrack.last
+            )
 
             guard showPuck, let coord else {
                 for layerId in [Self.directionalPuckLayerId, Self.userLocationDotLayerId, Self.userLocationHaloLayerId] {
@@ -2315,13 +2387,14 @@ private struct AtlasMapView: UIViewRepresentable {
                 style: view.settings.style,
                 privacyZoneMasked: view.settings.privacyZoneMasked
             )
-            let unionGeo: FogUnionGeometry = isColdOnboarding
+            // INVARIANT: Build fog mask, frontier rings, and facets from the single deduplicated historical+live H3 cell union
+            // so an enclosed courtyard in one set can never re-fog a revealed cell in the other.
+            let fogGeo: FogUnionGeometry = isColdOnboarding
                 ? .empty
-                : view.provider.cachedOrBuildFogUnionGeometry(maskPrivacyZones: shouldMaskPrivacy)
-            // INVARIANT: Live HUD session cells merge incrementally from cached live union — zero full-city FogUnionContourBuilder rebuilds.
-            let liveUnionGeo: FogUnionGeometry = (!isColdOnboarding && !shouldMaskPrivacy)
-                ? view.provider.cachedOrBuildLiveSessionFogUnionGeometry()
-                : .empty
+                : view.provider.cachedOrBuildFogUnionGeometry(
+                    maskPrivacyZones: shouldMaskPrivacy,
+                    includeLiveSessionCells: !shouldMaskPrivacy
+                )
             var worldCoords = [
                 CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
                 CLLocationCoordinate2D(latitude: -85.0, longitude: 180.0),
@@ -2329,8 +2402,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 CLLocationCoordinate2D(latitude: 85.0, longitude: -180.0),
                 CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
             ]
-            let allHoles = unionGeo.revealedHoles + liveUnionGeo.revealedHoles
-            let holePolygons: [MLNPolygon] = allHoles.compactMap { ring in
+            let holePolygons: [MLNPolygon] = fogGeo.revealedHoles.compactMap { ring in
                 guard ring.count >= 4 else { return nil }
                 var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
                 return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
@@ -2341,8 +2413,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 interiorPolygons: holePolygons.isEmpty ? nil : holePolygons
             )
             var fogPolygons: [MLNPolygon] = [worldFogPolygon]
-            let allIslands = unionGeo.enclosedFogIslands + liveUnionGeo.enclosedFogIslands
-            for island in allIslands where island.count >= 4 {
+            for island in fogGeo.enclosedFogIslands where island.count >= 4 {
                 var coords = island.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
                 fogPolygons.append(MLNPolygon(coordinates: &coords, count: UInt(coords.count)))
             }
@@ -2350,8 +2421,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 ? fogPolygons[0]
                 : MLNMultiPolygon(polygons: fogPolygons)
 
-            let allFrontiers = unionGeo.frontierRings + liveUnionGeo.frontierRings
-            let frontierPolylines: [MLNPolyline] = allFrontiers.compactMap { ring in
+            let frontierPolylines: [MLNPolyline] = fogGeo.frontierRings.compactMap { ring in
                 guard ring.count >= 4 else { return nil }
                 var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
                 return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
@@ -2360,8 +2430,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 ? MLNShapeCollection(shapes: [])
                 : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
 
-            let allFacets = unionGeo.internalFacetSegments + liveUnionGeo.internalFacetSegments
-            let facetPolylines: [MLNPolyline] = allFacets.compactMap { seg in
+            let facetPolylines: [MLNPolyline] = fogGeo.internalFacetSegments.compactMap { seg in
                 guard seg.count >= 2 else { return nil }
                 var coords = seg.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
                 return MLNPolyline(coordinates: &coords, count: UInt(coords.count))

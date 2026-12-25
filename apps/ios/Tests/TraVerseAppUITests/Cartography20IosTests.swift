@@ -699,6 +699,105 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(TraVerseElevationProfileChart.resolvePeakBadgeLabel(peakLabel: "—", elevationSamples: []), "—")
     }
 
+    func testCombinedHistoricalAndLiveFogUnionNeverReFogsCenterInEitherDirection() throws {
+        let centerCell: UInt64 = 0x8a11aa7abc37fff
+        let centerCoord = try XCTUnwrap(H3CellGeometry.cellToLatLng(centerCell))
+        let centerInput = FogCellInput(
+            cellId: centerCell,
+            parentBucketId: 1,
+            centerLat: centerCoord.latDeg,
+            centerLon: centerCoord.lonDeg
+        )
+        let ringIds = H3CellGeometry.gridDiskK1(centerCell).filter { $0 != centerCell }
+        XCTAssertEqual(ringIds.count, 6)
+        let ringInputs: [FogCellInput] = try ringIds.map { id in
+            let pt = try XCTUnwrap(H3CellGeometry.cellToLatLng(id))
+            return FogCellInput(cellId: id, parentBucketId: 1, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+        }
+
+        // Direction 1: 6 new live neighbors surround 1 historical center cell C -> 0 enclosed fog islands, C stays revealed!
+        let liveRingAroundHistoricalCenter = LiveMapLibreViewportProvider.buildCombinedFogUnionGeometry(
+            historicalCells: [centerInput],
+            liveSessionCells: ringInputs
+        )
+        XCTAssertEqual(liveRingAroundHistoricalCenter.revealedHoles.count, 1)
+        XCTAssertTrue(
+            liveRingAroundHistoricalCenter.enclosedFogIslands.isEmpty,
+            "6 live cells around historical center C must NOT produce an enclosed fog island covering C"
+        )
+        XCTAssertTrue(FogUnionContourBuilder.contains(centerCoord, in: liveRingAroundHistoricalCenter))
+        for cell in ringInputs {
+            XCTAssertTrue(
+                FogUnionContourBuilder.contains(
+                    RedactedGeoPoint(latDeg: cell.centerLat, lonDeg: cell.centerLon),
+                    in: liveRingAroundHistoricalCenter
+                )
+            )
+        }
+
+        // Direction 2: 1 new live center cell C fills the courtyard of 6 historical neighbors -> 0 enclosed fog islands, C is revealed!
+        let liveCenterInsideHistoricalRing = LiveMapLibreViewportProvider.buildCombinedFogUnionGeometry(
+            historicalCells: ringInputs,
+            liveSessionCells: [centerInput]
+        )
+        XCTAssertEqual(liveCenterInsideHistoricalRing.revealedHoles.count, 1)
+        XCTAssertTrue(
+            liveCenterInsideHistoricalRing.enclosedFogIslands.isEmpty,
+            "1 live center cell C inside 6 historical neighbors must clear the enclosed fog island"
+        )
+        XCTAssertTrue(FogUnionContourBuilder.contains(centerCoord, in: liveCenterInsideHistoricalRing))
+        for cell in ringInputs {
+            XCTAssertTrue(
+                FogUnionContourBuilder.contains(
+                    RedactedGeoPoint(latDeg: cell.centerLat, lonDeg: cell.centerLon),
+                    in: liveCenterInsideHistoricalRing
+                )
+            )
+        }
+    }
+
+    func testActiveRideHudUserLocationPuckPrioritizesLiveGpsOverPausedTrackTail() {
+        let staleTrackTail = RedactedGeoPoint(latDeg: 55.7510, lonDeg: 37.6170)
+        let livePausedGps = RedactedGeoPoint(latDeg: 55.7545, lonDeg: 37.6215)
+        let liveMapGps = RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6220)
+
+        // When live GPS is available during pause/auto-pause, it MUST win over stale liveSessionTrack.last.
+        let withLatestUserLocation = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
+            isActiveRideHud: true,
+            mapUserLocation: nil,
+            latestUserLocation: livePausedGps,
+            liveSessionTrackLast: staleTrackTail
+        )
+        XCTAssertEqual(withLatestUserLocation, livePausedGps)
+
+        // Live mapUserLocation has highest priority over both latestUserLocation and liveSessionTrack.last.
+        let withMapLocation = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
+            isActiveRideHud: true,
+            mapUserLocation: liveMapGps,
+            latestUserLocation: livePausedGps,
+            liveSessionTrackLast: staleTrackTail
+        )
+        XCTAssertEqual(withMapLocation, liveMapGps)
+
+        // Without live GPS (e.g. deterministic simulator snapshot / tests), Active Ride HUD falls back to liveSessionTrack.last.
+        let fallbackToTrack = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
+            isActiveRideHud: true,
+            mapUserLocation: nil,
+            latestUserLocation: nil,
+            liveSessionTrackLast: staleTrackTail
+        )
+        XCTAssertEqual(fallbackToTrack, staleTrackTail)
+
+        // Outside Active Ride HUD, liveSessionTrack.last is never used as a fallback when live GPS is absent.
+        let nonHudWithoutGps = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
+            isActiveRideHud: false,
+            mapUserLocation: nil,
+            latestUserLocation: nil,
+            liveSessionTrackLast: staleTrackTail
+        )
+        XCTAssertNil(nonHudWithoutGps)
+    }
+
     func testRussianHexPluralizationFollowsSlavicRulesIncludingTeens() {
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 0), "гексов")
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 1), "гекс")
