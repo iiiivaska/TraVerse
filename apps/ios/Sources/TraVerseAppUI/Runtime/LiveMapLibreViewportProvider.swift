@@ -92,6 +92,15 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncLiveRideOverlay: true
     )
 
+    public static func layersVisibilityChanged(
+        previous: TraVerseMapViewportContext,
+        current: TraVerseMapViewportContext
+    ) -> Bool {
+        previous.isCyclewaysVisible != current.isCyclewaysVisible
+            || previous.isBuildings3DVisible != current.isBuildings3DVisible
+            || previous.isContoursVisible != current.isContoursVisible
+    }
+
     public static func compute(
         themeModeChanged: Bool,
         reliefModeChanged: Bool,
@@ -1661,12 +1670,11 @@ private struct AtlasMapView: UIViewRepresentable {
         let delegate = context.coordinator
         let previous = delegate.view
         let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
-        let layersChanged = previous.settings.isCyclewaysVisible != settings.isCyclewaysVisible
-            || previous.settings.isBuildings3DVisible != settings.isBuildings3DVisible
-        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme preset/mode, layer style, or provider identity changes.
+        let layersChanged = MapOverlaySyncPlan.layersVisibilityChanged(previous: previous.settings, current: settings)
+        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme preset/mode, relief/layer visibility, or provider identity changes.
         let syncPlan = MapOverlaySyncPlan.compute(
             themeModeChanged: previous.theme.mode != theme.mode,
-            reliefModeChanged: false,
+            reliefModeChanged: previous.settings.isReliefMode != settings.isReliefMode,
             providerChanged: previous.provider !== provider,
             basemapChanged: basemapChanged,
             fogVisibilityChanged: previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible,

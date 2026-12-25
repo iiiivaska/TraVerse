@@ -959,6 +959,76 @@ final class Cartography20IosTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testMapLayersReliefAndContoursTogglesTriggerStyleReload() {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        let baseline = store.makeMapViewportContext(for: .atlasCorridor)
+
+        // Toggling relief mode MUST trigger reloadStyle.
+        store.setReliefModeEnabled(!baseline.isReliefMode)
+        let afterRelief = store.makeMapViewportContext(for: .atlasCorridor)
+        let reliefPlan = MapOverlaySyncPlan.compute(
+            themeModeChanged: false,
+            reliefModeChanged: baseline.isReliefMode != afterRelief.isReliefMode,
+            providerChanged: false,
+            basemapChanged: false,
+            fogVisibilityChanged: baseline.isFogOverlayVisible != afterRelief.isFogOverlayVisible,
+            revisionChanged: false,
+            styleChanged: false,
+            privacyZoneMaskedChanged: false,
+            privacyPreviewChanged: false,
+            privacyRadiusChanged: false,
+            userLocationChanged: false,
+            locationAuthorizedChanged: false,
+            layersVisibilityChanged: MapOverlaySyncPlan.layersVisibilityChanged(previous: baseline, current: afterRelief)
+        )
+        XCTAssertTrue(reliefPlan.reloadStyle)
+
+        // Toggling contours alone MUST also trigger reloadStyle via layersVisibilityChanged.
+        let beforeContours = store.makeMapViewportContext(for: .atlasCorridor)
+        store.setContoursLayerVisible(!beforeContours.isContoursVisible)
+        let afterContours = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertTrue(MapOverlaySyncPlan.layersVisibilityChanged(previous: beforeContours, current: afterContours))
+        let contoursPlan = MapOverlaySyncPlan.compute(
+            themeModeChanged: false,
+            reliefModeChanged: beforeContours.isReliefMode != afterContours.isReliefMode,
+            providerChanged: false,
+            basemapChanged: false,
+            fogVisibilityChanged: false,
+            revisionChanged: false,
+            styleChanged: false,
+            privacyZoneMaskedChanged: false,
+            privacyPreviewChanged: false,
+            privacyRadiusChanged: false,
+            userLocationChanged: false,
+            locationAuthorizedChanged: false,
+            layersVisibilityChanged: MapOverlaySyncPlan.layersVisibilityChanged(previous: beforeContours, current: afterContours)
+        )
+        XCTAssertTrue(contoursPlan.reloadStyle)
+
+        // Toggling Fog of War updates fog overlay without forcing full style reload.
+        let beforeFog = store.makeMapViewportContext(for: .atlasCorridor)
+        store.setFogOverlayVisible(!beforeFog.isFogOverlayVisible)
+        let afterFog = store.makeMapViewportContext(for: .atlasCorridor)
+        let fogPlan = MapOverlaySyncPlan.compute(
+            themeModeChanged: false,
+            reliefModeChanged: beforeFog.isReliefMode != afterFog.isReliefMode,
+            providerChanged: false,
+            basemapChanged: false,
+            fogVisibilityChanged: beforeFog.isFogOverlayVisible != afterFog.isFogOverlayVisible,
+            revisionChanged: false,
+            styleChanged: false,
+            privacyZoneMaskedChanged: false,
+            privacyPreviewChanged: false,
+            privacyRadiusChanged: false,
+            userLocationChanged: false,
+            locationAuthorizedChanged: false,
+            layersVisibilityChanged: MapOverlaySyncPlan.layersVisibilityChanged(previous: beforeFog, current: afterFog)
+        )
+        XCTAssertFalse(fogPlan.reloadStyle)
+        XCTAssertTrue(fogPlan.syncFog)
+    }
+
     func testRussianHexPluralizationFollowsSlavicRulesIncludingTeens() {
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 0), "гексов")
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 1), "гекс")
