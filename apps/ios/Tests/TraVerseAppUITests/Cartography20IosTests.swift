@@ -779,6 +779,23 @@ final class Cartography20IosTests: XCTestCase {
         )
         XCTAssertEqual(withMapLocation, liveMapGps)
 
+        // Invalid mapUserLocation (NaN or null-island (0, 0)) MUST fall back to valid latestUserLocation.
+        let withNanMapLocation = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
+            isActiveRideHud: true,
+            mapUserLocation: RedactedGeoPoint(latDeg: .nan, lonDeg: 37.62),
+            latestUserLocation: livePausedGps,
+            liveSessionTrackLast: staleTrackTail
+        )
+        XCTAssertEqual(withNanMapLocation, livePausedGps)
+
+        let withZeroMapLocation = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
+            isActiveRideHud: true,
+            mapUserLocation: RedactedGeoPoint(latDeg: 0.0, lonDeg: 0.0),
+            latestUserLocation: livePausedGps,
+            liveSessionTrackLast: staleTrackTail
+        )
+        XCTAssertEqual(withZeroMapLocation, livePausedGps)
+
         // Without live GPS (e.g. deterministic simulator snapshot / tests), Active Ride HUD falls back to liveSessionTrack.last.
         let fallbackToTrack = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
             isActiveRideHud: true,
@@ -796,6 +813,80 @@ final class Cartography20IosTests: XCTestCase {
             liveSessionTrackLast: staleTrackTail
         )
         XCTAssertNil(nonHudWithoutGps)
+    }
+
+    @MainActor
+    func testCombinedLiveFogPrecomputesOffMainActorPreservesPreviousCacheAndCancelsStaleTask() async throws {
+        let centerCell: UInt64 = 0x8a11aa7abc37fff
+        let centerCoord = try XCTUnwrap(H3CellGeometry.cellToLatLng(centerCell))
+        let centerInput = FogCellInput(
+            cellId: centerCell,
+            parentBucketId: 1,
+            centerLat: centerCoord.latDeg,
+            centerLon: centerCoord.lonDeg
+        )
+        let ringIds = H3CellGeometry.gridDiskK1(centerCell).filter { $0 != centerCell }
+        let ringInputs: [FogCellInput] = try ringIds.map { id in
+            let pt = try XCTUnwrap(H3CellGeometry.cellToLatLng(id))
+            return FogCellInput(cellId: id, parentBucketId: 1, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+        }
+        let firstLive = try XCTUnwrap(ringInputs.first)
+        let firstLiveCoord = RedactedGeoPoint(latDeg: firstLive.centerLat, lonDeg: firstLive.centerLon)
+        let lastLive = try XCTUnwrap(ringInputs.last)
+        let lastLiveCoord = RedactedGeoPoint(latDeg: lastLive.centerLat, lonDeg: lastLive.centerLon)
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("combined-live-fog-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let provider = LiveMapLibreViewportProvider(
+            regionPacksRoot: tempRoot,
+            route: [],
+            cells: [centerInput],
+            center: centerCoord
+        )
+        // Warm historical unmasked cache once before live ride updates.
+        let historicalOnly = provider.cachedOrBuildFogUnionGeometry(maskPrivacyZones: false, includeLiveSessionCells: false)
+        XCTAssertEqual(historicalOnly.revealedHoles.count, 1)
+        XCTAssertTrue(FogUnionContourBuilder.contains(centerCoord, in: historicalOnly))
+
+        // First live cell update schedules async precompute and returns historical cache without synchronous MainActor rebuild.
+        provider.updateLiveRideOverlay(sessionCells: [firstLive], liveTrack: [centerCoord, firstLiveCoord])
+        let revBeforeFirstReady = provider.liveOverlayRevision
+        let immediateWhilePrecomputing = provider.cachedOrBuildFogUnionGeometry(
+            maskPrivacyZones: false,
+            includeLiveSessionCells: true
+        )
+        XCTAssertEqual(immediateWhilePrecomputing, historicalOnly)
+
+        await provider.waitForCombinedLiveFogPrecompute()
+        XCTAssertGreaterThan(provider.liveOverlayRevision, revBeforeFirstReady)
+        let firstCombined = provider.cachedOrBuildFogUnionGeometry(maskPrivacyZones: false, includeLiveSessionCells: true)
+        XCTAssertTrue(FogUnionContourBuilder.contains(centerCoord, in: firstCombined))
+        XCTAssertTrue(FogUnionContourBuilder.contains(firstLiveCoord, in: firstCombined))
+        let firstSnapshot = try XCTUnwrap(provider.cachedCombinedLiveFogUnionSnapshot)
+
+        // Rapid back-to-back updates cancel the stale task while keeping the previous ready cache intact (never nil/flicker).
+        provider.updateLiveRideOverlay(sessionCells: Array(ringInputs.prefix(3)), liveTrack: [centerCoord, firstLiveCoord])
+        provider.updateLiveRideOverlay(sessionCells: ringInputs, liveTrack: [centerCoord, lastLiveCoord])
+        let preservedWhileRecomputing = provider.cachedOrBuildFogUnionGeometry(
+            maskPrivacyZones: false,
+            includeLiveSessionCells: true
+        )
+        XCTAssertEqual(preservedWhileRecomputing, firstCombined, "Previous ready combined cache must remain intact while new live batch computes off-main-thread")
+
+        await provider.waitForCombinedLiveFogPrecompute()
+        let finalSnapshot = try XCTUnwrap(provider.cachedCombinedLiveFogUnionSnapshot)
+        XCTAssertGreaterThan(finalSnapshot.liveCellsRevision, firstSnapshot.liveCellsRevision)
+        let finalCombined = provider.cachedOrBuildFogUnionGeometry(maskPrivacyZones: false, includeLiveSessionCells: true)
+        XCTAssertTrue(finalCombined.enclosedFogIslands.isEmpty)
+        XCTAssertTrue(FogUnionContourBuilder.contains(centerCoord, in: finalCombined))
+        XCTAssertTrue(FogUnionContourBuilder.contains(lastLiveCoord, in: finalCombined))
+
+        // Clearing live ride overlay cancels any in-flight task and resets the combined cache cleanly.
+        provider.clearLiveRideOverlay()
+        XCTAssertNil(provider.cachedCombinedLiveFogUnionSnapshot)
     }
 
     func testRussianHexPluralizationFollowsSlavicRulesIncludingTeens() {

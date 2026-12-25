@@ -600,6 +600,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private var cachedCombinedLiveFogUnion: (cellsRevision: UInt64, liveCellsRevision: UInt64, geometry: FogUnionGeometry)?
     private var cachedMaskedFogUnion: (cellsRevision: UInt64, privacyRevision: UInt64, geometry: FogUnionGeometry)?
     private var maskedPrecomputeTask: Task<Void, Never>?
+    private var combinedLivePrecomputeTask: Task<Void, Never>?
     public private(set) var center: RedactedGeoPoint
     #if canImport(MapLibre) && canImport(UIKit)
     private weak var latestPostcardMapView: MLNMapView?
@@ -852,7 +853,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             liveSessionCells = sessionCells
             liveSessionCellsRevision &+= 1
             cachedLiveSessionFogUnion = nil
-            cachedCombinedLiveFogUnion = nil
+            scheduleCombinedLiveFogPrecompute()
         }
         if trackChanged {
             liveSessionTrack = liveTrack
@@ -866,8 +867,47 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         liveSessionTrack = []
         liveSessionCellsRevision &+= 1
         cachedLiveSessionFogUnion = nil
+        combinedLivePrecomputeTask?.cancel()
+        combinedLivePrecomputeTask = nil
         cachedCombinedLiveFogUnion = nil
         liveOverlayRevision &+= 1
+    }
+
+    private func scheduleCombinedLiveFogPrecompute() {
+        combinedLivePrecomputeTask?.cancel()
+        guard !liveSessionCells.isEmpty else {
+            combinedLivePrecomputeTask = nil
+            cachedCombinedLiveFogUnion = nil
+            return
+        }
+        let expectedCellsRev = cellsRevision
+        let expectedLiveRev = liveSessionCellsRevision
+        let historicalSnapshot = cells
+        let liveSnapshot = liveSessionCells
+        // INVARIANT: Never block @MainActor with a full historical+live H3 union; preserve last ready cache while computing off-main-thread.
+        combinedLivePrecomputeTask = Task { @MainActor [weak self] in
+            let built = await Task.detached(priority: .userInitiated) {
+                LiveMapLibreViewportProvider.buildCombinedFogUnionGeometry(
+                    historicalCells: historicalSnapshot,
+                    liveSessionCells: liveSnapshot
+                )
+            }.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.cellsRevision == expectedCellsRev,
+                  self.liveSessionCellsRevision == expectedLiveRev else { return }
+            self.cachedCombinedLiveFogUnion = (expectedCellsRev, expectedLiveRev, built)
+            self.combinedLivePrecomputeTask = nil
+            self.liveOverlayRevision &+= 1
+        }
+    }
+
+    internal var cachedCombinedLiveFogUnionSnapshot: (cellsRevision: UInt64, liveCellsRevision: UInt64, geometry: FogUnionGeometry)? {
+        cachedCombinedLiveFogUnion
+    }
+
+    internal func waitForCombinedLiveFogPrecompute() async {
+        await combinedLivePrecomputeTask?.value
     }
 
     public func requestFlyTo(coordinate: RedactedGeoPoint, zoom: Double = 15.2) {
@@ -1057,17 +1097,17 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
 
         if includeLiveSessionCells && !liveSessionCells.isEmpty {
-            if let cached = cachedCombinedLiveFogUnion,
-               cached.cellsRevision == cellsRevision,
-               cached.liveCellsRevision == liveSessionCellsRevision {
+            if let cached = cachedCombinedLiveFogUnion {
+                if (cached.cellsRevision != cellsRevision || cached.liveCellsRevision != liveSessionCellsRevision),
+                   combinedLivePrecomputeTask == nil {
+                    scheduleCombinedLiveFogPrecompute()
+                }
                 return cached.geometry
             }
-            let built = Self.buildCombinedFogUnionGeometry(
-                historicalCells: cells,
-                liveSessionCells: liveSessionCells
-            )
-            cachedCombinedLiveFogUnion = (cellsRevision, liveSessionCellsRevision, built)
-            return built
+            if combinedLivePrecomputeTask == nil {
+                scheduleCombinedLiveFogPrecompute()
+            }
+            return cachedUnmaskedFogUnion?.geometry ?? .empty
         }
 
         guard !cells.isEmpty else { return .empty }
@@ -1323,6 +1363,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             cachedMaskedFogUnion = (cellsRevision, targetPrivacyRev, maskedUnion)
         } else {
             cachedMaskedFogUnion = nil
+        }
+        if !liveSessionCells.isEmpty {
+            scheduleCombinedLiveFogPrecompute()
+        } else {
+            combinedLivePrecomputeTask?.cancel()
+            combinedLivePrecomputeTask = nil
+            cachedCombinedLiveFogUnion = nil
         }
         revision &+= 1
     }
@@ -2222,7 +2269,7 @@ private struct AtlasMapView: UIViewRepresentable {
             )
             let coord = LiveMapLibreViewportProvider.resolveUserLocationPuckCoordinate(
                 isActiveRideHud: isActiveRideHud,
-                mapUserLocation: AtlasMapView.validCoordinate(from: map.userLocation?.location),
+                mapUserLocation: map.showsUserLocation ? AtlasMapView.validCoordinate(from: map.userLocation?.location) : nil,
                 latestUserLocation: view.latestUserLocation,
                 liveSessionTrackLast: view.provider.liveSessionTrack.last
             )
