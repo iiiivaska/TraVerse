@@ -53,6 +53,7 @@ import com.traverse.app.di.RegionPackManifestParser
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.MapCameraCycleStage
 import com.traverse.app.ui.components.MapLayerVisibility
 import com.traverse.app.ui.components.TraVerseBottomNavigationBar
 import com.traverse.app.ui.components.rememberAndroidReduceMotion
@@ -206,6 +207,7 @@ fun TraVerseAppRoot(
     openActiveHudRequestToken: Int = 0,
     hudActiveTimer: RideHudActiveTimer = TraVerseRideRecordingService.sharedRideHudActiveTimer,
     debugInitialSavedRoutesSheet: Boolean = false,
+    debugInitialLayersSheet: Boolean = false,
     debugInitialScrubFraction: Float? = null,
     debugInitialHudMapOverlay: Boolean = false,
     debugInitialSearchQuery: String? = null,
@@ -358,9 +360,13 @@ fun TraVerseAppRoot(
         )
     }
     val emptyCameraFlow = remember { MutableStateFlow(defaultCameraSnapshot) }
+    val emptyCycleStageFlow = remember { MutableStateFlow(MapCameraCycleStage.CENTER_2D) }
     val emptyLayerFlow = remember { MutableStateFlow(MapLayerVisibility()) }
     val emptyCameraCenterFlow = remember { MutableStateFlow<GeoCoordinate?>(null) }
     val cameraSnapshot by (mapHost?.cameraSnapshot ?: emptyCameraFlow).collectAsStateWithLifecycle()
+    val cameraCycleStage by (mapHost?.cameraCycleStage ?: emptyCycleStageFlow).collectAsStateWithLifecycle()
+    val is3dPitchActive = cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ||
+        (mapHost?.debugCameraOverride?.tilt ?: 0.0) > 15.0
     val layerVisibility by (mapHost?.layerVisibility ?: emptyLayerFlow).collectAsStateWithLifecycle()
     val activeCameraCenter by (mapHost?.activeCameraCenter ?: emptyCameraCenterFlow).collectAsStateWithLifecycle()
     val atlasRootState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
@@ -1946,21 +1952,12 @@ fun TraVerseAppRoot(
                 dismissButton = { TextButton(onClick = { choosingPrivacyZone = false }) { Text("Отмена") } },
             )
         }
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = animatedContainerBg,
-            contentWindowInsets = WindowInsets(0.dp),
-            bottomBar = {
-                if (showBottomTabBar) {
-                    TraVerseBottomNavigationBar(
-                        activeTab = navState.activeRootTab,
-                        onSelectTab = { tab ->
-                            navState = navState.selectRootTab(tab, isDarkTheme = userDarkThemeEnabled)
-                        },
-                    )
-                }
-            },
-        ) { innerPadding ->
+        // TraVerse 3.0 Full-bleed root canvas with floating translucent Glass Tab Dock overlaid directly above map/content.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(animatedContainerBg),
+        ) {
             val transitionDurationMs = TvMotion.resolvedDurationMillis(TvMotion.tabSwitch, reduceMotion)
             AnimatedContent(
                 targetState = navState.current,
@@ -1972,9 +1969,7 @@ fun TraVerseAppRoot(
                     )
                 },
                 label = "rootDestinationTransition",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+                modifier = Modifier.fillMaxSize(),
             ) { currentDestination ->
                 when (currentDestination) {
             TraVerseDestination.OnboardingWelcomeZeroLogin -> {
@@ -2163,6 +2158,9 @@ fun TraVerseAppRoot(
                         com.traverse.designsystem.components.TvSheetDetent.Peek
                     },
                     initialSavedRoutesTab = debugInitialSavedRoutesSheet,
+                    initialLayersSheetOpen = debugInitialLayersSheet,
+                    is3dPitchActive = is3dPitchActive,
+                    onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
                         val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
@@ -2315,6 +2313,9 @@ fun TraVerseAppRoot(
                         com.traverse.designsystem.components.TvSheetDetent.Peek
                     },
                     initialSavedRoutesTab = debugInitialSavedRoutesSheet,
+                    initialLayersSheetOpen = debugInitialLayersSheet,
+                    is3dPitchActive = is3dPitchActive,
+                    onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
                         val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
@@ -2632,6 +2633,7 @@ fun TraVerseAppRoot(
                 PostRideAntiCheatQuarantineScreen(
                     summary = summary,
                     rideSegments = summaryState.ride?.track?.segments.orEmpty(),
+                    rideUnlockedHexIds = summaryState.ride?.unlockedHexIds.orEmpty(),
                     onUpdateRideTitle = { newTitle ->
                         val targetId = summaryState.ride?.id ?: summary.rideId
                         if (targetId != null) {
@@ -3377,6 +3379,16 @@ fun TraVerseAppRoot(
                 )
             }
                 }
+            }
+
+            if (showBottomTabBar) {
+                TraVerseBottomNavigationBar(
+                    activeTab = navState.activeRootTab,
+                    onSelectTab = { tab ->
+                        navState = navState.selectRootTab(tab, isDarkTheme = userDarkThemeEnabled)
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
         }
     }

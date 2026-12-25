@@ -40,6 +40,7 @@ import androidx.compose.ui.res.painterResource
 import com.traverse.app.R
 import com.traverse.app.ui.model.ThenManeuverIconKind
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -83,6 +85,7 @@ import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.app.ui.components.strongBorder
@@ -92,6 +95,7 @@ import com.traverse.app.ui.model.MapSignalHudProjection
 import com.traverse.app.ui.model.PostRideDisplayProjection
 import com.traverse.app.ui.model.RideHudDisplayProjection
 import com.traverse.app.ui.model.TraVerseUiProjector
+import com.traverse.designsystem.TvThemeProvider
 import com.traverse.designsystem.components.TvHapticCue
 import com.traverse.designsystem.components.TvHaptics
 import com.traverse.designsystem.components.TvHoldActionButton
@@ -110,6 +114,10 @@ import com.traverse.designsystem.components.TvWarningActionCard
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvColorTokens
 import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.designsystem.generated.TvVisualPreset
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.privacy.UnifiedExportSnapshot
 import java.io.File
@@ -262,7 +270,7 @@ fun RideHudActiveSunlightScreen(
                             maxLines = 1,
                         )
                         Text(
-                            text = "Офлайн-перерасчёт Valhalla",
+                            text = "Офлайн-перерасчёт маршрута",
                             style = theme.typography.bodySecondary.textStyle,
                             color = theme.colors.inkOnAccent,
                             maxLines = 1,
@@ -285,7 +293,7 @@ fun RideHudActiveSunlightScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = theme.metrics.touchHudPrimary + theme.metrics.spacingMd),
-                    shape = RoundedCornerShape(theme.metrics.radiusXl),
+                    shape = RoundedCornerShape(theme.metrics.radiusCard),
                     color = theme.colors.hudManeuverBg,
                     shadowElevation = 0.dp,
                 ) {
@@ -298,7 +306,7 @@ fun RideHudActiveSunlightScreen(
                     ) {
                         TvIconView(
                             icon = bannerIcon,
-                            size = theme.metrics.spacing2xl + theme.metrics.spacingXs,
+                            size = theme.metrics.touchMin,
                             tint = theme.colors.hudManeuverArrow,
                         )
                         Column(
@@ -313,7 +321,7 @@ fun RideHudActiveSunlightScreen(
                             )
                             Text(
                                 text = hud.hudManeuverCleanInstructionText,
-                                style = theme.typography.bodySecondary.textStyle,
+                                style = theme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
                                 color = theme.colors.hudManeuverInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -327,17 +335,22 @@ fun RideHudActiveSunlightScreen(
                         )
                     }
                 }
-                // Compact 32dp (spacing3xl) second maneuver pill strictly when thenManeuver != null (<= 180 m between turns)
+                // Compact 34dp second maneuver pill strictly when thenManeuver != null (high-contrast in Sunlight HUD)
                 val thenText = hud.thenManeuverText
                 if (!thenText.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier
-                            .height(theme.metrics.spacing3xl),
+                            .height(theme.metrics.spacing3xl + theme.strongBorder),
                         shape = RoundedCornerShape(theme.metrics.radiusPill),
-                        color = theme.colors.surfaceHudCard,
-                        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+                        color = if (theme.isOpaqueSurfaceRequired) theme.colors.surfaceInversePill else theme.colors.surfaceHudCard,
+                        border = BorderStroke(
+                            width = if (theme.isOpaqueSurfaceRequired) theme.strongBorder else theme.hairlineBorder,
+                            color = if (theme.isOpaqueSurfaceRequired) theme.colors.borderStrong else theme.colors.borderSubtle,
+                        ),
                         shadowElevation = 0.dp,
                     ) {
+                        val thenTint = if (theme.isOpaqueSurfaceRequired) theme.colors.inkInverse else theme.colors.accentPrimary
+                        val thenTextColor = if (theme.isOpaqueSurfaceRequired) theme.colors.inkInverse else theme.colors.inkPrimary
                         Row(
                             modifier = Modifier
                                 .padding(horizontal = theme.metrics.spacingMd),
@@ -350,35 +363,35 @@ fun RideHudActiveSunlightScreen(
                                     painter = painterResource(id = R.drawable.ic_nav_roundabout),
                                     contentDescription = null,
                                     modifier = Modifier.size(thenIconSize),
-                                    tint = theme.colors.accentPrimary,
+                                    tint = thenTint,
                                 )
                                 ThenManeuverIconKind.TURN_LEFT -> TvIconView(
                                     icon = TvIcon.TurnLeft,
                                     size = thenIconSize,
-                                    tint = theme.colors.accentPrimary,
+                                    tint = thenTint,
                                 )
                                 ThenManeuverIconKind.TURN_RIGHT -> TvIconView(
                                     icon = TvIcon.TurnRight,
                                     size = thenIconSize,
-                                    tint = theme.colors.accentPrimary,
+                                    tint = thenTint,
                                 )
                                 ThenManeuverIconKind.U_TURN -> TvIconView(
                                     icon = TvIcon.Undo,
                                     size = thenIconSize,
-                                    tint = theme.colors.accentPrimary,
+                                    tint = thenTint,
                                 )
                                 ThenManeuverIconKind.STRAIGHT,
                                 null,
                                 -> TvIconView(
                                     icon = TvIcon.Straight,
                                     size = thenIconSize,
-                                    tint = theme.colors.accentPrimary,
+                                    tint = thenTint,
                                 )
                             }
                             Text(
                                 text = thenText,
-                                style = theme.typography.captionMetric.textStyle,
-                                color = theme.colors.inkPrimary,
+                                style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                color = thenTextColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -438,42 +451,50 @@ fun RideHudActiveSunlightScreen(
             }
         }
 
-        // Optional split live MapLibre preview panel (with Heading-Up + 8s Auto-Recenter pill)
-        AnimatedVisibility(visible = showMapOverlay) {
-            Box(
+        // Optional split live MapLibre preview panel (with Heading-Up + crisp Sunlight border)
+        if (showMapOverlay) {
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(theme.metrics.touchHudPrimary * 3 + theme.metrics.spacingXl)
-                    .clip(RoundedCornerShape(theme.metrics.radiusXl)),
+                    .weight(1f),
+                shape = RoundedCornerShape(theme.metrics.radiusCard),
+                color = theme.mapFog.land,
+                border = BorderStroke(
+                    width = if (theme.isOpaqueSurfaceRequired) theme.strongBorder else theme.hairlineBorder,
+                    color = if (theme.isOpaqueSurfaceRequired) theme.colors.borderStrong else theme.colors.borderSubtle,
+                ),
+                shadowElevation = 0.dp,
             ) {
-                AtlasMapBackdrop(style = AtlasBackdropStyle.SUNLIGHT_NAVIGATION)
-                val autoRecenterText = signalHud.autoRecenterPillText
-                if (!autoRecenterText.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = theme.metrics.spacingMd)
-                            .semantics { role = Role.Button },
-                        shape = RoundedCornerShape(theme.metrics.radiusPill),
-                        color = theme.colors.hudManeuverBg,
-                    ) {
-                        Row(
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AtlasMapBackdrop(style = AtlasBackdropStyle.SUNLIGHT_NAVIGATION)
+                    val autoRecenterText = signalHud.autoRecenterPillText
+                    if (!autoRecenterText.isNullOrBlank()) {
+                        Surface(
                             modifier = Modifier
-                                .clickable(enabled = !rainLocked, onClick = onRecenterInHud)
-                                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
-                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = theme.metrics.spacingMd)
+                                .semantics { role = Role.Button },
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = theme.colors.hudManeuverBg,
                         ) {
-                            TvIconView(
-                                icon = TvIcon.Compass,
-                                size = theme.metrics.spacingLg,
-                                tint = theme.colors.hudManeuverArrow,
-                            )
-                            Text(
-                                text = autoRecenterText,
-                                style = theme.typography.captionMetric.textStyle,
-                                color = theme.colors.hudManeuverInk,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clickable(enabled = !rainLocked, onClick = onRecenterInHud)
+                                    .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
+                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TvIconView(
+                                    icon = TvIcon.Compass,
+                                    size = theme.metrics.spacingLg,
+                                    tint = theme.colors.hudManeuverArrow,
+                                )
+                                Text(
+                                    text = autoRecenterText,
+                                    style = theme.typography.captionMetric.textStyle,
+                                    color = theme.colors.hudManeuverInk,
+                                )
+                            }
                         }
                     }
                 }
@@ -515,66 +536,134 @@ fun RideHudActiveSunlightScreen(
             TvToast(message = hud.errorMessage, tone = TvToastTone.Error)
         }
 
-        // 3. Hero Speed Card (80sp Oswald Bold tabular + moving timer, balanced compact cycling-computer proportions)
+        // 3. TraVerse 3.0 Sunlight Telemetry Cockpit (21:1 pure inkPrimary on surfaceHudCard + crisp 1.5dp border)
         val baseHeroSpeedStyle = theme.typography.hudSpeedHero.resolvedForFontScale(fontScale)
-        val scaledHeroSpeedStyle = baseHeroSpeedStyle.copy(
-            fontSize = baseHeroSpeedStyle.fontSize * ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER,
-            lineHeight = baseHeroSpeedStyle.lineHeight * ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER,
+        val scaledHeroSpeedStyle = if (showMapOverlay) {
+            baseHeroSpeedStyle
+        } else {
+            baseHeroSpeedStyle.copy(
+                fontSize = baseHeroSpeedStyle.fontSize * ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER,
+                lineHeight = baseHeroSpeedStyle.lineHeight * ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER,
+            )
+        }
+        val hudCardBorder = BorderStroke(
+            width = if (theme.isOpaqueSurfaceRequired) theme.strongBorder else theme.hairlineBorder,
+            color = if (theme.isOpaqueSurfaceRequired) theme.colors.borderStrong else theme.colors.borderSubtle,
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusXl),
+            shape = RoundedCornerShape(theme.metrics.radiusCard),
             color = theme.colors.surfaceHudCard,
+            border = hudCardBorder,
             shadowElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = theme.metrics.spacingXl, vertical = theme.metrics.spacing3xl),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterVertically),
+                    .padding(
+                        horizontal = theme.metrics.spacingLg,
+                        vertical = if (showMapOverlay) theme.metrics.spacingMd else theme.metrics.spacing2xl,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    Text(
-                        text = if (rainLocked) "Защита от дождя" else "Скорость, км/ч",
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                    if (hud.isAutoPaused) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(
+                            text = hud.hudSpeedCleanText,
+                            style = scaledHeroSpeedStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = "км/ч",
+                            style = theme.typography.bodySecondary.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.inkSecondary,
+                            modifier = Modifier.padding(bottom = theme.metrics.spacingSm),
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        if (hud.isAutoPaused) {
+                            Surface(
+                                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                color = theme.colors.statusWarnSoft,
+                                border = BorderStroke(theme.hairlineBorder, theme.colors.statusWarn),
+                            ) {
+                                Text(
+                                    text = "Автопауза",
+                                    style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = theme.colors.statusWarn,
+                                    modifier = Modifier.padding(
+                                        horizontal = theme.metrics.spacingSm,
+                                        vertical = theme.strongBorder,
+                                    ),
+                                )
+                            }
+                        }
                         Surface(
                             shape = RoundedCornerShape(theme.metrics.radiusPill),
-                            color = theme.colors.accentAmber,
-                            shadowElevation = 0.dp,
+                            color = theme.colors.accentSecondarySoft,
                         ) {
                             Text(
-                                text = "Автопауза",
-                                style = theme.typography.captionMetric.textStyle,
-                                color = theme.colors.inkOnAccent,
+                                text = "${hud.hudNewHexesCleanText} гексов",
+                                style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Bold),
+                                color = theme.colors.accentSecondary,
                                 modifier = Modifier.padding(
-                                    horizontal = theme.metrics.spacingSm,
-                                    vertical = theme.strongBorder,
+                                    horizontal = theme.metrics.spacingMd,
+                                    vertical = theme.metrics.spacingXs,
                                 ),
                             )
                         }
                     }
                 }
-                Text(
-                    text = hud.hudSpeedCleanText,
-                    style = scaledHeroSpeedStyle,
-                    color = theme.colors.inkPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    text = hud.hudElapsedCleanText,
-                    style = theme.typography.metricLarge.resolvedForFontScale(fontScale),
-                    color = theme.colors.hudTimerRed,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+
+                // Compact 3-up Sunlight Telemetry Row (Дистанция · Время · Набор)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !rainLocked) {
+                            TvHaptics.perform(view, TvHapticCue.Selection)
+                            leftMetricCycleIdx = (leftMetricCycleIdx + 1) % 3
+                        }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Метрики заезда"
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val (firstLabel, firstVal) = when (leftMetricCycleIdx % 3) {
+                        1 -> "Средняя" to hud.averageSpeedKmhText
+                        else -> "Дистанция" to hud.hudDistanceCleanText
+                    }
+                    HudCompactMetricColumn(
+                        value = firstVal,
+                        label = firstLabel,
+                        fontScale = fontScale,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HudCompactMetricColumn(
+                        value = hud.hudElapsedCleanText,
+                        label = "Время",
+                        fontScale = fontScale,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HudCompactMetricColumn(
+                        value = hud.elevationGainMetersText,
+                        label = "Набор",
+                        fontScale = fontScale,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -585,8 +674,9 @@ fun RideHudActiveSunlightScreen(
             val barFill = ((climbGrade / 12.0).toFloat()).coerceIn(0.15f, 1f)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                shape = RoundedCornerShape(theme.metrics.radiusInnerCard),
                 color = theme.colors.surfaceHudCard,
+                border = hudCardBorder,
             ) {
                 Column(
                     modifier = Modifier
@@ -612,7 +702,7 @@ fun RideHudActiveSunlightScreen(
                             .fillMaxWidth()
                             .height(theme.metrics.spacingXs + theme.strongBorder)
                             .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                            .background(theme.colors.surfaceElevated),
+                            .background(theme.colors.surfaceSunken),
                     ) {
                         Box(
                             modifier = Modifier
@@ -626,98 +716,9 @@ fun RideHudActiveSunlightScreen(
             }
         }
 
-        // 5. Two Calm Opaque Metric Cards (tappable Дистанция / Ср. скорость / Набор +м + Новые участки)
-        val (leftCardLabel, leftCardValue, leftCardSub) = when (leftMetricCycleIdx % 3) {
-            1 -> Triple("Ср. скорость", hud.averageSpeedKmhText, "Нажмите для переключения")
-            2 -> Triple("Набор высоты", hud.elevationGainMetersText, "Нажмите для переключения")
-            else -> Triple(
-                "Дистанция",
-                hud.hudDistanceCleanText,
-                hud.hudRemainingCleanText ?: "Ср. ${hud.averageSpeedKmhText}",
-            )
+        if (!showMapOverlay) {
+            Spacer(modifier = Modifier.weight(1f))
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = "Переключить метрику: $leftCardLabel"
-                    },
-                shape = RoundedCornerShape(theme.metrics.radiusXl),
-                color = theme.colors.surfaceHudCard,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(enabled = !rainLocked) {
-                            TvHaptics.perform(view, TvHapticCue.Selection)
-                            leftMetricCycleIdx = (leftMetricCycleIdx + 1) % 3
-                        }
-                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingXl),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                ) {
-                    Text(
-                        text = leftCardLabel,
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                    Text(
-                        text = leftCardValue,
-                        style = theme.typography.metricLarge.resolvedForFontScale(fontScale),
-                        color = theme.colors.inkPrimary,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = leftCardSub,
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(theme.metrics.radiusXl),
-                color = theme.colors.surfaceHudCard,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingXl),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                ) {
-                    Text(
-                        text = "Новые участки",
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                    Text(
-                        text = hud.hudNewHexesCleanText,
-                        style = theme.typography.metricLarge.resolvedForFontScale(fontScale),
-                        color = theme.colors.accentPrimary,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "Открыто за поездку",
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
 
         // Pending 5s Undo Finish banner
         if (finishUndoRemainingSec > 0) {
@@ -817,6 +818,34 @@ fun RideHudActiveSunlightScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HudCompactMetricColumn(
+    value: String,
+    label: String,
+    fontScale: Float,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
+    ) {
+        Text(
+            text = value,
+            style = theme.typography.metricInline.resolvedForFontScale(fontScale).copy(fontWeight = FontWeight.Bold),
+            color = theme.colors.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = label,
+            style = theme.typography.captionMetric.textStyle,
+            color = theme.colors.inkSecondary,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1051,6 +1080,7 @@ fun PostRideAntiCheatQuarantineScreen(
     onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
     rideSegments: List<TrackSegment> = emptyList(),
+    rideUnlockedHexIds: Set<HexId> = emptySet(),
     onUpdateRideTitle: (String) -> Unit = {},
 ) {
     val theme = LocalTvTheme.current
@@ -1058,11 +1088,12 @@ fun PostRideAntiCheatQuarantineScreen(
     val host = LocalMapHost.current
     var trimConfirmed by remember { mutableStateOf(false) }
     var draftTitle by remember(summary.rideId, summary.rideTitle) { mutableStateOf(summary.rideTitle) }
+    val hasActivePrivacyZone = summary.activePrivacyZoneCount > 0
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase),
+            .background(theme.colors.surfaceCanvas),
     ) {
         Box(
             modifier = Modifier
@@ -1074,6 +1105,7 @@ fun PostRideAntiCheatQuarantineScreen(
                     host = host,
                     displaySegments = rideSegments,
                     scrubCoordinate = null,
+                    unlockedHexIds = rideUnlockedHexIds,
                 )
             } else {
                 AtlasMapBackdrop(
@@ -1091,8 +1123,8 @@ fun PostRideAntiCheatQuarantineScreen(
                     .statusBarsPadding()
                     .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
                 shape = RoundedCornerShape(theme.metrics.radiusPill),
-                color = theme.colors.surfaceCard.copy(alpha = 0.96f),
-                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+                color = theme.colors.surfaceGlass,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
             ) {
                 Row(
                     modifier = Modifier
@@ -1110,25 +1142,27 @@ fun PostRideAntiCheatQuarantineScreen(
                 }
             }
 
-            if (!summary.cityDeltaText.isNullOrBlank() && !summary.hasQuarantinedTail) {
+            // TraVerse 3.0 Privacy Zone Shield Badge on bottom-right of Post-Ride map
+            if (hasActivePrivacyZone) {
                 Surface(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomEnd)
                         .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
                     shape = RoundedCornerShape(theme.metrics.radiusPill),
-                    color = theme.colors.surfaceCard.copy(alpha = 0.96f),
-                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+                    color = theme.colors.surfaceGlass,
+                    border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                        modifier = Modifier.padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs + theme.strongBorder),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TvIconView(icon = TvIcon.Hexagon, size = theme.metrics.spacingLg, tint = theme.colors.accentPrimary)
+                        TvIconView(icon = TvIcon.Shield, size = theme.metrics.spacingLg, tint = theme.colors.statusOk)
                         Text(
-                            text = summary.cityDeltaText,
-                            style = theme.typography.metricInline.textStyle,
+                            text = "Дом скрыт · 500 м",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
                             color = theme.colors.inkPrimary,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -1140,12 +1174,13 @@ fun PostRideAntiCheatQuarantineScreen(
                 .fillMaxWidth()
                 .weight(1.15f),
             shape = RoundedCornerShape(
-                topStart = theme.metrics.radiusXl + theme.metrics.spacingXs,
-                topEnd = theme.metrics.radiusXl + theme.metrics.spacingXs,
+                topStart = theme.metrics.radiusSheet,
+                topEnd = theme.metrics.radiusSheet,
                 bottomStart = 0.dp,
                 bottomEnd = 0.dp,
             ),
-            color = theme.colors.surfaceCard,
+            color = theme.colors.surfacePrimary,
+            border = if (theme.isDarkAppearance) BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder) else null,
         ) {
             Column(
                 modifier = Modifier
@@ -1156,7 +1191,7 @@ fun PostRideAntiCheatQuarantineScreen(
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
             ) {
                 if (!summary.hasQuarantinedTail) {
-                    // Emotional Post-Ride Celebration for clean rides
+                    // TraVerse 3.0 Post-Ride Celebration Summary
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1170,7 +1205,8 @@ fun PostRideAntiCheatQuarantineScreen(
                         if (!summary.selectedBikeLabel.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(theme.metrics.radiusPill),
-                                color = theme.colors.surfaceElevated,
+                                color = theme.colors.surfaceSunken,
+                                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(
@@ -1196,28 +1232,59 @@ fun PostRideAntiCheatQuarantineScreen(
                         }
                     }
 
-                    // 3 clean tnum celebration metrics
+                    // Hero Distance + Calm AccentSecondary Hexes & City Delta pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${summary.distanceKmText.replace('.', ',')} км",
+                            style = theme.typography.displayHero.resolvedForFontScale(fontScale),
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(theme.metrics.radiusChip),
+                            color = theme.colors.accentSecondarySoft,
+                        ) {
+                            Text(
+                                text = "+${summary.unlockedHexCount} гексов" +
+                                    (summary.cityDeltaText?.let { " · $it" }.orEmpty()),
+                                style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Bold),
+                                color = theme.colors.accentSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    horizontal = theme.metrics.spacingMd,
+                                    vertical = theme.metrics.spacingSm,
+                                ),
+                            )
+                        }
+                    }
+
+                    // Clean 3-up metrics (В пути · Средняя · Набор)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                     ) {
                         PostRideMetricTile(
-                            value = "+${summary.unlockedHexCount}",
-                            label = "новых участков",
-                            accent = true,
-                            fontScale = fontScale,
-                            modifier = Modifier.weight(1f),
-                        )
-                        PostRideMetricTile(
-                            value = "${summary.distanceKmText.replace('.', ',')} км",
-                            label = summary.averageSpeedKmhText,
+                            value = summary.activeDurationText,
+                            label = "В пути",
                             accent = false,
                             fontScale = fontScale,
                             modifier = Modifier.weight(1f),
                         )
                         PostRideMetricTile(
-                            value = summary.activeDurationText,
-                            label = summary.elevationGainMetersText,
+                            value = summary.averageSpeedKmhText,
+                            label = "Средняя",
+                            accent = false,
+                            fontScale = fontScale,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PostRideMetricTile(
+                            value = summary.elevationGainMetersText,
+                            label = "Набор",
                             accent = false,
                             fontScale = fontScale,
                             modifier = Modifier.weight(1f),
@@ -1414,36 +1481,68 @@ fun PostRideShareCardPrivacyZoneScreen(
     val host = LocalMapHost.current
     val hasActivePrivacyZone = summary.activePrivacyZoneCount > 0 ||
         (exportPreview != null && exportPreview.appliedZoneIds.isNotEmpty())
+    var postcardPreset by remember(theme.preset) {
+        mutableStateOf(if (theme.isDarkAppearance) TvVisualPreset.OBSIDIAN else TvVisualPreset.ALABASTER)
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase)
+            .background(theme.colors.surfaceCanvas)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
-        Text(
-            text = "Открытка 9:16",
-            style = theme.typography.titleScreen.textStyle,
-            color = theme.colors.inkPrimary,
-        )
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(theme.metrics.radiusXl),
-            color = theme.colors.surfaceCard,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+        // Header: Открытка 9:16 + Privacy Shield Badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+            Text(
+                text = "Открытка 9:16",
+                style = theme.typography.titleScreen.textStyle,
+                color = theme.colors.inkPrimary,
+            )
+            Surface(
+                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                color = theme.colors.surfaceGlass,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs + theme.strongBorder),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    TvIconView(
+                        icon = TvIcon.Shield,
+                        size = theme.metrics.spacingLg,
+                        tint = if (hasActivePrivacyZone) theme.colors.statusOk else theme.colors.inkTertiary,
+                    )
+                    Text(
+                        text = if (hasActivePrivacyZone) "Дом скрыт · 500 м" else "Зона не задана",
+                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                        color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Gallery 9:16 Postcard Frame (Rapha / Leica aesthetic, ZERO debug banners, sharp H3 hexes!)
+        TvThemeProvider(preset = postcardPreset, mode = postcardPreset.defaultMode) {
+            val posterTheme = LocalTvTheme.current
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(theme.metrics.radiusDock),
+                color = posterTheme.colors.surfacePrimary,
+                border = BorderStroke(theme.hairlineBorder, posterTheme.colors.surfaceGlassBorder),
+                shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.dock.elevation,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                     if (exportPreview != null && host != null) {
                         PostcardLiveMapLibreSnapshot(
                             host = host,
@@ -1459,39 +1558,159 @@ fun PostRideShareCardPrivacyZoneScreen(
                         AtlasMapBackdrop(style = AtlasBackdropStyle.SHARE_POSTCARD)
                     }
 
-                    TvOverlayBadge(
-                        leadingText = if (hasActivePrivacyZone) "Дом скрыт · 500 м" else "Зона дома не задана",
-                        trailingText = PostcardGeometryLayout.OSM_ATTRIBUTION_TEXT,
+                    // Subtle top header bar over map
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        posterTheme.colors.surfacePrimary.copy(alpha = 0.86f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            )
+                            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = summary.rideTitle,
+                            style = posterTheme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = posterTheme.colors.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (hasActivePrivacyZone) {
+                            Surface(
+                                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                color = posterTheme.colors.surfaceGlass,
+                                border = BorderStroke(theme.hairlineBorder, posterTheme.colors.surfaceGlassBorder),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
+                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TvIconView(icon = TvIcon.Shield, size = theme.metrics.spacingMd + theme.strongBorder, tint = posterTheme.colors.statusOk)
+                                    Text(
+                                        text = "Дом скрыт",
+                                        style = posterTheme.typography.captionMetric.textStyle,
+                                        color = posterTheme.colors.inkPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom gallery veil without heavy box — Leica/Rapha stat block + clean attribution
+                    Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingMd),
-                    )
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        posterTheme.colors.surfacePrimary.copy(alpha = 0.90f),
+                                        posterTheme.colors.surfacePrimary,
+                                    ),
+                                ),
+                            )
+                            .padding(
+                                start = theme.metrics.spacingXl,
+                                end = theme.metrics.spacingXl,
+                                top = theme.metrics.spacing3xl,
+                                bottom = theme.metrics.spacingLg,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        Text(
+                            text = "${summary.distanceKmText.replace('.', ',')} км",
+                            style = posterTheme.typography.displayHero.resolvedForFontScale(fontScale),
+                            color = posterTheme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "+${summary.unlockedHexCount} гексов",
+                                style = posterTheme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.Bold),
+                                color = posterTheme.colors.accentSecondary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "· ${summary.activeDurationText} · ${summary.elevationGainMetersText}",
+                                style = posterTheme.typography.bodySecondary.textStyle,
+                                color = posterTheme.colors.inkSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(theme.metrics.spacingXs))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "TraVerse · traverse.bike",
+                                style = posterTheme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                color = posterTheme.colors.inkSecondary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = PostcardGeometryLayout.OSM_ATTRIBUTION_TEXT,
+                                style = posterTheme.typography.captionMetric.textStyle,
+                                color = posterTheme.colors.inkTertiary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
+            }
+        }
 
-                Column(
+        // Gallery style segmented switcher: Светлая · Alabaster | Ночная · Obsidian
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(theme.metrics.radiusButtonMd))
+                .background(theme.colors.surfaceSunken)
+                .padding(theme.metrics.spacingXs),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        ) {
+            val styles = listOf(
+                TvVisualPreset.ALABASTER to "Светлая · Alabaster",
+                TvVisualPreset.OBSIDIAN to "Ночная · Obsidian",
+            )
+            styles.forEach { (preset, label) ->
+                val isSelected = postcardPreset == preset
+                Surface(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(theme.colors.surfaceCard)
-                        .padding(theme.metrics.spacingLg),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        .weight(1f)
+                        .height(theme.metrics.spacing3xl + theme.metrics.spacingXs)
+                        .semantics { role = Role.Tab },
+                    shape = RoundedCornerShape(theme.metrics.radiusBadgeSm + theme.strongBorder),
+                    color = if (isSelected) theme.colors.surfaceElevated else Color.Transparent,
+                    shadowElevation = if (isSelected && !theme.isDarkAppearance) theme.elevation.cardSubtle.elevation else 0.dp,
                 ) {
-                    Text(
-                        text = summary.shareHeroText,
-                        style = theme.typography.metricLarge.resolvedForFontScale(fontScale),
-                        color = theme.colors.accentPrimary,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = summary.rideTitle,
-                        style = theme.typography.sectionTitle.textStyle,
-                        color = theme.colors.inkPrimary,
-                    )
-                    Text(
-                        text = "traverse.bike",
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                        maxLines = 1,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { postcardPreset = preset },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isSelected) theme.colors.inkPrimary else theme.colors.inkSecondary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -1510,17 +1729,17 @@ fun PostRideShareCardPrivacyZoneScreen(
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TvSecondaryButton(
+                title = "На карту",
+                onClick = onBackToAtlas,
+                modifier = Modifier.weight(1f),
+            )
             TraVerse20PrimaryActionButton(
                 title = "Поделиться",
                 onClick = onSharePostcard,
                 enabled = summary.isSocialShareEligible && summary.hasExportPreview,
                 isLoading = summary.isPreparingExport,
-                modifier = Modifier.weight(2f),
-            )
-            TvSecondaryButton(
-                title = "На карту",
-                onClick = onBackToAtlas,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1.6f),
             )
         }
     }
@@ -1687,9 +1906,35 @@ private fun PostcardLiveMapLibreSnapshot(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
-                // Hide full fog on postcard so city map and masked route are razor-sharp.
-                loaded.getLayer(com.traverse.app.ui.components.SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
+                // Render crisp geometric H3 hex cutouts + subtle internal hex facet hairlines on the 9:16 postcard!
+                val postcardHexIds = LinkedHashSet<HexId>().apply {
+                    addAll(snapshot.maskedHexIds)
+                    for (seg in snapshot.maskedTrackSegments) {
+                        for (pt in seg.points) {
+                            if (pt.latDeg.isFinite() && pt.lonDeg.isFinite()) {
+                                runCatching {
+                                    host.graph.h3.cell(GeoCoordinate(pt.latDeg, pt.lonDeg), 10)
+                                }.getOrNull()?.let(::add)
+                            }
+                        }
+                    }
+                }
+                if (postcardHexIds.isNotEmpty()) {
+                    val geom = SparseFogUnionBuilder.buildHexUnion(
+                        hexIds = postcardHexIds,
+                        hexCenterResolver = { id -> host.graph.cachedHexCenter(id) },
+                        neighborResolver = { id -> runCatching { host.graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                    )
+                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+                        ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(geom))
+                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
+                        ?.setGeoJson(SparseFogUnionBuilder.buildHexFacetsFeatureCollection(geom))
+                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
+                        ?.setGeoJson(SparseFogUnionBuilder.buildFrontierFeatureCollection(geom))
+                } else {
+                    loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+                        ?.setProperties(PropertyFactory.visibility("none"))
+                }
                 loaded.addSource(GeoJsonSource("postcard-route-src", trackGeoJson))
                 loaded.addLayer(
                     LineLayer("postcard-route-casing", "postcard-route-src").withProperties(

@@ -655,6 +655,7 @@ class TraVerse20MapRoutingHudTest {
                 "road-label-secondary",
                 "road-label-primary",
                 "fog-union-mask",
+                "fog-union-hex-facets",
                 "fog-union-frontier-halo",
                 "fog-union-frontier",
                 "place-neighbourhood",
@@ -796,6 +797,14 @@ class TraVerse20MapRoutingHudTest {
             assertEquals(theme.mapFog.frontierStrokeHex, frontierPaint["line-color"]!!.jsonPrimitive.content)
             assertTrue(frontierPaint["line-width"]!!.toString().contains("interpolate"))
             assertEquals(theme.mapFog.frontierStrokeAlpha.toDouble(), frontierPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
+
+            // TraVerse 3.0 Founder Mandate: sharp geometric 120° miter corners + delicate internal hex facet hairlines!
+            assertEquals("miter", byId["fog-union-frontier"]!!["layout"]!!.jsonObject["line-join"]!!.jsonPrimitive.content)
+            assertEquals("miter", byId["fog-union-frontier-halo"]!!["layout"]!!.jsonObject["line-join"]!!.jsonPrimitive.content)
+            val facetsLayer = assertNotNull(byId["fog-union-hex-facets"])
+            assertEquals("miter", facetsLayer["layout"]!!.jsonObject["line-join"]!!.jsonPrimitive.content)
+            val facetsOp = facetsLayer["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
+            assertTrue(facetsOp in 0.10..0.14, "Internal hex facets opacity must be in [0.10, 0.14], got $facetsOp")
         }
         assertEquals(4, renderedStyles.size, "All 4 TraVerse 3.0 modes must emit distinct Cartography 3.0 style JSONs")
     }

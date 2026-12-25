@@ -662,10 +662,13 @@ class TraVerse20LogbookGarageSettingsTest {
 
     @Test
     fun sparseMarchingSquaresVectorUnionFog25KmLCorridorHasZeroPinchesAndCachesByRevision() {
+        assertEquals(0, SparseFogUnionBuilder.CHAIKIN_ITERATIONS, "TraVerse 3.0 mandates 0 Chaikin iterations (razor-sharp H3 hexagons)")
         assertTrue(SparseFogUnionBuilder.STEP_METERS <= 45.0)
         assertEquals(42.0, SparseFogUnionBuilder.STEP_METERS, 0.001)
         assertEquals(92.0, SparseFogUnionBuilder.CELL_RADIUS_METERS, 0.001)
         assertEquals(0.0f, SparseFogUnionBuilder.HEX_INTERIOR_OPACITY, 0.0001f)
+        assertEquals(0.55f, SparseFogUnionBuilder.HEX_FACET_STROKE_WIDTH_DP, 0.0001f)
+        assertEquals(0.13f, SparseFogUnionBuilder.HEX_FACET_OPACITY, 0.0001f)
         assertEquals(1.4f, SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MIN_DP, 0.0001f)
         assertEquals(2.2f, SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_DP, 0.0001f)
 
@@ -710,29 +713,33 @@ class TraVerse20LogbookGarageSettingsTest {
         assertTrue(union.unexploredInnerRings.isEmpty(), "25 km L-corridor must have 0 internal honeycomb holes/pinches")
         assertEquals(1, union.frontierRings.size)
 
-        // Chaikin corner smoothing must preserve 100% point-in-polygon containment for all 251 corridor centers!
+        // Sharp geometric H3 hex union must preserve 100% point-in-polygon containment for all 251 corridor centers!
         val outerRing = union.exploredOuterRings.first()
         for (center in corridor) {
             assertTrue(
                 isPointInsidePolygon(center, outerRing),
-                "Chaikin-smoothed union contour must contain corridor center (${center.latDeg}, ${center.lonDeg})",
+                "Sharp geometric hex union contour must contain corridor center (${center.latDeg}, ${center.lonDeg})",
             )
         }
+        assertTrue(union.internalFacetSegments.isNotEmpty(), "Connected corridor must emit delicate internal hex facet hairlines")
 
-        // Single-cell circle contour with 1-pass Chaikin smoothing produces an organic smooth curve (>= 8 vertices, no 90-deg staircase)
+        // Single-cell contour MUST be an exact 6-sided regular hexagon (strictly 6 vertices, zero Chaikin rounding, zero circles!)
         val singleCell = SparseFogUnionBuilder.build(listOf(GeoCoordinate(originLat, originLon)))
         assertEquals(1, singleCell.exploredOuterRings.size)
         val singleRing = singleCell.exploredOuterRings.first()
-        assertTrue(singleRing.size >= 8, "Chaikin-smoothed single-cell contour should have organic curvature (got ${singleRing.size} vertices)")
+        assertEquals(6, singleRing.size, "Single explored cell MUST be an exact 6-sided hexagon (0 Chaikin rounding, got ${singleRing.size} vertices)")
         assertTrue(isPointInsidePolygon(GeoCoordinate(originLat, originLon), singleRing))
+        assertEquals("fog-union-hex-facets", SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
         assertEquals("fog-union-frontier-halo", SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
         assertEquals(4.0f, SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MIN_DP, 0.001f)
         assertEquals(7.0f, SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_DP, 0.001f)
         assertEquals(4.0f, SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP, 0.001f)
 
         val maskFc = SparseFogUnionBuilder.buildMaskFeatureCollection(union)
+        val facetsFc = SparseFogUnionBuilder.buildHexFacetsFeatureCollection(union)
         val frontierFc = SparseFogUnionBuilder.buildFrontierFeatureCollection(union)
         assertEquals(1, maskFc.features()?.size)
+        assertTrue((facetsFc.features()?.size ?: 0) > 0)
         assertEquals(1, frontierFc.features()?.size)
 
         // Verify Privacy Zone masking removes cells inside the zone from the union

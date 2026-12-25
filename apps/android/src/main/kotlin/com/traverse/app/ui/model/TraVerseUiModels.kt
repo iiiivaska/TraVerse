@@ -1884,13 +1884,19 @@ object TraVerseUiProjector {
         val chainRemainingPct = (100 - chainPct).coerceIn(0, 100)
         val padsRemainingKm = (padsLimitKm - padsKm).coerceAtLeast(0)
         val padsRemainingPct = (100 - padsPct).coerceIn(0, 100)
+        val rawChainKm = persistedOffsets?.chainCurrentKm(bikeTotalKm)?.roundToInt() ?: chainKm
+        val rawPadsKm = persistedOffsets?.padsCurrentKm(bikeTotalKm)?.roundToInt() ?: padsKm
+        val chainOverdueKm = (rawChainKm - chainLimitKm).coerceAtLeast(0)
+        val padsOverdueKm = (rawPadsKm - padsLimitKm).coerceAtLeast(0)
         val chainStatusSubtitle = when {
+            chainOverdueKm > 0 -> "Пробег превышен на ${formatIntSpaced(chainOverdueKm)} км"
             chainRemainingKm <= 0 -> "Пора смазать цепь"
-            else -> "Через ${formatIntSpaced(chainRemainingKm)} км пора смазать"
+            else -> "Осталось ${formatIntSpaced(chainRemainingKm)} км"
         }
         val padsStatusSubtitle = when {
+            padsOverdueKm > 0 -> "Пробег превышен на ${formatIntSpaced(padsOverdueKm)} км"
             padsRemainingKm <= 0 -> "Пора заменить колодки"
-            else -> "Осталось ~${formatIntSpaced(padsRemainingKm)} км"
+            else -> "Осталось ${formatIntSpaced(padsRemainingKm)} км"
         }
 
         return GarageDisplayProjection(

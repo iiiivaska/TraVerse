@@ -423,7 +423,7 @@ object AndroidPostcardRenderer {
                 textSize = 24f
                 color = palette.inverseInkArgb
             }
-            val chipLabel = "PRIVACY ZONE"
+            val chipLabel = "ДОМ СКРЫТ"
             val chipW = chipPaint.measureText(chipLabel) + 40f
             val chipRect = RectF(mapRect.left + 32f, mapRect.bottom - 168f, mapRect.left + 32f + chipW, mapRect.bottom - 116f)
             fillPaint.color = palette.privacyStrokeArgb
@@ -472,7 +472,7 @@ object AndroidPostcardRenderer {
             textSize = 28f
             color = palette.corridorArgb
         }
-        canvas.drawText("TRAVERSE · TRAVERSE.BIKE · H3 RES 10 ATLAS", dockRect.left + 44f, dockRect.top + 292f, subMono)
+        canvas.drawText("TRAVERSE · TRAVERSE.BIKE", dockRect.left + 44f, dockRect.top + 292f, subMono)
 
         val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.DEFAULT
@@ -635,7 +635,7 @@ object AndroidPostcardRenderer {
                 textSize = 24f
                 color = palette.inverseInkArgb
             }
-            val chipLabel = "PRIVACY ZONE"
+            val chipLabel = "ДОМ СКРЫТ"
             val chipW = chipPaint.measureText(chipLabel) + 40f
             val chipRect = RectF(mapRect.left + 32f, mapRect.bottom - 168f, mapRect.left + 32f + chipW, mapRect.bottom - 116f)
             fillPaint.color = palette.privacyStrokeArgb
@@ -691,7 +691,7 @@ object AndroidPostcardRenderer {
             textSize = 25f
             color = palette.inkSecondaryArgb
         }
-        canvas.drawText("TRAVERSE · TRAVERSE-BIKE.PAGES.DEV · H3 RES 10", dockRect.left + 44f, dockRect.top + 332f, brandMono)
+        canvas.drawText("TRAVERSE · TRAVERSE.BIKE", dockRect.left + 44f, dockRect.top + 332f, brandMono)
 
         val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.DEFAULT

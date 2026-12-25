@@ -79,6 +79,7 @@ import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.OSM_ATTRIBUTION
+import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseElevationChart
 import com.traverse.app.ui.components.TraVerseSecondaryTopBar
@@ -97,6 +98,7 @@ import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.RideSummary
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.TrackSegment
@@ -482,7 +484,7 @@ fun JournalLogbookScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
     ) {
-        // Header: Журнал (title.large) + quick file import (+)
+        // Header: Журнал (title.large) + Таймлапс button + quick file import (+)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -495,30 +497,131 @@ fun JournalLogbookScreen(
                 style = theme.typography.titleLarge.textStyle,
                 color = theme.colors.inkPrimary,
             )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = theme.metrics.touchMin)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                    color = theme.colors.accentPrimarySoft,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable {
+                                TvHaptics.perform(view, TvHapticCue.Selection)
+                                onOpenTimeLapse()
+                            }
+                            .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.PlayCircle,
+                            size = theme.metrics.spacingLg,
+                            tint = theme.colors.accentPrimary,
+                        )
+                        Text(
+                            text = "Таймлапс",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.accentPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(addButtonSize)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Импортировать поездку"
+                        },
+                    shape = CircleShape,
+                    color = theme.colors.surfaceSunken,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable {
+                                TvHaptics.perform(view, TvHapticCue.LightImpact)
+                                onQuickImportFile()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Plus,
+                            size = theme.metrics.spacingXl,
+                            tint = theme.colors.inkPrimary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Clean TraVerse 3.0 Season Summary Card
+        if (rideHistory.allSummaries.isNotEmpty()) {
+            val seasonKm = remember(rideHistory.allSummaries) {
+                rideHistory.allSummaries.sumOf { it.distanceMeters } / 1000.0
+            }
+            val seasonKmText = remember(seasonKm) { TraVerseUiProjector.formatDecimalCommaRu(seasonKm, 1) }
+            val pctText = remember(territoryDashboard.masteryPercentPrecise) {
+                TraVerseUiProjector.formatDecimalCommaRu(territoryDashboard.masteryPercentPrecise, 1)
+            }
             Surface(
                 modifier = Modifier
-                    .size(addButtonSize)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = "Импортировать поездку"
-                    },
-                shape = CircleShape,
-                color = theme.colors.surfaceElevated,
+                    .fillMaxWidth()
+                    .padding(horizontal = theme.metrics.spacingLg),
+                shape = RoundedCornerShape(theme.metrics.radiusCard),
+                color = theme.colors.surfacePrimary,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
             ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clickable {
-                            TvHaptics.perform(view, TvHapticCue.LightImpact)
-                            onQuickImportFile()
-                        },
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingLg),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                 ) {
-                    TvIconView(
-                        icon = TvIcon.Plus,
-                        size = theme.metrics.spacingXl,
-                        tint = theme.colors.inkPrimary,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(
+                            text = "$seasonKmText км",
+                            style = theme.typography.displayHero.textStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${territoryDashboard.regionName} · $pctText%",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.accentPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                    Text(
+                        text = "${rideHistory.allSummaries.size} заездов · ${TraVerseUiProjector.formatIntSpaced(territoryDashboard.shareableHexCount)} открытых гексов",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                        maxLines = 1,
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(theme.metrics.spacingXs + theme.hairlineBorder)
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                            .background(theme.colors.surfaceSunken),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(territoryDashboard.masteryProgressFraction.coerceIn(0.03f, 1f))
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                                .background(theme.colors.accentPrimary),
+                        )
+                    }
                 }
             }
         }
@@ -1098,12 +1201,25 @@ private fun JournalRideRow(
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = distanceText,
-                style = theme.typography.metricInline.textStyle,
-                color = theme.colors.inkPrimary,
-                maxLines = 1,
-            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
+            ) {
+                Text(
+                    text = distanceText,
+                    style = theme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = theme.colors.inkPrimary,
+                    maxLines = 1,
+                )
+                if (summary.unlockedHexCount > 0) {
+                    Text(
+                        text = "+${summary.unlockedHexCount} гексов",
+                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                        color = theme.colors.accentSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
             TvIconView(
                 icon = TvIcon.ChevronForward,
                 size = theme.metrics.spacingLg,
@@ -2025,6 +2141,7 @@ internal fun RideDetailLiveMapLibreView(
     host: LiveMapHost,
     displaySegments: List<TrackSegment>,
     scrubCoordinate: GeoCoordinate?,
+    unlockedHexIds: Set<HexId> = emptySet(),
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -2140,6 +2257,37 @@ internal fun RideDetailLiveMapLibreView(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
+                // Render crisp geometric H3 hex cutouts + subtle internal hex facet hairlines on Post-Ride & Ride Detail map
+                val rideHexes = LinkedHashSet<HexId>().apply {
+                    addAll(unlockedHexIds)
+                    if (isEmpty()) {
+                        for (seg in displaySegments) {
+                            for (pt in seg.points) {
+                                if (pt.latDeg.isFinite() && pt.lonDeg.isFinite()) {
+                                    runCatching {
+                                        host.graph.h3.cell(GeoCoordinate(pt.latDeg, pt.lonDeg), 10)
+                                    }.getOrNull()?.let(::add)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (rideHexes.isNotEmpty()) {
+                    val geom = SparseFogUnionBuilder.buildHexUnion(
+                        hexIds = rideHexes,
+                        hexCenterResolver = { id -> host.graph.cachedHexCenter(id) },
+                        neighborResolver = { id -> runCatching { host.graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                    )
+                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+                        ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(geom))
+                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
+                        ?.setGeoJson(SparseFogUnionBuilder.buildHexFacetsFeatureCollection(geom))
+                    loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
+                        ?.setGeoJson(SparseFogUnionBuilder.buildFrontierFeatureCollection(geom))
+                } else {
+                    loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+                        ?.setProperties(PropertyFactory.visibility("none"))
+                }
                 val source = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SOURCE_ID, trackGeoJson)
                 loaded.addSource(source)
                 // INVARIANT: Anti-Slop Law #7 — solid 2-layer cased route track (zero dashes on clean track).

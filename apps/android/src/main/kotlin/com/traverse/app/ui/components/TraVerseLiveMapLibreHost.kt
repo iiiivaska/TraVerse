@@ -254,6 +254,8 @@ internal data class DebugCameraOverride(
     val latDeg: Double,
     val lonDeg: Double,
     val zoom: Double,
+    val tilt: Double = 0.0,
+    val bearing: Double = 0.0,
 )
 
 enum class MapCameraCycleStage {
@@ -358,6 +360,31 @@ internal class LiveMapHost(
                 MapCameraCycleStage.OVERVIEW_2D ->
                     cameraEngine.setMode(MapCameraTrackingMode.FOLLOW_NORTH_UP, nowMs, isActiveRideRecording)
                         .copy(cameraBearingDeg = 0.0, cameraPitchDeg = 0.0)
+            }
+        }
+        _cameraSnapshot.value = next
+        _recenterTrigger.value = _recenterTrigger.value + 1L
+        return next
+    }
+
+    fun toggle2d3dPitch(
+        nowMs: Long = System.currentTimeMillis(),
+        isActiveRideRecording: Boolean = false,
+    ): CameraTrackingSnapshot {
+        val nextStage = if (_cameraCycleStage.value == MapCameraCycleStage.COURSE_3D_50) {
+            MapCameraCycleStage.CENTER_2D
+        } else {
+            MapCameraCycleStage.COURSE_3D_50
+        }
+        _cameraCycleStage.value = nextStage
+        val next = synchronized(cameraEngine) {
+            when (nextStage) {
+                MapCameraCycleStage.COURSE_3D_50 -> {
+                    val base = cameraEngine.setMode(MapCameraTrackingMode.FOLLOW_HEADING_UP, nowMs, isActiveRideRecording)
+                    base.copy(cameraPitchDeg = if (reduceMotionEnabled) 0.0 else COURSE_3D_PITCH_DEG)
+                }
+                else -> cameraEngine.setMode(MapCameraTrackingMode.FOLLOW_NORTH_UP, nowMs, isActiveRideRecording)
+                    .copy(cameraPitchDeg = 0.0)
             }
         }
         _cameraSnapshot.value = next
@@ -588,6 +615,7 @@ internal fun offlineStyle(
     sources += """"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]}}]}}"""
+    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
 
     val layers = mutableListOf<String>()
@@ -1052,13 +1080,14 @@ internal fun offlineStyle(
         )
     }
 
-    // TraVerse 3.0 Frontier Veil: translucent mineral fog + zoom-interpolated dual-pass frontier glow & razor edge.
+    // TraVerse 3.0 Frontier Veil: crisp geometric H3 hexagonal cutouts + delicate internal hex facet hairlines + razor miter-joined dual-pass frontier.
     val fogOpacity = formatJsonFloat(TraVerseFogStylePolicy.fogOpacity(theme))
     val frontierHaloOpacity = formatJsonFloat(TraVerseFogStylePolicy.frontierHaloOpacity(theme))
     val frontierStrokeOpacity = formatJsonFloat(TraVerseFogStylePolicy.frontierStrokeOpacity(theme))
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-color":"${m.fogHexRgb}","fill-opacity":$fogOpacity}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.frontierHaloHex.rgbHex()}","line-width":["interpolate",["linear"],["zoom"],10,${SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MIN_DP},15,${SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MAX_DP}],"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierHaloOpacity}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":["interpolate",["linear"],["zoom"],10,${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MIN_DP},15,${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MAX_DP}]}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}","layout":{"line-cap":"butt","line-join":"miter"},"paint":{"line-color":"${m.frontierStrokeHex}","line-width":${SparseFogUnionBuilder.HEX_FACET_STROKE_WIDTH_DP},"line-opacity":${SparseFogUnionBuilder.HEX_FACET_OPACITY}}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":2.0},"paint":{"line-color":"${m.frontierHaloHex.rgbHex()}","line-width":["interpolate",["linear"],["zoom"],10,${SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MIN_DP},15,${SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MAX_DP}],"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierHaloOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":2.0},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":["interpolate",["linear"],["zoom"],10,${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MIN_DP},15,${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MAX_DP}]}}"""
 
     if (regionalTiles != null) {
         // Macro orientation labels ABOVE fog so riders can plan routes into unexplored districts & cities.
@@ -1426,7 +1455,16 @@ internal fun TraVerseLiveMapLibreHost(
                         else -> camera.zoom
                     },
                 )
-                .tilt(if (relief) 48.0 else camera.tilt)
+                .tilt(
+                    when {
+                        debugCamera != null && debugCamera.tilt > 0.0 -> debugCamera.tilt
+                        relief -> 48.0
+                        else -> camera.tilt
+                    },
+                )
+                .bearing(
+                    if (debugCamera != null && debugCamera.bearing != 0.0) debugCamera.bearing else camera.bearing,
+                )
                 .build()
             val styleJson = offlineStyle(
                 overviewTiles = overviewTilesFile,
@@ -1489,7 +1527,7 @@ internal fun TraVerseLiveMapLibreHost(
             ?.top
             ?.takeIf { it > 0 }
             ?: (42f * densityPx).toInt()
-        val topExtraPx = if (atlas.isExactRouteBuilderActive) (68f * densityPx).toInt() else (14f * densityPx).toInt()
+        val topExtraPx = (76f * densityPx).toInt()
         val sidePx = (14f * densityPx).toInt()
         active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
         active.uiSettings.setAttributionMargins(sidePx, statusTopPx + topExtraPx, sidePx, 0)
@@ -1566,6 +1604,7 @@ internal fun TraVerseLiveMapLibreHost(
     }
 
     LaunchedEffect(map, style, backdrop, cameraSnapshot, lastLiveCoordinate) {
+        if (host.debugCameraOverride != null) return@LaunchedEffect
         if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
         val active = map ?: return@LaunchedEffect
         if (style == null) return@LaunchedEffect
@@ -1603,6 +1642,7 @@ internal fun TraVerseLiveMapLibreHost(
             atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
         val fogVisProp = PropertyFactory.visibility(if (fogVisible) "visible" else "none")
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(fogVisProp)
         val cyclewayVisProp = PropertyFactory.visibility(if (layerVisibility.showCycleways) "visible" else "none")
@@ -2026,15 +2066,15 @@ internal fun TraVerseLiveMapLibreHost(
                     }
                 }
             }
-            // INVARIANT: cachedHexCenter avoids redundant JNI h3.center(id) calls on 10,000+ hex updates.
-            val centers = ids.mapNotNull { id -> graph.cachedHexCenter(id) }
-            val revision = SparseFogUnionBuilder.computeCentersRevision(centers)
+            val revision = SparseFogUnionBuilder.computeHexIdsRevision(ids)
             host.fogUnionCache.getOrCompute(
                 cellsRevision = revision,
                 privacyZonesSignature = 0L,
             ) {
-                SparseFogUnionBuilder.build(
-                    centers = centers,
+                SparseFogUnionBuilder.buildHexUnion(
+                    hexIds = ids,
+                    hexCenterResolver = { id -> graph.cachedHexCenter(id) },
+                    neighborResolver = { id -> runCatching { graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
                     cellsRevision = revision,
                     privacyZonesSignature = 0L,
                 )
@@ -2047,11 +2087,15 @@ internal fun TraVerseLiveMapLibreHost(
 
     LaunchedEffect(style, fogUnionGeometry) {
         val loaded = style ?: return@LaunchedEffect
-        val (maskFc, frontierFc) = withContext(Dispatchers.Default) {
-            SparseFogUnionBuilder.buildMaskFeatureCollection(fogUnionGeometry) to
-                SparseFogUnionBuilder.buildFrontierFeatureCollection(fogUnionGeometry)
+        val (maskFc, facetsFc, frontierFc) = withContext(Dispatchers.Default) {
+            Triple(
+                SparseFogUnionBuilder.buildMaskFeatureCollection(fogUnionGeometry),
+                SparseFogUnionBuilder.buildHexFacetsFeatureCollection(fogUnionGeometry),
+                SparseFogUnionBuilder.buildFrontierFeatureCollection(fogUnionGeometry),
+            )
         }
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(facetsFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(frontierFc)
     }
 }

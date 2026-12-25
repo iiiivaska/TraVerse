@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -910,85 +912,120 @@ private fun GarageWearItemRow(
         label = "wearFocusHighlight",
     )
     val barHeight = theme.metrics.spacingXs + theme.strongBorder // 6dp wear progress bar
+    val isOverdue = remainingFraction <= 0.001f || wearFraction >= 1f
+    val overdueMarkerWidth = theme.metrics.spacingXs + theme.strongBorder // 6dp crisp status.danger bar on 0%
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(rowBg)
-            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            .height(IntrinsicSize.Min)
+            .background(rowBg),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TvIconView(
-                icon = icon,
-                size = theme.metrics.spacingLg + theme.strongBorder,
-                tint = animatedWearColor,
+        if (isOverdue) {
+            Box(
+                modifier = Modifier
+                    .width(overdueMarkerWidth)
+                    .fillMaxHeight()
+                    .background(theme.colors.statusDanger),
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = title,
-                    style = theme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                    color = theme.colors.inkPrimary,
-                )
-                Text(
-                    text = subtitle,
-                    style = theme.typography.bodySecondary.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
-            }
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-            ) {
-                Text(
-                    text = statusBadge,
-                    style = theme.typography.captionMetric.textStyle,
-                    color = animatedWearColor,
-                )
                 Box(
                     modifier = Modifier
+                        .size(theme.metrics.spacing3xl + theme.metrics.spacingXs)
+                        .clip(RoundedCornerShape(theme.metrics.radiusBadgeSm))
+                        .background(
+                            if (isOverdue) theme.colors.statusDangerSoft else theme.colors.surfaceSunken,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(
+                        icon = icon,
+                        size = theme.metrics.spacingLg + theme.strongBorder,
+                        tint = animatedWearColor,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = title,
+                            style = theme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.inkPrimary,
+                        )
+                        Text(
+                            text = if (isOverdue) "0%" else statusBadge,
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Bold),
+                            color = animatedWearColor,
+                        )
+                    }
+                    Text(
+                        text = subtitle,
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = if (isOverdue) theme.colors.statusDanger else theme.colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    modifier = Modifier
                         .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
-                        .clip(RoundedCornerShape(theme.metrics.radiusSm))
-                        .clickable(onClick = onActionClick)
                         .semantics {
                             role = Role.Button
                             contentDescription = "$actionLabel $title"
-                        }
-                        .padding(horizontal = theme.metrics.spacingSm),
-                    contentAlignment = Alignment.CenterEnd,
+                        },
+                    shape = RoundedCornerShape(theme.metrics.radiusButtonMd),
+                    color = if (isOverdue) theme.colors.accentPrimary else theme.colors.accentPrimarySoft,
                 ) {
-                    Text(
-                        text = actionLabel,
-                        style = theme.typography.buttonLabel.textStyle,
-                        color = theme.colors.accentPrimary,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
+                            .clickable(onClick = onActionClick)
+                            .padding(horizontal = theme.metrics.spacingMd),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = if (isOverdue) theme.colors.inkOnAccent else theme.colors.accentPrimary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
-        }
 
-        // Clean 6dp resource progress bar
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(barHeight)
-                .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                .background(theme.colors.surfaceElevated),
-        ) {
-            if (animatedRemaining > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedRemaining)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                        .background(animatedWearColor),
-                )
+            // Clean 6dp remaining-resource progress bar (100% -> 0%)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                    .background(theme.colors.surfaceSunken),
+            ) {
+                if (animatedRemaining > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedRemaining)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                            .background(animatedWearColor),
+                    )
+                }
             }
         }
     }
@@ -1463,7 +1500,58 @@ fun SettingsHubScreen(
             color = theme.colors.inkPrimary,
         )
 
-        // Group 1 — Оформление (Авто / Cube / Horizon / Vice)
+        // Ethical TraVerse Pro card (calm 1dp hairline accentPrimary border, 0 dark patterns)
+        if (!hasProAccess) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusCard),
+                color = theme.colors.surfacePrimary,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary.copy(alpha = 0.28f)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenPaywall)
+                        .padding(theme.metrics.spacingLg),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "TraVerse Pro",
+                            style = theme.typography.titleScreen.textStyle,
+                            color = theme.colors.inkPrimary,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = theme.colors.accentPrimarySoft,
+                        ) {
+                            Text(
+                                text = "14 дней бесплатно",
+                                style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                color = theme.colors.accentPrimary,
+                                modifier = Modifier.padding(
+                                    horizontal = theme.metrics.spacingMd,
+                                    vertical = theme.metrics.spacingXs,
+                                ),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Безлимитные офлайн-регионы, таймлапс открытий, слои рельефа и несколько велосипедов в гараже.",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                }
+            }
+        }
+
+        // Group 1 — Оформление (Alabaster / Alpine / Obsidian + Авто)
         SettingsGroupSection(title = "Оформление") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -1665,7 +1753,7 @@ fun SettingsHubScreen(
                             )
                         }
                         Text(
-                            text = "Картография © OpenStreetMap contributors · Офлайн-маршрутизация Valhalla.",
+                            text = "Картография © OpenStreetMap contributors · Офлайн-маршрутизация на устройстве.",
                             style = theme.typography.captionMetric.textStyle,
                             color = theme.colors.inkTertiary,
                         )

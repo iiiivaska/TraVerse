@@ -1,6 +1,7 @@
 package com.traverse.app.ui.components
 
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.PrivacyZone
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
@@ -9,25 +10,27 @@ import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
-import kotlin.math.max
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Result of O(K) Sparse Marching-Squares Vector Union Fog computation.
+ * Result of O(K) Exact Geometric H3 Hexagon Union Fog computation.
  *
- * - [exploredOuterRings]: outer perimeters of merged explored territory (CCW in lon/lat).
+ * - [exploredOuterRings]: outer perimeters of merged explored hex territory (CCW in lon/lat, crisp 120° vertices).
  * - [unexploredInnerRings]: genuine unexplored courtyard islands enclosed inside large loops (CW in lon/lat).
- * - [frontierRings]: all closed boundary contours rendered as a single crisp 2dp outer border.
+ * - [frontierRings]: all closed boundary contours rendered with miter joins so 120° hex corners stay razor-sharp.
+ * - [internalFacetSegments]: shared interior hex edges rendered as delicate 0.55dp / 13% facet hairlines.
  */
 internal data class FogUnionGeometry(
     val exploredOuterRings: List<List<GeoCoordinate>>,
     val unexploredInnerRings: List<List<GeoCoordinate>>,
     val frontierRings: List<List<GeoCoordinate>>,
+    val internalFacetSegments: List<Pair<GeoCoordinate, GeoCoordinate>> = emptyList(),
     val cellsRevision: Long,
     val privacyZonesSignature: Long,
 ) {
@@ -39,6 +42,7 @@ internal data class FogUnionGeometry(
             exploredOuterRings = emptyList(),
             unexploredInnerRings = emptyList(),
             frontierRings = emptyList(),
+            internalFacetSegments = emptyList(),
             cellsRevision = 0L,
             privacyZonesSignature = 0L,
         )
@@ -52,7 +56,7 @@ internal data class FogUnionCacheKey(
 
 /**
  * Thread-safe bounded cache of [FogUnionGeometry] keyed by `(cellsRevision, maskedPrivacyZonesSignature)`
- * so theme switches and camera idle ticks never recompute Marching Squares.
+ * so theme switches and camera idle ticks never recompute hex union topology.
  */
 internal class FogUnionGeometryCache(
     private val maxEntries: Int = 8,
@@ -83,20 +87,23 @@ internal class FogUnionGeometryCache(
 }
 
 /**
- * O(K) Sparse Marching-Squares Vector Union Fog engine (Android parity with audited iOS implementation).
+ * O(K) Exact Geometric H3 Hexagon Union Fog engine (TraVerse 3.0 sharp-hex invariant).
  *
  * Invariants:
- * - Physical grid step `STEP_METERS = 42.0` m (`< 0.5 * CELL_RADIUS_METERS = 92.0` m) prevents corridor pinches.
+ * - ZERO Chaikin smoothing (`CHAIKIN_ITERATIONS = 0`) and ZERO circular blob fallbacks: every explored
+ *   zone cutout is an exact 6-sided geometric H3 hexagon union with crisp 120° vertices.
+ * - Opposite directed edges shared by two adjacent explored hexes cancel out of the outer frontier and
+ *   become delicate internal hex facet hairlines (`0.55dp`, `13%` opacity).
  * - Bijective `Long` coordinate packing with `COORD_BIAS` guarantees zero key collisions on negative `(ix, iy)`.
- * - Per-cluster local tangent projection `(meanLat, meanLon, cosLat)` preserves metric geometry across wide areas.
- * - Iterative Douglas–Peucker (`SIMPLIFY_TOLERANCE_METERS = 2.5` m) keeps contours smooth without stack overflow.
- * - `HEX_INTERIOR_OPACITY = 0.0f` and `FRONTIER_STROKE_WIDTH_DP = 2.0f`: zero internal honeycomb webbing.
  */
 internal object SparseFogUnionBuilder {
+    const val CHAIKIN_ITERATIONS: Int = 0
+    const val HEX_CIRCUMRADIUS_METERS: Double = 69.0
     const val STEP_METERS: Double = 42.0
     const val CELL_RADIUS_METERS: Double = 92.0
-    const val SIMPLIFY_TOLERANCE_METERS: Double = 2.5
     const val HEX_INTERIOR_OPACITY: Float = 0.0f
+    const val HEX_FACET_STROKE_WIDTH_DP: Float = 0.55f
+    const val HEX_FACET_OPACITY: Float = 0.13f
     const val FRONTIER_STROKE_WIDTH_MIN_DP: Float = 1.4f
     const val FRONTIER_STROKE_WIDTH_MAX_DP: Float = 2.2f
     const val FRONTIER_STROKE_WIDTH_DP: Float = 2.2f
@@ -107,39 +114,44 @@ internal object SparseFogUnionBuilder {
 
     const val SOURCE_FOG_MASK_ID: String = "fog-union-mask"
     const val LAYER_FOG_MASK_ID: String = "fog-union-mask"
+    const val SOURCE_FOG_HEX_FACETS_ID: String = "fog-union-hex-facets"
+    const val LAYER_FOG_HEX_FACETS_ID: String = "fog-union-hex-facets"
     const val SOURCE_FOG_FRONTIER_ID: String = "fog-union-frontier"
     const val LAYER_FOG_FRONTIER_HALO_ID: String = "fog-union-frontier-halo"
     const val LAYER_FOG_FRONTIER_ID: String = "fog-union-frontier"
 
     private const val METERS_PER_DEG_LAT: Double = 111_320.0
-    // Constant angular coarse buckets (~445m lat, ~500m lon at 55°N, >225m up to 75°N) prevent
-    // cos(lat)-dependent longitude bucket drift from splitting long north-south corridors.
     private const val CLUSTER_BUCKET_DEG_LAT: Double = 0.004
     private const val CLUSTER_BUCKET_DEG_LON: Double = 0.008
     private const val MIN_RING_AREA_SQ_METERS: Double = 400.0
     private const val COORD_BIAS: Long = 1L shl 29
     private const val COORD_MASK: Long = (1L shl 30) - 1L
+    private val SQRT3: Double = sqrt(3.0)
 
     private data class Point2D(val x: Double, val y: Double)
 
-    private data class DirectedEdge(
-        val startEdgeKey: Long,
-        val endEdgeKey: Long,
-        val startPoint: Point2D,
-        val endPoint: Point2D,
-    )
+    private data class CanonicalVertexTriple(
+        val a: Long,
+        val b: Long,
+        val c: Long,
+    ) {
+        companion object {
+            fun of(id1: Long, id2: Long, id3: Long): CanonicalVertexTriple {
+                var x = id1
+                var y = id2
+                var z = id3
+                if (x > y) { val t = x; x = y; y = t }
+                if (y > z) { val t = y; y = z; z = t }
+                if (x > y) { val t = x; x = y; y = t }
+                return CanonicalVertexTriple(x, y, z)
+            }
+        }
+    }
 
     internal fun packGridKey(ix: Int, iy: Int): Long {
         val bx = (ix.toLong() + COORD_BIAS) and COORD_MASK
         val by = (iy.toLong() + COORD_BIAS) and COORD_MASK
         return (bx shl 30) or by
-    }
-
-    // Edge keys: horizontal edge on row iy between (ix, iy) and (ix+1, iy) has dir=0;
-    // vertical edge on column ix between (ix, iy) and (ix, iy+1) has dir=1.
-    private fun packEdgeKey(ix: Int, iy: Int, vertical: Boolean): Long {
-        val base = packGridKey(ix, iy)
-        return (base shl 1) or (if (vertical) 1L else 0L)
     }
 
     fun computePrivacyZonesSignature(zones: List<PrivacyZone>): Long {
@@ -163,6 +175,154 @@ internal object SparseFogUnionBuilder {
         return h xor centers.size.toLong()
     }
 
+    fun computeHexIdsRevision(hexIds: Collection<HexId>): Long {
+        var h = 1469598103934665603L
+        for (id in hexIds) {
+            h = (h xor id.raw) * 1099511628211L
+        }
+        return h xor hexIds.size.toLong()
+    }
+
+    /**
+     * Exact H3 topological hexagon union directly from [HexId]s and their 1-ring H3 neighbors.
+     * Every vertex is the exact meeting point of 3 mutually adjacent H3 cells (zero circles, zero Chaikin).
+     */
+    fun buildHexUnion(
+        hexIds: Collection<HexId>,
+        hexCenterResolver: (HexId) -> GeoCoordinate?,
+        neighborResolver: (HexId) -> List<HexId>,
+        maskedPrivacyZones: List<PrivacyZone> = emptyList(),
+        cellsRevision: Long = computeHexIdsRevision(hexIds),
+        privacyZonesSignature: Long = computePrivacyZonesSignature(maskedPrivacyZones),
+    ): FogUnionGeometry {
+        val activeZones = maskedPrivacyZones.filter { it.active }
+        val exploredCenters = LinkedHashMap<Long, GeoCoordinate>(hexIds.size)
+        for (hexId in hexIds) {
+            val center = hexCenterResolver(hexId) ?: continue
+            if (!center.latDeg.isFinite() || !center.lonDeg.isFinite()) continue
+            if (activeZones.isNotEmpty() && activeZones.any { isInsidePrivacyZone(center, it) }) continue
+            exploredCenters[hexId.raw] = center
+        }
+        if (exploredCenters.isEmpty()) {
+            return FogUnionGeometry(
+                exploredOuterRings = emptyList(),
+                unexploredInnerRings = emptyList(),
+                frontierRings = emptyList(),
+                internalFacetSegments = emptyList(),
+                cellsRevision = cellsRevision,
+                privacyZonesSignature = privacyZonesSignature,
+            )
+        }
+
+        val vertexCoords = HashMap<CanonicalVertexTriple, GeoCoordinate>(exploredCenters.size * 3)
+        val boundaryEdges = HashMap<Pair<CanonicalVertexTriple, CanonicalVertexTriple>, Int>(exploredCenters.size * 6)
+        val facetPairs = ArrayList<Pair<GeoCoordinate, GeoCoordinate>>()
+        val fallbackCenters = ArrayList<GeoCoordinate>()
+
+        for ((rawId, center) in exploredCenters) {
+            val hexId = HexId(rawId)
+            val disk = neighborResolver(hexId)
+            val cosLat = cos(Math.toRadians(center.latDeg)).coerceAtLeast(1e-6)
+            val neighborEntries = ArrayList<Triple<Long, GeoCoordinate, Double>>(6)
+            for (n in disk) {
+                if (n.raw == rawId) continue
+                val nCoord = exploredCenters[n.raw] ?: hexCenterResolver(n) ?: continue
+                if (!nCoord.latDeg.isFinite() || !nCoord.lonDeg.isFinite()) continue
+                val dx = (nCoord.lonDeg - center.lonDeg) * cosLat
+                val dy = nCoord.latDeg - center.latDeg
+                neighborEntries.add(Triple(n.raw, nCoord, atan2(dy, dx)))
+            }
+            if (neighborEntries.size < 5) {
+                fallbackCenters.add(center)
+                continue
+            }
+            neighborEntries.sortBy { it.third }
+            val kCount = neighborEntries.size
+            val ringVertices = ArrayList<CanonicalVertexTriple>(kCount)
+            for (k in 0 until kCount) {
+                val nA = neighborEntries[k]
+                val nB = neighborEntries[(k + 1) % kCount]
+                val key = CanonicalVertexTriple.of(rawId, nA.first, nB.first)
+                if (!vertexCoords.containsKey(key)) {
+                    vertexCoords[key] = GeoCoordinate(
+                        latDeg = (center.latDeg + nA.second.latDeg + nB.second.latDeg) / 3.0,
+                        lonDeg = (center.lonDeg + nA.second.lonDeg + nB.second.lonDeg) / 3.0,
+                    )
+                }
+                ringVertices.add(key)
+            }
+            for (k in 0 until kCount) {
+                val u = ringVertices[k]
+                val v = ringVertices[(k + 1) % kCount]
+                val reverse = v to u
+                val revCount = boundaryEdges[reverse]
+                if (revCount != null && revCount > 0) {
+                    if (revCount == 1) boundaryEdges.remove(reverse) else boundaryEdges[reverse] = revCount - 1
+                    val cu = vertexCoords[u]
+                    val cv = vertexCoords[v]
+                    if (cu != null && cv != null) {
+                        facetPairs.add(cu to cv)
+                    }
+                } else {
+                    val forward = u to v
+                    boundaryEdges[forward] = (boundaryEdges[forward] ?: 0) + 1
+                }
+            }
+        }
+
+        val outerRings = ArrayList<List<GeoCoordinate>>()
+        val innerRings = ArrayList<List<GeoCoordinate>>()
+        val frontierRings = ArrayList<List<GeoCoordinate>>()
+
+        if (boundaryEdges.isNotEmpty()) {
+            val outgoing = HashMap<CanonicalVertexTriple, MutableList<CanonicalVertexTriple>>(boundaryEdges.size)
+            for ((edge, count) in boundaryEdges) {
+                repeat(count) {
+                    outgoing.getOrPut(edge.first) { ArrayList(2) }.add(edge.second)
+                }
+            }
+            val stitched = stitchVertexLoops(outgoing)
+            for (loop in stitched) {
+                val geoRing = loop.mapNotNull { vertexCoords[it] }
+                if (geoRing.size < 3) continue
+                val areaSqM = signedAreaGeoSqMeters(geoRing)
+                if (abs(areaSqM) < MIN_RING_AREA_SQ_METERS) continue
+                if (areaSqM > 0.0) {
+                    outerRings.add(geoRing)
+                } else {
+                    innerRings.add(geoRing)
+                }
+                frontierRings.add(geoRing)
+            }
+        }
+
+        if (fallbackCenters.isNotEmpty()) {
+            val fallback = build(
+                centers = fallbackCenters,
+                maskedPrivacyZones = emptyList(),
+                cellsRevision = cellsRevision,
+                privacyZonesSignature = privacyZonesSignature,
+            )
+            outerRings.addAll(fallback.exploredOuterRings)
+            innerRings.addAll(fallback.unexploredInnerRings)
+            frontierRings.addAll(fallback.frontierRings)
+            facetPairs.addAll(fallback.internalFacetSegments)
+        }
+
+        return FogUnionGeometry(
+            exploredOuterRings = outerRings,
+            unexploredInnerRings = innerRings,
+            frontierRings = frontierRings,
+            internalFacetSegments = facetPairs,
+            cellsRevision = cellsRevision,
+            privacyZonesSignature = privacyZonesSignature,
+        )
+    }
+
+    /**
+     * Exact geometric sharp-hexagon union from center coordinates on a pointy-top metric hex lattice.
+     * ZERO Chaikin smoothing, ZERO circular blobs: every cell is an exact 6-sided regular hexagon.
+     */
     fun build(
         centers: List<GeoCoordinate>,
         maskedPrivacyZones: List<PrivacyZone> = emptyList(),
@@ -184,6 +344,7 @@ internal object SparseFogUnionBuilder {
                 exploredOuterRings = emptyList(),
                 unexploredInnerRings = emptyList(),
                 frontierRings = emptyList(),
+                internalFacetSegments = emptyList(),
                 cellsRevision = cellsRevision,
                 privacyZonesSignature = privacyZonesSignature,
             )
@@ -193,13 +354,15 @@ internal object SparseFogUnionBuilder {
         val outerRings = ArrayList<List<GeoCoordinate>>(clusters.size)
         val innerRings = ArrayList<List<GeoCoordinate>>()
         val allFrontierRings = ArrayList<List<GeoCoordinate>>(clusters.size)
+        val allFacets = ArrayList<Pair<GeoCoordinate, GeoCoordinate>>()
 
         for (cluster in clusters) {
-            processCluster(
+            processClusterHexLattice(
                 cluster = cluster,
                 outOuterRings = outerRings,
                 outInnerRings = innerRings,
                 outFrontierRings = allFrontierRings,
+                outFacets = allFacets,
             )
         }
 
@@ -207,6 +370,7 @@ internal object SparseFogUnionBuilder {
             exploredOuterRings = outerRings,
             unexploredInnerRings = innerRings,
             frontierRings = allFrontierRings,
+            internalFacetSegments = allFacets,
             cellsRevision = cellsRevision,
             privacyZonesSignature = privacyZonesSignature,
         )
@@ -254,6 +418,24 @@ internal object SparseFogUnionBuilder {
             if (closed.size >= 4) {
                 features.add(Feature.fromGeometry(LineString.fromLngLats(closed)))
             }
+        }
+        return FeatureCollection.fromFeatures(features)
+    }
+
+    fun buildHexFacetsFeatureCollection(geometry: FogUnionGeometry): FeatureCollection {
+        if (geometry.internalFacetSegments.isEmpty()) return FeatureCollection.fromFeatures(emptyList())
+        val features = ArrayList<Feature>(geometry.internalFacetSegments.size)
+        for ((a, b) in geometry.internalFacetSegments) {
+            features.add(
+                Feature.fromGeometry(
+                    LineString.fromLngLats(
+                        listOf(
+                            Point.fromLngLat(a.lonDeg, a.latDeg),
+                            Point.fromLngLat(b.lonDeg, b.latDeg),
+                        ),
+                    ),
+                ),
+            )
         }
         return FeatureCollection.fromFeatures(features)
     }
@@ -315,11 +497,16 @@ internal object SparseFogUnionBuilder {
         return clusters
     }
 
-    private fun processCluster(
+    /**
+     * Snaps metric cluster coordinates onto an exact pointy-top regular hexagon lattice `(q, r)`,
+     * computes exact shared-edge cancellation (zero Chaikin rounding), and stitches crisp 120° hex contours.
+     */
+    private fun processClusterHexLattice(
         cluster: List<GeoCoordinate>,
         outOuterRings: MutableList<List<GeoCoordinate>>,
         outInnerRings: MutableList<List<GeoCoordinate>>,
         outFrontierRings: MutableList<List<GeoCoordinate>>,
+        outFacets: MutableList<Pair<GeoCoordinate, GeoCoordinate>>,
     ) {
         var sumLat = 0.0
         var sumLon = 0.0
@@ -331,143 +518,133 @@ internal object SparseFogUnionBuilder {
         val meanLon = sumLon / cluster.size.toDouble()
         val cosLat = cos(Math.toRadians(meanLat)).coerceAtLeast(1e-6)
         val metersPerDegLon = METERS_PER_DEG_LAT * cosLat
+        val radius = HEX_CIRCUMRADIUS_METERS
 
-        // O(K) sparse signed-distance field: f(p) = max_i (CELL_RADIUS_METERS - dist(p, c_i))
-        val reach = ceil(CELL_RADIUS_METERS / STEP_METERS).toInt() + 1
-        val field = HashMap<Long, Float>(cluster.size * 24)
-        val activeCells = HashSet<Long>(cluster.size * 16)
-
+        // Snap every coordinate to its enclosing pointy-top axial hex (q, r)
+        val occupiedHexes = LinkedHashSet<Long>(cluster.size * 2)
+        val hexPoints = HashMap<Long, MutableList<Point2D>>(cluster.size * 2)
         for (c in cluster) {
-            val cx = (c.lonDeg - meanLon) * metersPerDegLon
-            val cy = (c.latDeg - meanLat) * METERS_PER_DEG_LAT
-            val ix0 = floor(cx / STEP_METERS).toInt()
-            val iy0 = floor(cy / STEP_METERS).toInt()
+            val x = (c.lonDeg - meanLon) * metersPerDegLon
+            val y = (c.latDeg - meanLat) * METERS_PER_DEG_LAT
+            val fq = ((SQRT3 / 3.0) * x - (1.0 / 3.0) * y) / radius
+            val fr = ((2.0 / 3.0) * y) / radius
+            val (q, r) = axialRound(fq, fr)
+            val key = packGridKey(q, r)
+            occupiedHexes.add(key)
+            hexPoints.getOrPut(key) { ArrayList(2) }.add(Point2D(x, y))
+        }
 
-            for (dy in -reach..reach) {
-                val iy = iy0 + dy
-                val py = iy * STEP_METERS
-                val dym = py - cy
-                for (dx in -reach..reach) {
-                    val ix = ix0 + dx
-                    val px = ix * STEP_METERS
-                    val dxm = px - cx
-                    val dist = sqrt(dxm * dxm + dym * dym)
-                    val value = (CELL_RADIUS_METERS - dist).toFloat()
-                    val vKey = packGridKey(ix, iy)
-                    val prev = field[vKey]
-                    if (prev == null || value > prev) {
-                        field[vKey] = value
+        // Bridge quantization-skipped diagonal hexes when two consecutive H3-scale samples (<= 130 m)
+        // cross a 69 m vertical/diagonal hex edge between two distance-2 cells (keeps union 100% sharp & connected).
+        val diagOffsets = arrayOf(
+            intArrayOf(-1, 2, 0, 1, -1, 1),
+            intArrayOf(2, -1, 1, 0, 1, -1),
+            intArrayOf(1, 1, 1, 0, 0, 1),
+        )
+        val bridgeHexes = ArrayList<Long>()
+        val maxBridgeDistSq = 130.0 * 130.0
+        for (hexKey in occupiedHexes) {
+            val q = (((hexKey ushr 30) and COORD_MASK) - COORD_BIAS).toInt()
+            val r = ((hexKey and COORD_MASK) - COORD_BIAS).toInt()
+            val ptsA = hexPoints[hexKey] ?: continue
+            for (d in diagOffsets) {
+                val otherKey = packGridKey(q + d[0], r + d[1])
+                val ptsB = hexPoints[otherKey] ?: continue
+                val n1Key = packGridKey(q + d[2], r + d[3])
+                val n2Key = packGridKey(q + d[4], r + d[5])
+                if (n1Key in occupiedHexes || n2Key in occupiedHexes) continue
+                var bestMidX = 0.0
+                var bestMidY = 0.0
+                var connected = false
+                outerLoop@ for (a in ptsA) {
+                    for (b in ptsB) {
+                        val dx = a.x - b.x
+                        val dy = a.y - b.y
+                        if (dx * dx + dy * dy <= maxBridgeDistSq) {
+                            bestMidX = (a.x + b.x) * 0.5
+                            bestMidY = (a.y + b.y) * 0.5
+                            connected = true
+                            break@outerLoop
+                        }
                     }
-                    if (value >= 0f) {
-                        activeCells.add(packGridKey(ix, iy))
-                        activeCells.add(packGridKey(ix - 1, iy))
-                        activeCells.add(packGridKey(ix, iy - 1))
-                        activeCells.add(packGridKey(ix - 1, iy - 1))
-                    }
+                }
+                if (connected) {
+                    val n1q = q + d[2]
+                    val n1r = r + d[3]
+                    val n2q = q + d[4]
+                    val n2r = r + d[5]
+                    val n1x = radius * SQRT3 * (n1q + n1r * 0.5)
+                    val n1y = radius * 1.5 * n1r
+                    val n2x = radius * SQRT3 * (n2q + n2r * 0.5)
+                    val n2y = radius * 1.5 * n2r
+                    val d1Sq = (bestMidX - n1x) * (bestMidX - n1x) + (bestMidY - n1y) * (bestMidY - n1y)
+                    val d2Sq = (bestMidX - n2x) * (bestMidX - n2x) + (bestMidY - n2y) * (bestMidY - n2y)
+                    bridgeHexes.add(if (d1Sq <= d2Sq) n1Key else n2Key)
+                }
+            }
+        }
+        occupiedHexes.addAll(bridgeHexes)
+
+        // Exact integer vertex lattice for pointy-top hexes:
+        // Center (q, r) -> (x, y) = (R * sqrt(3) * (q + r/2), R * 1.5 * r)
+        // Integer lattice units: u = 2*q + r (in units of R * sqrt(3) / 2), v = 3*r (in units of R / 2)
+        // The 6 CCW vertices of hex (q, r) in exact integer (u, v) coordinates:
+        val vertexOffsetsU = intArrayOf(1, 1, 0, -1, -1, 0)
+        val vertexOffsetsV = intArrayOf(-1, 1, 2, 1, -1, -2)
+
+        fun vertexToPoint2D(vk: Long): Point2D {
+            val u = (((vk ushr 30) and COORD_MASK) - COORD_BIAS).toInt()
+            val v = ((vk and COORD_MASK) - COORD_BIAS).toInt()
+            return Point2D(
+                x = u * (radius * SQRT3 * 0.5),
+                y = v * (radius * 0.5),
+            )
+        }
+
+        fun point2DToGeo(pt: Point2D): GeoCoordinate = GeoCoordinate(
+            latDeg = meanLat + pt.y / METERS_PER_DEG_LAT,
+            lonDeg = meanLon + pt.x / metersPerDegLon,
+        )
+
+        val boundaryEdges = HashMap<Pair<Long, Long>, Int>(occupiedHexes.size * 6)
+        for (hexKey in occupiedHexes) {
+            val q = (((hexKey ushr 30) and COORD_MASK) - COORD_BIAS).toInt()
+            val r = ((hexKey and COORD_MASK) - COORD_BIAS).toInt()
+            val cu = 2 * q + r
+            val cv = 3 * r
+            val verts = LongArray(6) { idx ->
+                packGridKey(cu + vertexOffsetsU[idx], cv + vertexOffsetsV[idx])
+            }
+            for (i in 0 until 6) {
+                val uKey = verts[i]
+                val vKey = verts[(i + 1) % 6]
+                val reverse = vKey to uKey
+                val revCount = boundaryEdges[reverse]
+                if (revCount != null && revCount > 0) {
+                    if (revCount == 1) boundaryEdges.remove(reverse) else boundaryEdges[reverse] = revCount - 1
+                    outFacets.add(point2DToGeo(vertexToPoint2D(uKey)) to point2DToGeo(vertexToPoint2D(vKey)))
+                } else {
+                    val forward = uKey to vKey
+                    boundaryEdges[forward] = (boundaryEdges[forward] ?: 0) + 1
                 }
             }
         }
 
-        // Marching Squares on active boundary cells with explored interior strictly on LEFT of directed segments.
-        val outgoing = HashMap<Long, MutableList<DirectedEdge>>(activeCells.size)
-        val defaultOutside = (-STEP_METERS).toFloat()
-
-        for (cellKey in activeCells) {
-            val ix = (((cellKey ushr 30) and COORD_MASK) - COORD_BIAS).toInt()
-            val iy = ((cellKey and COORD_MASK) - COORD_BIAS).toInt()
-
-            val v0 = field[packGridKey(ix, iy)] ?: defaultOutside
-            val v1 = field[packGridKey(ix + 1, iy)] ?: defaultOutside
-            val v2 = field[packGridKey(ix + 1, iy + 1)] ?: defaultOutside
-            val v3 = field[packGridKey(ix, iy + 1)] ?: defaultOutside
-
-            var mask = 0
-            if (v0 >= 0f) mask = mask or 1
-            if (v1 >= 0f) mask = mask or 2
-            if (v2 >= 0f) mask = mask or 4
-            if (v3 >= 0f) mask = mask or 8
-            if (mask == 0 || mask == 15) continue
-
-            val x0 = ix * STEP_METERS
-            val y0 = iy * STEP_METERS
-
-            fun edgePoint(edgeIdx: Int): Pair<Long, Point2D> = when (edgeIdx) {
-                0 -> {
-                    val t = interp(v0, v1)
-                    packEdgeKey(ix, iy, vertical = false) to Point2D(x0 + t * STEP_METERS, y0)
-                }
-                1 -> {
-                    val t = interp(v1, v2)
-                    packEdgeKey(ix + 1, iy, vertical = true) to Point2D(x0 + STEP_METERS, y0 + t * STEP_METERS)
-                }
-                2 -> {
-                    val t = interp(v3, v2)
-                    packEdgeKey(ix, iy + 1, vertical = false) to Point2D(x0 + t * STEP_METERS, y0 + STEP_METERS)
-                }
-                else -> {
-                    val t = interp(v0, v3)
-                    packEdgeKey(ix, iy, vertical = true) to Point2D(x0, y0 + t * STEP_METERS)
-                }
-            }
-
-            fun emit(fromEdge: Int, toEdge: Int) {
-                val (sk, sp) = edgePoint(fromEdge)
-                val (ek, ep) = edgePoint(toEdge)
-                outgoing.getOrPut(sk) { ArrayList(2) }.add(DirectedEdge(sk, ek, sp, ep))
-            }
-
-            when (mask) {
-                1 -> emit(0, 3)
-                2 -> emit(1, 0)
-                3 -> emit(1, 3)
-                4 -> emit(2, 1)
-                5 -> {
-                    val center = 0.25f * (v0 + v1 + v2 + v3)
-                    if (center >= 0f) {
-                        emit(0, 1)
-                        emit(2, 3)
-                    } else {
-                        emit(0, 3)
-                        emit(2, 1)
-                    }
-                }
-                6 -> emit(2, 0)
-                7 -> emit(2, 3)
-                8 -> emit(3, 2)
-                9 -> emit(0, 2)
-                10 -> {
-                    val center = 0.25f * (v0 + v1 + v2 + v3)
-                    if (center >= 0f) {
-                        emit(1, 2)
-                        emit(3, 0)
-                    } else {
-                        emit(1, 0)
-                        emit(3, 2)
-                    }
-                }
-                11 -> emit(1, 2)
-                12 -> emit(3, 1)
-                13 -> emit(0, 1)
-                14 -> emit(3, 0)
+        val outgoing = HashMap<Long, MutableList<Long>>(boundaryEdges.size)
+        for ((edge, count) in boundaryEdges) {
+            repeat(count) {
+                outgoing.getOrPut(edge.first) { ArrayList(2) }.add(edge.second)
             }
         }
 
-        // Stitch directed edges into closed rings in O(E), simplify collinear steps, then apply 1-pass Chaikin corner smoothing.
-        val rawLoops = stitchClosedLoops(outgoing)
-        for (loop in rawLoops) {
-            val simplified = simplifyClosedRingIterative(loop, SIMPLIFY_TOLERANCE_METERS)
-            val smoothed = chaikinSmoothClosed(simplified)
-            if (smoothed.size < 3) continue
-            val signedArea = signedAreaMeters(smoothed)
-            if (abs(signedArea) < MIN_RING_AREA_SQ_METERS) continue
-
-            val geoRing = smoothed.map { pt ->
-                GeoCoordinate(
-                    latDeg = meanLat + pt.y / METERS_PER_DEG_LAT,
-                    lonDeg = meanLon + pt.x / metersPerDegLon,
-                )
-            }
-            if (signedArea > 0.0) {
+        val stitched = stitchVertexLoops(outgoing)
+        for (loop in stitched) {
+            val pts = loop.map(::vertexToPoint2D)
+            if (pts.size < 3) continue
+            val area = signedAreaMeters(pts)
+            if (abs(area) < MIN_RING_AREA_SQ_METERS) continue
+            val geoRing = pts.map(::point2DToGeo)
+            if (area > 0.0) {
                 outOuterRings.add(geoRing)
             } else {
                 outInnerRings.add(geoRing)
@@ -476,47 +653,42 @@ internal object SparseFogUnionBuilder {
         }
     }
 
-    private fun chaikinSmoothClosed(ring: List<Point2D>): List<Point2D> {
-        val n = ring.size
-        if (n < 3) return ring
-        val out = ArrayList<Point2D>(n * 2)
-        for (i in 0 until n) {
-            val p0 = ring[i]
-            val p1 = ring[(i + 1) % n]
-            out.add(Point2D(0.75 * p0.x + 0.25 * p1.x, 0.75 * p0.y + 0.25 * p1.y))
-            out.add(Point2D(0.25 * p0.x + 0.75 * p1.x, 0.25 * p0.y + 0.75 * p1.y))
+    private fun axialRound(fq: Double, fr: Double): Pair<Int, Int> {
+        val fs = -fq - fr
+        var rq = round(fq)
+        var rr = round(fr)
+        val rs = round(fs)
+        val qDiff = abs(rq - fq)
+        val rDiff = abs(rr - fr)
+        val sDiff = abs(rs - fs)
+        if (qDiff > rDiff && qDiff > sDiff) {
+            rq = -rr - rs
+        } else if (rDiff > sDiff) {
+            rr = -rq - rs
         }
-        return out
+        return rq.toInt() to rr.toInt()
     }
 
-    private fun interp(a: Float, b: Float): Double {
-        val denom = (a - b).toDouble()
-        if (abs(denom) < 1e-6) return 0.5
-        return (a.toDouble() / denom).coerceIn(0.01, 0.99)
-    }
-
-    private fun stitchClosedLoops(
-        outgoing: HashMap<Long, MutableList<DirectedEdge>>,
-    ): List<List<Point2D>> {
-        val loops = ArrayList<List<Point2D>>()
-        val keys = outgoing.keys.toLongArray()
+    private fun <K> stitchVertexLoops(
+        outgoing: HashMap<K, MutableList<K>>,
+    ): List<List<K>> {
+        val loops = ArrayList<List<K>>()
+        val keys = outgoing.keys.toList()
         for (startKey in keys) {
             while (true) {
                 val bucket = outgoing[startKey]
                 if (bucket.isNullOrEmpty()) break
-                val firstEdge = bucket.removeAt(bucket.lastIndex)
-                val ring = ArrayList<Point2D>(32)
-                ring.add(firstEdge.startPoint)
-                var currentKey = firstEdge.endEdgeKey
+                val nextStart = bucket.removeAt(bucket.lastIndex)
+                val ring = ArrayList<K>(32)
+                ring.add(startKey)
+                var currentKey = nextStart
                 var guard = 0
                 val maxSteps = 200_000
-
                 while (currentKey != startKey && guard < maxSteps) {
+                    ring.add(currentKey)
                     val nextBucket = outgoing[currentKey]
                     if (nextBucket.isNullOrEmpty()) break
-                    val nextEdge = nextBucket.removeAt(nextBucket.lastIndex)
-                    ring.add(nextEdge.startPoint)
-                    currentKey = nextEdge.endEdgeKey
+                    currentKey = nextBucket.removeAt(nextBucket.lastIndex)
                     guard++
                 }
                 if (currentKey == startKey && ring.size >= 3) {
@@ -525,117 +697,6 @@ internal object SparseFogUnionBuilder {
             }
         }
         return loops
-    }
-
-    /**
-     * Iterative Douglas–Peucker simplification on a closed ring (zero recursion -> stack-safe on any loop length).
-     */
-    private fun simplifyClosedRingIterative(
-        ring: List<Point2D>,
-        toleranceMeters: Double,
-    ): List<Point2D> {
-        val n = ring.size
-        if (n <= 4) return ring
-
-        // Split closed ring at two maximally distant points (0 and farthest index) so start/end pinch never distorts.
-        var splitIdx = 1
-        var maxDistSq = -1.0
-        val p0 = ring[0]
-        for (i in 1 until n) {
-            val dx = ring[i].x - p0.x
-            val dy = ring[i].y - p0.y
-            val dSq = dx * dx + dy * dy
-            if (dSq > maxDistSq) {
-                maxDistSq = dSq
-                splitIdx = i
-            }
-        }
-
-        val halfA = ring.subList(0, splitIdx + 1)
-        val halfB = ArrayList<Point2D>(n - splitIdx + 1).apply {
-            for (i in splitIdx until n) add(ring[i])
-            add(ring[0])
-        }
-
-        val simpA = simplifyOpenPolylineIterative(halfA, toleranceMeters)
-        val simpB = simplifyOpenPolylineIterative(halfB, toleranceMeters)
-
-        val merged = ArrayList<Point2D>(simpA.size + simpB.size)
-        for (i in 0 until simpA.size) merged.add(simpA[i])
-        for (i in 1 until simpB.size - 1) merged.add(simpB[i])
-        return merged
-    }
-
-    private fun simplifyOpenPolylineIterative(
-        pts: List<Point2D>,
-        toleranceMeters: Double,
-    ): List<Point2D> {
-        val n = pts.size
-        if (n <= 2) return pts
-        val tolSq = toleranceMeters * toleranceMeters
-        val keep = BooleanArray(n)
-        keep[0] = true
-        keep[n - 1] = true
-
-        val stackStart = IntArray(n)
-        val stackEnd = IntArray(n)
-        var top = 0
-        stackStart[top] = 0
-        stackEnd[top] = n - 1
-        top++
-
-        while (top > 0) {
-            top--
-            val start = stackStart[top]
-            val end = stackEnd[top]
-            if (end <= start + 1) continue
-
-            val a = pts[start]
-            val b = pts[end]
-            var bestIdx = -1
-            var bestDistSq = -1.0
-
-            for (i in (start + 1) until end) {
-                val dSq = pointToSegmentDistSq(pts[i], a, b)
-                if (dSq > bestDistSq) {
-                    bestDistSq = dSq
-                    bestIdx = i
-                }
-            }
-
-            if (bestIdx != -1 && bestDistSq > tolSq) {
-                keep[bestIdx] = true
-                stackStart[top] = start
-                stackEnd[top] = bestIdx
-                top++
-                stackStart[top] = bestIdx
-                stackEnd[top] = end
-                top++
-            }
-        }
-
-        val result = ArrayList<Point2D>(n)
-        for (i in 0 until n) {
-            if (keep[i]) result.add(pts[i])
-        }
-        return result
-    }
-
-    private fun pointToSegmentDistSq(p: Point2D, a: Point2D, b: Point2D): Double {
-        val vx = b.x - a.x
-        val vy = b.y - a.y
-        val lenSq = vx * vx + vy * vy
-        if (lenSq < 1e-12) {
-            val dx = p.x - a.x
-            val dy = p.y - a.y
-            return dx * dx + dy * dy
-        }
-        val t = (((p.x - a.x) * vx + (p.y - a.y) * vy) / lenSq).coerceIn(0.0, 1.0)
-        val projX = a.x + t * vx
-        val projY = a.y + t * vy
-        val dx = p.x - projX
-        val dy = p.y - projY
-        return dx * dx + dy * dy
     }
 
     private fun signedAreaMeters(ring: List<Point2D>): Double {
@@ -658,6 +719,14 @@ internal object SparseFogUnionBuilder {
             area += a.lonDeg * b.latDeg - b.lonDeg * a.latDeg
         }
         return 0.5 * area
+    }
+
+    private fun signedAreaGeoSqMeters(ring: List<GeoCoordinate>): Double {
+        if (ring.size < 3) return 0.0
+        val meanLat = ring.sumOf { it.latDeg } / ring.size.toDouble()
+        val cosLat = cos(Math.toRadians(meanLat)).coerceAtLeast(1e-6)
+        val metersPerDegLon = METERS_PER_DEG_LAT * cosLat
+        return signedAreaGeo(ring) * METERS_PER_DEG_LAT * metersPerDegLon
     }
 
     private fun ensureWinding(ring: List<GeoCoordinate>, wantCcw: Boolean): List<GeoCoordinate> {
