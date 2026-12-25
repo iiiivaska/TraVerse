@@ -971,6 +971,9 @@ class StorageRepository(
         }
         mainDb.transaction {
             for ((scheduleId, token) in tokensByScheduleId) {
+                if (mainDb.mainDatabaseQueries.selectMaintenanceScheduleById(scheduleId).executeAsOneOrNull() == null) {
+                    continue
+                }
                 mainDb.mainDatabaseQueries.insertMaintenanceScheduleMetaIfAbsent(
                     schedule_id = scheduleId,
                     preset_kind = MaintenanceScheduleMetaRecord.DEFAULT_PRESET_KIND,
@@ -1072,10 +1075,21 @@ class StorageRepository(
             val historyRow = mainDb.mainDatabaseQueries
                 .selectMaintenanceHistoryById(historyEntryId)
                 .executeAsOneOrNull() ?: return@transactionWithResult false
-            if (historyRow.schedule_id != null && historyRow.schedule_id != scheduleId) {
+            if (historyRow.schedule_id != scheduleId) {
                 return@transactionWithResult false
             }
-            if (mainDb.mainDatabaseQueries.selectMaintenanceScheduleById(scheduleId).executeAsOneOrNull() == null) {
+            val scheduleRow = mainDb.mainDatabaseQueries
+                .selectMaintenanceScheduleById(scheduleId)
+                .executeAsOneOrNull() ?: return@transactionWithResult false
+            if (scheduleRow.last_serviced_at_ms != historyRow.serviced_at_ms ||
+                scheduleRow.last_serviced_odometer_meters != historyRow.odometer_meters
+            ) {
+                return@transactionWithResult false
+            }
+            val latestHistoryId = mainDb.mainDatabaseQueries
+                .selectLatestMaintenanceHistoryIdForSchedule(scheduleId)
+                .executeAsOneOrNull()
+            if (latestHistoryId != historyEntryId) {
                 return@transactionWithResult false
             }
             mainDb.mainDatabaseQueries.deleteMaintenanceHistoryEntryById(historyEntryId)

@@ -1139,4 +1139,241 @@ class SmartGarageV4AndBackupTest {
             }
         }
     }
+
+    @Test
+    fun round2UndoRejectsNullScheduleIdAndStaleHistoryAndStampSkipsDeletedSchedules() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val bike = sampleBike(1_766_011_000_000L, "Round 2 Bike", distanceMeters = 250_000.0)
+            repo.saveBike(bike)
+
+            val schedDeleted = MaintenanceSchedule(
+                id = id(1_766_011_000_100L),
+                bikeId = bike.id,
+                componentName = "Зимние покрышки",
+                intervalMeters = 2_000_000.0,
+            )
+            val schedActive = MaintenanceSchedule(
+                id = id(1_766_011_000_200L),
+                bikeId = bike.id,
+                componentName = "Цепь",
+                intervalMeters = 300_000.0,
+                lastServicedAtMs = 1_766_011_000_500L,
+                lastServicedOdometerMeters = 50_000.0,
+            )
+            repo.saveMaintenanceSchedule(schedDeleted)
+            repo.saveMaintenanceSchedule(schedActive)
+
+            // 1. Deleted schedule's history row (schedule_id == NULL) MUST NOT undo another schedule!
+            val hDeleted = repo.recordMaintenanceServiceAndHistory(
+                historyEntryId = "hist-deleted-sched",
+                bikeId = bike.id.value,
+                scheduleId = schedDeleted.id.value,
+                componentName = "Зимние покрышки",
+                presetKind = "TIRES",
+                actionLabel = "Заменил",
+                servicedAtMs = 1_766_011_000_500L,
+                backupEligibleOdometerMeters = 50_000.0,
+            )
+            assertTrue(repo.deleteMaintenanceSchedule(schedDeleted.id))
+            assertNull(repo.listMaintenanceHistoryForBike(bike.id.value).single { it.id == hDeleted.id }.scheduleId)
+
+            assertFalse(
+                repo.undoMaintenanceService(
+                    historyEntryId = hDeleted.id,
+                    scheduleId = schedActive.id.value,
+                    previousServicedAtMs = null,
+                    previousServicedOdometerMeters = 0.0,
+                    previousAlertCycleToken = null,
+                ),
+                "Undo with schedule_id == NULL must be rejected",
+            )
+            assertEquals(
+                1_766_011_000_500L,
+                repo.getMaintenanceSchedulesForBike(bike.id).single { it.id == schedActive.id }.lastServicedAtMs,
+            )
+            assertEquals(1, repo.listMaintenanceHistoryForBike(bike.id.value).size)
+
+            // 2. Stale undo (h1 after newer h2) MUST return false and never overwrite h2!
+            val h1 = repo.recordMaintenanceServiceAndHistory(
+                historyEntryId = "hist-r2-1",
+                bikeId = bike.id.value,
+                scheduleId = schedActive.id.value,
+                componentName = "Цепь",
+                presetKind = "CHAIN",
+                actionLabel = "Смазал",
+                servicedAtMs = 1_766_011_100_000L,
+                backupEligibleOdometerMeters = 100_000.0,
+            )
+            val h2 = repo.recordMaintenanceServiceAndHistory(
+                historyEntryId = "hist-r2-2",
+                bikeId = bike.id.value,
+                scheduleId = schedActive.id.value,
+                componentName = "Цепь",
+                presetKind = "CHAIN",
+                actionLabel = "Смазал",
+                servicedAtMs = 1_766_011_200_000L,
+                backupEligibleOdometerMeters = 200_000.0,
+            )
+            assertFalse(
+                repo.undoMaintenanceService(
+                    historyEntryId = h1.id,
+                    scheduleId = schedActive.id.value,
+                    previousServicedAtMs = 1_766_011_000_500L,
+                    previousServicedOdometerMeters = 50_000.0,
+                    previousAlertCycleToken = null,
+                ),
+                "Stale undo of h1 after h2 must be rejected",
+            )
+            val schedAfterStale = repo.getMaintenanceSchedulesForBike(bike.id).single { it.id == schedActive.id }
+            assertEquals(1_766_011_200_000L, schedAfterStale.lastServicedAtMs)
+            assertEquals(200_000.0, schedAfterStale.lastServicedOdometerMeters, 1e-6)
+            assertTrue(repo.listMaintenanceHistoryForBike(bike.id.value).any { it.id == h1.id })
+            assertTrue(repo.listMaintenanceHistoryForBike(bike.id.value).any { it.id == h2.id })
+
+            // 3. Even with identical timestamp & odometer, only the latest entry (by serviced_at_ms DESC, id DESC) can undo!
+            val hSame1 = repo.recordMaintenanceServiceAndHistory(
+                historyEntryId = "hist-same-1",
+                bikeId = bike.id.value,
+                scheduleId = schedActive.id.value,
+                componentName = "Цепь",
+                presetKind = "CHAIN",
+                actionLabel = "Смазал",
+                servicedAtMs = 1_766_011_300_000L,
+                backupEligibleOdometerMeters = 250_000.0,
+            )
+            val hSame2 = repo.recordMaintenanceServiceAndHistory(
+                historyEntryId = "hist-same-2",
+                bikeId = bike.id.value,
+                scheduleId = schedActive.id.value,
+                componentName = "Цепь",
+                presetKind = "CHAIN",
+                actionLabel = "Смазал",
+                servicedAtMs = 1_766_011_300_000L,
+                backupEligibleOdometerMeters = 250_000.0,
+            )
+            assertFalse(
+                repo.undoMaintenanceService(
+                    historyEntryId = hSame1.id,
+                    scheduleId = schedActive.id.value,
+                    previousServicedAtMs = 1_766_011_200_000L,
+                    previousServicedOdometerMeters = 200_000.0,
+                    previousAlertCycleToken = null,
+                ),
+                "Non-latest entry with identical timestamp/odometer must be rejected",
+            )
+            assertTrue(
+                repo.undoMaintenanceService(
+                    historyEntryId = hSame2.id,
+                    scheduleId = schedActive.id.value,
+                    previousServicedAtMs = 1_766_011_200_000L,
+                    previousServicedOdometerMeters = 200_000.0,
+                    previousAlertCycleToken = null,
+                ),
+            )
+            val schedAfterLatestUndo = repo.getMaintenanceSchedulesForBike(bike.id).single { it.id == schedActive.id }
+            assertEquals(1_766_011_200_000L, schedAfterLatestUndo.lastServicedAtMs)
+            assertEquals(200_000.0, schedAfterLatestUndo.lastServicedOdometerMeters, 1e-6)
+
+            // 4. stampMaintenanceAlertCycleTokens skips missing/deleted scheduleId without failing the batch
+            repo.upsertMaintenanceScheduleMeta(
+                MaintenanceScheduleMetaRecord(
+                    scheduleId = schedActive.id.value,
+                    presetKind = "CHAIN",
+                    notes = "Keep note",
+                    createdAtMs = 1_766_011_000_200L,
+                ),
+            )
+            repo.stampMaintenanceAlertCycleTokens(
+                mapOf(
+                    schedDeleted.id.value to "ghost-token",
+                    "totally-nonexistent-schedule-id" to "missing-token",
+                    schedActive.id.value to "1766011200000:2000000",
+                ),
+            )
+            val stampedActive = assertNotNull(repo.getMaintenanceScheduleMeta(schedActive.id.value))
+            assertEquals("1766011200000:2000000", stampedActive.lastAlertedCycleToken)
+            assertEquals("CHAIN", stampedActive.presetKind)
+            assertEquals("Keep note", stampedActive.notes)
+            assertNull(repo.getMaintenanceScheduleMeta(schedDeleted.id.value))
+            assertNull(repo.getMaintenanceScheduleMeta("totally-nonexistent-schedule-id"))
+        }
+    }
+
+    @Test
+    fun round2BackupRejectsPreV4ChecksumsAndDecouplesCrossBikeHistoryScheduleId() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val service = AtlasBackupService(bundle.repository, codec)
+            val ridesJson = "[]"
+            val ridesHash = Sha256.hex(ridesJson.encodeToByteArray())
+
+            // 1. Pre-v4 archives (v1, v2, v3) MUST reject non-empty manifest.checksums
+            for (olderVersion in listOf(1, 2, 3)) {
+                val manifestWithChecksums =
+                    """{"formatVersion":$olderVersion,"exportedAtMs":1000,"includesHealthKitData":false,"rideCount":0,"bikeCount":0,"privacyZoneCount":0,"regionPackCount":0,"checksums":{"rides.json":"$ridesHash"}}"""
+                val zip = rawZip(
+                    AtlasBackupService.ENTRY_MANIFEST to manifestWithChecksums,
+                    AtlasBackupService.ENTRY_RIDES to ridesJson,
+                )
+                assertFailsWith<AtlasBackupSecurityException>(
+                    message = "Expected v$olderVersion archive with checksums to be rejected",
+                ) {
+                    service.restoreBackupZip(zip)
+                }
+            }
+
+            // 2. v4 restore decouples maintenance_history.scheduleId when it points to a different bike's schedule
+            val bikeA = sampleBike(1_766_012_000_000L, "Bike A")
+            val bikeB = sampleBike(1_766_012_000_100L, "Bike B").copy(isPrimary = false)
+            val schedB = MaintenanceSchedule(
+                id = id(1_766_012_000_200L),
+                bikeId = bikeB.id,
+                componentName = "Цепь B",
+                intervalMeters = 300_000.0,
+            )
+            val crossBikeHistory = MaintenanceHistoryRecord(
+                id = "hist-cross-bike",
+                bikeId = bikeA.id.value,
+                scheduleId = schedB.id.value,
+                componentName = "Цепь A",
+                presetKind = "CHAIN",
+                actionLabel = "Смазал",
+                servicedAtMs = 1_766_012_000_500L,
+                odometerMeters = 45_000.0,
+            )
+            val bikesJson = AtlasBackupService.BACKUP_JSON.encodeToString(listOf(bikeA, bikeB))
+            val schedsJson = AtlasBackupService.BACKUP_JSON.encodeToString(listOf(schedB))
+            val histJson = AtlasBackupService.BACKUP_JSON.encodeToString(listOf(crossBikeHistory))
+            val checksums = mapOf(
+                AtlasBackupService.ENTRY_BIKES to Sha256.hex(bikesJson.encodeToByteArray()),
+                AtlasBackupService.ENTRY_MAINTENANCE_SCHEDULES to Sha256.hex(schedsJson.encodeToByteArray()),
+                AtlasBackupService.ENTRY_MAINTENANCE_HISTORY to Sha256.hex(histJson.encodeToByteArray()),
+                AtlasBackupService.ENTRY_RIDES to ridesHash,
+            )
+            val manifest = AtlasBackupManifest(
+                formatVersion = 4,
+                exportedAtMs = 1_766_012_001_000L,
+                rideCount = 0,
+                bikeCount = 2,
+                privacyZoneCount = 0,
+                regionPackCount = 0,
+                maintenanceScheduleCount = 1,
+                maintenanceHistoryCount = 1,
+                checksums = checksums,
+            )
+            val crossBikeZip = rawZip(
+                AtlasBackupService.ENTRY_MANIFEST to AtlasBackupService.BACKUP_JSON.encodeToString(manifest),
+                AtlasBackupService.ENTRY_BIKES to bikesJson,
+                AtlasBackupService.ENTRY_MAINTENANCE_SCHEDULES to schedsJson,
+                AtlasBackupService.ENTRY_MAINTENANCE_HISTORY to histJson,
+                AtlasBackupService.ENTRY_RIDES to ridesJson,
+            )
+
+            val summary = service.restoreBackupZip(crossBikeZip)
+            assertEquals(1, summary.restoredMaintenanceHistory)
+            val restored = bundle.repository.listMaintenanceHistoryForBike(bikeA.id.value).single()
+            assertNull(restored.scheduleId, "Cross-bike scheduleId must be decoupled to null on restore")
+            assertEquals(bikeA.id.value, restored.bikeId)
+        }
+    }
 }

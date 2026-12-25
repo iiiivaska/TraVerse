@@ -437,6 +437,12 @@ ORDER BY serviced_at_ms DESC, id DESC;
 selectMaintenanceHistoryById:
 SELECT * FROM maintenance_history WHERE id = ?;
 
+selectLatestMaintenanceHistoryIdForSchedule:
+SELECT id FROM maintenance_history
+WHERE schedule_id = ?
+ORDER BY serviced_at_ms DESC, id DESC
+LIMIT 1;
+
 selectAllMaintenanceHistory:
 SELECT * FROM maintenance_history
 ORDER BY serviced_at_ms DESC, id DESC;

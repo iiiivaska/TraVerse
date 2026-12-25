@@ -197,6 +197,7 @@ class AtlasBackupService(
             val maintenanceSchedules = storage.getAllMaintenanceSchedules()
                 .filter { it.bikeId in exportedBikeIds }
             val exportedScheduleIdStrings = maintenanceSchedules.mapTo(HashSet()) { it.id.value }
+            val exportedScheduleBikeById = maintenanceSchedules.associate { it.id.value to it.bikeId.value }
             val maintenanceScheduleMeta = smartGarageStorage?.listAllMaintenanceScheduleMeta().orEmpty()
                 .filter { it.scheduleId in exportedScheduleIdStrings }
             if (maintenanceScheduleMeta.any { SavedRouteRecord.isForbiddenHealthKitSource(it.presetKind) }) {
@@ -205,7 +206,7 @@ class AtlasBackupService(
             val maintenanceHistory = smartGarageStorage?.listAllMaintenanceHistory().orEmpty()
                 .filter { it.bikeId in exportedBikeIdStrings }
                 .map { entry ->
-                    if (entry.scheduleId != null && entry.scheduleId !in exportedScheduleIdStrings) {
+                    if (entry.scheduleId != null && exportedScheduleBikeById[entry.scheduleId] != entry.bikeId) {
                         entry.copy(scheduleId = null)
                     } else {
                         entry
@@ -447,16 +448,22 @@ class AtlasBackupService(
             rawEntries: Map<String, ByteArray>,
             manifest: AtlasBackupManifest,
         ) {
+            if (manifest.formatVersion < 4) {
+                if (manifest.checksums.isNotEmpty()) {
+                    throw AtlasBackupSecurityException(
+                        "Atlas Backup v${manifest.formatVersion} archive must not contain checksums",
+                    )
+                }
+                return
+            }
             if (ENTRY_MANIFEST in manifest.checksums) {
                 throw AtlasBackupSecurityException("Atlas Backup checksums must not include $ENTRY_MANIFEST")
             }
             val payloadEntryNames = rawEntries.keys - ENTRY_MANIFEST
-            if (manifest.formatVersion >= 4) {
-                if (manifest.checksums.keys != payloadEntryNames) {
-                    throw AtlasBackupSecurityException(
-                        "Atlas Backup v4 checksums keys do not match archive payload entries",
-                    )
-                }
+            if (manifest.checksums.keys != payloadEntryNames) {
+                throw AtlasBackupSecurityException(
+                    "Atlas Backup v4 checksums keys do not match archive payload entries",
+                )
             }
             for ((entryName, expectedHex) in manifest.checksums) {
                 val payload = rawEntries[entryName]
@@ -660,8 +667,11 @@ class AtlasBackupService(
             val restoredMaintenanceHistoryCount: Int
             if (smartGarageStorage != null) {
                 val existingOrRestoredBikeIdStrings = existingOrRestoredBikeIds.mapTo(HashSet()) { it.value }
-                val existingOrRestoredScheduleIdStrings = storage.getAllMaintenanceSchedules()
+                val existingOrRestoredSchedules = storage.getAllMaintenanceSchedules()
+                val existingOrRestoredScheduleIdStrings = existingOrRestoredSchedules
                     .mapTo(HashSet()) { it.id.value }
+                val existingOrRestoredScheduleBikeById = existingOrRestoredSchedules
+                    .associate { it.id.value to it.bikeId.value }
                 val preserveMetaScheduleIds = if (preserveLocal) {
                     smartGarageStorage.listAllMaintenanceScheduleMeta().mapTo(HashSet()) { it.scheduleId }
                 } else {
@@ -684,7 +694,7 @@ class AtlasBackupService(
                         entry.bikeId in existingOrRestoredBikeIdStrings && entry.id !in preserveHistoryIds
                     }
                     .map { entry ->
-                        if (entry.scheduleId != null && entry.scheduleId !in existingOrRestoredScheduleIdStrings) {
+                        if (entry.scheduleId != null && existingOrRestoredScheduleBikeById[entry.scheduleId] != entry.bikeId) {
                             entry.copy(scheduleId = null)
                         } else {
                             entry

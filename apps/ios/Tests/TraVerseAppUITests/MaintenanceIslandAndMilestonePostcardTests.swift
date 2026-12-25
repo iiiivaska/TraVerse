@@ -102,6 +102,118 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
         XCTAssertEqual(try store3.listMaintenanceSchedulesSync(bikeId: bikeKeepId).count, 2)
     }
 
+    func testSqliteSaveBikeAndScheduleUpsertPreservesV4MetaAndHistoryScheduleId() throws {
+        let dir = try makeTempDir("sqlite-v4-fk-preserve")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbURL = dir.appendingPathComponent("main.sqlite")
+        let store = try SqliteAtlasMainStore(mainSqliteURL: dbURL)
+        defer { store.close() }
+
+        let bikeId = TraVerseUuidV7Generator.generate()
+        try store.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Canyon Grail",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: 0.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: 0.0,
+            padsKmLimit: 1500.0,
+            isDefault: true,
+            createdAtMs: 1_766_000_000_000
+        ))
+
+        let schedulesBefore = try store.listMaintenanceSchedulesSync(bikeId: bikeId)
+        let chainSchedule = try XCTUnwrap(schedulesBefore.first(where: { $0.componentName.lowercased().contains("цеп") }))
+
+        // Apply exact SQLDelight v4 DDL and seed child meta + history rows referencing chainSchedule.id
+        var rawDb: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDb), SQLITE_OK)
+        defer { sqlite3_close(rawDb) }
+        let db = try XCTUnwrap(rawDb)
+        let seedSql = """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS maintenance_schedule_meta (
+                schedule_id TEXT NOT NULL PRIMARY KEY,
+                preset_kind TEXT NOT NULL DEFAULT 'CUSTOM',
+                notes TEXT,
+                last_alerted_cycle_token TEXT,
+                created_at_ms INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (schedule_id) REFERENCES maintenance_schedules(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS maintenance_history (
+                id TEXT NOT NULL PRIMARY KEY,
+                bike_id TEXT NOT NULL,
+                schedule_id TEXT,
+                component_name TEXT NOT NULL,
+                preset_kind TEXT NOT NULL DEFAULT 'CUSTOM',
+                action_label TEXT NOT NULL,
+                serviced_at_ms INTEGER NOT NULL,
+                odometer_meters REAL NOT NULL,
+                notes TEXT,
+                FOREIGN KEY (bike_id) REFERENCES bikes(id) ON DELETE CASCADE,
+                FOREIGN KEY (schedule_id) REFERENCES maintenance_schedules(id) ON DELETE SET NULL
+            );
+            INSERT INTO maintenance_schedule_meta(schedule_id, preset_kind, notes, last_alerted_cycle_token, created_at_ms)
+            VALUES ('\(chainSchedule.id)', 'CHAIN', 'Squirt wax', 'tok-1', 1766000000100);
+            INSERT INTO maintenance_history(id, bike_id, schedule_id, component_name, preset_kind, action_label, serviced_at_ms, odometer_meters, notes)
+            VALUES ('hist-ios-1', '\(bikeId)', '\(chainSchedule.id)', 'Цепь', 'CHAIN', 'Смазал', 1766000000200, 12000.0, 'Before ride');
+            """
+        XCTAssertEqual(sqlite3_exec(db, seedSql, nil, nil, nil), SQLITE_OK)
+
+        // Re-save the bike with updated chain limit (exercises SqliteAtlasMainStore.saveMaintenanceSchedule ON CONFLICT DO UPDATE)
+        try store.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Canyon Grail Updated",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: 15.0,
+            chainKmLimit: 450.0,
+            padsKmOffset: 0.0,
+            padsKmLimit: 1500.0,
+            isDefault: true,
+            createdAtMs: 1_766_000_000_000
+        ))
+
+        let schedulesAfter = try store.listMaintenanceSchedulesSync(bikeId: bikeId)
+        let updatedChain = try XCTUnwrap(schedulesAfter.first(where: { $0.id == chainSchedule.id }))
+        XCTAssertEqual(updatedChain.intervalMeters ?? 0.0, 450_000.0, accuracy: 1e-6)
+
+        // Verify maintenance_schedule_meta survived with preset_kind, notes, and last_alerted_cycle_token intact
+        var metaStmt: OpaquePointer?
+        defer { sqlite3_finalize(metaStmt) }
+        XCTAssertEqual(
+            sqlite3_prepare_v2(
+                db,
+                "SELECT preset_kind, notes, last_alerted_cycle_token FROM maintenance_schedule_meta WHERE schedule_id = '\(chainSchedule.id)';",
+                -1,
+                &metaStmt,
+                nil
+            ),
+            SQLITE_OK
+        )
+        XCTAssertEqual(sqlite3_step(metaStmt), SQLITE_ROW)
+        XCTAssertEqual(String(cString: sqlite3_column_text(metaStmt, 0)), "CHAIN")
+        XCTAssertEqual(String(cString: sqlite3_column_text(metaStmt, 1)), "Squirt wax")
+        XCTAssertEqual(String(cString: sqlite3_column_text(metaStmt, 2)), "tok-1")
+
+        // Verify maintenance_history.schedule_id stayed linked (NOT nullified by ON DELETE SET NULL)
+        var histStmt: OpaquePointer?
+        defer { sqlite3_finalize(histStmt) }
+        XCTAssertEqual(
+            sqlite3_prepare_v2(
+                db,
+                "SELECT schedule_id FROM maintenance_history WHERE id = 'hist-ios-1';",
+                -1,
+                &histStmt,
+                nil
+            ),
+            SQLITE_OK
+        )
+        XCTAssertEqual(sqlite3_step(histStmt), SQLITE_ROW)
+        XCTAssertNotEqual(sqlite3_column_type(histStmt, 0), SQLITE_NULL)
+        XCTAssertEqual(String(cString: sqlite3_column_text(histStmt, 0)), chainSchedule.id)
+    }
+
     func testIterativeH3BfsTerritoryIslandAchievementsAndPrivacyMaskedMilestoneSpec() {
         // 1. Iterative BFS over a 2,000-hex chain + a separate 50-hex cluster
         let chainIds = Set((1...2000).map(UInt64.init))
