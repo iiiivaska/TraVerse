@@ -123,8 +123,16 @@ public final class TraVerseUiStore: ObservableObject {
     public var onSetAutoPauseEnabled: ((_ enabled: Bool) -> Void)?
     public var onSelectActiveGarageBike: ((_ bikeId: String?) -> Void)?
     @Published public var rideTrackSilhouettes: [String: [NormalizedSilhouettePoint]] = [:]
+    private struct RideDetailSegmentScrubberEntry {
+        let scrubber: ElevationProfileScrubber
+        let points: [RedactedGeoPoint]
+        let distanceMeters: Double
+        let cumulativeStartMeters: Double
+        let cumulativeEndMeters: Double
+    }
     private var activeElevationScrubber: ElevationProfileScrubber = .empty
-    private var rideDetailElevationScrubber: ElevationProfileScrubber = .empty
+    private var rideDetailSegmentScrubbers: [RideDetailSegmentScrubberEntry] = []
+    private var rideDetailSegmentScrubberTotalMeters: Double = 0.0
     private var rideStartCityPercentTenths: Double = 0.0
     private static let autoPauseEnabledDefaultsKey = "traverse.ride.auto_pause_enabled.v1"
     private let refreshMapCells: (@MainActor () async throws -> Void)?
@@ -5242,14 +5250,27 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func rideDetailScrubCoordinate(for fraction: Double?) -> RedactedGeoPoint? {
         guard let fraction, fraction.isFinite else { return nil }
+        guard !rideDetailSegmentScrubbers.isEmpty else { return nil }
+        let clamped = min(max(fraction, 0.0), 1.0)
         let candidate: RedactedGeoPoint?
-        if let sample = rideDetailElevationScrubber.sampleAt(fraction: fraction) {
-            candidate = sample.coordinate
+        if rideDetailSegmentScrubberTotalMeters > 1e-6 {
+            let targetDist = clamped * rideDetailSegmentScrubberTotalMeters
+            let entry = rideDetailSegmentScrubbers.first(where: { targetDist <= $0.cumulativeEndMeters })
+                ?? rideDetailSegmentScrubbers[rideDetailSegmentScrubbers.count - 1]
+            let localFraction: Double = entry.distanceMeters > 1e-9
+                ? min(max((targetDist - entry.cumulativeStartMeters) / entry.distanceMeters, 0.0), 1.0)
+                : 0.0
+            if let sample = entry.scrubber.sampleAt(fraction: localFraction) {
+                candidate = sample.coordinate
+            } else {
+                candidate = Self.interpolateWithinSegment(entry.points, fraction: localFraction)
+            }
         } else {
-            candidate = RideDetailTrackGeometry.coordinateAtFraction(
-                fraction,
-                displaySegments: rideDetail.displaySegments
+            let idx = min(
+                max(Int((clamped * Double(rideDetailSegmentScrubbers.count - 1)).rounded()), 0),
+                rideDetailSegmentScrubbers.count - 1
             )
+            candidate = rideDetailSegmentScrubbers[idx].points.first
         }
         guard let candidate else { return nil }
         // INVARIANT: ADR-003/006 — never expose a scrub marker coordinate inside an active Privacy Zone while privacy preview is enabled.
@@ -5262,17 +5283,89 @@ public final class TraVerseUiStore: ObservableObject {
         return candidate
     }
 
+    // INVARIANT: Build per-segment scrubbers strictly over individual displaySegments so scrubbing NEVER interpolates a chord across a Privacy Zone or pause gap.
     private func rebuildRideDetailElevationScrubber(from segments: [PersistedTrackSegment]) {
-        let visiblePts = segments.flatMap(\.points)
-            .filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
-        let geoPts = visiblePts.map { RedactedGeoPoint(latDeg: $0.latDeg, lonDeg: $0.lonDeg) }
-        let elevSamples: [Double?] = visiblePts.map { pt in
-            pt.altitudeMeters ?? onResolveElevationMeters?(pt.latDeg, pt.lonDeg)
+        var entries: [RideDetailSegmentScrubberEntry] = []
+        entries.reserveCapacity(segments.count)
+        var runningMeters = 0.0
+        for segment in segments {
+            let validPts = segment.points.filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
+            guard !validPts.isEmpty else { continue }
+            let geoPts = validPts.map { RedactedGeoPoint(latDeg: $0.latDeg, lonDeg: $0.lonDeg) }
+            let elevSamples: [Double?] = validPts.map { pt in
+                pt.altitudeMeters ?? onResolveElevationMeters?(pt.latDeg, pt.lonDeg)
+            }
+            let scrubber = ElevationProfileScrubber.build(
+                routePoints: geoPts,
+                elevationSamplesMeters: elevSamples
+            )
+            let segMeters: Double
+            if !scrubber.isEmpty {
+                segMeters = scrubber.totalDistanceKm * 1_000.0
+            } else {
+                var acc = 0.0
+                if geoPts.count >= 2 {
+                    for i in 1..<geoPts.count {
+                        let d = LiveLocationFixFilter.haversineMeters(
+                            lat1: geoPts[i - 1].latDeg,
+                            lon1: geoPts[i - 1].lonDeg,
+                            lat2: geoPts[i].latDeg,
+                            lon2: geoPts[i].lonDeg
+                        )
+                        if d.isFinite && d > 0 { acc += d }
+                    }
+                }
+                segMeters = acc
+            }
+            entries.append(
+                RideDetailSegmentScrubberEntry(
+                    scrubber: scrubber,
+                    points: geoPts,
+                    distanceMeters: segMeters,
+                    cumulativeStartMeters: runningMeters,
+                    cumulativeEndMeters: runningMeters + segMeters
+                )
+            )
+            runningMeters += segMeters
         }
-        rideDetailElevationScrubber = ElevationProfileScrubber.build(
-            routePoints: geoPts,
-            elevationSamplesMeters: elevSamples
-        )
+        rideDetailSegmentScrubbers = entries
+        rideDetailSegmentScrubberTotalMeters = runningMeters
+    }
+
+    private static func interpolateWithinSegment(
+        _ points: [RedactedGeoPoint],
+        fraction: Double
+    ) -> RedactedGeoPoint? {
+        guard !points.isEmpty else { return nil }
+        if points.count == 1 { return points[0] }
+        let clamped = min(max(fraction, 0.0), 1.0)
+        var cumDist = [Double](repeating: 0.0, count: points.count)
+        for i in 1..<points.count {
+            let seg = LiveLocationFixFilter.haversineMeters(
+                lat1: points[i - 1].latDeg,
+                lon1: points[i - 1].lonDeg,
+                lat2: points[i].latDeg,
+                lon2: points[i].lonDeg
+            )
+            cumDist[i] = cumDist[i - 1] + (seg.isFinite && seg > 0 ? seg : 0.0)
+        }
+        let total = cumDist[points.count - 1]
+        guard total > 1e-9 else { return points[0] }
+        let target = clamped * total
+        var lo = 0
+        var hi = points.count - 1
+        while lo + 1 < hi {
+            let mid = (lo + hi) >> 1
+            if cumDist[mid] <= target { lo = mid } else { hi = mid }
+        }
+        let segLen = cumDist[hi] - cumDist[lo]
+        let t = segLen > 1e-9 ? min(max((target - cumDist[lo]) / segLen, 0.0), 1.0) : 0.0
+        let lat = points[lo].latDeg + (points[hi].latDeg - points[lo].latDeg) * t
+        var dLon = points[hi].lonDeg - points[lo].lonDeg
+        if dLon > 180.0 { dLon -= 360.0 } else if dLon < -180.0 { dLon += 360.0 }
+        var lon = points[lo].lonDeg + dLon * t
+        if lon > 180.0 { lon -= 360.0 } else if lon < -180.0 { lon += 360.0 }
+        return RedactedGeoPoint(latDeg: lat, lonDeg: lon)
     }
 
     private static func isCoordinateInsideAnyPrivacyZone(
@@ -5289,13 +5382,14 @@ public final class TraVerseUiStore: ObservableObject {
             if distReal <= zone.radiusMeters {
                 return true
             }
-            let distJittered = LiveLocationFixFilter.haversineMeters(
+            // INVARIANT: PersistedPrivacyZone.jitterLatDeg/jitterLonDeg are angular deltas; effectiveCenter* holds the masked circle center.
+            let distEffective = LiveLocationFixFilter.haversineMeters(
                 lat1: point.latDeg,
                 lon1: point.lonDeg,
-                lat2: zone.jitterLatDeg,
-                lon2: zone.jitterLonDeg
+                lat2: zone.effectiveCenterLatDeg,
+                lon2: zone.effectiveCenterLonDeg
             )
-            if distJittered <= zone.radiusMeters {
+            if distEffective <= zone.radiusMeters {
                 return true
             }
         }

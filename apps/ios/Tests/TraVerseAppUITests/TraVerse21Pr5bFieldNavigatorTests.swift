@@ -1345,8 +1345,8 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
             centerLatDeg: homeCenter.latDeg,
             centerLonDeg: homeCenter.lonDeg,
             radiusMeters: 500.0,
-            jitterLatDeg: homeCenter.latDeg,
-            jitterLonDeg: homeCenter.lonDeg,
+            jitterLatDeg: 0.0012,
+            jitterLonDeg: 0.0,
             createdAtMs: 1_750_000_000_000,
             active: true
         )
@@ -1399,7 +1399,18 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
                 XCTAssertGreaterThan(
                     distFromHome,
                     500.0,
-                    "Scrubber at fraction \(frac) leaked coordinate \(distFromHome)m inside 500m Privacy Zone"
+                    "Scrubber at fraction \(frac) leaked coordinate \(distFromHome)m inside 500m raw Privacy Zone"
+                )
+                let distFromEffective = LiveLocationFixFilter.haversineMeters(
+                    lat1: coord.latDeg,
+                    lon1: coord.lonDeg,
+                    lat2: privacyZone.effectiveCenterLatDeg,
+                    lon2: privacyZone.effectiveCenterLonDeg
+                )
+                XCTAssertGreaterThan(
+                    distFromEffective,
+                    500.0,
+                    "Scrubber at fraction \(frac) leaked coordinate \(distFromEffective)m inside 500m effective jittered Privacy Zone"
                 )
             }
         }
@@ -1632,5 +1643,112 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
                 "Auto-reroute remaining waypoints must still pass through C rather than cutting directly back to A"
             )
         }
+    }
+
+    // MARK: - Round 7 Regression Test (PRRT_kwDOWJDyy87I4pQq)
+
+    @MainActor
+    func testR7_RideDetailScrubberPassThroughJitteredPrivacyZoneNeverLeaksInsideEffectiveOrRawCenter() {
+        // Track runs straight south -> north through the middle of a jittered 500m Privacy Zone:
+        // raw center = (55.7550, 37.6000), jitter delta = (+0.0014 deg lat ~ +156m north, 0 lon),
+        // effective center = (55.7564, 37.6000).
+        let rawCenter = RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6000)
+        let privacyZone = PersistedPrivacyZone(
+            id: "pz-mid-r7",
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: rawCenter.latDeg,
+            centerLonDeg: rawCenter.lonDeg,
+            radiusMeters: 500.0,
+            jitterLatDeg: 0.0014,
+            jitterLonDeg: 0.0,
+            createdAtMs: 1_750_000_000_000,
+            active: true
+        )
+
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.onActivePrivacyZones = { [privacyZone] }
+
+        // Dense 4 km south-to-north track passing straight through both raw and effective centers (~100m spacing).
+        var pts: [PersistedTrackPoint] = []
+        for idx in 0...40 {
+            let lat = 55.7350 + Double(idx) * 0.0010
+            pts.append(
+                PersistedTrackPoint(
+                    latDeg: lat,
+                    lonDeg: 37.6000,
+                    timestampMs: Int64(1_000 + idx * 5_000),
+                    altitudeMeters: 140.0 + Double(idx) * 0.5
+                )
+            )
+        }
+        let ride = PersistedRideDetail(
+            id: "ride-pass-through-r7",
+            riderId: "rider-r7",
+            title: "Сквозной проезд",
+            startedAtMs: 1_000,
+            endedAtMs: 201_000,
+            distanceMeters: 4_450.0,
+            unlockedHexIds: [1, 2, 3, 4],
+            track: PersistedTrack(
+                id: "track-pass-through-r7",
+                rideId: "ride-pass-through-r7",
+                segments: [PersistedTrackSegment(index: 0, points: pts)]
+            ),
+            provenance: PersistedRideProvenance(
+                sourceProvider: .nativeGps,
+                integrityFlag: .clean,
+                socialVisibilityEligible: true
+            )
+        )
+
+        store.rideDetail.isMaskPrivacyZonesOnPreview = true
+        store.applyLoadedRideDetail(ride)
+
+        let segments = store.rideDetail.displaySegments
+        XCTAssertEqual(segments.count, 2, "Pass-through Privacy Zone must split displaySegments into south and north segments")
+        let southMaxLat = segments[0].points.map(\.latDeg).max() ?? 0.0
+        let northMinLat = segments[1].points.map(\.latDeg).min() ?? 90.0
+        XCTAssertLessThan(southMaxLat, northMinLat, "Split segments must have a masked gap around the Privacy Zone")
+
+        var sawSouth = false
+        var sawNorth = false
+        for step in 0...200 {
+            let fraction = Double(step) / 200.0
+            guard let coord = store.rideDetailScrubCoordinate(for: fraction) else {
+                continue
+            }
+            let distRaw = LiveLocationFixFilter.haversineMeters(
+                lat1: coord.latDeg,
+                lon1: coord.lonDeg,
+                lat2: rawCenter.latDeg,
+                lon2: rawCenter.lonDeg
+            )
+            let distEffective = LiveLocationFixFilter.haversineMeters(
+                lat1: coord.latDeg,
+                lon1: coord.lonDeg,
+                lat2: privacyZone.effectiveCenterLatDeg,
+                lon2: privacyZone.effectiveCenterLonDeg
+            )
+            XCTAssertGreaterThan(
+                distRaw,
+                privacyZone.radiusMeters,
+                "Fraction \(fraction) leaked coordinate \(distRaw)m inside raw Privacy Zone center"
+            )
+            XCTAssertGreaterThan(
+                distEffective,
+                privacyZone.radiusMeters,
+                "Fraction \(fraction) leaked coordinate \(distEffective)m inside effective jittered Privacy Zone center"
+            )
+            let insideMaskedGap = coord.latDeg > (southMaxLat + 1e-7) && coord.latDeg < (northMinLat - 1e-7)
+            XCTAssertFalse(
+                insideMaskedGap,
+                "Fraction \(fraction) interpolated a chord point (\(coord.latDeg)) across the masked Privacy Zone gap (\(southMaxLat) ..< \(northMinLat))"
+            )
+            if coord.latDeg <= southMaxLat + 1e-7 { sawSouth = true }
+            if coord.latDeg >= northMinLat - 1e-7 { sawNorth = true }
+        }
+        XCTAssertTrue(sawSouth, "Scrubber must cover the visible south segment before the masked gap")
+        XCTAssertTrue(sawNorth, "Scrubber must cover the visible north segment after the masked gap")
     }
 }
