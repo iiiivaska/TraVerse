@@ -756,17 +756,17 @@
       },
       "frontierStroke": {
         "token": "map/frontier-stroke",
-        "hex": "#D9531E",
+        "hex": "#D9531EDB",
         "hexRgb": "#D9531E",
         "r": 0.85098,
         "g": 0.32549,
         "b": 0.117647,
-        "alpha": 1.0,
+        "alpha": 0.858824,
         "rgbaArray": [
           0.85098,
           0.32549,
           0.117647,
-          1.0
+          0.858824
         ]
       },
       "frontierHalo": {
@@ -1717,17 +1717,17 @@
       },
       "frontierStroke": {
         "token": "map/frontier-stroke",
-        "hex": "#2DD4BF",
+        "hex": "#2DD4BFE0",
         "hexRgb": "#2DD4BF",
         "r": 0.176471,
         "g": 0.831373,
         "b": 0.74902,
-        "alpha": 1.0,
+        "alpha": 0.878431,
         "rgbaArray": [
           0.176471,
           0.831373,
           0.74902,
-          1.0
+          0.878431
         ]
       },
       "frontierHalo": {
@@ -3642,17 +3642,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#D9531E",
+          "hex": "#D9531EDB",
           "hexRgb": "#D9531E",
           "r": 0.85098,
           "g": 0.32549,
           "b": 0.117647,
-          "alpha": 1.0,
+          "alpha": 0.858824,
           "rgbaArray": [
             0.85098,
             0.32549,
             0.117647,
-            1.0
+            0.858824
           ]
         },
         "frontierHalo": {
@@ -4603,17 +4603,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#2DD4BF",
+          "hex": "#2DD4BFE0",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 1.0,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            1.0
+            0.878431
           ]
         },
         "frontierHalo": {
@@ -6527,17 +6527,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#C85A17",
+          "hex": "#C85A17E0",
           "hexRgb": "#C85A17",
           "r": 0.784314,
           "g": 0.352941,
           "b": 0.090196,
-          "alpha": 1.0,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.784314,
             0.352941,
             0.090196,
-            1.0
+            0.878431
           ]
         },
         "frontierHalo": {
@@ -7488,17 +7488,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#2DD4BF",
+          "hex": "#2DD4BFE0",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 1.0,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            1.0
+            0.878431
           ]
         },
         "frontierHalo": {
@@ -9412,17 +9412,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#D9531E",
+          "hex": "#D9531EDB",
           "hexRgb": "#D9531E",
           "r": 0.85098,
           "g": 0.32549,
           "b": 0.117647,
-          "alpha": 1.0,
+          "alpha": 0.858824,
           "rgbaArray": [
             0.85098,
             0.32549,
             0.117647,
-            1.0
+            0.858824
           ]
         },
         "frontierHalo": {
@@ -10373,17 +10373,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#2DD4BF",
+          "hex": "#2DD4BFE0",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 1.0,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            1.0
+            0.878431
           ]
         },
         "frontierHalo": {

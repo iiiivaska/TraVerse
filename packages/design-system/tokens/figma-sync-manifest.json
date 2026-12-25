@@ -1327,7 +1327,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#D9531E",
+      "value": "#D9531EDB",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-frontier-light",
@@ -1345,7 +1345,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#2DD4BF",
+      "value": "#2DD4BFE0",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-frontier-dark",

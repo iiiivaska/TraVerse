@@ -341,7 +341,7 @@ final class DesignSystemComponentTests: XCTestCase {
                     XCTAssertEqual(theme.mapFog.labelWater.hex, "#76BCEF")
                     XCTAssertEqual(theme.mapFog.labelHalo.hex, "#090B10EB")
                     XCTAssertEqual(theme.mapFog.fogFill.hex, "#0509148A")
-                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#2DD4BF")
+                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#2DD4BFE0")
                     XCTAssertEqual(theme.mapFog.fogGlow.hex, "#2DD4BF3D")
                     XCTAssertEqual(theme.mapFog.routePrimary.hex, "#5CA0FF")
                 }
@@ -352,7 +352,7 @@ final class DesignSystemComponentTests: XCTestCase {
                     XCTAssertEqual(theme.mapFog.roadMotorwayCasing.hex, "#D6BC85")
                     XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#161E29")
                     XCTAssertEqual(theme.mapFog.fogFill.hex, "#DDE6F27A")
-                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#D9531E")
+                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#D9531EDB")
                     XCTAssertEqual(theme.mapFog.fogGlow.hex, "#E05A2233")
                 }
                 if preset == .alpine && mode == .atlasLight {
@@ -362,7 +362,7 @@ final class DesignSystemComponentTests: XCTestCase {
                     XCTAssertEqual(theme.mapFog.roadMotorwayCasing.hex, "#CEAF6B")
                     XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#101C17")
                     XCTAssertEqual(theme.mapFog.fogFill.hex, "#DAE3DB75")
-                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#C85A17")
+                    XCTAssertEqual(theme.mapFog.fogFrontier.hex, "#C85A17E0")
                     XCTAssertEqual(theme.mapFog.fogGlow.hex, "#D4652238")
                 }
                 if mode == .sunlightHud {

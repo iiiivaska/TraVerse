@@ -404,6 +404,7 @@ class ValidatedTokens:
     themes: dict[str, ResolvedTheme]
     presets: dict[tuple[str, str], ResolvedPresetTheme]
     metrics: dict[str, float]
+    metric_types: dict[str, str]
     font_families: dict[str, str]
     font_sizes: dict[str, float]
     text_styles: dict[str, dict[str, Any]]
@@ -1179,11 +1180,13 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
         raise TokenValidationError("tokens/metrics.json missing 'metrics'")
     metrics_flat = _flatten_two_level(metrics_section, "metrics", "tokens/metrics.json")
     metrics: dict[str, float] = {}
+    metric_types: dict[str, str] = {}
     for key, meta in metrics_flat.items():
         val = meta["$value"]
         if not isinstance(val, (int, float)) or isinstance(val, bool) or val <= 0:
             raise TokenValidationError(f"metrics.{key}: expected positive number, got {val!r}")
         metrics[key] = float(val)
+        metric_types[key] = str(meta.get("$type", "dimension"))
     if len(metrics) != EXPECTED_METRICS_COUNT:
         raise TokenValidationError(f"Expected {EXPECTED_METRICS_COUNT} Metrics tokens, found {len(metrics)}")
 
@@ -1513,6 +1516,7 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
         themes=resolved_themes,
         presets=resolved_presets,
         metrics=metrics,
+        metric_types=metric_types,
         font_families=font_families,
         font_sizes=font_sizes,
         text_styles=resolved_text_styles,
@@ -3420,13 +3424,15 @@ def render_kotlin(vt: ValidatedTokens) -> str:
     lines.append("@Immutable")
     lines.append("data class TvMetricTokens(")
     for k in metric_keys:
-        lines.append(f"    val {_swift_prop_name(k)}: Dp,")
+        kt_type = "Float" if vt.metric_types.get(k) == "number" else "Dp"
+        lines.append(f"    val {_swift_prop_name(k)}: {kt_type},")
     lines.append(") {")
     lines.append("    companion object {")
     lines.append("        val Standard = TvMetricTokens(")
     for k in metric_keys:
         val_str = f"{vt.metrics[k]:.1f}" if vt.metrics[k] == round(vt.metrics[k], 1) else f"{vt.metrics[k]:g}"
-        lines.append(f"            {_swift_prop_name(k)} = {val_str}.dp,")
+        suffix = "f" if vt.metric_types.get(k) == "number" else ".dp"
+        lines.append(f"            {_swift_prop_name(k)} = {val_str}{suffix},")
     lines.append("        )")
     lines.append("    }")
     lines.append("}")

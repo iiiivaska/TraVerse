@@ -259,7 +259,7 @@ class TvColorTokens internal constructor(
 
 @Immutable
 data class TvMetricTokens(
-    val cartographyFrontierMiterLimit: Dp,
+    val cartographyFrontierMiterLimit: Float,
     val cartographyFrontierWidthSunlightZ10: Dp,
     val cartographyFrontierWidthSunlightZ17: Dp,
     val cartographyFrontierWidthZ10: Dp,
@@ -267,8 +267,8 @@ data class TvMetricTokens(
     val cartographyFrontierWidthZ14: Dp,
     val cartographyFrontierWidthZ15: Dp,
     val cartographyFrontierWidthZ17: Dp,
-    val cartographyHexFacetMinZoom: Dp,
-    val cartographyHexFacetOpacity: Dp,
+    val cartographyHexFacetMinZoom: Float,
+    val cartographyHexFacetOpacity: Float,
     val cartographyHexFacetWidthMax: Dp,
     val cartographyHexFacetWidthMin: Dp,
     val radiusBadgeSm: Dp,
@@ -308,7 +308,7 @@ data class TvMetricTokens(
 ) {
     companion object {
         val Standard = TvMetricTokens(
-            cartographyFrontierMiterLimit = 2.05.dp,
+            cartographyFrontierMiterLimit = 2.05f,
             cartographyFrontierWidthSunlightZ10 = 1.35.dp,
             cartographyFrontierWidthSunlightZ17 = 1.75.dp,
             cartographyFrontierWidthZ10 = 0.7.dp,
@@ -316,8 +316,8 @@ data class TvMetricTokens(
             cartographyFrontierWidthZ14 = 1.1.dp,
             cartographyFrontierWidthZ15 = 1.25.dp,
             cartographyFrontierWidthZ17 = 1.4.dp,
-            cartographyHexFacetMinZoom = 13.5.dp,
-            cartographyHexFacetOpacity = 0.075.dp,
+            cartographyHexFacetMinZoom = 13.5f,
+            cartographyHexFacetOpacity = 0.075f,
             cartographyHexFacetWidthMax = 0.5.dp,
             cartographyHexFacetWidthMin = 0.38.dp,
             radiusBadgeSm = 8.0.dp,
@@ -1088,7 +1088,7 @@ data class TvTheme(
                     Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
                     Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
                     Color(0xFF0052E6L).value.toLong(), // accentCorridor
-                    Color(0xFFD9531EL).value.toLong(), // accentFogFrontier
+                    Color(0xDBD9531EL).value.toLong(), // accentFogFrontier
                     Color(0x33E05A22L).value.toLong(), // accentFogGlow
                     Color(0xFF0052E6L).value.toLong(), // accentPrimary
                     Color(0xFF003DB8L).value.toLong(), // accentPrimaryPressed
@@ -1140,12 +1140,12 @@ data class TvTheme(
                     Color(0x38FFFFFFL).value.toLong(), // mapFogCloudRim
                     Color(0x2EF4F8FDL).value.toLong(), // mapFogCloudWisp
                     Color(0x7ADDE6F2L).value.toLong(), // mapFogFill
-                    Color(0xFFD9531EL).value.toLong(), // mapFogFrontier
+                    Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
                     Color(0x24E05A22L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFB8D8BDL).value.toLong(), // mapForest
                     Color(0x389EC4A6L).value.toLong(), // mapForestOutline
                     Color(0x33E05A22L).value.toLong(), // mapFrontierHalo
-                    Color(0xFFD9531EL).value.toLong(), // mapFrontierStroke
+                    Color(0xDBD9531EL).value.toLong(), // mapFrontierStroke
                     Color(0xFFE2F0DCL).value.toLong(), // mapGrass
                     Color(0xFFF5F3EEL).value.toLong(), // mapGround
                     Color(0xEBF5F7FAL).value.toLong(), // mapLabelHalo
@@ -1268,7 +1268,7 @@ data class TvTheme(
                     Color(0xFF164E7AL).value.toLong(), // labelWater
                     Color(0xFF0E6647L).value.toLong(), // labelPark
                     Color(0xFF3E4C60L).value.toLong(), // labelTransit
-                    Color(0xFFD9531EL).value.toLong(), // frontierStroke
+                    Color(0xDBD9531EL).value.toLong(), // frontierStroke
                     Color(0x33E05A22L).value.toLong(), // frontierHalo
                     Color(0x1F5B6678L).value.toLong(), // reliefShadow
                     Color(0x42FFFFFFL).value.toLong(), // reliefHighlight
@@ -1363,7 +1363,7 @@ data class TvTheme(
                     0.850980f, // skyHorizonTopAlpha
                     0.478431f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.858824f, // frontierStrokeAlpha
                     0.200000f, // frontierHaloAlpha
                     0.121569f, // reliefShadowAlpha
                     0.258824f, // reliefHighlightAlpha
@@ -1432,7 +1432,7 @@ data class TvTheme(
                     Color(0xFF2D220DL).value.toLong(), // accentAmberTint
                     Color(0xFF101E38L).value.toLong(), // accentCobaltTint
                     Color(0xFF4F95FFL).value.toLong(), // accentCorridor
-                    Color(0xFF2DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // accentFogFrontier
                     Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
                     Color(0xFF4F95FFL).value.toLong(), // accentPrimary
                     Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
@@ -1484,12 +1484,12 @@ data class TvTheme(
                     Color(0x4216233DL).value.toLong(), // mapFogCloudRim
                     Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
                     Color(0x8A050914L).value.toLong(), // mapFogFill
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
                     Color(0x471D3B32L).value.toLong(), // mapForestOutline
                     Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // mapFrontierStroke
                     Color(0xFF142922L).value.toLong(), // mapGrass
                     Color(0xFF0D121DL).value.toLong(), // mapGround
                     Color(0xEB090B10L).value.toLong(), // mapLabelHalo
@@ -1612,7 +1612,7 @@ data class TvTheme(
                     Color(0xFF76BCEFL).value.toLong(), // labelWater
                     Color(0xFF5ED4A8L).value.toLong(), // labelPark
                     Color(0xFFA6B4C9L).value.toLong(), // labelTransit
-                    Color(0xFF2DD4BFL).value.toLong(), // frontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // frontierStroke
                     Color(0x3D2DD4BFL).value.toLong(), // frontierHalo
                     Color(0x52020408L).value.toLong(), // reliefShadow
                     Color(0x24475D85L).value.toLong(), // reliefHighlight
@@ -1707,7 +1707,7 @@ data class TvTheme(
                     0.921569f, // skyHorizonTopAlpha
                     0.549020f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha
                     0.321569f, // reliefShadowAlpha
                     0.141176f, // reliefHighlightAlpha
@@ -2120,7 +2120,7 @@ data class TvTheme(
                     Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
                     Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
                     Color(0xFF0052E6L).value.toLong(), // accentCorridor
-                    Color(0xEBD9531EL).value.toLong(), // accentFogFrontier
+                    Color(0xDBD9531EL).value.toLong(), // accentFogFrontier
                     Color(0x33E05A22L).value.toLong(), // accentFogGlow
                     Color(0xFF0052E6L).value.toLong(), // accentPrimary
                     Color(0xFF003DB8L).value.toLong(), // accentPrimaryPressed
@@ -2172,12 +2172,12 @@ data class TvTheme(
                     Color(0x38FFFFFFL).value.toLong(), // mapFogCloudRim
                     Color(0x2EF4F8FDL).value.toLong(), // mapFogCloudWisp
                     Color(0x7ADDE6F2L).value.toLong(), // mapFogFill
-                    Color(0xFFD9531EL).value.toLong(), // mapFogFrontier
+                    Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
                     Color(0x24E05A22L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFB8D8BDL).value.toLong(), // mapForest
                     Color(0x389EC4A6L).value.toLong(), // mapForestOutline
                     Color(0x33E05A22L).value.toLong(), // mapFrontierHalo
-                    Color(0xFFD9531EL).value.toLong(), // mapFrontierStroke
+                    Color(0xDBD9531EL).value.toLong(), // mapFrontierStroke
                     Color(0xFFE2F0DCL).value.toLong(), // mapGrass
                     Color(0xFFF5F3EEL).value.toLong(), // mapGround
                     Color(0xEBF5F7FAL).value.toLong(), // mapLabelHalo
@@ -2300,7 +2300,7 @@ data class TvTheme(
                     Color(0xFF164E7AL).value.toLong(), // labelWater
                     Color(0xFF0E6647L).value.toLong(), // labelPark
                     Color(0xFF3E4C60L).value.toLong(), // labelTransit
-                    Color(0xFFD9531EL).value.toLong(), // frontierStroke
+                    Color(0xDBD9531EL).value.toLong(), // frontierStroke
                     Color(0x33E05A22L).value.toLong(), // frontierHalo
                     Color(0x1F5B6678L).value.toLong(), // reliefShadow
                     Color(0x42FFFFFFL).value.toLong(), // reliefHighlight
@@ -2395,7 +2395,7 @@ data class TvTheme(
                     0.850980f, // skyHorizonTopAlpha
                     0.478431f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.858824f, // frontierStrokeAlpha
                     0.200000f, // frontierHaloAlpha
                     0.121569f, // reliefShadowAlpha
                     0.258824f, // reliefHighlightAlpha
@@ -2464,7 +2464,7 @@ data class TvTheme(
                     Color(0xFF2D220DL).value.toLong(), // accentAmberTint
                     Color(0xFF101E38L).value.toLong(), // accentCobaltTint
                     Color(0xFF4F95FFL).value.toLong(), // accentCorridor
-                    Color(0xE62DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // accentFogFrontier
                     Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
                     Color(0xFF4F95FFL).value.toLong(), // accentPrimary
                     Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
@@ -2516,12 +2516,12 @@ data class TvTheme(
                     Color(0x4216233DL).value.toLong(), // mapFogCloudRim
                     Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
                     Color(0x8A050914L).value.toLong(), // mapFogFill
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
                     Color(0x471D3B32L).value.toLong(), // mapForestOutline
                     Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // mapFrontierStroke
                     Color(0xFF142922L).value.toLong(), // mapGrass
                     Color(0xFF0D121DL).value.toLong(), // mapGround
                     Color(0xEB090B10L).value.toLong(), // mapLabelHalo
@@ -2644,7 +2644,7 @@ data class TvTheme(
                     Color(0xFF76BCEFL).value.toLong(), // labelWater
                     Color(0xFF5ED4A8L).value.toLong(), // labelPark
                     Color(0xFFA6B4C9L).value.toLong(), // labelTransit
-                    Color(0xFF2DD4BFL).value.toLong(), // frontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // frontierStroke
                     Color(0x3D2DD4BFL).value.toLong(), // frontierHalo
                     Color(0x52020408L).value.toLong(), // reliefShadow
                     Color(0x24475D85L).value.toLong(), // reliefHighlight
@@ -2739,7 +2739,7 @@ data class TvTheme(
                     0.921569f, // skyHorizonTopAlpha
                     0.549020f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha
                     0.321569f, // reliefShadowAlpha
                     0.141176f, // reliefHighlightAlpha
@@ -3152,7 +3152,7 @@ data class TvTheme(
                     Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
                     Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
                     Color(0xFF0B7553L).value.toLong(), // accentCorridor
-                    Color(0xEBC85A17L).value.toLong(), // accentFogFrontier
+                    Color(0xE0C85A17L).value.toLong(), // accentFogFrontier
                     Color(0x38D46522L).value.toLong(), // accentFogGlow
                     Color(0xFF0B7553L).value.toLong(), // accentPrimary
                     Color(0xFF085C41L).value.toLong(), // accentPrimaryPressed
@@ -3204,12 +3204,12 @@ data class TvTheme(
                     Color(0x33F7FAF5L).value.toLong(), // mapFogCloudRim
                     Color(0x29F0F5EEL).value.toLong(), // mapFogCloudWisp
                     Color(0x75DAE3DBL).value.toLong(), // mapFogFill
-                    Color(0xFFC85A17L).value.toLong(), // mapFogFrontier
+                    Color(0xE0C85A17L).value.toLong(), // mapFogFrontier
                     Color(0x29D46522L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFA6CBA3L).value.toLong(), // mapForest
                     Color(0x4788B385L).value.toLong(), // mapForestOutline
                     Color(0x38D46522L).value.toLong(), // mapFrontierHalo
-                    Color(0xFFC85A17L).value.toLong(), // mapFrontierStroke
+                    Color(0xE0C85A17L).value.toLong(), // mapFrontierStroke
                     Color(0xFFD9ECCEL).value.toLong(), // mapGrass
                     Color(0xFFF2EFE5L).value.toLong(), // mapGround
                     Color(0xEBEFF2EDL).value.toLong(), // mapLabelHalo
@@ -3332,7 +3332,7 @@ data class TvTheme(
                     Color(0xFF124D6EL).value.toLong(), // labelWater
                     Color(0xFF0B6244L).value.toLong(), // labelPark
                     Color(0xFF384C43L).value.toLong(), // labelTransit
-                    Color(0xFFC85A17L).value.toLong(), // frontierStroke
+                    Color(0xE0C85A17L).value.toLong(), // frontierStroke
                     Color(0x38D46522L).value.toLong(), // frontierHalo
                     Color(0x2B45584CL).value.toLong(), // reliefShadow
                     Color(0x47FAFCF8L).value.toLong(), // reliefHighlight
@@ -3427,7 +3427,7 @@ data class TvTheme(
                     0.878431f, // skyHorizonTopAlpha
                     0.580392f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.878431f, // frontierStrokeAlpha
                     0.219608f, // frontierHaloAlpha
                     0.168627f, // reliefShadowAlpha
                     0.278431f, // reliefHighlightAlpha
@@ -3496,7 +3496,7 @@ data class TvTheme(
                     Color(0xFF2D220DL).value.toLong(), // accentAmberTint
                     Color(0xFF101E38L).value.toLong(), // accentCobaltTint
                     Color(0xFF4F95FFL).value.toLong(), // accentCorridor
-                    Color(0xE62DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // accentFogFrontier
                     Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
                     Color(0xFF4F95FFL).value.toLong(), // accentPrimary
                     Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
@@ -3548,12 +3548,12 @@ data class TvTheme(
                     Color(0x4216233DL).value.toLong(), // mapFogCloudRim
                     Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
                     Color(0x8A050914L).value.toLong(), // mapFogFill
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
                     Color(0x471D3B32L).value.toLong(), // mapForestOutline
                     Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // mapFrontierStroke
                     Color(0xFF142922L).value.toLong(), // mapGrass
                     Color(0xFF0D121DL).value.toLong(), // mapGround
                     Color(0xEB090B10L).value.toLong(), // mapLabelHalo
@@ -3676,7 +3676,7 @@ data class TvTheme(
                     Color(0xFF76BCEFL).value.toLong(), // labelWater
                     Color(0xFF5ED4A8L).value.toLong(), // labelPark
                     Color(0xFFA6B4C9L).value.toLong(), // labelTransit
-                    Color(0xFF2DD4BFL).value.toLong(), // frontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // frontierStroke
                     Color(0x3D2DD4BFL).value.toLong(), // frontierHalo
                     Color(0x52020408L).value.toLong(), // reliefShadow
                     Color(0x24475D85L).value.toLong(), // reliefHighlight
@@ -3771,7 +3771,7 @@ data class TvTheme(
                     0.921569f, // skyHorizonTopAlpha
                     0.549020f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha
                     0.321569f, // reliefShadowAlpha
                     0.141176f, // reliefHighlightAlpha
@@ -4184,7 +4184,7 @@ data class TvTheme(
                     Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
                     Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
                     Color(0xFF0052E6L).value.toLong(), // accentCorridor
-                    Color(0xEBD9531EL).value.toLong(), // accentFogFrontier
+                    Color(0xDBD9531EL).value.toLong(), // accentFogFrontier
                     Color(0x33E05A22L).value.toLong(), // accentFogGlow
                     Color(0xFF0052E6L).value.toLong(), // accentPrimary
                     Color(0xFF003DB8L).value.toLong(), // accentPrimaryPressed
@@ -4236,12 +4236,12 @@ data class TvTheme(
                     Color(0x38FFFFFFL).value.toLong(), // mapFogCloudRim
                     Color(0x2EF4F8FDL).value.toLong(), // mapFogCloudWisp
                     Color(0x7ADDE6F2L).value.toLong(), // mapFogFill
-                    Color(0xFFD9531EL).value.toLong(), // mapFogFrontier
+                    Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
                     Color(0x24E05A22L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFB8D8BDL).value.toLong(), // mapForest
                     Color(0x389EC4A6L).value.toLong(), // mapForestOutline
                     Color(0x33E05A22L).value.toLong(), // mapFrontierHalo
-                    Color(0xFFD9531EL).value.toLong(), // mapFrontierStroke
+                    Color(0xDBD9531EL).value.toLong(), // mapFrontierStroke
                     Color(0xFFE2F0DCL).value.toLong(), // mapGrass
                     Color(0xFFF5F3EEL).value.toLong(), // mapGround
                     Color(0xEBF5F7FAL).value.toLong(), // mapLabelHalo
@@ -4364,7 +4364,7 @@ data class TvTheme(
                     Color(0xFF164E7AL).value.toLong(), // labelWater
                     Color(0xFF0E6647L).value.toLong(), // labelPark
                     Color(0xFF3E4C60L).value.toLong(), // labelTransit
-                    Color(0xFFD9531EL).value.toLong(), // frontierStroke
+                    Color(0xDBD9531EL).value.toLong(), // frontierStroke
                     Color(0x33E05A22L).value.toLong(), // frontierHalo
                     Color(0x1F5B6678L).value.toLong(), // reliefShadow
                     Color(0x42FFFFFFL).value.toLong(), // reliefHighlight
@@ -4459,7 +4459,7 @@ data class TvTheme(
                     0.850980f, // skyHorizonTopAlpha
                     0.478431f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.858824f, // frontierStrokeAlpha
                     0.200000f, // frontierHaloAlpha
                     0.121569f, // reliefShadowAlpha
                     0.258824f, // reliefHighlightAlpha
@@ -4528,7 +4528,7 @@ data class TvTheme(
                     Color(0xFF2D220DL).value.toLong(), // accentAmberTint
                     Color(0xFF101E38L).value.toLong(), // accentCobaltTint
                     Color(0xFF4F95FFL).value.toLong(), // accentCorridor
-                    Color(0xE62DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // accentFogFrontier
                     Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
                     Color(0xFF4F95FFL).value.toLong(), // accentPrimary
                     Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
@@ -4580,12 +4580,12 @@ data class TvTheme(
                     Color(0x4216233DL).value.toLong(), // mapFogCloudRim
                     Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
                     Color(0x8A050914L).value.toLong(), // mapFogFill
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
                     Color(0x471D3B32L).value.toLong(), // mapForestOutline
                     Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
-                    Color(0xFF2DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // mapFrontierStroke
                     Color(0xFF142922L).value.toLong(), // mapGrass
                     Color(0xFF0D121DL).value.toLong(), // mapGround
                     Color(0xEB090B10L).value.toLong(), // mapLabelHalo
@@ -4708,7 +4708,7 @@ data class TvTheme(
                     Color(0xFF76BCEFL).value.toLong(), // labelWater
                     Color(0xFF5ED4A8L).value.toLong(), // labelPark
                     Color(0xFFA6B4C9L).value.toLong(), // labelTransit
-                    Color(0xFF2DD4BFL).value.toLong(), // frontierStroke
+                    Color(0xE02DD4BFL).value.toLong(), // frontierStroke
                     Color(0x3D2DD4BFL).value.toLong(), // frontierHalo
                     Color(0x52020408L).value.toLong(), // reliefShadow
                     Color(0x24475D85L).value.toLong(), // reliefHighlight
@@ -4803,7 +4803,7 @@ data class TvTheme(
                     0.921569f, // skyHorizonTopAlpha
                     0.549020f, // contourAlpha
                     0.921569f, // labelHaloAlpha
-                    1.000000f, // frontierStrokeAlpha
+                    0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha
                     0.321569f, // reliefShadowAlpha
                     0.141176f, // reliefHighlightAlpha

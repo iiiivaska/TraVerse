@@ -27,7 +27,7 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(light.rawColors.statusDanger.hex, "#C81E32")
         XCTAssertEqual(light.mapFog.fog.hex, "#DDE6F27A")
         XCTAssertEqual(light.mapFog.land.hex, "#F5F3EE")
-        XCTAssertEqual(light.mapFog.fogFrontier.hex, "#D9531E")
+        XCTAssertEqual(light.mapFog.fogFrontier.hex, "#D9531EDB")
         XCTAssertEqual(light.mapFog.fogGlow.hex, "#E05A2233")
         XCTAssertEqual(light.mapFog.fogCloudMacro.hex, "#FFFFFF4D")
         XCTAssertEqual(light.mapFog.buildingLow.hex, "#EAE5DA")
@@ -53,7 +53,7 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(dark.rawColors.statusDanger.hex, "#FB7185")
         XCTAssertEqual(dark.mapFog.fog.hex, "#0509148A")
         XCTAssertEqual(dark.mapFog.land.hex, "#0D121D")
-        XCTAssertEqual(dark.mapFog.fogFrontier.hex, "#2DD4BF")
+        XCTAssertEqual(dark.mapFog.fogFrontier.hex, "#2DD4BFE0")
         XCTAssertEqual(dark.mapFog.fogGlow.hex, "#2DD4BF3D")
         XCTAssertEqual(dark.mapFog.lightSun.hex, "#8AB4F8")
         XCTAssertEqual(dark.mapFog.hexInteriorOpacity, 0.0)
@@ -285,7 +285,7 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(alpine.rawColors.inkPrimary.hex, "#101C17")
         XCTAssertEqual(alpine.mapFog.plannedRoute.hex, "#0B7553")
         XCTAssertEqual(alpine.mapFog.routeCasing.hex, "#FAFBF9F2")
-        XCTAssertEqual(alpine.mapFog.fogFrontier.hex, "#C85A17")
+        XCTAssertEqual(alpine.mapFog.fogFrontier.hex, "#C85A17E0")
 
         let obsidian = TvTheme.resolve(preset: .obsidian, mode: .atlasDark)
         XCTAssertTrue(obsidian.isDarkAppearance)
@@ -294,7 +294,7 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(obsidian.rawColors.inkOnAccent.hex, "#061021")
         XCTAssertEqual(obsidian.mapFog.plannedRoute.hex, "#5CA0FF")
         XCTAssertEqual(obsidian.mapFog.routeCasing.hex, "#090B10F2")
-        XCTAssertEqual(obsidian.mapFog.fogFrontier.hex, "#2DD4BF")
+        XCTAssertEqual(obsidian.mapFog.fogFrontier.hex, "#2DD4BFE0")
 
         for preset in TvVisualPreset.allCases {
             for mode in TvThemeMode.allCases {

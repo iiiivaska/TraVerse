@@ -382,14 +382,14 @@
           "$description": "Sunlight HUD topographic relief contour at 55% opacity"
         },
         "frontier-light": {
-          "$value": "#D9531E",
+          "$value": "#D9531EDB",
           "$type": "color",
-          "$description": "Alabaster crisp 120-degree H3 fog frontier stroke"
+          "$description": "Alabaster crisp 120-degree H3 fog frontier stroke at 86% opacity"
         },
         "frontier-dark": {
-          "$value": "#2DD4BF",
+          "$value": "#2DD4BFE0",
           "$type": "color",
-          "$description": "Obsidian lunar teal 120-degree H3 fog frontier stroke"
+          "$description": "Obsidian lunar teal 120-degree H3 fog frontier stroke at 88% opacity"
         },
         "frontier-glow-light": {
           "$value": "#E05A2233",
