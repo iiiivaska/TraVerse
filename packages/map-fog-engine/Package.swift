@@ -23,8 +23,11 @@ let package = Package(
                 "tests",
             ],
             sources: [
+                "src/fog_cloud_pattern.cpp",
                 "src/fog_core.cpp",
+                "src/fog_dem.cpp",
                 "src/fog_log.cpp",
+                "src/fog_union.cpp",
             ],
             publicHeadersPath: "include",
             cxxSettings: [

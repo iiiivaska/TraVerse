@@ -387,8 +387,60 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
     tv_fog_union_view_t* out_view
 );
 
+/* Cartography 3.5 sharp geometric H3 hexagon union mode & interior shared-edge facets. */
+typedef enum tv_fog_union_style_t {
+    TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH = 0, /* Legacy smooth SDF + Chaikin (default) */
+    TV_FOG_UNION_STYLE_SHARP_HEX = 1       /* Exact 120-deg hex vertices, 0 Chaikin + interior facets */
+} tv_fog_union_style_t;
+
+typedef struct tv_fog_union_facets_view_t {
+    /* Packed [lat_a, lon_a, lat_b, lon_b] quads per interior shared hex edge. */
+    const double* facet_segments_lat_lon;
+    uint32_t facet_segment_count;
+    uint32_t reserved;
+    const char* facets_geojson_utf8;       /* NUL-terminated FeatureCollection of LineStrings if emit_geojson == 1 */
+    size_t facets_geojson_len;
+} tv_fog_union_facets_view_t;
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_style(
+    tv_fog_union_t* handle,
+    uint32_t style
+);
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_max_facets(
+    tv_fog_union_t* handle,
+    uint32_t max_facets
+);
+
+TV_FOG_API tv_fog_status_t tv_fog_union_get_facets(
+    const tv_fog_union_t* handle,
+    tv_fog_union_facets_view_t* out_facets
+);
+
+typedef struct tv_fog_viewport_bbox_t {
+    double min_lat;
+    double max_lat;
+    double min_lon;
+    double max_lon;
+} tv_fog_viewport_bbox_t;
+
+/* Exact zero-H3 polygon union for caller-supplied cell boundaries (e.g. 6-vertex H3 hexagons
+ * or 5-vertex pentagons). Cancels shared opposite edges into deduplicated interior facets,
+ * stitches exact 120-deg outer/courtyard rings (0 Chaikin, 0.0 m phase drift, +/-180 deg safe),
+ * and populates out_view + handle facets arena.
+ */
+TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
+    tv_fog_union_t* handle,
+    const double* vertex_lats_deg,
+    const double* vertex_lons_deg,
+    const uint32_t* cell_vertex_offsets,
+    uint32_t cell_count,
+    const tv_fog_viewport_bbox_t* viewport_opt,
+    tv_fog_union_view_t* out_view
+);
+
 /* -------------------------------------------------------------------------- */
-/* On-Device DEM Hillshade & Smoothed Vector Contours (v2.2.0)                */
+/* On-Device DEM Hillshade, Contours & 3D Maquette Relief Terraces (v2.2/3.5) */
 /* -------------------------------------------------------------------------- */
 
 typedef struct tv_fog_dem_sample_t {
@@ -416,6 +468,35 @@ typedef struct tv_fog_dem_output_t {
     size_t contours_geojson_len;
 } tv_fog_dem_output_t;
 
+typedef enum tv_fog_dem_palette_t {
+    TV_FOG_DEM_PALETTE_NEUTRAL = 0,   /* Pure NW Imhof hillshade (v1 parity) */
+    TV_FOG_DEM_PALETTE_ALABASTER = 1, /* Warm sunlit porcelain + subtle hypsometric tint */
+    TV_FOG_DEM_PALETTE_ALPINE = 2,    /* Swisstopo warm-alps hypsometric tint */
+    TV_FOG_DEM_PALETTE_OBSIDIAN = 3,  /* Cool lunar indigo hillshade */
+    TV_FOG_DEM_PALETTE_SUNLIGHT = 4   /* High-contrast HUD: transparent no-op relief */
+} tv_fog_dem_palette_t;
+
+typedef struct tv_fog_dem_v2_options_t {
+    tv_fog_dem_bbox_t bbox;
+    uint32_t palette;              /* tv_fog_dem_palette_t */
+    uint32_t terrace_band_count;   /* 0 -> default 6; clamped to [1, 8] */
+    uint32_t terrace_max_dim_px;   /* 0 -> default 512; clamped to [64, 512] */
+    float terrace_step_height_m;   /* <= 0 -> default 1.6f; clamped to [0.2f, 4.0f] */
+    float min_elevation_step_m;    /* <= 0 -> default 8.0f; clamped to [1.0f, 200.0f] */
+} tv_fog_dem_v2_options_t;
+
+typedef struct tv_fog_dem_output_v2_t {
+    uint8_t* rgba_pixels;          /* width * height * 4 straight RGBA bytes */
+    uint32_t width;
+    uint32_t height;
+    char* contours_geojson_utf8;
+    size_t contours_geojson_len;
+    char* terraces_geojson_utf8;   /* FeatureCollection of RFC 7946 MultiPolygon features */
+    size_t terraces_geojson_len;
+    uint32_t terrace_band_count;   /* Actual emitted band count (0 on flat/empty/sunlight) */
+    uint32_t reserved;
+} tv_fog_dem_output_v2_t;
+
 TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
     const tv_fog_dem_sample_t* samples,
     size_t sample_count,
@@ -424,6 +505,60 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
 );
 
 TV_FOG_API void tv_fog_dem_output_free(tv_fog_dem_output_t* relief);
+
+TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief_v2(
+    const tv_fog_dem_sample_t* samples,
+    size_t sample_count,
+    const tv_fog_dem_v2_options_t* options,
+    tv_fog_dem_output_v2_t* out_relief
+);
+
+TV_FOG_API void tv_fog_dem_output_v2_free(tv_fog_dem_output_v2_t* relief);
+
+/* -------------------------------------------------------------------------- */
+/* Periodic Torus (T^2) Cloud/Mist & Botanical Stipple Tile Generator (v3.5)  */
+/* -------------------------------------------------------------------------- */
+
+typedef enum tv_fog_cloud_preset_t {
+    TV_FOG_CLOUD_PRESET_MACRO_ALABASTER = 0,
+    TV_FOG_CLOUD_PRESET_MACRO_ALPINE = 1,
+    TV_FOG_CLOUD_PRESET_MACRO_OBSIDIAN = 2,
+    TV_FOG_CLOUD_PRESET_MACRO_SUNLIGHT = 3,
+    TV_FOG_CLOUD_PRESET_MICRO_ALABASTER = 4,
+    TV_FOG_CLOUD_PRESET_MICRO_ALPINE = 5,
+    TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN = 6,
+    TV_FOG_CLOUD_PRESET_MICRO_SUNLIGHT = 7,
+    TV_FOG_CLOUD_PRESET_STIPPLE_ALABASTER = 8,
+    TV_FOG_CLOUD_PRESET_STIPPLE_ALPINE = 9,
+    TV_FOG_CLOUD_PRESET_STIPPLE_OBSIDIAN = 10,
+    TV_FOG_CLOUD_PRESET_STIPPLE_SUNLIGHT = 11
+} tv_fog_cloud_preset_t;
+
+typedef enum tv_fog_theme_palette_t {
+    TV_FOG_THEME_ALABASTER = 0,
+    TV_FOG_THEME_ALPINE = 1,
+    TV_FOG_THEME_OBSIDIAN = 2,
+    TV_FOG_THEME_SUNLIGHT = 3
+} tv_fog_theme_palette_t;
+
+/* Generates a strictly periodic T^2 straight-RGBA tile into caller-owned out_rgba.
+ * size_pot MUST be a power of two in [16, 512]; out_rgba_len >= size_pot * size_pot * 4.
+ */
+TV_FOG_API tv_fog_status_t tv_fog_build_cloud_tile_rgba(
+    uint32_t size_pot,
+    uint32_t seed,
+    tv_fog_cloud_preset_t preset,
+    uint8_t* out_rgba,
+    size_t out_rgba_len
+);
+
+TV_FOG_API tv_fog_status_t tv_fog_build_stipple_tile_rgba(
+    uint32_t size_pot,
+    uint32_t seed,
+    uint32_t palette,
+    uint8_t* out_rgba,
+    size_t out_rgba_len
+);
 
 #ifdef __cplusplus
 }

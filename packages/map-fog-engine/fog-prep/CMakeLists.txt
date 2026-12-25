@@ -22,6 +22,7 @@ if(COMMAND traverse_verify_h3_pin)
 endif()
 
 add_library(traverse_fog_prep_obj OBJECT
+    src/fog_cloud_pattern.cpp
     src/fog_core.cpp
     src/fog_dem.cpp
     src/fog_log.cpp
@@ -182,5 +183,13 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         target_compile_features(fog_dem_relief_test PRIVATE cxx_std_20)
         tv_fog_apply_sanitizers(fog_dem_relief_test)
         add_test(NAME fog_dem_relief_test COMMAND fog_dem_relief_test)
+
+        add_executable(fog_cloud_pattern_test
+            tests/fog_cloud_pattern_test.cpp
+        )
+        target_link_libraries(fog_cloud_pattern_test PRIVATE traverse_fog_prep Threads::Threads)
+        target_compile_features(fog_cloud_pattern_test PRIVATE cxx_std_20)
+        tv_fog_apply_sanitizers(fog_cloud_pattern_test)
+        add_test(NAME fog_cloud_pattern_test COMMAND fog_cloud_pattern_test)
     endif()
 endif()

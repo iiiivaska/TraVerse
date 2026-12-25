@@ -304,6 +304,197 @@ void test_dimension_clamp_and_1024_perf() {
     tv_fog_dem_output_free(&out);
 }
 
+// Parses every MultiPolygon ring in terraces GeoJSON and verifies:
+// - Every ring is closed (first == last, >= 4 points)
+// - Every outer ring (ring index 0 in polygon) is CCW (signed area > 0, RFC 7946)
+// - Every hole ring (ring index >= 1 in polygon) is CW (signed area < 0, RFC 7946)
+// Returns {feature_count, total_outer_rings, total_hole_rings}.
+struct TerraceAuditStats {
+    size_t features{0u};
+    size_t outer_rings{0u};
+    size_t hole_rings{0u};
+};
+
+TerraceAuditStats audit_terraces_multipolygon_geojson(std::string_view gj) {
+    CHECK(gj.starts_with("{\"type\":\"FeatureCollection\",\"features\":["));
+    CHECK(gj.ends_with("]}"));
+    TerraceAuditStats stats{};
+    size_t pos = 0u;
+    constexpr std::string_view kNeedle = "\"MultiPolygon\",\"coordinates\":";
+    while ((pos = gj.find(kNeedle, pos)) != std::string_view::npos) {
+        ++stats.features;
+        pos += kNeedle.size();
+        CHECK(pos < gj.size() && gj[pos] == '[');
+        ++pos; // inside MultiPolygon array [ poly0, poly1, ... ]
+
+        while (pos < gj.size() && gj[pos] != ']') {
+            if (gj[pos] == ',') {
+                ++pos;
+                continue;
+            }
+            CHECK(gj[pos] == '[');
+            ++pos; // inside Polygon [ outerRing, hole1, ... ]
+            size_t ring_idx = 0u;
+            while (pos < gj.size() && gj[pos] != ']') {
+                if (gj[pos] == ',') {
+                    ++pos;
+                    continue;
+                }
+                CHECK(gj[pos] == '[');
+                ++pos; // inside LinearRing [ [lon,lat], ... ]
+                std::vector<std::pair<double, double>> pts;
+                while (pos < gj.size() && gj[pos] != ']') {
+                    if (gj[pos] == ',') {
+                        ++pos;
+                        continue;
+                    }
+                    CHECK(gj[pos] == '[');
+                    ++pos;
+                    char* end_ptr = nullptr;
+                    const double lon = std::strtod(gj.data() + pos, &end_ptr);
+                    CHECK(end_ptr != nullptr && *end_ptr == ',');
+                    pos = static_cast<size_t>(end_ptr - gj.data()) + 1u;
+                    const double lat = std::strtod(gj.data() + pos, &end_ptr);
+                    CHECK(end_ptr != nullptr && *end_ptr == ']');
+                    pos = static_cast<size_t>(end_ptr - gj.data()) + 1u;
+                    CHECK(std::isfinite(lon) && lon >= -180.0 && lon <= 180.0);
+                    CHECK(std::isfinite(lat) && lat >= -85.06 && lat <= 85.06);
+                    pts.emplace_back(lon, lat);
+                }
+                CHECK(pos < gj.size() && gj[pos] == ']');
+                ++pos; // end LinearRing
+
+                CHECK(pts.size() >= 4u);
+                CHECK(pts.front().first == pts.back().first &&
+                      pts.front().second == pts.back().second);
+
+                double area2 = 0.0;
+                for (size_t k = 0u; k + 1u < pts.size(); ++k) {
+                    area2 += pts[k].first * pts[k + 1u].second - pts[k + 1u].first * pts[k].second;
+                }
+                if (ring_idx == 0u) {
+                    CHECK(area2 > 0.0); // RFC 7946 CCW exterior ring
+                    ++stats.outer_rings;
+                } else {
+                    CHECK(area2 < 0.0); // RFC 7946 CW interior depression hole
+                    ++stats.hole_rings;
+                }
+                ++ring_idx;
+            }
+            CHECK(pos < gj.size() && gj[pos] == ']');
+            ++pos; // end Polygon
+        }
+        CHECK(pos < gj.size() && gj[pos] == ']');
+        ++pos; // end MultiPolygon
+    }
+    return stats;
+}
+
+void test_relief_v2_terraces_hill_bowl_flat_and_sunlight() {
+    tv_fog_dem_bbox_t bbox{55.70, 55.76, 37.54, 37.64, 256u, 10u, 20u};
+    tv_fog_dem_v2_options_t opts{bbox, TV_FOG_DEM_PALETTE_ALABASTER, 6u, 512u, 1.6f, 8.0f};
+    tv_fog_dem_output_v2_t out{};
+
+    // Validation guards
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &opts, nullptr) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, nullptr, &out) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 1u, &opts, &out) == TV_FOG_ERR_INVALID_ARG);
+    tv_fog_dem_v2_options_t bad_opts = opts;
+    bad_opts.palette = 99u;
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &bad_opts, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad_opts = opts;
+    bad_opts.terrace_step_height_m = std::numeric_limits<float>::quiet_NaN();
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &bad_opts, &out) == TV_FOG_ERR_INVALID_ARG);
+
+    // 1. Empty DEM -> graceful 0 bands + empty FeatureCollection
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &opts, &out) == TV_FOG_OK);
+    CHECK(out.terrace_band_count == 0u);
+    CHECK(std::string_view(out.terraces_geojson_utf8, out.terraces_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    tv_fog_dem_output_v2_free(&out);
+    CHECK(out.rgba_pixels == nullptr && out.terraces_geojson_utf8 == nullptr);
+    tv_fog_dem_output_v2_free(nullptr);
+
+    // 2. Flat plain (elevation 150..153 m, span < 8 m) -> safely skips noisy terraces (0 bands)
+    std::vector<tv_fog_dem_sample_t> flat_samples;
+    for (int r = 0; r < 50; ++r) {
+        const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 50.0 * (bbox.max_lat - bbox.min_lat);
+        for (int c = 0; c < 50; ++c) {
+            const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 50.0 * (bbox.max_lon - bbox.min_lon);
+            const int16_t z = static_cast<int16_t>(150 + ((r + c) % 3));
+            flat_samples.push_back(tv_fog_dem_sample_t{lat, lon, z, 0});
+        }
+    }
+    CHECK(tv_fog_dem_build_relief_v2(flat_samples.data(), flat_samples.size(), &opts, &out) == TV_FOG_OK);
+    CHECK(out.terrace_band_count == 0u);
+    CHECK(std::string_view(out.terraces_geojson_utf8, out.terraces_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    tv_fog_dem_output_v2_free(&out);
+
+    // 3. Sloped terrain (100 m west -> 260 m east): all 6 bands cross the DEM border and MUST still
+    //    produce 100% closed RFC 7946 polygons via the 1-px outer sentinel border!
+    std::vector<tv_fog_dem_sample_t> slope_samples;
+    for (int r = 0; r < 60; ++r) {
+        const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 60.0 * (bbox.max_lat - bbox.min_lat);
+        for (int c = 0; c < 60; ++c) {
+            const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 60.0 * (bbox.max_lon - bbox.min_lon);
+            const double z = 100.0 + (static_cast<double>(c) / 59.0) * 160.0;
+            slope_samples.push_back(tv_fog_dem_sample_t{lat, lon, static_cast<int16_t>(std::llround(z)), 0});
+        }
+    }
+    CHECK(tv_fog_dem_build_relief_v2(slope_samples.data(), slope_samples.size(), &opts, &out) == TV_FOG_OK);
+    CHECK(out.terrace_band_count == 6u);
+    const std::string_view slope_gj(out.terraces_geojson_utf8, out.terraces_geojson_len);
+    const auto slope_stats = audit_terraces_multipolygon_geojson(slope_gj);
+    CHECK(slope_stats.features == 6u);
+    CHECK(slope_stats.outer_rings >= 6u);
+    CHECK(slope_gj.find("\"band\":1,\"base_m\":0,\"height_m\":1.6,\"ele\":") != std::string_view::npos);
+    CHECK(slope_gj.find("\"band\":6,\"base_m\":8,\"height_m\":9.6,\"ele\":") != std::string_view::npos);
+    tv_fog_dem_output_v2_free(&out);
+
+    // 4. Volcanic crater / bowl DEM (high rim 240 m around a 120 m deep center depression):
+    //    verifies CW depression holes nested properly inside CCW outer terrace rings!
+    std::vector<tv_fog_dem_sample_t> bowl_samples;
+    const double mid_lat = 0.5 * (bbox.min_lat + bbox.max_lat);
+    const double mid_lon = 0.5 * (bbox.min_lon + bbox.max_lon);
+    const double half_lat = 0.5 * (bbox.max_lat - bbox.min_lat);
+    const double half_lon = 0.5 * (bbox.max_lon - bbox.min_lon);
+    for (int r = 0; r < 70; ++r) {
+        const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 70.0 * (bbox.max_lat - bbox.min_lat);
+        for (int c = 0; c < 70; ++c) {
+            const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 70.0 * (bbox.max_lon - bbox.min_lon);
+            const double nx = (lon - mid_lon) / half_lon;
+            const double ny = (lat - mid_lat) / half_lat;
+            const double dist = std::hypot(nx, ny);
+            // Ring ridge peaking at dist == 0.55 (240 m), dipping to 120 m at center and edges.
+            const double ring = std::exp(-((dist - 0.55) * (dist - 0.55)) / (2.0 * 0.18 * 0.18));
+            const double z = 120.0 + 120.0 * ring;
+            bowl_samples.push_back(tv_fog_dem_sample_t{lat, lon, static_cast<int16_t>(std::llround(z)), 0});
+        }
+    }
+    opts.palette = TV_FOG_DEM_PALETTE_ALPINE;
+    CHECK(tv_fog_dem_build_relief_v2(bowl_samples.data(), bowl_samples.size(), &opts, &out) == TV_FOG_OK);
+    CHECK(out.terrace_band_count == 6u);
+    const auto bowl_stats = audit_terraces_multipolygon_geojson(
+        std::string_view(out.terraces_geojson_utf8, out.terraces_geojson_len));
+    std::printf("fog_dem_relief_v2 (bowl/crater): bands=%u, outer_rings=%zu, depression_holes=%zu\n",
+                out.terrace_band_count, bowl_stats.outer_rings, bowl_stats.hole_rings);
+    CHECK(bowl_stats.features == 6u);
+    CHECK(bowl_stats.outer_rings >= 6u);
+    CHECK(bowl_stats.hole_rings >= 4u); // Crater center produces nested CW depression holes!
+    tv_fog_dem_output_v2_free(&out);
+
+    // 5. SUNLIGHT HUD palette: strictly transparent RGBA + 0 terraces
+    opts.palette = TV_FOG_DEM_PALETTE_SUNLIGHT;
+    CHECK(tv_fog_dem_build_relief_v2(bowl_samples.data(), bowl_samples.size(), &opts, &out) == TV_FOG_OK);
+    CHECK(out.terrace_band_count == 0u);
+    const size_t total_px = static_cast<size_t>(out.width) * static_cast<size_t>(out.height);
+    for (size_t i = 0u; i < total_px; ++i) {
+        CHECK(out.rgba_pixels[i * 4u + 3u] == 0u);
+    }
+    tv_fog_dem_output_v2_free(&out);
+}
+
 } // namespace
 
 int main() {
@@ -314,6 +505,7 @@ int main() {
         test_synthetic_hill_bluff_with_river_void();
         test_high_res_1024px_river_gap_continuity();
         test_dimension_clamp_and_1024_perf();
+        test_relief_v2_terraces_hill_bowl_flat_and_sunlight();
         std::printf("fog_dem_relief_test: PASS\n");
         return EXIT_SUCCESS;
     } catch (...) {

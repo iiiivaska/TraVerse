@@ -1,5 +1,6 @@
 import XCTest
 import simd
+import CFogPrep
 #if canImport(Metal)
 import Metal
 #endif
@@ -424,5 +425,95 @@ final class MapFogEngineTests: XCTestCase {
                 )
             }
         }
+    }
+
+    func testCartography35CFogPrepSymbolsLinkAndRunCleanly() {
+        // 1. Periodic cloud & botanical stipple tiles
+        var tile = [UInt8](repeating: 0, count: 64 * 64 * 4)
+        let cloudStatus = tile.withUnsafeMutableBytes { raw in
+            tv_fog_build_cloud_tile_rgba(
+                64,
+                2026,
+                TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                raw.count
+            )
+        }
+        XCTAssertEqual(cloudStatus, TV_FOG_OK)
+        XCTAssertTrue(tile.contains(where: { $0 > 0 }))
+
+        let sunlightStatus = tile.withUnsafeMutableBytes { raw in
+            tv_fog_build_stipple_tile_rgba(
+                64,
+                2026,
+                UInt32(TV_FOG_THEME_SUNLIGHT.rawValue),
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                raw.count
+            )
+        }
+        XCTAssertEqual(sunlightStatus, TV_FOG_OK)
+        XCTAssertTrue(tile.allSatisfy { $0 == 0 })
+
+        // 2. Sharp-hex union mode (equatorial lattice center -> 1 exact hex = 7 closed vertices, 0 facets)
+        var handle: OpaquePointer?
+        XCTAssertEqual(tv_fog_union_create(&handle), TV_FOG_OK)
+        defer { tv_fog_union_destroy(handle) }
+        XCTAssertEqual(tv_fog_union_set_style(handle, UInt32(TV_FOG_UNION_STYLE_SHARP_HEX.rawValue)), TV_FOG_OK)
+        var cell = tv_fog_union_cell_t(cell_id: 1, res7_parent: 10, res8_parent: 100, lat_deg: 0.0, lon_deg: 0.0)
+        XCTAssertEqual(tv_fog_union_set_cells(handle, &cell, 1), TV_FOG_OK)
+        var query = tv_fog_union_query_t(
+            min_lat: -0.02, max_lat: 0.02, min_lon: -0.02, max_lon: 0.02,
+            zoom: 14.0, lod_override: UInt32(TV_FOG_UNION_LOD_RES10.rawValue), emit_geojson: 1
+        )
+        var view = tv_fog_union_view_t()
+        XCTAssertEqual(tv_fog_union_build(handle, &query, &view), TV_FOG_OK)
+        XCTAssertEqual(view.ring_count, 1)
+        XCTAssertEqual(view.ring_point_counts[0], 7)
+
+        var facets = tv_fog_union_facets_view_t()
+        XCTAssertEqual(tv_fog_union_get_facets(handle, &facets), TV_FOG_OK)
+        XCTAssertEqual(facets.facet_segment_count, 0)
+
+        // 2b. Zero-H3 exact polygon union
+        let polyLats: [Double] = [55.750, 55.751, 55.751, 55.750, 55.749, 55.749]
+        let polyLons: [Double] = [37.621, 37.620, 37.619, 37.618, 37.619, 37.620]
+        let polyOffsets: [UInt32] = [0, 6]
+        var exactView = tv_fog_union_view_t()
+        let exactStatus = polyLats.withUnsafeBufferPointer { latsPtr in
+            polyLons.withUnsafeBufferPointer { lonsPtr in
+                polyOffsets.withUnsafeBufferPointer { offsPtr in
+                    tv_fog_union_build_exact_polygons(
+                        handle,
+                        latsPtr.baseAddress,
+                        lonsPtr.baseAddress,
+                        offsPtr.baseAddress,
+                        1,
+                        nil,
+                        &exactView
+                    )
+                }
+            }
+        }
+        XCTAssertEqual(exactStatus, TV_FOG_OK)
+        XCTAssertEqual(exactView.ring_count, 1)
+        XCTAssertEqual(exactView.ring_point_counts[0], 7)
+
+        // 3. DEM v2 maquette relief
+        let bbox = tv_fog_dem_bbox_t(
+            min_lat: 55.70, max_lat: 55.76, min_lon: 37.54, max_lon: 37.64,
+            max_dimension_px: 64, minor_step_m: 10, major_step_m: 20
+        )
+        var opts = tv_fog_dem_v2_options_t(
+            bbox: bbox,
+            palette: UInt32(TV_FOG_DEM_PALETTE_ALABASTER.rawValue),
+            terrace_band_count: 6,
+            terrace_max_dim_px: 64,
+            terrace_step_height_m: 1.6,
+            min_elevation_step_m: 8.0
+        )
+        var demOut = tv_fog_dem_output_v2_t()
+        XCTAssertEqual(tv_fog_dem_build_relief_v2(nil, 0, &opts, &demOut), TV_FOG_OK)
+        XCTAssertEqual(demOut.terrace_band_count, 0)
+        tv_fog_dem_output_v2_free(&demOut)
     }
 }

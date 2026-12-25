@@ -573,6 +573,478 @@ void test_concurrent_handles_tsan() {
     }
 }
 
+void test_sharp_hex_exact_geometry_facets_and_benchmark() {
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
+    CHECK(tv_fog_union_set_style(nullptr, TV_FOG_UNION_STYLE_SHARP_HEX) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_set_style(handle, 99u) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_get_facets(nullptr, nullptr) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_set_style(handle, TV_FOG_UNION_STYLE_SHARP_HEX) == TV_FOG_OK);
+
+    // Global Web-Mercator axial hex lattice helpers matching Res 10 (N_cols = 304440 around 360 deg).
+    // At equator (lat = 0), R_grid_merc = 76.0 m and dx_col = 131.635 m > r_ground (92 m),
+    // so a cell at a lattice center stamps exact 1 hex (7 closed vertices, exact 120-deg angles).
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kEarthRadiusM = 6378137.0;
+    constexpr double kWorldCircM = 2.0 * kPi * kEarthRadiusM;
+    constexpr double kDxCol = kWorldCircM / 304440.0;
+    const double sqrt3 = std::sqrt(3.0);
+    const double hex_radius_merc = kDxCol / sqrt3;
+    constexpr double kMetersPerDegLat = 111320.0;
+    const double meters_per_deg_lon = kMetersPerDegLat; // equator cos(0) == 1.0
+
+    const int base_q = 0;
+    const int base_r = 0;
+
+    auto axial_to_cell = [&](uint64_t cid, int dq, int dr) -> tv_fog_union_cell_t {
+        const int q_idx = base_q + dq;
+        const int r_idx = base_r + dr;
+        const double x_m = hex_radius_merc * sqrt3 * (static_cast<double>(q_idx) + 0.5 * static_cast<double>(r_idx));
+        const double y_m = hex_radius_merc * 1.5 * static_cast<double>(r_idx);
+        const double lat = (2.0 * std::atan(std::exp(y_m / kEarthRadiusM)) - 0.5 * kPi) * (180.0 / kPi);
+        const double lon = (x_m / kWorldCircM) * 360.0;
+        return tv_fog_union_cell_t{cid, 700u, 800u, lat, lon};
+    };
+
+    tv_fog_union_query_t q{-0.02, 0.02, -0.02, 0.02, 14.0, TV_FOG_UNION_LOD_RES10, 1u};
+    tv_fog_union_view_t v{};
+    tv_fog_union_facets_view_t facets{};
+
+    // 1. Single hex -> exact 6-sided polygon (7 closed vertices), exact 120-deg corners, 0 Chaikin, 0 facets.
+    const tv_fog_union_cell_t single_hex = axial_to_cell(1u, 0, 0);
+    CHECK(tv_fog_union_set_cells(handle, &single_hex, 1u) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 1u);
+    CHECK(v.ring_kinds[0] == TV_FOG_RING_REVEALED_HOLE);
+    CHECK(v.ring_point_counts[0] == 7u);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
+    CHECK(facets.facet_segment_count == 0u);
+    CHECK(std::string_view(facets.facets_geojson_utf8, facets.facets_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+
+    // Verify all 6 interior angles are exact 120 deg in metric tangent space.
+    for (uint32_t k = 0u; k < 6u; ++k) {
+        const uint32_t prev = (k + 5u) % 6u;
+        const uint32_t next = (k + 1u) % 6u;
+        const double lat_p = v.coords_lat_lon[static_cast<size_t>(prev) * 2u];
+        const double lon_p = v.coords_lat_lon[static_cast<size_t>(prev) * 2u + 1u];
+        const double lat_c = v.coords_lat_lon[static_cast<size_t>(k) * 2u];
+        const double lon_c = v.coords_lat_lon[static_cast<size_t>(k) * 2u + 1u];
+        const double lat_n = v.coords_lat_lon[static_cast<size_t>(next) * 2u];
+        const double lon_n = v.coords_lat_lon[static_cast<size_t>(next) * 2u + 1u];
+        const double ax = (lon_p - lon_c) * meters_per_deg_lon;
+        const double ay = (lat_p - lat_c) * kMetersPerDegLat;
+        const double bx = (lon_n - lon_c) * meters_per_deg_lon;
+        const double by = (lat_n - lat_c) * kMetersPerDegLat;
+        const double cos_ang = (ax * bx + ay * by) / (std::hypot(ax, ay) * std::hypot(bx, by));
+        const double deg = std::acos(std::clamp(cos_ang, -1.0, 1.0)) * 180.0 / kPi;
+        CHECK(std::abs(deg - 120.0) < 0.05);
+    }
+
+    // 2. Two adjacent hexes -> 10 outer edges (11 closed vertices) + 1 deduplicated interior facet.
+    const tv_fog_union_cell_t two_hexes[2] = {
+        axial_to_cell(1u, 0, 0),
+        axial_to_cell(2u, 1, 0),
+    };
+    CHECK(tv_fog_union_set_cells(handle, two_hexes, 2u) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 1u);
+    CHECK(v.ring_point_counts[0] == 11u); // 10 outer edges + closing vertex
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
+    CHECK(facets.facet_segment_count == 1u);
+    CHECK(facets.facet_segments_lat_lon != nullptr);
+    const std::string_view two_facets_gj(facets.facets_geojson_utf8, facets.facets_geojson_len);
+    CHECK(two_facets_gj.find("\"LineString\"") != std::string_view::npos);
+    CHECK(two_facets_gj.find("\"LineString\"", two_facets_gj.find("\"LineString\"") + 12u) ==
+          std::string_view::npos);
+
+    // 3. 6-hex ring around empty center (0,0) -> 1 outer REVEALED_HOLE (19 pts) + 1 inner ENCLOSED_FOG_ISLAND (7 pts) + 6 facets.
+    const tv_fog_union_cell_t ring6[6] = {
+        axial_to_cell(10u,  1,  0),
+        axial_to_cell(11u,  0,  1),
+        axial_to_cell(12u, -1,  1),
+        axial_to_cell(13u, -1,  0),
+        axial_to_cell(14u,  0, -1),
+        axial_to_cell(15u,  1, -1),
+    };
+    CHECK(tv_fog_union_set_cells(handle, ring6, 6u) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 2u);
+    uint32_t holes = 0u;
+    uint32_t islands = 0u;
+    uint32_t island_pts = 0u;
+    for (uint32_t r = 0u; r < v.ring_count; ++r) {
+        if (v.ring_kinds[r] == TV_FOG_RING_REVEALED_HOLE) {
+            ++holes;
+        } else if (v.ring_kinds[r] == TV_FOG_RING_ENCLOSED_FOG_ISLAND) {
+            ++islands;
+            island_pts = v.ring_point_counts[r];
+        }
+    }
+    CHECK(holes == 1u && islands == 1u && island_pts == 7u);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
+    CHECK(facets.facet_segment_count == 6u);
+
+    // 4a. D-3 Regression (Codex PRRT_kwDOWJDyy87I-HHN): fixed global Mercator hex lattice MUST have
+    //     0.0 m phase drift when adding cells across 0.5 deg lon or 55.5 deg lat boundaries!
+    auto point_in_union_view = [](double px_lon, double py_lat, const tv_fog_union_view_t& view) -> bool {
+        bool inside = false;
+        for (uint32_t r = 0u; r < view.ring_count; ++r) {
+            const uint32_t start = view.ring_start_indices[r];
+            const uint32_t count = view.ring_point_counts[r];
+            for (uint32_t k = 0u; k + 1u < count; ++k) {
+                const double y1 = view.coords_lat_lon[static_cast<size_t>(start + k) * 2u];
+                const double x1 = view.coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                const double y2 = view.coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
+                const double x2 = view.coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+                if ((y1 > py_lat) != (y2 > py_lat)) {
+                    const double x_int = x1 + (py_lat - y1) * (x2 - x1) / (y2 - y1);
+                    if (px_lon < x_int) {
+                        inside = !inside;
+                    }
+                }
+            }
+        }
+        return inside;
+    };
+
+    auto check_zero_phase_drift = [&](double lat_a, double lon_a, double lat_b, double lon_b, bool expect_disjoint) {
+        const tv_fog_union_cell_t only_a[1] = {{30u, 71u, 81u, lat_a, lon_a}};
+        const tv_fog_union_cell_t pair_ab[2] = {
+            {30u, 71u, 81u, lat_a, lon_a},
+            {31u, 71u, 81u, lat_b, lon_b},
+        };
+        tv_fog_union_query_t q_drift{lat_a - 0.05, lat_a + 0.05, lon_a - 0.05, lon_a + 0.05, 14.0,
+                                     TV_FOG_UNION_LOD_RES10, 0u};
+        CHECK(tv_fog_union_set_cells(handle, only_a, 1u) == TV_FOG_OK);
+        CHECK(tv_fog_union_build(handle, &q_drift, &v) == TV_FOG_OK);
+        CHECK(v.ring_count == 1u && v.ring_point_counts[0] >= 7u);
+        const uint32_t n_base = v.ring_point_counts[0] - 1u;
+        std::vector<std::pair<double, double>> base_verts;
+        base_verts.reserve(n_base);
+        for (uint32_t k = 0u; k < n_base; ++k) {
+            base_verts.emplace_back(
+                v.coords_lat_lon[static_cast<size_t>(k) * 2u],
+                v.coords_lat_lon[static_cast<size_t>(k) * 2u + 1u]
+            );
+        }
+
+        CHECK(tv_fog_union_set_cells(handle, pair_ab, 2u) == TV_FOG_OK);
+        CHECK(tv_fog_union_build(handle, &q_drift, &v) == TV_FOG_OK);
+        CHECK(v.ring_count >= 1u);
+        size_t exact_matches = 0u;
+        for (const auto& bv : base_verts) {
+            bool matched = false;
+            for (uint32_t i = 0u; i < v.total_coord_pairs; ++i) {
+                const double la = v.coords_lat_lon[static_cast<size_t>(i) * 2u];
+                const double lo = v.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u];
+                if (std::abs(la - bv.first) < 1e-12 && std::abs(lo - bv.second) < 1e-12) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) {
+                ++exact_matches;
+            } else {
+                // Any non-boundary vertex of S(A) MUST lie strictly inside S(A u B) (monotone, 0% lost).
+                CHECK(!expect_disjoint);
+                CHECK(point_in_union_view(bv.second, bv.first, v));
+            }
+        }
+        if (expect_disjoint) {
+            CHECK(exact_matches == n_base);
+        } else {
+            CHECK(exact_matches >= 2u);
+        }
+    };
+    check_zero_phase_drift(0.0, 0.4999, 0.0, 0.5002, false);
+    check_zero_phase_drift(0.0, 0.4999, 0.0, 0.5200, true);
+    check_zero_phase_drift(55.4999, 37.62, 55.5002, 37.62, false);
+    check_zero_phase_drift(55.4999, 37.62, 55.5200, 37.62, true);
+
+    // 4b. D-2 Regression: antimeridian +/-180.0 deg touch & crossing MUST have max_dlon < 1.0 deg
+    //     for ALL rings, frontier LineStrings, AND interior shared-edge facets (zero 359.999 deg tears).
+    const tv_fog_union_cell_t am_touch_cases[3][3] = {
+        // Case A: straddling +/-180 deg with adjacent cells and shared facets right on +/-180.0
+        {
+            {20u, 70u, 80u, 0.0, 179.9990},
+            {21u, 70u, 80u, 0.0, 180.0},
+            {22u, 70u, 80u, 0.0, -179.9985},
+        },
+        // Case B: touching exact +180.0 and extending just east into +180.002 (must shift uniformly -360)
+        {
+            {23u, 70u, 80u, 10.0, 180.0},
+            {24u, 70u, 80u, 10.0, -179.9992},
+            {25u, 70u, 80u, 10.0015, -179.9992},
+        },
+        // Case C: touching exact -180.0 and extending just west into -180.002 (must shift uniformly +360)
+        {
+            {26u, 70u, 80u, 10.0, -180.0},
+            {27u, 70u, 80u, 10.0, 179.9992},
+            {28u, 70u, 80u, 10.0015, 179.9992},
+        },
+    };
+    for (int ci = 0; ci < 3; ++ci) {
+        const double lat_c = (ci == 0) ? 0.0 : 10.0;
+        CHECK(tv_fog_union_set_cells(handle, am_touch_cases[ci], 3u) == TV_FOG_OK);
+        tv_fog_union_query_t q_am{lat_c - 0.05, lat_c + 0.05, 179.95, -179.95, 14.0, TV_FOG_UNION_LOD_RES10, 1u};
+        CHECK(tv_fog_union_build(handle, &q_am, &v) == TV_FOG_OK);
+        CHECK(v.ring_count >= 1u);
+        verify_closed_rings(v);
+        for (uint32_t r = 0u; r < v.ring_count; ++r) {
+            const uint32_t start = v.ring_start_indices[r];
+            const uint32_t count = v.ring_point_counts[r];
+            for (uint32_t k = 1u; k < count; ++k) {
+                const double lon_a = v.coords_lat_lon[static_cast<size_t>(start + k - 1u) * 2u + 1u];
+                const double lon_b = v.coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                CHECK(std::abs(lon_b - lon_a) < 1.0);
+            }
+        }
+        verify_linestring_max_dlon(std::string_view(v.frontier_geojson_utf8, v.frontier_geojson_len), 1.0);
+        CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
+        for (uint32_t s = 0u; s < facets.facet_segment_count; ++s) {
+            const double lon0 = facets.facet_segments_lat_lon[static_cast<size_t>(s) * 4u + 1u];
+            const double lon1 = facets.facet_segments_lat_lon[static_cast<size_t>(s) * 4u + 3u];
+            CHECK(std::abs(lon1 - lon0) < 1.0);
+        }
+        if (facets.facet_segment_count > 0u) {
+            verify_linestring_max_dlon(std::string_view(facets.facets_geojson_utf8, facets.facets_geojson_len), 1.0);
+        }
+    }
+
+    // 5. 25,000-hex Release benchmark (< 6 ms budget, zero steady-state heap spikes).
+    constexpr size_t kTotalCells = 25000u;
+    std::vector<tv_fog_union_cell_t> cells;
+    cells.reserve(kTotalCells);
+    const double origin_lat = 55.62;
+    const double origin_lon = 37.40;
+    const double step_lat = 132.0 / 111320.0;
+    const double step_lon = 132.0 / (111320.0 * std::cos(55.75 * 3.14159265358979323846 / 180.0));
+    uint64_t cid = 1u;
+    for (int gy = 0; gy < 175 && cells.size() < kTotalCells; ++gy) {
+        for (int gx = 0; gx < 175 && cells.size() < kTotalCells; ++gx) {
+            const bool is_park = ((gx % 18) >= 7 && (gx % 18) <= 10 &&
+                                  (gy % 18) >= 7 && (gy % 18) <= 10);
+            if (is_park) {
+                continue;
+            }
+            const double lat = origin_lat + static_cast<double>(gy) * step_lat;
+            const double lon = origin_lon + static_cast<double>(gx) * step_lon;
+            cells.push_back(tv_fog_union_cell_t{
+                cid++,
+                synthetic_parent_key(lat, lon, 0.018, 7u),
+                synthetic_parent_key(lat, lon, 0.007, 8u),
+                lat,
+                lon
+            });
+        }
+    }
+    CHECK(cells.size() == kTotalCells);
+    CHECK(tv_fog_union_set_cells(handle, cells.data(), cells.size()) == TV_FOG_OK);
+    CHECK(tv_fog_union_set_max_facets(handle, 2048u) == TV_FOG_OK);
+
+    tv_fog_union_query_t q_z13{55.70, 55.735, 37.55, 37.62, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+    tv_fog_union_query_t q_full{55.55, 55.90, 37.30, 37.90, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+
+    // Warm up internal reusable arenas once.
+    CHECK(tv_fog_union_build(handle, &q_z13, &v) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q_full, &v) == TV_FOG_OK);
+
+    const auto t_z13_a = std::chrono::steady_clock::now();
+    CHECK(tv_fog_union_build(handle, &q_z13, &v) == TV_FOG_OK);
+    const auto t_z13_b = std::chrono::steady_clock::now();
+    const double z13_ms = std::chrono::duration<double, std::milli>(t_z13_b - t_z13_a).count();
+    CHECK(v.ring_count >= 1u);
+    verify_closed_rings(v);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
+    CHECK(facets.facet_segment_count > 0u && facets.facet_segment_count <= 2048u);
+
+    const auto t_full_a = std::chrono::steady_clock::now();
+    CHECK(tv_fog_union_build(handle, &q_full, &v) == TV_FOG_OK);
+    const auto t_full_b = std::chrono::steady_clock::now();
+    const double full_ms = std::chrono::duration<double, std::milli>(t_full_b - t_full_a).count();
+    CHECK(v.ring_count >= 1u);
+    verify_closed_rings(v);
+
+    std::printf(
+        "fog_union_sharp_hex (25k cells): z13=%.3f ms (facets=%u), full_25k=%.3f ms (rings=%u, pts=%u)\n",
+        z13_ms, facets.facet_segment_count, full_ms, v.ring_count, v.total_coord_pairs
+    );
+
+#if defined(__OPTIMIZE__) && !TV_TEST_SANITIZER
+    CHECK(z13_ms < 6.0);
+    CHECK(full_ms < 6.0);
+#endif
+
+    tv_fog_union_destroy(handle);
+}
+
+void test_exact_polygons_union() {
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
+    tv_fog_union_view_t v{};
+    tv_fog_union_facets_view_t facets{};
+
+    // 1. Validation & empty input guards
+    CHECK(tv_fog_union_build_exact_polygons(nullptr, nullptr, nullptr, nullptr, 0u, nullptr, &v) ==
+          TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_build_exact_polygons(handle, nullptr, nullptr, nullptr, 0u, nullptr, nullptr) ==
+          TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_build_exact_polygons(handle, nullptr, nullptr, nullptr, 1u, nullptr, &v) ==
+          TV_FOG_ERR_INVALID_ARG);
+
+    const double bad_lats[3] = {55.0, 55.001, 55.002};
+    const double bad_lons[3] = {37.0, 37.001, 37.002};
+    const uint32_t bad_offs_nonmono[2] = {2u, 1u};
+    CHECK(tv_fog_union_build_exact_polygons(handle, bad_lats, bad_lons, bad_offs_nonmono, 1u, nullptr, &v) ==
+          TV_FOG_ERR_INVALID_ARG);
+    const uint32_t bad_offs_small[2] = {0u, 2u};
+    CHECK(tv_fog_union_build_exact_polygons(handle, bad_lats, bad_lons, bad_offs_small, 1u, nullptr, &v) ==
+          TV_FOG_ERR_INVALID_ARG);
+    const tv_fog_viewport_bbox_t bad_vp{56.0, 55.0, 37.0, 38.0};
+    CHECK(tv_fog_union_build_exact_polygons(handle, nullptr, nullptr, nullptr, 0u, &bad_vp, &v) ==
+          TV_FOG_ERR_INVALID_ARG);
+
+    // Empty input -> valid empty output & world-only mask GeoJSON
+    CHECK(tv_fog_union_build_exact_polygons(handle, nullptr, nullptr, nullptr, 0u, nullptr, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 0u && v.total_coord_pairs == 0u);
+    CHECK(v.mask_geojson_utf8 != nullptr && v.frontier_geojson_utf8 != nullptr);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 0u);
+
+    // Helper generating exact shared-vertex pointy-top hex polygons around (origin_lat, origin_lon).
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kR = 76.0;
+    const double sqrt3 = std::sqrt(3.0);
+    auto append_hex_poly = [&](double origin_lat, double origin_lon, int q, int r, bool reverse_cw,
+                               std::vector<double>& lats, std::vector<double>& lons,
+                               std::vector<uint32_t>& offs) {
+        const double cos_l = std::max(0.05, std::cos(origin_lat * kPi / 180.0));
+        const double m_per_deg_lon = 111320.0 * cos_l;
+        const double ux = kR * sqrt3 * 0.5;
+        const double uy = kR * 0.5;
+        const int cx = 2 * q + r;
+        const int cy = 3 * r;
+        constexpr int dx[6] = {1, 0, -1, -1, 0, 1};
+        constexpr int dy[6] = {1, 2, 1, -1, -2, -1};
+        if (offs.empty()) {
+            offs.push_back(0u);
+        }
+        for (int k = 0; k < 6; ++k) {
+            const int idx = reverse_cw ? (5 - k) : k;
+            const double px = static_cast<double>(cx + dx[idx]) * ux;
+            const double py = static_cast<double>(cy + dy[idx]) * uy;
+            lats.push_back(origin_lat + py / 111320.0);
+            lons.push_back(origin_lon + px / m_per_deg_lon);
+        }
+        offs.push_back(static_cast<uint32_t>(lats.size()));
+    };
+
+    // 2. Single hex (CW input auto-normalized to CCW) -> 7 closed vertices, 0 facets.
+    std::vector<double> lats, lons;
+    std::vector<uint32_t> offs;
+    append_hex_poly(55.75, 37.62, 0, 0, true, lats, lons, offs);
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 1u, nullptr, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 1u && v.ring_kinds[0] == TV_FOG_RING_REVEALED_HOLE && v.ring_point_counts[0] == 7u);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 0u);
+
+    // 3. Single pentagon (H3 pentagon support: 5 vertices -> 6 closed vertices, 0 facets).
+    lats.clear();
+    lons.clear();
+    offs = {0u, 5u};
+    for (int k = 0; k < 5; ++k) {
+        const double ang = static_cast<double>(k) * (2.0 * kPi / 5.0);
+        lats.push_back(55.75 + 0.001 * std::sin(ang));
+        lons.push_back(37.62 + 0.0015 * std::cos(ang));
+    }
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 1u, nullptr, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 1u && v.ring_point_counts[0] == 6u);
+
+    // 4. Two adjacent hexes (+ duplicate cell idempotency in both [A,B,A,B] and [A,A,B] orders)
+    //    -> exact 11 closed vertices + 1 deduplicated facet + 0 dangling edges.
+    lats.clear();
+    lons.clear();
+    offs.clear();
+    append_hex_poly(55.75, 37.62, 0, 0, false, lats, lons, offs);
+    append_hex_poly(55.75, 37.62, 1, 0, false, lats, lons, offs);
+    append_hex_poly(55.75, 37.62, 0, 0, false, lats, lons, offs); // duplicate A after cancel
+    append_hex_poly(55.75, 37.62, 1, 0, false, lats, lons, offs); // duplicate B after cancel
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 4u, nullptr, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 1u && v.ring_point_counts[0] == 11u);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 1u);
+
+    lats.clear();
+    lons.clear();
+    offs.clear();
+    append_hex_poly(55.75, 37.62, 0, 0, false, lats, lons, offs);
+    append_hex_poly(55.75, 37.62, 0, 0, false, lats, lons, offs); // duplicate A before B
+    append_hex_poly(55.75, 37.62, 1, 0, false, lats, lons, offs);
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 3u, nullptr, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 1u && v.ring_point_counts[0] == 11u);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 1u);
+
+    // 5. 6-hex ring around empty center -> 1 outer REVEALED_HOLE (19 pts) + 1 inner ENCLOSED_FOG_ISLAND (7 pts) + 6 facets.
+    lats.clear();
+    lons.clear();
+    offs.clear();
+    constexpr int ring_q[6] = {1, 0, -1, -1, 0, 1};
+    constexpr int ring_r[6] = {0, 1, 1, 0, -1, -1};
+    for (int i = 0; i < 6; ++i) {
+        append_hex_poly(55.75, 37.62, ring_q[i], ring_r[i], false, lats, lons, offs);
+    }
+    const tv_fog_viewport_bbox_t vp_moscow{55.74, 55.76, 37.60, 37.64};
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 6u, &vp_moscow, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 2u);
+    uint32_t h_cnt = 0u;
+    uint32_t i_cnt = 0u;
+    uint32_t i_pts = 0u;
+    for (uint32_t r = 0u; r < v.ring_count; ++r) {
+        if (v.ring_kinds[r] == TV_FOG_RING_REVEALED_HOLE) {
+            ++h_cnt;
+        } else {
+            ++i_cnt;
+            i_pts = v.ring_point_counts[r];
+        }
+    }
+    CHECK(h_cnt == 1u && i_cnt == 1u && i_pts == 7u);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 6u);
+
+    // 6. Antimeridian +/-180 deg straddling exact polygons -> zero >= 1.0 deg lon jumps in rings or facets.
+    lats.clear();
+    lons.clear();
+    offs.clear();
+    append_hex_poly(10.0, 180.0, 0, 0, false, lats, lons, offs);
+    append_hex_poly(10.0, 180.0, 1, 0, false, lats, lons, offs);
+    append_hex_poly(10.0, 180.0, -1, 0, false, lats, lons, offs);
+    for (double& lo : lons) {
+        if (lo > 180.0) {
+            lo -= 360.0;
+        } else if (lo < -180.0) {
+            lo += 360.0;
+        }
+    }
+    const tv_fog_viewport_bbox_t vp_am{9.95, 10.05, 179.95, -179.95};
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 3u, &vp_am, &v) == TV_FOG_OK);
+    CHECK(v.ring_count >= 2u);
+    verify_closed_rings(v);
+    verify_linestring_max_dlon(std::string_view(v.frontier_geojson_utf8, v.frontier_geojson_len), 1.0);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
+    for (uint32_t s = 0u; s < facets.facet_segment_count; ++s) {
+        const double lon0 = facets.facet_segments_lat_lon[static_cast<size_t>(s) * 4u + 1u];
+        const double lon1 = facets.facet_segments_lat_lon[static_cast<size_t>(s) * 4u + 3u];
+        CHECK(std::abs(lon1 - lon0) < 1.0);
+    }
+
+    tv_fog_union_destroy(handle);
+}
+
 } // namespace
 
 int main() {
@@ -582,6 +1054,8 @@ int main() {
         test_courtyard_island_privacy_and_antimeridian();
         test_round2_regressions_high_lat_antimeridian_and_nested_topology();
         test_25k_city_benchmark_and_guard_band();
+        test_sharp_hex_exact_geometry_facets_and_benchmark();
+        test_exact_polygons_union();
         test_concurrent_handles_tsan();
         std::printf("fog_union_benchmark_test: PASS\n");
         return EXIT_SUCCESS;

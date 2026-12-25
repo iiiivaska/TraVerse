@@ -37,11 +37,118 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
 constexpr double kRadToDeg = 180.0 / kPi;
 constexpr double kMetersPerDegLat = 111320.0;
+constexpr double kEarthRadiusMercMeters = 6378137.0;
+constexpr double kEarthCircumferenceMercMeters = 2.0 * kPi * kEarthRadiusMercMeters;
 constexpr double kMaxMercatorLat = 85.05112878;
 constexpr double kBucketDegLat = 0.08;
 constexpr double kBucketDegLon = 0.12;
 constexpr double kGuardBandMeters = 450.0;
 constexpr double kStraightCosThreshold = 0.90;
+constexpr double kSqrt3 = 1.73205080756887729352;
+constexpr uint32_t kDefaultMaxFacets = 4096u;
+
+// CCW neighbor offsets across edges v0->v1..v5->v0 of pointy-top axial hex (q, r).
+constexpr int32_t kHexNbDq[6] = { 0, -1, -1,  0,  1, 1};
+constexpr int32_t kHexNbDr[6] = { 1,  1,  0, -1, -1, 0};
+// Exact integer vertex offsets relative to hex center (2q + r, 3r) in units of (R*sqrt(3)/2, R/2).
+constexpr int32_t kHexVertDx[6] = { 1,  0, -1, -1,  0,  1};
+constexpr int32_t kHexVertDy[6] = { 1,  2,  1, -1, -2, -1};
+
+// Exact even integer hex columns around Earth's 360-deg Web-Mercator circumference:
+// guarantees 0.0 m seam across +/-180 deg and 0.0 m cluster/viewport phase drift globally.
+// Base grid cell matches equatorial H3 scale (~76 m for Res 10), while disk-stamping scales
+// r_merc = r_ground / cos(clamp(lat, -82, +82)) to preserve full H3 connectivity up to 80+ deg N.
+constexpr int32_t sharp_hex_world_cols_for_lod(uint32_t lod) noexcept {
+    switch (lod) {
+        case TV_FOG_UNION_LOD_RES7:
+            return 16520;  // R_grid_merc ~= 1400.6 m
+        case TV_FOG_UNION_LOD_RES8:
+            return 43600;  // R_grid_merc ~= 530.7 m
+        case TV_FOG_UNION_LOD_RES10:
+        default:
+            return 304440; // R_grid_merc ~= 76.00 m (dx_col ~= 131.64 m)
+    }
+}
+
+constexpr double sharp_hex_ground_radius_for_lod(uint32_t lod) noexcept {
+    switch (lod) {
+        case TV_FOG_UNION_LOD_RES7:
+            return 1450.0;
+        case TV_FOG_UNION_LOD_RES8:
+            return 540.0;
+        case TV_FOG_UNION_LOD_RES10:
+        default:
+            return 92.0;
+    }
+}
+
+struct SharpCellStamp {
+    double px;
+    double py;
+    double r_merc_sq;
+    int32_t q0;
+    int32_t r0;
+    int32_t k_hex;
+};
+
+inline double lon_to_merc_m(double lon_deg) noexcept {
+    return (lon_deg / 360.0) * kEarthCircumferenceMercMeters;
+}
+
+inline double merc_m_to_lon(double mx) noexcept {
+    return (mx / kEarthCircumferenceMercMeters) * 360.0;
+}
+
+inline double lat_to_merc_m(double lat_deg) noexcept {
+    const double clamped = std::clamp(lat_deg, -kMaxMercatorLat, kMaxMercatorLat);
+    const double rad = clamped * kDegToRad;
+    return kEarthRadiusMercMeters * std::log(std::tan(0.25 * kPi + 0.5 * rad));
+}
+
+inline double merc_m_to_lat(double my) noexcept {
+    const double lat = (2.0 * std::atan(std::exp(my / kEarthRadiusMercMeters)) - 0.5 * kPi) * kRadToDeg;
+    return std::clamp(lat, -kMaxMercatorLat, kMaxMercatorLat);
+}
+
+inline void pixel_to_axial_hex(double x, double y, double hex_radius, int32_t& out_q, int32_t& out_r) noexcept {
+    const double qf = ((kSqrt3 / 3.0) * x - (1.0 / 3.0) * y) / hex_radius;
+    const double rf = ((2.0 / 3.0) * y) / hex_radius;
+    const double sf = -qf - rf;
+
+    double rq = std::round(qf);
+    double rr = std::round(rf);
+    const double rs = std::round(sf);
+
+    const double q_diff = std::abs(rq - qf);
+    const double r_diff = std::abs(rr - rf);
+    const double s_diff = std::abs(rs - sf);
+
+    if (q_diff > r_diff && q_diff > s_diff) {
+        rq = -rr - rs;
+    } else if (r_diff > s_diff) {
+        rr = -rq - rs;
+    }
+    out_q = static_cast<int32_t>(rq);
+    out_r = static_cast<int32_t>(rr);
+}
+
+struct ViewportCullBounds {
+    double min_lat;
+    double max_lat;
+    double min_lon;
+    double max_lon;
+    bool wraps_lon;
+
+    bool contains_point(double lat, double lon) const noexcept {
+        if (lat < min_lat || lat > max_lat) {
+            return false;
+        }
+        if (wraps_lon) {
+            return lon >= min_lon || lon <= max_lon;
+        }
+        return lon >= min_lon && lon <= max_lon;
+    }
+};
 
 constexpr int64_t kCoordBias = INT64_C(1) << 29;
 constexpr uint64_t kCoordMask = (UINT64_C(1) << 30) - UINT64_C(1);
@@ -141,6 +248,157 @@ inline int64_t pack_edge_key(int32_t ix, int32_t iy, bool vertical) noexcept {
 inline int64_t pack_bucket_key(int32_t bx, int32_t by) noexcept {
     return pack_grid_key(bx, by);
 }
+
+inline int64_t pack_exact_vertex_key(double lat_deg, double lon_deg) noexcept {
+    const double lat = clamp_lat(lat_deg);
+    const double lon = normalize_lon(lon_deg);
+    auto q_lat = static_cast<int32_t>(std::llround(lat * 1000000.0));
+    auto q_lon = static_cast<int32_t>(std::llround(lon * 1000000.0));
+    if (q_lon >= 180000000) {
+        q_lon -= 360000000;
+    } else if (q_lon < -180000000) {
+        q_lon += 360000000;
+    }
+    return pack_grid_key(q_lon, q_lat);
+}
+
+inline uint64_t hash_edge_pair(int64_t u, int64_t v) noexcept {
+    return mix_u64(static_cast<uint64_t>(u) * UINT64_C(0x9e3779b97f4a7c15) ^
+                   mix_u64(static_cast<uint64_t>(v)));
+}
+
+struct ExactEdgeEntry {
+    int64_t u_key;
+    int64_t v_key;
+    double lat_a;
+    double lon_a;
+    double lat_b;
+    double lon_b;
+    uint32_t stamp;
+    uint8_t state; // 0 = empty, 1 = active boundary edge, 2 = cancelled shared edge
+};
+
+// Reusable open-addressing opposite-edge cancellation table for tv_fog_union_build_exact_polygons.
+// Tracks cancelled edges explicitly (state == 2) so duplicate input cells in any order are idempotent.
+struct ExactEdgeCancelTable {
+    std::vector<ExactEdgeEntry> slots;
+    std::vector<uint32_t> touched_slots;
+    uint32_t capacity{0u};
+    uint32_t mask{0u};
+    uint32_t current_stamp{1u};
+    uint32_t used_slots{0u};
+
+    void reset(size_t expected_edges) {
+        const uint32_t req = next_pow2_u32(expected_edges * 2u + 64u);
+        touched_slots.clear();
+        used_slots = 0u;
+        if (capacity < req) {
+            slots.assign(req, ExactEdgeEntry{0, 0, 0.0, 0.0, 0.0, 0.0, 0u, 0u});
+            capacity = req;
+            mask = req - 1u;
+            current_stamp = 1u;
+            return;
+        }
+        ++current_stamp;
+        if (current_stamp == 0u) {
+            for (auto& s : slots) {
+                s.stamp = 0u;
+                s.state = 0u;
+            }
+            current_stamp = 1u;
+        }
+    }
+
+    void rehash(uint32_t new_cap) {
+        std::vector<ExactEdgeEntry> next_slots(new_cap, ExactEdgeEntry{0, 0, 0.0, 0.0, 0.0, 0.0, 0u, 0u});
+        std::vector<uint32_t> next_touched;
+        next_touched.reserve(touched_slots.size());
+        const uint32_t next_mask = new_cap - 1u;
+        uint32_t next_used = 0u;
+
+        for (uint32_t old_idx : touched_slots) {
+            const auto& e = slots[old_idx];
+            if (e.stamp != current_stamp || e.state == 0u) {
+                continue;
+            }
+            uint32_t idx = static_cast<uint32_t>(hash_edge_pair(e.u_key, e.v_key)) & next_mask;
+            while (next_slots[idx].stamp == 1u) {
+                idx = (idx + 1u) & next_mask;
+            }
+            next_slots[idx] = e;
+            next_slots[idx].stamp = 1u;
+            next_touched.push_back(idx);
+            ++next_used;
+        }
+
+        slots.swap(next_slots);
+        touched_slots.swap(next_touched);
+        capacity = new_cap;
+        mask = next_mask;
+        current_stamp = 1u;
+        used_slots = next_used;
+    }
+
+    void insert_slot(
+        int64_t u,
+        int64_t v,
+        double lat_a,
+        double lon_a,
+        double lat_b,
+        double lon_b,
+        uint8_t state
+    ) {
+        if (static_cast<size_t>(used_slots) * 2u + 2u >= static_cast<size_t>(capacity)) {
+            rehash(capacity == 0u ? 1024u : capacity * 2u);
+        }
+        uint32_t idx = static_cast<uint32_t>(hash_edge_pair(u, v)) & mask;
+        while (slots[idx].stamp == current_stamp) {
+            if (slots[idx].u_key == u && slots[idx].v_key == v) {
+                slots[idx].state = state;
+                return;
+            }
+            idx = (idx + 1u) & mask;
+        }
+        slots[idx] = ExactEdgeEntry{u, v, lat_a, lon_a, lat_b, lon_b, current_stamp, state};
+        touched_slots.push_back(idx);
+        ++used_slots;
+    }
+
+    // Returns true if reverse edge (v->u) was active and just cancelled (shared interior facet).
+    bool cancel_or_insert(
+        int64_t u,
+        int64_t v,
+        double lat_a,
+        double lon_a,
+        double lat_b,
+        double lon_b
+    ) {
+        // 1. If (u->v) was already inserted (active or cancelled), this is a duplicate cell edge -> no-op.
+        if (capacity > 0u) {
+            uint32_t fidx = static_cast<uint32_t>(hash_edge_pair(u, v)) & mask;
+            while (slots[fidx].stamp == current_stamp) {
+                if (slots[fidx].u_key == u && slots[fidx].v_key == v && slots[fidx].state != 0u) {
+                    return false;
+                }
+                fidx = (fidx + 1u) & mask;
+            }
+
+            // 2. If opposite edge (v->u) is active, mark both directions cancelled so future duplicates stay idempotent.
+            uint32_t ridx = static_cast<uint32_t>(hash_edge_pair(v, u)) & mask;
+            while (slots[ridx].stamp == current_stamp) {
+                if (slots[ridx].u_key == v && slots[ridx].v_key == u && slots[ridx].state == 1u) {
+                    slots[ridx].state = 2u;
+                    insert_slot(u, v, lat_a, lon_a, lat_b, lon_b, 2u);
+                    return true;
+                }
+                ridx = (ridx + 1u) & mask;
+            }
+        }
+
+        insert_slot(u, v, lat_a, lon_a, lat_b, lon_b, 1u);
+        return false;
+    }
+};
 
 struct Vec2 {
     double x;
@@ -339,6 +597,20 @@ struct FlatKeySet {
         keys[slot] = key;
         stamps[slot] = current_stamp;
         items.push_back(key);
+    }
+
+    bool contains(int64_t key) const noexcept {
+        if (capacity == 0u) {
+            return false;
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(key))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == key) {
+                return true;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        return false;
     }
 };
 
@@ -586,14 +858,16 @@ struct ClusterBucketTable {
         ++key_count;
     }
 
-    int32_t find_head(int64_t bkey) const noexcept {
+    int32_t take_head(int64_t bkey) noexcept {
         if (capacity == 0u) {
             return -1;
         }
         uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(bkey))) & mask;
         while (stamps[slot] == current_stamp) {
             if (keys[slot] == bkey) {
-                return heads[slot];
+                const int32_t h = heads[slot];
+                heads[slot] = -1;
+                return h;
             }
             slot = (slot + 1u) & mask;
         }
@@ -646,37 +920,51 @@ void append_fixed6(std::string& out, double value) {
         out.push_back('0');
         return;
     }
+    char buf[16];
+    char* p = buf;
     if (scaled < 0) {
-        out.push_back('-');
+        *p++ = '-';
         scaled = -scaled;
     }
-    const int64_t int_part = scaled / 1000000;
-    int64_t frac_part = scaled % 1000000;
+    const uint32_t int_part = static_cast<uint32_t>(scaled / 1000000);
+    uint32_t frac_part = static_cast<uint32_t>(scaled % 1000000);
 
-    char int_buf[24];
-    int int_len = 0;
-    int64_t tmp = int_part;
-    do {
-        int_buf[int_len++] = static_cast<char>('0' + (tmp % 10));
-        tmp /= 10;
-    } while (tmp > 0);
-    for (int i = int_len - 1; i >= 0; --i) {
-        out.push_back(int_buf[i]);
+    // int_part is in [0, 180]
+    if (int_part >= 100u) {
+        *p++ = static_cast<char>('0' + (int_part / 100u));
+        *p++ = static_cast<char>('0' + ((int_part / 10u) % 10u));
+        *p++ = static_cast<char>('0' + (int_part % 10u));
+    } else if (int_part >= 10u) {
+        *p++ = static_cast<char>('0' + (int_part / 10u));
+        *p++ = static_cast<char>('0' + (int_part % 10u));
+    } else {
+        *p++ = static_cast<char>('0' + int_part);
     }
-    if (frac_part == 0) {
-        return;
+
+    if (frac_part != 0u) {
+        *p++ = '.';
+        static constexpr char kDig100[201] =
+            "0001020304050607080910111213141516171819"
+            "2021222324252627282930313233343536373839"
+            "4041424344454647484950515253545556575859"
+            "6061626364656667686970717273747576777879"
+            "8081828384858687888990919293949596979899";
+        const uint32_t hi = frac_part / 10000u;
+        const uint32_t rem = frac_part - hi * 10000u;
+        const uint32_t mid = rem / 100u;
+        const uint32_t lo = rem - mid * 100u;
+        p[0] = kDig100[static_cast<size_t>(hi) * 2u];
+        p[1] = kDig100[static_cast<size_t>(hi) * 2u + 1u];
+        p[2] = kDig100[static_cast<size_t>(mid) * 2u];
+        p[3] = kDig100[static_cast<size_t>(mid) * 2u + 1u];
+        p[4] = kDig100[static_cast<size_t>(lo) * 2u];
+        p[5] = kDig100[static_cast<size_t>(lo) * 2u + 1u];
+        p += 6;
+        while (p[-1] == '0') {
+            --p;
+        }
     }
-    out.push_back('.');
-    char frac_buf[6];
-    for (int i = 5; i >= 0; --i) {
-        frac_buf[i] = static_cast<char>('0' + (frac_part % 10));
-        frac_part /= 10;
-    }
-    int frac_len = 6;
-    while (frac_len > 0 && frac_buf[frac_len - 1] == '0') {
-        --frac_len;
-    }
-    out.append(frac_buf, static_cast<size_t>(frac_len));
+    out.append(buf, static_cast<size_t>(p - buf));
 }
 
 } // namespace
@@ -686,6 +974,9 @@ struct tv_fog_union_t {
     std::vector<SpatialBucket> buckets;
     std::vector<PrivacyCircle> privacy_circles;
     uint32_t last_resolved_lod{TV_FOG_UNION_LOD_AUTO};
+    uint32_t style{TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH};
+    uint32_t max_facets{kDefaultMaxFacets};
+    bool last_emit_geojson{false};
 
     // Reusable heap scratch arenas (zero large stack arrays, zero steady-state allocations).
     std::vector<GeoPt> active_points;
@@ -699,6 +990,12 @@ struct tv_fog_union_t {
 
     FogSdfHashGrid sdf_grid;
     FlatKeySet active_squares;
+    FlatKeySet occupied_hexes;
+    ExactEdgeCancelTable exact_edge_cancel;
+    std::vector<uint8_t> dense_hex_grid;
+    std::vector<SharpCellStamp> sharp_cell_stamps;
+    std::vector<int32_t> sharp_hex_qs;
+    std::vector<int32_t> sharp_hex_rs;
     DirectedEdgeTable edge_table;
     std::vector<Vec2> raw_loop;
     std::vector<Vec2> half_a;
@@ -721,13 +1018,15 @@ struct tv_fog_union_t {
     std::vector<double> ring_abs_area;
     std::vector<int32_t> ring_parent;
 
-    // Reusable output buffers referenced by tv_fog_union_view_t.
+    // Reusable output buffers referenced by tv_fog_union_view_t & tv_fog_union_facets_view_t.
     std::vector<double> out_coords_lat_lon;
     std::vector<uint32_t> out_ring_starts;
     std::vector<uint32_t> out_ring_counts;
     std::vector<uint8_t> out_ring_kinds;
+    std::vector<double> out_facet_segments;
     std::string mask_geojson;
     std::string frontier_geojson;
+    std::string facets_geojson;
 
     uint32_t resolve_lod(double zoom, uint32_t lod_override) noexcept {
         if (lod_override != TV_FOG_UNION_LOD_AUTO) {
@@ -1154,108 +1453,462 @@ struct tv_fog_union_t {
                 unwrapped_geo.push_back(GeoPt{lat, lon});
             }
 
-            auto append_closed_geo_ring = [this, kind](const std::vector<GeoPt>& ring) {
-                if (ring.size() < 3u) {
-                    return;
-                }
-                double geo_area2 = 0.0;
-                const size_t m = ring.size();
-                for (size_t k = 0u; k < m; ++k) {
-                    const GeoPt& a = ring[k];
-                    const GeoPt& b = ring[(k + 1u) == m ? 0u : (k + 1u)];
-                    geo_area2 += a.lon * b.lat - b.lon * a.lat;
-                }
-                if (std::abs(geo_area2) < 1e-13) {
-                    return;
-                }
-                const auto start_pair_idx = static_cast<uint32_t>(out_coords_lat_lon.size() / 2u);
-                const auto pt_count = static_cast<uint32_t>(m + 1u);
-                out_coords_lat_lon.reserve(out_coords_lat_lon.size() + static_cast<size_t>(pt_count) * 2u);
-                for (const GeoPt& g : ring) {
-                    out_coords_lat_lon.push_back(g.lat);
-                    out_coords_lat_lon.push_back(std::clamp(g.lon, -180.0, 180.0));
-                }
-                out_coords_lat_lon.push_back(ring[0u].lat);
-                out_coords_lat_lon.push_back(std::clamp(ring[0u].lon, -180.0, 180.0));
-                out_ring_starts.push_back(start_pair_idx);
-                out_ring_counts.push_back(pt_count);
-                out_ring_kinds.push_back(kind);
-            };
+            emit_unwrapped_geo_ring(unwrapped_geo, min_unwrapped_lon, max_unwrapped_lon, kind);
+        }
+    }
 
-            auto clip_vertical = [](const std::vector<GeoPt>& in, double split_lon, bool keep_left,
-                                    double lon_shift, std::vector<GeoPt>& out) {
-                out.clear();
-                const size_t m = in.size();
-                if (m < 3u) {
+    void emit_unwrapped_geo_ring(
+        std::vector<GeoPt>& ring_geo,
+        double min_unwrapped_lon,
+        double max_unwrapped_lon,
+        uint8_t kind
+    ) {
+        auto append_closed_geo_ring = [this, kind](const std::vector<GeoPt>& ring) {
+            if (ring.size() < 3u) {
+                return;
+            }
+            double geo_area2 = 0.0;
+            const size_t m = ring.size();
+            for (size_t k = 0u; k < m; ++k) {
+                const GeoPt& a = ring[k];
+                const GeoPt& b = ring[(k + 1u) == m ? 0u : (k + 1u)];
+                geo_area2 += a.lon * b.lat - b.lon * a.lat;
+            }
+            if (std::abs(geo_area2) < 1e-13) {
+                return;
+            }
+            const auto start_pair_idx = static_cast<uint32_t>(out_coords_lat_lon.size() / 2u);
+            const auto pt_count = static_cast<uint32_t>(m + 1u);
+            out_coords_lat_lon.reserve(out_coords_lat_lon.size() + static_cast<size_t>(pt_count) * 2u);
+            for (const GeoPt& g : ring) {
+                out_coords_lat_lon.push_back(g.lat);
+                out_coords_lat_lon.push_back(std::clamp(g.lon, -180.0, 180.0));
+            }
+            out_coords_lat_lon.push_back(ring[0u].lat);
+            out_coords_lat_lon.push_back(std::clamp(ring[0u].lon, -180.0, 180.0));
+            out_ring_starts.push_back(start_pair_idx);
+            out_ring_counts.push_back(pt_count);
+            out_ring_kinds.push_back(kind);
+        };
+
+        auto clip_vertical = [](const std::vector<GeoPt>& in, double split_lon, bool keep_left,
+                                double lon_shift, std::vector<GeoPt>& out) {
+            out.clear();
+            const size_t m = in.size();
+            if (m < 3u) {
+                return;
+            }
+            out.reserve(m + 4u);
+            auto push_unique = [&out](GeoPt p) {
+                if (!out.empty() &&
+                    std::abs(out.back().lat - p.lat) < 1e-11 &&
+                    std::abs(out.back().lon - p.lon) < 1e-11) {
                     return;
                 }
-                out.reserve(m + 4u);
-                auto push_unique = [&out](GeoPt p) {
-                    if (!out.empty() &&
-                        std::abs(out.back().lat - p.lat) < 1e-11 &&
-                        std::abs(out.back().lon - p.lon) < 1e-11) {
-                        return;
-                    }
-                    out.push_back(p);
+                out.push_back(p);
+            };
+            for (size_t k = 0u; k < m; ++k) {
+                const GeoPt& a = in[k];
+                const GeoPt& b = in[(k + 1u) == m ? 0u : (k + 1u)];
+                const bool in_a = keep_left ? (a.lon <= split_lon) : (a.lon >= split_lon);
+                const bool in_b = keep_left ? (b.lon <= split_lon) : (b.lon >= split_lon);
+                auto intersect = [&]() noexcept -> GeoPt {
+                    const double denom = b.lon - a.lon;
+                    const double t = (std::abs(denom) > 1e-12)
+                        ? std::clamp((split_lon - a.lon) / denom, 0.0, 1.0)
+                        : 0.5;
+                    return GeoPt{a.lat + t * (b.lat - a.lat), split_lon + lon_shift};
                 };
-                for (size_t k = 0u; k < m; ++k) {
-                    const GeoPt& a = in[k];
-                    const GeoPt& b = in[(k + 1u) == m ? 0u : (k + 1u)];
-                    const bool in_a = keep_left ? (a.lon <= split_lon) : (a.lon >= split_lon);
-                    const bool in_b = keep_left ? (b.lon <= split_lon) : (b.lon >= split_lon);
-                    auto intersect = [&]() noexcept -> GeoPt {
-                        const double denom = b.lon - a.lon;
-                        const double t = (std::abs(denom) > 1e-12)
-                            ? std::clamp((split_lon - a.lon) / denom, 0.0, 1.0)
-                            : 0.5;
-                        return GeoPt{a.lat + t * (b.lat - a.lat), split_lon + lon_shift};
-                    };
-                    if (in_a && in_b) {
-                        push_unique(GeoPt{b.lat, b.lon + lon_shift});
-                    } else if (in_a && !in_b) {
-                        push_unique(intersect());
-                    } else if (!in_a && in_b) {
-                        push_unique(intersect());
-                        push_unique(GeoPt{b.lat, b.lon + lon_shift});
-                    }
+                if (in_a && in_b) {
+                    push_unique(GeoPt{b.lat, b.lon + lon_shift});
+                } else if (in_a && !in_b) {
+                    push_unique(intersect());
+                } else if (!in_a && in_b) {
+                    push_unique(intersect());
+                    push_unique(GeoPt{b.lat, b.lon + lon_shift});
                 }
-                if (out.size() >= 2u &&
-                    std::abs(out.front().lat - out.back().lat) < 1e-11 &&
-                    std::abs(out.front().lon - out.back().lon) < 1e-11) {
-                    out.pop_back();
-                }
-            };
+            }
+            if (out.size() >= 2u &&
+                std::abs(out.front().lat - out.back().lat) < 1e-11 &&
+                std::abs(out.front().lon - out.back().lon) < 1e-11) {
+                out.pop_back();
+            }
+        };
 
-            if (min_unwrapped_lon >= -180.0 && max_unwrapped_lon <= 180.0) {
-                append_closed_geo_ring(unwrapped_geo);
-            } else if (min_unwrapped_lon >= 180.0 || max_unwrapped_lon <= -180.0) {
-                for (auto& g : unwrapped_geo) {
-                    g.lon = normalize_lon(g.lon);
+        // Shift whole ring uniformly by integer +/-360 deg turns so vertices touching exact +/-180.0 deg
+        // never tear across the globe (normalize_lon() per vertex would split 180.0 -> 180.0006 by 360 deg).
+        double shift = 0.0;
+        while (min_unwrapped_lon + shift >= 180.0) {
+            shift -= 360.0;
+        }
+        while (max_unwrapped_lon + shift <= -180.0) {
+            shift += 360.0;
+        }
+        if (shift != 0.0) {
+            for (auto& g : ring_geo) {
+                g.lon += shift;
+            }
+            min_unwrapped_lon += shift;
+            max_unwrapped_lon += shift;
+        }
+
+        if (min_unwrapped_lon >= -180.0 && max_unwrapped_lon <= 180.0) {
+            append_closed_geo_ring(ring_geo);
+        } else {
+            // RFC 7946 §3.1.9: split rings straddling the antimeridian (+/-180 deg) cleanly.
+            if (min_unwrapped_lon < -180.0) {
+                for (auto& g : ring_geo) {
+                    g.lon += 360.0;
                 }
-                append_closed_geo_ring(unwrapped_geo);
+            }
+            clip_vertical(ring_geo, 180.0, true, 0.0, clipped_geo);
+            append_closed_geo_ring(clipped_geo);
+            clip_vertical(ring_geo, 180.0, false, -360.0, clipped_geo);
+            append_closed_geo_ring(clipped_geo);
+        }
+    }
+
+    void append_facet_segment(
+        double lat0,
+        double lon0_unwrapped,
+        double lat1,
+        double lon1_unwrapped,
+        const ViewportCullBounds& vp
+    ) {
+        const uint32_t limit = max_facets == 0u ? kDefaultMaxFacets : max_facets;
+        if (out_facet_segments.size() / 4u >= static_cast<size_t>(limit)) {
+            return;
+        }
+        auto emit_clipped = [&](double la0, double lo0, double la1, double lo1) {
+            if (out_facet_segments.size() / 4u >= static_cast<size_t>(limit)) {
+                return;
+            }
+            const double c_lo0 = std::clamp(lo0, -180.0, 180.0);
+            const double c_lo1 = std::clamp(lo1, -180.0, 180.0);
+            if (!vp.contains_point(la0, c_lo0) && !vp.contains_point(la1, c_lo1)) {
+                return;
+            }
+            out_facet_segments.push_back(la0);
+            out_facet_segments.push_back(c_lo0);
+            out_facet_segments.push_back(la1);
+            out_facet_segments.push_back(c_lo1);
+        };
+
+        double lo0 = lon0_unwrapped;
+        double lo1 = lon1_unwrapped;
+        double lo_min = std::min(lo0, lo1);
+        double lo_max = std::max(lo0, lo1);
+        while (lo_min >= 180.0) {
+            lo0 -= 360.0;
+            lo1 -= 360.0;
+            lo_min -= 360.0;
+            lo_max -= 360.0;
+        }
+        while (lo_max <= -180.0) {
+            lo0 += 360.0;
+            lo1 += 360.0;
+            lo_min += 360.0;
+            lo_max += 360.0;
+        }
+
+        if (lo_min >= -180.0 && lo_max <= 180.0) {
+            emit_clipped(lat0, lo0, lat1, lo1);
+        } else {
+            double a_lo = lo0;
+            double b_lo = lo1;
+            if (lo_min < -180.0) {
+                a_lo += 360.0;
+                b_lo += 360.0;
+            }
+            const double denom = b_lo - a_lo;
+            const double t = (std::abs(denom) > 1e-12)
+                ? std::clamp((180.0 - a_lo) / denom, 0.0, 1.0)
+                : 0.5;
+            const double mid_lat = lat0 + t * (lat1 - lat0);
+            if (a_lo <= 180.0) {
+                emit_clipped(lat0, a_lo, mid_lat, 180.0);
+                emit_clipped(mid_lat, -180.0, lat1, b_lo - 360.0);
             } else {
-                // RFC 7946 §3.1.9: split rings straddling the antimeridian (+/-180 deg) cleanly.
-                if (min_unwrapped_lon < -180.0) {
-                    for (auto& g : unwrapped_geo) {
-                        g.lon += 360.0;
-                    }
-                }
-                clip_vertical(unwrapped_geo, 180.0, true, 0.0, clipped_geo);
-                append_closed_geo_ring(clipped_geo);
-                clip_vertical(unwrapped_geo, 180.0, false, -360.0, clipped_geo);
-                append_closed_geo_ring(clipped_geo);
+                emit_clipped(lat0, a_lo - 360.0, mid_lat, -180.0);
+                emit_clipped(mid_lat, 180.0, lat1, b_lo);
             }
         }
     }
 
-    void cluster_and_extract(const LodParams& params) {
+    void process_cluster_sharp_hex(
+        const std::vector<GeoPt>& cluster,
+        uint32_t lod,
+        const ViewportCullBounds& vp
+    ) {
+        if (cluster.empty()) {
+            return;
+        }
+        double min_lon = cluster[0u].lon;
+        double max_lon = cluster[0u].lon;
+        for (const auto& pt : cluster) {
+            min_lon = std::min(min_lon, pt.lon);
+            max_lon = std::max(max_lon, pt.lon);
+        }
+        const bool straddles_antimeridian = (max_lon - min_lon) > 180.0;
+
+        // Fixed global Web-Mercator hex lattice anchored at (0, 0) with exact even integer world columns:
+        // cluster composition or viewport never shifts hex phase (0.0 m drift across degree boundaries).
+        // Each point stamps all lattice hexes within its metric ground disk r_merc = r_ground / cos(lat),
+        // preserving 100% connectivity for real H3 neighbors from 0 deg to 80+ deg N without equatorial bloat.
+        const int32_t world_cols = sharp_hex_world_cols_for_lod(lod);
+        const double dx_col = kEarthCircumferenceMercMeters / static_cast<double>(world_cols);
+        const double hex_radius = dx_col / kSqrt3;
+        const double u_x = dx_col * 0.5;
+        const double u_y = hex_radius * 0.5;
+        const double row_step_y = 1.5 * hex_radius;
+        const double inv_row_step = 1.0 / row_step_y;
+        const double r_ground_m = sharp_hex_ground_radius_for_lod(lod);
+
+        int32_t min_q = std::numeric_limits<int32_t>::max();
+        int32_t max_q = std::numeric_limits<int32_t>::min();
+        int32_t min_r = std::numeric_limits<int32_t>::max();
+        int32_t max_r = std::numeric_limits<int32_t>::min();
+
+        sharp_cell_stamps.resize(cluster.size());
+        for (size_t i = 0u; i < cluster.size(); ++i) {
+            const auto& c = cluster[i];
+            const double lon_unwrapped = (straddles_antimeridian && c.lon < 0.0) ? (c.lon + 360.0) : c.lon;
+            const double px = lon_to_merc_m(lon_unwrapped);
+            const double py = lat_to_merc_m(c.lat);
+            int32_t q0 = 0;
+            int32_t r0 = 0;
+            pixel_to_axial_hex(px, py, hex_radius, q0, r0);
+
+            const double clamped_lat = std::clamp(c.lat, -82.0, 82.0);
+            const double cos_lat = std::cos(clamped_lat * kDegToRad);
+            const double r_merc = r_ground_m / cos_lat;
+            const int32_t k_hex = std::clamp(
+                static_cast<int32_t>(std::floor((r_merc + hex_radius) * inv_row_step)),
+                0,
+                8
+            );
+            sharp_cell_stamps[i] = SharpCellStamp{px, py, r_merc * r_merc, q0, r0, k_hex};
+            min_q = std::min(min_q, q0 - k_hex);
+            max_q = std::max(max_q, q0 + k_hex);
+            min_r = std::min(min_r, r0 - k_hex);
+            max_r = std::max(max_r, r0 + k_hex);
+        }
+
+        const int64_t span_q = static_cast<int64_t>(max_q) - static_cast<int64_t>(min_q) + 3;
+        const int64_t span_r = static_cast<int64_t>(max_r) - static_cast<int64_t>(min_r) + 3;
+        const bool use_dense_grid = (span_q > 0 && span_r > 0 && span_q * span_r <= 1048576);
+        const uint32_t facet_limit = max_facets == 0u ? kDefaultMaxFacets : max_facets;
+
+        if (use_dense_grid) {
+            const auto stride_q = static_cast<size_t>(span_q);
+            const size_t grid_sz = stride_q * static_cast<size_t>(span_r);
+            dense_hex_grid.assign(grid_sz, 0u);
+            const int32_t q_base = min_q - 1;
+            const int32_t r_base = min_r - 1;
+
+            sharp_hex_qs.clear();
+            sharp_hex_rs.clear();
+            sharp_hex_qs.reserve(std::min<size_t>(grid_sz, cluster.size() * 8u + 32u));
+            sharp_hex_rs.reserve(std::min<size_t>(grid_sz, cluster.size() * 8u + 32u));
+
+            for (const auto& st : sharp_cell_stamps) {
+                for (int32_t dq = -st.k_hex; dq <= st.k_hex; ++dq) {
+                    const int32_t dr_lo = std::max(-st.k_hex, -st.k_hex - dq);
+                    const int32_t dr_hi = std::min(st.k_hex, st.k_hex - dq);
+                    const int32_t q = st.q0 + dq;
+                    const size_t col_off = static_cast<size_t>(q - q_base);
+                    for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
+                        const int32_t r = st.r0 + dr;
+                        const size_t idx = static_cast<size_t>(r - r_base) * stride_q + col_off;
+                        if (dense_hex_grid[idx] != 0u) {
+                            continue;
+                        }
+                        if (dq != 0 || dr != 0) {
+                            const double hx = dx_col * (static_cast<double>(q) + 0.5 * static_cast<double>(r));
+                            const double hy = row_step_y * static_cast<double>(r);
+                            const double ddx = hx - st.px;
+                            const double ddy = hy - st.py;
+                            if (ddx * ddx + ddy * ddy > st.r_merc_sq) {
+                                continue;
+                            }
+                        }
+                        dense_hex_grid[idx] = 1u;
+                        sharp_hex_qs.push_back(q);
+                        sharp_hex_rs.push_back(r);
+                    }
+                }
+            }
+
+            const size_t unique_count = sharp_hex_qs.size();
+            edge_table.reset(unique_count + 64u);
+            for (size_t i = 0u; i < unique_count; ++i) {
+                const int32_t q = sharp_hex_qs[i];
+                const int32_t r = sharp_hex_rs[i];
+                const int32_t cx = 2 * q + r;
+                const int32_t cy = 3 * r;
+                const size_t row_off = static_cast<size_t>(r - r_base) * stride_q;
+                const size_t col_off = static_cast<size_t>(q - q_base);
+
+                for (int e = 0; e < 6; ++e) {
+                    const size_t nb_idx =
+                        static_cast<size_t>(static_cast<ptrdiff_t>(row_off) + static_cast<ptrdiff_t>(kHexNbDr[e]) * static_cast<ptrdiff_t>(stride_q)) +
+                        static_cast<size_t>(static_cast<ptrdiff_t>(col_off) + static_cast<ptrdiff_t>(kHexNbDq[e]));
+                    const int32_t v0x = cx + kHexVertDx[e];
+                    const int32_t v0y = cy + kHexVertDy[e];
+                    const int32_t next_e = (e == 5) ? 0 : (e + 1);
+                    const int32_t v1x = cx + kHexVertDx[next_e];
+                    const int32_t v1y = cy + kHexVertDy[next_e];
+                    const Vec2 p0{static_cast<double>(v0x) * u_x, static_cast<double>(v0y) * u_y};
+                    const Vec2 p1{static_cast<double>(v1x) * u_x, static_cast<double>(v1y) * u_y};
+
+                    if (dense_hex_grid[nb_idx] == 0u) {
+                        edge_table.add_edge(
+                            pack_grid_key(v0x, v0y),
+                            pack_grid_key(v1x, v1y),
+                            p0,
+                            p1
+                        );
+                    } else if ((e == 0 || e == 1 || e == 5) &&
+                               (out_facet_segments.size() / 4u < static_cast<size_t>(facet_limit))) {
+                        const double lat0 = merc_m_to_lat(p0.y);
+                        const double lon0 = merc_m_to_lon(p0.x);
+                        const double lat1 = merc_m_to_lat(p1.y);
+                        const double lon1 = merc_m_to_lon(p1.x);
+                        append_facet_segment(lat0, lon0, lat1, lon1, vp);
+                    }
+                }
+            }
+        } else {
+            occupied_hexes.reset(cluster.size() * 4u + 32u);
+            for (const auto& st : sharp_cell_stamps) {
+                for (int32_t dq = -st.k_hex; dq <= st.k_hex; ++dq) {
+                    const int32_t dr_lo = std::max(-st.k_hex, -st.k_hex - dq);
+                    const int32_t dr_hi = std::min(st.k_hex, st.k_hex - dq);
+                    const int32_t q = st.q0 + dq;
+                    for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
+                        const int32_t r = st.r0 + dr;
+                        if (dq != 0 || dr != 0) {
+                            const double hx = dx_col * (static_cast<double>(q) + 0.5 * static_cast<double>(r));
+                            const double hy = row_step_y * static_cast<double>(r);
+                            const double ddx = hx - st.px;
+                            const double ddy = hy - st.py;
+                            if (ddx * ddx + ddy * ddy > st.r_merc_sq) {
+                                continue;
+                            }
+                        }
+                        occupied_hexes.insert(pack_grid_key(q, r));
+                    }
+                }
+            }
+
+            edge_table.reset(occupied_hexes.items.size() + 64u);
+            for (int64_t hkey : occupied_hexes.items) {
+                int32_t q = 0;
+                int32_t r = 0;
+                unpack_grid_key(hkey, q, r);
+                const int32_t cx = 2 * q + r;
+                const int32_t cy = 3 * r;
+
+                for (int e = 0; e < 6; ++e) {
+                    const int64_t nb_key = pack_grid_key(q + kHexNbDq[e], r + kHexNbDr[e]);
+                    const int32_t v0x = cx + kHexVertDx[e];
+                    const int32_t v0y = cy + kHexVertDy[e];
+                    const int32_t next_e = (e == 5) ? 0 : (e + 1);
+                    const int32_t v1x = cx + kHexVertDx[next_e];
+                    const int32_t v1y = cy + kHexVertDy[next_e];
+
+                    const Vec2 p0{static_cast<double>(v0x) * u_x, static_cast<double>(v0y) * u_y};
+                    const Vec2 p1{static_cast<double>(v1x) * u_x, static_cast<double>(v1y) * u_y};
+
+                    if (!occupied_hexes.contains(nb_key)) {
+                        edge_table.add_edge(
+                            pack_grid_key(v0x, v0y),
+                            pack_grid_key(v1x, v1y),
+                            p0,
+                            p1
+                        );
+                    } else if ((e == 0 || e == 1 || e == 5) &&
+                               (out_facet_segments.size() / 4u < static_cast<size_t>(facet_limit))) {
+                        const double lat0 = merc_m_to_lat(p0.y);
+                        const double lon0 = merc_m_to_lon(p0.x);
+                        const double lat1 = merc_m_to_lat(p1.y);
+                        const double lon1 = merc_m_to_lon(p1.x);
+                        append_facet_segment(lat0, lon0, lat1, lon1, vp);
+                    }
+                }
+            }
+        }
+
+        const size_t max_steps = std::max<size_t>(20000u, edge_table.edges.size() + 4u);
+        for (size_t e_idx = 0u; e_idx < edge_table.edges.size(); ++e_idx) {
+            if (edge_table.edges[e_idx].used != 0u) {
+                continue;
+            }
+            edge_table.edges[e_idx].used = 1u;
+            const int64_t start_key = edge_table.edges[e_idx].start_key;
+            int64_t curr_key = edge_table.edges[e_idx].end_key;
+
+            raw_loop.clear();
+            raw_loop.push_back(edge_table.edges[e_idx].start_pt);
+            size_t steps = 0u;
+            while (curr_key != start_key && steps < max_steps) {
+                const int32_t next_idx = edge_table.pop_unused(curr_key);
+                if (next_idx < 0) {
+                    break;
+                }
+                const auto& ne = edge_table.edges[static_cast<size_t>(next_idx)];
+                raw_loop.push_back(ne.start_pt);
+                curr_key = ne.end_key;
+                ++steps;
+            }
+            if (curr_key != start_key || raw_loop.size() < 3u) {
+                continue;
+            }
+
+            // ZERO Chaikin, ZERO DP simplification: preserve exact 120-deg hex vertices.
+            const double area = signed_area_2d(raw_loop);
+            if (std::abs(area) < 1.0) {
+                continue;
+            }
+            const uint8_t kind = area >= 0.0
+                ? static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)
+                : static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND);
+
+            unwrapped_geo.clear();
+            unwrapped_geo.reserve(raw_loop.size());
+            double min_unwrapped_lon = std::numeric_limits<double>::infinity();
+            double max_unwrapped_lon = -std::numeric_limits<double>::infinity();
+            for (const Vec2& pt : raw_loop) {
+                const double lat = merc_m_to_lat(pt.y);
+                const double lon = merc_m_to_lon(pt.x);
+                min_unwrapped_lon = std::min(min_unwrapped_lon, lon);
+                max_unwrapped_lon = std::max(max_unwrapped_lon, lon);
+                unwrapped_geo.push_back(GeoPt{lat, lon});
+            }
+            emit_unwrapped_geo_ring(unwrapped_geo, min_unwrapped_lon, max_unwrapped_lon, kind);
+        }
+    }
+
+    void cluster_and_extract(
+        const LodParams& params,
+        uint32_t lod,
+        const ViewportCullBounds& vp
+    ) {
         const size_t n = active_points.size();
         if (n == 0u) {
             return;
         }
+        auto run_cluster = [&](const std::vector<GeoPt>& c_pts) {
+            if (style == static_cast<uint32_t>(TV_FOG_UNION_STYLE_SHARP_HEX)) {
+                process_cluster_sharp_hex(c_pts, lod, vp);
+            } else {
+                process_cluster(c_pts, params);
+            }
+        };
+
         if (n == 1u) {
             cluster_pts.assign(1u, active_points[0u]);
-            process_cluster(cluster_pts, params);
+            run_cluster(cluster_pts);
             return;
         }
 
@@ -1294,20 +1947,26 @@ struct tv_fog_union_t {
             cluster_visited[start] = 1u;
             cluster_pts.clear();
 
+            int32_t cached_by = std::numeric_limits<int32_t>::min();
+            int32_t cached_dx_radius = 1;
             while (head < tail) {
                 const auto idx = static_cast<size_t>(cluster_queue[head++]);
                 cluster_pts.push_back(active_points[idx]);
                 const int32_t bx = pt_bx[idx];
                 const int32_t by = pt_by[idx];
-                const double cos_lat = std::max(0.05, std::cos(active_points[idx].lat * kDegToRad));
-                const double reach_lon_deg = metric_reach_m / (kMetersPerDegLat * cos_lat);
-                int32_t dx_radius = std::max<int32_t>(
-                    1,
-                    static_cast<int32_t>(std::ceil(reach_lon_deg * inv_lon))
-                );
-                if (lon_bucket_wrap > 0 && dx_radius > lon_bucket_wrap / 2) {
-                    dx_radius = lon_bucket_wrap / 2;
+                if (by != cached_by) {
+                    cached_by = by;
+                    const double cos_lat = std::max(0.05, std::cos(active_points[idx].lat * kDegToRad));
+                    const double reach_lon_deg = metric_reach_m / (kMetersPerDegLat * cos_lat);
+                    cached_dx_radius = std::max<int32_t>(
+                        1,
+                        static_cast<int32_t>(std::ceil(reach_lon_deg * inv_lon))
+                    );
+                    if (lon_bucket_wrap > 0 && cached_dx_radius > lon_bucket_wrap / 2) {
+                        cached_dx_radius = lon_bucket_wrap / 2;
+                    }
                 }
+                const int32_t dx_radius = cached_dx_radius;
                 for (int32_t dy = -1; dy <= 1; ++dy) {
                     for (int32_t dx = -dx_radius; dx <= dx_radius; ++dx) {
                         int32_t nbx = bx + dx;
@@ -1317,7 +1976,7 @@ struct tv_fog_union_t {
                                 nbx += lon_bucket_wrap;
                             }
                         }
-                        int32_t curr = cluster_table.find_head(pack_grid_key(nbx, by + dy));
+                        int32_t curr = cluster_table.take_head(pack_grid_key(nbx, by + dy));
                         while (curr >= 0) {
                             const auto u = static_cast<size_t>(curr);
                             if (cluster_visited[u] == 0u) {
@@ -1329,7 +1988,7 @@ struct tv_fog_union_t {
                     }
                 }
             }
-            process_cluster(cluster_pts, params);
+            run_cluster(cluster_pts);
         }
     }
 
@@ -1570,6 +2229,35 @@ struct tv_fog_union_t {
             }
         }
         frontier_geojson.append("]}");
+
+        facets_geojson.clear();
+        const size_t seg_count = out_facet_segments.size() / 4u;
+        const size_t approx_facet_bytes = seg_count * 96u + 64u;
+        if (facets_geojson.capacity() < approx_facet_bytes) {
+            facets_geojson.reserve(approx_facet_bytes);
+        }
+        facets_geojson.append("{\"type\":\"FeatureCollection\",\"features\":[");
+        for (size_t s = 0u; s < seg_count; ++s) {
+            if (s > 0u) {
+                facets_geojson.push_back(',');
+            }
+            const double lat0 = out_facet_segments[s * 4u];
+            const double lon0 = out_facet_segments[s * 4u + 1u];
+            const double lat1 = out_facet_segments[s * 4u + 2u];
+            const double lon1 = out_facet_segments[s * 4u + 3u];
+            facets_geojson.append(
+                "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[["
+            );
+            append_fixed6(facets_geojson, lon0);
+            facets_geojson.push_back(',');
+            append_fixed6(facets_geojson, lat0);
+            facets_geojson.append("],[");
+            append_fixed6(facets_geojson, lon1);
+            facets_geojson.push_back(',');
+            append_fixed6(facets_geojson, lat1);
+            facets_geojson.append("]]}}");
+        }
+        facets_geojson.append("]}");
     }
 };
 
@@ -1725,7 +2413,18 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
         handle->out_ring_starts.clear();
         handle->out_ring_counts.clear();
         handle->out_ring_kinds.clear();
+        handle->out_facet_segments.clear();
+        handle->facets_geojson.clear();
+        handle->last_emit_geojson = (query->emit_geojson != 0u);
         handle->active_points.clear();
+
+        const ViewportCullBounds vp_cull{
+            clamp_lat(query->min_lat),
+            clamp_lat(query->max_lat),
+            normalize_lon(query->min_lon),
+            normalize_lon(query->max_lon),
+            (query->min_lon > query->max_lon)
+        };
 
         if (!handle->buckets.empty()) {
             const double guard_m = kGuardBandMeters + params.radius_m * 1.5;
@@ -1865,7 +2564,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
             }
 
             if (!handle->active_points.empty()) {
-                handle->cluster_and_extract(params);
+                handle->cluster_and_extract(params, lod, vp_cull);
             }
         }
 
@@ -1893,6 +2592,299 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
         out_view->build_time_us = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
         );
+        return TV_FOG_OK;
+    } catch (...) {
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_style(
+    tv_fog_union_t* handle,
+    uint32_t style
+) {
+    if (handle == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    if (style > static_cast<uint32_t>(TV_FOG_UNION_STYLE_SHARP_HEX)) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    handle->style = style;
+    return TV_FOG_OK;
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_max_facets(
+    tv_fog_union_t* handle,
+    uint32_t max_facets
+) {
+    if (handle == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    handle->max_facets = max_facets == 0u ? kDefaultMaxFacets : max_facets;
+    return TV_FOG_OK;
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_get_facets(
+    const tv_fog_union_t* handle,
+    tv_fog_union_facets_view_t* out_facets
+) {
+    if (handle == nullptr || out_facets == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    *out_facets = tv_fog_union_facets_view_t{};
+    out_facets->facet_segments_lat_lon =
+        handle->out_facet_segments.empty() ? nullptr : handle->out_facet_segments.data();
+    out_facets->facet_segment_count =
+        static_cast<uint32_t>(handle->out_facet_segments.size() / 4u);
+    if (handle->last_emit_geojson) {
+        out_facets->facets_geojson_utf8 = handle->facets_geojson.c_str();
+        out_facets->facets_geojson_len = handle->facets_geojson.size();
+    }
+    return TV_FOG_OK;
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
+    tv_fog_union_t* handle,
+    const double* vertex_lats_deg,
+    const double* vertex_lons_deg,
+    const uint32_t* cell_vertex_offsets,
+    uint32_t cell_count,
+    const tv_fog_viewport_bbox_t* viewport_opt,
+    tv_fog_union_view_t* out_view
+) {
+    if (handle == nullptr || out_view == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    *out_view = tv_fog_union_view_t{};
+
+    if (cell_count > 0u &&
+        (vertex_lats_deg == nullptr || vertex_lons_deg == nullptr || cell_vertex_offsets == nullptr)) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+
+    ViewportCullBounds vp_cull{-90.0, 90.0, -180.0, 180.0, false};
+    if (viewport_opt != nullptr) {
+        if (!std::isfinite(viewport_opt->min_lat) || !std::isfinite(viewport_opt->max_lat) ||
+            !std::isfinite(viewport_opt->min_lon) || !std::isfinite(viewport_opt->max_lon) ||
+            viewport_opt->min_lat < -90.0 || viewport_opt->max_lat > 90.0 ||
+            viewport_opt->min_lat > viewport_opt->max_lat ||
+            viewport_opt->min_lon < -180.0 || viewport_opt->min_lon > 180.0 ||
+            viewport_opt->max_lon < -180.0 || viewport_opt->max_lon > 180.0) {
+            return TV_FOG_ERR_INVALID_ARG;
+        }
+        vp_cull = ViewportCullBounds{
+            clamp_lat(viewport_opt->min_lat),
+            clamp_lat(viewport_opt->max_lat),
+            normalize_lon(viewport_opt->min_lon),
+            normalize_lon(viewport_opt->max_lon),
+            (viewport_opt->min_lon > viewport_opt->max_lon)
+        };
+    }
+
+    // Validate monotonic offsets and per-cell vertex count in [3, 16] before mutating handle arenas.
+    for (uint32_t c = 0u; c < cell_count; ++c) {
+        const uint32_t off0 = cell_vertex_offsets[c];
+        const uint32_t off1 = cell_vertex_offsets[static_cast<size_t>(c) + 1u];
+        if (off1 < off0) {
+            return TV_FOG_ERR_INVALID_ARG;
+        }
+        const uint32_t vcnt = off1 - off0;
+        if (vcnt < 3u || vcnt > 16u) {
+            return TV_FOG_ERR_INVALID_ARG;
+        }
+        for (uint32_t k = 0u; k < vcnt; ++k) {
+            const size_t vidx = static_cast<size_t>(off0) + static_cast<size_t>(k);
+            const double la = vertex_lats_deg[vidx];
+            const double lo = vertex_lons_deg[vidx];
+            if (!std::isfinite(la) || !std::isfinite(lo) ||
+                la < -90.0 || la > 90.0 || lo < -360.0 || lo > 360.0) {
+                return TV_FOG_ERR_INVALID_ARG;
+            }
+        }
+    }
+
+    try {
+        const auto t0 = std::chrono::steady_clock::now();
+
+        handle->out_coords_lat_lon.clear();
+        handle->out_ring_starts.clear();
+        handle->out_ring_counts.clear();
+        handle->out_ring_kinds.clear();
+        handle->out_facet_segments.clear();
+        handle->facets_geojson.clear();
+        handle->last_emit_geojson = true;
+
+        if (cell_count > 0u) {
+            const size_t approx_edges = static_cast<size_t>(cell_count) * 6u + 32u;
+            handle->exact_edge_cancel.reset(approx_edges);
+
+            GeoPt poly[16];
+            int64_t vkeys[16];
+
+            for (uint32_t c = 0u; c < cell_count; ++c) {
+                const uint32_t off0 = cell_vertex_offsets[c];
+                const uint32_t vcnt = cell_vertex_offsets[static_cast<size_t>(c) + 1u] - off0;
+
+                // 1. Read cell vertices & unwrap longitudes around vertex 0 (antimeridian safe).
+                const double lat0 = clamp_lat(vertex_lats_deg[off0]);
+                const double lon0 = normalize_lon(vertex_lons_deg[off0]);
+                poly[0] = GeoPt{lat0, lon0};
+                for (uint32_t k = 1u; k < vcnt; ++k) {
+                    const size_t vidx = static_cast<size_t>(off0) + static_cast<size_t>(k);
+                    const double la = clamp_lat(vertex_lats_deg[vidx]);
+                    const double lo = normalize_lon(vertex_lons_deg[vidx]);
+                    poly[k] = GeoPt{la, lon0 + wrap_lon_delta(lo - lon0)};
+                }
+
+                // 2. Enforce strict CCW orientation in unwrapped (lon, lat).
+                double area2 = 0.0;
+                for (uint32_t k = 0u; k < vcnt; ++k) {
+                    const uint32_t nk = (k + 1u == vcnt) ? 0u : (k + 1u);
+                    area2 += poly[k].lon * poly[nk].lat - poly[nk].lon * poly[k].lat;
+                }
+                if (std::abs(area2) < 1e-14) {
+                    continue;
+                }
+                if (area2 < 0.0) {
+                    std::reverse(poly, poly + vcnt);
+                }
+
+                // 3. Quantize vertices to 1e-6 deg canonical keys and drop consecutive duplicate vertices.
+                uint32_t uniq = 0u;
+                for (uint32_t k = 0u; k < vcnt; ++k) {
+                    const int64_t vk = pack_exact_vertex_key(poly[k].lat, poly[k].lon);
+                    if (uniq > 0u && vkeys[uniq - 1u] == vk) {
+                        continue;
+                    }
+                    poly[uniq] = poly[k];
+                    vkeys[uniq] = vk;
+                    ++uniq;
+                }
+                if (uniq >= 2u && vkeys[uniq - 1u] == vkeys[0]) {
+                    --uniq;
+                }
+                if (uniq < 3u) {
+                    continue;
+                }
+
+                // 4. Cancel opposite shared edges -> deduplicated interior facets; retain outer boundary edges.
+                for (uint32_t k = 0u; k < uniq; ++k) {
+                    const uint32_t nk = (k + 1u == uniq) ? 0u : (k + 1u);
+                    const bool cancelled = handle->exact_edge_cancel.cancel_or_insert(
+                        vkeys[k],
+                        vkeys[nk],
+                        poly[k].lat,
+                        poly[k].lon,
+                        poly[nk].lat,
+                        poly[nk].lon
+                    );
+                    if (cancelled) {
+                        handle->append_facet_segment(
+                            poly[k].lat,
+                            poly[k].lon,
+                            poly[nk].lat,
+                            poly[nk].lon,
+                            vp_cull
+                        );
+                    }
+                }
+            }
+
+            // 5. Stitch surviving uncancelled boundary edges into exact closed rings (0 Chaikin).
+            handle->edge_table.reset(handle->exact_edge_cancel.touched_slots.size() + 64u);
+            for (uint32_t slot_idx : handle->exact_edge_cancel.touched_slots) {
+                const auto& e = handle->exact_edge_cancel.slots[slot_idx];
+                if (e.stamp != handle->exact_edge_cancel.current_stamp || e.state != 1u) {
+                    continue;
+                }
+                handle->edge_table.add_edge(
+                    e.u_key,
+                    e.v_key,
+                    Vec2{e.lon_a, e.lat_a},
+                    Vec2{e.lon_b, e.lat_b}
+                );
+            }
+
+            const size_t max_steps = std::max<size_t>(20000u, handle->edge_table.edges.size() + 4u);
+            for (size_t e_idx = 0u; e_idx < handle->edge_table.edges.size(); ++e_idx) {
+                if (handle->edge_table.edges[e_idx].used != 0u) {
+                    continue;
+                }
+                handle->edge_table.edges[e_idx].used = 1u;
+                const int64_t start_key = handle->edge_table.edges[e_idx].start_key;
+                int64_t curr_key = handle->edge_table.edges[e_idx].end_key;
+
+                handle->raw_loop.clear();
+                handle->raw_loop.push_back(handle->edge_table.edges[e_idx].start_pt);
+                size_t steps = 0u;
+                while (curr_key != start_key && steps < max_steps) {
+                    const int32_t next_idx = handle->edge_table.pop_unused(curr_key);
+                    if (next_idx < 0) {
+                        break;
+                    }
+                    const auto& ne = handle->edge_table.edges[static_cast<size_t>(next_idx)];
+                    handle->raw_loop.push_back(ne.start_pt);
+                    curr_key = ne.end_key;
+                    ++steps;
+                }
+                if (curr_key != start_key || handle->raw_loop.size() < 3u) {
+                    continue;
+                }
+
+                // Unwrap loop longitudes continuously around the ring so +/-180 deg crossings stay seamless.
+                handle->unwrapped_geo.clear();
+                handle->unwrapped_geo.reserve(handle->raw_loop.size());
+                double cur_lon = normalize_lon(handle->raw_loop[0u].x);
+                double min_lon_u = cur_lon;
+                double max_lon_u = cur_lon;
+                handle->unwrapped_geo.push_back(GeoPt{clamp_lat(handle->raw_loop[0u].y), cur_lon});
+                for (size_t k = 1u; k < handle->raw_loop.size(); ++k) {
+                    const double next_norm = normalize_lon(handle->raw_loop[k].x);
+                    cur_lon += wrap_lon_delta(next_norm - cur_lon);
+                    min_lon_u = std::min(min_lon_u, cur_lon);
+                    max_lon_u = std::max(max_lon_u, cur_lon);
+                    handle->unwrapped_geo.push_back(GeoPt{clamp_lat(handle->raw_loop[k].y), cur_lon});
+                }
+
+                double geo_area2 = 0.0;
+                const size_t m = handle->unwrapped_geo.size();
+                for (size_t k = 0u; k < m; ++k) {
+                    const GeoPt& a = handle->unwrapped_geo[k];
+                    const GeoPt& b = handle->unwrapped_geo[(k + 1u == m) ? 0u : (k + 1u)];
+                    geo_area2 += a.lon * b.lat - b.lon * a.lat;
+                }
+                if (std::abs(geo_area2) < 1e-13) {
+                    continue;
+                }
+                const uint8_t kind = geo_area2 >= 0.0
+                    ? static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)
+                    : static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND);
+
+                handle->emit_unwrapped_geo_ring(handle->unwrapped_geo, min_lon_u, max_lon_u, kind);
+            }
+        }
+
+        handle->format_geojson();
+        const auto t1 = std::chrono::steady_clock::now();
+
+        out_view->coords_lat_lon =
+            handle->out_coords_lat_lon.empty() ? nullptr : handle->out_coords_lat_lon.data();
+        out_view->total_coord_pairs =
+            static_cast<uint32_t>(handle->out_coords_lat_lon.size() / 2u);
+        out_view->ring_start_indices =
+            handle->out_ring_starts.empty() ? nullptr : handle->out_ring_starts.data();
+        out_view->ring_point_counts =
+            handle->out_ring_counts.empty() ? nullptr : handle->out_ring_counts.data();
+        out_view->ring_kinds =
+            handle->out_ring_kinds.empty() ? nullptr : handle->out_ring_kinds.data();
+        out_view->ring_count = static_cast<uint32_t>(handle->out_ring_starts.size());
+        out_view->resolved_lod = TV_FOG_UNION_LOD_RES10;
+        out_view->build_time_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
+        );
+        out_view->mask_geojson_utf8 = handle->mask_geojson.c_str();
+        out_view->mask_geojson_len = handle->mask_geojson.size();
+        out_view->frontier_geojson_utf8 = handle->frontier_geojson.c_str();
+        out_view->frontier_geojson_len = handle->frontier_geojson.size();
         return TV_FOG_OK;
     } catch (...) {
         return TV_FOG_ERR_OUT_OF_MEMORY;
