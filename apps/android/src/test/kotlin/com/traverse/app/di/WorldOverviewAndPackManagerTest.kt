@@ -110,18 +110,14 @@ class WorldOverviewAndPackManagerTest {
             assertTrue(buildingsIdx > regionalWaterIdx)
             assertTrue(routeIdx > buildingsIdx)
 
-            // Overview geometry layers must have NO maxzoom cap so MapLibre overzooms z6 everywhere outside packBBox;
-            // overview-places symbol labels are capped at z0..z6 (maxzoom 7) to avoid colliding with regional labels.
+            // Overview layers (including overview-places) must have NO maxzoom cap so MapLibre overzooms z6 everywhere
+            // outside packBBox and when no regional pack is installed; regional place-city naturally wins inside packBBox.
             val overviewLayers = layers.filter { it["source"]?.jsonPrimitive?.content == "overview" }
             assertTrue(overviewLayers.isNotEmpty())
+            assertTrue(overviewLayers.any { it["id"]!!.jsonPrimitive.content == "overview-places" })
             for (layer in overviewLayers) {
                 val id = layer["id"]!!.jsonPrimitive.content
-                if (id == "overview-places") {
-                    assertEquals("symbol", layer["type"]!!.jsonPrimitive.content)
-                    assertEquals(7, layer["maxzoom"]!!.jsonPrimitive.intOrNull)
-                } else {
-                    assertNull(layer["maxzoom"], "Overview layer $id must not set maxzoom")
-                }
+                assertNull(layer["maxzoom"], "Overview layer $id must not set maxzoom")
             }
 
             // regional-ground polygon must mask z6 vectors strictly inside packBBox at minzoom 7.

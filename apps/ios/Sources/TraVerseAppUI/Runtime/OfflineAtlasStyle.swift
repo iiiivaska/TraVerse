@@ -282,8 +282,7 @@ enum OfflineAtlasStyle {
                     "text-max-width": 8,
                     "text-padding": 10,
                 ],
-                filter: placeFilter,
-                maxZoom: 7.0
+                filter: placeFilter
             ),
         ]
     }

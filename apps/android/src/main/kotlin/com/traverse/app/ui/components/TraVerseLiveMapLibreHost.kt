@@ -635,7 +635,6 @@ internal fun offlineStyle(
             """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.8,"text-halo-blur":0.4""",
             filter = """"filter":["all",["in",["get","class"],["literal",["country","state","city","town"]]],$HAS_ANY_NAME_FILTER],""",
             layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],1,10,4,12,6,14],"text-letter-spacing":0.04,"text-max-width":8,"text-padding":10""",
-            maxZoom = 7.0,
         )
     }
 
