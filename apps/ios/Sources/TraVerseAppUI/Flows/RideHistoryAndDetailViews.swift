@@ -661,12 +661,13 @@ private struct RideTrackSilhouetteThumbnail: View {
             }
             context.stroke(
                 path,
-                with: .color(theme.colors.accentPrimary),
+                with: .color(theme.colors.accentRoutePrimary),
                 style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round)
             )
         }
-        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-        .background(theme.colors.surfaceElevated, in: shape)
+        .frame(width: theme.metrics.touchMin + theme.metrics.spacingXs, height: theme.metrics.touchMin + theme.metrics.spacingXs)
+        .background(theme.mapFog.land.color, in: shape)
+        .overlay(shape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
         .accessibilityHidden(true)
     }
 }

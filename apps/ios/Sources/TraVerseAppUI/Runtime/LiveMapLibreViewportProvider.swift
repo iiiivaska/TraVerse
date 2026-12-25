@@ -188,9 +188,18 @@ public enum RouteLineLayerPolicy {
 public enum VectorFogLayerPolicy {
     public static let fogFillSourceId = "vector-fog-fill-source"
     public static let fogFillLayerId = "vector-fog-fill"
+    public static let fogHexFacetSourceId = "vector-fog-hex-facets-source"
+    public static let fogHexFacetLayerId = "vector-fog-hex-facets"
     public static let fogFrontierSourceId = "vector-fog-frontier-source"
     public static let fogFrontierHaloLayerId = "vector-fog-frontier-halo"
     public static let fogFrontierStrokeLayerId = "vector-fog-frontier-stroke"
+    public static let frontierLineJoin: String = "miter"
+    public static let frontierLineCap: String = "butt"
+    public static let frontierMiterLimit: Double = 2.0
+    public static let chaikinIterations: Int = 0
+    public static let hexCircumradiusMeters: Double = 78.0
+    public static let hexFacetStrokeWidthPt: Double = 0.5
+    public static let hexFacetOpacity: Double = 0.12
     public static let frontierStrokeWidthMinPt: Double = 1.4
     public static let frontierStrokeWidthMaxPt: Double = 2.2
     public static let frontierStrokeWidthPt: Double = 2.2
@@ -220,29 +229,28 @@ public struct FogUnionGeometry: Sendable, Equatable {
     public let revealedHoles: [[RedactedGeoPoint]]
     public let enclosedFogIslands: [[RedactedGeoPoint]]
     public let frontierRings: [[RedactedGeoPoint]]
+    public let internalFacetSegments: [[RedactedGeoPoint]]
     public let gridStepMeters: Double
 
     public init(
         revealedHoles: [[RedactedGeoPoint]],
         enclosedFogIslands: [[RedactedGeoPoint]],
         frontierRings: [[RedactedGeoPoint]],
+        internalFacetSegments: [[RedactedGeoPoint]] = [],
         gridStepMeters: Double = VectorFogLayerPolicy.sparseGridStepMeters
     ) {
         self.revealedHoles = revealedHoles
         self.enclosedFogIslands = enclosedFogIslands
         self.frontierRings = frontierRings
+        self.internalFacetSegments = internalFacetSegments
         self.gridStepMeters = gridStepMeters
     }
 
-    public static let empty = FogUnionGeometry(revealedHoles: [], enclosedFogIslands: [], frontierRings: [])
+    public static let empty = FogUnionGeometry(revealedHoles: [], enclosedFogIslands: [], frontierRings: [], internalFacetSegments: [])
 }
 
+// INVARIANT: Razor-sharp geometric H3 hexagon union (exact 120° vertices, 0 Chaikin iterations, 0 circular blobs).
 public enum FogUnionContourBuilder {
-    private struct Vec2: Sendable {
-        var x: Double
-        var y: Double
-    }
-
     private struct GeoCell: Sendable {
         let lat: Double
         let lon: Double
@@ -253,34 +261,38 @@ public enum FogUnionContourBuilder {
         let lonBin: Int
     }
 
-    private struct DirectedSegment {
-        let fromKey: Int64
-        let toKey: Int64
-        let fromPoint: Vec2
-        let toPoint: Vec2
+    private struct HexAxial: Hashable {
+        let q: Int
+        let r: Int
     }
 
-    private static let coordBias: Int64 = 1 << 27
-    private static let coordMask: Int64 = (1 << 28) - 1
-
-    @inline(__always)
-    private static func packNode(_ ix: Int, _ iy: Int) -> Int64 {
-        (Int64(ix) + coordBias) << 28 | ((Int64(iy) + coordBias) & coordMask)
+    private struct IntVertex: Hashable {
+        let x: Int
+        let y: Int
     }
 
-    @inline(__always)
-    private static func unpackNode(_ key: Int64) -> (Int, Int) {
-        let ix = Int((key >> 28) - coordBias)
-        let iy = Int((key & coordMask) - coordBias)
-        return (ix, iy)
-    }
+    private static let sqrt3: Double = 3.0.squareRoot()
+    private static let maxInternalFacetEdgesPerCluster: Int = 1_800
 
-    @inline(__always)
-    private static func packEdge(_ ix: Int, _ iy: Int, horizontal: Bool) -> Int64 {
-        ((Int64(ix) + coordBias) << 29)
-            | (((Int64(iy) + coordBias) & coordMask) << 1)
-            | (horizontal ? 1 : 0)
-    }
+    // CCW neighbor offsets across edges v0->v1, v1->v2, v2->v3, v3->v4, v4->v5, v5->v0 of pointy-top hex (q, r).
+    private static let edgeNeighbors: [(dq: Int, dr: Int)] = [
+        (0, 1),   // edge 0: v0 -> v1 (NE)
+        (-1, 1),  // edge 1: v1 -> v2 (NW)
+        (-1, 0),  // edge 2: v2 -> v3 (W)
+        (0, -1),  // edge 3: v3 -> v4 (SW)
+        (1, -1),  // edge 4: v4 -> v5 (SE)
+        (1, 0),   // edge 5: v5 -> v0 (E)
+    ]
+
+    // Exact integer vertex offsets relative to hex center (2q + r, 3r) in units of (R*sqrt(3)/2, R/2).
+    private static let vertexOffsets: [(dx: Int, dy: Int)] = [
+        (1, 1),   // v0 (30°)
+        (0, 2),   // v1 (90°)
+        (-1, 1),  // v2 (150°)
+        (-1, -1), // v3 (210°)
+        (0, -2),  // v4 (270°)
+        (1, -1),  // v5 (330°)
+    ]
 
     public static func build(
         cells: [FogCellInput],
@@ -288,10 +300,11 @@ public enum FogUnionContourBuilder {
         gridStepMeters: Double = VectorFogLayerPolicy.sparseGridStepMeters,
         simplifyToleranceMeters: Double = VectorFogLayerPolicy.simplifyToleranceMeters
     ) -> FogUnionGeometry {
+        _ = simplifyToleranceMeters
         guard !cells.isEmpty else { return .empty }
-        let radius = max(30.0, revealRadiusMeters)
-        // INVARIANT: Sparse step stays strictly < 0.5 * radius so 50+ km city loops never drop streets between grid lines.
-        let step = min(max(12.0, gridStepMeters), radius * 0.48)
+        let hexRadius = VectorFogLayerPolicy.hexCircumradiusMeters
+        let captureRadius = min(max(revealRadiusMeters, hexRadius), hexRadius * 1.18)
+        let step = min(max(12.0, gridStepMeters), hexRadius * 0.55)
 
         var validCells: [GeoCell] = []
         validCells.reserveCapacity(cells.count)
@@ -302,28 +315,30 @@ public enum FogUnionContourBuilder {
         }
         guard !validCells.isEmpty else { return .empty }
 
-        let clusters = clusterGeoCells(validCells, linkDistanceMeters: radius * 3.1)
+        let clusters = clusterGeoCells(validCells, linkDistanceMeters: max(captureRadius, hexRadius) * 3.1)
         var revealedHoles: [[RedactedGeoPoint]] = []
         var enclosedFogIslands: [[RedactedGeoPoint]] = []
         var frontierRings: [[RedactedGeoPoint]] = []
+        var internalFacets: [[RedactedGeoPoint]] = []
 
         for cluster in clusters {
-            let (holes, islands) = extractSparseClusterContours(
+            let (holes, islands, facets) = extractSharpHexClusterContours(
                 cells: cluster,
-                radius: radius,
-                step: step,
-                simplifyToleranceMeters: simplifyToleranceMeters
+                hexRadius: hexRadius,
+                captureRadius: captureRadius
             )
             revealedHoles.append(contentsOf: holes)
             enclosedFogIslands.append(contentsOf: islands)
             frontierRings.append(contentsOf: holes)
             frontierRings.append(contentsOf: islands)
+            internalFacets.append(contentsOf: facets)
         }
 
         return FogUnionGeometry(
             revealedHoles: revealedHoles,
             enclosedFogIslands: enclosedFogIslands,
             frontierRings: frontierRings,
+            internalFacetSegments: internalFacets,
             gridStepMeters: step
         )
     }
@@ -386,13 +401,33 @@ public enum FogUnionContourBuilder {
         return result
     }
 
-    private static func extractSparseClusterContours(
+    @inline(__always)
+    private static func pixelToHex(x: Double, y: Double, hexRadius: Double) -> HexAxial {
+        let qf = (sqrt3 / 3.0 * x - (1.0 / 3.0) * y) / hexRadius
+        let rf = ((2.0 / 3.0) * y) / hexRadius
+        let sf = -qf - rf
+
+        var rq = qf.rounded()
+        var rr = rf.rounded()
+        let rs = sf.rounded()
+
+        let qDiff = abs(rq - qf)
+        let rDiff = abs(rr - rf)
+        let sDiff = abs(rs - sf)
+
+        if qDiff > rDiff && qDiff > sDiff {
+            rq = -rr - rs
+        } else if rDiff > sDiff {
+            rr = -rq - rs
+        }
+        return HexAxial(q: Int(rq), r: Int(rr))
+    }
+
+    private static func extractSharpHexClusterContours(
         cells: [GeoCell],
-        radius: Double,
-        step: Double,
-        simplifyToleranceMeters: Double
-    ) -> (holes: [[RedactedGeoPoint]], islands: [[RedactedGeoPoint]]) {
-        // Per-cluster local tangent projection eliminates multi-city latitude distortion (e.g. Moscow + Minsk + SPb).
+        hexRadius: Double,
+        captureRadius: Double
+    ) -> (holes: [[RedactedGeoPoint]], islands: [[RedactedGeoPoint]], facets: [[RedactedGeoPoint]]) {
         let invCount = 1.0 / Double(cells.count)
         var sumLat = 0.0
         var sumLon = 0.0
@@ -400,361 +435,142 @@ public enum FogUnionContourBuilder {
             sumLat += c.lat
             sumLon += c.lon
         }
-        let meanLat = sumLat * invCount
-        let meanLon = sumLon * invCount
+        // Snap tangent anchor to nearest integer degree so live ride cells lock seamlessly into the city hex grid.
+        let anchorLat = (sumLat * invCount).rounded()
+        let anchorLon = (sumLon * invCount).rounded()
         let metersPerDegLat = 111_320.0
-        let cosLat = max(0.15, cos(meanLat * .pi / 180.0))
+        let cosLat = max(0.15, cos(anchorLat * .pi / 180.0))
         let metersPerDegLon = metersPerDegLat * cosLat
 
-        // Cutoff > radius + sqrt(2) * step guarantees every corner of any active Marching Squares cell is populated.
-        let cutoff = radius + step * 1.5
-        let cutoffSq = cutoff * cutoff
-        let radiusSq = radius * radius
-        let outsideFallbackDist = cutoff - radius
-        let invStep = 1.0 / step
+        let uX = hexRadius * sqrt3 * 0.5
+        let uY = hexRadius * 0.5
+        let bridgeDist = max(captureRadius * 1.38, hexRadius * 1.65)
+        let bridgeDistSq = bridgeDist * bridgeDist
+        let hashStep = bridgeDist
 
-        // O(K) sparse distance splat around each revealed cell only (zero scanning of empty fog).
-        var nodeMinDistSq: [Int64: Double] = [:]
-        nodeMinDistSq.reserveCapacity(cells.count * 12)
+        struct ProjectedCell {
+            let x: Double
+            let y: Double
+            let hex: HexAxial
+        }
+        struct PlanarBucket: Hashable {
+            let bx: Int
+            let by: Int
+        }
 
-        for c in cells {
-            let px = (c.lon - meanLon) * metersPerDegLon
-            let py = (c.lat - meanLat) * metersPerDegLat
-            let minIx = Int(floor((px - cutoff) * invStep))
-            let maxIx = Int(ceil((px + cutoff) * invStep))
-            let minIy = Int(floor((py - cutoff) * invStep))
-            let maxIy = Int(ceil((py + cutoff) * invStep))
+        var occupied = Set<HexAxial>()
+        occupied.reserveCapacity(cells.count * 2)
+        var projected: [ProjectedCell] = []
+        projected.reserveCapacity(cells.count)
+        var spatialHash: [PlanarBucket: [Int]] = [:]
+        spatialHash.reserveCapacity(cells.count)
 
-            for iy in minIy...maxIy {
-                let dy = Double(iy) * step - py
-                let dy2 = dy * dy
-                if dy2 > cutoffSq { continue }
-                for ix in minIx...maxIx {
-                    let dx = Double(ix) * step - px
-                    let d2 = dx * dx + dy2
-                    if d2 <= cutoffSq {
-                        let key = packNode(ix, iy)
-                        if let existing = nodeMinDistSq[key] {
-                            if d2 < existing {
-                                nodeMinDistSq[key] = d2
-                            }
-                        } else {
-                            nodeMinDistSq[key] = d2
+        for (idx, c) in cells.enumerated() {
+            let px = (c.lon - anchorLon) * metersPerDegLon
+            let py = (c.lat - anchorLat) * metersPerDegLat
+            let home = pixelToHex(x: px, y: py, hexRadius: hexRadius)
+            occupied.insert(home)
+            projected.append(ProjectedCell(x: px, y: py, hex: home))
+            let bKey = PlanarBucket(bx: Int(floor(px / hashStep)), by: Int(floor(py / hashStep)))
+            spatialHash[bKey, default: []].append(idx)
+        }
+
+        @inline(__always)
+        func hexDistance(_ a: HexAxial, _ b: HexAxial) -> Int {
+            let dq = a.q - b.q
+            let dr = a.r - b.r
+            return (abs(dq) + abs(dq + dr) + abs(dr)) / 2
+        }
+
+        // Bridge any two nearby cells (<= ~127 m) whose snapped hexes are 2 steps apart without inflating isolated hexes.
+        for (idx, a) in projected.enumerated() {
+            let bx = Int(floor(a.x / hashStep))
+            let by = Int(floor(a.y / hashStep))
+            for dy in -1...1 {
+                for dx in -1...1 {
+                    guard let candidates = spatialHash[PlanarBucket(bx: bx + dx, by: by + dy)] else { continue }
+                    for otherIdx in candidates where otherIdx > idx {
+                        let b = projected[otherIdx]
+                        if hexDistance(a.hex, b.hex) <= 1 { continue }
+                        let ddx = b.x - a.x
+                        let ddy = b.y - a.y
+                        if ddx * ddx + ddy * ddy <= bridgeDistSq {
+                            let midHex = pixelToHex(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, hexRadius: hexRadius)
+                            occupied.insert(midHex)
                         }
                     }
                 }
             }
         }
 
-        // Collect only boundary-touching Marching Squares cells (skip deep interior nodes surrounded on all 8 sides).
-        var activeSquares: Set<Int64> = []
-        activeSquares.reserveCapacity(nodeMinDistSq.count / 2)
-
-        for (nodeKey, d2) in nodeMinDistSq where d2 < radiusSq {
-            let (ix, iy) = unpackNode(nodeKey)
-            let isInterior =
-                (nodeMinDistSq[packNode(ix - 1, iy)] ?? cutoffSq) < radiusSq
-                && (nodeMinDistSq[packNode(ix + 1, iy)] ?? cutoffSq) < radiusSq
-                && (nodeMinDistSq[packNode(ix, iy - 1)] ?? cutoffSq) < radiusSq
-                && (nodeMinDistSq[packNode(ix, iy + 1)] ?? cutoffSq) < radiusSq
-                && (nodeMinDistSq[packNode(ix - 1, iy - 1)] ?? cutoffSq) < radiusSq
-                && (nodeMinDistSq[packNode(ix + 1, iy - 1)] ?? cutoffSq) < radiusSq
-                && (nodeMinDistSq[packNode(ix - 1, iy + 1)] ?? cutoffSq) < radiusSq
-                && (nodeMinDistSq[packNode(ix + 1, iy + 1)] ?? cutoffSq) < radiusSq
-            if isInterior { continue }
-
-            activeSquares.insert(packNode(ix - 1, iy - 1))
-            activeSquares.insert(packNode(ix, iy - 1))
-            activeSquares.insert(packNode(ix - 1, iy))
-            activeSquares.insert(packNode(ix, iy))
-        }
+        // Hexagonal grid vertices have degree 3 -> every boundary vertex has exact out-degree 1 (zero bowties).
+        var nextBoundaryVertex: [IntVertex: IntVertex] = [:]
+        nextBoundaryVertex.reserveCapacity(occupied.count * 3)
+        var internalFacets: [[RedactedGeoPoint]] = []
+        let facetLimit = maxInternalFacetEdgesPerCluster
 
         @inline(__always)
-        func signedDist(_ ix: Int, _ iy: Int) -> Double {
-            if let d2 = nodeMinDistSq[packNode(ix, iy)] {
-                return sqrt(d2) - radius
-            }
-            return outsideFallbackDist
+        func toGeo(_ v: IntVertex) -> RedactedGeoPoint {
+            RedactedGeoPoint(
+                latDeg: anchorLat + (Double(v.y) * uY) / metersPerDegLat,
+                lonDeg: anchorLon + (Double(v.x) * uX) / metersPerDegLon
+            )
         }
 
-        @inline(__always)
-        func interp(_ v0: Double, _ v1: Double) -> Double {
-            let denom = v0 - v1
-            guard abs(denom) > 1e-9 else { return 0.5 }
-            return min(max(v0 / denom, 0.01), 0.99)
-        }
+        for hex in occupied {
+            let cx = 2 * hex.q + hex.r
+            let cy = 3 * hex.r
+            for edgeIdx in 0..<6 {
+                let nbOffset = edgeNeighbors[edgeIdx]
+                let neighbor = HexAxial(q: hex.q + nbOffset.dq, r: hex.r + nbOffset.dr)
+                let vStartOff = vertexOffsets[edgeIdx]
+                let vEndOff = vertexOffsets[(edgeIdx + 1) % 6]
+                let vStart = IntVertex(x: cx + vStartOff.dx, y: cy + vStartOff.dy)
+                let vEnd = IntVertex(x: cx + vEndOff.dx, y: cy + vEndOff.dy)
 
-        var outgoing: [Int64: [DirectedSegment]] = [:]
-        outgoing.reserveCapacity(activeSquares.count * 2)
-
-        for sqKey in activeSquares {
-            let (i, j) = unpackNode(sqKey)
-            let dBL = signedDist(i, j)
-            let dBR = signedDist(i + 1, j)
-            let dTR = signedDist(i + 1, j + 1)
-            let dTL = signedDist(i, j + 1)
-
-            let mask = (dBL < 0 ? 1 : 0)
-                | (dBR < 0 ? 2 : 0)
-                | (dTR < 0 ? 4 : 0)
-                | (dTL < 0 ? 8 : 0)
-            if mask == 0 || mask == 15 { continue }
-
-            let x0 = Double(i) * step
-            let x1 = x0 + step
-            let y0 = Double(j) * step
-            let y1 = y0 + step
-
-            let kBottom = packEdge(i, j, horizontal: true)
-            let kTop = packEdge(i, j + 1, horizontal: true)
-            let kLeft = packEdge(i, j, horizontal: false)
-            let kRight = packEdge(i + 1, j, horizontal: false)
-
-            let pBottom = Vec2(x: x0 + interp(dBL, dBR) * step, y: y0)
-            let pTop = Vec2(x: x0 + interp(dTL, dTR) * step, y: y1)
-            let pLeft = Vec2(x: x0, y: y0 + interp(dBL, dTL) * step)
-            let pRight = Vec2(x: x1, y: y0 + interp(dBR, dTR) * step)
-
-            @inline(__always)
-            func emit(_ fk: Int64, _ fp: Vec2, _ tk: Int64, _ tp: Vec2) {
-                outgoing[fk, default: []].append(
-                    DirectedSegment(fromKey: fk, toKey: tk, fromPoint: fp, toPoint: tp)
-                )
-            }
-
-            // CCW winding around revealed (d < 0) keeps revealed on the LEFT.
-            switch mask {
-            case 1:
-                emit(kBottom, pBottom, kLeft, pLeft)
-            case 2:
-                emit(kRight, pRight, kBottom, pBottom)
-            case 3:
-                emit(kRight, pRight, kLeft, pLeft)
-            case 4:
-                emit(kTop, pTop, kRight, pRight)
-            case 5:
-                let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
-                if dCenter < 0 {
-                    emit(kBottom, pBottom, kRight, pRight)
-                    emit(kTop, pTop, kLeft, pLeft)
-                } else {
-                    emit(kBottom, pBottom, kLeft, pLeft)
-                    emit(kTop, pTop, kRight, pRight)
+                if !occupied.contains(neighbor) {
+                    nextBoundaryVertex[vStart] = vEnd
+                } else if (edgeIdx == 0 || edgeIdx == 1 || edgeIdx == 5), internalFacets.count < facetLimit {
+                    internalFacets.append([toGeo(vStart), toGeo(vEnd)])
                 }
-            case 6:
-                emit(kTop, pTop, kBottom, pBottom)
-            case 7:
-                emit(kTop, pTop, kLeft, pLeft)
-            case 8:
-                emit(kLeft, pLeft, kTop, pTop)
-            case 9:
-                emit(kBottom, pBottom, kTop, pTop)
-            case 10:
-                let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
-                if dCenter < 0 {
-                    emit(kLeft, pLeft, kBottom, pBottom)
-                    emit(kRight, pRight, kTop, pTop)
-                } else {
-                    emit(kRight, pRight, kBottom, pBottom)
-                    emit(kLeft, pLeft, kTop, pTop)
-                }
-            case 11:
-                emit(kRight, pRight, kTop, pTop)
-            case 12:
-                emit(kLeft, pLeft, kRight, pRight)
-            case 13:
-                emit(kBottom, pBottom, kRight, pRight)
-            case 14:
-                emit(kLeft, pLeft, kBottom, pBottom)
-            default:
-                break
             }
         }
 
         var holes: [[RedactedGeoPoint]] = []
         var islands: [[RedactedGeoPoint]] = []
-        let maxLoopSafety = max(20_000, activeSquares.count * 4)
+        let maxLoopSafety = max(24_000, nextBoundaryVertex.count + 4)
 
-        while let startKey = outgoing.keys.first {
-            guard var bucket = outgoing[startKey], !bucket.isEmpty else {
-                outgoing.removeValue(forKey: startKey)
-                continue
-            }
-            let firstSeg = bucket.removeLast()
-            if bucket.isEmpty {
-                outgoing.removeValue(forKey: startKey)
-            } else {
-                outgoing[startKey] = bucket
-            }
-
-            var loop: [Vec2] = [firstSeg.fromPoint, firstSeg.toPoint]
-            var currentKey = firstSeg.toKey
+        while let start = nextBoundaryVertex.keys.first {
+            guard var current = nextBoundaryVertex.removeValue(forKey: start) else { continue }
+            var loop: [IntVertex] = [start]
             var safety = 0
-            while currentKey != startKey && safety < maxLoopSafety {
+            while current != start && safety < maxLoopSafety {
                 safety += 1
-                guard var nextBucket = outgoing[currentKey], !nextBucket.isEmpty else { break }
-                let seg = nextBucket.removeLast()
-                if nextBucket.isEmpty {
-                    outgoing.removeValue(forKey: currentKey)
-                } else {
-                    outgoing[currentKey] = nextBucket
-                }
-                loop.append(seg.toPoint)
-                currentKey = seg.toKey
+                loop.append(current)
+                guard let next = nextBoundaryVertex.removeValue(forKey: current) else { break }
+                current = next
+            }
+            guard loop.count >= 3 else { continue }
+
+            var signedAreaTwice: Int64 = 0
+            for i in 0..<loop.count {
+                let a = loop[i]
+                let b = loop[(i + 1) % loop.count]
+                signedAreaTwice &+= Int64(a.x) &* Int64(b.y) &- Int64(b.x) &* Int64(a.y)
             }
 
-            guard loop.count >= 4 else { continue }
-            if loop.count > 1 {
-                loop.removeLast()
-            }
-            let simplified = simplifyClosedRing(loop, tolerance: max(0.5, simplifyToleranceMeters))
-            let smoothed = chaikinSmoothClosed(simplified)
-            guard smoothed.count >= 3 else { continue }
-
-            let area = signedPolygonArea(smoothed)
-            var geoRing: [RedactedGeoPoint] = smoothed.map { v in
-                RedactedGeoPoint(
-                    latDeg: meanLat + v.y / metersPerDegLat,
-                    lonDeg: meanLon + v.x / metersPerDegLon
-                )
-            }
+            var geoRing: [RedactedGeoPoint] = loop.map(toGeo)
             if let first = geoRing.first {
                 geoRing.append(first)
             }
-            if area >= 0 {
+            if signedAreaTwice >= 0 {
                 holes.append(geoRing)
             } else {
                 islands.append(geoRing)
             }
         }
 
-        return (holes, islands)
-    }
-
-    private static func chaikinSmoothClosed(_ ring: [Vec2]) -> [Vec2] {
-        let count = ring.count
-        guard count >= 3 else { return ring }
-        var out: [Vec2] = []
-        out.reserveCapacity(count * 2)
-        // Cut every sharp/visible corner (>= ~25 deg turn) with textbook 25/75 Chaikin bevels while
-        // keeping already-gentle vertices single so large city networks stay O(K) compact.
-        let straightCosThreshold = 0.90
-        for i in 0..<count {
-            let p0 = ring[(i + count - 1) % count]
-            let p1 = ring[i]
-            let p2 = ring[(i + 1) % count]
-            let v1x = p1.x - p0.x
-            let v1y = p1.y - p0.y
-            let v2x = p2.x - p1.x
-            let v2y = p2.y - p1.y
-            let n1 = hypot(v1x, v1y)
-            let n2 = hypot(v2x, v2y)
-            if n1 > 1e-6, n2 > 1e-6 {
-                let cosTurn = (v1x * v2x + v1y * v2y) / (n1 * n2)
-                if cosTurn > straightCosThreshold {
-                    out.append(p1)
-                    continue
-                }
-            }
-            out.append(Vec2(x: 0.25 * p0.x + 0.75 * p1.x, y: 0.25 * p0.y + 0.75 * p1.y))
-            out.append(Vec2(x: 0.75 * p1.x + 0.25 * p2.x, y: 0.75 * p1.y + 0.25 * p2.y))
-        }
-        return out
-    }
-
-    private static func simplifyClosedRing(_ ring: [Vec2], tolerance: Double) -> [Vec2] {
-        guard ring.count > 4, tolerance > 0 else { return ring }
-        let tolSq = tolerance * tolerance
-
-        // Split closed ring at farthest vertex from ring[0], run iterative Douglas-Peucker on both arcs.
-        let p0 = ring[0]
-        var splitIdx = ring.count / 2
-        var maxDistSq = -1.0
-        for i in 1..<ring.count {
-            let dx = ring[i].x - p0.x
-            let dy = ring[i].y - p0.y
-            let d2 = dx * dx + dy * dy
-            if d2 > maxDistSq {
-                maxDistSq = d2
-                splitIdx = i
-            }
-        }
-
-        let arcA = Array(ring[0...splitIdx])
-        var arcB = Array(ring[splitIdx..<ring.count])
-        arcB.append(ring[0])
-
-        let simpA = douglasPeucker(arcA, tolSq: tolSq)
-        let simpB = douglasPeucker(arcB, tolSq: tolSq)
-
-        var merged = simpA
-        if simpB.count > 2 {
-            merged.append(contentsOf: simpB[1..<(simpB.count - 1)])
-        }
-        return merged.count >= 3 ? merged : ring
-    }
-
-    private static func douglasPeucker(_ pts: [Vec2], tolSq: Double) -> [Vec2] {
-        guard pts.count > 2 else { return pts }
-        var keep = Array(repeating: false, count: pts.count)
-        keep[0] = true
-        keep[pts.count - 1] = true
-
-        var stack: [(Int, Int)] = [(0, pts.count - 1)]
-        while let (start, end) = stack.popLast() {
-            guard end > start + 1 else { continue }
-            let a = pts[start]
-            let b = pts[end]
-            let abx = b.x - a.x
-            let aby = b.y - a.y
-            let abLenSq = abx * abx + aby * aby
-
-            var bestIdx = -1
-            var bestDistSq = -1.0
-            for idx in (start + 1)..<end {
-                let p = pts[idx]
-                let distSq: Double
-                if abLenSq <= 1e-12 {
-                    let dx = p.x - a.x
-                    let dy = p.y - a.y
-                    distSq = dx * dx + dy * dy
-                } else {
-                    let t = min(1.0, max(0.0, ((p.x - a.x) * abx + (p.y - a.y) * aby) / abLenSq))
-                    let projX = a.x + t * abx
-                    let projY = a.y + t * aby
-                    let dx = p.x - projX
-                    let dy = p.y - projY
-                    distSq = dx * dx + dy * dy
-                }
-                if distSq > bestDistSq {
-                    bestDistSq = distSq
-                    bestIdx = idx
-                }
-            }
-            if bestIdx != -1 && bestDistSq > tolSq {
-                keep[bestIdx] = true
-                stack.append((start, bestIdx))
-                stack.append((bestIdx, end))
-            }
-        }
-
-        var out: [Vec2] = []
-        out.reserveCapacity(pts.count)
-        for i in 0..<pts.count where keep[i] {
-            out.append(pts[i])
-        }
-        return out
-    }
-
-    private static func signedPolygonArea(_ ring: [Vec2]) -> Double {
-        guard ring.count >= 3 else { return 0.0 }
-        var sum = 0.0
-        for i in 0..<ring.count {
-            let a = ring[i]
-            let b = ring[(i + 1) % ring.count]
-            sum += a.x * b.y - b.x * a.y
-        }
-        return 0.5 * sum
+        return (holes, islands, internalFacets)
     }
 
     /// Ray-casting point-in-polygon check (excluding any enclosed fog islands) for verification & tests.
@@ -2354,10 +2170,12 @@ private struct AtlasMapView: UIViewRepresentable {
             let fogLayerIds = [
                 VectorFogLayerPolicy.fogFrontierStrokeLayerId,
                 VectorFogLayerPolicy.fogFrontierHaloLayerId,
+                VectorFogLayerPolicy.fogHexFacetLayerId,
                 VectorFogLayerPolicy.fogFillLayerId,
             ]
             let fogSourceIds = [
                 VectorFogLayerPolicy.fogFrontierSourceId,
+                VectorFogLayerPolicy.fogHexFacetSourceId,
                 VectorFogLayerPolicy.fogFillSourceId,
             ]
 
@@ -2421,6 +2239,16 @@ private struct AtlasMapView: UIViewRepresentable {
                 ? MLNShapeCollection(shapes: [])
                 : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
 
+            let allFacets = unionGeo.internalFacetSegments + liveUnionGeo.internalFacetSegments
+            let facetPolylines: [MLNPolyline] = allFacets.compactMap { seg in
+                guard seg.count >= 2 else { return nil }
+                var coords = seg.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
+            }
+            let facetShape: MLNShape = facetPolylines.isEmpty
+                ? MLNShapeCollection(shapes: [])
+                : (facetPolylines.count == 1 ? facetPolylines[0] : MLNMultiPolyline(polylines: facetPolylines))
+
             let baseFogColor: UIColor = .init(view.theme.colors.mapFog)
             let fogRgbColor = baseFogColor.withAlphaComponent(1.0)
             let fogOpacity = VectorFogLayerPolicy.fogFillOpacity(for: view.theme)
@@ -2442,6 +2270,17 @@ private struct AtlasMapView: UIViewRepresentable {
                     options: nil
                 )
                 style.addSource(fillSource)
+            }
+
+            if let existingFacetSource = style.source(withIdentifier: VectorFogLayerPolicy.fogHexFacetSourceId) as? MLNShapeSource {
+                existingFacetSource.shape = facetShape
+            } else {
+                let facetSource = MLNShapeSource(
+                    identifier: VectorFogLayerPolicy.fogHexFacetSourceId,
+                    shape: facetShape,
+                    options: nil
+                )
+                style.addSource(facetSource)
             }
 
             if let existingFrontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) as? MLNShapeSource {
@@ -2475,6 +2314,26 @@ private struct AtlasMapView: UIViewRepresentable {
                 }
             }
 
+            if let facetLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogHexFacetLayerId) as? MLNLineStyleLayer {
+                facetLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                facetLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetOpacity))
+                facetLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetStrokeWidthPt))
+            } else if let facetSource = style.source(withIdentifier: VectorFogLayerPolicy.fogHexFacetSourceId) {
+                let facetLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogHexFacetLayerId, source: facetSource)
+                facetLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                facetLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetOpacity))
+                facetLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetStrokeWidthPt))
+                facetLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                facetLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                    style.insertLayer(facetLayer, above: fillLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(facetLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(facetLayer)
+                }
+            }
+
             let haloWidthExpr = NSExpression(
                 forMLNInterpolating: .zoomLevelVariable,
                 curveType: .linear,
@@ -2499,15 +2358,21 @@ private struct AtlasMapView: UIViewRepresentable {
                 haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
                 haloLayer.lineWidth = haloWidthExpr
                 haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
+                haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
             } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
                 let haloLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierHaloLayerId, source: frontierSource)
                 haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
                 haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
                 haloLayer.lineWidth = haloWidthExpr
                 haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
-                haloLayer.lineJoin = NSExpression(forConstantValue: "round")
-                haloLayer.lineCap = NSExpression(forConstantValue: "round")
-                if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
+                if let facetLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogHexFacetLayerId) {
+                    style.insertLayer(haloLayer, above: facetLayer)
+                } else if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
                     style.insertLayer(haloLayer, above: fillLayer)
                 } else if let anchorLayer {
                     style.insertLayer(haloLayer, below: anchorLayer)
@@ -2520,13 +2385,17 @@ private struct AtlasMapView: UIViewRepresentable {
                 strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
                 strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
                 strokeLayer.lineWidth = strokeWidthExpr
+                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
             } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
                 let strokeLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId, source: frontierSource)
                 strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
                 strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
                 strokeLayer.lineWidth = strokeWidthExpr
-                strokeLayer.lineJoin = NSExpression(forConstantValue: "round")
-                strokeLayer.lineCap = NSExpression(forConstantValue: "round")
+                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
                 if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) {
                     style.insertLayer(strokeLayer, above: haloLayer)
                 } else if let anchorLayer {

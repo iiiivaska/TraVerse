@@ -1846,6 +1846,20 @@ public final class TraVerseUiStore: ObservableObject {
         atlasMap.isBuildings3DLayerVisible = visible
     }
 
+    public func setReliefModeEnabled(_ enabled: Bool) {
+        atlasMap.isReliefMode = enabled
+        atlasMap.isContoursLayerVisible = enabled
+    }
+
+    public func toggleMap3DPitch() {
+        let nextPitch: Double = atlasMap.cameraPitchDeg >= 20.0 ? 0.0 : 50.0
+        atlasMap.cameraPitchDeg = nextPitch
+        if nextPitch > 0.0 {
+            atlasMap.isBuildings3DLayerVisible = true
+        }
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestCameraTrackingSync()
+    }
+
     // MARK: - v2.1.0 Offline Search, Saved Routes, GPX-to-Navigate & Bike Switcher
 
     public func ensureOfflineGazetteerLoaded() {

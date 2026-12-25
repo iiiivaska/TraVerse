@@ -26,12 +26,13 @@ struct TraVerseScrollableColumn<Content: View>: View {
     }
 
     var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let inner = VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
             content
         }
         .padding(.horizontal, theme.metrics.safeAreaSide)
         .padding(.top, theme.metrics.spacingLg)
-        .padding(.bottom, theme.metrics.spacingLg + bottomInsetExtra)
+        .padding(.bottom, sizing.floatingTabBarClearance + bottomInsetExtra)
         .frame(maxWidth: .infinity, alignment: .leading)
 
         if disableScroll {
@@ -77,12 +78,76 @@ struct TraVerseUiLayoutMetrics {
     var switcherMaxWidth: TvDimension { metrics.touchHudPrimary * 3 + metrics.spacingLg }
     var compactPillMinWidth: TvDimension { metrics.touchMin + metrics.spacing2xl }
     var tabIconSize: TvDimension { metrics.spacingLg + borderStrong }
-    var floatingTabBarHeight: TvDimension { metrics.touchHudSecondary + metrics.spacingXs }
+    // TraVerse 3.0 Concentric Chrome Radii: Dock R_outer=28 -> R_inner=24 (pad 4), Controls R=22, Sheet R_top=32 -> inner R=16.
+    var floatingTabBarHeight: TvDimension { metrics.touchHudSecondary + metrics.spacingSm }
     var floatingTabBarRadius: TvDimension { metrics.radiusXl + metrics.spacingXs }
-    var floatingTabBarClearance: TvDimension { metrics.touchHudPrimary * 2 }
-    var primaryCtaHeight: TvDimension { metrics.touchMin + metrics.spacingXs + borderStrong }
+    var floatingTabBarInnerRadius: TvDimension { metrics.radiusXl }
+    var controlsStackRadius: TvDimension { metrics.radiusXl - borderStrong }
+    var sheetTopRadius: TvDimension { metrics.radiusXl + metrics.spacingSm }
+    var floatingTabBarClearance: TvDimension { metrics.touchHudPrimary + metrics.touchMin }
+    var primaryCtaHeight: TvDimension { metrics.touchMin + metrics.spacingSm }
     var progressBarHeight: TvDimension { metrics.spacingXs + borderStrong }
     var themeTileHeight: TvDimension { metrics.touchHudSecondary + metrics.spacingXs }
+}
+
+struct TraVerseMachinedGlassModifier: ViewModifier {
+    @Environment(\.tvTheme) private var theme
+    let role: TvSurfaceRole
+    let cornerRadius: TvDimension
+    let preference: TvSurfaceGlassPreference
+    let overrideReduceTransparency: Bool?
+
+    func body(content: Content) -> some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isSunlight = theme.isOpaqueSurfaceRequired
+
+        content
+            .tvSurfaceGlass(
+                role: role,
+                cornerRadius: cornerRadius,
+                preference: preference,
+                overrideReduceTransparency: overrideReduceTransparency
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isSunlight ? theme.colors.borderStrong : theme.colors.surfaceGlassBorder,
+                    lineWidth: isSunlight ? sizing.borderMedium : sizing.hairline
+                )
+            )
+            .overlay(alignment: .top) {
+                if !isSunlight {
+                    shape
+                        .strokeBorder(theme.colors.surfaceGlassSpecular, lineWidth: sizing.hairline)
+                        .mask(
+                            LinearGradient(
+                                colors: [theme.colors.surfaceGlassSpecular, Color.clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+extension View {
+    func tvMachinedGlass(
+        role: TvSurfaceRole = .dock,
+        cornerRadius: TvDimension,
+        preference: TvSurfaceGlassPreference = .ios26Glass,
+        overrideReduceTransparency: Bool? = nil
+    ) -> some View {
+        modifier(
+            TraVerseMachinedGlassModifier(
+                role: role,
+                cornerRadius: cornerRadius,
+                preference: preference,
+                overrideReduceTransparency: overrideReduceTransparency
+            )
+        )
+    }
 }
 
 public enum TraVerseMapBackdropStyle: Sendable, Equatable {
@@ -297,6 +362,20 @@ struct TraVerseMapViewportBackdrop: View {
         )
     }
 
+    private func sharpHexPath(center: CGPoint, radius: CGFloat) -> Path {
+        var path = Path()
+        for vertex in 0..<6 {
+            let angle = (Double.pi / 3.0) * Double(vertex) + (Double.pi / 6.0)
+            let pt = CGPoint(
+                x: center.x + radius * CGFloat(cos(angle)),
+                y: center.y + radius * CGFloat(sin(angle))
+            )
+            if vertex == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
     private func drawFogLayer(
         context: inout GraphicsContext,
         size: CGSize,
@@ -306,13 +385,7 @@ struct TraVerseMapViewportBackdrop: View {
     ) {
         var fogPath = Path()
         fogPath.addRect(CGRect(origin: .zero, size: size))
-        let hole = CGRect(
-            x: revealCenter.x - revealRadius,
-            y: revealCenter.y - revealRadius,
-            width: revealRadius * 2,
-            height: revealRadius * 2
-        )
-        fogPath.addEllipse(in: hole)
+        fogPath.addPath(sharpHexPath(center: revealCenter, radius: revealRadius))
         context.fill(fogPath, with: .color(theme.colors.mapFog.opacity(opacity)), style: FillStyle(eoFill: true))
     }
 
@@ -321,15 +394,18 @@ struct TraVerseMapViewportBackdrop: View {
         center: CGPoint,
         radius: CGFloat
     ) {
-        // INVARIANT: Rule C2 (hexInteriorOpacity == 0.0) — draw amber frontier outline ONLY on outer boundary, zero interior H3 grid.
-        let hole = CGRect(
-            x: center.x - radius,
-            y: center.y - radius,
-            width: radius * 2,
-            height: radius * 2
+        // INVARIANT: Razor-sharp 120° geometric hexagon frontier with miter joins (zero circles, zero Chaikin rounding).
+        let hex = sharpHexPath(center: center, radius: radius)
+        context.stroke(
+            hex,
+            with: .color(theme.colors.mapFrontierHalo),
+            style: StrokeStyle(lineWidth: 6.5, lineCap: .butt, lineJoin: .miter)
         )
-        context.stroke(Path(ellipseIn: hole), with: .color(theme.colors.mapFrontierHalo), lineWidth: 6.5)
-        context.stroke(Path(ellipseIn: hole), with: .color(theme.colors.mapFrontierStroke), lineWidth: 2.6)
+        context.stroke(
+            hex,
+            with: .color(theme.colors.mapFrontierStroke),
+            style: StrokeStyle(lineWidth: 2.2, lineCap: .butt, lineJoin: .miter)
+        )
     }
 
     private func drawCorridorAndQuestRoute(context: inout GraphicsContext, size: CGSize, strokeWidth: CGFloat) {
@@ -779,7 +855,8 @@ struct TraVerseBottomTabBar: View {
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let activeTab = store.activePrimaryTab
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        // Concentric Liquid Glass Dock: R_outer = 28pt, pad = 4pt -> active inner pill R_inner = 24pt.
+        let innerPillShape = RoundedRectangle(cornerRadius: sizing.floatingTabBarInnerRadius, style: .continuous)
 
         HStack(spacing: theme.metrics.spacingXs) {
             ForEach(TraVersePrimaryTab.allCases) { tab in
@@ -790,41 +867,49 @@ struct TraVerseBottomTabBar: View {
                         store.selectTab(tab)
                     }
                 } label: {
-                    VStack(spacing: theme.metrics.spacingXs) {
+                    VStack(spacing: theme.metrics.spacingXs * 0.5) {
                         TraVerseTabIconView(
                             tab: tab,
                             size: sizing.tabIconSize,
-                            color: isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary,
+                            color: isSelected ? theme.colors.accentPrimary : theme.colors.inkTertiary,
                             filled: isSelected
                         )
                         Text(tab.title)
                             .tvTextStyle(theme.typography.captionMetric)
-                            .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary)
+                            .fontWeight(isSelected ? .semibold : .medium)
+                            .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkTertiary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                    .padding(.vertical, theme.metrics.spacingXs)
+                    .frame(maxWidth: .infinity, minHeight: sizing.floatingTabBarHeight - theme.metrics.spacingSm)
                     .background(
-                        isSelected ? theme.colors.accentPrimaryTint : Color.clear,
-                        in: pillShape
+                        isSelected ? theme.colors.surfaceElevated : Color.clear,
+                        in: innerPillShape
                     )
+                    .overlay {
+                        if isSelected {
+                            innerPillShape.strokeBorder(
+                                theme.isDarkAppearance ? theme.colors.surfaceGlassBorder : theme.colors.borderSubtle,
+                                lineWidth: sizing.hairline
+                            )
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
         }
-        .padding(.horizontal, theme.metrics.spacingSm)
-        .frame(minHeight: sizing.floatingTabBarHeight)
-        .tvSurfaceGlass(
+        .padding(theme.metrics.spacingXs)
+        .frame(height: sizing.floatingTabBarHeight)
+        .tvMachinedGlass(
             role: .dock,
             cornerRadius: sizing.floatingTabBarRadius,
             preference: store.surfaceGlassPreference,
             overrideReduceTransparency: store.overrideReduceTransparency
         )
-        .padding(.horizontal, theme.metrics.spacingMd + sizing.borderStrong)
-        .padding(.bottom, theme.metrics.spacingSm)
+        .padding(.horizontal, theme.metrics.safeAreaSide)
+        .padding(.bottom, theme.metrics.spacingXs)
     }
 }
 

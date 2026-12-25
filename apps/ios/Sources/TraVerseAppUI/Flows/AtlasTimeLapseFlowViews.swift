@@ -1189,8 +1189,8 @@ private struct AtlasTimeLapseMapCanvas: View {
                 contour.move(to: project(ring[0]))
                 for pt in ring.dropFirst() { contour.addLine(to: project(pt)) }
                 contour.closeSubpath()
-                context.stroke(contour, with: .color(theme.mapFog.frontierHalo.color), style: StrokeStyle(lineWidth: sizing.borderStrong * 2.5, lineCap: .round, lineJoin: .round))
-                context.stroke(contour, with: .color(theme.mapFog.frontierStroke.color), style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round))
+                context.stroke(contour, with: .color(theme.mapFog.frontierHalo.color), style: StrokeStyle(lineWidth: sizing.borderStrong * 2.5, lineCap: .butt, lineJoin: .miter))
+                context.stroke(contour, with: .color(theme.mapFog.frontierStroke.color), style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .butt, lineJoin: .miter))
             }
         }
     }
@@ -1406,8 +1406,9 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
                 haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
                 haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
                 haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
-                haloLayer.lineJoin = NSExpression(forConstantValue: "round")
-                haloLayer.lineCap = NSExpression(forConstantValue: "round")
+                haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
                 if let fillLayer = style.layer(withIdentifier: Self.fogFillLayerId) {
                     style.insertLayer(haloLayer, above: fillLayer)
                 } else if let anchorLayer {
@@ -1421,13 +1422,17 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
                 strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
                 strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
                 strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
             } else if let frontierSource = style.source(withIdentifier: Self.fogFrontierSourceId) {
                 let strokeLayer = MLNLineStyleLayer(identifier: Self.fogFrontierStrokeLayerId, source: frontierSource)
                 strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
                 strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
                 strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
-                strokeLayer.lineJoin = NSExpression(forConstantValue: "round")
-                strokeLayer.lineCap = NSExpression(forConstantValue: "round")
+                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
                 if let haloLayer = style.layer(withIdentifier: Self.fogFrontierHaloLayerId) {
                     style.insertLayer(strokeLayer, above: haloLayer)
                 } else if let anchorLayer {

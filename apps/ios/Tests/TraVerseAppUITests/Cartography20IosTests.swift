@@ -365,9 +365,18 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: sunlight), 0.18, accuracy: 0.01)
     }
 
-    func testFogUnionContourAppliesChaikinAfterSimplifyToSmoothCorners() throws {
-        // L-shaped cluster of revealed cells creates a sharp corner; running Douglas-Peucker first and Chaikin
-        // after must produce an even number of beveled vertices (2 * simplifiedCount) and eliminate raw 90-degree kinks.
+    func testFogUnionContourProducesRazorSharpGeometricHexagonsWithZeroChaikinRounding() throws {
+        XCTAssertEqual(VectorFogLayerPolicy.chaikinIterations, 0)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierLineJoin, "miter")
+
+        // Single revealed cell must produce an exact 6-sided regular hexagon with 120° interior corners (60° turns).
+        let singleCell = [FogCellInput(cellId: 42, parentBucketId: 1, centerLat: 55.7520, centerLon: 37.6180)]
+        let singleGeo = FogUnionContourBuilder.build(cells: singleCell)
+        XCTAssertEqual(singleGeo.revealedHoles.count, 1)
+        let singleRing = try XCTUnwrap(singleGeo.revealedHoles.first)
+        XCTAssertEqual(singleRing.count - 1, 6, "Single explored cell must be an exact 6-sided hexagon, never a circle")
+
+        // L-shaped cluster of revealed cells must merge into a sharp hexagonal union with exact 60° exterior turns.
         let cells: [FogCellInput] = [
             FogCellInput(cellId: 1, parentBucketId: 1, centerLat: 55.7520, centerLon: 37.6180),
             FogCellInput(cellId: 2, parentBucketId: 1, centerLat: 55.7520, centerLon: 37.6194),
@@ -377,15 +386,15 @@ final class Cartography20IosTests: XCTestCase {
         ]
         let geo = FogUnionContourBuilder.build(cells: cells)
         XCTAssertEqual(geo.revealedHoles.count, 1)
+        XCTAssertFalse(geo.internalFacetSegments.isEmpty, "Connected hex union must emit delicate internal facet hairlines")
         let ring = try XCTUnwrap(geo.revealedHoles.first)
-        // Closed ring repeats first point; Chaikin post-pass bevels every sharp corner into smooth pairs.
         let openCount = ring.count - 1
         XCTAssertGreaterThanOrEqual(openCount, 12)
 
-        // Compute exterior turn angles at every vertex in local meters; Chaikin bevels cut sharp >= 85° kinks.
+        // Every vertex in a sharp hexagonal union has an exact 60° exterior turn (120° or 240° geometric corner).
+        let anchorLat = 56.0
         let metersPerDegLat = 111_320.0
-        let metersPerDegLon = metersPerDegLat * cos(55.753 * .pi / 180.0)
-        var maxTurnDeg = 0.0
+        let metersPerDegLon = metersPerDegLat * cos(anchorLat * .pi / 180.0)
         for i in 0..<openCount {
             let prev = ring[(i + openCount - 1) % openCount]
             let curr = ring[i]
@@ -399,11 +408,10 @@ final class Cartography20IosTests: XCTestCase {
             guard n1 > 1e-6, n2 > 1e-6 else { continue }
             let cosAngle = min(1.0, max(-1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))
             let turnDeg = acos(cosAngle) * 180.0 / .pi
-            if turnDeg > maxTurnDeg { maxTurnDeg = turnDeg }
+            XCTAssertEqual(turnDeg, 60.0, accuracy: 0.5, "Every hex union corner must be an exact 120°/240° vertex (60° turn), got \(turnDeg)°")
         }
-        XCTAssertLessThan(maxTurnDeg, 75.0, "Chaikin post-pass must soften sharp kinks below 75° (got \(maxTurnDeg)°)")
 
-        // Every input cell center must still remain strictly inside the smoothed revealed hole.
+        // Every input cell center must remain strictly inside the revealed hexagonal union.
         for c in cells {
             XCTAssertTrue(
                 FogUnionContourBuilder.contains(RedactedGeoPoint(latDeg: c.centerLat, lonDeg: c.centerLon), in: geo)
