@@ -17,6 +17,8 @@ if(TV_REC_ENABLE_TSAN AND (TV_REC_ENABLE_ASAN OR TV_REC_ENABLE_LIBFUZZER))
     message(FATAL_ERROR "TV_REC_ENABLE_TSAN cannot be combined with TV_REC_ENABLE_ASAN or TV_REC_ENABLE_LIBFUZZER")
 endif()
 
+find_package(Threads REQUIRED)
+
 if(COMMAND traverse_verify_h3_pin)
     traverse_verify_h3_pin("ride-recording-core" 4)
 endif()
@@ -48,6 +50,8 @@ target_include_directories(traverse_ride_recording_obj
         "${CMAKE_CURRENT_SOURCE_DIR}/vendor/h3/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
+
+target_link_libraries(traverse_ride_recording_obj PRIVATE Threads::Threads)
 
 if(COMMAND traverse_apply_unified_cpp_options)
     traverse_apply_unified_cpp_options(traverse_ride_recording_obj)
@@ -116,6 +120,7 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         PUBLIC
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
     )
+    target_link_libraries(traverse_ride_recording_core PRIVATE Threads::Threads)
 
     if(TV_REC_ENABLE_ASAN AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
         target_link_options(traverse_ride_recording_core PRIVATE

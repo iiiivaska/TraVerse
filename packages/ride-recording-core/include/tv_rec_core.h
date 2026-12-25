@@ -168,6 +168,23 @@ TV_REC_API tv_rec_status_t tv_rec_cell_to_lat_lng(uint64_t cell, double* out_lat
 TV_REC_API tv_rec_status_t tv_rec_cell_to_parent(uint64_t cell, int parent_res, uint64_t* out_parent);
 TV_REC_API tv_rec_status_t tv_rec_grid_disk_k1(uint64_t origin_cell, uint64_t* out_cells,
                                                size_t out_capacity, size_t* out_count);
+
+typedef struct tv_rec_fog_cell_resolved_t {
+    uint64_t cell_id;
+    uint64_t res7_parent;
+    uint64_t res8_parent;
+    double center_lat;
+    double center_lon;
+} tv_rec_fog_cell_resolved_t;
+
+/* Batch-resolves H3 cell IDs into centers + Res 7 / Res 8 parent IDs in one C11 call.
+ * Cells at resolution <= 7 preserve cell_id for res7_parent (and <= 8 for res8_parent).
+ * Returns TV_REC_ERR_INVALID_ARG if count > 0 with NULL pointers or any invalid H3 cell ID. */
+TV_REC_API tv_rec_status_t tv_rec_cells_to_fog_inputs_batch(
+    const uint64_t* cell_ids,
+    size_t count,
+    tv_rec_fog_cell_resolved_t* out_resolved
+);
 /* The sorted unique output belongs to the caller. Release with tv_rec_cellset_free. */
 TV_REC_API tv_rec_status_t tv_rec_track_to_cells(const tv_rec_gps_fix_t* fixes, size_t fix_count,
                                                 int resolution, uint64_t** out_cells, size_t* out_count);

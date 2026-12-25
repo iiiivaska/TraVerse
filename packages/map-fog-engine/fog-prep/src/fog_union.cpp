@@ -1,0 +1,1635 @@
+#include "tv_fog_core.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <new>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace {
+
+struct PackedLatLon {
+    double lat;
+    double lon;
+};
+
+static_assert(sizeof(PackedLatLon) == 16u,
+              "Packed [lat, lon] pair must match 16-byte CLLocationCoordinate2D layout");
+static_assert(alignof(PackedLatLon) == alignof(double),
+              "Packed [lat, lon] alignment must match double");
+static_assert(offsetof(PackedLatLon, lat) == 0u && offsetof(PackedLatLon, lon) == 8u,
+              "Packed [lat, lon] field offsets must match CLLocationCoordinate2D");
+static_assert(std::is_standard_layout_v<tv_fog_union_cell_t>,
+              "tv_fog_union_cell_t must remain C11 standard-layout POD");
+static_assert(std::is_trivially_copyable_v<tv_fog_union_cell_t>,
+              "tv_fog_union_cell_t must remain trivially copyable");
+static_assert(std::is_standard_layout_v<tv_fog_union_query_t>,
+              "tv_fog_union_query_t must remain C11 standard-layout POD");
+static_assert(std::is_standard_layout_v<tv_fog_union_view_t>,
+              "tv_fog_union_view_t must remain C11 standard-layout POD");
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegToRad = kPi / 180.0;
+constexpr double kRadToDeg = 180.0 / kPi;
+constexpr double kMetersPerDegLat = 111320.0;
+constexpr double kMaxMercatorLat = 85.05112878;
+constexpr double kBucketDegLat = 0.08;
+constexpr double kBucketDegLon = 0.12;
+constexpr double kGuardBandMeters = 450.0;
+constexpr double kStraightCosThreshold = 0.90;
+
+constexpr int64_t kCoordBias = INT64_C(1) << 29;
+constexpr uint64_t kCoordMask = (UINT64_C(1) << 30) - UINT64_C(1);
+
+constexpr double kLodRes7Enter = 8.35;
+constexpr double kLodRes7InitialMax = 8.5;
+constexpr double kLodRes7Exit = 8.65;
+constexpr double kLodRes10Exit = 10.85;
+constexpr double kLodRes10InitialMin = 11.0;
+constexpr double kLodRes10Enter = 11.15;
+
+struct LodParams {
+    double radius_m;
+    double step_m;
+    double dp_tol_m;
+    double min_area_sq_m;
+    double cluster_bucket_lat;
+    double cluster_bucket_lon;
+};
+
+constexpr LodParams lod_params_for(uint32_t lod) noexcept {
+    switch (lod) {
+        case TV_FOG_UNION_LOD_RES7:
+            return LodParams{1450.0, 620.0, 40.0, 10000.0, 0.04, 0.08};
+        case TV_FOG_UNION_LOD_RES8:
+            return LodParams{540.0, 240.0, 14.0, 4000.0, 0.016, 0.032};
+        case TV_FOG_UNION_LOD_RES10:
+        default:
+            return LodParams{92.0, 42.0, 2.5, 400.0, 0.004, 0.008};
+    }
+}
+
+inline double clamp_lat(double lat) noexcept {
+    return std::clamp(lat, -kMaxMercatorLat, kMaxMercatorLat);
+}
+
+inline double normalize_lon(double lon) noexcept {
+    if (lon >= -180.0 && lon <= 180.0) {
+        return lon;
+    }
+    double x = std::fmod(lon + 180.0, 360.0);
+    if (x < 0.0) {
+        x += 360.0;
+    }
+    return x - 180.0;
+}
+
+inline double wrap_lon_delta(double dlon) noexcept {
+    if (dlon > 180.0) {
+        return dlon - 360.0;
+    }
+    if (dlon < -180.0) {
+        return dlon + 360.0;
+    }
+    return dlon;
+}
+
+inline uint64_t mix_u64(uint64_t x) noexcept {
+    x ^= x >> 30u;
+    x *= UINT64_C(0xbf58476d1ce4e5b9);
+    x ^= x >> 27u;
+    x *= UINT64_C(0x94d049bb133111eb);
+    x ^= x >> 31u;
+    return x;
+}
+
+inline uint32_t next_pow2_u32(size_t n) noexcept {
+    size_t v = n < 64u ? 64u : n;
+    --v;
+    v |= v >> 1u;
+    v |= v >> 2u;
+    v |= v >> 4u;
+    v |= v >> 8u;
+    v |= v >> 16u;
+    ++v;
+    constexpr size_t kMaxCap = static_cast<size_t>(1u) << 25u;
+    return static_cast<uint32_t>(v > kMaxCap ? kMaxCap : v);
+}
+
+inline int64_t pack_grid_key(int32_t ix, int32_t iy) noexcept {
+    const uint64_t bx = static_cast<uint64_t>(static_cast<int64_t>(ix) + kCoordBias) & kCoordMask;
+    const uint64_t by = static_cast<uint64_t>(static_cast<int64_t>(iy) + kCoordBias) & kCoordMask;
+    return static_cast<int64_t>((bx << 30u) | by);
+}
+
+inline void unpack_grid_key(int64_t key, int32_t& ix, int32_t& iy) noexcept {
+    const auto u = static_cast<uint64_t>(key);
+    ix = static_cast<int32_t>(static_cast<int64_t>((u >> 30u) & kCoordMask) - kCoordBias);
+    iy = static_cast<int32_t>(static_cast<int64_t>(u & kCoordMask) - kCoordBias);
+}
+
+inline int64_t pack_edge_key(int32_t ix, int32_t iy, bool vertical) noexcept {
+    const auto base = static_cast<uint64_t>(pack_grid_key(ix, iy));
+    return static_cast<int64_t>((base << 1u) | (vertical ? UINT64_C(1) : UINT64_C(0)));
+}
+
+inline int64_t pack_bucket_key(int32_t bx, int32_t by) noexcept {
+    return pack_grid_key(bx, by);
+}
+
+struct Vec2 {
+    double x;
+    double y;
+};
+
+struct GeoPt {
+    double lat;
+    double lon;
+};
+
+struct IndexedCell {
+    int64_t bucket_key;
+    uint64_t res7_parent;
+    uint64_t res8_parent;
+    double lat_deg;
+    double lon_deg;
+};
+
+struct SpatialBucket {
+    int64_t bucket_key;
+    uint32_t offset;
+    uint32_t count;
+};
+
+struct PrivacyCircle {
+    double lat_deg;
+    double lon_deg;
+    double cos_lat;
+    double radius_sq_m;
+};
+
+// Flat open-addressing SDF arena with power-of-two capacity and O(1) stamp reset.
+struct FogSdfHashGrid {
+    std::vector<int64_t> keys;
+    std::vector<float> min_dist_sq;
+    std::vector<uint32_t> stamps;
+    std::vector<uint32_t> touched_slots;
+    uint32_t capacity{0u};
+    uint32_t mask{0u};
+    uint32_t current_stamp{1u};
+    uint32_t count{0u};
+
+    void ensure_capacity(uint32_t req_cap) {
+        if (capacity >= req_cap) {
+            return;
+        }
+        keys.assign(req_cap, 0);
+        min_dist_sq.assign(req_cap, 0.0f);
+        stamps.assign(req_cap, 0u);
+        capacity = req_cap;
+        mask = req_cap - 1u;
+        current_stamp = 1u;
+        count = 0u;
+    }
+
+    void reset(size_t expected_entries) {
+        const uint32_t req = next_pow2_u32(expected_entries * 2u + 64u);
+        touched_slots.clear();
+        if (capacity < req) {
+            ensure_capacity(req);
+            return;
+        }
+        ++current_stamp;
+        if (current_stamp == 0u) {
+            std::fill(stamps.begin(), stamps.end(), 0u);
+            current_stamp = 1u;
+        }
+        count = 0u;
+    }
+
+    void rehash(uint32_t new_cap) {
+        std::vector<int64_t> new_keys(new_cap, 0);
+        std::vector<float> new_vals(new_cap, 0.0f);
+        std::vector<uint32_t> new_stamps(new_cap, 0u);
+        const uint32_t new_mask = new_cap - 1u;
+        std::vector<uint32_t> new_touched;
+        new_touched.reserve(touched_slots.size());
+
+        for (uint32_t old_slot : touched_slots) {
+            const int64_t k = keys[old_slot];
+            const float v = min_dist_sq[old_slot];
+            uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(k))) & new_mask;
+            while (new_stamps[slot] == 1u) {
+                slot = (slot + 1u) & new_mask;
+            }
+            new_keys[slot] = k;
+            new_vals[slot] = v;
+            new_stamps[slot] = 1u;
+            new_touched.push_back(slot);
+        }
+
+        keys.swap(new_keys);
+        min_dist_sq.swap(new_vals);
+        stamps.swap(new_stamps);
+        touched_slots.swap(new_touched);
+        capacity = new_cap;
+        mask = new_mask;
+        current_stamp = 1u;
+    }
+
+    void update_min(int64_t key, float d2) {
+        if ((count + 1u) * 2u >= capacity) {
+            rehash(capacity == 0u ? 1024u : capacity * 2u);
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(key))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == key) {
+                if (d2 < min_dist_sq[slot]) {
+                    min_dist_sq[slot] = d2;
+                }
+                return;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        keys[slot] = key;
+        min_dist_sq[slot] = d2;
+        stamps[slot] = current_stamp;
+        touched_slots.push_back(slot);
+        ++count;
+    }
+
+    bool find(int64_t key, float& out_d2) const noexcept {
+        if (capacity == 0u) {
+            return false;
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(key))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == key) {
+                out_d2 = min_dist_sq[slot];
+                return true;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        return false;
+    }
+};
+
+// Reusable open-addressing int64 set with O(1) stamp reset.
+struct FlatKeySet {
+    std::vector<int64_t> keys;
+    std::vector<uint32_t> stamps;
+    std::vector<int64_t> items;
+    uint32_t capacity{0u};
+    uint32_t mask{0u};
+    uint32_t current_stamp{1u};
+
+    void reset(size_t expected) {
+        const uint32_t req = next_pow2_u32(expected * 2u + 64u);
+        items.clear();
+        if (capacity < req) {
+            keys.assign(req, 0);
+            stamps.assign(req, 0u);
+            capacity = req;
+            mask = req - 1u;
+            current_stamp = 1u;
+            return;
+        }
+        ++current_stamp;
+        if (current_stamp == 0u) {
+            std::fill(stamps.begin(), stamps.end(), 0u);
+            current_stamp = 1u;
+        }
+    }
+
+    void rehash(uint32_t new_cap) {
+        std::vector<int64_t> new_keys(new_cap, 0);
+        std::vector<uint32_t> new_stamps(new_cap, 0u);
+        const uint32_t new_mask = new_cap - 1u;
+        for (int64_t k : items) {
+            uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(k))) & new_mask;
+            while (new_stamps[slot] == 1u) {
+                slot = (slot + 1u) & new_mask;
+            }
+            new_keys[slot] = k;
+            new_stamps[slot] = 1u;
+        }
+        keys.swap(new_keys);
+        stamps.swap(new_stamps);
+        capacity = new_cap;
+        mask = new_mask;
+        current_stamp = 1u;
+    }
+
+    void insert(int64_t key) {
+        if ((items.size() + 1u) * 2u >= capacity) {
+            rehash(capacity == 0u ? 1024u : capacity * 2u);
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(key))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == key) {
+                return;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        keys[slot] = key;
+        stamps[slot] = current_stamp;
+        items.push_back(key);
+    }
+};
+
+struct DirectedEdge {
+    int64_t start_key;
+    int64_t end_key;
+    Vec2 start_pt;
+    Vec2 end_pt;
+    int32_t next_in_bucket;
+    uint8_t used;
+};
+
+// Flat open-addressing adjacency table mapping start_edge_key -> linked list of DirectedEdge indices.
+struct DirectedEdgeTable {
+    std::vector<int64_t> keys;
+    std::vector<int32_t> heads;
+    std::vector<uint32_t> stamps;
+    std::vector<DirectedEdge> edges;
+    uint32_t capacity{0u};
+    uint32_t mask{0u};
+    uint32_t current_stamp{1u};
+    uint32_t key_count{0u};
+
+    void reset(size_t expected_keys) {
+        const uint32_t req = next_pow2_u32(expected_keys * 2u + 64u);
+        edges.clear();
+        key_count = 0u;
+        if (capacity < req) {
+            keys.assign(req, 0);
+            heads.assign(req, -1);
+            stamps.assign(req, 0u);
+            capacity = req;
+            mask = req - 1u;
+            current_stamp = 1u;
+            return;
+        }
+        ++current_stamp;
+        if (current_stamp == 0u) {
+            std::fill(stamps.begin(), stamps.end(), 0u);
+            current_stamp = 1u;
+        }
+    }
+
+    void rehash(uint32_t new_cap) {
+        std::vector<int64_t> new_keys(new_cap, 0);
+        std::vector<int32_t> new_heads(new_cap, -1);
+        std::vector<uint32_t> new_stamps(new_cap, 0u);
+        const uint32_t new_mask = new_cap - 1u;
+        for (size_t i = 0u; i < edges.size(); ++i) {
+            const int64_t k = edges[i].start_key;
+            uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(k))) & new_mask;
+            while (new_stamps[slot] == 1u && new_keys[slot] != k) {
+                slot = (slot + 1u) & new_mask;
+            }
+            if (new_stamps[slot] != 1u) {
+                new_keys[slot] = k;
+                new_heads[slot] = -1;
+                new_stamps[slot] = 1u;
+            }
+            edges[i].next_in_bucket = new_heads[slot];
+            new_heads[slot] = static_cast<int32_t>(i);
+        }
+        keys.swap(new_keys);
+        heads.swap(new_heads);
+        stamps.swap(new_stamps);
+        capacity = new_cap;
+        mask = new_mask;
+        current_stamp = 1u;
+    }
+
+    void add_edge(int64_t sk, int64_t ek, Vec2 sp, Vec2 ep) {
+        if ((key_count + 1u) * 2u >= capacity) {
+            rehash(capacity == 0u ? 1024u : capacity * 2u);
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(sk))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == sk) {
+                break;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        if (stamps[slot] != current_stamp) {
+            keys[slot] = sk;
+            heads[slot] = -1;
+            stamps[slot] = current_stamp;
+            ++key_count;
+        }
+        const auto idx = static_cast<int32_t>(edges.size());
+        edges.push_back(DirectedEdge{sk, ek, sp, ep, heads[slot], 0u});
+        heads[slot] = idx;
+    }
+
+    int32_t pop_unused(int64_t key) noexcept {
+        if (capacity == 0u) {
+            return -1;
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(key))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == key) {
+                int32_t idx = heads[slot];
+                while (idx >= 0) {
+                    const int32_t next_idx = edges[static_cast<size_t>(idx)].next_in_bucket;
+                    heads[slot] = next_idx;
+                    if (edges[static_cast<size_t>(idx)].used == 0u) {
+                        edges[static_cast<size_t>(idx)].used = 1u;
+                        return idx;
+                    }
+                    idx = next_idx;
+                }
+                return -1;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        return -1;
+    }
+};
+
+struct ParentAggEntry {
+    uint64_t parent_id;
+    double ref_lat;
+    double ref_lon;
+    double sum_dlat;
+    double sum_dlon;
+    uint32_t count;
+};
+
+struct ParentDedupTable {
+    std::vector<uint64_t> keys;
+    std::vector<uint32_t> indices;
+    std::vector<uint32_t> stamps;
+    std::vector<ParentAggEntry> entries;
+    uint32_t capacity{0u};
+    uint32_t mask{0u};
+    uint32_t current_stamp{1u};
+
+    void reset(size_t expected) {
+        const uint32_t req = next_pow2_u32(expected * 2u + 64u);
+        entries.clear();
+        if (capacity < req) {
+            keys.assign(req, 0u);
+            indices.assign(req, 0u);
+            stamps.assign(req, 0u);
+            capacity = req;
+            mask = req - 1u;
+            current_stamp = 1u;
+            return;
+        }
+        ++current_stamp;
+        if (current_stamp == 0u) {
+            std::fill(stamps.begin(), stamps.end(), 0u);
+            current_stamp = 1u;
+        }
+    }
+
+    void rehash(uint32_t new_cap) {
+        std::vector<uint64_t> new_keys(new_cap, 0u);
+        std::vector<uint32_t> new_idx(new_cap, 0u);
+        std::vector<uint32_t> new_stamps(new_cap, 0u);
+        const uint32_t new_mask = new_cap - 1u;
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(entries.size()); ++i) {
+            const uint64_t k = entries[i].parent_id;
+            uint32_t slot = static_cast<uint32_t>(mix_u64(k)) & new_mask;
+            while (new_stamps[slot] == 1u) {
+                slot = (slot + 1u) & new_mask;
+            }
+            new_keys[slot] = k;
+            new_idx[slot] = i;
+            new_stamps[slot] = 1u;
+        }
+        keys.swap(new_keys);
+        indices.swap(new_idx);
+        stamps.swap(new_stamps);
+        capacity = new_cap;
+        mask = new_mask;
+        current_stamp = 1u;
+    }
+
+    void accumulate(uint64_t parent_id, double lat, double lon) {
+        if ((entries.size() + 1u) * 2u >= capacity) {
+            rehash(capacity == 0u ? 1024u : capacity * 2u);
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(parent_id)) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == parent_id) {
+                auto& e = entries[indices[slot]];
+                e.sum_dlat += (lat - e.ref_lat);
+                e.sum_dlon += wrap_lon_delta(lon - e.ref_lon);
+                ++e.count;
+                return;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        const auto idx = static_cast<uint32_t>(entries.size());
+        keys[slot] = parent_id;
+        indices[slot] = idx;
+        stamps[slot] = current_stamp;
+        entries.push_back(ParentAggEntry{parent_id, lat, lon, 0.0, 0.0, 1u});
+    }
+};
+
+struct ClusterBucketTable {
+    std::vector<int64_t> keys;
+    std::vector<int32_t> heads;
+    std::vector<uint32_t> stamps;
+    std::vector<int32_t> next_point;
+    uint32_t capacity{0u};
+    uint32_t mask{0u};
+    uint32_t current_stamp{1u};
+    uint32_t key_count{0u};
+
+    void reset(size_t point_count) {
+        const uint32_t req = next_pow2_u32(point_count * 2u + 64u);
+        next_point.assign(point_count, -1);
+        key_count = 0u;
+        if (capacity < req) {
+            keys.assign(req, 0);
+            heads.assign(req, -1);
+            stamps.assign(req, 0u);
+            capacity = req;
+            mask = req - 1u;
+            current_stamp = 1u;
+            return;
+        }
+        ++current_stamp;
+        if (current_stamp == 0u) {
+            std::fill(stamps.begin(), stamps.end(), 0u);
+            current_stamp = 1u;
+        }
+    }
+
+    void insert(int64_t bkey, int32_t pt_idx) {
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(bkey))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == bkey) {
+                next_point[static_cast<size_t>(pt_idx)] = heads[slot];
+                heads[slot] = pt_idx;
+                return;
+            }
+            slot = (slot + 1u) & mask;
+        }
+        keys[slot] = bkey;
+        heads[slot] = pt_idx;
+        stamps[slot] = current_stamp;
+        next_point[static_cast<size_t>(pt_idx)] = -1;
+        ++key_count;
+    }
+
+    int32_t find_head(int64_t bkey) const noexcept {
+        if (capacity == 0u) {
+            return -1;
+        }
+        uint32_t slot = static_cast<uint32_t>(mix_u64(static_cast<uint64_t>(bkey))) & mask;
+        while (stamps[slot] == current_stamp) {
+            if (keys[slot] == bkey) {
+                return heads[slot];
+            }
+            slot = (slot + 1u) & mask;
+        }
+        return -1;
+    }
+};
+
+inline double interp_zero(double a, double b) noexcept {
+    const double denom = a - b;
+    if (std::abs(denom) < 1e-9) {
+        return 0.5;
+    }
+    return std::clamp(a / denom, 0.01, 0.99);
+}
+
+inline double point_to_segment_dist_sq(Vec2 p, Vec2 a, Vec2 b) noexcept {
+    const double vx = b.x - a.x;
+    const double vy = b.y - a.y;
+    const double len_sq = vx * vx + vy * vy;
+    if (len_sq < 1e-12) {
+        const double dx = p.x - a.x;
+        const double dy = p.y - a.y;
+        return dx * dx + dy * dy;
+    }
+    const double t = std::clamp(((p.x - a.x) * vx + (p.y - a.y) * vy) / len_sq, 0.0, 1.0);
+    const double dx = p.x - (a.x + t * vx);
+    const double dy = p.y - (a.y + t * vy);
+    return dx * dx + dy * dy;
+}
+
+inline double signed_area_2d(const std::vector<Vec2>& ring) noexcept {
+    const size_t n = ring.size();
+    double area = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        const Vec2 a = ring[i];
+        const Vec2 b = ring[(i + 1u) == n ? 0u : (i + 1u)];
+        area += a.x * b.y - b.x * a.y;
+    }
+    return 0.5 * area;
+}
+
+void append_fixed6(std::string& out, double value) {
+    if (!std::isfinite(value)) {
+        out.push_back('0');
+        return;
+    }
+    const double clamped = std::clamp(value, -180.0, 180.0);
+    int64_t scaled = static_cast<int64_t>(std::llround(clamped * 1000000.0));
+    if (scaled == 0) {
+        out.push_back('0');
+        return;
+    }
+    if (scaled < 0) {
+        out.push_back('-');
+        scaled = -scaled;
+    }
+    const int64_t int_part = scaled / 1000000;
+    int64_t frac_part = scaled % 1000000;
+
+    char int_buf[24];
+    int int_len = 0;
+    int64_t tmp = int_part;
+    do {
+        int_buf[int_len++] = static_cast<char>('0' + (tmp % 10));
+        tmp /= 10;
+    } while (tmp > 0);
+    for (int i = int_len - 1; i >= 0; --i) {
+        out.push_back(int_buf[i]);
+    }
+    if (frac_part == 0) {
+        return;
+    }
+    out.push_back('.');
+    char frac_buf[6];
+    for (int i = 5; i >= 0; --i) {
+        frac_buf[i] = static_cast<char>('0' + (frac_part % 10));
+        frac_part /= 10;
+    }
+    int frac_len = 6;
+    while (frac_len > 0 && frac_buf[frac_len - 1] == '0') {
+        --frac_len;
+    }
+    out.append(frac_buf, static_cast<size_t>(frac_len));
+}
+
+} // namespace
+
+struct tv_fog_union_t {
+    std::vector<IndexedCell> cells;
+    std::vector<SpatialBucket> buckets;
+    std::vector<PrivacyCircle> privacy_circles;
+    uint32_t last_resolved_lod{TV_FOG_UNION_LOD_AUTO};
+
+    // Reusable heap scratch arenas (zero large stack arrays, zero steady-state allocations).
+    std::vector<GeoPt> active_points;
+    ParentDedupTable parent_dedup;
+    ClusterBucketTable cluster_table;
+    std::vector<int32_t> pt_bx;
+    std::vector<int32_t> pt_by;
+    std::vector<uint8_t> cluster_visited;
+    std::vector<int32_t> cluster_queue;
+    std::vector<GeoPt> cluster_pts;
+
+    FogSdfHashGrid sdf_grid;
+    FlatKeySet active_squares;
+    DirectedEdgeTable edge_table;
+    std::vector<Vec2> raw_loop;
+    std::vector<Vec2> half_a;
+    std::vector<Vec2> half_b;
+    std::vector<Vec2> simp_a;
+    std::vector<Vec2> simp_b;
+    std::vector<Vec2> simplified_ring;
+    std::vector<Vec2> smoothed_ring;
+    std::vector<uint8_t> dp_keep;
+    std::vector<size_t> dp_stack_start;
+    std::vector<size_t> dp_stack_end;
+
+    // Reusable output buffers referenced by tv_fog_union_view_t.
+    std::vector<double> out_coords_lat_lon;
+    std::vector<uint32_t> out_ring_starts;
+    std::vector<uint32_t> out_ring_counts;
+    std::vector<uint8_t> out_ring_kinds;
+    std::string mask_geojson;
+    std::string frontier_geojson;
+
+    uint32_t resolve_lod(double zoom, uint32_t lod_override) noexcept {
+        if (lod_override != TV_FOG_UNION_LOD_AUTO) {
+            return lod_override;
+        }
+        uint32_t resolved = TV_FOG_UNION_LOD_RES10;
+        if (last_resolved_lod == TV_FOG_UNION_LOD_AUTO) {
+            if (zoom < kLodRes7InitialMax) {
+                resolved = TV_FOG_UNION_LOD_RES7;
+            } else if (zoom < kLodRes10InitialMin) {
+                resolved = TV_FOG_UNION_LOD_RES8;
+            } else {
+                resolved = TV_FOG_UNION_LOD_RES10;
+            }
+        } else if (last_resolved_lod == TV_FOG_UNION_LOD_RES7) {
+            if (zoom >= kLodRes10Enter) {
+                resolved = TV_FOG_UNION_LOD_RES10;
+            } else if (zoom >= kLodRes7Exit) {
+                resolved = TV_FOG_UNION_LOD_RES8;
+            } else {
+                resolved = TV_FOG_UNION_LOD_RES7;
+            }
+        } else if (last_resolved_lod == TV_FOG_UNION_LOD_RES8) {
+            if (zoom < kLodRes7Enter) {
+                resolved = TV_FOG_UNION_LOD_RES7;
+            } else if (zoom >= kLodRes10Enter) {
+                resolved = TV_FOG_UNION_LOD_RES10;
+            } else {
+                resolved = TV_FOG_UNION_LOD_RES8;
+            }
+        } else {
+            if (zoom < kLodRes7Enter) {
+                resolved = TV_FOG_UNION_LOD_RES7;
+            } else if (zoom < kLodRes10Exit) {
+                resolved = TV_FOG_UNION_LOD_RES8;
+            } else {
+                resolved = TV_FOG_UNION_LOD_RES10;
+            }
+        }
+        last_resolved_lod = resolved;
+        return resolved;
+    }
+
+    bool is_privacy_excluded(double lat_deg, double lon_deg) const noexcept {
+        for (const auto& c : privacy_circles) {
+            const double dlat = (lat_deg - c.lat_deg) * kMetersPerDegLat;
+            const double dlon = wrap_lon_delta(lon_deg - c.lon_deg) * kMetersPerDegLat * c.cos_lat;
+            if (dlat * dlat + dlon * dlon <= c.radius_sq_m) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void simplify_open_polyline(
+        const std::vector<Vec2>& pts,
+        double tol,
+        std::vector<Vec2>& out
+    ) {
+        out.clear();
+        const size_t n = pts.size();
+        if (n <= 2u) {
+            out = pts;
+            return;
+        }
+        const double tol_sq = tol * tol;
+        dp_keep.assign(n, 0u);
+        dp_keep[0u] = 1u;
+        dp_keep[n - 1u] = 1u;
+        dp_stack_start.clear();
+        dp_stack_end.clear();
+        dp_stack_start.push_back(0u);
+        dp_stack_end.push_back(n - 1u);
+
+        while (!dp_stack_start.empty()) {
+            const size_t start = dp_stack_start.back();
+            const size_t end = dp_stack_end.back();
+            dp_stack_start.pop_back();
+            dp_stack_end.pop_back();
+            if (end <= start + 1u) {
+                continue;
+            }
+            const Vec2 a = pts[start];
+            const Vec2 b = pts[end];
+            size_t best_idx = 0u;
+            double best_d2 = -1.0;
+            for (size_t i = start + 1u; i < end; ++i) {
+                const double d2 = point_to_segment_dist_sq(pts[i], a, b);
+                if (d2 > best_d2) {
+                    best_d2 = d2;
+                    best_idx = i;
+                }
+            }
+            if (best_d2 > tol_sq && best_idx > start && best_idx < end) {
+                dp_keep[best_idx] = 1u;
+                dp_stack_start.push_back(start);
+                dp_stack_end.push_back(best_idx);
+                dp_stack_start.push_back(best_idx);
+                dp_stack_end.push_back(end);
+            }
+        }
+
+        out.reserve(n);
+        for (size_t i = 0u; i < n; ++i) {
+            if (dp_keep[i] != 0u) {
+                out.push_back(pts[i]);
+            }
+        }
+    }
+
+    void simplify_closed_ring(const std::vector<Vec2>& ring, double tol) {
+        simplified_ring.clear();
+        const size_t n = ring.size();
+        if (n <= 4u) {
+            simplified_ring = ring;
+            return;
+        }
+        size_t split_idx = 1u;
+        double max_d2 = -1.0;
+        const Vec2 p0 = ring[0u];
+        for (size_t i = 1u; i < n; ++i) {
+            const double dx = ring[i].x - p0.x;
+            const double dy = ring[i].y - p0.y;
+            const double d2 = dx * dx + dy * dy;
+            if (d2 > max_d2) {
+                max_d2 = d2;
+                split_idx = i;
+            }
+        }
+
+        half_a.assign(ring.begin(), ring.begin() + static_cast<std::ptrdiff_t>(split_idx + 1u));
+        half_b.clear();
+        half_b.reserve(n - split_idx + 1u);
+        for (size_t i = split_idx; i < n; ++i) {
+            half_b.push_back(ring[i]);
+        }
+        half_b.push_back(ring[0u]);
+
+        simplify_open_polyline(half_a, tol, simp_a);
+        simplify_open_polyline(half_b, tol, simp_b);
+
+        simplified_ring.reserve(simp_a.size() + simp_b.size());
+        for (const Vec2& p : simp_a) {
+            simplified_ring.push_back(p);
+        }
+        for (size_t i = 1u; i + 1u < simp_b.size(); ++i) {
+            simplified_ring.push_back(simp_b[i]);
+        }
+    }
+
+    void chaikin_smooth_closed(const std::vector<Vec2>& ring) {
+        smoothed_ring.clear();
+        const size_t n = ring.size();
+        if (n < 3u) {
+            smoothed_ring = ring;
+            return;
+        }
+        smoothed_ring.reserve(n * 2u);
+        for (size_t i = 0u; i < n; ++i) {
+            const Vec2 p0 = ring[(i + n - 1u) % n];
+            const Vec2 p1 = ring[i];
+            const Vec2 p2 = ring[(i + 1u) == n ? 0u : (i + 1u)];
+            const double v1x = p1.x - p0.x;
+            const double v1y = p1.y - p0.y;
+            const double v2x = p2.x - p1.x;
+            const double v2y = p2.y - p1.y;
+            const double n1 = std::hypot(v1x, v1y);
+            const double n2 = std::hypot(v2x, v2y);
+            if (n1 > 1e-6 && n2 > 1e-6) {
+                const double cos_turn = (v1x * v2x + v1y * v2y) / (n1 * n2);
+                if (cos_turn > kStraightCosThreshold) {
+                    smoothed_ring.push_back(p1);
+                    continue;
+                }
+            }
+            smoothed_ring.push_back(Vec2{0.25 * p0.x + 0.75 * p1.x, 0.25 * p0.y + 0.75 * p1.y});
+            smoothed_ring.push_back(Vec2{0.75 * p1.x + 0.25 * p2.x, 0.75 * p1.y + 0.25 * p2.y});
+        }
+    }
+
+    void process_cluster(const std::vector<GeoPt>& cluster, const LodParams& params) {
+        if (cluster.empty()) {
+            return;
+        }
+        double sum_lat = 0.0;
+        double sum_sin_lon = 0.0;
+        double sum_cos_lon = 0.0;
+        for (const auto& pt : cluster) {
+            sum_lat += pt.lat;
+            const double rad = pt.lon * kDegToRad;
+            sum_sin_lon += std::sin(rad);
+            sum_cos_lon += std::cos(rad);
+        }
+        const double inv_n = 1.0 / static_cast<double>(cluster.size());
+        const double mean_lat = clamp_lat(sum_lat * inv_n);
+        const double mean_lon = (std::abs(sum_sin_lon) + std::abs(sum_cos_lon) > 1e-12)
+            ? std::atan2(sum_sin_lon, sum_cos_lon) * kRadToDeg
+            : cluster[0u].lon;
+        const double cos_lat = std::max(0.05, std::cos(mean_lat * kDegToRad));
+        const double meters_per_deg_lon = kMetersPerDegLat * cos_lat;
+
+        const double radius = params.radius_m;
+        const double step = params.step_m;
+        const double inv_step = 1.0 / step;
+        const double cutoff = radius + step * 1.42;
+        const float cutoff_sq = static_cast<float>(cutoff * cutoff);
+        const float radius_sq = static_cast<float>(radius * radius);
+        const double outside_fallback = step;
+
+        const size_t expected_nodes = cluster.size() * 20u + 128u;
+        sdf_grid.reset(expected_nodes);
+
+        for (const auto& c : cluster) {
+            const double px = wrap_lon_delta(c.lon - mean_lon) * meters_per_deg_lon;
+            const double py = (c.lat - mean_lat) * kMetersPerDegLat;
+            const auto min_ix = static_cast<int32_t>(std::floor((px - cutoff) * inv_step));
+            const auto max_ix = static_cast<int32_t>(std::ceil((px + cutoff) * inv_step));
+            const auto min_iy = static_cast<int32_t>(std::floor((py - cutoff) * inv_step));
+            const auto max_iy = static_cast<int32_t>(std::ceil((py + cutoff) * inv_step));
+
+            for (int32_t iy = min_iy; iy <= max_iy; ++iy) {
+                const double dy = static_cast<double>(iy) * step - py;
+                const double dy2 = dy * dy;
+                if (dy2 > static_cast<double>(cutoff_sq)) {
+                    continue;
+                }
+                for (int32_t ix = min_ix; ix <= max_ix; ++ix) {
+                    const double dx = static_cast<double>(ix) * step - px;
+                    const double d2 = dx * dx + dy2;
+                    if (d2 <= static_cast<double>(cutoff_sq)) {
+                        sdf_grid.update_min(pack_grid_key(ix, iy), static_cast<float>(d2));
+                    }
+                }
+            }
+        }
+
+        active_squares.reset(sdf_grid.touched_slots.size() + 64u);
+        auto node_inside = [this, radius_sq](int32_t ix, int32_t iy) noexcept -> bool {
+            float d2 = 0.0f;
+            return sdf_grid.find(pack_grid_key(ix, iy), d2) && d2 < radius_sq;
+        };
+
+        for (uint32_t slot : sdf_grid.touched_slots) {
+            if (sdf_grid.min_dist_sq[slot] >= radius_sq) {
+                continue;
+            }
+            int32_t ix = 0;
+            int32_t iy = 0;
+            unpack_grid_key(sdf_grid.keys[slot], ix, iy);
+            const bool is_interior =
+                node_inside(ix - 1, iy) && node_inside(ix + 1, iy) &&
+                node_inside(ix, iy - 1) && node_inside(ix, iy + 1) &&
+                node_inside(ix - 1, iy - 1) && node_inside(ix + 1, iy - 1) &&
+                node_inside(ix - 1, iy + 1) && node_inside(ix + 1, iy + 1);
+            if (is_interior) {
+                continue;
+            }
+            active_squares.insert(pack_grid_key(ix - 1, iy - 1));
+            active_squares.insert(pack_grid_key(ix, iy - 1));
+            active_squares.insert(pack_grid_key(ix - 1, iy));
+            active_squares.insert(pack_grid_key(ix, iy));
+        }
+
+        auto signed_dist = [this, radius, outside_fallback](int32_t ix, int32_t iy) noexcept -> double {
+            float d2 = 0.0f;
+            if (sdf_grid.find(pack_grid_key(ix, iy), d2)) {
+                return std::sqrt(static_cast<double>(d2)) - radius;
+            }
+            return outside_fallback;
+        };
+
+        edge_table.reset(active_squares.items.size() * 2u + 64u);
+
+        for (int64_t sq_key : active_squares.items) {
+            int32_t i = 0;
+            int32_t j = 0;
+            unpack_grid_key(sq_key, i, j);
+
+            const double d_bl = signed_dist(i, j);
+            const double d_br = signed_dist(i + 1, j);
+            const double d_tr = signed_dist(i + 1, j + 1);
+            const double d_tl = signed_dist(i, j + 1);
+
+            const unsigned mask = (d_bl < 0.0 ? 1u : 0u) |
+                                  (d_br < 0.0 ? 2u : 0u) |
+                                  (d_tr < 0.0 ? 4u : 0u) |
+                                  (d_tl < 0.0 ? 8u : 0u);
+            if (mask == 0u || mask == 15u) {
+                continue;
+            }
+
+            const double x0 = static_cast<double>(i) * step;
+            const double y0 = static_cast<double>(j) * step;
+            const double x1 = x0 + step;
+            const double y1 = y0 + step;
+
+            const int64_t k_bottom = pack_edge_key(i, j, false);
+            const int64_t k_right = pack_edge_key(i + 1, j, true);
+            const int64_t k_top = pack_edge_key(i, j + 1, false);
+            const int64_t k_left = pack_edge_key(i, j, true);
+
+            const Vec2 p_bottom{x0 + interp_zero(d_bl, d_br) * step, y0};
+            const Vec2 p_right{x1, y0 + interp_zero(d_br, d_tr) * step};
+            const Vec2 p_top{x0 + interp_zero(d_tl, d_tr) * step, y1};
+            const Vec2 p_left{x0, y0 + interp_zero(d_bl, d_tl) * step};
+
+            auto emit = [this](int64_t fk, Vec2 fp, int64_t tk, Vec2 tp) {
+                edge_table.add_edge(fk, tk, fp, tp);
+            };
+
+            switch (mask) {
+                case 1u:
+                    emit(k_bottom, p_bottom, k_left, p_left);
+                    break;
+                case 2u:
+                    emit(k_right, p_right, k_bottom, p_bottom);
+                    break;
+                case 3u:
+                    emit(k_right, p_right, k_left, p_left);
+                    break;
+                case 4u:
+                    emit(k_top, p_top, k_right, p_right);
+                    break;
+                case 5u: {
+                    const double d_center = 0.25 * (d_bl + d_br + d_tr + d_tl);
+                    if (d_center < 0.0) {
+                        emit(k_bottom, p_bottom, k_right, p_right);
+                        emit(k_top, p_top, k_left, p_left);
+                    } else {
+                        emit(k_bottom, p_bottom, k_left, p_left);
+                        emit(k_top, p_top, k_right, p_right);
+                    }
+                    break;
+                }
+                case 6u:
+                    emit(k_top, p_top, k_bottom, p_bottom);
+                    break;
+                case 7u:
+                    emit(k_top, p_top, k_left, p_left);
+                    break;
+                case 8u:
+                    emit(k_left, p_left, k_top, p_top);
+                    break;
+                case 9u:
+                    emit(k_bottom, p_bottom, k_top, p_top);
+                    break;
+                case 10u: {
+                    const double d_center = 0.25 * (d_bl + d_br + d_tr + d_tl);
+                    if (d_center < 0.0) {
+                        emit(k_left, p_left, k_bottom, p_bottom);
+                        emit(k_right, p_right, k_top, p_top);
+                    } else {
+                        emit(k_right, p_right, k_bottom, p_bottom);
+                        emit(k_left, p_left, k_top, p_top);
+                    }
+                    break;
+                }
+                case 11u:
+                    emit(k_right, p_right, k_top, p_top);
+                    break;
+                case 12u:
+                    emit(k_left, p_left, k_right, p_right);
+                    break;
+                case 13u:
+                    emit(k_bottom, p_bottom, k_right, p_right);
+                    break;
+                case 14u:
+                    emit(k_left, p_left, k_bottom, p_bottom);
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        const size_t max_steps = std::max<size_t>(20000u, edge_table.edges.size() + 4u);
+        for (size_t e_idx = 0u; e_idx < edge_table.edges.size(); ++e_idx) {
+            if (edge_table.edges[e_idx].used != 0u) {
+                continue;
+            }
+            edge_table.edges[e_idx].used = 1u;
+            const int64_t start_key = edge_table.edges[e_idx].start_key;
+            int64_t curr_key = edge_table.edges[e_idx].end_key;
+
+            raw_loop.clear();
+            raw_loop.push_back(edge_table.edges[e_idx].start_pt);
+            size_t steps = 0u;
+            while (curr_key != start_key && steps < max_steps) {
+                const int32_t next_idx = edge_table.pop_unused(curr_key);
+                if (next_idx < 0) {
+                    break;
+                }
+                const auto& ne = edge_table.edges[static_cast<size_t>(next_idx)];
+                raw_loop.push_back(ne.start_pt);
+                curr_key = ne.end_key;
+                ++steps;
+            }
+            if (curr_key != start_key || raw_loop.size() < 3u) {
+                continue;
+            }
+
+            simplify_closed_ring(raw_loop, std::max(0.5, params.dp_tol_m));
+            chaikin_smooth_closed(simplified_ring);
+            if (smoothed_ring.size() < 3u) {
+                continue;
+            }
+
+            const double area = signed_area_2d(smoothed_ring);
+            if (std::abs(area) < params.min_area_sq_m) {
+                continue;
+            }
+
+            const auto start_pair_idx = static_cast<uint32_t>(out_coords_lat_lon.size() / 2u);
+            const auto pt_count = static_cast<uint32_t>(smoothed_ring.size() + 1u);
+            out_coords_lat_lon.reserve(out_coords_lat_lon.size() + static_cast<size_t>(pt_count) * 2u);
+
+            double first_lat = 0.0;
+            double first_lon = 0.0;
+            for (size_t k = 0u; k < smoothed_ring.size(); ++k) {
+                const double lat = clamp_lat(mean_lat + smoothed_ring[k].y / kMetersPerDegLat);
+                const double lon = normalize_lon(mean_lon + smoothed_ring[k].x / meters_per_deg_lon);
+                if (k == 0u) {
+                    first_lat = lat;
+                    first_lon = lon;
+                }
+                out_coords_lat_lon.push_back(lat);
+                out_coords_lat_lon.push_back(lon);
+            }
+            out_coords_lat_lon.push_back(first_lat);
+            out_coords_lat_lon.push_back(first_lon);
+
+            out_ring_starts.push_back(start_pair_idx);
+            out_ring_counts.push_back(pt_count);
+            out_ring_kinds.push_back(
+                area >= 0.0
+                    ? static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)
+                    : static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)
+            );
+        }
+    }
+
+    void cluster_and_extract(const LodParams& params) {
+        const size_t n = active_points.size();
+        if (n == 0u) {
+            return;
+        }
+        if (n == 1u) {
+            cluster_pts.assign(1u, active_points[0u]);
+            process_cluster(cluster_pts, params);
+            return;
+        }
+
+        cluster_table.reset(n);
+        pt_bx.resize(n);
+        pt_by.resize(n);
+        const double inv_lat = 1.0 / params.cluster_bucket_lat;
+        const double inv_lon = 1.0 / params.cluster_bucket_lon;
+        const auto lon_bucket_wrap = static_cast<int32_t>(std::llround(360.0 * inv_lon));
+
+        for (size_t i = 0u; i < n; ++i) {
+            const auto bx = static_cast<int32_t>(std::floor((active_points[i].lon + 180.0) * inv_lon));
+            const auto by = static_cast<int32_t>(std::floor(active_points[i].lat * inv_lat));
+            pt_bx[i] = bx;
+            pt_by[i] = by;
+            cluster_table.insert(pack_grid_key(bx, by), static_cast<int32_t>(i));
+        }
+
+        cluster_visited.assign(n, 0u);
+        cluster_queue.resize(n);
+
+        for (size_t start = 0u; start < n; ++start) {
+            if (cluster_visited[start] != 0u) {
+                continue;
+            }
+            size_t head = 0u;
+            size_t tail = 0u;
+            cluster_queue[tail++] = static_cast<int32_t>(start);
+            cluster_visited[start] = 1u;
+            cluster_pts.clear();
+
+            while (head < tail) {
+                const auto idx = static_cast<size_t>(cluster_queue[head++]);
+                cluster_pts.push_back(active_points[idx]);
+                const int32_t bx = pt_bx[idx];
+                const int32_t by = pt_by[idx];
+                for (int32_t dy = -1; dy <= 1; ++dy) {
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        int32_t nbx = bx + dx;
+                        if (lon_bucket_wrap > 0) {
+                            if (nbx < 0) {
+                                nbx += lon_bucket_wrap;
+                            } else if (nbx >= lon_bucket_wrap) {
+                                nbx -= lon_bucket_wrap;
+                            }
+                        }
+                        int32_t curr = cluster_table.find_head(pack_grid_key(nbx, by + dy));
+                        while (curr >= 0) {
+                            const auto u = static_cast<size_t>(curr);
+                            if (cluster_visited[u] == 0u) {
+                                cluster_visited[u] = 1u;
+                                cluster_queue[tail++] = curr;
+                            }
+                            curr = cluster_table.next_point[u];
+                        }
+                    }
+                }
+            }
+            process_cluster(cluster_pts, params);
+        }
+    }
+
+    void append_ring_geojson_coords(
+        std::string& dst,
+        uint32_t start_pair,
+        uint32_t count_pairs,
+        bool reverse
+    ) const {
+        dst.push_back('[');
+        for (uint32_t k = 0u; k < count_pairs; ++k) {
+            if (k > 0u) {
+                dst.push_back(',');
+            }
+            const uint32_t idx = reverse
+                ? (start_pair + (count_pairs - 1u - k))
+                : (start_pair + k);
+            const double lat = out_coords_lat_lon[static_cast<size_t>(idx) * 2u];
+            const double lon = out_coords_lat_lon[static_cast<size_t>(idx) * 2u + 1u];
+            dst.push_back('[');
+            append_fixed6(dst, lon);
+            dst.push_back(',');
+            append_fixed6(dst, lat);
+            dst.push_back(']');
+        }
+        dst.push_back(']');
+    }
+
+    void format_geojson() {
+        mask_geojson.clear();
+        frontier_geojson.clear();
+        const size_t approx_bytes = out_coords_lat_lon.size() * 12u + 256u;
+        if (mask_geojson.capacity() < approx_bytes) {
+            mask_geojson.reserve(approx_bytes);
+        }
+        if (frontier_geojson.capacity() < approx_bytes) {
+            frontier_geojson.reserve(approx_bytes);
+        }
+
+        // Mask FeatureCollection: world CCW outer ring + CW revealed holes + standalone CCW fog islands.
+        mask_geojson.append(
+            "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
+            "\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":["
+            "[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]"
+        );
+        const size_t ring_count = out_ring_starts.size();
+        for (size_t r = 0u; r < ring_count; ++r) {
+            if (out_ring_kinds[r] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)) {
+                continue;
+            }
+            mask_geojson.push_back(',');
+            // Planar CCW hole reversed -> CW GeoJSON hole (RFC 7946).
+            append_ring_geojson_coords(mask_geojson, out_ring_starts[r], out_ring_counts[r], true);
+        }
+        mask_geojson.append("]}}");
+
+        for (size_t r = 0u; r < ring_count; ++r) {
+            if (out_ring_kinds[r] != static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)) {
+                continue;
+            }
+            mask_geojson.append(
+                ",{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":["
+            );
+            // Planar CW courtyard island reversed -> CCW GeoJSON outer ring (RFC 7946).
+            append_ring_geojson_coords(mask_geojson, out_ring_starts[r], out_ring_counts[r], true);
+            mask_geojson.append("]}}");
+        }
+        mask_geojson.append("]}");
+
+        // Frontier FeatureCollection: closed LineString for every contour ring.
+        frontier_geojson.append("{\"type\":\"FeatureCollection\",\"features\":[");
+        for (size_t r = 0u; r < ring_count; ++r) {
+            if (r > 0u) {
+                frontier_geojson.push_back(',');
+            }
+            frontier_geojson.append(
+                "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"LineString\",\"coordinates\":"
+            );
+            append_ring_geojson_coords(frontier_geojson, out_ring_starts[r], out_ring_counts[r], false);
+            frontier_geojson.append("}}");
+        }
+        frontier_geojson.append("]}");
+    }
+};
+
+extern "C" {
+
+TV_FOG_API tv_fog_status_t tv_fog_union_create(tv_fog_union_t** out_handle) {
+    if (out_handle == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    *out_handle = nullptr;
+    auto* handle = new (std::nothrow) tv_fog_union_t();
+    if (handle == nullptr) {
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+    *out_handle = handle;
+    return TV_FOG_OK;
+}
+
+TV_FOG_API void tv_fog_union_destroy(tv_fog_union_t* handle) {
+    delete handle;
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
+    tv_fog_union_t* handle,
+    const tv_fog_union_cell_t* cells,
+    size_t count
+) {
+    if (handle == nullptr || (count > 0u && cells == nullptr)) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    try {
+        handle->cells.clear();
+        handle->buckets.clear();
+        if (count == 0u) {
+            return TV_FOG_OK;
+        }
+        handle->cells.reserve(count);
+        for (size_t i = 0u; i < count; ++i) {
+            const auto& c = cells[i];
+            if (!std::isfinite(c.lat_deg) || !std::isfinite(c.lon_deg)) {
+                continue;
+            }
+            const double lat = clamp_lat(c.lat_deg);
+            const double lon = normalize_lon(c.lon_deg);
+            const auto bx = static_cast<int32_t>(std::floor(lon / kBucketDegLon));
+            const auto by = static_cast<int32_t>(std::floor(lat / kBucketDegLat));
+            handle->cells.push_back(IndexedCell{
+                pack_bucket_key(bx, by),
+                c.res7_parent,
+                c.res8_parent,
+                lat,
+                lon
+            });
+        }
+        if (handle->cells.empty()) {
+            return TV_FOG_OK;
+        }
+        std::sort(handle->cells.begin(), handle->cells.end(),
+                  [](const IndexedCell& a, const IndexedCell& b) {
+                      return a.bucket_key < b.bucket_key;
+                  });
+        size_t i = 0u;
+        while (i < handle->cells.size()) {
+            const int64_t bkey = handle->cells[i].bucket_key;
+            const auto offset = static_cast<uint32_t>(i);
+            size_t j = i + 1u;
+            while (j < handle->cells.size() && handle->cells[j].bucket_key == bkey) {
+                ++j;
+            }
+            handle->buckets.push_back(SpatialBucket{
+                bkey,
+                offset,
+                static_cast<uint32_t>(j - i)
+            });
+            i = j;
+        }
+        return TV_FOG_OK;
+    } catch (const std::bad_alloc&) {
+        handle->cells.clear();
+        handle->buckets.clear();
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
+    tv_fog_union_t* handle,
+    const tv_fog_privacy_circle_t* circles,
+    size_t count
+) {
+    if (handle == nullptr || (count > 0u && circles == nullptr)) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    try {
+        handle->privacy_circles.clear();
+        handle->privacy_circles.reserve(count);
+        for (size_t i = 0u; i < count; ++i) {
+            const auto& c = circles[i];
+            if (!std::isfinite(c.effective_lat_deg) ||
+                !std::isfinite(c.effective_lon_deg) ||
+                !std::isfinite(c.effective_radius_m) ||
+                c.effective_radius_m <= 0.0) {
+                continue;
+            }
+            const double lat = clamp_lat(c.effective_lat_deg);
+            const double lon = normalize_lon(c.effective_lon_deg);
+            const double cos_lat = std::max(0.05, std::cos(lat * kDegToRad));
+            handle->privacy_circles.push_back(PrivacyCircle{
+                lat,
+                lon,
+                cos_lat,
+                c.effective_radius_m * c.effective_radius_m
+            });
+        }
+        return TV_FOG_OK;
+    } catch (const std::bad_alloc&) {
+        handle->privacy_circles.clear();
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_build(
+    tv_fog_union_t* handle,
+    const tv_fog_union_query_t* query,
+    tv_fog_union_view_t* out_view
+) {
+    if (handle == nullptr || query == nullptr || out_view == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    *out_view = tv_fog_union_view_t{};
+
+    if (!std::isfinite(query->min_lat) || !std::isfinite(query->max_lat) ||
+        !std::isfinite(query->min_lon) || !std::isfinite(query->max_lon) ||
+        !std::isfinite(query->zoom) ||
+        query->min_lat < -90.0 || query->max_lat > 90.0 ||
+        query->min_lat > query->max_lat ||
+        query->min_lon < -180.0 || query->min_lon > 180.0 ||
+        query->max_lon < -180.0 || query->max_lon > 180.0 ||
+        query->zoom < 0.0 || query->zoom > 24.0 ||
+        query->lod_override > TV_FOG_UNION_LOD_RES10) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+
+    try {
+        const auto t0 = std::chrono::steady_clock::now();
+        const uint32_t lod = handle->resolve_lod(query->zoom, query->lod_override);
+        const LodParams params = lod_params_for(lod);
+
+        handle->out_coords_lat_lon.clear();
+        handle->out_ring_starts.clear();
+        handle->out_ring_counts.clear();
+        handle->out_ring_kinds.clear();
+        handle->active_points.clear();
+
+        if (!handle->buckets.empty()) {
+            const double guard_m = kGuardBandMeters + params.radius_m * 1.5;
+            const double pad_lat = guard_m / kMetersPerDegLat;
+            const double max_abs_lat = std::min(
+                kMaxMercatorLat,
+                std::max(std::abs(query->min_lat), std::abs(query->max_lat))
+            );
+            const double cos_guard = std::max(0.05, std::cos(max_abs_lat * kDegToRad));
+            const double pad_lon = guard_m / (kMetersPerDegLat * cos_guard);
+
+            const double q_min_lat = clamp_lat(query->min_lat - pad_lat);
+            const double q_max_lat = clamp_lat(query->max_lat + pad_lat);
+            const bool wraps_lon = (query->min_lon > query->max_lon);
+            const double lon_span = wraps_lon
+                ? (180.0 - query->min_lon) + (query->max_lon + 180.0)
+                : (query->max_lon - query->min_lon);
+            const bool full_lon = (lon_span + 2.0 * pad_lon) >= 359.5;
+            const double q_min_lon = full_lon ? -180.0 : normalize_lon(query->min_lon - pad_lon);
+            const double q_max_lon = full_lon ? 180.0 : normalize_lon(query->max_lon + pad_lon);
+            const bool eff_wraps_lon = !full_lon && (q_min_lon > q_max_lon);
+
+            auto lon_in_query = [full_lon, eff_wraps_lon, q_min_lon, q_max_lon](double lon) noexcept -> bool {
+                if (full_lon) {
+                    return true;
+                }
+                if (eff_wraps_lon) {
+                    return lon >= q_min_lon || lon <= q_max_lon;
+                }
+                return lon >= q_min_lon && lon <= q_max_lon;
+            };
+
+            const auto min_by = static_cast<int32_t>(std::floor(q_min_lat / kBucketDegLat));
+            const auto max_by = static_cast<int32_t>(std::floor(q_max_lat / kBucketDegLat));
+            const auto min_bx = static_cast<int32_t>(std::floor(q_min_lon / kBucketDegLon));
+            const auto max_bx = static_cast<int32_t>(std::floor(q_max_lon / kBucketDegLon));
+            const bool has_privacy = !handle->privacy_circles.empty();
+
+            const bool use_parent_dedup = (lod == TV_FOG_UNION_LOD_RES7 || lod == TV_FOG_UNION_LOD_RES8);
+            if (use_parent_dedup) {
+                handle->parent_dedup.reset(lod == TV_FOG_UNION_LOD_RES7 ? 512u : 2048u);
+            }
+
+            auto collect_bucket = [&](const SpatialBucket& b) {
+                const uint32_t end = b.offset + b.count;
+                for (uint32_t i = b.offset; i < end; ++i) {
+                    const auto& cell = handle->cells[i];
+                    if (cell.lat_deg < q_min_lat || cell.lat_deg > q_max_lat ||
+                        !lon_in_query(cell.lon_deg)) {
+                        continue;
+                    }
+                    if (has_privacy && handle->is_privacy_excluded(cell.lat_deg, cell.lon_deg)) {
+                        continue;
+                    }
+                    if (!use_parent_dedup) {
+                        handle->active_points.push_back(GeoPt{cell.lat_deg, cell.lon_deg});
+                    } else {
+                        uint64_t pid = (lod == TV_FOG_UNION_LOD_RES7)
+                            ? cell.res7_parent
+                            : cell.res8_parent;
+                        if (pid == 0u) {
+                            // Synthetic inputs without H3 parent IDs fall back to metric spatial bucket.
+                            const double deg = (lod == TV_FOG_UNION_LOD_RES7) ? 0.012 : 0.0045;
+                            const auto gx = static_cast<int32_t>(std::floor(cell.lon_deg / deg));
+                            const auto gy = static_cast<int32_t>(std::floor(cell.lat_deg / deg));
+                            pid = static_cast<uint64_t>(pack_grid_key(gx, gy)) | (UINT64_C(1) << 62u);
+                        }
+                        handle->parent_dedup.accumulate(pid, cell.lat_deg, cell.lon_deg);
+                    }
+                }
+            };
+
+            const size_t bucket_span_x = full_lon
+                ? handle->buckets.size() + 1u
+                : (eff_wraps_lon
+                       ? static_cast<size_t>((INT64_C(1500) - static_cast<int64_t>(min_bx)) +
+                                             (static_cast<int64_t>(max_bx) + INT64_C(1501)))
+                       : static_cast<size_t>(static_cast<int64_t>(max_bx) - static_cast<int64_t>(min_bx) + 1));
+            const size_t bucket_span_y =
+                static_cast<size_t>(static_cast<int64_t>(max_by) - static_cast<int64_t>(min_by) + 1);
+
+            if (full_lon || bucket_span_x * bucket_span_y > handle->buckets.size()) {
+                for (const auto& b : handle->buckets) {
+                    int32_t bx = 0;
+                    int32_t by = 0;
+                    unpack_grid_key(b.bucket_key, bx, by);
+                    if (by < min_by || by > max_by) {
+                        continue;
+                    }
+                    if (!full_lon) {
+                        const bool bx_ok = eff_wraps_lon
+                            ? (bx >= min_bx || bx <= max_bx)
+                            : (bx >= min_bx && bx <= max_bx);
+                        if (!bx_ok) {
+                            continue;
+                        }
+                    }
+                    collect_bucket(b);
+                }
+            } else {
+                auto query_bx_range = [&](int32_t bx_lo, int32_t bx_hi) {
+                    for (int32_t bx = bx_lo; bx <= bx_hi; ++bx) {
+                        const int64_t k_lo = pack_bucket_key(bx, min_by);
+                        const int64_t k_hi = pack_bucket_key(bx, max_by);
+                        auto it = std::lower_bound(
+                            handle->buckets.begin(),
+                            handle->buckets.end(),
+                            k_lo,
+                            [](const SpatialBucket& b, int64_t key) {
+                                return b.bucket_key < key;
+                            }
+                        );
+                        while (it != handle->buckets.end() && it->bucket_key <= k_hi) {
+                            collect_bucket(*it);
+                            ++it;
+                        }
+                    }
+                };
+                if (eff_wraps_lon) {
+                    const auto max_world_bx = static_cast<int32_t>(std::floor(180.0 / kBucketDegLon));
+                    const auto min_world_bx = static_cast<int32_t>(std::floor(-180.0 / kBucketDegLon));
+                    query_bx_range(min_bx, max_world_bx);
+                    query_bx_range(min_world_bx, max_bx);
+                } else {
+                    query_bx_range(min_bx, max_bx);
+                }
+            }
+
+            if (use_parent_dedup) {
+                handle->active_points.reserve(handle->parent_dedup.entries.size());
+                for (const auto& e : handle->parent_dedup.entries) {
+                    const double inv_c = 1.0 / static_cast<double>(e.count);
+                    const double lat = clamp_lat(e.ref_lat + e.sum_dlat * inv_c);
+                    const double lon = normalize_lon(e.ref_lon + e.sum_dlon * inv_c);
+                    handle->active_points.push_back(GeoPt{lat, lon});
+                }
+            }
+
+            if (!handle->active_points.empty()) {
+                handle->cluster_and_extract(params);
+            }
+        }
+
+        if (query->emit_geojson != 0u) {
+            handle->format_geojson();
+            out_view->mask_geojson_utf8 = handle->mask_geojson.c_str();
+            out_view->mask_geojson_len = handle->mask_geojson.size();
+            out_view->frontier_geojson_utf8 = handle->frontier_geojson.c_str();
+            out_view->frontier_geojson_len = handle->frontier_geojson.size();
+        }
+
+        const auto t1 = std::chrono::steady_clock::now();
+        out_view->coords_lat_lon =
+            handle->out_coords_lat_lon.empty() ? nullptr : handle->out_coords_lat_lon.data();
+        out_view->total_coord_pairs =
+            static_cast<uint32_t>(handle->out_coords_lat_lon.size() / 2u);
+        out_view->ring_start_indices =
+            handle->out_ring_starts.empty() ? nullptr : handle->out_ring_starts.data();
+        out_view->ring_point_counts =
+            handle->out_ring_counts.empty() ? nullptr : handle->out_ring_counts.data();
+        out_view->ring_kinds =
+            handle->out_ring_kinds.empty() ? nullptr : handle->out_ring_kinds.data();
+        out_view->ring_count = static_cast<uint32_t>(handle->out_ring_starts.size());
+        out_view->resolved_lod = lod;
+        out_view->build_time_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
+        );
+        return TV_FOG_OK;
+    } catch (const std::bad_alloc&) {
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
+
+} // extern "C"

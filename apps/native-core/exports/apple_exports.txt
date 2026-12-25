@@ -5,6 +5,7 @@ _tv_rec_buffer_alloc
 _tv_rec_buffer_free
 _tv_rec_cell_to_lat_lng
 _tv_rec_cell_to_parent
+_tv_rec_cells_to_fog_inputs_batch
 _tv_rec_cellset_decode
 _tv_rec_cellset_encode
 _tv_rec_cellset_free

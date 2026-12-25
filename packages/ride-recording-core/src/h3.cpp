@@ -1,8 +1,11 @@
 #include "rec_internal.h"
 #include "h3api.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <memory>
+#include <thread>
+#include <vector>
 
 tv_rec_status_t tv_rec_lat_lng_to_cell(double lat, double lon, int res, uint64_t* cell) {
     if (!cell || !traverse::rec::detail::is_valid_lat_lon(lat, lon) || res < 0 || res > 15)
@@ -38,6 +41,132 @@ tv_rec_status_t tv_rec_grid_disk_k1(uint64_t origin_cell, uint64_t* out_cells,
     }
     *out_count = written;
     return TV_REC_OK;
+}
+
+namespace {
+
+inline uint64_t fast_parent_res7(uint64_t cell, int res) noexcept {
+    if (res <= 7) {
+        return cell;
+    }
+    constexpr uint64_t kResMaskNeg = ~(UINT64_C(15) << 52);
+    constexpr uint64_t kRes7Bits = UINT64_C(7) << 52;
+    constexpr uint64_t kUnusedDigitsRes7 = UINT64_C(0xFFFFFF);
+    return (cell & kResMaskNeg) | kRes7Bits | kUnusedDigitsRes7;
+}
+
+inline uint64_t fast_parent_res8(uint64_t cell, int res) noexcept {
+    if (res <= 8) {
+        return cell;
+    }
+    constexpr uint64_t kResMaskNeg = ~(UINT64_C(15) << 52);
+    constexpr uint64_t kRes8Bits = UINT64_C(8) << 52;
+    constexpr uint64_t kUnusedDigitsRes8 = UINT64_C(0x1FFFFF);
+    return (cell & kResMaskNeg) | kRes8Bits | kUnusedDigitsRes8;
+}
+
+bool resolve_fog_cells_range(
+    const uint64_t* cell_ids,
+    tv_rec_fog_cell_resolved_t* out_resolved,
+    size_t begin,
+    size_t end,
+    std::atomic<bool>* abort_flag
+) noexcept {
+    for (size_t i = begin; i < end; ++i) {
+        if (abort_flag != nullptr && (i & 255u) == 0u &&
+            abort_flag->load(std::memory_order_relaxed)) {
+            return false;
+        }
+        const uint64_t cell = cell_ids[i];
+        if (!isValidCell(cell)) {
+            if (abort_flag != nullptr) {
+                abort_flag->store(true, std::memory_order_relaxed);
+            }
+            return false;
+        }
+        LatLng center{};
+        if (cellToLatLng(cell, &center) != E_SUCCESS) {
+            if (abort_flag != nullptr) {
+                abort_flag->store(true, std::memory_order_relaxed);
+            }
+            return false;
+        }
+        const int res = static_cast<int>((cell >> 52) & UINT64_C(15));
+        out_resolved[i].cell_id = cell;
+        out_resolved[i].res7_parent = fast_parent_res7(cell, res);
+        out_resolved[i].res8_parent = fast_parent_res8(cell, res);
+        out_resolved[i].center_lat = radsToDegs(center.lat);
+        out_resolved[i].center_lon = radsToDegs(center.lng);
+    }
+    return true;
+}
+
+} // namespace
+
+tv_rec_status_t tv_rec_cells_to_fog_inputs_batch(
+    const uint64_t* cell_ids,
+    size_t count,
+    tv_rec_fog_cell_resolved_t* out_resolved
+) {
+    if (count == 0u) {
+        return TV_REC_OK;
+    }
+    if (!cell_ids || !out_resolved) {
+        return TV_REC_ERR_INVALID_ARG;
+    }
+
+    constexpr size_t kParallelThreshold = 4096u;
+    const unsigned hw = std::thread::hardware_concurrency();
+    const size_t max_workers = hw > 1u ? std::min<size_t>(hw, 8u) : 1u;
+    const size_t num_workers = (count >= kParallelThreshold && max_workers > 1u)
+        ? std::min<size_t>(max_workers, count / 2048u)
+        : 1u;
+
+    if (num_workers <= 1u) {
+        return resolve_fog_cells_range(cell_ids, out_resolved, 0u, count, nullptr)
+            ? TV_REC_OK
+            : TV_REC_ERR_INVALID_ARG;
+    }
+
+    std::atomic<bool> failed{false};
+    const size_t chunk = (count + num_workers - 1u) / num_workers;
+    std::vector<std::thread> workers;
+    workers.reserve(num_workers - 1u);
+
+    size_t spawned_end = 0u;
+    try {
+        for (size_t w = 0u; w + 1u < num_workers; ++w) {
+            const size_t b = w * chunk;
+            const size_t e = std::min<size_t>(count, b + chunk);
+            if (b >= e) {
+                break;
+            }
+            workers.emplace_back([cell_ids, out_resolved, b, e, &failed]() noexcept {
+                (void)resolve_fog_cells_range(cell_ids, out_resolved, b, e, &failed);
+            });
+            spawned_end = e;
+        }
+    } catch (const std::exception&) {
+        for (auto& t : workers) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        return resolve_fog_cells_range(cell_ids, out_resolved, 0u, count, nullptr)
+            ? TV_REC_OK
+            : TV_REC_ERR_INVALID_ARG;
+    }
+
+    if (spawned_end < count) {
+        (void)resolve_fog_cells_range(cell_ids, out_resolved, spawned_end, count, &failed);
+    }
+    for (auto& t : workers) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
+
+    return failed.load(std::memory_order_relaxed) ? TV_REC_ERR_INVALID_ARG : TV_REC_OK;
 }
 
 namespace {
