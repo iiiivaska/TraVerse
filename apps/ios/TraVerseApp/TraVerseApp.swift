@@ -801,7 +801,7 @@ private final class TraVerseAppController: ObservableObject {
                         lengthMeters: 133,
                         timeSeconds: 20,
                         streetName: "улица Охотный Ряд",
-                        instruction: "Направо на улица Охотный Ряд"
+                        instruction: "Направо · улица Охотный Ряд"
                     ),
                     NativeOdinManeuver(
                         type: .left,
@@ -811,7 +811,7 @@ private final class TraVerseAppController: ObservableObject {
                         lengthMeters: 111,
                         timeSeconds: 18,
                         streetName: "Большая Дмитровка",
-                        instruction: "Налево на Большую Дмитровку"
+                        instruction: "Налево · Большая Дмитровка"
                     ),
                 ]
                 store.setActiveQuestRoute(hudRoutePts, totalDistanceMeters: 18_400, odinManeuvers: hudOdin)
@@ -826,7 +826,7 @@ private final class TraVerseAppController: ObservableObject {
                     progressFraction: 0.72,
                     targetDurationLabel: "60 мин",
                     maneuverDistanceText: "130 м",
-                    maneuverInstructionText: "Направо на улица Охотный Ряд",
+                    maneuverInstructionText: "Направо · улица Охотный Ряд",
                     maneuverIcon: .turnRight,
                     isScreenLocked: false,
                     isVoiceGuidanceEnabled: true,
@@ -858,11 +858,12 @@ private final class TraVerseAppController: ObservableObject {
                     privacyZoneName: "Дом",
                     privacyZoneRadiusMeters: 500,
                     rideTitle: "Набережные и Китай-Город",
+                    selectedBikeId: store.bikeGarage.selectedBikeId ?? store.bikeGarage.bikes.first?.id,
                     durationFormatted: "01:12",
                     elevationGainMeters: 215.0,
                     cityPercentBeforeTenths: 18.9,
                     cityPercentAfterTenths: 19.2,
-                    overdueMaintenanceMessage: "Пора обслужить «Canyon Grizl CF 7»: Цепь (104%)",
+                    overdueMaintenanceMessage: "Пора смазать цепь · Canyon Grizl CF 7",
                     postcardThemePreset: .cube
                 )
                 store.navigate(to: .postRideAntiCheat)

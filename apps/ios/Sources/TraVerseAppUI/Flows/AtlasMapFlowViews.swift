@@ -530,10 +530,10 @@ private struct OfflineSearchResultRow: View {
                 Text(statusLabel)
                     .tvTextStyle(theme.typography.captionMetric)
                     .fontWeight(.semibold)
-                    .foregroundStyle(isExplored ? theme.colors.inkOnAccent : theme.colors.inkSecondary)
+                    .foregroundStyle(isExplored ? theme.colors.wearOk : theme.colors.inkSecondary)
                     .padding(.horizontal, theme.metrics.spacingSm)
                     .padding(.vertical, theme.metrics.spacingXs)
-                    .background(isExplored ? theme.colors.wearOk : theme.colors.surfaceCard, in: pillShape)
+                    .background(isExplored ? theme.colors.wearOkTint : theme.colors.surfaceCard, in: pillShape)
             }
 
             HStack(spacing: theme.metrics.spacingSm) {

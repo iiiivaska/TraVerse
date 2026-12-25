@@ -583,7 +583,7 @@ public enum RouteManeuverExtractor {
         if next?.type == .arriveGoal {
             instruction = "К ФИНИШУ КВЕСТА"
         } else if let street = next?.streetName, !street.isEmpty {
-            instruction = "\(turnLabel) на \(street)"
+            instruction = "\(turnLabel) · \(street)"
         } else {
             let shortTitle = questTitle?
                 .components(separatedBy: "·")

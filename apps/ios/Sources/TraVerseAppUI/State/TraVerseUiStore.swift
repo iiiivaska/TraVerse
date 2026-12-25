@@ -999,7 +999,10 @@ public final class TraVerseUiStore: ObservableObject {
         return (roundedGrade, remainingMeters)
     }
 
-    public func makeMapViewportContext(for style: TraVerseMapBackdropStyle) -> TraVerseMapViewportContext {
+    public func makeMapViewportContext(
+        for style: TraVerseMapBackdropStyle,
+        bottomInsetOverride: Double? = nil
+    ) -> TraVerseMapViewportContext {
         let isLocationAuthorized = atlasMap.locationAuthorization == .authorizedWhenInUse
             || atlasMap.locationAuthorization == .authorizedAlways
         return TraVerseMapViewportContext(
@@ -1024,7 +1027,8 @@ public final class TraVerseUiStore: ObservableObject {
             cameraTrackingMode: atlasMap.cameraTrackingMode,
             cameraBearingDeg: atlasMap.cameraBearingDeg,
             cameraPitchDeg: atlasMap.cameraPitchDeg,
-            animateCamera: atlasMap.animateCamera
+            animateCamera: atlasMap.animateCamera,
+            bottomInsetOverride: bottomInsetOverride
         )
     }
 
@@ -1888,6 +1892,29 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    internal static func normalizedNavigationWaypoints(
+        _ rawWaypoints: [RedactedGeoPoint],
+        routePoints: [RedactedGeoPoint],
+        isLoop: Bool
+    ) -> [RedactedGeoPoint] {
+        var base = !rawWaypoints.isEmpty
+            ? rawWaypoints
+            : (routePoints.count >= 2 ? [routePoints[0], routePoints[routePoints.count - 1]] : routePoints)
+        guard isLoop, base.count >= 2, let first = base.first, let last = base.last else {
+            return base
+        }
+        let closingDistance = LiveLocationFixFilter.haversineMeters(
+            lat1: first.latDeg,
+            lon1: first.lonDeg,
+            lat2: last.latDeg,
+            lon2: last.lonDeg
+        )
+        if closingDistance > 15.0 {
+            base.append(first)
+        }
+        return base
+    }
+
     @discardableResult
     public func saveCurrentRouteToLibrary(customTitle: String? = nil) -> Bool {
         let points = !manualRoutePoints.isEmpty ? manualRoutePoints : activeQuestRoutePoints
@@ -1901,9 +1928,11 @@ public final class TraVerseUiStore: ObservableObject {
             ? customTitle!.trimmingCharacters(in: .whitespacesAndNewlines)
             : (atlasMap.smartLoopSectorTitle ?? atlasMap.manualRouteTitle)
         let title = rawTitle.isEmpty ? "Мой маршрут" : rawTitle
-        let waypoints = !atlasMap.exactWaypoints.isEmpty
+        let isLoop = atlasMap.manualRouteReturnToOrigin || atlasMap.smartLoopSectorTitle != nil
+        let rawWaypoints = !atlasMap.exactWaypoints.isEmpty
             ? atlasMap.exactWaypoints.map(\.coordinate)
             : [points[0], points[points.count - 1]]
+        let waypoints = Self.normalizedNavigationWaypoints(rawWaypoints, routePoints: points, isLoop: isLoop)
         let distanceM = atlasMap.manualRouteHasComputedRoute
             ? atlasMap.manualRouteDistanceKm * 1_000.0
             : max(activeQuestTotalDistanceMeters, QuestRouteMetricsCalculator.remainingDistanceMeters(from: nil, along: points, fallbackTotalMeters: 0.0) ?? 0.0)
@@ -1925,7 +1954,7 @@ public final class TraVerseUiStore: ObservableObject {
             bikeProfile: bikeGarage.valhallaProfile.rawValue,
             roadPreference: atlasMap.routingPreferences.roadPreference.rawValue,
             routeOptimization: atlasMap.routingPreferences.optimization.rawValue,
-            isLoop: atlasMap.manualRouteReturnToOrigin || atlasMap.smartLoopSectorTitle != nil,
+            isLoop: isLoop,
             sourceKind: sourceKind
         ) else {
             return false
@@ -1970,8 +1999,22 @@ public final class TraVerseUiStore: ObservableObject {
     public func loadSavedRouteForNavigation(_ route: SavedRouteRecord, startImmediately: Bool = false) {
         let points = route.decodedRoutePoints()
         guard points.count >= 2 else { return }
-        let waypoints = route.decodedWaypoints()
-        let pins = waypoints.prefix(ExactWaypointRouteBuilder.maxWaypoints).map { PlannedWaypoint(coordinate: $0) }
+        let rawWaypoints = route.decodedWaypoints()
+        let navWaypoints = Self.normalizedNavigationWaypoints(rawWaypoints, routePoints: points, isLoop: route.isLoop)
+        let editableWaypoints: [RedactedGeoPoint] = {
+            guard route.isLoop, navWaypoints.count >= 3,
+                  let first = navWaypoints.first, let last = navWaypoints.last,
+                  LiveLocationFixFilter.haversineMeters(
+                      lat1: first.latDeg,
+                      lon1: first.lonDeg,
+                      lat2: last.latDeg,
+                      lon2: last.lonDeg
+                  ) <= 15.0 else {
+                return navWaypoints
+            }
+            return Array(navWaypoints.dropLast())
+        }()
+        let pins = editableWaypoints.prefix(ExactWaypointRouteBuilder.maxWaypoints).map { PlannedWaypoint(coordinate: $0) }
         manualRoutePoints = points
         atlasMap.exactWaypoints = pins
         atlasMap.manualRouteReturnToOrigin = route.isLoop
@@ -1983,7 +2026,7 @@ public final class TraVerseUiStore: ObservableObject {
         atlasMap.manualRouteTitle = route.title
         atlasMap.questTitleLight = route.title
         atlasMap.smartLoopSectorTitle = route.isLoop ? route.title : nil
-        onApplyExternalPlannedRoute?(points, waypoints, [], atlasMap.routingPreferences)
+        onApplyExternalPlannedRoute?(points, navWaypoints, [], atlasMap.routingPreferences)
         setActiveQuestRoute(points, totalDistanceMeters: route.distanceMeters, odinManeuvers: [])
         let liveMap = mapViewportProvider as? LiveMapLibreViewportProvider
         liveMap?.updateRoute(points)
@@ -2822,7 +2865,13 @@ public final class TraVerseUiStore: ObservableObject {
         if let currentSpeedMps, currentSpeedMps.isFinite, currentSpeedMps >= 0 {
             lastLiveSpeedMps = currentSpeedMps
         }
+        let wasAutoPaused = activeRide.isAutoPaused
         activeRide.isAutoPaused = isAutoPaused
+        if isAutoPaused {
+            freezeActiveRideMonotonicSegment()
+        } else if wasAutoPaused && activeRide.phase == .recording && rideActiveSegmentStartUptimeNs == nil {
+            rideActiveSegmentStartUptimeNs = monotonicUptimeNs()
+        }
         if let elevationGainMeters, elevationGainMeters.isFinite {
             activeRide.elevationGainMeters = max(0.0, elevationGainMeters)
         }
@@ -2832,12 +2881,20 @@ public final class TraVerseUiStore: ObservableObject {
             activeRide.liveSpeedKmhFormatted = String(format: "%.1f", currentSpeedMps * 3.6)
         }
 
-        let timerElapsedMs = currentActiveRideElapsedMs()
-        let effectiveElapsedMs = isAutoPaused ? max(elapsedMs, rideAccumulatedActiveMs) : max(elapsedMs, timerElapsedMs)
-        if elapsedMs > timerElapsedMs {
-            rideAccumulatedActiveMs = elapsedMs
-            if rideActiveSegmentStartUptimeNs != nil {
-                rideActiveSegmentStartUptimeNs = monotonicUptimeNs()
+        let effectiveElapsedMs: Int64
+        if isAutoPaused {
+            if elapsedMs > rideAccumulatedActiveMs {
+                rideAccumulatedActiveMs = elapsedMs
+            }
+            effectiveElapsedMs = rideAccumulatedActiveMs
+        } else {
+            let timerElapsedMs = currentActiveRideElapsedMs()
+            effectiveElapsedMs = max(elapsedMs, timerElapsedMs)
+            if elapsedMs > timerElapsedMs {
+                rideAccumulatedActiveMs = elapsedMs
+                if activeRide.phase == .recording {
+                    rideActiveSegmentStartUptimeNs = monotonicUptimeNs()
+                }
             }
         }
         let clampedDistance = max(0.0, distanceMeters)
@@ -2886,7 +2943,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     private func startRideElapsedTimer() {
         rideElapsedTimerTask?.cancel()
-        rideActiveSegmentStartUptimeNs = monotonicUptimeNs()
+        rideActiveSegmentStartUptimeNs = activeRide.isAutoPaused ? nil : monotonicUptimeNs()
         let tickNs = max(1_000_000, rideTimerTickNanoseconds)
         rideElapsedTimerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
@@ -2898,19 +2955,39 @@ public final class TraVerseUiStore: ObservableObject {
                 guard !Task.isCancelled, let self, self.activeRide.phase == .recording else {
                     break
                 }
-                let elapsedMs = self.currentActiveRideElapsedMs()
-                self.activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: elapsedMs)
-                let nowMs = self.voiceClockEpochMs()
-                if let lastFixMs = self.lastLiveFixEpochMs, nowMs > lastFixMs {
-                    let silentSec = Int((nowMs - lastFixMs) / 1_000)
-                    self.activeRide.gpsLostSeconds = silentSec > 5 ? silentSec : 0
-                }
-                let cameraSnap = self.cameraTrackingEngine.onTick(
-                    nowMs: nowMs,
-                    isActiveRideRecording: true
-                )
-                self.applyCameraTrackingSnapshot(cameraSnap)
+                self.performRideElapsedTimerTick()
             }
+        }
+    }
+
+    internal func performRideElapsedTimerTick() {
+        guard activeRide.phase == .recording else { return }
+        if !activeRide.isAutoPaused {
+            let elapsedMs = currentActiveRideElapsedMs()
+            activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: elapsedMs)
+        }
+        let nowMs = voiceClockEpochMs()
+        if let lastFixMs = lastLiveFixEpochMs, nowMs > lastFixMs {
+            let silentSec = Int((nowMs - lastFixMs) / 1_000)
+            activeRide.gpsLostSeconds = silentSec > 5 ? silentSec : 0
+        }
+        let cameraSnap = cameraTrackingEngine.onTick(
+            nowMs: nowMs,
+            isActiveRideRecording: true
+        )
+        applyCameraTrackingSnapshot(cameraSnap)
+    }
+
+    internal var activeRideElapsedMsForTesting: Int64 {
+        currentActiveRideElapsedMs()
+    }
+
+    private func freezeActiveRideMonotonicSegment() {
+        if let startNs = rideActiveSegmentStartUptimeNs {
+            let nowNs = monotonicUptimeNs()
+            let deltaNs = nowNs >= startNs ? (nowNs - startNs) : 0
+            rideAccumulatedActiveMs += Int64(deltaNs / 1_000_000)
+            rideActiveSegmentStartUptimeNs = nil
         }
     }
 
@@ -2924,12 +3001,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     private func pauseRideElapsedTimer() {
-        if let startNs = rideActiveSegmentStartUptimeNs {
-            let nowNs = monotonicUptimeNs()
-            let deltaNs = nowNs >= startNs ? (nowNs - startNs) : 0
-            rideAccumulatedActiveMs += Int64(deltaNs / 1_000_000)
-            rideActiveSegmentStartUptimeNs = nil
-        }
+        freezeActiveRideMonotonicSegment()
         rideElapsedTimerTask?.cancel()
         rideElapsedTimerTask = nil
         activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: rideAccumulatedActiveMs)
@@ -2956,22 +3028,23 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.cityPercentBeforeTenths = rideStartCityPercentTenths
         postRide.postcardThemePreset = resolvedTheme.preset
         if let activeBike = bikeGarage.bikes.first(where: { $0.id == postRide.selectedBikeId }) {
-            var overdueParts: [String] = []
             let chainFraction = activeBike.bike.chainKmLimit > 0
                 ? Double(activeBike.chainKmCurrent) / activeBike.bike.chainKmLimit
                 : 0.0
             let padsFraction = activeBike.bike.padsKmLimit > 0
                 ? Double(activeBike.padsKmCurrent) / activeBike.bike.padsKmLimit
                 : 0.0
-            if chainFraction >= 1.0 {
-                overdueParts.append("Цепь (\(Int((chainFraction * 100).rounded()))%)")
+            let chainOverdue = chainFraction >= 1.0
+            let padsOverdue = padsFraction >= 1.0
+            if chainOverdue && padsOverdue {
+                postRide.overdueMaintenanceMessage = "Пора смазать цепь и проверить колодки · \(activeBike.bike.name)"
+            } else if chainOverdue {
+                postRide.overdueMaintenanceMessage = "Пора смазать цепь · \(activeBike.bike.name)"
+            } else if padsOverdue {
+                postRide.overdueMaintenanceMessage = "Пора проверить колодки · \(activeBike.bike.name)"
+            } else {
+                postRide.overdueMaintenanceMessage = nil
             }
-            if padsFraction >= 1.0 {
-                overdueParts.append("Колодки (\(Int((padsFraction * 100).rounded()))%)")
-            }
-            postRide.overdueMaintenanceMessage = overdueParts.isEmpty
-                ? nil
-                : "Пора обслужить «\(activeBike.bike.name)»: \(overdueParts.joined(separator: " и "))"
         } else {
             postRide.overdueMaintenanceMessage = nil
         }
@@ -3032,6 +3105,7 @@ public final class TraVerseUiStore: ObservableObject {
         guard !activeRide.isScreenLocked else { return }
         switch activeRide.phase {
         case .paused:
+            activeRide.isAutoPaused = false
             activeRide.phase = .recording
             startRideElapsedTimer()
             voiceGuidance.onRideResumed()
@@ -3039,6 +3113,7 @@ public final class TraVerseUiStore: ObservableObject {
             appGraph?.activeRideHud.resumeRide()
         case .recording:
             pauseRideElapsedTimer()
+            activeRide.isAutoPaused = false
             activeRide.phase = .paused
             activeRide.liveSpeedKmhFormatted = "0.0"
             voiceGuidance.onRidePaused()

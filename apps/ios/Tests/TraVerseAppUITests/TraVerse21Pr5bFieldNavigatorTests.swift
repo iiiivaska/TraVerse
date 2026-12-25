@@ -178,7 +178,7 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
         XCTAssertNotNil(progress?.thenManeuver, "Second maneuver within 180 m must populate thenManeuver")
         let banner = RouteManeuverExtractor.formatHudBanner(progress: progress!)
         XCTAssertEqual(banner.roundaboutExitCount, 2)
-        XCTAssertEqual(banner.instructionText, "2-й съезд с кольца на Тверская улица")
+        XCTAssertEqual(banner.instructionText, "2-й съезд с кольца · Тверская улица")
         XCTAssertTrue(banner.thenManeuverText?.hasPrefix("Затем налево") == true)
     }
 
@@ -530,5 +530,258 @@ final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
             maskPrivacyZones: false
         )
         XCTAssertEqual(tlAll.totalHexCount, 3)
+    }
+
+    // MARK: - 8. PR #273 Round 2 Regression Tests (A1, A2, A3 & B1/B2/B3)
+
+    @MainActor
+    func testA1AutoPauseExcludedFromMonotonicElapsedTimer() {
+        var clockNs: UInt64 = 1_000_000_000_000
+        let sec: UInt64 = 1_000_000_000
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty)
+        store.monotonicUptimeNs = { clockNs }
+        store.rideTimerTickNanoseconds = 3_600 * sec
+
+        store.startQuestRide(questTitle: "Тест автопаузы")
+        XCTAssertEqual(store.activeRide.phase, .recording)
+        XCTAssertEqual(store.activeRideElapsedMsForTesting, 0)
+
+        // 5 minutes of active riding
+        clockNs += 300 * sec
+        store.performRideElapsedTimerTick()
+        store.handleLiveWalFixRecorded(
+            distanceMeters: 2_000.0,
+            elapsedMs: 300_000,
+            newHexCount: 10,
+            currentSpeedMps: 6.7,
+            isAutoPaused: false
+        )
+        XCTAssertEqual(store.activeRide.elapsedFormatted, "05:00")
+        XCTAssertEqual(store.activeRideElapsedMsForTesting, 300_000)
+
+        // Enter auto-pause at t=5m, stay stopped for 5 full minutes with timer ticks running
+        store.handleLiveWalFixRecorded(
+            distanceMeters: 2_000.0,
+            elapsedMs: 300_000,
+            newHexCount: 10,
+            currentSpeedMps: 0.0,
+            isAutoPaused: true
+        )
+        XCTAssertTrue(store.activeRide.isAutoPaused)
+        for _ in 0..<5 {
+            clockNs += 60 * sec
+            store.performRideElapsedTimerTick()
+            store.handleLiveWalFixRecorded(
+                distanceMeters: 2_000.0,
+                elapsedMs: 300_000,
+                newHexCount: 10,
+                currentSpeedMps: 0.0,
+                isAutoPaused: true
+            )
+            XCTAssertEqual(store.activeRide.elapsedFormatted, "05:00", "Timer must stay frozen during auto-pause")
+            XCTAssertEqual(store.activeRideElapsedMsForTesting, 300_000)
+        }
+
+        // Resume movement at t=10m (exit auto-pause), then ride 1 more minute
+        store.handleLiveWalFixRecorded(
+            distanceMeters: 2_005.0,
+            elapsedMs: 300_000,
+            newHexCount: 10,
+            currentSpeedMps: 5.0,
+            isAutoPaused: false
+        )
+        XCTAssertFalse(store.activeRide.isAutoPaused)
+        XCTAssertEqual(store.activeRideElapsedMsForTesting, 300_000, "Resuming from auto-pause must NOT include stopped time")
+
+        clockNs += 60 * sec
+        store.performRideElapsedTimerTick()
+        store.handleLiveWalFixRecorded(
+            distanceMeters: 2_400.0,
+            elapsedMs: 360_000,
+            newHexCount: 12,
+            currentSpeedMps: 6.5,
+            isAutoPaused: false
+        )
+        XCTAssertEqual(store.activeRide.elapsedFormatted, "06:00")
+        XCTAssertEqual(store.activeRideElapsedMsForTesting, 360_000)
+
+        // Manual pause + 2 min stop + resume + 30 s riding -> 06:30
+        store.toggleRidePause()
+        XCTAssertEqual(store.activeRide.phase, .paused)
+        clockNs += 120 * sec
+        store.toggleRidePause()
+        XCTAssertEqual(store.activeRide.phase, .recording)
+        clockNs += 30 * sec
+        store.performRideElapsedTimerTick()
+        XCTAssertEqual(store.activeRide.elapsedFormatted, "06:30")
+        XCTAssertEqual(store.activeRideElapsedMsForTesting, 390_000)
+
+        store.finishActiveRide()
+    }
+
+    func testA2SelectedAlternateNeverLeaksPrimaryOdinManeuversAndOutOfBoundsStripped() throws {
+        final class MultiCandidateBridge: NativeCoreBridging, @unchecked Sendable {
+            let primaryPoints: [RedactedGeoPoint]
+            let flatAlternatePoints: [RedactedGeoPoint]
+            let primaryManeuvers: [NativeOdinManeuver]
+
+            init(primary: [RedactedGeoPoint], alternate: [RedactedGeoPoint], primaryManeuvers: [NativeOdinManeuver]) {
+                self.primaryPoints = primary
+                self.flatAlternatePoints = alternate
+                self.primaryManeuvers = primaryManeuvers
+            }
+
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+                UInt64(max(1, Int(((lat + 90.0) * 10_000.0).rounded()))) ^ UInt64(max(1, Int(((lon + 180.0) * 10_000.0).rounded())) << 16)
+            }
+            func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { (55.7558, 37.6173) }
+            func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { cell >> 4 }
+            func bicycleRouteCandidates(
+                packDirectory: URL,
+                waypoints: [RedactedGeoPoint],
+                preferences: NativeRoutingPreferences
+            ) throws -> [[RedactedGeoPoint]] {
+                [primaryPoints, flatAlternatePoints]
+            }
+            func bicycleRouteWithManeuvers(
+                packDirectory: URL,
+                waypoints: [RedactedGeoPoint],
+                preferences: NativeRoutingPreferences,
+                language: NativeRouteLanguage
+            ) throws -> NativeRouteResult {
+                NativeRouteResult(points: primaryPoints, maneuvers: primaryManeuvers)
+            }
+            func close() {}
+        }
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("a2-odin-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let primaryRoute: [RedactedGeoPoint] = [
+            RedactedGeoPoint(latDeg: 55.750, lonDeg: 37.600),
+            RedactedGeoPoint(latDeg: 55.755, lonDeg: 37.600), // steep hill lat=55.755
+            RedactedGeoPoint(latDeg: 55.760, lonDeg: 37.600),
+        ]
+        let flatAltRoute: [RedactedGeoPoint] = [
+            RedactedGeoPoint(latDeg: 55.750, lonDeg: 37.600),
+            RedactedGeoPoint(latDeg: 55.752, lonDeg: 37.605), // flat riverside path
+            RedactedGeoPoint(latDeg: 55.756, lonDeg: 37.605),
+            RedactedGeoPoint(latDeg: 55.760, lonDeg: 37.600),
+        ]
+        let primaryOdin: [NativeOdinManeuver] = [
+            NativeOdinManeuver(type: .right, beginShapeIndex: 1, endShapeIndex: 2, lengthMeters: 500, streetName: "Крутая горка"),
+        ]
+
+        let spy = MultiCandidateBridge(primary: primaryRoute, alternate: flatAltRoute, primaryManeuvers: primaryOdin)
+        let store = try SqliteAtlasMainStore(mainSqliteURL: tmp.appendingPathComponent("main.sqlite"))
+        let wal = LiveWalRideRecorder(walDirectoryURL: tmp.appendingPathComponent("wal"), nativeCore: spy)
+        let elevation: NativeElevationProvider = { lat, lon in
+            // Make primary (lon ~ 37.600, lat=55.755) a massive hill; flatAlt (lon ~ 37.605) flat at 120 m.
+            if abs(lon - 37.600) < 0.001 && abs(lat - 55.755) < 0.002 { return 380.0 }
+            return 120.0
+        }
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: store,
+            riderID: "rider-a2",
+            nativeCore: spy,
+            walRecorder: wal,
+            elevationProvider: elevation,
+            installedPackDirectory: tmp
+        )
+
+        let computed = try bridge.computeExactWaypointRoute(
+            waypoints: [
+                PlannedWaypoint(coordinate: primaryRoute[0]),
+                PlannedWaypoint(coordinate: primaryRoute[2]),
+            ],
+            packDirectory: tmp,
+            preferences: TraVerseRoutingPreferences(roadPreference: .bikePathsQuiet, optimization: .flattest)
+        )
+        XCTAssertNotNil(computed)
+        XCTAssertEqual(computed?.routePoints, flatAltRoute, ".flattest must pick the flat alternate")
+        XCTAssertTrue(
+            bridge.currentPlannedManeuversSnapshot().isEmpty,
+            "When an alternate geometry is chosen, primary Odin maneuvers MUST NOT be attached"
+        )
+
+        // Out-of-bounds Odin maneuvers must also be rejected safely
+        let outOfBounds: [NativeOdinManeuver] = [
+            NativeOdinManeuver(type: .left, beginShapeIndex: 10, endShapeIndex: 12, lengthMeters: 200, streetName: "Чужая улица"),
+        ]
+        bridge.applyExternalPlannedRoute(points: primaryRoute, waypoints: [primaryRoute[0], primaryRoute[2]], odinManeuvers: outOfBounds)
+        XCTAssertTrue(bridge.currentPlannedManeuversSnapshot().isEmpty)
+    }
+
+    @MainActor
+    func testA3SavedLoopPreservesAndRestoresClosingWaypointForAutoReroute() throws {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty)
+        let pointA = RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6000)
+        let pointB = RedactedGeoPoint(latDeg: 55.7600, lonDeg: 37.6100)
+        let pointC = RedactedGeoPoint(latDeg: 55.7550, lonDeg: 37.6250)
+
+        var savedRecords: [SavedRouteRecord] = []
+        store.onSaveSavedRoute = { record, _ in
+            savedRecords.append(record)
+        }
+        store.onListSavedRoutes = { _ in savedRecords }
+
+        var appliedNavWaypoints: [RedactedGeoPoint] = []
+        store.onApplyExternalPlannedRoute = { _, waypoints, _, _ in
+            appliedNavWaypoints = waypoints
+        }
+
+        // Simulate smart loop loaded in UI: exactWaypoints has [A, B, C] (dropLast) + manualRouteReturnToOrigin = true
+        store.setActiveQuestRoute([pointA, pointB, pointC, pointA], totalDistanceMeters: 15_000.0)
+        store.atlasMap.exactWaypoints = [
+            PlannedWaypoint(coordinate: pointA),
+            PlannedWaypoint(coordinate: pointB),
+            PlannedWaypoint(coordinate: pointC),
+        ]
+        store.atlasMap.manualRouteReturnToOrigin = true
+        store.atlasMap.smartLoopSectorTitle = "Петля в туман"
+
+        XCTAssertTrue(store.saveCurrentRouteToLibrary())
+        let saved = try XCTUnwrap(savedRecords.first)
+        XCTAssertTrue(saved.isLoop)
+        let decodedWaypoints = saved.decodedWaypoints()
+        XCTAssertEqual(decodedWaypoints.count, 4, "Saved loop MUST preserve closing waypoint A [A, B, C, A]")
+        XCTAssertEqual(decodedWaypoints.first, pointA)
+        XCTAssertEqual(decodedWaypoints.last, pointA)
+
+        // Loading saved loop passes [A, B, C, A] to runtime / OffRouteAutoRerouteEngine while UI keeps 3 editable pins
+        store.loadSavedRouteForNavigation(saved)
+        XCTAssertEqual(appliedNavWaypoints.count, 4)
+        XCTAssertEqual(appliedNavWaypoints.last, pointA)
+        XCTAssertEqual(store.atlasMap.exactWaypoints.count, 3)
+
+        // Legacy saved loop record missing closing A -> defensively restored to [A, B, C, A]
+        let legacyLoop = try SavedRouteRecord(
+            title: "Старая петля",
+            regionPackId: "ru-mow-moscow",
+            encodedPolyline6: Polyline6Codec.encode([pointA, pointB, pointC, pointA]),
+            waypointsJson: SavedRouteRecord.encodeWaypointsJson([pointA, pointB, pointC]),
+            distanceMeters: 15_000.0,
+            elevationGainMeters: 120.0,
+            estimatedMinutes: 45,
+            bikeProfile: "GRAVEL",
+            roadPreference: "BIKE_PATHS_QUIET",
+            routeOptimization: "MORE_FOG",
+            isLoop: true,
+            sourceKind: SavedRouteRecord.sourceSmartLoop
+        )
+        appliedNavWaypoints = []
+        store.loadSavedRouteForNavigation(legacyLoop)
+        XCTAssertEqual(appliedNavWaypoints.count, 4, "Legacy loop without closing A must be restored before reroute")
+        XCTAssertEqual(appliedNavWaypoints.last, pointA)
+
+        // Verify clean compact postcard privacy footer (B2)
+        XCTAssertEqual(
+            PostRideShareCardView.compactPrivacyFooterText(isPrivacyZoneMasked: true, privacyZoneName: "Дом", privacyZoneRadiusMeters: 500),
+            "Дом скрыт · 500 м"
+        )
     }
 }

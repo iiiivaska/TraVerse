@@ -694,7 +694,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         progressFraction: Double = 0.63,
         targetDurationLabel: String = "60 МИН",
         maneuverDistanceText: String? = "Через 220 м",
-        maneuverInstructionText: String? = "Направо на Фрунзенскую набережную",
+        maneuverInstructionText: String? = "Направо · Фрунзенская набережная",
         maneuverIcon: TvIcon = .turnRight,
         isScreenLocked: Bool = false,
         isVoiceGuidanceEnabled: Bool = true,

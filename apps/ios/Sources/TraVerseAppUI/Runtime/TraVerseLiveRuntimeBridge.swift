@@ -352,8 +352,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let planned = points.enumerated().map { idx, coord in
             NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
         }
-        let extracted: [RouteManeuver] = !odinManeuvers.isEmpty
-            ? RouteManeuverExtractor.extractFromOdin(odinManeuvers, routePoints: points)
+        let safeManeuvers = Self.validatedOdinManeuvers(odinManeuvers, for: points)
+        let extracted: [RouteManeuver] = !safeManeuvers.isEmpty
+            ? RouteManeuverExtractor.extractFromOdin(safeManeuvers, routePoints: points)
             : RouteManeuverExtractor.extractFromPoints(points)
         let effectiveWaypoints = waypoints.count >= 2
             ? waypoints
@@ -361,7 +362,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         lock.withLock {
             currentPlannedRoute = planned
             currentPlannedRouteCoords = points
-            currentPlannedManeuvers = odinManeuvers
+            currentPlannedManeuvers = safeManeuvers
             currentExtractedManeuvers = extracted
             currentRouteAlongMeters = nil
             currentRoutingPreferences = preferences
@@ -450,6 +451,37 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         return candidates
     }
 
+    internal static func geometriesMatch(_ lhs: [RedactedGeoPoint], _ rhs: [RedactedGeoPoint]) -> Bool {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return false }
+        let eps = 1e-5
+        for idx in 0..<lhs.count {
+            if abs(lhs[idx].latDeg - rhs[idx].latDeg) > eps || abs(lhs[idx].lonDeg - rhs[idx].lonDeg) > eps {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal static func validatedOdinManeuvers(
+        _ maneuvers: [NativeOdinManeuver],
+        for routePoints: [RedactedGeoPoint]
+    ) -> [NativeOdinManeuver] {
+        guard !maneuvers.isEmpty, routePoints.count >= 2 else { return [] }
+        for m in maneuvers {
+            if m.beginShapeIndex < 0
+                || m.beginShapeIndex >= routePoints.count
+                || m.endShapeIndex < m.beginShapeIndex
+                || m.endShapeIndex >= routePoints.count {
+                return []
+            }
+        }
+        return maneuvers
+    }
+
+    internal func currentPlannedManeuversSnapshot() -> [NativeOdinManeuver] {
+        lock.withLock { currentPlannedManeuvers }
+    }
+
     public func computeExactWaypointRoute(
         waypoints: [PlannedWaypoint],
         riderOrigin: RedactedGeoPoint? = nil,
@@ -473,18 +505,36 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
         guard let resolvedPackDirectory else { throw NativeCoreBridgeError.unavailable }
         let resolvedProfile = profile ?? activeBikeProfile()
+        let routeLanguage: NativeRouteLanguage = VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
         let maxAlts: Int = (preferences.optimization == .fastest || valhallaWaypoints.count != 2) ? 0 : 2
-        let candidates = try computeQuestRouteCandidates(
-            waypoints: valhallaWaypoints,
-            packDirectory: resolvedPackDirectory,
-            profile: resolvedProfile,
-            preferences: preferences,
-            maxAlternates: maxAlts
-        )
+
+        var primaryV3Result: NativeRouteResult?
+        let candidates: [[RedactedGeoPoint]]
+        if maxAlts == 0 {
+            let v3 = try routingLock.withLock {
+                try nativeCore.bicycleRouteWithManeuvers(
+                    packDirectory: resolvedPackDirectory,
+                    waypoints: valhallaWaypoints,
+                    preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                    language: routeLanguage
+                )
+            }
+            guard v3.points.count >= 2 else { throw NativeCoreBridgeError.unavailable }
+            primaryV3Result = v3
+            candidates = [v3.points]
+        } else {
+            candidates = try computeQuestRouteCandidates(
+                waypoints: valhallaWaypoints,
+                packDirectory: resolvedPackDirectory,
+                profile: resolvedProfile,
+                preferences: preferences,
+                maxAlternates: maxAlts
+            )
+        }
 
         let unlocked = Set(allUnlockedCellIDs())
         let effectivePackId = packId ?? resolvedPackDirectory.lastPathComponent
-        var detourCandidate: [RedactedGeoPoint]?
+        var detourV3Result: NativeRouteResult?
         if preferences.optimization == .moreFog,
            let snapshot = demProvider?.rideableHexSnapshot(packId: effectivePackId),
            !snapshot.isEmpty,
@@ -506,19 +556,22 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     detourWaypoints.append(detour.viaCoordinate)
                 }
             }
-            detourCandidate = try? computeQuestRouteCandidates(
-                waypoints: detourWaypoints,
-                packDirectory: resolvedPackDirectory,
-                profile: resolvedProfile,
-                preferences: preferences,
-                maxAlternates: 0
-            ).first
+            if let detourRes = try? routingLock.withLock({
+                try nativeCore.bicycleRouteWithManeuvers(
+                    packDirectory: resolvedPackDirectory,
+                    waypoints: detourWaypoints,
+                    preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                    language: routeLanguage
+                )
+            }), detourRes.points.count >= 2 {
+                detourV3Result = detourRes
+            }
         }
 
         guard let best = ExactWaypointRouteBuilder.selectBestCandidate(
             candidates: candidates,
             preferences: preferences,
-            detourCandidate: detourCandidate,
+            detourCandidate: detourV3Result?.points,
             alreadyUnlockedHexIds: unlocked,
             nativeCore: nativeCore,
             elevationProvider: elevationProvider,
@@ -529,24 +582,37 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         ) else {
             return nil
         }
-        let plannedPoints = best.routePoints.enumerated().map { idx, coord in
-            NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+
+        // INVARIANT: Attach Odin maneuvers ONLY when their geometry matches `best.routePoints` 1:1
+        // and every begin/end shape index is in bounds; otherwise fall back to `[]` (geometric turns).
+        let matchedManeuvers: [NativeOdinManeuver]
+        if let detourRes = detourV3Result, Self.geometriesMatch(detourRes.points, best.routePoints) {
+            matchedManeuvers = Self.validatedOdinManeuvers(detourRes.maneuvers, for: best.routePoints)
+        } else if let primaryRes = primaryV3Result, Self.geometriesMatch(primaryRes.points, best.routePoints) {
+            matchedManeuvers = Self.validatedOdinManeuvers(primaryRes.maneuvers, for: best.routePoints)
+        } else if let primaryCand = candidates.first, Self.geometriesMatch(primaryCand, best.routePoints) {
+            if let fetchedPrimary = try? routingLock.withLock({
+                try nativeCore.bicycleRouteWithManeuvers(
+                    packDirectory: resolvedPackDirectory,
+                    waypoints: valhallaWaypoints,
+                    preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                    language: routeLanguage
+                )
+            }), Self.geometriesMatch(fetchedPrimary.points, best.routePoints) {
+                matchedManeuvers = Self.validatedOdinManeuvers(fetchedPrimary.maneuvers, for: best.routePoints)
+            } else {
+                matchedManeuvers = []
+            }
+        } else {
+            matchedManeuvers = []
         }
-        let odinManeuvers: [NativeOdinManeuver] = (try? routingLock.withLock {
-            try nativeCore.bicycleRouteWithManeuvers(
-                packDirectory: resolvedPackDirectory,
-                waypoints: valhallaWaypoints,
-                preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
-                language: VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
-            ).maneuvers
-        }) ?? []
+
         applyExternalPlannedRoute(
             points: best.routePoints,
             waypoints: valhallaWaypoints,
-            odinManeuvers: odinManeuvers,
+            odinManeuvers: matchedManeuvers,
             preferences: preferences
         )
-        _ = plannedPoints
         return best
     }
 
@@ -568,6 +634,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let effectivePackId = packId ?? resolvedPackDirectory.lastPathComponent
         let snapshot = demProvider?.rideableHexSnapshot(packId: effectivePackId) ?? .empty
         let unlocked = Set(allUnlockedCellIDs())
+        let routeLanguage: NativeRouteLanguage = VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
+        var routedResultsByWaypoints: [(points: [RedactedGeoPoint], maneuvers: [NativeOdinManeuver])] = []
         let result = SmartFogLoopGenerator.generateLoop(
             riderOrigin: riderOrigin,
             activePackBBox: activePackBBox,
@@ -589,28 +657,28 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             variantIndex: variantIndex,
             routeBuilder: { [weak self] loopWaypoints in
                 guard let self else { return nil }
-                return try? self.computeQuestRouteCandidates(
-                    waypoints: loopWaypoints,
-                    packDirectory: resolvedPackDirectory,
-                    profile: resolvedProfile,
-                    preferences: preferences,
-                    maxAlternates: 0
-                ).first
+                guard let v3 = try? self.routingLock.withLock({
+                    try self.nativeCore.bicycleRouteWithManeuvers(
+                        packDirectory: resolvedPackDirectory,
+                        waypoints: loopWaypoints,
+                        preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                        language: routeLanguage
+                    )
+                }), v3.points.count >= 2 else {
+                    return nil
+                }
+                routedResultsByWaypoints.append((points: v3.points, maneuvers: v3.maneuvers))
+                return v3.points
             }
         )
         if let result {
-            let odinManeuvers: [NativeOdinManeuver] = (try? routingLock.withLock {
-                try nativeCore.bicycleRouteWithManeuvers(
-                    packDirectory: resolvedPackDirectory,
-                    waypoints: result.candidate.waypoints,
-                    preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
-                    language: VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
-                ).maneuvers
-            }) ?? []
+            let matchedManeuvers: [NativeOdinManeuver] = routedResultsByWaypoints
+                .first(where: { Self.geometriesMatch($0.points, result.routePoints) })
+                .map { Self.validatedOdinManeuvers($0.maneuvers, for: result.routePoints) } ?? []
             applyExternalPlannedRoute(
                 points: result.routePoints,
                 waypoints: result.candidate.waypoints,
-                odinManeuvers: odinManeuvers,
+                odinManeuvers: matchedManeuvers,
                 preferences: preferences
             )
         }
