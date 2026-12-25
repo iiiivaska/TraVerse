@@ -528,7 +528,12 @@ class TraVerse20MapRoutingHudTest {
         assertEquals(alpineTheme.mapFog.fogAlpha, alpineFog.fogTintRgba.clampedA, 0.002f)
         assertEquals(obsidianTheme.mapFog.fogAlpha, obsidianFog.fogTintRgba.clampedA, 0.002f)
         assertTrue(alabasterFog.fogTintRgba.clampedR > 0.65f, "Alabaster Frontier Veil must stay bright mineral, not dark charcoal")
-        assertEquals(0.92f, alabasterFog.frontierStrokeRgba.clampedA, 0.005f)
+        assertEquals(alabasterTheme.mapFog.frontierStrokeAlpha, alabasterFog.frontierStrokeRgba.clampedA, 0.002f)
+        assertEquals(0.86f, alabasterFog.frontierStrokeRgba.clampedA, 0.005f)
+        assertEquals(alpineTheme.mapFog.frontierStrokeAlpha, alpineFog.frontierStrokeRgba.clampedA, 0.002f)
+        assertEquals(0.88f, alpineFog.frontierStrokeRgba.clampedA, 0.005f)
+        assertEquals(obsidianTheme.mapFog.frontierStrokeAlpha, obsidianFog.frontierStrokeRgba.clampedA, 0.002f)
+        assertEquals(0.88f, obsidianFog.frontierStrokeRgba.clampedA, 0.005f)
         assertTrue(alabasterFog.frontierHaloRgba.clampedA in 0.18f..0.24f, "Frontier glow must sit in [0.18, 0.24]")
         assertTrue(obsidianFog.frontierHaloRgba.clampedA in 0.18f..0.24f, "Obsidian frontier glow must sit in [0.18, 0.24]")
 
