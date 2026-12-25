@@ -655,11 +655,13 @@ fun TraVerseAppRoot(
     }
     val exactRouteProjection = remember(
         atlasRootState,
+        liveQuestMetrics,
         manualRouteExportStatusMessage,
         manualRouteExportStatusTone,
     ) {
         TraVerseUiProjector.projectExactRouteBuilder(
             state = atlasRootState,
+            fallbackMetrics = liveQuestMetrics.takeIf { atlasRootState.plannedRoute != null },
             exportToastMessage = manualRouteExportStatusMessage,
             exportToastTone = manualRouteExportStatusTone,
         )
@@ -1352,7 +1354,7 @@ fun TraVerseAppRoot(
             }
         }
         launch {
-            appGraph.activeRideHudViewModel.effects.collect { effect ->
+            appGraph.activeRideHudEffects.collect { effect ->
                 when (effect) {
                     is ActiveRideHudEffect.RideFinalized -> {
                         // INVARIANT: ADR-003 §2.3 — unlink finalized WAL after Ride persistence so deleting the Ride later never resurrects it on restart.
@@ -2663,6 +2665,15 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PostRideShareCardPrivacyZone -> {
                 val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
+                val sharePreset = themeSelection.resolvePreset(isSystemDark)
+                LaunchedEffect(summaryState.exportPreview, sharePreset) {
+                    capturedPostcardMapBitmap = null
+                }
+                DisposableEffect(Unit) {
+                    onDispose {
+                        capturedPostcardMapBitmap = null
+                    }
+                }
                 LaunchedEffect(summaryState.ride?.id, activePrivacyZoneCount) {
                     if (summaryState.ride != null &&
                         (summaryState.exportPreview == null || summaryState.activePrivacyZoneCount != activePrivacyZoneCount)

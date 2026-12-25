@@ -108,8 +108,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -224,6 +227,7 @@ class TraVerseAppGraph private constructor(
     val healthKitAdapter: HealthKitAdapter,
     val atlasMapViewModel: AtlasMapViewModel,
     val activeRideHudViewModel: ActiveRideHudViewModel,
+    val activeRideHudEffects: SharedFlow<ActiveRideHudEffect>,
     val postRideSummaryViewModel: PostRideSummaryViewModel,
     val bulkImportViewModel: BulkImportViewModel,
     val privacyZoneViewModel: PrivacyZoneViewModel,
@@ -858,6 +862,8 @@ class TraVerseAppGraph private constructor(
                     )
                 }
             }
+            // INVARIANT: StateViewModel.effects uses a single-consumer Channel — fan out via SharedFlow from the sole collector here so VoiceCue/RouteRecalculated and RideFinalized/EmptyRideDiscarded never starve each other.
+            val activeRideHudEffectsFlow = MutableSharedFlow<ActiveRideHudEffect>(extraBufferCapacity = 64)
             vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 activeRideHudViewModel.effects.collect { effect ->
                     when (effect) {
@@ -873,6 +879,7 @@ class TraVerseAppGraph private constructor(
                         }
                         else -> Unit
                     }
+                    activeRideHudEffectsFlow.emit(effect)
                 }
             }
             var lastVoiceRouteKey: Pair<UuidV7, String>? = null
@@ -1110,6 +1117,7 @@ class TraVerseAppGraph private constructor(
                 healthKitAdapter = healthKitAdapter,
                 atlasMapViewModel = atlasMapViewModel,
                 activeRideHudViewModel = activeRideHudViewModel,
+                activeRideHudEffects = activeRideHudEffectsFlow.asSharedFlow(),
                 postRideSummaryViewModel = postRideSummaryViewModel,
                 bulkImportViewModel = bulkImportViewModel,
                 privacyZoneViewModel = privacyZoneViewModel,

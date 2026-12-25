@@ -14,23 +14,45 @@ import com.traverse.app.ui.components.MapCameraCycleStage
 import com.traverse.app.ui.components.buildLiveSessionTrackFeatureCollection
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.app.ui.flows.RideSilhouetteBuilder
+import com.traverse.app.ui.flows.deduplicateGazetteerResults
 import com.traverse.app.ui.io.AndroidRideNotificationUpdateController
+import com.traverse.app.ui.io.RideVoiceAnnouncing
 import com.traverse.app.ui.io.TraVerseRideRecordingService
+import com.traverse.app.ui.model.ThenManeuverIconKind
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvVisualPreset
+import com.traverse.domain.search.GazetteerEntry
+import com.traverse.domain.search.GazetteerKind
+import com.traverse.domain.search.GazetteerSearchResult
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.OdinManeuverType
 import com.traverse.domain.model.Route
+import com.traverse.domain.model.RouteManeuver
+import com.traverse.domain.model.Territory
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.RideVoiceUtterance
 import com.traverse.domain.navigation.RouteManeuverType
 import com.traverse.domain.navigation.UpcomingManeuver
+import com.traverse.domain.navigation.VoiceLocale
+import com.traverse.domain.ports.Clock
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.QuestRouteMetrics
+import com.traverse.domain.quest.QuestRouteMetricsCalculator
+import com.traverse.presentation.atlas.AtlasMapUiState
+import com.traverse.presentation.ride.ActiveRideHudEffect
+import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CopyOnWriteArrayList
 import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.presentation.summary.PostRideSummaryUiState
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
@@ -236,6 +258,7 @@ class AndroidFieldNavigatorV21Test {
         assertEquals("Через 180 м", projected.hudManeuverCleanDistanceText)
         assertEquals("На кольце 2-й съезд · Садовое кольцо", projected.hudManeuverCleanInstructionText)
         assertEquals("Затем налево · 110 м", projected.thenManeuverText)
+        assertEquals(ThenManeuverIconKind.TURN_LEFT, projected.thenManeuverIcon)
         assertEquals("25,2 км/ч", projected.averageSpeedKmhText)
         assertEquals("+148 м", projected.elevationGainMetersText)
 
@@ -437,6 +460,371 @@ class AndroidFieldNavigatorV21Test {
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun activeRideHudEffectsFansOutVoiceCueRouteRecalculatedAndRideFinalizedWithoutChannelCompetition() {
+        val tempRoot = Files.createTempDirectory("traverse-v21-effects-fanout").toFile()
+        try {
+            val paths = TraVerseStoragePaths(
+                mainDbFile = File(tempRoot, "main/main.sqlite"),
+                healthKitDbFile = File(tempRoot, "hk/hk.sqlite"),
+                cacheDbFile = File(tempRoot, "cache/unlocked_hexes.sqlite"),
+                walDirectory = File(tempRoot, "wal").apply { mkdirs() },
+            )
+            val mainDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { MainDatabase.Schema.create(it) }
+            val hkDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { HealthKitDatabase.Schema.create(it) }
+            val cacheDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { UnlockedHexCacheDatabase.Schema.create(it) }
+            val storageHandle = TraVerseAppGraph.openStorageHandle(paths, mainDriver, hkDriver, cacheDriver)
+            val jni = com.traverse.adapters.nativebridge.JvmJniNativeBridge.loadFromAbsolutePath(
+                checkNotNull(System.getProperty("traverse.jni.lib.path")),
+            )
+            val spokenUtterances = CopyOnWriteArrayList<RideVoiceUtterance>()
+            val recordingAnnouncer = object : RideVoiceAnnouncing {
+                override fun speak(utterance: RideVoiceUtterance, locale: VoiceLocale) {
+                    spokenUtterances.add(utterance)
+                }
+                override fun stopAndAbandonFocus() = Unit
+                override fun shutdown() = Unit
+            }
+            val rerouteCoords = listOf(
+                GeoCoordinate(55.7350, 37.6100),
+                GeoCoordinate(55.7365, 37.6060),
+                GeoCoordinate(55.7380, 37.6010),
+            )
+            val reroutePoly = QuestRouteMetricsCalculator.encodePolyline(rerouteCoords)
+            val rerouteBridge = object : NativeRoutingBridge {
+                override fun abiVersion(): Int = com.traverse.adapters.nativebridge.NativeLoaderConfig.EXPECTED_ROUTE_ABI_VERSION
+                override fun openActor(tilesTarPath: String): Long = 1L
+                override fun closeActor(actorHandle: Long) = Unit
+                override fun workerStackSize(actorHandle: Long): Long = 16L * 1024L * 1024L
+                override fun route(
+                    actorHandle: Long,
+                    waypoints: List<GeoCoordinate>,
+                    searchCutoffMeters: Double,
+                    stepsFactor: Double,
+                ): com.traverse.adapters.nativebridge.NativeRouteResponse =
+                    com.traverse.adapters.nativebridge.NativeRouteResponse(
+                        status = com.traverse.adapters.nativebridge.TvRouteStatus.OK,
+                        polyline6 = reroutePoly,
+                        distanceMeters = 900.0,
+                        durationSeconds = 120.0,
+                    )
+
+                override fun routeV3(
+                    actorHandle: Long,
+                    waypoints: List<GeoCoordinate>,
+                    options: com.traverse.adapters.nativebridge.NativeRouteOptionsV3,
+                ): com.traverse.adapters.nativebridge.NativeRouteResponse =
+                    com.traverse.adapters.nativebridge.NativeRouteResponse(
+                        status = com.traverse.adapters.nativebridge.TvRouteStatus.OK,
+                        polyline6 = reroutePoly,
+                        distanceMeters = 900.0,
+                        durationSeconds = 120.0,
+                    )
+            }
+            val prefs = AndroidLocalPreferences.inMemory().apply {
+                isHudVoiceEnabled = true
+            }
+            val nowBaseMs = 1_770_000_000_000L
+            var fakeNowMs = nowBaseMs
+            val graph = TraVerseAppGraph.create(
+                riderId = UuidV7.generate(nowBaseMs),
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(
+                    recording = jni.recording,
+                    routing = rerouteBridge,
+                    fogPrep = NoOpFogPrepBridge,
+                ),
+                localPreferences = prefs,
+                clock = Clock { fakeNowMs },
+                voiceAnnouncer = recordingAnnouncer,
+            )
+            try {
+                runBlocking {
+                    assertTrue(
+                        graph.routingAdapter.open(File(tempRoot, "routing.tar").apply { writeBytes(byteArrayOf(1)) }.absolutePath),
+                    )
+                    val uiObservedEffects = CopyOnWriteArrayList<ActiveRideHudEffect>()
+                    val uiCollector = launch(start = CoroutineStart.UNDISPATCHED) {
+                        graph.activeRideHudEffects.collect { effect ->
+                            uiObservedEffects.add(effect)
+                        }
+                    }
+                    try {
+                        val routePts = listOf(
+                            GeoCoordinate(55.7313, 37.6001),
+                            GeoCoordinate(55.7332, 37.6030),
+                            GeoCoordinate(55.7341, 37.6038),
+                            GeoCoordinate(55.7380, 37.6010),
+                        )
+                        val navRoute = Route(
+                            id = UuidV7.generate(nowBaseMs),
+                            name = "Набережная",
+                            encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(routePts),
+                            distanceMeters = 1_200.0,
+                            createdAtMs = nowBaseMs,
+                            maneuvers = listOf(
+                                RouteManeuver(
+                                    type = OdinManeuverType.RIGHT,
+                                    beginShapeIndex = 1,
+                                    endShapeIndex = 2,
+                                    lengthMeters = 112.0,
+                                    timeSeconds = 18.0,
+                                    streetName = "ул. Остоженка",
+                                    coordinate = GeoCoordinate(55.7332, 37.6030),
+                                ),
+                                RouteManeuver(
+                                    type = OdinManeuverType.DESTINATION,
+                                    beginShapeIndex = 3,
+                                    endShapeIndex = 3,
+                                    lengthMeters = 0.0,
+                                    timeSeconds = 0.0,
+                                    coordinate = GeoCoordinate(55.7380, 37.6010),
+                                ),
+                            ),
+                        )
+                        graph.activeRideHudViewModel.onIntent(
+                            ActiveRideHudIntent.StartRide(
+                                riderId = graph.riderId,
+                                title = "Тест эффектов",
+                                navigationRoute = navRoute,
+                                navigationWaypoints = listOf(routePts.first(), routePts.last()),
+                            ),
+                        )
+                        withTimeout(3_000L) {
+                            while (uiObservedEffects.none { it is ActiveRideHudEffect.RideStarted }) delay(10L)
+                        }
+                        // 1. Approach maneuver (<= 35 m) -> VoiceCue must reach BOTH voiceAnnouncer AND activeRideHudEffects!
+                        fakeNowMs = nowBaseMs + 2_000L
+                        graph.activeRideHudViewModel.onIntent(
+                            ActiveRideHudIntent.RecordFix(
+                                point = TrackPoint(
+                                    latDeg = 55.7330,
+                                    lonDeg = 37.6027,
+                                    timestampMs = fakeNowMs,
+                                    speedMps = 6.0,
+                                    horizontalAccuracyMeters = 5.0,
+                                ),
+                                discoveredHexId = HexId(0x8a1f1d480000001L),
+                            ),
+                        )
+                        withTimeout(3_000L) {
+                            while (uiObservedEffects.none { it is ActiveRideHudEffect.VoiceCue } || spokenUtterances.isEmpty()) {
+                                delay(10L)
+                            }
+                        }
+                        // 2. Sustain realistic cycling speed (~5 m/s) heading strictly east off-route (> 50 m cross-track, > 20 m between fixes) -> RouteRecalculated must reach BOTH consumers!
+                        val offRoutePoints = listOf(
+                            Triple(55.7330, 37.6042, 20_000L), // ~94 m east of route in 18 s (~5.2 m/s)
+                            Triple(55.7330, 37.6046, 25_000L), // ~25 m east in 5 s (~5.0 m/s)
+                            Triple(55.7330, 37.6050, 30_000L), // ~25 m east in 5 s (~5.0 m/s)
+                            Triple(55.7330, 37.6054, 35_000L), // ~25 m east in 5 s (~5.0 m/s)
+                            Triple(55.7330, 37.6058, 40_000L), // ~25 m east in 5 s (~5.0 m/s)
+                        )
+                        offRoutePoints.forEachIndexed { idx, (lat, lon, offsetMs) ->
+                            fakeNowMs = nowBaseMs + offsetMs
+                            graph.activeRideHudViewModel.onIntent(
+                                ActiveRideHudIntent.RecordFix(
+                                    point = TrackPoint(
+                                        latDeg = lat,
+                                        lonDeg = lon,
+                                        timestampMs = fakeNowMs,
+                                        speedMps = 5.0,
+                                        horizontalAccuracyMeters = 5.0,
+                                    ),
+                                    discoveredHexId = HexId(0x8a1f1d480000002L + idx),
+                                ),
+                            )
+                            delay(25L)
+                        }
+                        withTimeout(3_000L) {
+                            while (uiObservedEffects.none { it is ActiveRideHudEffect.RouteRecalculated }) delay(10L)
+                        }
+                        // 3. Finish ride -> RideFinalized must NEVER be stolen by TraVerseAppGraph collector!
+                        fakeNowMs = nowBaseMs + 45_000L
+                        graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+                        withTimeout(3_000L) {
+                            while (uiObservedEffects.none { it is ActiveRideHudEffect.RideFinalized }) {
+                                val phase = graph.activeRideHudViewModel.uiState.value.phase
+                                val err = graph.activeRideHudViewModel.uiState.value.errorMessage
+                                if (err != null) error("FinishRide failed: phase=$phase err=$err effects=$uiObservedEffects")
+                                delay(10L)
+                            }
+                        }
+
+                        assertTrue(spokenUtterances.isNotEmpty(), "Voice announcer must receive VoiceCue / RouteRecalculated")
+                        assertTrue(uiObservedEffects.any { it is ActiveRideHudEffect.VoiceCue })
+                        assertTrue(uiObservedEffects.any { it is ActiveRideHudEffect.RouteRecalculated })
+                        assertTrue(uiObservedEffects.any { it is ActiveRideHudEffect.RideFinalized })
+                    } finally {
+                        uiCollector.cancel()
+                    }
+                }
+            } finally {
+                graph.close()
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resolveThenManeuverIconKindMapsAllManeuverTypesAccurately() {
+        fun sample(
+            type: RouteManeuverType,
+            odinType: OdinManeuverType? = null,
+            roundaboutExit: Int = 0,
+        ) = UpcomingManeuver(
+            id = 1,
+            type = type,
+            odinType = odinType,
+            alongRouteMeters = 200.0,
+            distanceMeters = 110.0,
+            roundaboutExitCount = roundaboutExit,
+        )
+
+        assertEquals(ThenManeuverIconKind.TURN_LEFT, TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.TURN_LEFT)))
+        assertEquals(ThenManeuverIconKind.TURN_LEFT, TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.KEEP_LEFT)))
+        assertEquals(ThenManeuverIconKind.TURN_RIGHT, TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.TURN_RIGHT)))
+        assertEquals(ThenManeuverIconKind.TURN_RIGHT, TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.KEEP_RIGHT)))
+        assertEquals(ThenManeuverIconKind.U_TURN, TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.U_TURN)))
+        assertEquals(
+            ThenManeuverIconKind.ROUNDABOUT,
+            TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.TURN_RIGHT, OdinManeuverType.ROUNDABOUT_ENTER, roundaboutExit = 2)),
+        )
+        assertEquals(
+            ThenManeuverIconKind.ROUNDABOUT,
+            TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.ARRIVE_GOAL, OdinManeuverType.ROUNDABOUT_ENTER)),
+        )
+        assertEquals(ThenManeuverIconKind.STRAIGHT, TraVerseUiProjector.resolveThenManeuverIconKind(sample(RouteManeuverType.ARRIVE_GOAL)))
+    }
+
+    @Test
+    fun rideSilhouetteExcludesQuarantinedMotorizedSegmentsWithFallback() {
+        val cleanBikeSegment = TrackSegment(
+            index = 0,
+            points = listOf(
+                TrackPoint(53.900, 27.550, 1000L),
+                TrackPoint(53.910, 27.560, 2000L),
+            ),
+            suspectedMotorized = false,
+        )
+        val distantCarSegment = TrackSegment(
+            index = 1,
+            points = listOf(
+                TrackPoint(55.750, 37.610, 3000L),
+                TrackPoint(55.800, 37.700, 4000L),
+            ),
+            suspectedMotorized = true,
+        )
+        val filtered = RideSilhouetteBuilder.buildNormalizedSilhouette(listOf(cleanBikeSegment, distantCarSegment))
+        assertEquals(1, filtered.size)
+        val xs = filtered.first().map { it.first }
+        // Clean segment should span full normalized width (not collapsed to a dot by distant motorized segment)
+        assertTrue((xs.max() - xs.min()) > 0.5f)
+
+        // When all segments are quarantined, fallback renders them instead of empty silhouette
+        val fallback = RideSilhouetteBuilder.buildNormalizedSilhouette(listOf(distantCarSegment))
+        assertEquals(1, fallback.size)
+    }
+
+    @Test
+    fun deduplicateGazetteerResultsKeepsClosestPerNormalizedNameAndKind() {
+        fun item(name: String, kind: GazetteerKind, dist: Double) = GazetteerSearchResult(
+            entry = GazetteerEntry(
+                kind = kind,
+                coordinate = GeoCoordinate(55.75, 37.61),
+                nameRu = name,
+            ),
+            score = 1.0,
+            distanceFromCameraMeters = dist,
+            isExplored = false,
+        )
+
+        val deduped = deduplicateGazetteerResults(
+            listOf(
+                item("Парковое кольцо Москвы", GazetteerKind.PARK, 4_200.0),
+                item("парковое  кольцо москвы", GazetteerKind.PARK, 1_100.0),
+                item("Парковая улица", GazetteerKind.STREET, 2_500.0),
+                item("Парковая улица", GazetteerKind.STREET, 900.0),
+                item("Берёзовая аллея", GazetteerKind.STREET, 1_500.0),
+                item("Березовая аллея", GazetteerKind.STREET, 800.0),
+                item("Парковая улица", GazetteerKind.PARK, 3_000.0),
+            ),
+        )
+        assertEquals(4, deduped.size)
+        assertEquals(1_100.0, deduped[0].distanceFromCameraMeters)
+        assertEquals(900.0, deduped[1].distanceFromCameraMeters)
+        assertEquals(800.0, deduped[2].distanceFromCameraMeters)
+        assertEquals(GazetteerKind.PARK, deduped[3].entry.kind)
+    }
+
+    @Test
+    fun exactRouteBuilderUsesFallbackHexCountAndOmitsZeroHexSuffixAndFormatsRussianLabels() {
+        val riderId = UuidV7.generate(1_770_000_000_000L)
+        val sampleRoute = Route(
+            id = UuidV7.generate(1_770_000_000_000L),
+            name = "Минск круг",
+            encodedPolyline = "_{~fI_~}dD??",
+            distanceMeters = 3_400.0,
+            createdAtMs = 1_770_000_000_000L,
+        )
+        val zeroHexState = AtlasMapUiState(
+            territory = Territory(riderId = riderId, unlockedHexes = emptySet()),
+            plannedRoute = sampleRoute,
+            plannedRouteMetrics = null,
+            predictedNewHexIds = emptySet(),
+        )
+        val noZeroSuffix = TraVerseUiProjector.projectExactRouteBuilder(state = zeroHexState)
+        assertEquals("Свежий круг в туман · 3,4 км", noZeroSuffix.peekPreviewLineRu)
+        assertFalse(noZeroSuffix.peekPreviewLineRu.contains("+0"))
+        assertFalse(noZeroSuffix.topSummaryLineRu.contains("+0"))
+
+        val fallbackMetrics = QuestRouteMetrics(
+            distanceMeters = 3_400.0,
+            distanceKm = 3.4,
+            estimatedMinutes = 12,
+            newHexCount = 21,
+            totalRouteHexCount = 21,
+            elevationGainMeters = 45.0,
+            maxGradePercent = 3.2,
+            peakElevationMeters = 189.0,
+            elevationProfileMeters = listOf(160.0, 189.0),
+            hasDemData = true,
+            profile = BikeValhallaProfile.LIGHT_GRAVEL,
+            questTitle = "Минск круг",
+            questSubtitle = "",
+        )
+        val withFallback = TraVerseUiProjector.projectExactRouteBuilder(
+            state = zeroHexState,
+            fallbackMetrics = fallbackMetrics,
+        )
+        assertEquals("Свежий круг в туман · 3,4 км · +21 новый гекс", withFallback.peekPreviewLineRu)
+        assertEquals("Пик 189 м", TraVerseUiProjector.projectQuest(fallbackMetrics).reliefPeakCleanLabel)
+
+        val rideId = UuidV7.generate(1_770_000_000_000L)
+        val postRide = TraVerseUiProjector.projectPostRide(
+            state = PostRideSummaryUiState(
+                summaryModel = PostRideSummaryModel(
+                    rideId = rideId,
+                    defaultTitle = "Вечерний круг",
+                    newHexesCount = 24,
+                    cityPercentBefore = 18.9,
+                    cityPercentAfter = 19.2,
+                    largestClusterDelta = 12,
+                    distanceMeters = 28_400.0,
+                    activeDurationMs = 52L * 60_000L,
+                    averageSpeedKmh = 21.8,
+                    elevationGainMeters = 194.0,
+                    hasQuarantinedSegments = false,
+                    isSocialShareEligible = true,
+                ),
+                activePrivacyZoneCount = 1,
+            ),
+            fallbackOverridden = false,
+        )
+        assertEquals("+24 гекса · 28,4 км", postRide.shareHeroText)
     }
 
     private object NoOpRecordingBridge : NativeRecordingBridge {

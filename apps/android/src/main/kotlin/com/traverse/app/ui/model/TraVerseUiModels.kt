@@ -197,6 +197,7 @@ data class QuestDisplayProjection(
     val profile: BikeValhallaProfile,
     val reliefHeaderValue: String,
     val reliefPeakLabel: String,
+    val reliefPeakCleanLabel: String = reliefPeakLabel,
     val reliefLeaderValue: String,
     val elevationProfileMeters: List<Double>,
     val hasRoute: Boolean,
@@ -207,6 +208,14 @@ enum class HudBannerDirection {
     STRAIGHT,
     TURN_RIGHT,
     TURN_LEFT,
+}
+
+enum class ThenManeuverIconKind {
+    TURN_LEFT,
+    TURN_RIGHT,
+    U_TURN,
+    ROUNDABOUT,
+    STRAIGHT,
 }
 
 @Immutable
@@ -529,6 +538,7 @@ data class RideHudDisplayProjection(
     val nextManeuverStreetName: String? = null,
     val nextManeuverRoundaboutExit: Int = 0,
     val thenManeuverText: String? = null,
+    val thenManeuverIcon: ThenManeuverIconKind? = null,
     val averageSpeedKmhText: String = "0,0 км/ч",
     val elevationGainMetersText: String = "+0 м",
 )
@@ -942,6 +952,7 @@ object TraVerseUiProjector {
         state: AtlasMapUiState,
         exportToastMessage: String? = null,
         exportToastTone: TvToastTone = TvToastTone.Info,
+        fallbackMetrics: QuestRouteMetrics? = null,
     ): ExactRouteBuilderProjection {
         val chips = state.exactWaypoints.mapIndexed { idx, wp ->
             ExactWaypointChipItem(
@@ -951,17 +962,18 @@ object TraVerseUiProjector {
             )
         }
         val metrics = state.plannedRouteMetrics
+            ?: fallbackMetrics?.takeIf { state.plannedRoute != null && it.distanceMeters > 0.0 }
         val hasComputedRoute = state.plannedRoute != null
         val distanceKm = metrics?.distanceKm ?: ((state.plannedRoute?.distanceMeters ?: 0.0) / 1000.0)
         val elevGain = metrics?.elevationGainMeters?.roundToInt() ?: 0
-        val newHexCount = metrics?.newHexCount ?: state.predictedNewHexIds.size
+        val newHexCount = (metrics?.newHexCount ?: state.predictedNewHexIds.size).coerceAtLeast(0)
 
         val topSummaryLineRu = when {
             state.isRoutingInProgress -> "Строим маршрут…"
             hasComputedRoute -> {
                 val kmText = formatDecimalCommaRu(distanceKm, 1)
                 val elevPart = if (metrics?.hasDemData == true) " · +$elevGain м" else ""
-                val hexPart = " · +${russianNewHexPhrase(newHexCount)}"
+                val hexPart = if (newHexCount > 0) " · +${russianNewHexPhrase(newHexCount)}" else ""
                 "$kmText км$elevPart$hexPart"
             }
             chips.size == 1 && !state.errorMessage.isNullOrBlank() -> state.errorMessage.orEmpty()
@@ -973,7 +985,11 @@ object TraVerseUiProjector {
             state.isRoutingInProgress -> "Подбираем свежий круг в туман…"
             hasComputedRoute && distanceKm > 0.0 -> {
                 val kmText = formatDecimalCommaRu(distanceKm, 1)
-                "Свежий круг в туман · $kmText км · +${russianNewHexPhrase(newHexCount)}"
+                if (newHexCount > 0) {
+                    "Свежий круг в туман · $kmText км · +${russianNewHexPhrase(newHexCount)}"
+                } else {
+                    "Свежий круг в туман · $kmText км"
+                }
             }
             else -> "Свежий круг в туман · ${state.smartLoopPreset.targetKm} км"
         }
@@ -1122,6 +1138,7 @@ object TraVerseUiProjector {
             "НЕТ DEM-ДАННЫХ"
         }
         val reliefPeak = metrics.peakElevationMeters?.let { "${it.roundToInt()} М · ПИК" } ?: "DEM НЕДОСТУПЕН"
+        val reliefPeakClean = metrics.peakElevationMeters?.let { "Пик ${it.roundToInt()} м" } ?: ""
         val reliefLeader = if (metrics.hasDemData) {
             "+$gainRounded М · ${metrics.profile.upperTagRu}"
         } else {
@@ -1140,6 +1157,7 @@ object TraVerseUiProjector {
             profile = metrics.profile,
             reliefHeaderValue = reliefHeader,
             reliefPeakLabel = reliefPeak,
+            reliefPeakCleanLabel = reliefPeakClean,
             reliefLeaderValue = reliefLeader,
             elevationProfileMeters = metrics.elevationProfileMeters,
             hasRoute = hasRoute,
@@ -1223,6 +1241,18 @@ object TraVerseUiProjector {
             mod10 == 1 -> "$abs новый гекс"
             mod10 in 2..4 -> "$abs новых гекса"
             else -> "$abs новых гексов"
+        }
+    }
+
+    fun russianHexNounPhrase(count: Int): String {
+        val abs = count.coerceAtLeast(0)
+        val mod100 = abs % 100
+        val mod10 = abs % 10
+        return when {
+            mod100 in 11..14 -> "$abs гексов"
+            mod10 == 1 -> "$abs гекс"
+            mod10 in 2..4 -> "$abs гекса"
+            else -> "$abs гексов"
         }
     }
 
@@ -1383,6 +1413,7 @@ object TraVerseUiProjector {
             else -> "Свободная поездка"
         }
         val thenManeuverLabel = state.thenManeuver?.let { formatThenManeuverPillRu(it) }
+        val thenManeuverIconKind = state.thenManeuver?.let { resolveThenManeuverIconKind(it) }
         val avgSpeedVal = when {
             state.averageSpeedKmh > 0.0 -> state.averageSpeedKmh
             hasLiveFixes && effectiveElapsedMs > 0L -> (distanceKm / (effectiveElapsedMs / 3_600_000.0)).coerceAtLeast(0.0)
@@ -1433,6 +1464,7 @@ object TraVerseUiProjector {
             nextManeuverRoundaboutExit = state.nextManeuverRoundaboutExit.takeIf { it > 0 }
                 ?: upcomingOdin?.roundaboutExitCount ?: 0,
             thenManeuverText = thenManeuverLabel,
+            thenManeuverIcon = thenManeuverIconKind,
             averageSpeedKmhText = "${formatDecimalCommaRu(avgSpeedVal, 1)} км/ч",
             elevationGainMetersText = "+$elevGainRounded м",
         )
@@ -1501,6 +1533,19 @@ object TraVerseUiProjector {
         } else {
             action
         }
+    }
+
+    fun resolveThenManeuverIconKind(maneuver: UpcomingManeuver): ThenManeuverIconKind = when {
+        maneuver.roundaboutExitCount > 0 || maneuver.odinType == OdinManeuverType.ROUNDABOUT_ENTER ->
+            ThenManeuverIconKind.ROUNDABOUT
+        maneuver.type == RouteManeuverType.TURN_LEFT || maneuver.type == RouteManeuverType.KEEP_LEFT ->
+            ThenManeuverIconKind.TURN_LEFT
+        maneuver.type == RouteManeuverType.TURN_RIGHT || maneuver.type == RouteManeuverType.KEEP_RIGHT ->
+            ThenManeuverIconKind.TURN_RIGHT
+        maneuver.type == RouteManeuverType.U_TURN ->
+            ThenManeuverIconKind.U_TURN
+        else ->
+            ThenManeuverIconKind.STRAIGHT
     }
 
     fun formatThenManeuverPillRu(maneuver: UpcomingManeuver): String {
@@ -1638,7 +1683,7 @@ object TraVerseUiProjector {
             quarantinedMessage = quarantinedMessage,
             isSocialShareEligible = socialEligible,
             activePrivacyZoneCount = activeZones,
-            shareHeroText = "+${if (showDemo) 24 else displayHexes} ГЕКСА · $kmText КМ",
+            shareHeroText = "+${russianHexNounPhrase(if (showDemo) 24 else displayHexes)} · ${formatDecimalCommaRu(distanceKm, 1)} км",
             privacySummaryText = if (activeZones > 0) {
                 "Зона «Дом» скрыта (500 м) · traverse.bike"
             } else {

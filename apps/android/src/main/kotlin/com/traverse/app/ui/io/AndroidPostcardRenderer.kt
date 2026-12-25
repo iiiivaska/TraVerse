@@ -194,7 +194,7 @@ object PostcardGeometryLayout {
         )
         return PostcardRenderSpec(
             rideTitle = safeTitle,
-            heroMetricText = "+$safeHexes ГЕКС · $distanceKmText КМ",
+            heroMetricText = "+${com.traverse.app.ui.model.TraVerseUiProjector.russianHexNounPhrase(safeHexes)} · ${distanceKmText.replace('.', ',')} км",
             headerBadgeText = if (hasPrivacyZone) "ДОМ СКРЫТ" else "ЗОНА НЕ ЗАДАНА",
             privacyBadgeText = if (hasPrivacyZone) "Privacy Zone скрыта" else "Privacy Zone не задана",
             privacySummaryText = if (hasPrivacyZone) {

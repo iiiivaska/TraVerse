@@ -405,7 +405,8 @@ object RideSilhouetteBuilder {
      * for 2dp mini-silhouettes inside the Logbook 44×44dp tiles.
      */
     fun buildNormalizedSilhouette(segments: List<TrackSegment>): List<List<Pair<Float, Float>>> {
-        val validSegments = segments.mapNotNull { seg ->
+        val sourceSegments = segments.filterNot { it.suspectedMotorized }.ifEmpty { segments }
+        val validSegments = sourceSegments.mapNotNull { seg ->
             val pts = seg.points.filter { it.latDeg.isFinite() && it.lonDeg.isFinite() }
             pts.takeIf { it.size >= 2 }
         }

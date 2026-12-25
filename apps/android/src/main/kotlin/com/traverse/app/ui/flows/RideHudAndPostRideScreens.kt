@@ -31,9 +31,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
+import com.traverse.app.R
+import com.traverse.app.ui.model.ThenManeuverIconKind
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -339,11 +344,37 @@ fun RideHudActiveSunlightScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                         ) {
-                            TvIconView(
-                                icon = TvIcon.ArrowRight,
-                                size = theme.metrics.spacingMd + theme.strongBorder,
-                                tint = theme.colors.accentPrimary,
-                            )
+                            val thenIconSize = theme.metrics.spacingMd + theme.strongBorder
+                            when (hud.thenManeuverIcon) {
+                                ThenManeuverIconKind.ROUNDABOUT -> Icon(
+                                    painter = painterResource(id = R.drawable.ic_nav_roundabout),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(thenIconSize),
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.TURN_LEFT -> TvIconView(
+                                    icon = TvIcon.TurnLeft,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.TURN_RIGHT -> TvIconView(
+                                    icon = TvIcon.TurnRight,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.U_TURN -> TvIconView(
+                                    icon = TvIcon.Undo,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                                ThenManeuverIconKind.STRAIGHT,
+                                null,
+                                -> TvIconView(
+                                    icon = TvIcon.Straight,
+                                    size = thenIconSize,
+                                    tint = theme.colors.accentPrimary,
+                                )
+                            }
                             Text(
                                 text = thenText,
                                 style = theme.typography.captionMetric.textStyle,
@@ -1312,7 +1343,7 @@ fun PostRideAntiCheatQuarantineScreen(
                     TvToast(message = summary.errorMessage, tone = TvToastTone.Error)
                 }
 
-                TvPrimaryButton(
+                TraVerse20PrimaryActionButton(
                     title = "Открытка 9:16",
                     onClick = {
                         val trimmed = draftTitle.trim()
@@ -1321,7 +1352,8 @@ fun PostRideAntiCheatQuarantineScreen(
                         }
                         onSaveAndOpenShareCard()
                     },
-                    state = if (summary.isPreparingExport) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+                    isLoading = summary.isPreparingExport,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -1454,10 +1486,11 @@ fun PostRideShareCardPrivacyZoneScreen(
                         style = theme.typography.sectionTitle.textStyle,
                         color = theme.colors.inkPrimary,
                     )
-                    TvLeaderRow(
-                        label = "Приватность",
-                        value = summary.privacySummaryText,
-                        accent = TvLeaderRowAccent.Default,
+                    Text(
+                        text = "traverse.bike",
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.inkSecondary,
+                        maxLines = 1,
                     )
                 }
             }
@@ -1477,14 +1510,11 @@ fun PostRideShareCardPrivacyZoneScreen(
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvPrimaryButton(
+            TraVerse20PrimaryActionButton(
                 title = "Поделиться",
                 onClick = onSharePostcard,
-                state = when {
-                    summary.isPreparingExport -> TvPrimaryButtonState.Loading
-                    summary.isSocialShareEligible && summary.hasExportPreview -> TvPrimaryButtonState.Default
-                    else -> TvPrimaryButtonState.Disabled
-                },
+                enabled = summary.isSocialShareEligible && summary.hasExportPreview,
+                isLoading = summary.isPreparingExport,
                 modifier = Modifier.weight(2f),
             )
             TvSecondaryButton(
@@ -1492,6 +1522,52 @@ fun PostRideShareCardPrivacyZoneScreen(
                 onClick = onBackToAtlas,
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+@Composable
+private fun TraVerse20PrimaryActionButton(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+) {
+    val theme = LocalTvTheme.current
+    val buttonHeight = theme.metrics.touchMin + theme.metrics.spacingXs + theme.strongBorder
+    val effectiveEnabled = enabled && !isLoading
+    Surface(
+        modifier = modifier
+            .heightIn(min = buttonHeight)
+            .semantics { role = Role.Button },
+        shape = RoundedCornerShape(theme.metrics.radiusLg),
+        color = if (effectiveEnabled || isLoading) theme.colors.accentPrimary else theme.colors.surfaceElevated,
+        shadowElevation = 0.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = buttonHeight)
+                .clickable(enabled = effectiveEnabled, onClick = onClick)
+                .padding(horizontal = theme.metrics.spacingLg),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(theme.metrics.spacingXl),
+                    color = theme.colors.inkOnAccent,
+                    strokeWidth = theme.strongBorder,
+                )
+            } else {
+                Text(
+                    text = title,
+                    style = theme.typography.buttonLabel.textStyle,
+                    color = if (effectiveEnabled) theme.colors.inkOnAccent else theme.colors.inkTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

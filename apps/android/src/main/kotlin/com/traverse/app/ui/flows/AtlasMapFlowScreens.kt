@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -22,12 +23,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -35,6 +39,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.painterResource
+import com.traverse.app.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -366,6 +372,8 @@ fun MapHomeDarkScreen(
         onDeleteSavedRoute = onDeleteSavedRoute,
         onImportGpxRoute = onImportGpxRoute,
         onSelectActiveBike = onSelectActiveBike,
+        initialSheetDetent = initialSheetDetent,
+        initialSavedRoutesTab = initialSavedRoutesTab,
         modifier = modifier,
     )
 }
@@ -1199,7 +1207,7 @@ private fun AtlasDetentSheetContent(
                         )
                     }
                     TraVerseElevationChart(
-                        peakLabel = if (quest.hasDemData) quest.reliefPeakLabel else "",
+                        peakLabel = if (quest.hasDemData) quest.reliefPeakCleanLabel else "",
                         elevationProfileMeters = quest.elevationProfileMeters,
                         scrubbedFraction = scrubReadout?.fraction,
                         onScrubFractionChange = onScrubElevationFraction,
@@ -1481,17 +1489,20 @@ private fun SavedRoutesSheetContent(
                                 modifier = Modifier
                                     .size(theme.metrics.touchMin)
                                     .clip(CircleShape)
-                                    .clickable { onToggleFavorite(route.id) }
+                                    .clickable {
+                                        TvHaptics.perform(view, TvHapticCue.Selection)
+                                        onLoadSavedRoute(route.id)
+                                    }
                                     .semantics {
                                         role = Role.Button
-                                        contentDescription = if (route.isFavorite) "Убрать из избранного" else "В избранное"
+                                        contentDescription = "Открыть маршрут"
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 TvIconView(
-                                    icon = TvIcon.Bolt,
+                                    icon = TvIcon.Play,
                                     size = theme.metrics.spacingLg,
-                                    tint = if (route.isFavorite) theme.colors.accentAmber else theme.colors.inkTertiary,
+                                    tint = theme.colors.accentPrimary,
                                 )
                             }
                             Box(
@@ -1517,6 +1528,32 @@ private fun SavedRoutesSheetContent(
             }
         }
     }
+}
+
+internal fun deduplicateGazetteerResults(
+    results: List<GazetteerSearchResult>,
+): List<GazetteerSearchResult> {
+    if (results.size <= 1) return results
+    val bestByKey = LinkedHashMap<Pair<String, GazetteerKind>, GazetteerSearchResult>(results.size)
+    for (candidate in results) {
+        val normalizedName = candidate.entry.nameRu
+            .trim()
+            .replace(Regex("\\s+"), " ")
+            .lowercase(Locale("ru"))
+            .replace('ё', 'е')
+        val key = normalizedName to candidate.entry.kind
+        val existing = bestByKey[key]
+        if (existing == null) {
+            bestByKey[key] = candidate
+        } else {
+            val candDist = candidate.distanceFromCameraMeters ?: Double.POSITIVE_INFINITY
+            val prevDist = existing.distanceFromCameraMeters ?: Double.POSITIVE_INFINITY
+            if (candDist < prevDist) {
+                bestByKey[key] = candidate
+            }
+        }
+    }
+    return bestByKey.values.toList()
 }
 
 @Composable
@@ -1621,16 +1658,9 @@ private fun OfflineGazetteerSearchSheet(
                         color = theme.colors.inkSecondary,
                     )
                 } else {
-                    results.forEach { result ->
+                    val uniqueResults = remember(results) { deduplicateGazetteerResults(results) }
+                    uniqueResults.forEach { result ->
                         val entry = result.entry
-                        val kindIcon = when (entry.kind) {
-                            GazetteerKind.PLACE_CITY,
-                            GazetteerKind.PLACE_DISTRICT,
-                            -> TvIcon.Map
-                            GazetteerKind.PARK -> TvIcon.Elevation
-                            GazetteerKind.WATER -> TvIcon.RainDrop
-                            GazetteerKind.STREET -> TvIcon.Road
-                        }
                         val kindLabel = when (entry.kind) {
                             GazetteerKind.PLACE_CITY -> "Город"
                             GazetteerKind.PLACE_DISTRICT -> "Район"
@@ -1664,11 +1694,32 @@ private fun OfflineGazetteerSearchSheet(
                                     horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    TvIconView(
-                                        icon = kindIcon,
-                                        size = theme.metrics.spacingXl,
-                                        tint = theme.colors.accentPrimary,
-                                    )
+                                    when (entry.kind) {
+                                        GazetteerKind.PLACE_CITY,
+                                        GazetteerKind.PLACE_DISTRICT,
+                                        -> Icon(
+                                            painter = painterResource(id = R.drawable.ic_category_city),
+                                            contentDescription = kindLabel,
+                                            modifier = Modifier.size(theme.metrics.spacingXl),
+                                            tint = theme.colors.accentPrimary,
+                                        )
+                                        GazetteerKind.PARK -> Icon(
+                                            painter = painterResource(id = R.drawable.ic_category_park),
+                                            contentDescription = kindLabel,
+                                            modifier = Modifier.size(theme.metrics.spacingXl),
+                                            tint = theme.colors.accentPrimary,
+                                        )
+                                        GazetteerKind.WATER -> TvIconView(
+                                            icon = TvIcon.RainDrop,
+                                            size = theme.metrics.spacingXl,
+                                            tint = theme.colors.accentPrimary,
+                                        )
+                                        GazetteerKind.STREET -> TvIconView(
+                                            icon = TvIcon.Route,
+                                            size = theme.metrics.spacingXl,
+                                            tint = theme.colors.accentPrimary,
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = entry.nameRu,
@@ -1801,8 +1852,6 @@ private fun ExactRouteBuilderSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(
-                    start = theme.metrics.spacingLg,
-                    end = theme.metrics.spacingLg,
                     top = theme.metrics.spacingSm,
                     bottom = theme.metrics.spacingLg,
                 ),
@@ -1818,18 +1867,20 @@ private fun ExactRouteBuilderSheet(
             )
 
             if (!exactRoute.toastMessage.isNullOrBlank()) {
-                TvToast(message = exactRoute.toastMessage, tone = exactRoute.toastTone)
+                Box(modifier = Modifier.padding(horizontal = theme.metrics.spacingLg)) {
+                    TvToast(message = exactRoute.toastMessage, tone = exactRoute.toastTone)
+                }
             }
 
             if (exactRoute.waypoints.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                // Edge-to-edge LazyRow so waypoint chips and "Замкнуть" bleed smoothly past screen edge without hard clipping.
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = theme.metrics.spacingLg),
                     horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    exactRoute.waypoints.forEach { wp ->
+                    items(exactRoute.waypoints, key = { it.id.value }) { wp ->
                         Surface(
                             modifier = Modifier
                                 .height(compactPillHeight)
@@ -1862,46 +1913,54 @@ private fun ExactRouteBuilderSheet(
                     }
 
                     if (shouldShowCloseLoopChip(exactRoute.waypoints.size)) {
-                        Surface(
-                            modifier = Modifier
-                                .height(compactPillHeight)
-                                .semantics {
-                                    role = Role.Button
-                                    selected = exactRoute.returnToOrigin
-                                },
-                            shape = RoundedCornerShape(theme.metrics.radiusPill),
-                            color = if (exactRoute.returnToOrigin) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
-                            border = if (exactRoute.returnToOrigin) {
-                                BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary)
-                            } else {
-                                null
-                            },
-                        ) {
-                            Row(
+                        item(key = "close-loop") {
+                            Surface(
                                 modifier = Modifier
-                                    .clickable(onClick = onToggleLoop)
-                                    .padding(horizontal = theme.metrics.spacingMd),
-                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .height(compactPillHeight)
+                                    .semantics {
+                                        role = Role.Button
+                                        selected = exactRoute.returnToOrigin
+                                    },
+                                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                color = if (exactRoute.returnToOrigin) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
+                                border = if (exactRoute.returnToOrigin) {
+                                    BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary)
+                                } else {
+                                    null
+                                },
                             ) {
-                                TvIconView(
-                                    icon = TvIcon.Loop,
-                                    size = theme.metrics.spacingLg,
-                                    tint = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
-                                )
-                                Text(
-                                    text = ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU,
-                                    style = theme.typography.captionMetric.textStyle,
-                                    color = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clickable(onClick = onToggleLoop)
+                                        .padding(horizontal = theme.metrics.spacingMd),
+                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TvIconView(
+                                        icon = TvIcon.Loop,
+                                        size = theme.metrics.spacingLg,
+                                        tint = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                    )
+                                    Text(
+                                        text = ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU,
+                                        style = theme.typography.captionMetric.textStyle,
+                                        color = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = theme.metrics.spacingLg),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            ) {
             // Block 1: Smart Fog Loop 1-tap (15 / 30 / 50 km compact 34dp pills) + Bike Switcher
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1992,7 +2051,7 @@ private fun ExactRouteBuilderSheet(
                         )
                     }
                     TraVerseElevationChart(
-                        peakLabel = if (quest.hasDemData) quest.reliefPeakLabel else "",
+                        peakLabel = if (quest.hasDemData) quest.reliefPeakCleanLabel else "",
                         elevationProfileMeters = quest.elevationProfileMeters,
                         scrubbedFraction = scrubReadout?.fraction,
                         onScrubFractionChange = onScrubElevationFraction,
@@ -2107,6 +2166,7 @@ private fun ExactRouteBuilderSheet(
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -2827,7 +2887,7 @@ fun MapReliefModeToggleScreen(
                     color = theme.colors.inkPrimary,
                 )
                 TraVerseElevationChart(
-                    peakLabel = if (quest.hasDemData) quest.reliefPeakLabel else "",
+                    peakLabel = if (quest.hasDemData) quest.reliefPeakCleanLabel else "",
                     elevationProfileMeters = quest.elevationProfileMeters,
                 )
                 TvPrimaryButton(

@@ -340,7 +340,7 @@ fun AtlasTimeLapseScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
             shape = RoundedCornerShape(dockCorner),
-            color = theme.colors.surfaceGlass,
+            color = theme.colors.surfaceCard.copy(alpha = 0.95f),
             border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
             shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.dock.elevation,
         ) {
