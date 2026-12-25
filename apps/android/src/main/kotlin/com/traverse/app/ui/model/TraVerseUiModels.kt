@@ -972,8 +972,8 @@ object TraVerseUiProjector {
             state.isRoutingInProgress -> "Строим маршрут…"
             hasComputedRoute -> {
                 val kmText = formatDecimalCommaRu(distanceKm, 1)
-                val elevPart = if (metrics?.hasDemData == true) " · +$elevGain м" else ""
-                val hexPart = if (newHexCount > 0) " · +${russianNewHexPhrase(newHexCount)}" else ""
+                val elevPart = if (metrics?.hasDemData == true) " · ↑$elevGain м" else ""
+                val hexPart = if (newHexCount > 0) " · +${russianHexNounPhrase(newHexCount)}" else ""
                 "$kmText км$elevPart$hexPart"
             }
             chips.size == 1 && !state.errorMessage.isNullOrBlank() -> state.errorMessage.orEmpty()

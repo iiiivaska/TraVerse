@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -608,7 +610,9 @@ fun TraVerseElevationChart(
                 if (safeSamples.size >= 2) {
                     val minElev = safeSamples.min()
                     val maxElev = safeSamples.max()
-                    val span = (maxElev - minElev).takeIf { it > 0.01 } ?: 1.0
+                    val rawSpan = (maxElev - minElev).takeIf { it > 0.01 } ?: 1.0
+                    // +15% Y-axis headroom so peak never clips into a flat trapezoid or collides with the peak badge.
+                    val paddedSpan = rawSpan * 1.15
                     var peakIdx = 0
                     var peakVal = safeSamples[0]
                     val built = ArrayList<Offset>(safeSamples.size)
@@ -621,11 +625,11 @@ fun TraVerseElevationChart(
                         }
                         val x = hPadPx + plotW * (idx.toFloat() / lastIdx.toFloat())
                         val normalized = if (maxElev - minElev <= 0.01) {
-                            0.5f
+                            0.45f
                         } else {
-                            ((elev - minElev) / span).toFloat().coerceIn(0f, 1f)
+                            ((elev - minElev) / paddedSpan).toFloat().coerceIn(0f, 1f)
                         }
-                        val y = h * (0.85f - normalized * 0.63f)
+                        val y = h * (0.88f - normalized * 0.54f)
                         built.add(Offset(x, y))
                     }
                     points = built
@@ -1407,12 +1411,12 @@ fun BikeShowcaseSlot3DReady(
                                     y = (shadowMinY + shadowMaxY) * 0.5f - ovalH * 0.5f,
                                 )
                                 drawOval(
-                                    color = colors.inkPrimary.copy(alpha = 0.07f),
+                                    color = colors.inkPrimary.copy(alpha = 0.045f),
                                     topLeft = topLeft,
                                     size = Size(ovalW, ovalH),
                                 )
                                 drawOval(
-                                    color = colors.inkPrimary.copy(alpha = 0.05f),
+                                    color = colors.inkPrimary.copy(alpha = 0.025f),
                                     topLeft = Offset(topLeft.x + ovalW * 0.14f, topLeft.y + ovalH * 0.18f),
                                     size = Size(ovalW * 0.72f, ovalH * 0.64f),
                                 )
@@ -1427,10 +1431,10 @@ fun BikeShowcaseSlot3DReady(
                                 when (seg.role) {
                                     Bike3DComponentRole.GROUND_SHADOW -> {
                                         drawLine(
-                                            color = colors.borderSeparator.copy(alpha = 0.36f),
+                                            color = colors.borderSeparator.copy(alpha = 0.14f),
                                             start = start,
                                             end = end,
-                                            strokeWidth = (strokePx * 0.65f).coerceAtLeast(0.8f),
+                                            strokeWidth = (strokePx * 0.50f).coerceAtLeast(0.6f),
                                             cap = StrokeCap.Round,
                                         )
                                     }
@@ -1606,12 +1610,21 @@ fun TraVerseThemePickerRow(
                 Text(
                     text = "Авто по заходу солнца",
                     style = theme.typography.bodySecondary.textStyle,
-                    color = if (isAuto) theme.colors.accentPrimary else theme.colors.inkSecondary,
+                    color = if (isAuto) theme.colors.accentPrimary else theme.colors.inkPrimary,
                 )
-                Text(
-                    text = if (isAuto) "Вкл" else "Выкл",
-                    style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (isAuto) theme.colors.accentPrimary else theme.colors.inkTertiary,
+                Switch(
+                    checked = isAuto,
+                    onCheckedChange = { checked ->
+                        TvHaptics.perform(view, TvHapticCue.Selection)
+                        onSelectTheme(if (checked) AppThemeSelection.AUTO else AppThemeSelection.ALABASTER)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = theme.colors.inkOnAccent,
+                        checkedTrackColor = theme.colors.accentPrimary,
+                        uncheckedThumbColor = theme.colors.inkSecondary,
+                        uncheckedTrackColor = theme.colors.surfaceElevated,
+                        uncheckedBorderColor = theme.colors.borderSubtle,
+                    ),
                 )
             }
         }
@@ -1867,7 +1880,7 @@ fun TraVerseBottomNavigationBar(
                     }
                 },
             shape = RoundedCornerShape(barCorner),
-            color = theme.colors.surfaceGlass,
+            color = theme.colors.surfaceGlass.copy(alpha = 0.92f),
             border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
             shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.dock.elevation,
         ) {

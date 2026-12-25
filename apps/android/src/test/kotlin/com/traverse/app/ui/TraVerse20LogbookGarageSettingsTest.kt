@@ -197,6 +197,14 @@ class TraVerse20LogbookGarageSettingsTest {
         assertEquals("+14 новых гексов", RideHistoryUiFormatter.formatNewHexesStripRu(14))
         assertEquals("+1 новый гекс", RideHistoryUiFormatter.formatNewHexesStripRu(1))
         assertEquals("+3 новых гекса", RideHistoryUiFormatter.formatNewHexesStripRu(3))
+        assertEquals("1 гекс", TraVerseUiProjector.russianHexNounPhrase(1))
+        assertEquals("2 гекса", TraVerseUiProjector.russianHexNounPhrase(2))
+        assertEquals("4 гекса", TraVerseUiProjector.russianHexNounPhrase(4))
+        assertEquals("5 гексов", TraVerseUiProjector.russianHexNounPhrase(5))
+        assertEquals("11 гексов", TraVerseUiProjector.russianHexNounPhrase(11))
+        assertEquals("14 гексов", TraVerseUiProjector.russianHexNounPhrase(14))
+        assertEquals("21 гекс", TraVerseUiProjector.russianHexNounPhrase(21))
+        assertEquals("24 гекса", TraVerseUiProjector.russianHexNounPhrase(24))
 
         val segs = listOf(
             TrackSegment(

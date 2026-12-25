@@ -34,6 +34,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -209,6 +210,7 @@ fun MapHomeDefaultScreen(
     initialSheetDetent: TvSheetDetent = TvSheetDetent.Peek,
     initialSavedRoutesTab: Boolean = false,
     initialLayersSheetOpen: Boolean = false,
+    onLayersSheetOpenChange: (Boolean) -> Unit = {},
     is3dPitchActive: Boolean = false,
     onToggle2d3dPitch: () -> Unit = onCycleTrackingMode,
 ) {
@@ -265,6 +267,7 @@ fun MapHomeDefaultScreen(
         initialSheetDetent = initialSheetDetent,
         initialSavedRoutesTab = initialSavedRoutesTab,
         initialLayersSheetOpen = initialLayersSheetOpen,
+        onLayersSheetOpenChange = onLayersSheetOpenChange,
         modifier = modifier,
     )
 }
@@ -333,6 +336,7 @@ fun MapHomeDarkScreen(
     initialSheetDetent: TvSheetDetent = TvSheetDetent.Peek,
     initialSavedRoutesTab: Boolean = false,
     initialLayersSheetOpen: Boolean = false,
+    onLayersSheetOpenChange: (Boolean) -> Unit = {},
     is3dPitchActive: Boolean = false,
     onToggle2d3dPitch: () -> Unit = onCycleTrackingMode,
 ) {
@@ -389,6 +393,7 @@ fun MapHomeDarkScreen(
         initialSheetDetent = initialSheetDetent,
         initialSavedRoutesTab = initialSavedRoutesTab,
         initialLayersSheetOpen = initialLayersSheetOpen,
+        onLayersSheetOpenChange = onLayersSheetOpenChange,
         modifier = modifier,
     )
 }
@@ -447,6 +452,7 @@ private fun AtlasMapOperateScreen(
     initialSheetDetent: TvSheetDetent = TvSheetDetent.Peek,
     initialSavedRoutesTab: Boolean = false,
     initialLayersSheetOpen: Boolean = false,
+    onLayersSheetOpenChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -455,6 +461,10 @@ private fun AtlasMapOperateScreen(
     var containerHeightDp by remember { mutableFloatStateOf(720f) }
     var sheetDetent by remember(initialSheetDetent) { mutableStateOf(initialSheetDetent) }
     var showLayersSheet by remember(initialLayersSheetOpen) { mutableStateOf(initialLayersSheetOpen) }
+    val setLayersSheet: (Boolean) -> Unit = { open ->
+        showLayersSheet = open
+        onLayersSheetOpenChange(open)
+    }
     var showBikePickerDialog by remember { mutableStateOf(false) }
     var routeBuilderExpanded by remember(scrubReadout != null) { mutableStateOf(scrubReadout != null) }
 
@@ -629,7 +639,7 @@ private fun AtlasMapOperateScreen(
                         locateActive = signalHud.cameraMode != MapCameraTrackingMode.FREE_PAN,
                         onLayersClick = {
                             TvHaptics.perform(view, TvHapticCue.Selection)
-                            showLayersSheet = true
+                            setLayersSheet(true)
                         },
                         onToggle2d3dClick = {
                             TvHaptics.perform(view, TvHapticCue.Selection)
@@ -662,12 +672,17 @@ private fun AtlasMapOperateScreen(
                     onStartRide = onStartExactRouteRide,
                     onExportGpx = onExportExactRouteGpx,
                     onScrubElevationFraction = onScrubElevationFraction,
+                    modifier = Modifier.onSizeChanged { sz ->
+                        if (sz.height > 0) {
+                            onMapBottomPaddingChange(with(density) { sz.height.toDp() })
+                        }
+                    },
                 )
             } else {
                 val frostedSheetTheme = remember(theme) {
                     theme.copy(
                         colors = theme.colors.copy(
-                            surfaceGlass = theme.colors.surfaceGlass,
+                            surfaceGlass = theme.colors.surfaceGlass.copy(alpha = 0.92f),
                             surfaceGlassStroke = theme.colors.surfaceGlassBorder,
                         ),
                     )
@@ -763,7 +778,7 @@ private fun AtlasMapOperateScreen(
             }
         }
 
-        // Layers & 3-Theme Sheet (Cube / Horizon / Vice + Auto)
+        // Layers & 3-Theme Sheet (Alabaster / Alpine / Obsidian + Auto)
         AnimatedVisibility(
             visible = showLayersSheet,
             enter = fadeIn(animationSpec = TvMotion.themeCrossfade.toTweenSpec()),
@@ -774,7 +789,7 @@ private fun AtlasMapOperateScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(theme.colors.inkPrimary.copy(alpha = 0.28f))
-                    .clickable { showLayersSheet = false },
+                    .clickable { setLayersSheet(false) },
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 MapLayersAndThemeSheet(
@@ -785,7 +800,7 @@ private fun AtlasMapOperateScreen(
                         TvHaptics.perform(view, TvHapticCue.LightImpact)
                         onSelectTheme(next)
                     },
-                    onClose = { showLayersSheet = false },
+                    onClose = { setLayersSheet(false) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = false, onClick = {}),
@@ -828,7 +843,7 @@ private fun PassiveCityProgressPill(
             }
             .semantics { role = Role.Button },
         shape = RoundedCornerShape(theme.metrics.radiusPill),
-        color = theme.colors.surfaceGlass,
+        color = theme.colors.surfaceGlass.copy(alpha = 0.88f),
         border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
         shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.floatingControl.elevation,
     ) {
@@ -949,7 +964,7 @@ private fun MapFloatingControlsStack(
                 }
             },
         shape = RoundedCornerShape(corner),
-        color = theme.colors.surfaceGlass,
+        color = theme.colors.surfaceGlass.copy(alpha = 0.88f),
         border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
         shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.floatingControl.elevation,
     ) {
@@ -1050,7 +1065,7 @@ private fun RouteBuilderTopGlassBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(theme.metrics.radiusPill),
-        color = theme.colors.surfaceGlass,
+        color = theme.colors.surfaceGlass.copy(alpha = 0.88f),
         border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
         shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.floatingControl.elevation,
     ) {
@@ -1146,7 +1161,7 @@ private fun CircularGlassMapButton(
                 role = Role.Button
             },
         shape = CircleShape,
-        color = theme.colors.surfaceGlass,
+        color = theme.colors.surfaceGlass.copy(alpha = 0.88f),
         border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
         shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.floatingControl.elevation,
     ) {
@@ -1900,7 +1915,13 @@ private fun OfflineGazetteerSearchSheet(
                         style = theme.typography.bodySecondary.textStyle,
                     )
                 },
-                shape = RoundedCornerShape(theme.metrics.radiusChip),
+                shape = RoundedCornerShape(theme.metrics.radiusButtonLg),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = theme.colors.surfaceSunken,
+                    unfocusedContainerColor = theme.colors.surfaceSunken,
+                    focusedBorderColor = theme.colors.accentPrimary,
+                    unfocusedBorderColor = theme.colors.borderSubtle,
+                ),
                 singleLine = true,
                 textStyle = theme.typography.bodyPrimary.textStyle,
                 modifier = Modifier.fillMaxWidth(),
@@ -2058,7 +2079,7 @@ private fun OfflineGazetteerSearchSheet(
                                             text = entry.nameRu,
                                             style = theme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
                                             color = theme.colors.inkPrimary,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
@@ -2143,6 +2164,7 @@ private fun OfflineGazetteerSearchSheet(
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(theme.metrics.spacingMd))
                 }
             }
 
@@ -2151,9 +2173,10 @@ private fun OfflineGazetteerSearchSheet(
                 style = theme.typography.captionMetric.textStyle,
                 color = theme.colors.inkTertiary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = theme.metrics.spacingSm),
             )
-            Spacer(modifier = Modifier.height(theme.metrics.touchHudPrimary + theme.metrics.spacingXl))
         }
     }
 }
@@ -2348,9 +2371,12 @@ private fun ExactRouteBuilderSheet(
                                     role = Role.Button
                                     selected = active
                                 },
-                            shape = RoundedCornerShape(theme.metrics.radiusPill),
-                            color = if (active) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
-                            border = if (active) BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary) else null,
+                            shape = RoundedCornerShape(theme.metrics.radiusChip),
+                            color = if (active) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken,
+                            border = BorderStroke(
+                                width = theme.hairlineBorder,
+                                color = if (active) theme.colors.accentPrimary else theme.colors.borderSubtle,
+                            ),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -2588,44 +2614,51 @@ private fun <T> SegmentedControlRow(
             style = theme.typography.captionMetric.textStyle,
             color = theme.colors.inkSecondary,
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(theme.metrics.radiusMd))
-                .background(theme.colors.surfaceElevated)
-                .padding(theme.metrics.spacingXs),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusButtonMd),
+            color = theme.colors.surfaceSunken,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
         ) {
-            options.forEach { (value, title) ->
-                val active = value == selected
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(segmentHeight)
-                        .semantics {
-                            role = Role.Tab
-                            this.selected = active
-                        },
-                    shape = RoundedCornerShape(theme.metrics.radiusSm + theme.strongBorder),
-                    color = if (active) theme.colors.surfaceCard else Color.Transparent,
-                    shadowElevation = if (active) theme.elevation.cardSubtle.elevation else 0.dp,
-                ) {
-                    Box(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingXs),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            ) {
+                options.forEach { (value, title) ->
+                    val active = value == selected
+                    Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .height(segmentHeight)
-                            .clickable { onSelect(value) }
-                            .padding(horizontal = theme.metrics.spacingXs),
-                        contentAlignment = Alignment.Center,
+                            .semantics {
+                                role = Role.Tab
+                                this.selected = active
+                            },
+                        shape = RoundedCornerShape(theme.metrics.radiusBadgeSm + theme.strongBorder),
+                        color = if (active) theme.colors.surfaceElevated else Color.Transparent,
+                        shadowElevation = if (active && !theme.isDarkAppearance) theme.elevation.cardSubtle.elevation else 0.dp,
                     ) {
-                        Text(
-                            text = title,
-                            style = theme.typography.captionMetric.textStyle,
-                            color = if (active) theme.colors.inkPrimary else theme.colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(segmentHeight)
+                                .clickable { onSelect(value) }
+                                .padding(horizontal = theme.metrics.spacingXs),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = title,
+                                style = theme.typography.captionMetric.textStyle.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (active) theme.colors.inkPrimary else theme.colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }
@@ -2644,7 +2677,6 @@ private fun MapLayersAndThemeSheet(
 ) {
     val theme = LocalTvTheme.current
     val sheetCorner = theme.metrics.radiusSheet
-    val dockBottomClearance = theme.metrics.touchHudPrimary + theme.metrics.spacing2xl
 
     Surface(
         modifier = modifier,
@@ -2661,7 +2693,7 @@ private fun MapLayersAndThemeSheet(
                     start = theme.metrics.spacingLg,
                     end = theme.metrics.spacingLg,
                     top = theme.metrics.spacingSm,
-                    bottom = dockBottomClearance,
+                    bottom = theme.metrics.spacingLg,
                 ),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {

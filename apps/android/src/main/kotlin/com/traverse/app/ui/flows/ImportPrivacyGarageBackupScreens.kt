@@ -711,7 +711,8 @@ fun GarageBikeDetailDefaultScreen(
                             contentDescription = "Редактировать велосипед"
                         },
                     shape = RoundedCornerShape(theme.metrics.radiusPill),
-                    color = theme.colors.surfaceElevated,
+                    color = theme.colors.surfaceSunken,
+                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
                 ) {
                     Box(
                         modifier = Modifier
@@ -721,8 +722,8 @@ fun GarageBikeDetailDefaultScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Изм.",
-                            style = theme.typography.buttonLabel.textStyle,
+                            text = "Изменить",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
                             color = theme.colors.inkPrimary,
                             maxLines = 1,
                         )
@@ -730,13 +731,14 @@ fun GarageBikeDetailDefaultScreen(
                 }
             }
 
-            // 1-tap Гравел | Шоссе | Город | MTB segmented profile switcher
+            // 1-tap Гравел | Шоссе | Город | MTB segmented profile switcher on visible surface.sunken track
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(theme.metrics.touchMin),
-                shape = RoundedCornerShape(theme.metrics.radiusMd),
-                color = theme.colors.surfaceElevated,
+                shape = RoundedCornerShape(theme.metrics.radiusButtonMd),
+                color = theme.colors.surfaceSunken,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
             ) {
                 Row(
                     modifier = Modifier
@@ -755,8 +757,9 @@ fun GarageBikeDetailDefaultScreen(
                                     role = Role.Tab
                                     selected = isSelected
                                 },
-                            shape = RoundedCornerShape(theme.metrics.radiusSm),
-                            color = if (isSelected) theme.colors.surfaceCard else Color.Transparent,
+                            shape = RoundedCornerShape(theme.metrics.radiusBadgeSm + theme.strongBorder),
+                            color = if (isSelected) theme.colors.surfaceElevated else Color.Transparent,
+                            shadowElevation = if (isSelected && !theme.isDarkAppearance) theme.elevation.cardSubtle.elevation else 0.dp,
                         ) {
                             Box(
                                 modifier = Modifier
@@ -771,7 +774,9 @@ fun GarageBikeDetailDefaultScreen(
                             ) {
                                 Text(
                                     text = label,
-                                    style = theme.typography.captionMetric.textStyle,
+                                    style = theme.typography.captionMetric.textStyle.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
                                     color = if (isSelected) theme.colors.inkPrimary else theme.colors.inkSecondary,
                                     maxLines = 1,
                                 )
@@ -788,11 +793,62 @@ fun GarageBikeDetailDefaultScreen(
                     .padding(top = theme.metrics.spacingSm),
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm + theme.strongBorder),
             ) {
-                Text(
-                    text = "Уход и износ",
-                    style = theme.typography.sectionTitle.textStyle,
-                    color = theme.colors.inkPrimary,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Уход и износ",
+                        style = theme.typography.sectionTitle.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            modifier = Modifier.semantics { role = Role.Button },
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = theme.colors.surfaceSunken,
+                            border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clickable(onClick = onOpenEditBike)
+                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs + theme.strongBorder),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "История",
+                                    style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Medium),
+                                    color = theme.colors.inkSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.semantics { role = Role.Button },
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = theme.colors.accentPrimarySoft,
+                            border = BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary.copy(alpha = 0.25f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clickable(onClick = onOpenEditBike)
+                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs + theme.strongBorder),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "+ Компонент",
+                                    style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = theme.colors.accentPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -913,26 +969,34 @@ private fun GarageWearItemRow(
     )
     val barHeight = theme.metrics.spacingXs + theme.strongBorder // 6dp wear progress bar
     val isOverdue = remainingFraction <= 0.001f || wearFraction >= 1f
-    val overdueMarkerWidth = theme.metrics.spacingXs + theme.strongBorder // 6dp crisp status.danger bar on 0%
+    val overdueMarkerWidth = theme.metrics.spacingXs // 4dp inset rounded pill bar on 0%
+    val overdueMarkerInset = theme.metrics.spacingSm + theme.strongBorder // 10dp inset
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
             .background(rowBg),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isOverdue) {
             Box(
                 modifier = Modifier
+                    .padding(start = overdueMarkerInset)
                     .width(overdueMarkerWidth)
-                    .fillMaxHeight()
+                    .height(theme.metrics.touchMin)
+                    .clip(RoundedCornerShape(theme.metrics.radiusPill))
                     .background(theme.colors.statusDanger),
             )
         }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+                .padding(
+                    start = if (isOverdue) theme.metrics.spacingMd else theme.metrics.spacingLg,
+                    end = theme.metrics.spacingLg,
+                    top = theme.metrics.spacingMd,
+                    bottom = theme.metrics.spacingMd,
+                ),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
         ) {
             Row(

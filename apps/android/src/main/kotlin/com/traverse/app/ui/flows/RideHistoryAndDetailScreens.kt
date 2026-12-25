@@ -1213,7 +1213,7 @@ private fun JournalRideRow(
                 )
                 if (summary.unlockedHexCount > 0) {
                     Text(
-                        text = "+${summary.unlockedHexCount} гексов",
+                        text = "+${TraVerseUiProjector.russianHexNounPhrase(summary.unlockedHexCount)}",
                         style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
                         color = theme.colors.accentSecondary,
                         maxLines = 1,

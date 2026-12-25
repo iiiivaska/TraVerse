@@ -368,6 +368,12 @@ fun TraVerseAppRoot(
     val is3dPitchActive = cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ||
         (mapHost?.debugCameraOverride?.tilt ?: 0.0) > 15.0
     val layerVisibility by (mapHost?.layerVisibility ?: emptyLayerFlow).collectAsStateWithLifecycle()
+    var showMapLayersSheet by remember(debugInitialLayersSheet) { mutableStateOf(debugInitialLayersSheet) }
+    LaunchedEffect(debugInitialLayersSheet, mapHost) {
+        if (debugInitialLayersSheet) {
+            mapHost?.updateLayerVisibility { it.copy(showRelief = true) }
+        }
+    }
     val activeCameraCenter by (mapHost?.activeCameraCenter ?: emptyCameraCenterFlow).collectAsStateWithLifecycle()
     val atlasRootState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
     val rideHudRootState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
@@ -1903,7 +1909,9 @@ fun TraVerseAppRoot(
         )
         val showBottomTabBar = navState.isTabBarVisible &&
             !atlasRootState.isExactRouteBuilderActive &&
-            !atlasRootState.isManualRouteBuilderActive
+            !atlasRootState.isManualRouteBuilderActive &&
+            !atlasRootState.isSearchOpen &&
+            !showMapLayersSheet
         if (showPermissionRationale) {
             val (rationaleTitle, rationaleBody) = AndroidRuntimePermissionPolicy.showPermissionRationaleContent()
             AlertDialog(
@@ -2158,7 +2166,8 @@ fun TraVerseAppRoot(
                         com.traverse.designsystem.components.TvSheetDetent.Peek
                     },
                     initialSavedRoutesTab = debugInitialSavedRoutesSheet,
-                    initialLayersSheetOpen = debugInitialLayersSheet,
+                    initialLayersSheetOpen = showMapLayersSheet,
+                    onLayersSheetOpenChange = { showMapLayersSheet = it },
                     is3dPitchActive = is3dPitchActive,
                     onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
@@ -2313,7 +2322,8 @@ fun TraVerseAppRoot(
                         com.traverse.designsystem.components.TvSheetDetent.Peek
                     },
                     initialSavedRoutesTab = debugInitialSavedRoutesSheet,
-                    initialLayersSheetOpen = debugInitialLayersSheet,
+                    initialLayersSheetOpen = showMapLayersSheet,
+                    onLayersSheetOpenChange = { showMapLayersSheet = it },
                     is3dPitchActive = is3dPitchActive,
                     onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },

@@ -234,8 +234,8 @@ class TraVerse20MapRoutingHudTest {
         assertEquals(2, projected.waypoints.size)
         assertEquals(LoopDistancePreset.MEDIUM_30_KM, projected.smartLoopPreset)
         assertTrue(projected.topSummaryLineRu.contains("15,4 км"))
-        assertTrue(projected.topSummaryLineRu.contains("+112 м"))
-        assertTrue(projected.topSummaryLineRu.contains("+18 новых гексов"))
+        assertTrue(projected.topSummaryLineRu.contains("↑112 м"))
+        assertTrue(projected.topSummaryLineRu.contains("+18 гексов"))
         assertTrue(projected.peekPreviewLineRu.contains("15,4 км"))
 
         assertEquals("Велодорожки", roadPreferenceShortLabelRu(RoadPreference.BIKE_PATHS_QUIET))

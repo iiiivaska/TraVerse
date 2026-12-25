@@ -5,11 +5,17 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.res.painterResource
@@ -47,7 +54,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.stateDescription
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -614,8 +627,9 @@ fun RideHudActiveSunlightScreen(
                             shape = RoundedCornerShape(theme.metrics.radiusPill),
                             color = theme.colors.accentSecondarySoft,
                         ) {
+                            val hudHexCount = hud.hudNewHexesCleanText.filter { it.isDigit() }.toIntOrNull() ?: 0
                             Text(
-                                text = "${hud.hudNewHexesCleanText} гексов",
+                                text = "+${TraVerseUiProjector.russianHexNounPhrase(hudHexCount)}",
                                 style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Bold),
                                 color = theme.colors.accentSecondary,
                                 modifier = Modifier.padding(
@@ -804,10 +818,9 @@ fun RideHudActiveSunlightScreen(
                     modifier = Modifier.weight(1f),
                 )
                 if (hud.canFinishRide) {
-                    TvHoldActionButton(
+                    HudDangerHoldFinishButton(
                         title = ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU,
                         holdingTitle = "Завершаем…",
-                        icon = TvIcon.FinishFlag,
                         holdDurationMillis = ActiveRideHudPolicy.FINISH_HOLD_MS,
                         enabled = finishUndoRemainingSec == 0,
                         onConfirm = {
@@ -904,8 +917,12 @@ private fun HudUtilityButton(
         modifier = modifier
             .heightIn(min = theme.metrics.touchMin)
             .semantics { role = Role.Button },
-        shape = RoundedCornerShape(theme.metrics.radiusMd),
-        color = theme.colors.surfaceHudCard,
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = theme.colors.surfaceSunken,
+        border = BorderStroke(
+            width = theme.hairlineBorder,
+            color = if (active) theme.colors.accentPrimary.copy(alpha = 0.40f) else theme.colors.borderSubtle,
+        ),
     ) {
         Row(
             modifier = Modifier
@@ -990,6 +1007,125 @@ private fun HudPauseResumeButton(
                 maxLines = 1,
                 softWrap = false,
             )
+        }
+    }
+}
+
+@Composable
+private fun HudDangerHoldFinishButton(
+    title: String,
+    holdingTitle: String,
+    holdDurationMillis: Int,
+    enabled: Boolean,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestOnConfirm by rememberUpdatedState(onConfirm)
+    var isHolding by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+
+    val baseBg = if (theme.isOpaqueSurfaceRequired) {
+        theme.colors.surfacePrimary
+    } else {
+        theme.colors.statusDangerSoft
+    }
+    val dangerInk = theme.colors.statusDanger
+    val borderWidth = if (theme.isOpaqueSurfaceRequired) theme.strongBorder else theme.hairlineBorder
+    val scale by animateFloatAsState(
+        targetValue = if (isHolding) 0.97f else 1f,
+        animationSpec = TvMotion.hudPauseToggle.toSpringSpec(),
+        label = "hudDangerHoldScale",
+    )
+
+    Surface(
+        modifier = modifier
+            .heightIn(min = theme.metrics.touchHudPrimary)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .semantics {
+                role = Role.Button
+                contentDescription = title
+                if (isHolding) {
+                    stateDescription = "${(progress.value * 100f).toInt()}%"
+                }
+                if (enabled) {
+                    onLongClick(label = title) {
+                        TvHaptics.perform(view, TvHapticCue.HeavyImpact)
+                        latestOnConfirm()
+                        true
+                    }
+                }
+            },
+        shape = RoundedCornerShape(theme.metrics.radiusLg),
+        color = baseBg,
+        border = BorderStroke(borderWidth, dangerInk),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = theme.metrics.touchHudPrimary)
+                .pointerInput(holdDurationMillis) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        if (!latestEnabled) return@awaitEachGesture
+                        isHolding = true
+                        TvHaptics.perform(view, TvHapticCue.LightImpact)
+                        val holdJob = scope.launch {
+                            progress.snapTo(0f)
+                            progress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(
+                                    durationMillis = holdDurationMillis.coerceAtLeast(250),
+                                    easing = LinearEasing,
+                                ),
+                            )
+                            if (isHolding && latestEnabled) {
+                                TvHaptics.perform(view, TvHapticCue.HeavyImpact)
+                                isHolding = false
+                                latestOnConfirm()
+                            }
+                        }
+                        waitForUpOrCancellation()
+                        isHolding = false
+                        holdJob.cancel()
+                        scope.launch { progress.snapTo(0f) }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (progress.value > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .background(dangerInk.copy(alpha = 0.22f)),
+                )
+            }
+            Row(
+                modifier = Modifier.padding(horizontal = theme.metrics.spacingMd),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvIconView(
+                    icon = TvIcon.FinishFlag,
+                    size = theme.metrics.spacing2xl,
+                    tint = dangerInk,
+                )
+                Text(
+                    text = if (isHolding) holdingTitle else title,
+                    style = theme.typography.buttonLabel.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = dangerInk,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -1249,7 +1385,7 @@ fun PostRideAntiCheatQuarantineScreen(
                             color = theme.colors.accentSecondarySoft,
                         ) {
                             Text(
-                                text = "+${summary.unlockedHexCount} гексов" +
+                                text = "+${TraVerseUiProjector.russianHexNounPhrase(summary.unlockedHexCount)}" +
                                     (summary.cityDeltaText?.let { " · $it" }.orEmpty()),
                                 style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Bold),
                                 color = theme.colors.accentSecondary,
@@ -1291,44 +1427,61 @@ fun PostRideAntiCheatQuarantineScreen(
                         )
                     }
 
-                    // Inline ride title editor
-                    Row(
+                    // Inline branded ride title editor (surface.sunken, R: 16dp)
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                     ) {
-                        OutlinedTextField(
-                            value = draftTitle,
-                            onValueChange = { draftTitle = it },
-                            label = {
-                                Text(
-                                    text = "Название заезда",
-                                    style = theme.typography.bodySecondary.textStyle,
-                                )
-                            },
-                            singleLine = true,
-                            textStyle = theme.typography.bodyPrimary.textStyle,
-                            modifier = Modifier.weight(1f),
+                        Text(
+                            text = "Название заезда",
+                            style = theme.typography.captionMetric.textStyle,
+                            color = theme.colors.inkSecondary,
                         )
-                        if (draftTitle.trim().isNotEmpty() && draftTitle.trim() != summary.rideTitle.trim()) {
-                            Surface(
-                                modifier = Modifier
-                                    .heightIn(min = theme.metrics.touchMin)
-                                    .semantics { role = Role.Button },
-                                shape = RoundedCornerShape(theme.metrics.radiusMd),
-                                color = theme.colors.accentPrimary,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clickable { onUpdateRideTitle(draftTitle.trim()) }
-                                        .padding(horizontal = theme.metrics.spacingMd),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    TvIconView(
-                                        icon = TvIcon.Check,
-                                        size = theme.metrics.spacingXl,
-                                        tint = theme.colors.inkOnAccent,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = draftTitle,
+                                onValueChange = { draftTitle = it },
+                                placeholder = {
+                                    Text(
+                                        text = "Например: Утренний круг",
+                                        style = theme.typography.bodySecondary.textStyle,
                                     )
+                                },
+                                shape = RoundedCornerShape(theme.metrics.radiusButtonLg),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = theme.colors.surfaceSunken,
+                                    unfocusedContainerColor = theme.colors.surfaceSunken,
+                                    focusedBorderColor = theme.colors.accentPrimary,
+                                    unfocusedBorderColor = theme.colors.borderSubtle,
+                                ),
+                                singleLine = true,
+                                textStyle = theme.typography.bodyPrimary.textStyle,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (draftTitle.trim().isNotEmpty() && draftTitle.trim() != summary.rideTitle.trim()) {
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = theme.metrics.touchMin)
+                                        .semantics { role = Role.Button },
+                                    shape = RoundedCornerShape(theme.metrics.radiusButtonLg),
+                                    color = theme.colors.accentPrimary,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clickable { onUpdateRideTitle(draftTitle.trim()) }
+                                            .padding(horizontal = theme.metrics.spacingMd),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        TvIconView(
+                                            icon = TvIcon.Check,
+                                            size = theme.metrics.spacingXl,
+                                            tint = theme.colors.inkOnAccent,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1337,26 +1490,32 @@ fun PostRideAntiCheatQuarantineScreen(
                     if (!summary.overdueMaintenanceAlert.isNullOrBlank()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(theme.metrics.radiusMd),
-                            color = theme.colors.accentPrimaryTint,
-                            border = BorderStroke(theme.hairlineBorder, theme.colors.accentAmber),
+                            shape = RoundedCornerShape(theme.metrics.radiusButtonLg),
+                            color = theme.colors.statusWarnSoft,
+                            border = BorderStroke(theme.hairlineBorder, theme.colors.statusWarn.copy(alpha = 0.45f)),
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingMd),
                                 horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TvIconView(
                                     icon = TvIcon.Wrench,
                                     size = theme.metrics.spacingLg,
-                                    tint = theme.colors.accentAmber,
+                                    tint = theme.colors.statusWarn,
                                 )
                                 Text(
                                     text = summary.overdueMaintenanceAlert,
-                                    style = theme.typography.bodySecondary.textStyle,
+                                    style = theme.typography.bodySecondary.textStyle.copy(fontWeight = FontWeight.Medium),
                                     color = theme.colors.inkPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "›",
+                                    style = theme.typography.sectionTitle.textStyle,
+                                    color = theme.colors.statusWarn,
                                 )
                             }
                         }
@@ -1494,40 +1653,42 @@ fun PostRideShareCardPrivacyZoneScreen(
             .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
-        // Header: Открытка 9:16 + Privacy Shield Badge
+        // Header: Back button + Открытка 9:16 (single privacy badge lives inside the postcard itself)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Surface(
+                modifier = Modifier
+                    .size(theme.metrics.touchMin)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Назад"
+                    },
+                shape = CircleShape,
+                color = theme.colors.surfaceSunken,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(onClick = onBackToAtlas),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.Back,
+                        size = theme.metrics.spacingXl,
+                        tint = theme.colors.inkPrimary,
+                    )
+                }
+            }
             Text(
                 text = "Открытка 9:16",
                 style = theme.typography.titleScreen.textStyle,
                 color = theme.colors.inkPrimary,
+                modifier = Modifier.weight(1f),
             )
-            Surface(
-                shape = RoundedCornerShape(theme.metrics.radiusPill),
-                color = theme.colors.surfaceGlass,
-                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs + theme.strongBorder),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvIconView(
-                        icon = TvIcon.Shield,
-                        size = theme.metrics.spacingLg,
-                        tint = if (hasActivePrivacyZone) theme.colors.statusOk else theme.colors.inkTertiary,
-                    )
-                    Text(
-                        text = if (hasActivePrivacyZone) "Дом скрыт · 500 м" else "Зона не задана",
-                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                        color = theme.colors.inkPrimary,
-                        maxLines = 1,
-                    )
-                }
-            }
         }
 
         // Gallery 9:16 Postcard Frame (Rapha / Leica aesthetic, ZERO debug banners, sharp H3 hexes!)
@@ -1586,18 +1747,18 @@ fun PostRideShareCardPrivacyZoneScreen(
                         if (hasActivePrivacyZone) {
                             Surface(
                                 shape = RoundedCornerShape(theme.metrics.radiusPill),
-                                color = posterTheme.colors.surfaceGlass,
+                                color = posterTheme.colors.surfaceGlass.copy(alpha = 0.90f),
                                 border = BorderStroke(theme.hairlineBorder, posterTheme.colors.surfaceGlassBorder),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
+                                    modifier = Modifier.padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs),
                                     horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     TvIconView(icon = TvIcon.Shield, size = theme.metrics.spacingMd + theme.strongBorder, tint = posterTheme.colors.statusOk)
                                     Text(
-                                        text = "Дом скрыт",
-                                        style = posterTheme.typography.captionMetric.textStyle,
+                                        text = "Дом скрыт · 500 м",
+                                        style = posterTheme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
                                         color = posterTheme.colors.inkPrimary,
                                     )
                                 }
@@ -1605,24 +1766,23 @@ fun PostRideShareCardPrivacyZoneScreen(
                         }
                     }
 
-                    // Bottom gallery veil without heavy box — Leica/Rapha stat block + clean attribution
+                    // Bottom gallery veil without heavy box — Leica/Rapha stat block + strong scrim so stats never clash with route
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        posterTheme.colors.surfacePrimary.copy(alpha = 0.90f),
-                                        posterTheme.colors.surfacePrimary,
-                                    ),
+                                    0.0f to Color.Transparent,
+                                    0.28f to posterTheme.colors.surfacePrimary.copy(alpha = 0.86f),
+                                    0.58f to posterTheme.colors.surfacePrimary.copy(alpha = 0.98f),
+                                    1.0f to posterTheme.colors.surfacePrimary,
                                 ),
                             )
                             .padding(
                                 start = theme.metrics.spacingXl,
                                 end = theme.metrics.spacingXl,
-                                top = theme.metrics.spacing3xl,
+                                top = theme.metrics.spacing3xl + theme.metrics.spacingLg,
                                 bottom = theme.metrics.spacingLg,
                             ),
                         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
@@ -1638,7 +1798,7 @@ fun PostRideShareCardPrivacyZoneScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "+${summary.unlockedHexCount} гексов",
+                                text = "+${TraVerseUiProjector.russianHexNounPhrase(summary.unlockedHexCount)}",
                                 style = posterTheme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.Bold),
                                 color = posterTheme.colors.accentSecondary,
                                 maxLines = 1,
@@ -1998,7 +2158,17 @@ private fun PostcardLiveMapLibreSnapshot(
                 .include(LatLng(trackBounds.minLat, trackBounds.minLon))
                 .include(LatLng(trackBounds.maxLat, trackBounds.maxLon))
                 .build()
-            active.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, boundsPaddingPx))
+            val topPad = (boundsPaddingPx * 1.4f).toInt()
+            val bottomPad = (boundsPaddingPx * 3.8f).toInt()
+            active.moveCamera(
+                CameraUpdateFactory.newLatLngBounds(
+                    bounds,
+                    boundsPaddingPx,
+                    topPad,
+                    boundsPaddingPx,
+                    bottomPad,
+                ),
+            )
         }
         cameraPositioned = true
         delay(1_800L)
