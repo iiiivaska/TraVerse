@@ -180,6 +180,68 @@
         "$type": "dimension",
         "$description": "Side margin guarding Android edge back gesture (20pt)"
       }
+    },
+    "cartography": {
+      "frontier-width-z10": {
+        "$value": 0.7,
+        "$type": "dimension",
+        "$description": "Cartography 3.5 thin 120-degree H3 frontier stroke width at zoom 10 (0.70pt)"
+      },
+      "frontier-width-z12": {
+        "$value": 0.9,
+        "$type": "dimension",
+        "$description": "Cartography 3.5 thin 120-degree H3 frontier stroke width at zoom 12 (0.90pt)"
+      },
+      "frontier-width-z14": {
+        "$value": 1.1,
+        "$type": "dimension",
+        "$description": "Cartography 3.5 thin 120-degree H3 frontier stroke width at zoom 14 (1.10pt)"
+      },
+      "frontier-width-z15": {
+        "$value": 1.25,
+        "$type": "dimension",
+        "$description": "Cartography 3.5 thin 120-degree H3 frontier stroke width at zoom 15 (1.25pt)"
+      },
+      "frontier-width-z17": {
+        "$value": 1.4,
+        "$type": "dimension",
+        "$description": "Cartography 3.5 thin 120-degree H3 frontier stroke width at zoom 17 (1.40pt)"
+      },
+      "frontier-width-sunlight-z10": {
+        "$value": 1.35,
+        "$type": "dimension",
+        "$description": "Sunlight HUD high-contrast H3 frontier stroke width at zoom 10 (1.35pt)"
+      },
+      "frontier-width-sunlight-z17": {
+        "$value": 1.75,
+        "$type": "dimension",
+        "$description": "Sunlight HUD high-contrast H3 frontier stroke width at zoom 17 (1.75pt)"
+      },
+      "hex-facet-width-min": {
+        "$value": 0.38,
+        "$type": "dimension",
+        "$description": "Cartography 3.5 ultra-delicate interior H3 hex facet minimum width (0.38pt)"
+      },
+      "hex-facet-width-max": {
+        "$value": 0.5,
+        "$type": "dimension",
+        "$description": "Cartography 3.5 ultra-delicate interior H3 hex facet maximum width (0.50pt)"
+      },
+      "hex-facet-min-zoom": {
+        "$value": 13.5,
+        "$type": "number",
+        "$description": "Cartography 3.5 minimum zoom level for interior H3 hex facets (z13.5+)"
+      },
+      "hex-facet-opacity": {
+        "$value": 0.075,
+        "$type": "number",
+        "$description": "Cartography 3.5 ultra-delicate interior H3 hex facet opacity at z13.5+ (0.075; 0.0 in Sunlight HUD)"
+      },
+      "frontier-miter-limit": {
+        "$value": 2.05,
+        "$type": "number",
+        "$description": "Cartography 3.5 miter limit preserving sharp 120-degree H3 corners (> 1/sin(60deg))"
+      }
     }
   }
 }

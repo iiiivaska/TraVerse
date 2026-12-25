@@ -243,14 +243,14 @@
       },
       "fog": {
         "alabaster": {
-          "$value": "#CFD8E4A3",
+          "$value": "#DDE6F27A",
           "$type": "color",
-          "$description": "Alabaster translucent mineral Frontier Veil overlay at 64% opacity"
+          "$description": "Alabaster airy cloud-veil Frontier base overlay at 48% opacity"
         },
         "obsidian": {
-          "$value": "#04060AC2",
+          "$value": "#0509148A",
           "$type": "color",
-          "$description": "Obsidian nocturnal Frontier Veil overlay at 76% opacity"
+          "$description": "Obsidian nocturnal airy cloud-veil Frontier base overlay at 54% opacity"
         },
         "sunlight": {
           "$value": "#D5DCE694",
@@ -272,29 +272,29 @@
       },
       "atlas": {
         "land-light": {
-          "$value": "#F2F4F7",
+          "$value": "#F5F3EE",
           "$type": "color",
-          "$description": "Alabaster mineral basemap land fill"
+          "$description": "Alabaster warm tactile atlas basemap land fill"
         },
         "land-dark": {
-          "$value": "#0E121A",
+          "$value": "#0D121D",
           "$type": "color",
-          "$description": "Obsidian carbon basemap land fill"
+          "$description": "Obsidian deep indigo basemap land fill"
         },
         "land-sunlight": {
-          "$value": "#F7F8FA",
+          "$value": "#FFFFFF",
           "$type": "color",
-          "$description": "Sunlight HUD clean basemap land fill"
+          "$description": "Sunlight HUD pure white high-contrast basemap land fill"
         },
         "park-light": {
-          "$value": "#DCECE0",
+          "$value": "#D1E8D3",
           "$type": "color",
-          "$description": "Alabaster daylight park fill"
+          "$description": "Alabaster daylight sage park fill"
         },
         "park-dark": {
-          "$value": "#12211D",
+          "$value": "#122721",
           "$type": "color",
-          "$description": "Obsidian night park fill"
+          "$description": "Obsidian nocturnal evergreen park fill"
         },
         "park-sunlight": {
           "$value": "#DCEBDC",
@@ -302,14 +302,14 @@
           "$description": "Sunlight HUD park fill"
         },
         "water-light": {
-          "$value": "#C9DFF2",
+          "$value": "#B2D5F0",
           "$type": "color",
           "$description": "Alabaster river and lake fill"
         },
         "water-dark": {
-          "$value": "#0D1C2E",
+          "$value": "#0C2038",
           "$type": "color",
-          "$description": "Obsidian night water fill"
+          "$description": "Obsidian deep sapphire night water fill"
         },
         "water-sunlight": {
           "$value": "#B3D4F0",
@@ -317,12 +317,12 @@
           "$description": "Sunlight HUD crisp river and lake fill"
         },
         "water-stroke-light": {
-          "$value": "#8DB4D8",
+          "$value": "#7BA8CE",
           "$type": "color",
-          "$description": "Alabaster crisp shoreline outline"
+          "$description": "Alabaster granite shoreline outline"
         },
         "water-stroke-dark": {
-          "$value": "#1B3654",
+          "$value": "#245180",
           "$type": "color",
           "$description": "Obsidian luminous deep navy shoreline outline"
         },
@@ -332,17 +332,17 @@
           "$description": "Sunlight HUD crisp shoreline outline"
         },
         "road-major-dark": {
-          "$value": "#252D3D",
+          "$value": "#212C40",
           "$type": "color",
           "$description": "Obsidian calibrated slate major road fill"
         },
         "road-casing-light": {
-          "$value": "#D8E0EA",
+          "$value": "#D5D2C9",
           "$type": "color",
-          "$description": "Alabaster laser-etched road casing"
+          "$description": "Alabaster tactile stone road casing"
         },
         "road-casing-dark": {
-          "$value": "#090B10",
+          "$value": "#0C111C",
           "$type": "color",
           "$description": "Obsidian carbon road casing"
         },
@@ -352,14 +352,19 @@
           "$description": "Sunlight HUD road casing"
         },
         "cycleway-light": {
-          "$value": "#0E7A55D9",
+          "$value": "#0E7A55E6",
           "$type": "color",
-          "$description": "Alabaster emerald cycleway stroke at 85% opacity"
+          "$description": "Alabaster emerald cycleway stroke at 90% opacity"
         },
         "cycleway-dark": {
-          "$value": "#2DD4BFB3",
+          "$value": "#2DD4BFC7",
           "$type": "color",
-          "$description": "Obsidian teal cycleway stroke at 70% opacity"
+          "$description": "Obsidian teal cycleway stroke at 78% opacity"
+        },
+        "cycleway-sunlight": {
+          "$value": "#0B6B46",
+          "$type": "color",
+          "$description": "Sunlight HUD opaque high-contrast emerald cycleway stroke"
         },
         "contour-light": {
           "$value": "#8D99AE7A",
@@ -377,14 +382,14 @@
           "$description": "Sunlight HUD topographic relief contour at 55% opacity"
         },
         "frontier-light": {
-          "$value": "#D9531EEB",
+          "$value": "#D9531E",
           "$type": "color",
-          "$description": "Alabaster living fog frontier stroke at 92% opacity"
+          "$description": "Alabaster crisp 120-degree H3 fog frontier stroke"
         },
         "frontier-dark": {
-          "$value": "#2DD4BFE6",
+          "$value": "#2DD4BF",
           "$type": "color",
-          "$description": "Obsidian lunar teal fog frontier stroke at 90% opacity"
+          "$description": "Obsidian lunar teal 120-degree H3 fog frontier stroke"
         },
         "frontier-glow-light": {
           "$value": "#E05A2233",
