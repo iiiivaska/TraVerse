@@ -3198,11 +3198,20 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         }
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
+        // INVARIANT: Never use INSERT OR REPLACE on maintenance_schedules — preserves v4 FK child
+        // maintenance_schedule_meta (ON DELETE CASCADE) and maintenance_history.schedule_id (ON DELETE SET NULL).
         let sql = """
-            INSERT OR REPLACE INTO maintenance_schedules(
+            INSERT INTO maintenance_schedules(
                 id, bike_id, component_name, interval_meters, interval_days,
                 last_serviced_at_ms, last_serviced_odometer_meters
-            ) VALUES (?, ?, ?, ?, ?, ?, ?);
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                bike_id = excluded.bike_id,
+                component_name = excluded.component_name,
+                interval_meters = excluded.interval_meters,
+                interval_days = excluded.interval_days,
+                last_serviced_at_ms = excluded.last_serviced_at_ms,
+                last_serviced_odometer_meters = excluded.last_serviced_odometer_meters;
             """
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw CocoaError(.fileWriteUnknown)

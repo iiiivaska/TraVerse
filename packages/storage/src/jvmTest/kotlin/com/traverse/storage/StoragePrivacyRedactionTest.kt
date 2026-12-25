@@ -2,6 +2,7 @@ package com.traverse.storage
 
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
@@ -29,12 +30,42 @@ class StoragePrivacyRedactionTest {
         JvmStorageFactory.createInMemory().use { bundle ->
             assertEquals("JvmStorageBundle(<redacted>)", bundle.toString())
 
+            val bikeId = UuidV7.generate(1_770_000_000_002L, rng)
+            val scheduleId = UuidV7.generate(1_770_000_000_006L, rng)
             bundle.repository.saveBike(
                 Bike(
-                    id = UuidV7.generate(1_770_000_000_002L, rng),
+                    id = bikeId,
                     name = "HomeCommuterBike",
                     createdAtMs = 1_000L,
                 ),
+            )
+            bundle.repository.saveMaintenanceSchedule(
+                MaintenanceSchedule(
+                    id = scheduleId,
+                    bikeId = bikeId,
+                    componentName = "SecretWaxedChain",
+                    intervalMeters = 300_000.0,
+                ),
+            )
+            bundle.repository.upsertMaintenanceScheduleMeta(
+                MaintenanceScheduleMetaRecord(
+                    scheduleId = scheduleId.value,
+                    presetKind = "CHAIN",
+                    notes = "PrivateGarageShelfNote",
+                    lastAlertedCycleToken = "token-secret-42",
+                    createdAtMs = 1_500L,
+                ),
+            )
+            bundle.repository.recordMaintenanceServiceAndHistory(
+                historyEntryId = UuidV7.generate(1_770_000_000_007L, rng).value,
+                bikeId = bikeId.value,
+                scheduleId = scheduleId.value,
+                componentName = "SecretWaxedChain",
+                presetKind = "CHAIN",
+                actionLabel = "Смазал",
+                servicedAtMs = 2_000L,
+                backupEligibleOdometerMeters = 12_000.0,
+                notes = "PrivateServiceMechanicNote",
             )
             bundle.repository.savePrivacyZone(
                 PrivacyZone(
@@ -111,6 +142,8 @@ class StoragePrivacyRedactionTest {
                 append(bundle.repository.getAllRegionPacks().toString())
                 append(bundle.repository.getLiveUnlockedHexes().toString())
                 append(bundle.repository.listSavedRoutes().toString())
+                append(bundle.repository.listMaintenanceScheduleMetaForBike(bikeId.value).toString())
+                append(bundle.repository.listMaintenanceHistoryForBike(bikeId.value).toString())
             }
 
             for (secret in listOf(
@@ -122,6 +155,10 @@ class StoragePrivacyRedactionTest {
                 "HomeCommuterBike",
                 "SecretMorningLoop",
                 "u{~vFvyys",
+                "PrivateGarageShelfNote",
+                "PrivateServiceMechanicNote",
+                "SecretWaxedChain",
+                "token-secret-42",
             )) {
                 assertFalse(rendered.contains(secret), "Storage entity toString() leaked '$secret': $rendered")
             }

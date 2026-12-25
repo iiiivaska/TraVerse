@@ -152,6 +152,86 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     }
 
     @Throws(Exception::class)
+    fun upsertMaintenanceScheduleMeta(record: MaintenanceScheduleMetaRecord) {
+        repository.upsertMaintenanceScheduleMetaBlocking(record)
+    }
+
+    @Throws(Exception::class)
+    fun upsertMaintenanceScheduleMetaJson(json: String) {
+        val record = StorageRepository.BRIDGE_JSON.decodeFromString<MaintenanceScheduleMetaRecord>(json)
+        repository.upsertMaintenanceScheduleMetaBlocking(record)
+    }
+
+    @Throws(Exception::class)
+    fun listMaintenanceScheduleMetaForBike(bikeId: String): List<MaintenanceScheduleMetaRecord> =
+        repository.listMaintenanceScheduleMetaForBikeBlocking(bikeId)
+
+    @Throws(Exception::class)
+    fun maintenanceScheduleMetaForBikeJson(bikeId: String): String =
+        repository.maintenanceScheduleMetaForBikeJsonBlocking(bikeId)
+
+    @Throws(Exception::class)
+    fun stampMaintenanceAlertCycleTokens(tokensByScheduleId: Map<String, String>) {
+        repository.stampMaintenanceAlertCycleTokensBlocking(tokensByScheduleId)
+    }
+
+    @Throws(Exception::class)
+    fun recordMaintenanceServiceAndHistory(
+        historyEntryId: String,
+        bikeId: String,
+        scheduleId: String,
+        componentName: String,
+        presetKind: String,
+        actionLabel: String,
+        servicedAtMs: Long,
+        backupEligibleOdometerMeters: Double,
+        notes: String?,
+        newAlertCycleToken: String?,
+    ): MaintenanceHistoryRecord = repository.recordMaintenanceServiceAndHistoryBlocking(
+        historyEntryId = historyEntryId,
+        bikeId = bikeId,
+        scheduleId = scheduleId,
+        componentName = componentName,
+        presetKind = presetKind,
+        actionLabel = actionLabel,
+        servicedAtMs = servicedAtMs,
+        backupEligibleOdometerMeters = backupEligibleOdometerMeters,
+        notes = notes,
+        newAlertCycleToken = newAlertCycleToken,
+    )
+
+    @Throws(Exception::class)
+    fun undoMaintenanceService(
+        historyEntryId: String,
+        scheduleId: String,
+        previousServicedAtMs: Long?,
+        previousServicedOdometerMeters: Double,
+        previousAlertCycleToken: String?,
+    ): Boolean = repository.undoMaintenanceServiceBlocking(
+        historyEntryId = historyEntryId,
+        scheduleId = scheduleId,
+        previousServicedAtMs = previousServicedAtMs,
+        previousServicedOdometerMeters = previousServicedOdometerMeters,
+        previousAlertCycleToken = previousAlertCycleToken,
+    )
+
+    @Throws(Exception::class)
+    fun listMaintenanceHistoryForBike(bikeId: String): List<MaintenanceHistoryRecord> =
+        repository.listMaintenanceHistoryForBikeBlocking(bikeId)
+
+    @Throws(Exception::class)
+    fun maintenanceHistoryForBikeJson(bikeId: String): String =
+        repository.maintenanceHistoryForBikeJsonBlocking(bikeId)
+
+    @Throws(Exception::class)
+    fun updateMaintenanceHistoryNotes(entryId: String, notes: String?): Boolean =
+        repository.updateMaintenanceHistoryNotesBlocking(entryId, notes)
+
+    @Throws(Exception::class)
+    fun deleteMaintenanceHistoryEntry(entryId: String): Boolean =
+        repository.deleteMaintenanceHistoryEntryBlocking(entryId)
+
+    @Throws(Exception::class)
     fun hasExternalWorkout(externalId: String): Boolean = repository.hasExternalWorkout(externalId)
 
     @Throws(Exception::class)

@@ -172,7 +172,7 @@ class MaintenanceScheduleAndBackupV2Test {
                     },
                     parameters = 0,
                 ).value
-                assertEquals(3L, userVersion)
+                assertEquals(4L, userVersion)
 
                 val testBike = bike(1_765_000_010_000L, "Migrated Bike", primary = true)
                 val schedule = MaintenanceSchedule(
@@ -278,7 +278,7 @@ class MaintenanceScheduleAndBackupV2Test {
             decoded.getValue(AtlasBackupService.ENTRY_MANIFEST).decodeToString(),
         )
         assertEquals(AtlasBackupManifest.CURRENT_FORMAT_VERSION, manifest.formatVersion)
-        assertEquals(3, manifest.formatVersion)
+        assertEquals(4, manifest.formatVersion)
         assertEquals(2, manifest.maintenanceScheduleCount)
         val allPayloadText = decoded.values.joinToString("\n") { it.decodeToString() }
         assertFalse("APPLE_HEALTHKIT" in allPayloadText)

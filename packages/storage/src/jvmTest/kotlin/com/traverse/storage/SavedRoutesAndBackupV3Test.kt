@@ -205,7 +205,7 @@ class SavedRoutesAndBackupV3Test {
                     },
                     parameters = 0,
                 ).value
-                assertEquals(3L, userVersion)
+                assertEquals(4L, userVersion)
 
                 // Existing v2 rows survived migration with 0 data loss.
                 assertEquals("Migrated Gravel", bundle.repository.getBikeById(UuidV7(existingBikeId))?.name)
@@ -612,7 +612,7 @@ class SavedRoutesAndBackupV3Test {
         val manifest = AtlasBackupService.BACKUP_JSON.decodeFromString<AtlasBackupManifest>(
             decoded.getValue(AtlasBackupService.ENTRY_MANIFEST).decodeToString(),
         )
-        assertEquals(3, manifest.formatVersion)
+        assertEquals(4, manifest.formatVersion)
         assertEquals(2, manifest.savedRouteCount)
         val allPayload = decoded.values.joinToString("\n") { it.decodeToString() }
         assertFalse("APPLE_HEALTHKIT" in allPayload)
