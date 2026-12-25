@@ -21,13 +21,7 @@ When a sub-agent tool is available and permitted, run these independently; other
    - **Reading:** Does body copy stay within a comfortable 45–75 character measure? Are line height, paragraph rhythm, contrast, and tracking tuned to the actual face, width, language, and surface?
    - **Stress:** What happens with long headings, localization expansion, zoom, narrow containers, missing weights, and font fallback?
    - **Delivery:** Are only used assets loaded? Do fallback metrics, loading strategy, and variable-font settings avoid invisible text and disruptive reflow?
-2. **Mechanical scan:** run:
-
-```bash
-.agents/skills/impeccable/scripts/impeccable detect --json --scope type [target files or dirs, each single-quoted]
-```
-
-Also inspect dynamic or arbitrary font values the detector cannot interpret. Synthesize both assessments before editing, noting what each caught alone. A clean scan is a floor, not proof of good typography.
+2. **Mechanical check:** inspect stylesheets, token definitions, and computed browser styles for arbitrary font sizes, missing fallback faces, unoptimized font loading, overly tight tracking (`< -0.04em`), cramped line heights, and contrast failures. Synthesize both assessments before editing, noting what each caught alone. A clean mechanical check is a floor, not proof of good typography.
 
 ## Set the system
 

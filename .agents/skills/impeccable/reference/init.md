@@ -4,7 +4,7 @@
 
 ## Step 1: Load current state
 
-Use the PRODUCT.md path resolved by `impeccable context` rather than creating a competing file. In a monorepo child app inheriting root context, confirm shared versus app-specific scope before writing.
+Use the repository's root `PRODUCT.md` rather than creating a competing file. In a monorepo child app inheriting root context, confirm shared versus app-specific scope before writing.
 
 - **No PRODUCT.md:** explore, interview, and write it.
 - **PRODUCT.md exists:** ask what is stale or missing; do not reopen confirmed fields without reason.
@@ -86,7 +86,7 @@ web
 
 `## Platform` is the bare value `web`, `ios`, `android`, or `adaptive`. Preserve useful legacy headings. Write new files at `PROJECT_ROOT/PRODUCT.md` (or update the resolved path) before any visual-world work. Copy `<!-- impeccable:product-schema 1 -->` verbatim on writes and updates (only bump it when this template changes it); if boot flags retired sections as deprecated, delete them once the user agrees.
 
-When the recorded platform is `ios`, `android`, or `adaptive`, load [ios.md](ios.md), [android.md](android.md), or both before any design work (`impeccable context` could not know the platform before PRODUCT.md existed).
+When the recorded platform is `ios`, `android`, or `adaptive`, load [ios.md](ios.md), [android.md](android.md), or both before any design work.
 
 ### Completion gate
 
@@ -94,7 +94,7 @@ Verify PRODUCT.md exists at the resolved path with the confirmed record before l
 
 ## Step 5: Record workflow defaults
 
-When image generation is available (a harness-native image tool or `IMAGE_GEN_AVAILABLE` from `impeccable context`; silent boot does not rule out harness-native tools) and no `buildPath` is recorded yet, ask once as its **own separate question** (never inside the stack round) how new **landing pages and showcase surfaces** should start (app screens and documents are always code-first). State the tradeoff plainly: **comp-first** (an image sets the bar before code; bolder composition, slower, build must match the image) or **code-first** (build directly from the direction contract and audit at finish; leaner, faster).
+When image generation is available (e.g. a harness-native image tool) and no build path preference is recorded yet, ask once as its **own separate question** (never inside the stack round) how new **landing pages and showcase surfaces** should start (app screens and documents are always code-first). State the tradeoff plainly: **comp-first** (an image sets the bar before code; bolder composition, slower, build must match the image) or **code-first** (build directly from the direction contract and audit at finish; leaner, faster).
 
 Merge only the user's explicit answer (`"buildPath": "comp"` or `"buildPath": "code"`) into `.impeccable/config.json`. Never write `buildPath` into PRODUCT.md or `## Stack`, and never store an unanswered recommendation. If unanswered, record nothing and state in one line which path this session is using (`comp-first` on landing/showcase when image gen exists, `code-first` on app/document) and that it is not saved; unset is a valid state (the decision page toggle overrides a single session, and new-work's one-time offer saves on first flip). Honor any existing `buildPath` in `.impeccable/config.json` or `.impeccable/config.local.json` silently. Without image generation, code-first is the only path.
 
@@ -110,4 +110,4 @@ Recommend the next step from actual state:
 - Existing surface needing work: name the best scoped command.
 - Runnable web project ready for iteration: `$impeccable live`.
 
-If another command invoked init, resume without rerunning `impeccable context`.
+If another command invoked init, resume directly without re-running setup.

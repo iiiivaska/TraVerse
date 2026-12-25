@@ -10,17 +10,9 @@ Read DESIGN.md, representative tokens, shared components, patterns, and neighbor
 
 ## 2. Gather the evidence
 
-Use the feature yourself at its representative sizes: desktop and mobile on the web (`.agents/skills/impeccable/scripts/impeccable shot <page or url>` captures both), or shipped device classes on native platforms per the platform reference. Check functional completeness, quality bar, time and scope constraints, and real states, content lengths, roles, and input methods.
+Use the feature yourself at its representative sizes: desktop and mobile on the web (via browser/Playwright screenshots and computed-style inspection), or shipped device classes on native platforms per [ios.md](ios.md) / [android.md](android.md). Check functional completeness, quality bar, time and scope constraints, alignment/spacing consistency, and real states, content lengths, roles, and input methods.
 
-When `impeccable context` printed `INSTRUMENTS`, run `.agents/skills/impeccable/scripts/impeccable measure align <target>` (pass `--selector <scope>` when polishing a named section or component, and ignore any finding outside scope). If it reports no in-scope findings, skip `--view guides` and do not rerun `measure align`. Only when real in-scope findings appear, run `.agents/skills/impeccable/scripts/impeccable shot <target> --view guides` to inspect them, fix them within scope, and rerun `measure align` once to confirm they clear.
-
-If a prior critique exists, read it as one input:
-
-```bash
-.agents/skills/impeccable/scripts/impeccable critique-storage latest '<resolved target>' --json
-```
-
-Exit 0 returns JSON with the latest snapshot's `body` and exact `snapshot_file` identity; retain `snapshot_file` until the end of the pass. For a local file target, the helper compares the file's exact current content fingerprint against the critique snapshot. Unchanged staged, unstaged, or untracked content remains current; any byte change, deletion, or replacement with a non-file closes the backlog while preserving trend history and exits 2. URL targets stay current until closed. When current, fold relevant P0 and P1 findings from `body` into your pass and name the snapshot read. Exit 2 means none exists or the target changed; run an independent pass either way.
+If a prior critique snapshot exists under `.impeccable/critique/` for this target and is still current, read it as one input and fold its relevant P0 and P1 findings into your pass (naming the snapshot read); otherwise run an independent pass.
 
 ## 3. Triage
 
@@ -38,12 +30,6 @@ Fix functional defects before cosmetic ones, in order: (1) broken or blocked tas
 
 Walk the complete path again with mouse, keyboard, and touch across all supported web viewports or native device classes and orientations. Confirm every state, zoom, contrast, focus, screen-reader name, console health, layout shift, interaction latency, image loading, supported browser or OS behavior, and agreement with DESIGN.md and scope.
 
-Follow the quality guidance from `impeccable context` and active hooks, then run relevant QA commands; never add a second detector pass when a hook is active. Fix real defects, document only narrow intentional exceptions, and finish with a clean source diff free of accidental churn or temporary artifacts.
+Follow [craft-floor.md](craft-floor.md) and run the project's relevant lint, build, and visual QA commands. Fix real defects, document only narrow intentional exceptions, and finish with a clean source diff free of accidental churn or temporary artifacts.
 
-When this pass clears every Priority Issue taken from a snapshot, close that snapshot:
-
-```bash
-.agents/skills/impeccable/scripts/impeccable critique-storage close '<resolved target>' '<snapshot_file returned by latest>'
-```
-
-This closes only the snapshot this pass processed; if a newer critique landed meanwhile, its backlog stays live. Never close when no snapshot was read, `snapshot_file` was not retained, or Priority Issues remain.
+If this pass cleared every Priority Issue from a `.impeccable/critique/` snapshot, mark that snapshot closed (or note each resolved finding in the closing summary).

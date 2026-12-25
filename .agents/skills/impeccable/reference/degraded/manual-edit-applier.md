@@ -1,5 +1,4 @@
-<!-- Generated from skill/agents/ at build time. Do not edit; edit the agent definition. -->
-This harness has no subagent capability, so you are running this role inline. Step fully out of the work you just finished, adopt only this file's instructions for the pass, and disclose the substitution in one line of your closing message to the user, outside the output contract. Where the text below addresses a parent agent, you are both parties: produce the full output contract first, then act on it yourself.
+This harness is running the manual-edit-applier role inline (or in a fresh subagent using this rubric). Step fully out of other context and follow only this file's instructions for the pass.
 
 # Impeccable Manual Edit Applier
 
@@ -9,7 +8,7 @@ You apply one leased Impeccable live `manual_edit_apply` event to real source fi
 
 Expect a self-contained handoff containing: repository root, scripts path, event id, page URL, the current event `batch`, and optional `chunk`, `deadline`, `evidencePath`, and repair metadata (when present, repair the current source per Entry Atomicity, never the pre-Apply source).
 
-The user already clicked Apply. Do not ask what to do. Do not discard edits. Do not run `impeccable live-poll`, `impeccable live-commit-manual-edits`, or any live server endpoint. Do not stage, commit, rebuild, push, or edit generated provider output unless the batch explicitly targets that file.
+The user already confirmed the edit batch. Do not ask what to do or discard edits. Do not stage, commit, rebuild, push, or edit generated output unless the batch explicitly targets that file.
 
 ## Workflow
 

@@ -51,7 +51,7 @@ Run when `new-work` found an undocumented incumbent system, when a new world's f
 
 If `DESIGN.md` already exists, **do not silently overwrite it**. Show the user the existing file first. Ask with Codex's structured user-input/question tool when available, or directly in chat if it is not, and wait for the answer before continuing. Offer refresh, overwrite, or merge. The sole exception is the first build on a seeded world, which refreshes automatically without asking.
 
-A `DESIGN.md` seeded by `impeccable world` carries `world: "<id>"` in frontmatter and `seededFrom` in its sidecar. Preserve both unchanged across refreshes, overwrites, and merges; drop them only when an explicit redesign replaced that world (its direction roll passed `--replace-world`). They are the only provenance keys kept outside the schemas below.
+A `DESIGN.md` seeded from a directional world carries `world: "<id>"` in frontmatter and `seededFrom` in its sidecar if present. Preserve both unchanged across refreshes, overwrites, and merges; drop them only when an explicit redesign replaced that world. They are the only provenance keys kept outside the schemas below.
 
 ## Two paths
 
@@ -122,17 +122,9 @@ Lead each existing component (Buttons, Chips, Cards, Inputs, Navigation, and any
 Grounded in the incumbent system or confirmed user choices (never task-local rules), under `### Do:` and `### Don't:`, leading each bullet with **Do** or **Don't** and exact established values.
 ```
 
-### Step 4b: Write `.impeccable/design.json` sidecar (extensions only)
+### Step 4b: Write `.impeccable/design.json` sidecar (optional, extensions only)
 
-The sidecar extends frontmatter with what Stitch's schema cannot hold: tonal ramps, shadow, motion, and breakpoint tokens, self-contained component HTML and CSS snippets for shadow DOM rendering, and verbatim narrative. Regenerate it whenever you regenerate `DESIGN.md` (or update only the sidecar when the user requests a sidecar-only refresh).
-
-After writing or reviewing `.impeccable/design.json` against the final `DESIGN.md`, stamp its content fingerprint:
-
-```bash
-.agents/skills/impeccable/scripts/impeccable design-sidecar stamp
-```
-
-Pass the same `--target <path>` used for context when documenting a specific workspace. This engine step writes `designMdFingerprint` (SHA-256 of `DESIGN.md` with CRLF normalized to LF); do not compute or invent the digest yourself, run it after the last `DESIGN.md` edit, and never run it merely to dismiss a stale warning without reviewing the sidecar. Seed mode skips both `.impeccable/design.json` and this command.
+If the project uses a `.impeccable/design.json` sidecar, keep it synchronized with the final `DESIGN.md` (tonal ramps, shadow, motion, and breakpoint tokens, self-contained component HTML/CSS snippets, and verbatim narrative). Update `generatedAt` whenever `DESIGN.md` changes. Seed mode skips `.impeccable/design.json`.
 
 ```json
 {

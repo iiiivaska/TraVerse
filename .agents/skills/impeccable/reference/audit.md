@@ -64,9 +64,9 @@ On RTL-declared pages, each of the following is a signal to verify the rendered 
 
 ### 5. Implementation Integrity (CRITICAL)
 
-Run the bundled detector and verify each finding in context. Look for repeated implementation shortcuts, design-system drift, misleading or decorative content, and structure that is interchangeable with an unrelated product. Keep deterministic findings separate from visual judgment and call out false positives.
+Inspect markup, stylesheets, components, and rendered output systematically against [craft-floor.md](craft-floor.md) and `DESIGN.md`. Look for repeated implementation shortcuts, design-system drift, misleading or decorative content, and structure that is interchangeable with an unrelated product. Keep deterministic code/browser findings separate from visual judgment and call out false positives.
 
-**Desktop apps** (Electron, NW.js, CEF, WebView2): launch the app with a local DevTools port (`--remote-debugging-port=9222`, or `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` for WebView2; keep it on 127.0.0.1, never exposed), seed the state to audit, keep the window on screen (a hidden one skips the pixel contrast reads), then run `.agents/skills/impeccable/scripts/impeccable detect --cdp 9222 --target '<part of the page URL or title>' --json`. It returns the same JSON as a URL scan and leaves the window as found. Take screenshots through the harness's CDP tooling, and leave the window as you found it too. Tauri on macOS (WKWebView) and on Linux (WebKitGTK) expose no CDP: scan the source and say the rendered check did not run.
+**Desktop apps** (Electron, NW.js, CEF, WebView2): launch the app with a local-only DevTools port (`--remote-debugging-port=9222`, bound to `127.0.0.1`, never exposed), keep the window visible on screen, inspect DOM/computed styles and capture screenshots via CDP tooling, and leave the window as found. Tauri on macOS (WKWebView) and Linux (WebKitGTK) expose no CDP: audit source directly and state that rendered inspection did not run.
 
 **Score 0-4**: 0=systemic drift, 1=major repeated failures, 2=several verified issues, 3=minor isolated issues, 4=coherent and intentional
 
@@ -147,14 +147,4 @@ Keep P3s few: a long tail of minor issues buries the ones that matter.
 
 ## Save the Report
 
-After delivering the report in chat, save a copy (from the score table through Recommended Actions) to a temp file and write the scores JSON to a second temp file with your file-writing tool. Never put page text such as the title inside a shell command; with only a shell, use a quoted heredoc (`<<'IMPECCABLE_META'`). Run the write command and delete both temp files:
-
-```json
-{"target":"<user phrasing, or .>","title":"<page title, or empty>","total_score":<n>,"max_score":20,"p0_count":<n>,"p1_count":<n>,"p2_count":<n>,"p3_count":<n>}
-```
-
-```bash
-.agents/skills/impeccable/scripts/impeccable audit-storage write '<resolved target, or . for the whole project>' <temp-file> --meta <meta-file>
-```
-
-Use the observed `<title>` or first h1 for `title`, or leave it empty when unknown. Mention the written path in one line, and pass any `Saved to Impeccable: <url>` or `Not saved to Impeccable: <reason>` line on word for word (`REPORTS OFF:` means the project opted out, so say nothing). Saving never replaces delivering the report in chat first.
+Deliver the full report directly in chat first. If the user asks to archive the audit in the workspace, save the markdown report (from the score table through Recommended Actions) to the requested report path. Saving never replaces delivering the report in chat first.

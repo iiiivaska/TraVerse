@@ -4,42 +4,21 @@ Resolve one stable target, run two independent assessments, synthesize a design 
 
 ### Hard Invariants
 
-- Both Assessment A (design review) and Assessment B (detector and browser evidence) are required. Native platforms run A alone (see Assessment Orchestration).
-- Whenever a sub-agent tool is exposed, Assessment A and Assessment B MUST run as two isolated sub-agents. Running inline when a sub-agent tool exists is a degraded run and is forbidden unless no sub-agent tool exists (or the user declined on harnesses that require permission).
-- Any degraded run MUST open its report with `⚠️ DEGRADED: single-context (<reason>)` on the first line. A silent degraded critique is a failed critique.
-- Assessment A must complete before detector findings enter synthesis so deterministic findings never anchor design judgment.
-- Skipping `impeccable detect` fails the critique unless the platform is native or the detector is missing or crashes after a real attempt.
-- Viewable targets require browser inspection when available. Any local server started only for critique must run in the background, record its stop method, and be stopped before reporting unless the user asks to keep it. Never claim a visible overlay exists unless script injection succeeded and the detector ran in the page.
-- Write the entire report first and place the closing questions last, with nothing after them, because prose emitted after a structured question is withheld until the user answers. A run that ends with neither targeted questions nor a literal `Questions skipped: <reason>` line is incomplete.
+- Both Assessment A (holistic design review) and Assessment B (mechanical code & browser evidence) are required on web targets. Native platforms run Assessment A alone (see Assessment Orchestration).
+- Whenever a sub-agent tool is exposed, Assessment A and Assessment B SHOULD run as two isolated sub-agents so deterministic findings never anchor design judgment. If running sequentially in a single context, complete Assessment A fully before collecting Assessment B evidence and note `⚠️ DEGRADED: single-context (<reason>)` on the first line.
+- Viewable targets require browser or simulator inspection when available. Any local server started only for critique must be stopped before reporting unless the user asks to keep it.
+- Write the entire report first and place the closing questions last, with nothing after them. A run that ends with neither targeted questions nor a literal `Questions skipped: <reason>` line is incomplete.
 
 ### Setup
 
 1. **Resolve the target** to a concrete file path or URL, preferring a source path over a dev-server URL when both refer to the same surface because paths stay stable while ports drift.
-2. **Confirm the target slugs cleanly**:
-   ```bash
-   .agents/skills/impeccable/scripts/impeccable critique-storage slug '<resolved-path-or-url>'
-   ```
-   Pass the resolved target directly to later commands and never hand-write a slug; if this exits non-zero, skip persistence and trend for this run and continue the critique.
-3. **Read `.impeccable/critique/ignore.md`** if present and silently drop matching findings. It is the only prior-run input the review and its scores consume.
+2. **Read `.impeccable/critique/ignore.md`** if present and silently drop matching findings. It is the only prior-run input the review and its scores consume.
 
 ### Assessment Orchestration
 
-**Native platforms** (`ios` / `android` / `adaptive`): Assessment B does not apply because `impeccable detect` and the browser overlay read only web markup. Run Assessment A alone in this context and skip both sub-agent gates below, the Codex permission question included; this is the complete native method and carries no degraded banner. Do not run `impeccable detect` on native source because its empty output reads as clean.
+**Native platforms** (`ios` / `android` / `adaptive`): Assessment B web browser checks do not apply. Run Assessment A directly against source and simulator/device captures using [ios.md](ios.md) / [android.md](android.md); this is the complete native method and carries no degraded banner.
 
-Delegate Assessment A and Assessment B to separate sub-agents that never see each other's output, and withhold findings from the user until synthesis.
-
-Sub-agent gate (all harnesses):
-- Unless overridden below, spawn A and B as two isolated parallel sub-agents whenever a sub-agent tool is exposed.
-- Desktop apps (see **Desktop apps** under Assessment B) run sequentially instead of in parallel so both agents do not drive one window at once: seed the window, run A until it restores the window, then run B. Because both remain isolated sub-agents, this is not degraded.
-- If and only if no sub-agent tool is exposed (or the user declined), fall back sequentially: read [critique-rubric.md](critique-rubric.md), finish Assessment A, then run Assessment B, synthesize, and emit the degraded banner. Always declare the method in the report header.
-
-Codex sub-agent gate (overrides the default above):
-- Asking permission is normal, not degraded. If `spawn_agent` is exposed and the user already permitted sub-agents, spawn A and B immediately (sequentially for desktop apps).
-- Otherwise, if `spawn_agent` is exposed, ask once: "Impeccable critique is designed to run two independent sub-agents for an unanchored assessment. May I use sub-agents for this critique?" Stop until the user answers. If declined, run sequentially with `⚠️ DEGRADED: single-context (sub-agents declined by user)`.
-- If `spawn_agent` is unavailable, run sequentially with `⚠️ DEGRADED: single-context (spawn_agent unavailable in this session)`. If spawning fails after permission, run sequentially with `⚠️ DEGRADED: single-context (sub-agent spawn failed: <exact error>)`.
-- Prefer `fork_context: false` with self-contained prompts (cwd, target, live URL, references, product context, and output contract). When using `fork_context: true`, omit `agent_type`, `model`, and `reasoning_effort`.
-
-**Read-only or delegated run:** Where the run cannot spawn agents, write to the repo, or ask the user (subagent, CI, or headless), keep the native path above if native; otherwise read [critique-rubric.md](critique-rubric.md), run Assessment A inline led by `⚠️ DEGRADED: single-context (delegated read-only run)`, run Assessment B via `detect --json` on source plus `detect --json <url> --viewport <WxH>` at target viewports (390x844 for phone) without live-server or overlay, skip snapshot persistence (noted in Run Notes), and close with `Questions skipped: delegated run`.
+On web targets, delegate Assessment A and Assessment B to separate sub-agents when available so neither sees the other's output until synthesis. Desktop apps run sequentially so both agents do not drive one window at once. When no sub-agent tool is available (or in a read-only/delegated run), read [critique-rubric.md](critique-rubric.md), finish Assessment A completely, then run Assessment B, synthesize, and declare the method in the report header (closing delegated runs with `Questions skipped: delegated run`).
 
 When browser automation is available, each assessment opens its own fresh tab rather than reusing an existing tab (except desktop apps).
 
@@ -59,30 +38,15 @@ Pass the path to [critique-rubric.md](critique-rubric.md) when Assessment A runs
 
 Report every defect as its own finding (`F1`, `F2`, and so on) with P0-P3 severity, heuristic, location, what is wrong, and the fix, without capping or bundling so the next run can verify each one. For every heuristic below 4, name the findings whose fixes earn its next point (`F3, F7 -> 3`), P0 and P1 first. Return the design-specificity verdict, heuristic scores with next points, cognitive load, emotional journey, 2 to 3 strengths, every finding, persona red flags, and provocative questions.
 
-### Assessment B: Detector and Browser Evidence
+### Assessment B: Mechanical Code and Browser Evidence
 
-On web targets, Assessment B is mandatory and must remain isolated from Assessment A until both finish.
+On web targets, Assessment B collects deterministic evidence independently of Assessment A until both finish:
 
-CLI scan:
-```bash
-.agents/skills/impeccable/scripts/impeccable detect --json '[target]'
-```
-Pass markup files or directories as `[target]` (never CSS-only files); skip the CLI scan for URLs and use browser visualization; narrow scope or ask on trees with 500+ scannable files. Exit 0 means no findings and exit 2 means findings; always report what was scanned (files, URLs, and viewports) rather than calling an empty scan clean, because the detector does not judge layout. If the detector is missing or fails to load, report the deterministic scan unavailable and continue with browser and manual review.
+1. **Source & style audit:** Check markup, stylesheets, and components against [craft-floor.md](craft-floor.md) and `DESIGN.md` tokens (contrast ratios, touch target sizes, overflow risks, broken images, hard-coded colors, semantic HTML, ARIA labels, keyboard focus, `prefers-reduced-motion`). Always report the exact files, URLs, and viewports inspected.
+2. **Browser inspection (when available):** Open a fresh tab at desktop (`1440px`) and mobile (`390px`) viewports using MCP browser or Playwright tools; inspect computed styles, console errors, network failures, horizontal overflow, and screenshots across 3–5 representative views on multi-view targets.
+3. **Desktop apps** (Electron, NW.js, CEF, WebView2): launch with a local-only DevTools port (`--remote-debugging-port=9222`, bound to `127.0.0.1`), keep the window visible on screen, inspect DOM/computed styles and capture screenshots via CDP (`Page.captureScreenshot`), and restore the window state afterward. Tauri on macOS (WKWebView) and Linux (WebKitGTK) expose no CDP: audit source only and note so in Run Notes.
 
-Browser visualization is required for viewable targets when browser automation is available (prefer a localhost URL over `file://` unless the browser supports `file://`):
-1. Open a fresh tab and navigate, preferring native browser screenshot tools before custom Playwright or Puppeteer scripts.
-2. Preflight mutable injection by setting `document.title` and appending a `<script>` tag; read-only evaluate APIs do not count. If mutation is unavailable, skip the live server and injection and report the fallback signal.
-3. If mutation works, start `.agents/skills/impeccable/scripts/impeccable live-server --background`, present the browser if supported, label `[Human]`, scroll to the top, inject `http://localhost:PORT/detect.js`, wait 2 to 3 seconds, read `impeccable` console messages, then run `.agents/skills/impeccable/scripts/impeccable live-server stop --keep-inject` (using `--keep-inject` so a read-only critique never edits the project's entry HTML).
-4. If no `[impeccable]` line appears, or only `detector core unavailable` appears, inspect unfiltered console logs: on a CSP violation for `detect.js` or WebAssembly, report `overlay blocked by CSP`, suggest serving without that header without proxying or stripping headers yourself, and skip remaining pages; otherwise report the observed error as the fallback signal.
-5. On multi-view targets, inject across 3 to 5 representative pages.
-
-**Desktop apps** (Electron, NW.js, CEF, WebView2): launch with a local-only DevTools port (`--remote-debugging-port=9222`, or `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` on WebView2, bound to 127.0.0.1 with test data), seed the state with the window visible on screen so pixel contrast reads run, scan with `.agents/skills/impeccable/scripts/impeccable detect --cdp 9222 --target '<URL or title fragment>' --json`, and capture screenshots via CDP (`Page.captureScreenshot`) without a live-server overlay. Run A then B in turns and restore the window state after each. Tauri on macOS (WKWebView) and Linux (WebKitGTK) expose no CDP: run Assessment A and the source scan only and note so in Run Notes.
-
-Codex Browser note: Use the Browser skill and skip `file://`. Call `visibility.set(true)` only after mutable injection is confirmed and verify with `get()`. Read results with `tab.dev.logs({ filter: "impeccable" })` and fallback errors with `tab.dev.logs()` unfiltered. Playwright's `evaluate(...)` surface is read-only; do not rely on it for mutation.
-
-Return CLI findings and counts, browser console findings, false positives, and skipped or failed browser steps with concrete reasons. Reuse usable CLI findings from Assessment B instead of rerunning `impeccable detect` in the parent.
-
-Codex failure accounting: Final Run Notes must report target slug, ignore list, assessment independence, CLI detector, browser visibility, overlay injection, live-server cleanup, temp-file cleanup, and any fallback signal. Do not run repo status checks or unrelated verification after assembling the report.
+Return mechanical findings and counts, browser console/layout findings, false positives, and any skipped or failed checks with concrete reasons.
 
 ### Generate Combined Critique Report
 
@@ -165,26 +129,9 @@ Deliver the complete report in chat before running any persistence steps, becaus
 
 Only when an earlier run left a snapshot: open the newest `.impeccable/critique/*.md` whose frontmatter `target_identity` matches this target, unless it says `closed: true`. Open it only after delivering the report, and **never** alter this report's scores or findings. Check each row of its `All Findings` table (or Priority Issues on older snapshots) against current code or what this run's assessments observed, marking each earlier ID `fixed`, `partly fixed`, `still open`, or `unchecked`.
 
-### Persist the Snapshot
+### Persist the Snapshot (Optional)
 
-Save the report to `.impeccable/critique/` so `$impeccable polish` can inherit its priority issues. Skip if Setup's slug was null and state: `"Not saved: critique one page, component or file to keep its history."`
-
-1. Write the full delivered report (including Since Last Run and full All Findings, stopping before Ask the User and excluding Run Notes) to a temp file.
-2. Write the metadata JSON below to a second temp file with your file tool (with shell only, use a quoted heredoc; never put page text in a shell command), then run the write command:
-   ```
-   {"target":"<user phrasing>","title":"<page title, or empty>","url":"<http(s) URL you viewed, or empty>","pr":"<PR number checked out, or empty>","heuristics":[{"n":<1-10>,"score":<0-4>}],"total_score":<n>,"max_score":<n>,"na_heuristics":"<comma-separated numbers, or empty>","p0_count":<n>,"p1_count":<n>,"p2_count":<n>,"p3_count":<n>}
-   .agents/skills/impeccable/scripts/impeccable critique-storage write '<resolved target>' <body-file> --meta <meta-file>
-   ```
-   Use the observed `<title>` or first h1 for `title`, omit N/A heuristics, set `max_score` to the applicable maximum, and count `p*_count` from All Findings. For local files the helper records an exact content fingerprint so polish detects edits. Leave the saved file open on disk (polish closes it). Echo any `Saved to Impeccable: <link>`, `Not saved to Impeccable: <reason>`, or the Pro history line (including detect's `savedTo`) word for word; `REPORTS OFF:` skips trend reading.
-3. Delete both temp files regardless of outcome (report `temp-file cleanup failed: <reason>` if deletion fails, without blocking).
-4. **Read the trend** for context:
-   ```bash
-   .agents/skills/impeccable/scripts/impeccable critique-storage trend '<resolved target>' 5
-   ```
-   Append one human-readable line before the questions (never dump helper JSON):
-   > **Trend for `<slug>` (last 5 runs): 24 → 28 → 32 → 29 → 32 (out of 40)**
-   > Wrote `.impeccable/critique/<filename>`.
-   When entries have different `max_score` values (missing counts as 40), print each denominator (`24/32 → 30/40`) and note the heuristic sets differed. On the first run, say `"First run for this target, no trend yet."` Persistence errors never block closing the run.
+Deliver the complete report in chat first. If the user or workflow tracks critique history under `.impeccable/critique/`, write a clean markdown snapshot (excluding Run Notes and closing questions) directly with your file tool and compare scores against the newest prior snapshot for the same target to summarize the trend in one line. Persistence is optional and never blocks closing the run.
 
 ### Ask the User
 
