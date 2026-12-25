@@ -144,7 +144,7 @@ inline CloudPaletteSpec stipple_palette_for(uint32_t theme_idx) noexcept {
 }
 
 inline uint8_t to_u8(float x) noexcept {
-    const int v = static_cast<int>(x + 0.5f);
+    const int v = static_cast<int>(std::lroundf(x));
     return static_cast<uint8_t>(std::clamp(v, 0, 255));
 }
 
@@ -184,8 +184,9 @@ void generate_cloud_macro(
     // on 512x512, so bilinear torus interpolation is C^1 exact while cutting 2 full noise octaves).
     constexpr uint32_t kWarpGrid = 64u;
     constexpr uint32_t kWarpMask = kWarpGrid - 1u;
-    std::array<float, kWarpGrid * kWarpGrid> warp_ux{};
-    std::array<float, kWarpGrid * kWarpGrid> warp_uy{};
+    constexpr size_t kWarpGridArea = static_cast<size_t>(kWarpGrid) * static_cast<size_t>(kWarpGrid);
+    std::array<float, kWarpGridArea> warp_ux{};
+    std::array<float, kWarpGridArea> warp_uy{};
     constexpr float kInvWarp = 1.0f / static_cast<float>(kWarpGrid);
     for (uint32_t gy = 0u; gy < kWarpGrid; ++gy) {
         const float v = static_cast<float>(gy) * kInvWarp;

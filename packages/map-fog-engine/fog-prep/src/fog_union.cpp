@@ -37,6 +37,8 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
 constexpr double kRadToDeg = 180.0 / kPi;
 constexpr double kMetersPerDegLat = 111320.0;
+constexpr double kEarthRadiusMercMeters = 6378137.0;
+constexpr double kEarthCircumferenceMercMeters = 2.0 * kPi * kEarthRadiusMercMeters;
 constexpr double kMaxMercatorLat = 85.05112878;
 constexpr double kBucketDegLat = 0.08;
 constexpr double kBucketDegLon = 0.12;
@@ -52,16 +54,37 @@ constexpr int32_t kHexNbDr[6] = { 1,  1,  0, -1, -1, 0};
 constexpr int32_t kHexVertDx[6] = { 1,  0, -1, -1,  0,  1};
 constexpr int32_t kHexVertDy[6] = { 1,  2,  1, -1, -2, -1};
 
-constexpr double sharp_hex_radius_for_lod(uint32_t lod) noexcept {
+// Exact even integer hex columns around Earth's 360-deg Web-Mercator circumference:
+// guarantees 0.0 m seam across +/-180 deg and 0.0 m cluster/viewport phase drift globally.
+constexpr int32_t sharp_hex_world_cols_for_lod(uint32_t lod) noexcept {
     switch (lod) {
         case TV_FOG_UNION_LOD_RES7:
-            return 1400.0;
+            return 9300;   // R_merc ~= 2487.9 m (~1400 m ground at 55.75 deg N)
         case TV_FOG_UNION_LOD_RES8:
-            return 530.0;
+            return 24576;  // R_merc ~= 941.5 m  (~530 m ground at 55.75 deg N)
         case TV_FOG_UNION_LOD_RES10:
         default:
-            return 76.0;
+            return 171200; // R_merc ~= 135.15 m (~76.1 m ground at 55.75 deg N)
     }
+}
+
+inline double lon_to_merc_m(double lon_deg) noexcept {
+    return (lon_deg / 360.0) * kEarthCircumferenceMercMeters;
+}
+
+inline double merc_m_to_lon(double mx) noexcept {
+    return (mx / kEarthCircumferenceMercMeters) * 360.0;
+}
+
+inline double lat_to_merc_m(double lat_deg) noexcept {
+    const double clamped = std::clamp(lat_deg, -kMaxMercatorLat, kMaxMercatorLat);
+    const double rad = clamped * kDegToRad;
+    return kEarthRadiusMercMeters * std::log(std::tan(0.25 * kPi + 0.5 * rad));
+}
+
+inline double merc_m_to_lat(double my) noexcept {
+    const double lat = (2.0 * std::atan(std::exp(my / kEarthRadiusMercMeters)) - 0.5 * kPi) * kRadToDeg;
+    return std::clamp(lat, -kMaxMercatorLat, kMaxMercatorLat);
 }
 
 inline void pixel_to_axial_hex(double x, double y, double hex_radius, int32_t& out_q, int32_t& out_r) noexcept {
@@ -756,12 +779,12 @@ void append_fixed6(std::string& out, double value) {
         const uint32_t rem = frac_part - hi * 10000u;
         const uint32_t mid = rem / 100u;
         const uint32_t lo = rem - mid * 100u;
-        p[0] = kDig100[hi * 2u];
-        p[1] = kDig100[hi * 2u + 1u];
-        p[2] = kDig100[mid * 2u];
-        p[3] = kDig100[mid * 2u + 1u];
-        p[4] = kDig100[lo * 2u];
-        p[5] = kDig100[lo * 2u + 1u];
+        p[0] = kDig100[static_cast<size_t>(hi) * 2u];
+        p[1] = kDig100[static_cast<size_t>(hi) * 2u + 1u];
+        p[2] = kDig100[static_cast<size_t>(mid) * 2u];
+        p[3] = kDig100[static_cast<size_t>(mid) * 2u + 1u];
+        p[4] = kDig100[static_cast<size_t>(lo) * 2u];
+        p[5] = kDig100[static_cast<size_t>(lo) * 2u + 1u];
         p += 6;
         while (p[-1] == '0') {
             --p;
@@ -1336,12 +1359,24 @@ struct tv_fog_union_t {
             }
         };
 
-        if (min_unwrapped_lon >= -180.0 && max_unwrapped_lon <= 180.0) {
-            append_closed_geo_ring(ring_geo);
-        } else if (min_unwrapped_lon >= 180.0 || max_unwrapped_lon <= -180.0) {
+        // Shift whole ring uniformly by integer +/-360 deg turns so vertices touching exact +/-180.0 deg
+        // never tear across the globe (normalize_lon() per vertex would split 180.0 -> 180.0006 by 360 deg).
+        double shift = 0.0;
+        while (min_unwrapped_lon + shift >= 180.0) {
+            shift -= 360.0;
+        }
+        while (max_unwrapped_lon + shift <= -180.0) {
+            shift += 360.0;
+        }
+        if (shift != 0.0) {
             for (auto& g : ring_geo) {
-                g.lon = normalize_lon(g.lon);
+                g.lon += shift;
             }
+            min_unwrapped_lon += shift;
+            max_unwrapped_lon += shift;
+        }
+
+        if (min_unwrapped_lon >= -180.0 && max_unwrapped_lon <= 180.0) {
             append_closed_geo_ring(ring_geo);
         } else {
             // RFC 7946 §3.1.9: split rings straddling the antimeridian (+/-180 deg) cleanly.
@@ -1383,15 +1418,28 @@ struct tv_fog_union_t {
             out_facet_segments.push_back(c_lo1);
         };
 
-        const double lo_min = std::min(lon0_unwrapped, lon1_unwrapped);
-        const double lo_max = std::max(lon0_unwrapped, lon1_unwrapped);
+        double lo0 = lon0_unwrapped;
+        double lo1 = lon1_unwrapped;
+        double lo_min = std::min(lo0, lo1);
+        double lo_max = std::max(lo0, lo1);
+        while (lo_min >= 180.0) {
+            lo0 -= 360.0;
+            lo1 -= 360.0;
+            lo_min -= 360.0;
+            lo_max -= 360.0;
+        }
+        while (lo_max <= -180.0) {
+            lo0 += 360.0;
+            lo1 += 360.0;
+            lo_min += 360.0;
+            lo_max += 360.0;
+        }
+
         if (lo_min >= -180.0 && lo_max <= 180.0) {
-            emit_clipped(lat0, lon0_unwrapped, lat1, lon1_unwrapped);
-        } else if (lo_min >= 180.0 || lo_max <= -180.0) {
-            emit_clipped(lat0, normalize_lon(lon0_unwrapped), lat1, normalize_lon(lon1_unwrapped));
+            emit_clipped(lat0, lo0, lat1, lo1);
         } else {
-            double a_lo = lon0_unwrapped;
-            double b_lo = lon1_unwrapped;
+            double a_lo = lo0;
+            double b_lo = lo1;
             if (lo_min < -180.0) {
                 a_lo += 360.0;
                 b_lo += 360.0;
@@ -1419,40 +1467,20 @@ struct tv_fog_union_t {
         if (cluster.empty()) {
             return;
         }
-        double sum_lat = 0.0;
-        double sum_lon = 0.0;
         double min_lon = cluster[0u].lon;
         double max_lon = cluster[0u].lon;
         for (const auto& pt : cluster) {
-            sum_lat += pt.lat;
-            sum_lon += pt.lon;
             min_lon = std::min(min_lon, pt.lon);
             max_lon = std::max(max_lon, pt.lon);
         }
-        const double inv_n = 1.0 / static_cast<double>(cluster.size());
-        const double mean_lat = clamp_lat(sum_lat * inv_n);
-        double mean_lon = sum_lon * inv_n;
-        if (max_lon - min_lon > 180.0) {
-            double sum_sin_lon = 0.0;
-            double sum_cos_lon = 0.0;
-            for (const auto& pt : cluster) {
-                const double rad = pt.lon * kDegToRad;
-                sum_sin_lon += std::sin(rad);
-                sum_cos_lon += std::cos(rad);
-            }
-            mean_lon = (std::abs(sum_sin_lon) + std::abs(sum_cos_lon) > 1e-12)
-                ? std::atan2(sum_sin_lon, sum_cos_lon) * kRadToDeg
-                : cluster[0u].lon;
-        }
+        const bool straddles_antimeridian = (max_lon - min_lon) > 180.0;
 
-        // Snap tangent anchor to nearest integer degree so live updates lock to the same city hex lattice.
-        const double anchor_lat = std::clamp(std::round(mean_lat), -85.0, 85.0);
-        const double anchor_lon = normalize_lon(std::round(mean_lon));
-        const double cos_lat = std::max(0.05, std::cos(anchor_lat * kDegToRad));
-        const double meters_per_deg_lon = kMetersPerDegLat * cos_lat;
-
-        const double hex_radius = sharp_hex_radius_for_lod(lod);
-        const double u_x = hex_radius * kSqrt3 * 0.5;
+        // Fixed global Web-Mercator hex lattice anchored at (0, 0) with exact integer world columns:
+        // cluster composition or viewport never shifts hex phase (0.0 m drift across degree boundaries).
+        const int32_t world_cols = sharp_hex_world_cols_for_lod(lod);
+        const double dx_col = kEarthCircumferenceMercMeters / static_cast<double>(world_cols);
+        const double hex_radius = dx_col / kSqrt3;
+        const double u_x = dx_col * 0.5;
         const double u_y = hex_radius * 0.5;
 
         int32_t min_q = std::numeric_limits<int32_t>::max();
@@ -1464,8 +1492,9 @@ struct tv_fog_union_t {
         sharp_hex_rs.resize(cluster.size());
         for (size_t i = 0u; i < cluster.size(); ++i) {
             const auto& c = cluster[i];
-            const double px = wrap_lon_delta(c.lon - anchor_lon) * meters_per_deg_lon;
-            const double py = (c.lat - anchor_lat) * kMetersPerDegLat;
+            const double lon_unwrapped = (straddles_antimeridian && c.lon < 0.0) ? (c.lon + 360.0) : c.lon;
+            const double px = lon_to_merc_m(lon_unwrapped);
+            const double py = lat_to_merc_m(c.lat);
             int32_t q = 0;
             int32_t r = 0;
             pixel_to_axial_hex(px, py, hex_radius, q, r);
@@ -1533,10 +1562,10 @@ struct tv_fog_union_t {
                         );
                     } else if ((e == 0 || e == 1 || e == 5) &&
                                (out_facet_segments.size() / 4u < static_cast<size_t>(facet_limit))) {
-                        const double lat0 = clamp_lat(anchor_lat + p0.y / kMetersPerDegLat);
-                        const double lon0 = anchor_lon + p0.x / meters_per_deg_lon;
-                        const double lat1 = clamp_lat(anchor_lat + p1.y / kMetersPerDegLat);
-                        const double lon1 = anchor_lon + p1.x / meters_per_deg_lon;
+                        const double lat0 = merc_m_to_lat(p0.y);
+                        const double lon0 = merc_m_to_lon(p0.x);
+                        const double lat1 = merc_m_to_lat(p1.y);
+                        const double lon1 = merc_m_to_lon(p1.x);
                         append_facet_segment(lat0, lon0, lat1, lon1, vp);
                     }
                 }
@@ -1575,10 +1604,10 @@ struct tv_fog_union_t {
                         );
                     } else if ((e == 0 || e == 1 || e == 5) &&
                                (out_facet_segments.size() / 4u < static_cast<size_t>(facet_limit))) {
-                        const double lat0 = clamp_lat(anchor_lat + p0.y / kMetersPerDegLat);
-                        const double lon0 = anchor_lon + p0.x / meters_per_deg_lon;
-                        const double lat1 = clamp_lat(anchor_lat + p1.y / kMetersPerDegLat);
-                        const double lon1 = anchor_lon + p1.x / meters_per_deg_lon;
+                        const double lat0 = merc_m_to_lat(p0.y);
+                        const double lon0 = merc_m_to_lon(p0.x);
+                        const double lat1 = merc_m_to_lat(p1.y);
+                        const double lon1 = merc_m_to_lon(p1.x);
                         append_facet_segment(lat0, lon0, lat1, lon1, vp);
                     }
                 }
@@ -1625,8 +1654,8 @@ struct tv_fog_union_t {
             double min_unwrapped_lon = std::numeric_limits<double>::infinity();
             double max_unwrapped_lon = -std::numeric_limits<double>::infinity();
             for (const Vec2& pt : raw_loop) {
-                const double lat = clamp_lat(anchor_lat + pt.y / kMetersPerDegLat);
-                const double lon = anchor_lon + pt.x / meters_per_deg_lon;
+                const double lat = merc_m_to_lat(pt.y);
+                const double lon = merc_m_to_lon(pt.x);
                 min_unwrapped_lon = std::min(min_unwrapped_lon, lon);
                 max_unwrapped_lon = std::max(max_unwrapped_lon, lon);
                 unwrapped_geo.push_back(GeoPt{lat, lon});

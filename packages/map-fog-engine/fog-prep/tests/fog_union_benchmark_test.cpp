@@ -581,20 +581,29 @@ void test_sharp_hex_exact_geometry_facets_and_benchmark() {
     CHECK(tv_fog_union_get_facets(nullptr, nullptr) == TV_FOG_ERR_INVALID_ARG);
     CHECK(tv_fog_union_set_style(handle, TV_FOG_UNION_STYLE_SHARP_HEX) == TV_FOG_OK);
 
-    // Anchor at exact integer degree (56.0, 38.0) so axial hex centers map deterministically.
-    constexpr double kAnchorLat = 56.0;
-    constexpr double kAnchorLon = 38.0;
-    constexpr double kMetersPerDegLat = 111320.0;
-    const double cos_lat = std::cos(kAnchorLat * 3.14159265358979323846 / 180.0);
-    const double meters_per_deg_lon = kMetersPerDegLat * cos_lat;
-    constexpr double kHexRadius = 76.0;
+    // Global Web-Mercator axial hex lattice helpers matching Res 10 (N_cols = 171200 around 360 deg).
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kEarthRadiusM = 6378137.0;
+    constexpr double kWorldCircM = 2.0 * kPi * kEarthRadiusM;
+    constexpr double kDxCol = kWorldCircM / 171200.0;
     const double sqrt3 = std::sqrt(3.0);
+    const double hex_radius_merc = kDxCol / sqrt3;
+    constexpr double kMetersPerDegLat = 111320.0;
+    const double meters_per_deg_lon = kMetersPerDegLat * std::cos(56.0 * kPi / 180.0);
 
-    auto axial_to_cell = [&](uint64_t cid, int q, int r) -> tv_fog_union_cell_t {
-        const double x_m = kHexRadius * sqrt3 * (static_cast<double>(q) + 0.5 * static_cast<double>(r));
-        const double y_m = kHexRadius * 1.5 * static_cast<double>(r);
-        const double lat = kAnchorLat + y_m / kMetersPerDegLat;
-        const double lon = kAnchorLon + x_m / meters_per_deg_lon;
+    // Base hex near (56.0, 38.0) on the global Mercator lattice.
+    const double base_mx = (38.0 / 360.0) * kWorldCircM;
+    const double base_my = kEarthRadiusM * std::log(std::tan(0.25 * kPi + 0.5 * (56.0 * kPi / 180.0)));
+    const int base_r = static_cast<int>(std::llround((2.0 / 3.0 * base_my) / hex_radius_merc));
+    const int base_q = static_cast<int>(std::llround(((sqrt3 / 3.0 * base_mx - (1.0 / 3.0) * base_my) / hex_radius_merc)));
+
+    auto axial_to_cell = [&](uint64_t cid, int dq, int dr) -> tv_fog_union_cell_t {
+        const int q_idx = base_q + dq;
+        const int r_idx = base_r + dr;
+        const double x_m = hex_radius_merc * sqrt3 * (static_cast<double>(q_idx) + 0.5 * static_cast<double>(r_idx));
+        const double y_m = hex_radius_merc * 1.5 * static_cast<double>(r_idx);
+        const double lat = (2.0 * std::atan(std::exp(y_m / kEarthRadiusM)) - 0.5 * kPi) * (180.0 / kPi);
+        const double lon = (x_m / kWorldCircM) * 360.0;
         return tv_fog_union_cell_t{cid, 700u, 800u, lat, lon};
     };
 
@@ -630,7 +639,7 @@ void test_sharp_hex_exact_geometry_facets_and_benchmark() {
         const double bx = (lon_n - lon_c) * meters_per_deg_lon;
         const double by = (lat_n - lat_c) * kMetersPerDegLat;
         const double cos_ang = (ax * bx + ay * by) / (std::hypot(ax, ay) * std::hypot(bx, by));
-        const double deg = std::acos(std::clamp(cos_ang, -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
+        const double deg = std::acos(std::clamp(cos_ang, -1.0, 1.0)) * 180.0 / kPi;
         CHECK(std::abs(deg - 120.0) < 0.05);
     }
 
@@ -680,20 +689,103 @@ void test_sharp_hex_exact_geometry_facets_and_benchmark() {
     CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
     CHECK(facets.facet_segment_count == 6u);
 
-    // 4. Antimeridian +/-180 deg sharp-hex cluster splits cleanly with zero >= 1 deg longitude jumps.
-    const tv_fog_union_cell_t am_hexes[2] = {
-        {20u, 70u, 80u, 10.0, 179.9994},
-        {21u, 70u, 80u, 10.0, -179.9994},
+    // 4a. D-3 Regression (Codex PRRT_kwDOWJDyy87I-HHN): fixed global Mercator hex lattice MUST have
+    //     0.0 m phase drift when adding cells across 0.5 deg lon or 55.5 deg lat boundaries!
+    auto check_zero_phase_drift = [&](double lat_a, double lon_a, double lat_b, double lon_b) {
+        const tv_fog_union_cell_t only_a[1] = {{30u, 71u, 81u, lat_a, lon_a}};
+        const tv_fog_union_cell_t pair_ab[2] = {
+            {30u, 71u, 81u, lat_a, lon_a},
+            {31u, 71u, 81u, lat_b, lon_b},
+        };
+        tv_fog_union_query_t q_drift{lat_a - 0.05, lat_a + 0.05, lon_a - 0.05, lon_a + 0.05, 14.0,
+                                     TV_FOG_UNION_LOD_RES10, 0u};
+        CHECK(tv_fog_union_set_cells(handle, only_a, 1u) == TV_FOG_OK);
+        CHECK(tv_fog_union_build(handle, &q_drift, &v) == TV_FOG_OK);
+        CHECK(v.ring_count == 1u && v.ring_point_counts[0] == 7u);
+        std::vector<std::pair<double, double>> base_verts;
+        for (uint32_t k = 0u; k < 6u; ++k) {
+            base_verts.emplace_back(
+                v.coords_lat_lon[static_cast<size_t>(k) * 2u],
+                v.coords_lat_lon[static_cast<size_t>(k) * 2u + 1u]
+            );
+        }
+
+        CHECK(tv_fog_union_set_cells(handle, pair_ab, 2u) == TV_FOG_OK);
+        CHECK(tv_fog_union_build(handle, &q_drift, &v) == TV_FOG_OK);
+        CHECK(v.ring_count >= 1u);
+        // Every vertex of the first hex MUST appear at exact 0.0 m distance in the combined output
+        // (either identical ring when same hex, or exact matching vertices on the union perimeter).
+        size_t exact_matches = 0u;
+        for (const auto& bv : base_verts) {
+            bool matched = false;
+            for (uint32_t i = 0u; i < v.total_coord_pairs; ++i) {
+                const double la = v.coords_lat_lon[static_cast<size_t>(i) * 2u];
+                const double lo = v.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u];
+                if (std::abs(la - bv.first) < 1e-12 && std::abs(lo - bv.second) < 1e-12) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) {
+                ++exact_matches;
+            }
+        }
+        // Single merged hex has 6 matching vertices; 2 adjacent hexes share 2 vertices -> all 6 still on perimeter!
+        CHECK(exact_matches == 6u);
     };
-    CHECK(tv_fog_union_set_cells(handle, am_hexes, 2u) == TV_FOG_OK);
-    tv_fog_union_query_t q_am{9.95, 10.05, 179.95, -179.95, 14.0, TV_FOG_UNION_LOD_RES10, 1u};
-    CHECK(tv_fog_union_build(handle, &q_am, &v) == TV_FOG_OK);
-    CHECK(v.ring_count >= 2u);
-    verify_closed_rings(v);
-    verify_linestring_max_dlon(std::string_view(v.frontier_geojson_utf8, v.frontier_geojson_len), 1.0);
-    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
-    if (facets.facet_segment_count > 0u) {
-        verify_linestring_max_dlon(std::string_view(facets.facets_geojson_utf8, facets.facets_geojson_len), 1.0);
+    check_zero_phase_drift(0.0, 0.4999, 0.0, 0.5002);
+    check_zero_phase_drift(0.0, 0.4999, 0.0, 0.5200);
+    check_zero_phase_drift(55.4999, 37.62, 55.5002, 37.62);
+    check_zero_phase_drift(55.4999, 37.62, 55.5200, 37.62);
+
+    // 4b. D-2 Regression: antimeridian +/-180.0 deg touch & crossing MUST have max_dlon < 1.0 deg
+    //     for ALL rings, frontier LineStrings, AND interior shared-edge facets (zero 359.999 deg tears).
+    const tv_fog_union_cell_t am_touch_cases[3][3] = {
+        // Case A: straddling +/-180 deg with adjacent cells and shared facets right on +/-180.0
+        {
+            {20u, 70u, 80u, 0.0, 179.9990},
+            {21u, 70u, 80u, 0.0, 180.0},
+            {22u, 70u, 80u, 0.0, -179.9985},
+        },
+        // Case B: touching exact +180.0 and extending just east into +180.002 (must shift uniformly -360)
+        {
+            {23u, 70u, 80u, 10.0, 180.0},
+            {24u, 70u, 80u, 10.0, -179.9992},
+            {25u, 70u, 80u, 10.0015, -179.9992},
+        },
+        // Case C: touching exact -180.0 and extending just west into -180.002 (must shift uniformly +360)
+        {
+            {26u, 70u, 80u, 10.0, -180.0},
+            {27u, 70u, 80u, 10.0, 179.9992},
+            {28u, 70u, 80u, 10.0015, 179.9992},
+        },
+    };
+    for (int ci = 0; ci < 3; ++ci) {
+        const double lat_c = (ci == 0) ? 0.0 : 10.0;
+        CHECK(tv_fog_union_set_cells(handle, am_touch_cases[ci], 3u) == TV_FOG_OK);
+        tv_fog_union_query_t q_am{lat_c - 0.05, lat_c + 0.05, 179.95, -179.95, 14.0, TV_FOG_UNION_LOD_RES10, 1u};
+        CHECK(tv_fog_union_build(handle, &q_am, &v) == TV_FOG_OK);
+        CHECK(v.ring_count >= 1u);
+        verify_closed_rings(v);
+        for (uint32_t r = 0u; r < v.ring_count; ++r) {
+            const uint32_t start = v.ring_start_indices[r];
+            const uint32_t count = v.ring_point_counts[r];
+            for (uint32_t k = 1u; k < count; ++k) {
+                const double lon_a = v.coords_lat_lon[static_cast<size_t>(start + k - 1u) * 2u + 1u];
+                const double lon_b = v.coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                CHECK(std::abs(lon_b - lon_a) < 1.0);
+            }
+        }
+        verify_linestring_max_dlon(std::string_view(v.frontier_geojson_utf8, v.frontier_geojson_len), 1.0);
+        CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK);
+        for (uint32_t s = 0u; s < facets.facet_segment_count; ++s) {
+            const double lon0 = facets.facet_segments_lat_lon[static_cast<size_t>(s) * 4u + 1u];
+            const double lon1 = facets.facet_segments_lat_lon[static_cast<size_t>(s) * 4u + 3u];
+            CHECK(std::abs(lon1 - lon0) < 1.0);
+        }
+        if (facets.facet_segment_count > 0u) {
+            verify_linestring_max_dlon(std::string_view(facets.facets_geojson_utf8, facets.facets_geojson_len), 1.0);
+        }
     }
 
     // 5. 25,000-hex Release benchmark (< 6 ms budget, zero steady-state heap spikes).
