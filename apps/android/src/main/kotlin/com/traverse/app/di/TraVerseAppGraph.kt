@@ -55,6 +55,7 @@ import com.traverse.app.observability.AndroidInstallSourceDetector
 import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
 import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.AndroidOfflineVoiceAnnouncer
+import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.NoOpRideVoiceAnnouncer
 import com.traverse.app.ui.io.RideVoiceAnnouncing
 import com.traverse.app.ui.io.RideVoiceGuidanceController
@@ -108,12 +109,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -227,7 +228,7 @@ class TraVerseAppGraph private constructor(
     val healthKitAdapter: HealthKitAdapter,
     val atlasMapViewModel: AtlasMapViewModel,
     val activeRideHudViewModel: ActiveRideHudViewModel,
-    val activeRideHudEffects: SharedFlow<ActiveRideHudEffect>,
+    private val activeRideHudUiEffectsChannel: Channel<ActiveRideHudEffect>,
     val postRideSummaryViewModel: PostRideSummaryViewModel,
     val bulkImportViewModel: BulkImportViewModel,
     val privacyZoneViewModel: PrivacyZoneViewModel,
@@ -294,6 +295,8 @@ class TraVerseAppGraph private constructor(
         return (dbBytes + walBytes).coerceAtLeast(0L)
     }
 
+    val activeRideHudEffects: Flow<ActiveRideHudEffect> = activeRideHudUiEffectsChannel.receiveAsFlow()
+
     val storage: StorageRepository
         get() = storageHandle.repository
 
@@ -309,6 +312,7 @@ class TraVerseAppGraph private constructor(
         if (ownsScope) {
             appScope.cancel()
         }
+        activeRideHudUiEffectsChannel.close()
         runBlocking {
             recordingAdapter.closeAllActiveSessions()
             routingAdapter.close()
@@ -862,8 +866,8 @@ class TraVerseAppGraph private constructor(
                     )
                 }
             }
-            // INVARIANT: StateViewModel.effects uses a single-consumer Channel — fan out via SharedFlow from the sole collector here so VoiceCue/RouteRecalculated and RideFinalized/EmptyRideDiscarded never starve each other.
-            val activeRideHudEffectsFlow = MutableSharedFlow<ActiveRideHudEffect>(extraBufferCapacity = 64)
+            // INVARIANT: ADR-003 §2.3 — unlink finalized/discarded WAL immediately in Application-scoped TraVerseAppGraph (even if Activity is recreating) and buffer UI lifecycle effects in Channel.BUFFERED so 0 UI subscribers never drop RideFinalized/EmptyRideDiscarded.
+            val activeRideHudUiEffectsChannel = Channel<ActiveRideHudEffect>(Channel.BUFFERED)
             vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 activeRideHudViewModel.effects.collect { effect ->
                     when (effect) {
@@ -877,9 +881,23 @@ class TraVerseAppGraph private constructor(
                             )
                             voiceGuidanceController.updatePlannedRoute(points)
                         }
-                        else -> Unit
+                        is ActiveRideHudEffect.WalAppendRejected -> Unit
+                        is ActiveRideHudEffect.RideFinalized -> {
+                            withContext(Dispatchers.IO) {
+                                AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.ride.id)
+                            }
+                            activeRideHudUiEffectsChannel.trySend(effect)
+                        }
+                        is ActiveRideHudEffect.EmptyRideDiscarded -> {
+                            withContext(Dispatchers.IO) {
+                                AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.rideId)
+                            }
+                            activeRideHudUiEffectsChannel.trySend(effect)
+                        }
+                        else -> {
+                            activeRideHudUiEffectsChannel.trySend(effect)
+                        }
                     }
-                    activeRideHudEffectsFlow.emit(effect)
                 }
             }
             var lastVoiceRouteKey: Pair<UuidV7, String>? = null
@@ -1117,7 +1135,7 @@ class TraVerseAppGraph private constructor(
                 healthKitAdapter = healthKitAdapter,
                 atlasMapViewModel = atlasMapViewModel,
                 activeRideHudViewModel = activeRideHudViewModel,
-                activeRideHudEffects = activeRideHudEffectsFlow.asSharedFlow(),
+                activeRideHudUiEffectsChannel = activeRideHudUiEffectsChannel,
                 postRideSummaryViewModel = postRideSummaryViewModel,
                 bulkImportViewModel = bulkImportViewModel,
                 privacyZoneViewModel = privacyZoneViewModel,

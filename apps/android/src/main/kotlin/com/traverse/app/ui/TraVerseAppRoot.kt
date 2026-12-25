@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1295,6 +1296,42 @@ fun TraVerseAppRoot(
         }
     }
 
+    val latestDarkThemeEnabled by rememberUpdatedState(userDarkThemeEnabled)
+    // INVARIANT: subscribe to buffered HUD lifecycle effects immediately on composition without waiting for WAL crash recovery or initial atlas load.
+    LaunchedEffect(appGraph) {
+        appGraph.activeRideHudEffects.collect { effect ->
+            when (effect) {
+                is ActiveRideHudEffect.RideFinalized -> {
+                    // INVARIANT: ADR-003 §2.3 — idempotent WAL unlink (TraVerseAppGraph already deletes WAL immediately even without live UI).
+                    withContext(Dispatchers.IO) {
+                        AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.ride.id)
+                    }
+                    appGraph.postRideSummaryViewModel.onIntent(
+                        PostRideSummaryIntent.LoadRide(
+                            rideId = effect.ride.id,
+                            precomputedSummary = appGraph.activeRideHudViewModel.uiState.value.postRideSummary,
+                            autoPauseEnabled = autoPauseEnabled,
+                        ),
+                    )
+                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                    appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
+                    refreshDatabaseSummary()
+                    navState = navState.applyActiveRideEffect(effect)
+                }
+
+                is ActiveRideHudEffect.EmptyRideDiscarded -> {
+                    withContext(Dispatchers.IO) {
+                        AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.rideId)
+                    }
+                    navState = navState.applyActiveRideEffect(effect, isDarkTheme = latestDarkThemeEnabled)
+                }
+
+                else -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(appGraph) {
         val recoveredRides = withContext(Dispatchers.IO) {
             runCatching { AndroidWalCrashRecovery.recoverPendingRides(appGraph) }.getOrDefault(emptyList())
@@ -1349,39 +1386,6 @@ fun TraVerseAppRoot(
                         manualRouteExportStatusTone = TvToastTone.Error
                         manualRouteExportStatusMessage = "Данные Apple Health нельзя сохранить как маршрут"
                     }
-                    else -> Unit
-                }
-            }
-        }
-        launch {
-            appGraph.activeRideHudEffects.collect { effect ->
-                when (effect) {
-                    is ActiveRideHudEffect.RideFinalized -> {
-                        // INVARIANT: ADR-003 §2.3 — unlink finalized WAL after Ride persistence so deleting the Ride later never resurrects it on restart.
-                        withContext(Dispatchers.IO) {
-                            AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.ride.id)
-                        }
-                        appGraph.postRideSummaryViewModel.onIntent(
-                            PostRideSummaryIntent.LoadRide(
-                                rideId = effect.ride.id,
-                                precomputedSummary = appGraph.activeRideHudViewModel.uiState.value.postRideSummary,
-                                autoPauseEnabled = autoPauseEnabled,
-                            ),
-                        )
-                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
-                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
-                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
-                        refreshDatabaseSummary()
-                        navState = navState.applyActiveRideEffect(effect)
-                    }
-
-                    is ActiveRideHudEffect.EmptyRideDiscarded -> {
-                        withContext(Dispatchers.IO) {
-                            AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.rideId)
-                        }
-                        navState = navState.applyActiveRideEffect(effect, isDarkTheme = userDarkThemeEnabled)
-                    }
-
                     else -> Unit
                 }
             }
