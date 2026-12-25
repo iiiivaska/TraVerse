@@ -301,7 +301,7 @@ final class TraVerse20Pr6bTests: XCTestCase {
         )
         XCTAssertEqual(snap1.headingSource, .gpsCourse)
         XCTAssertEqual(snap1.cameraBearingDeg, 90.0, accuracy: 0.1)
-        XCTAssertEqual(snap1.cameraPitchDeg, 28.0, accuracy: 0.1)
+        XCTAssertEqual(snap1.cameraPitchDeg, 50.0, accuracy: 0.1)
         XCTAssertTrue(snap1.shouldShowCompassRose)
 
         // User pans during active HUD -> transitions to FREE_PAN with 8s countdown

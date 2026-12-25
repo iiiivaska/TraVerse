@@ -34,6 +34,8 @@ final class TraVerseRootViewStackSafetyTests: XCTestCase {
         XCTAssertLessThanOrEqual(MemoryLayout<GarageBikeDetailView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<RideHudActiveSunlightView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<RideHudActiveNightView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<PostRideAntiCheatView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<PostRideShareCardView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<MapHomeDefaultView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<MapHomeDarkView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<OnboardingWelcomeView>.size, 256)

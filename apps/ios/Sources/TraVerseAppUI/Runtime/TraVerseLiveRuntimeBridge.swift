@@ -1,4 +1,5 @@
 import Foundation
+import MapFogEngine
 import TraVerseAppCore
 
 public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScreenPort, PostRideSummaryScreenPort,
@@ -79,11 +80,22 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var installedPackDirectory: URL?
     private var activeRideTitle: String?
     private var activeRideQuestId: String?
+    private var selectedBikeId: String?
+    private var activeRideBikeId: String?
     private var isPaused = false
     private var lastFix: NativeTrackPoint?
     private var activeDistanceMeters: Double = 0
     private var activeElapsedMs: Int64 = 0
+    private var lastFinalizedActiveElapsedMs: Int64 = 0
+    private var activeElevationGainMeters: Double = 0
+    private var lastValidAltitudeMeters: Double?
+    private var isRideSessionActive = false
+    private var navigationSessionGeneration: UInt64 = 0
+    private var activeAutoRerouteTask: Task<Void, Never>?
     private var activeCells = Set<UInt64>()
+    private var liveSessionCellInputs: [FogCellInput] = []
+    private var liveSessionTrackPoints: [RedactedGeoPoint] = []
+    private var lastPublishedLiveCellCount: Int = 0
     private var rideBaselineCells = Set<UInt64>()
     private var unlockedCells = Set<UInt64>()
     private var persistedPrivacyZones: [PersistedPrivacyZone] = []
@@ -91,6 +103,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var garageRevision: UInt64 = 0
     private var activeOverrideTarget: PostRideOverrideTarget?
     private var currentPlannedRoute: [NativeTrackPoint] = []
+    private var currentPlannedManeuvers: [NativeOdinManeuver] = []
+    private var currentPlannedRouteCoords: [RedactedGeoPoint] = []
+    private var currentExtractedManeuvers: [RouteManeuver] = []
+    private var currentRouteAlongMeters: Double?
+    private var currentRoutingPreferences: TraVerseRoutingPreferences = .default
+    private let autoPauseDetector = RideAutoPauseDetector(enabled: true)
+    private let offRouteEngine = OffRouteAutoRerouteEngine()
+    private var cachedGazetteerPackPath: String?
+    private var cachedGazetteerEngine: OfflineGazetteerSearchEngine?
     private var _lastDescentOverrideError: String?
 
     public init(
@@ -140,13 +161,121 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
-    public func updateInstalledPackDirectory(_ directory: URL?) {
+    private func invalidateActiveAutoRerouteLocked() {
+        navigationSessionGeneration &+= 1
+        activeAutoRerouteTask?.cancel()
+        activeAutoRerouteTask = nil
+        offRouteEngine.cancelInFlight()
+    }
+
+    private func isRerouteGenerationStillCurrent(_ expectedGeneration: UInt64, expectedPackPath: String) -> Bool {
         lock.withLock {
-            if installedPackDirectory?.standardizedFileURL != directory?.standardizedFileURL {
+            isRideSessionActive
+                && navigationSessionGeneration == expectedGeneration
+                && installedPackDirectory?.standardizedFileURL.path == expectedPackPath
+        }
+    }
+
+    public func updateInstalledPackDirectory(_ directory: URL?) {
+        let packChanged: Bool = lock.withLock {
+            let changed = installedPackDirectory?.standardizedFileURL != directory?.standardizedFileURL
+            if changed {
+                invalidateActiveAutoRerouteLocked()
                 currentPlannedRoute = []
+                currentPlannedManeuvers = []
+                currentPlannedRouteCoords = []
+                currentExtractedManeuvers = []
+                currentRouteAlongMeters = nil
+                offRouteEngine.reset()
+                cachedGazetteerPackPath = nil
+                cachedGazetteerEngine = nil
             }
             installedPackDirectory = directory
+            return changed
         }
+        if packChanged {
+            // INVARIANT: Evict cached 16 MiB Valhalla actor immediately on pack switch so RAM never holds >1 actor.
+            nativeCore.evictCachedRouteActor()
+        }
+    }
+
+    public func setAutoPauseEnabled(_ enabled: Bool) {
+        lock.withLock {
+            autoPauseDetector.setEnabled(enabled)
+        }
+    }
+
+    public func isAutoPauseEnabled() -> Bool {
+        lock.withLock { autoPauseDetector.enabled }
+    }
+
+    public func ensureGazetteerEngine(for packDirectory: URL? = nil) -> OfflineGazetteerSearchEngine {
+        let resolvedDir = packDirectory ?? lock.withLock { installedPackDirectory }
+        guard let resolvedDir else { return OfflineGazetteerSearchEngine() }
+        let stdPath = resolvedDir.standardizedFileURL.path
+        if let existing = lock.withLock({ cachedGazetteerPackPath == stdPath ? cachedGazetteerEngine : nil }) {
+            return existing
+        }
+        let binURL = resolvedDir.appendingPathComponent("gazetteer_v1.bin")
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: binURL.path) {
+            let pmtilesURL = resolvedDir.appendingPathComponent("basemap.pmtiles")
+            if fm.fileExists(atPath: pmtilesURL.path) {
+                _ = try? nativeCore.buildGazetteerFromPMTiles(
+                    pmtilesPath: pmtilesURL.path,
+                    outputBinPath: binURL.path
+                )
+            }
+        }
+        if fm.fileExists(atPath: binURL.path) {
+            var mutableURL = binURL
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? mutableURL.setResourceValues(values)
+        }
+        let engine: OfflineGazetteerSearchEngine
+        if let data = try? Data(contentsOf: binURL), !data.isEmpty {
+            engine = OfflineGazetteerSearchEngine(binaryData: data)
+        } else {
+            engine = OfflineGazetteerSearchEngine()
+        }
+        lock.withLock {
+            cachedGazetteerPackPath = stdPath
+            cachedGazetteerEngine = engine
+        }
+        return engine
+    }
+
+    public func saveSavedRoute(_ record: SavedRouteRecord, originSource: String = "NATIVE_GPS") throws {
+        try persistence.saveSavedRouteSync(record, originSource: originSource)
+    }
+
+    public func listSavedRoutes(regionPackId: String? = nil) throws -> [SavedRouteRecord] {
+        try persistence.listSavedRoutesSync(regionPackId: regionPackId)
+    }
+
+    @discardableResult
+    public func setSavedRouteFavorite(id: String, isFavorite: Bool) throws -> Bool {
+        try persistence.setSavedRouteFavoriteSync(id: id, isFavorite: isFavorite)
+    }
+
+    @discardableResult
+    public func touchSavedRouteUsed(id: String, usedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)) throws -> Bool {
+        try persistence.touchSavedRouteUsedSync(id: id, usedAtMs: usedAtMs)
+    }
+
+    @discardableResult
+    public func renameSavedRoute(id: String, title: String) throws -> Bool {
+        try persistence.renameSavedRouteSync(id: id, title: title)
+    }
+
+    @discardableResult
+    public func deleteSavedRoute(id: String) throws -> Bool {
+        try persistence.deleteSavedRouteSync(id: id)
+    }
+
+    public func loadRideSilhouettes() throws -> [String: [NormalizedSilhouettePoint]] {
+        try persistence.loadRideSilhouettesSync()
     }
 
     public func allUnlockedCellIDs() -> [UInt64] {
@@ -232,6 +361,42 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         lock.withLock { currentPlannedRoute }
     }
 
+    public func plannedRouteManeuvers() -> [NativeOdinManeuver] {
+        lock.withLock { currentPlannedManeuvers }
+    }
+
+    public func applyExternalPlannedRoute(
+        points: [RedactedGeoPoint],
+        waypoints: [RedactedGeoPoint] = [],
+        odinManeuvers: [NativeOdinManeuver] = [],
+        preferences: TraVerseRoutingPreferences = .default
+    ) {
+        let planned = points.enumerated().map { idx, coord in
+            NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+        }
+        let safeManeuvers = Self.validatedOdinManeuvers(odinManeuvers, for: points)
+        let extracted: [RouteManeuver] = !safeManeuvers.isEmpty
+            ? RouteManeuverExtractor.extractFromOdin(safeManeuvers, routePoints: points)
+            : RouteManeuverExtractor.extractFromPoints(points)
+        let effectiveWaypoints = waypoints.count >= 2
+            ? waypoints
+            : (points.count >= 2 ? [points[0], points[points.count - 1]] : [])
+        lock.withLock {
+            invalidateActiveAutoRerouteLocked()
+            currentPlannedRoute = planned
+            currentPlannedRouteCoords = points
+            currentPlannedManeuvers = safeManeuvers
+            currentExtractedManeuvers = extracted
+            currentRouteAlongMeters = nil
+            currentRoutingPreferences = preferences
+            offRouteEngine.setRoute(
+                waypoints: effectiveWaypoints,
+                routePoints: points,
+                preferredOptimization: preferences.optimization
+            )
+        }
+    }
+
     @discardableResult
     public func computeQuestPlannedRoute(
         waypoints: [RedactedGeoPoint],
@@ -253,23 +418,30 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         profile: BikeValhallaProfile? = nil,
         preferences: TraVerseRoutingPreferences
     ) throws -> [NativeTrackPoint] {
-        let candidates = try computeQuestRouteCandidates(
-            waypoints: waypoints,
-            packDirectory: packDirectory,
-            profile: profile,
-            preferences: preferences,
-            maxAlternates: 0
-        )
-        guard let routed = candidates.first, routed.count >= 2 else {
+        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
+        guard let resolvedPackDirectory, waypoints.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
         }
-        let plannedPoints = routed.enumerated().map { idx, coord in
-            NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+        let resolvedProfile = profile ?? activeBikeProfile()
+        let nativePrefs = preferences.toNative(profile: resolvedProfile, maxAlternates: 0)
+        let routedResult: NativeRouteResult = try routingLock.withLock {
+            try nativeCore.bicycleRouteWithManeuvers(
+                packDirectory: resolvedPackDirectory,
+                waypoints: waypoints,
+                preferences: nativePrefs,
+                language: VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
+            )
         }
-        lock.withLock {
-            currentPlannedRoute = plannedPoints
+        guard routedResult.points.count >= 2 else {
+            throw NativeCoreBridgeError.unavailable
         }
-        return plannedPoints
+        applyExternalPlannedRoute(
+            points: routedResult.points,
+            waypoints: waypoints,
+            odinManeuvers: routedResult.maneuvers,
+            preferences: preferences
+        )
+        return lock.withLock { currentPlannedRoute }
     }
 
     public func computeQuestRouteCandidates(
@@ -302,6 +474,37 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         return candidates
     }
 
+    internal static func geometriesMatch(_ lhs: [RedactedGeoPoint], _ rhs: [RedactedGeoPoint]) -> Bool {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return false }
+        let eps = 1e-5
+        for idx in 0..<lhs.count {
+            if abs(lhs[idx].latDeg - rhs[idx].latDeg) > eps || abs(lhs[idx].lonDeg - rhs[idx].lonDeg) > eps {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal static func validatedOdinManeuvers(
+        _ maneuvers: [NativeOdinManeuver],
+        for routePoints: [RedactedGeoPoint]
+    ) -> [NativeOdinManeuver] {
+        guard !maneuvers.isEmpty, routePoints.count >= 2 else { return [] }
+        for m in maneuvers {
+            if m.beginShapeIndex < 0
+                || m.beginShapeIndex >= routePoints.count
+                || m.endShapeIndex < m.beginShapeIndex
+                || m.endShapeIndex >= routePoints.count {
+                return []
+            }
+        }
+        return maneuvers
+    }
+
+    internal func currentPlannedManeuversSnapshot() -> [NativeOdinManeuver] {
+        lock.withLock { currentPlannedManeuvers }
+    }
+
     public func computeExactWaypointRoute(
         waypoints: [PlannedWaypoint],
         riderOrigin: RedactedGeoPoint? = nil,
@@ -325,18 +528,36 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
         guard let resolvedPackDirectory else { throw NativeCoreBridgeError.unavailable }
         let resolvedProfile = profile ?? activeBikeProfile()
+        let routeLanguage: NativeRouteLanguage = VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
         let maxAlts: Int = (preferences.optimization == .fastest || valhallaWaypoints.count != 2) ? 0 : 2
-        let candidates = try computeQuestRouteCandidates(
-            waypoints: valhallaWaypoints,
-            packDirectory: resolvedPackDirectory,
-            profile: resolvedProfile,
-            preferences: preferences,
-            maxAlternates: maxAlts
-        )
+
+        var primaryV3Result: NativeRouteResult?
+        let candidates: [[RedactedGeoPoint]]
+        if maxAlts == 0 {
+            let v3 = try routingLock.withLock {
+                try nativeCore.bicycleRouteWithManeuvers(
+                    packDirectory: resolvedPackDirectory,
+                    waypoints: valhallaWaypoints,
+                    preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                    language: routeLanguage
+                )
+            }
+            guard v3.points.count >= 2 else { throw NativeCoreBridgeError.unavailable }
+            primaryV3Result = v3
+            candidates = [v3.points]
+        } else {
+            candidates = try computeQuestRouteCandidates(
+                waypoints: valhallaWaypoints,
+                packDirectory: resolvedPackDirectory,
+                profile: resolvedProfile,
+                preferences: preferences,
+                maxAlternates: maxAlts
+            )
+        }
 
         let unlocked = Set(allUnlockedCellIDs())
         let effectivePackId = packId ?? resolvedPackDirectory.lastPathComponent
-        var detourCandidate: [RedactedGeoPoint]?
+        var detourV3Result: NativeRouteResult?
         if preferences.optimization == .moreFog,
            let snapshot = demProvider?.rideableHexSnapshot(packId: effectivePackId),
            !snapshot.isEmpty,
@@ -358,19 +579,22 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     detourWaypoints.append(detour.viaCoordinate)
                 }
             }
-            detourCandidate = try? computeQuestRouteCandidates(
-                waypoints: detourWaypoints,
-                packDirectory: resolvedPackDirectory,
-                profile: resolvedProfile,
-                preferences: preferences,
-                maxAlternates: 0
-            ).first
+            if let detourRes = try? routingLock.withLock({
+                try nativeCore.bicycleRouteWithManeuvers(
+                    packDirectory: resolvedPackDirectory,
+                    waypoints: detourWaypoints,
+                    preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                    language: routeLanguage
+                )
+            }), detourRes.points.count >= 2 {
+                detourV3Result = detourRes
+            }
         }
 
         guard let best = ExactWaypointRouteBuilder.selectBestCandidate(
             candidates: candidates,
             preferences: preferences,
-            detourCandidate: detourCandidate,
+            detourCandidate: detourV3Result?.points,
             alreadyUnlockedHexIds: unlocked,
             nativeCore: nativeCore,
             elevationProvider: elevationProvider,
@@ -381,12 +605,37 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         ) else {
             return nil
         }
-        let plannedPoints = best.routePoints.enumerated().map { idx, coord in
-            NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+
+        // INVARIANT: Attach Odin maneuvers ONLY when their geometry matches `best.routePoints` 1:1
+        // and every begin/end shape index is in bounds; otherwise fall back to `[]` (geometric turns).
+        let matchedManeuvers: [NativeOdinManeuver]
+        if let detourRes = detourV3Result, Self.geometriesMatch(detourRes.points, best.routePoints) {
+            matchedManeuvers = Self.validatedOdinManeuvers(detourRes.maneuvers, for: best.routePoints)
+        } else if let primaryRes = primaryV3Result, Self.geometriesMatch(primaryRes.points, best.routePoints) {
+            matchedManeuvers = Self.validatedOdinManeuvers(primaryRes.maneuvers, for: best.routePoints)
+        } else if let primaryCand = candidates.first, Self.geometriesMatch(primaryCand, best.routePoints) {
+            if let fetchedPrimary = try? routingLock.withLock({
+                try nativeCore.bicycleRouteWithManeuvers(
+                    packDirectory: resolvedPackDirectory,
+                    waypoints: valhallaWaypoints,
+                    preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                    language: routeLanguage
+                )
+            }), Self.geometriesMatch(fetchedPrimary.points, best.routePoints) {
+                matchedManeuvers = Self.validatedOdinManeuvers(fetchedPrimary.maneuvers, for: best.routePoints)
+            } else {
+                matchedManeuvers = []
+            }
+        } else {
+            matchedManeuvers = []
         }
-        lock.withLock {
-            currentPlannedRoute = plannedPoints
-        }
+
+        applyExternalPlannedRoute(
+            points: best.routePoints,
+            waypoints: valhallaWaypoints,
+            odinManeuvers: matchedManeuvers,
+            preferences: preferences
+        )
         return best
     }
 
@@ -408,6 +657,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let effectivePackId = packId ?? resolvedPackDirectory.lastPathComponent
         let snapshot = demProvider?.rideableHexSnapshot(packId: effectivePackId) ?? .empty
         let unlocked = Set(allUnlockedCellIDs())
+        let routeLanguage: NativeRouteLanguage = VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
+        var routedResultsByWaypoints: [(points: [RedactedGeoPoint], maneuvers: [NativeOdinManeuver])] = []
         let result = SmartFogLoopGenerator.generateLoop(
             riderOrigin: riderOrigin,
             activePackBBox: activePackBBox,
@@ -429,29 +680,43 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             variantIndex: variantIndex,
             routeBuilder: { [weak self] loopWaypoints in
                 guard let self else { return nil }
-                return try? self.computeQuestRouteCandidates(
-                    waypoints: loopWaypoints,
-                    packDirectory: resolvedPackDirectory,
-                    profile: resolvedProfile,
-                    preferences: preferences,
-                    maxAlternates: 0
-                ).first
+                guard let v3 = try? self.routingLock.withLock({
+                    try self.nativeCore.bicycleRouteWithManeuvers(
+                        packDirectory: resolvedPackDirectory,
+                        waypoints: loopWaypoints,
+                        preferences: preferences.toNative(profile: resolvedProfile, maxAlternates: 0),
+                        language: routeLanguage
+                    )
+                }), v3.points.count >= 2 else {
+                    return nil
+                }
+                routedResultsByWaypoints.append((points: v3.points, maneuvers: v3.maneuvers))
+                return v3.points
             }
         )
         if let result {
-            let plannedPoints = result.routePoints.enumerated().map { idx, coord in
-                NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
-            }
-            lock.withLock {
-                currentPlannedRoute = plannedPoints
-            }
+            let matchedManeuvers: [NativeOdinManeuver] = routedResultsByWaypoints
+                .first(where: { Self.geometriesMatch($0.points, result.routePoints) })
+                .map { Self.validatedOdinManeuvers($0.maneuvers, for: result.routePoints) } ?? []
+            applyExternalPlannedRoute(
+                points: result.routePoints,
+                waypoints: result.candidate.waypoints,
+                odinManeuvers: matchedManeuvers,
+                preferences: preferences
+            )
         }
         return result
     }
 
     public func clearPlannedRoute() {
         lock.withLock {
+            invalidateActiveAutoRerouteLocked()
             currentPlannedRoute = []
+            currentPlannedManeuvers = []
+            currentPlannedRouteCoords = []
+            currentExtractedManeuvers = []
+            currentRouteAlongMeters = nil
+            offRouteEngine.reset()
         }
     }
 
@@ -474,12 +739,39 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         )
     }
 
+    public func setSelectedBikeId(_ bikeId: String?) {
+        let normalized = bikeId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.withLock {
+            selectedBikeId = (normalized?.isEmpty == false) ? normalized : nil
+        }
+    }
+
+    internal func selectedBikeIdSnapshot() -> String? {
+        lock.withLock { selectedBikeId }
+    }
+
     public func activeDefaultBikeId() -> String? {
         if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
             return (bikes.first(where: \.isDefault) ?? bikes.first)?.id
         }
         return lock.withLock {
             (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.id
+        }
+    }
+
+    public func activeBikeIdForRide(preferredBikeId: String? = nil) -> String? {
+        let requestedId = preferredBikeId ?? lock.withLock { activeRideBikeId ?? selectedBikeId }
+        if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
+            if let requestedId, let matched = bikes.first(where: { $0.id == requestedId }) {
+                return matched.id
+            }
+            return (bikes.first(where: \.isDefault) ?? bikes.first)?.id
+        }
+        return lock.withLock {
+            if let requestedId, let matched = cachedBikes.first(where: { $0.id == requestedId }) {
+                return matched.id
+            }
+            return (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.id
         }
     }
 
@@ -490,11 +782,18 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func activeBikeProfile() -> BikeValhallaProfile {
+        let requestedId = lock.withLock { activeRideBikeId ?? selectedBikeId }
         if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
+            if let requestedId, let matched = bikes.first(where: { $0.id == requestedId }) {
+                return matched.valhallaProfile
+            }
             return (bikes.first(where: \.isDefault) ?? bikes.first)?.valhallaProfile ?? lock.withLock { fallbackRidingStyle }
         }
         return lock.withLock {
-            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? fallbackRidingStyle
+            if let requestedId, let matched = cachedBikes.first(where: { $0.id == requestedId }) {
+                return matched.bike.valhallaProfile
+            }
+            return (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? fallbackRidingStyle
         }
     }
 
@@ -618,6 +917,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             let updated = try persistence.listBikesWithMileageSync()
             let (storeRef, revision) = lock.withLock { () -> (TraVerseUiStore?, UInt64) in
                 cachedBikes = updated
+                if selectedBikeId == id { selectedBikeId = nil }
+                if activeRideBikeId == id { activeRideBikeId = nil }
                 garageRevision &+= 1
                 return (store, garageRevision)
             }
@@ -678,6 +979,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             let updated = try persistence.listBikesWithMileageSync()
             let (storeRef, revision) = lock.withLock { () -> (TraVerseUiStore?, UInt64) in
                 cachedBikes = updated
+                if selectedBikeId == id { selectedBikeId = nil }
+                if activeRideBikeId == id { activeRideBikeId = nil }
                 garageRevision &+= 1
                 return (store, garageRevision)
             }
@@ -820,7 +1123,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     @discardableResult
-    public func persistRecoveredRideSync(_ ride: RecoveredWalRide, title: String?, questId: String? = nil) throws -> AtlasMainRideRecord {
+    public func persistRecoveredRideSync(
+        _ ride: RecoveredWalRide,
+        title: String?,
+        questId: String? = nil,
+        bikeId: String? = nil
+    ) throws -> AtlasMainRideRecord {
         let res7Parents = try Set(ride.unlockedCells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
         let effectiveClassification: NativeTrackClassification?
         if let existing = ride.classification {
@@ -833,7 +1141,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let record = AtlasMainRideRecord(
             rideId: ride.rideId,
             riderId: riderID,
-            bikeId: activeDefaultBikeId(),
+            bikeId: activeBikeIdForRide(preferredBikeId: bikeId),
             questId: questId,
             title: title,
             startedAtMs: ride.startedAtMs,
@@ -966,12 +1274,52 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         guard !shouldIgnore else { return }
 
         let cell = try? nativeCore.latLngToCell(lat: point.lat, lon: point.lon, resolution: 10)
-        let (distance, elapsedMs, hexCount, storeRef): (Double, Int64, Int, TraVerseUiStore?) = lock.withLock {
+        let cellCenter: (lat: Double, lon: Double)? = cell.flatMap { try? nativeCore.cellToLatLng($0) }
+        let cellParent: UInt64? = cell.flatMap { try? nativeCore.cellToParent($0, resolution: 7) }
+        let currentLocation = RedactedGeoPoint(latDeg: point.lat, lonDeg: point.lon)
+        let speedMps: Double? = (point.speed.isFinite && point.speed >= 0) ? Double(point.speed) : nil
+        let accuracyM: Double? = (point.accuracy.isFinite && point.accuracy >= 0) ? Double(point.accuracy) : nil
+        let nowMs = point.timestampMs > 0 ? point.timestampMs : Int64(Date().timeIntervalSince1970 * 1_000.0)
+
+        struct LiveFixDispatch {
+            let distance: Double
+            let elapsedMs: Int64
+            let elevationGainMeters: Double
+            let hexCount: Int
+            let currentSpeedMps: Double?
+            let isAutoPaused: Bool
+            let liveSessionCells: [FogCellInput]?
+            let liveTrack: [RedactedGeoPoint]?
+            let rerouteRequest: (waypoints: [RedactedGeoPoint], optimization: TraVerseRouteOptimization, packDir: URL)?
+            let storeRef: TraVerseUiStore?
+        }
+
+        let dispatch: LiveFixDispatch = lock.withLock {
             guard !isPaused else {
-                return (activeDistanceMeters, activeElapsedMs, activeCells.subtracting(rideBaselineCells).count, nil)
+                return LiveFixDispatch(
+                    distance: activeDistanceMeters,
+                    elapsedMs: activeElapsedMs,
+                    elevationGainMeters: activeElevationGainMeters,
+                    hexCount: activeCells.subtracting(rideBaselineCells).count,
+                    currentSpeedMps: 0.0,
+                    isAutoPaused: false,
+                    liveSessionCells: nil,
+                    liveTrack: nil,
+                    rerouteRequest: nil,
+                    storeRef: nil
+                )
             }
+
+            // 1. Pocket-safe Auto-Pause state machine (runs inside 1 Hz background location callback).
+            let pauseTick = autoPauseDetector.onFix(
+                coordinate: currentLocation,
+                speedMps: speedMps,
+                nowMs: nowMs
+            )
+            let autoPaused = pauseTick.state == .autoPaused
+
             // INVARIANT: Match wal.cpp gap-break rule (defaultGapBreakMs = 30s) so live HUD metrics never jump across tunnels and drop on WAL finalization.
-            if let prev = lastFix, prev.segment == point.segment {
+            if !autoPaused, let prev = lastFix, prev.segment == point.segment {
                 let isContinuous = point.timestampMs >= prev.timestampMs
                     && (UInt64(bitPattern: point.timestampMs) &- UInt64(bitPattern: prev.timestampMs)) <= LiveWalRideRecorder.defaultGapBreakMs
                 if isContinuous {
@@ -979,25 +1327,259 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                         lat1: prev.lat, lon1: prev.lon,
                         lat2: point.lat, lon2: point.lon
                     )
-                    activeElapsedMs += point.timestampMs - prev.timestampMs
+                    activeElapsedMs += max(0, pauseTick.activeDurationDeltaMs > 0 ? pauseTick.activeDurationDeltaMs : (point.timestampMs - prev.timestampMs))
+                }
+            }
+            if !autoPaused {
+                let resolvedAlt: Double? = point.altitude.isFinite
+                    ? Double(point.altitude)
+                    : elevationProvider?(point.lat, point.lon)
+                if let resolvedAlt, resolvedAlt.isFinite {
+                    if let prevAlt = lastValidAltitudeMeters, resolvedAlt > prevAlt + 1.5 {
+                        activeElevationGainMeters += (resolvedAlt - prevAlt)
+                        lastValidAltitudeMeters = resolvedAlt
+                    } else if lastValidAltitudeMeters == nil || resolvedAlt < (lastValidAltitudeMeters! - 1.5) {
+                        lastValidAltitudeMeters = resolvedAlt
+                    }
+                }
+                if liveSessionTrackPoints.isEmpty
+                    || LiveLocationFixFilter.haversineMeters(
+                        lat1: liveSessionTrackPoints.last!.latDeg,
+                        lon1: liveSessionTrackPoints.last!.lonDeg,
+                        lat2: currentLocation.latDeg,
+                        lon2: currentLocation.lonDeg
+                    ) >= 4.0 {
+                    liveSessionTrackPoints.append(currentLocation)
                 }
             }
             lastFix = point
-            if let cell {
-                activeCells.insert(cell)
+
+            var newlyAddedCell = false
+            if let cell, activeCells.insert(cell).inserted {
+                if !rideBaselineCells.contains(cell), let center = cellCenter, let parent = cellParent {
+                    liveSessionCellInputs.append(
+                        FogCellInput(cellId: cell, parentBucketId: parent, centerLat: center.lat, centerLon: center.lon)
+                    )
+                    newlyAddedCell = true
+                }
             }
-            return (activeDistanceMeters, activeElapsedMs, activeCells.subtracting(rideBaselineCells).count, store)
-        }
-        guard let storeRef else { return }
-        let currentLocation = RedactedGeoPoint(latDeg: point.lat, lonDeg: point.lon)
-        Task { @MainActor in
-            storeRef.handleLiveWalFixRecorded(
-                distanceMeters: distance,
-                elapsedMs: elapsedMs,
-                newHexCount: hexCount,
-                currentLocation: currentLocation
+
+            // Throttle live HUD fog-corridor overlay every 1-2 newly unlocked hexes.
+            let shouldPushLiveCells = newlyAddedCell && (liveSessionCellInputs.count - lastPublishedLiveCellCount >= 1)
+            if shouldPushLiveCells {
+                lastPublishedLiveCellCount = liveSessionCellInputs.count
+            }
+
+            // 2. Pocket-safe Off-Route Auto-Reroute evaluation directly in 1 Hz callback.
+            var rerouteRequest: (waypoints: [RedactedGeoPoint], optimization: TraVerseRouteOptimization, packDir: URL)?
+            if !autoPaused,
+               currentPlannedRouteCoords.count >= 2,
+               let packDir = installedPackDirectory,
+               let progress = RouteManeuverExtractor.computeProgress(
+                   location: currentLocation,
+                   routePoints: currentPlannedRouteCoords,
+                   maneuvers: currentExtractedManeuvers,
+                   previousAlongRouteMeters: currentRouteAlongMeters
+               ) {
+                currentRouteAlongMeters = progress.alongRouteMeters
+                let decision = offRouteEngine.evaluate(
+                    riderCoordinate: currentLocation,
+                    crossTrackMeters: progress.crossTrackMeters,
+                    alongRouteMeters: progress.alongRouteMeters,
+                    horizontalAccuracyMeters: accuracyM,
+                    speedMps: speedMps,
+                    nowMs: nowMs
+                )
+                if case .triggerReroute(let remainingWaypoints, let preferredOpt) = decision {
+                    offRouteEngine.markRerouteStarted()
+                    rerouteRequest = (remainingWaypoints, preferredOpt, packDir)
+                }
+            }
+
+            return LiveFixDispatch(
+                distance: activeDistanceMeters,
+                elapsedMs: activeElapsedMs,
+                elevationGainMeters: activeElevationGainMeters,
+                hexCount: activeCells.subtracting(rideBaselineCells).count,
+                currentSpeedMps: autoPaused ? 0.0 : speedMps,
+                isAutoPaused: autoPaused,
+                liveSessionCells: shouldPushLiveCells ? liveSessionCellInputs : nil,
+                liveTrack: liveSessionTrackPoints.count >= 2 ? liveSessionTrackPoints : nil,
+                rerouteRequest: rerouteRequest,
+                storeRef: store
             )
         }
+
+        if let req = dispatch.rerouteRequest {
+            executePocketAutoReroute(
+                remainingWaypoints: req.waypoints,
+                preferredOptimization: req.optimization,
+                packDirectory: req.packDir,
+                nowMs: nowMs,
+                storeRef: dispatch.storeRef
+            )
+        }
+
+        guard let storeRef = dispatch.storeRef else { return }
+        Task { @MainActor in
+            storeRef.handleLiveWalFixRecorded(
+                distanceMeters: dispatch.distance,
+                elapsedMs: dispatch.elapsedMs,
+                newHexCount: dispatch.hexCount,
+                currentLocation: currentLocation,
+                currentSpeedMps: dispatch.currentSpeedMps,
+                isAutoPaused: dispatch.isAutoPaused,
+                elevationGainMeters: dispatch.elevationGainMeters,
+                liveSessionCells: dispatch.liveSessionCells,
+                liveTrackPoints: dispatch.liveTrack
+            )
+        }
+    }
+
+    @discardableResult
+    internal func triggerPocketAutoRerouteForTesting(
+        remainingWaypoints: [RedactedGeoPoint],
+        preferredOptimization: TraVerseRouteOptimization = .fastest,
+        packDirectory: URL,
+        nowMs: Int64
+    ) -> Task<Void, Never>? {
+        let storeRef = lock.withLock { store }
+        return executePocketAutoReroute(
+            remainingWaypoints: remainingWaypoints,
+            preferredOptimization: preferredOptimization,
+            packDirectory: packDirectory,
+            nowMs: nowMs,
+            storeRef: storeRef
+        )
+    }
+
+    @discardableResult
+    private func executePocketAutoReroute(
+        remainingWaypoints: [RedactedGeoPoint],
+        preferredOptimization: TraVerseRouteOptimization,
+        packDirectory: URL,
+        nowMs: Int64,
+        storeRef: TraVerseUiStore?
+    ) -> Task<Void, Never>? {
+        let expectedPackPath = packDirectory.standardizedFileURL.path
+        let expectedGeneration: UInt64 = lock.withLock {
+            guard isRideSessionActive,
+                  installedPackDirectory?.standardizedFileURL.path == expectedPackPath else {
+                return 0
+            }
+            navigationSessionGeneration &+= 1
+            activeAutoRerouteTask?.cancel()
+            activeAutoRerouteTask = nil
+            return navigationSessionGeneration
+        }
+        guard expectedGeneration != 0 else { return nil }
+
+        if let storeRef {
+            Task { @MainActor in
+                guard self.isRerouteGenerationStillCurrent(expectedGeneration, expectedPackPath: expectedPackPath) else { return }
+                storeRef.handleAutoRerouteStarted()
+            }
+        }
+        let profile = activeBikeProfile()
+        let prefs = TraVerseRoutingPreferences(
+            roadPreference: lock.withLock { currentRoutingPreferences.roadPreference },
+            optimization: preferredOptimization
+        )
+        let rerouteTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            do {
+                let result: NativeRouteResult = try self.routingLock.withLock {
+                    try self.nativeCore.bicycleRouteWithManeuvers(
+                        packDirectory: packDirectory,
+                        waypoints: remainingWaypoints,
+                        preferences: prefs.toNative(profile: profile, maxAlternates: 0),
+                        language: VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
+                    )
+                }
+                guard !Task.isCancelled else { return }
+                guard result.points.count >= 2 else {
+                    throw NativeCoreBridgeError.unavailable
+                }
+                let planned = result.points.enumerated().map { idx, coord in
+                    NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+                }
+                let safeManeuvers = Self.validatedOdinManeuvers(result.maneuvers, for: result.points)
+                let extracted: [RouteManeuver] = !safeManeuvers.isEmpty
+                    ? RouteManeuverExtractor.extractFromOdin(safeManeuvers, routePoints: result.points)
+                    : RouteManeuverExtractor.extractFromPoints(result.points)
+                let effectiveWaypoints = remainingWaypoints.count >= 2
+                    ? remainingWaypoints
+                    : [result.points[0], result.points[result.points.count - 1]]
+
+                // INVARIANT: Verify generation, active ride, and pack identity atomically before mutating runtime state.
+                let applied: Bool = self.lock.withLock {
+                    guard self.isRideSessionActive,
+                          self.navigationSessionGeneration == expectedGeneration,
+                          self.installedPackDirectory?.standardizedFileURL.path == expectedPackPath else {
+                        return false
+                    }
+                    self.currentPlannedRoute = planned
+                    self.currentPlannedRouteCoords = result.points
+                    self.currentPlannedManeuvers = safeManeuvers
+                    self.currentExtractedManeuvers = extracted
+                    self.currentRouteAlongMeters = nil
+                    self.currentRoutingPreferences = prefs
+                    self.offRouteEngine.markRerouteSucceeded(
+                        nowMs: nowMs,
+                        newWaypoints: effectiveWaypoints,
+                        newRoutePoints: result.points
+                    )
+                    self.activeAutoRerouteTask = nil
+                    return true
+                }
+                guard applied, !Task.isCancelled else { return }
+                if let storeRef {
+                    let distMeters = result.distanceMeters > 0
+                        ? result.distanceMeters
+                        : (QuestRouteMetricsCalculator.remainingDistanceMeters(from: nil, along: result.points, fallbackTotalMeters: 0.0) ?? 0.0)
+                    await MainActor.run {
+                        guard !Task.isCancelled,
+                              self.isRerouteGenerationStillCurrent(expectedGeneration, expectedPackPath: expectedPackPath),
+                              storeRef.activeRide.isRideActive else {
+                            return
+                        }
+                        storeRef.handleAutoRerouteSucceeded(
+                            routePoints: result.points,
+                            odinManeuvers: safeManeuvers,
+                            totalDistanceMeters: distMeters
+                        )
+                    }
+                }
+            } catch {
+                let stillCurrent: Bool = self.lock.withLock {
+                    guard self.isRideSessionActive,
+                          self.navigationSessionGeneration == expectedGeneration,
+                          self.installedPackDirectory?.standardizedFileURL.path == expectedPackPath else {
+                        return false
+                    }
+                    self.offRouteEngine.markRerouteFailed(nowMs: nowMs)
+                    self.activeAutoRerouteTask = nil
+                    return true
+                }
+                guard stillCurrent, !Task.isCancelled, let storeRef else { return }
+                await MainActor.run {
+                    guard !Task.isCancelled,
+                          self.isRerouteGenerationStillCurrent(expectedGeneration, expectedPackPath: expectedPackPath),
+                          storeRef.activeRide.isRideActive else {
+                        return
+                    }
+                    storeRef.handleAutoRerouteFailed()
+                }
+            }
+        }
+        lock.withLock {
+            if navigationSessionGeneration == expectedGeneration {
+                activeAutoRerouteTask = rerouteTask
+            } else {
+                rerouteTask.cancel()
+            }
+        }
+        return rerouteTask
     }
 
     public func notifyAuthorizationChanged(_ status: LocationAuthorizationStatus, accuracy: LocationAccuracyLevel) {
@@ -1039,27 +1621,44 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return trimmed.isEmpty ? nil : trimmed
         }
         lock.withLock {
+            invalidateActiveAutoRerouteLocked()
+            isRideSessionActive = true
             unlockedCells.formUnion(persisted)
             rideBaselineCells = unlockedCells
             activeRideTitle = title
             activeRideQuestId = normalizedQuestId
+            activeRideBikeId = selectedBikeId
             isPaused = false
             lastFix = nil
             activeDistanceMeters = 0
             activeElapsedMs = 0
+            lastFinalizedActiveElapsedMs = 0
+            activeElevationGainMeters = 0
+            lastValidAltitudeMeters = nil
             activeCells.removeAll()
+            liveSessionCellInputs.removeAll()
+            liveSessionTrackPoints.removeAll()
+            lastPublishedLiveCellCount = 0
+            currentRouteAlongMeters = nil
+            autoPauseDetector.reset()
         }
         return true
     }
 
     @discardableResult
     public func finalizeActiveRideFromWal() -> RecoveredWalRide? {
-        let (storeRef, rideTitle, rideQuestId, pauseControllerRef) = lock.withLock {
+        let (storeRef, rideTitle, rideQuestId, rideBikeId, pauseControllerRef, sessionActiveElapsedMs) = lock.withLock {
+            invalidateActiveAutoRerouteLocked()
+            isRideSessionActive = false
             isPaused = false
             lastFix = nil
             let capturedQuestId = activeRideQuestId
+            let capturedBikeId = activeRideBikeId ?? selectedBikeId
+            let capturedElapsedMs = activeElapsedMs
+            lastFinalizedActiveElapsedMs = capturedElapsedMs
             activeRideQuestId = nil
-            return (store, activeRideTitle, capturedQuestId, pauseController)
+            activeRideBikeId = nil
+            return (store, activeRideTitle, capturedQuestId, capturedBikeId, pauseController, capturedElapsedMs)
         }
         let activeRideId = walRecorder.currentRideId
         // INVARIANT: ADR-003 §2.3 — keep WAL intact during recovery; delete WAL only after main.sqlite commit succeeds.
@@ -1086,7 +1685,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
 
         do {
-            _ = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId)
+            _ = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId, bikeId: rideBikeId)
         } catch {
             pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
@@ -1108,7 +1707,11 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 distanceMeters: recovered.distanceMeters,
                 newHexCount: sessionNewHexCount
             )
-            storeRef?.applyRecoveredWalRide(recovered)
+            storeRef?.applyRecoveredWalRide(
+                recovered,
+                sessionNewHexCount: sessionNewHexCount,
+                activeDurationMs: sessionActiveElapsedMs > 0 ? sessionActiveElapsedMs : nil
+            )
         }
         return recovered
     }
@@ -1252,11 +1855,18 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 )
                 // INVARIANT: Commit override to main.sqlite BEFORE mutating unlockedCells or disabling retry UI.
                 _ = try persistRecoveredRideSync(updated, title: title, questId: questId)
-                lock.withLock {
+                let (sessionNewCount, capturedElapsedMs) = lock.withLock { () -> (Int, Int64?) in
                     _lastDescentOverrideError = nil
+                    let newCount = Set(updated.unlockedCells).subtracting(rideBaselineCells).count
+                    let elapsed = lastFinalizedActiveElapsedMs > 0 ? lastFinalizedActiveElapsedMs : nil
+                    return (newCount, elapsed)
                 }
                 Task { @MainActor in
-                    storeRef?.applyRecoveredWalRide(updated)
+                    storeRef?.applyRecoveredWalRide(
+                        updated,
+                        sessionNewHexCount: sessionNewCount,
+                        activeDurationMs: capturedElapsedMs
+                    )
                 }
             } catch {
                 let message = Self.descentOverrideFailureMessage(for: error)

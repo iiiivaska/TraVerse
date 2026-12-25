@@ -63,7 +63,8 @@ private final class TraVerseAppController: ObservableObject {
     private static let onboardingCompletedKey = "traverse.onboarding.completed.v1"
     private static let riderIdKey = "traverse.local.rider_id.v1"
     private static let manuallySelectedPackIdKey = "traverse.region_pack.manually_selected_id.v1"
-    private static let defaultPackId = "ru-mow-moscow-center"
+    // B2: Never default to legacy "ru-mow-moscow-center" — use active installed pack or preferred full pack only when none installed.
+    private static let defaultPackId = RegionPackCatalogSelector.preferredFullMoscowPackId
 
     @Published private(set) var store: TraVerseUiStore?
     @Published private(set) var startupError: String?
@@ -197,7 +198,17 @@ private final class TraVerseAppController: ObservableObject {
         )
 
         let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: paths.regionPacksDirectoryURL)
-        let persistedManualPackId = UserDefaults.standard.string(forKey: Self.manuallySelectedPackIdKey)
+        #if DEBUG
+        let qaPackIdOverride: String? = {
+            let args = ProcessInfo.processInfo.arguments
+            guard let idx = args.firstIndex(of: "--qa-pack"), idx + 1 < args.count else { return nil }
+            let candidate = args[idx + 1]
+            return RegionPackPathValidator.isValidPackID(candidate) ? candidate : nil
+        }()
+        #else
+        let qaPackIdOverride: String? = nil
+        #endif
+        let persistedManualPackId = qaPackIdOverride ?? UserDefaults.standard.string(forKey: Self.manuallySelectedPackIdKey)
             .flatMap { RegionPackPathValidator.isValidPackID($0) ? $0 : nil }
         let installedPack = RegionPackCatalogSelector.resolveInitialInstalledPackDirectory(
             installedDirectories: installedDirs,
@@ -206,7 +217,7 @@ private final class TraVerseAppController: ObservableObject {
         )
         if let persistedManualPackId, installedDirs.contains(where: { $0.lastPathComponent == persistedManualPackId }) {
             self.manuallySelectedPackId = persistedManualPackId
-        } else if persistedManualPackId != nil {
+        } else if persistedManualPackId != nil, qaPackIdOverride == nil {
             UserDefaults.standard.removeObject(forKey: Self.manuallySelectedPackIdKey)
             self.manuallySelectedPackId = nil
         }
@@ -530,6 +541,69 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onDeletePrivacyZone = { [weak bridge] zoneId in
             bridge?.deletePrivacyZone(zoneId: zoneId) ?? false
         }
+        uiStore.onEnsureGazetteerReady = { [weak bridge] in
+            guard let bridge else { return false }
+            return await Task.detached(priority: .utility) {
+                bridge.ensureGazetteerEngine().entryCount > 0
+            }.value
+        }
+        uiStore.onSearchOfflineGazetteer = { [weak bridge, weak nativeCore] query, cameraCenter in
+            guard let bridge else { return [] }
+            let engine = bridge.ensureGazetteerEngine()
+            let unlocked = Set(bridge.allUnlockedCellIDs())
+            return engine.search(
+                query: query,
+                cameraCenter: cameraCenter,
+                exploredResolver: { coord in
+                    guard let cell = try? nativeCore?.latLngToCell(lat: coord.latDeg, lon: coord.lonDeg, resolution: 10) else {
+                        return nil
+                    }
+                    return unlocked.contains(cell)
+                }
+            )
+        }
+        uiStore.onSaveSavedRoute = { [weak bridge] record, originSource in
+            try bridge?.saveSavedRoute(record, originSource: originSource)
+        }
+        uiStore.onListSavedRoutes = { [weak bridge] packId in
+            (try? bridge?.listSavedRoutes(regionPackId: packId)) ?? []
+        }
+        uiStore.onSetSavedRouteFavorite = { [weak bridge] id, isFav in
+            (try? bridge?.setSavedRouteFavorite(id: id, isFavorite: isFav)) ?? false
+        }
+        uiStore.onTouchSavedRouteUsed = { [weak bridge] id in
+            (try? bridge?.touchSavedRouteUsed(id: id)) ?? false
+        }
+        uiStore.onRenameSavedRoute = { [weak bridge] id, title in
+            (try? bridge?.renameSavedRoute(id: id, title: title)) ?? false
+        }
+        uiStore.onDeleteSavedRoute = { [weak bridge] id in
+            (try? bridge?.deleteSavedRoute(id: id)) ?? false
+        }
+        uiStore.onApplyExternalPlannedRoute = { [weak bridge] points, waypoints, maneuvers, prefs in
+            bridge?.applyExternalPlannedRoute(
+                points: points,
+                waypoints: waypoints,
+                odinManeuvers: maneuvers,
+                preferences: prefs
+            )
+        }
+        uiStore.onPlannedRouteManeuvers = { [weak bridge] in
+            bridge?.plannedRouteManeuvers() ?? []
+        }
+        uiStore.onLoadRideSilhouettes = { [weak bridge] in
+            guard let bridge else { return [:] }
+            return try await Task.detached(priority: .utility) {
+                try bridge.loadRideSilhouettes()
+            }.value
+        }
+        uiStore.onSetAutoPauseEnabled = { [weak bridge] enabled in
+            bridge?.setAutoPauseEnabled(enabled)
+        }
+        bridge.setAutoPauseEnabled(uiStore.activeRide.isAutoPauseEnabled)
+        uiStore.onSelectActiveGarageBike = { [weak bridge] bikeId in
+            bridge?.setSelectedBikeId(bikeId)
+        }
         syncRegionPackManagerState(for: uiStore)
 
         let restoredPersistedZones = bridge.persistedZonesSnapshot()
@@ -557,17 +631,20 @@ private final class TraVerseAppController: ObservableObject {
         }
         uiStore.postRide.activePrivacyZoneCount = restoredZones.count
         uiStore.postRide.privacyZoneRadiusMeters = restoredPersistedZones.map { Int($0.radiusMeters.rounded()) }.max()
-        uiStore.atlasMap.activePackName = RegionPackDisplayNameResolver.localizedName(packId: Self.defaultPackId)
+        let initialDisplayPackId = installedPack?.lastPathComponent ?? Self.defaultPackId
+        let initialLocalizedPackName = RegionPackDisplayNameResolver.localizedName(packId: initialDisplayPackId)
+        uiStore.atlasMap.activePackName = initialLocalizedPackName
         if installedPack == nil {
             uiStore.atlasMap.activePackSizeLabel = "—"
         }
-        uiStore.atlasMap.locationTitle = RegionPackDisplayNameResolver.localizedName(packId: Self.defaultPackId)
+        uiStore.atlasMap.locationTitle = initialLocalizedPackName
 
         uiStore.onOnboardingRidingStyleChanged = { [weak bridge] profile in
             bridge?.updateFallbackRidingStyle(profile)
         }
         bridge.updateFallbackRidingStyle(uiStore.selectedOnboardingRidingStyle)
         uiStore.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        bridge.setSelectedBikeId(uiStore.bikeGarage.selectedBikeId)
         await refreshDatabaseSummary(for: uiStore)
 
         if let installedPack {
@@ -638,6 +715,10 @@ private final class TraVerseAppController: ObservableObject {
                 store.navigate(to: store.preferredAtlasRoute)
                 mapProvider?.debugInitialZoomLevel = 13.5
                 store.setManualRouteBuilderActive(true)
+                store.atlasMap.isRouteBuilderElevationExpanded = true
+                store.atlasMap.reliefElevationSamplesMeters = [128, 134, 146, 152, 141, 138, 164, 172, 158, 144, 139, 148]
+                store.atlasMap.reliefElevationGainText = "+142 м"
+                store.atlasMap.reliefPeakLabel = "172 м"
                 let sampleCoords: [RedactedGeoPoint] = [
                     RedactedGeoPoint(latDeg: 55.7528, lonDeg: 37.6075),
                     RedactedGeoPoint(latDeg: 55.7595, lonDeg: 37.6185),
@@ -646,28 +727,171 @@ private final class TraVerseAppController: ObservableObject {
                 for pt in sampleCoords {
                     store.handleExactRouteMapTap(at: pt)
                 }
+                store.scrubElevationProfile(fraction: 0.62)
+            case "saved-routes":
+                store.navigate(to: store.preferredAtlasRoute)
+                store.selectActiveSheetTab(.savedRoutes)
+                if store.atlasMap.savedRoutes.isEmpty {
+                    let samplePts = [
+                        RedactedGeoPoint(latDeg: 55.7510, lonDeg: 37.6100),
+                        RedactedGeoPoint(latDeg: 55.7590, lonDeg: 37.6240),
+                        RedactedGeoPoint(latDeg: 55.7540, lonDeg: 37.6380),
+                    ]
+                    if let r1 = try? SavedRouteRecord(
+                        title: "Набережные Москвы · Вечерний круг",
+                        regionPackId: store.regionPackManager.activePackId ?? RegionPackCatalogSelector.preferredFullMoscowPackId,
+                        encodedPolyline6: Polyline6Codec.encode(samplePts),
+                        waypointsJson: SavedRouteRecord.encodeWaypointsJson([samplePts[0], samplePts[2]]),
+                        distanceMeters: 22_400,
+                        elevationGainMeters: 165,
+                        estimatedMinutes: 68,
+                        bikeProfile: "GRAVEL",
+                        roadPreference: "BIKE_PATHS_QUIET",
+                        routeOptimization: "MORE_FOG",
+                        isLoop: true,
+                        isFavorite: true,
+                        sourceKind: SavedRouteRecord.sourceSmartLoop
+                    ), let r2 = try? SavedRouteRecord(
+                        title: "Лосиный остров · GPX трек",
+                        regionPackId: store.regionPackManager.activePackId ?? RegionPackCatalogSelector.preferredFullMoscowPackId,
+                        encodedPolyline6: Polyline6Codec.encode(samplePts),
+                        waypointsJson: SavedRouteRecord.encodeWaypointsJson([samplePts[0], samplePts[2]]),
+                        distanceMeters: 31_800,
+                        elevationGainMeters: 210,
+                        estimatedMinutes: 94,
+                        bikeProfile: "GRAVEL",
+                        roadPreference: "MIXED_TRAILS",
+                        routeOptimization: "FASTEST",
+                        isLoop: false,
+                        isFavorite: false,
+                        sourceKind: SavedRouteRecord.sourceGpxImport
+                    ) {
+                        try? runtimeBridge?.saveSavedRoute(r1, originSource: "NATIVE_GPS")
+                        try? runtimeBridge?.saveSavedRoute(r2, originSource: SavedRouteRecord.sourceGpxImport)
+                        store.refreshSavedRoutes()
+                    }
+                }
+            case "offline-search":
+                store.navigate(to: store.preferredAtlasRoute)
+                store.atlasMap.offlineSearchQuery = "Твер"
+                let demoEntries: [GazetteerEntry] = [
+                    GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7652, lonDeg: 37.6048), nameRu: "Тверская улица"),
+                    GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7604, lonDeg: 37.6022), nameRu: "Тверской бульвар"),
+                    GazetteerEntry(kind: .park, coordinate: RedactedGeoPoint(latDeg: 55.7745, lonDeg: 37.6115), nameRu: "Екатерининский парк"),
+                    GazetteerEntry(kind: .water, coordinate: RedactedGeoPoint(latDeg: 55.7445, lonDeg: 37.6165), nameRu: "Москва-река"),
+                ]
+                let engine = OfflineGazetteerSearchEngine(entries: demoEntries)
+                let results = engine.search(
+                    query: "Твер",
+                    cameraCenter: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
+                    exploredResolver: { pt in pt.latDeg > 55.762 }
+                )
+                if store.atlasMap.offlineSearchResults.isEmpty {
+                    store.atlasMap.offlineSearchResults = results
+                }
             case "hud":
+                let hudRoutePts: [RedactedGeoPoint] = [
+                    RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
+                    RedactedGeoPoint(latDeg: 55.7570, lonDeg: 37.6173),
+                    RedactedGeoPoint(latDeg: 55.7570, lonDeg: 37.6190),
+                    RedactedGeoPoint(latDeg: 55.7580, lonDeg: 37.6190),
+                ]
+                let hudOdin: [NativeOdinManeuver] = [
+                    NativeOdinManeuver(
+                        type: .right,
+                        beginShapeIndex: 1,
+                        endShapeIndex: 2,
+                        roundaboutExitCount: 0,
+                        lengthMeters: 133,
+                        timeSeconds: 20,
+                        streetName: "улица Охотный Ряд",
+                        instruction: "Направо · улица Охотный Ряд"
+                    ),
+                    NativeOdinManeuver(
+                        type: .left,
+                        beginShapeIndex: 2,
+                        endShapeIndex: 3,
+                        roundaboutExitCount: 0,
+                        lengthMeters: 111,
+                        timeSeconds: 18,
+                        streetName: "Большая Дмитровка",
+                        instruction: "Налево · Большая Дмитровка"
+                    ),
+                ]
+                store.setActiveQuestRoute(hudRoutePts, totalDistanceMeters: 18_400, odinManeuvers: hudOdin)
                 store.activeRide = ActiveRideHudUiSnapshot(
                     phase: .recording,
                     elapsedFormatted: "00:42:18",
                     distanceKmFormatted: "18.4",
-                    avgSpeedKmhFormatted: "28.4",
+                    avgSpeedKmhFormatted: "26.1",
+                    liveSpeedKmhFormatted: "28.4",
                     newHexesFormatted: "14",
                     toQuestGoalKmFormatted: "6.2",
                     progressFraction: 0.72,
                     targetDurationLabel: "60 мин",
-                    maneuverDistanceText: "Через 220 м",
-                    maneuverInstructionText: "Направо на Фрунзенскую набережную",
+                    maneuverDistanceText: "130 м",
+                    maneuverInstructionText: "Направо · улица Охотный Ряд",
                     maneuverIcon: .turnRight,
                     isScreenLocked: false,
                     isVoiceGuidanceEnabled: true,
                     isGpsSignalLost: false,
-                    currentGradePercent: 6.4,
+                    currentGradePercent: 5.4,
                     climbRemainingMeters: 340,
-                    hasActivePlannedRoute: true
+                    hasActivePlannedRoute: true,
+                    roundaboutExitCount: 0,
+                    thenManeuverText: "Затем налево · 110 м",
+                    thenManeuverIcon: .turnLeft,
+                    isRerouting: false,
+                    isAutoPaused: true,
+                    isAutoPauseEnabled: true,
+                    elevationGainMeters: 185.0
                 )
                 let isVice = store.visualThemeSelection == .vice
                 store.navigate(to: isVice ? .rideHudActiveNight : .rideHudActiveSunlight)
+            case "post-ride":
+                store.postRide = PostRideSummaryUiSnapshot(
+                    acceptedDistanceKm: "24.6",
+                    acceptedHexCount: 38,
+                    quarantinedSegmentCount: 0,
+                    canOverrideDescent: false,
+                    integrity: .clean,
+                    isSocialShareEligible: true,
+                    activePrivacyZoneCount: 1,
+                    districtSummaryTitle: "Москва · Открыто 19,2%",
+                    postcardHeroHexes: 38,
+                    privacyZoneName: "Дом",
+                    privacyZoneRadiusMeters: 500,
+                    rideTitle: "Набережные и Китай-Город",
+                    selectedBikeId: store.bikeGarage.selectedBikeId ?? store.bikeGarage.bikes.first?.id,
+                    durationFormatted: "01:12",
+                    elevationGainMeters: 215.0,
+                    cityPercentBeforeTenths: 18.9,
+                    cityPercentAfterTenths: 19.2,
+                    overdueMaintenanceMessage: "Пора смазать цепь · Canyon Grizl CF 7",
+                    postcardThemePreset: .cube
+                )
+                store.navigate(to: .postRideAntiCheat)
+            case "postcard":
+                store.postRide = PostRideSummaryUiSnapshot(
+                    acceptedDistanceKm: "24.6",
+                    acceptedHexCount: 38,
+                    quarantinedSegmentCount: 0,
+                    canOverrideDescent: false,
+                    integrity: .clean,
+                    isSocialShareEligible: true,
+                    activePrivacyZoneCount: 1,
+                    districtSummaryTitle: "Москва · Открыто 19,2%",
+                    postcardHeroHexes: 38,
+                    privacyZoneName: "Дом",
+                    privacyZoneRadiusMeters: 500,
+                    rideTitle: "Набережные и Китай-Город",
+                    durationFormatted: "01:12",
+                    elevationGainMeters: 215.0,
+                    cityPercentBeforeTenths: 18.9,
+                    cityPercentAfterTenths: 19.2,
+                    postcardThemePreset: store.visualThemeSelection == .vice ? .vice : .cube
+                )
+                store.navigate(to: .postRideShareCard)
             case "garage":
                 store.selectTab(.garage)
             case "garage-edit":
@@ -1132,7 +1356,8 @@ private final class TraVerseAppController: ObservableObject {
             store.atlasMap.activePackVersion = match.epoch
             store.atlasMap.locationTitle = localizedName
             await recalculateTerritoryStats()
-            if !store.atlasMap.isManualRouteBuilderActive
+            if !store.activeRide.isRideActive
+                && !store.atlasMap.isManualRouteBuilderActive
                 && store.atlasMap.manualSelectedHexes.isEmpty
                 && store.atlasMap.exactWaypoints.isEmpty
                 && store.atlasMap.smartLoopSectorTitle == nil {
@@ -1376,7 +1601,8 @@ private final class TraVerseAppController: ObservableObject {
             return (routedPoints, metrics)
         }.value
 
-        guard ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+        guard !store.activeRide.isRideActive,
+              ManualHexRoutePlanner.shouldApplyAutoQuestResult(
             updatePackMount: updatePackMount,
             startedGeneration: generation,
             currentGeneration: questGeneration,
@@ -1461,6 +1687,14 @@ private final class TraVerseAppController: ObservableObject {
         activePackDisplayName = packName
 
         runtimeBridge?.updateInstalledPackDirectory(packDirectory)
+        // Lazily build/load <packDir>/gazetteer_v1.bin off main thread (isExcludedFromBackup = true).
+        let bridgeForGazetteer = runtimeBridge
+        Task.detached(priority: .utility) { [weak store] in
+            let count = bridgeForGazetteer?.ensureGazetteerEngine(for: packDirectory).entryCount ?? 0
+            await MainActor.run {
+                store?.atlasMap.isGazetteerReady = count > 0
+            }
+        }
         if store.atlasMap.isManualRouteBuilderActive
             || !store.atlasMap.manualSelectedHexes.isEmpty
             || !store.atlasMap.exactWaypoints.isEmpty
@@ -1486,6 +1720,7 @@ private final class TraVerseAppController: ObservableObject {
         activePackTotalHexCount = totalHexCount
         store.activeRegionPackTotalHexCount = totalHexCount
         syncRegionPackManagerState(for: store)
+        store.refreshSavedRoutes()
         await recalculateTerritoryStats(for: store)
         await refreshDatabaseSummary(for: store)
         store.reloadTerritoryCells()

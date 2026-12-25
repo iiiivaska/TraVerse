@@ -1568,7 +1568,7 @@ public final class MapCameraTrackingEngine: @unchecked Sendable {
     public static let alphaMovingGps: Double = 0.30
     public static let alphaCompass: Double = 0.16
     public static let hudAutoRecenterMs: Int64 = 8_000
-    public static let headingUpPitchDeg: Double = 28.0
+    public static let headingUpPitchDeg: Double = 50.0
     public static let gpsStaleTimeoutMs: Int64 = 12_000
 
     private var mode: MapCameraTrackingMode
@@ -1625,15 +1625,25 @@ public final class MapCameraTrackingEngine: @unchecked Sendable {
     }
 
     public func onCycleTrackingButtonTapped(nowMs: Int64 = 0, isActiveRideRecording: Bool = false) -> CameraTrackingSnapshot {
+        // B8: Honest 3-state 2D/3D camera cycle: 2D follow -> 3D 50° heading-up -> 2D overview.
         let next: MapCameraTrackingMode
         switch mode {
-        case .freePan: next = .followNorthUp
-        case .followNorthUp: next = .followHeadingUp
-        case .followHeadingUp: next = .followNorthUp
+        case .freePan:
+            next = .followNorthUp
+            manualCameraBearingDeg = 0.0
+        case .followNorthUp:
+            next = .followHeadingUp
+        case .followHeadingUp:
+            next = .freePan
+            manualCameraBearingDeg = 0.0
         }
         mode = next
-        resumeMode = next
-        freePanStartedAtMs = nil
+        if next != .freePan {
+            resumeMode = next
+            freePanStartedAtMs = nil
+        } else {
+            freePanStartedAtMs = nowMs
+        }
         return buildSnapshot(nowMs: nowMs, isActiveRideRecording: isActiveRideRecording)
     }
 

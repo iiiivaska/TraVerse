@@ -52,9 +52,10 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
     public let syncManualHexes: Bool
     public let syncExactWaypoints: Bool
     public let syncElevationScrub: Bool
+    public let syncLiveRideOverlay: Bool
 
     public var needsAnyOverlaySync: Bool {
-        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes || syncExactWaypoints || syncElevationScrub
+        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes || syncExactWaypoints || syncElevationScrub || syncLiveRideOverlay
     }
 
     public init(
@@ -65,7 +66,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncUserLocation: Bool,
         syncManualHexes: Bool = false,
         syncExactWaypoints: Bool = false,
-        syncElevationScrub: Bool = false
+        syncElevationScrub: Bool = false,
+        syncLiveRideOverlay: Bool = false
     ) {
         self.reloadStyle = reloadStyle
         self.syncFog = syncFog
@@ -75,6 +77,7 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         self.syncManualHexes = syncManualHexes
         self.syncExactWaypoints = syncExactWaypoints
         self.syncElevationScrub = syncElevationScrub
+        self.syncLiveRideOverlay = syncLiveRideOverlay
     }
 
     public static let allOverlays = MapOverlaySyncPlan(
@@ -85,7 +88,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncUserLocation: true,
         syncManualHexes: true,
         syncExactWaypoints: true,
-        syncElevationScrub: true
+        syncElevationScrub: true,
+        syncLiveRideOverlay: true
     )
 
     public static func compute(
@@ -105,7 +109,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         themePresetChanged: Bool = false,
         layersVisibilityChanged: Bool = false,
         exactWaypointsRevisionChanged: Bool = false,
-        elevationScrubRevisionChanged: Bool = false
+        elevationScrubRevisionChanged: Bool = false,
+        liveOverlayRevisionChanged: Bool = false
     ) -> MapOverlaySyncPlan {
         let reloadStyle = themePresetChanged || themeModeChanged || reliefModeChanged || layersVisibilityChanged || providerChanged || basemapChanged
         if reloadStyle {
@@ -117,7 +122,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
                 syncUserLocation: false,
                 syncManualHexes: false,
                 syncExactWaypoints: false,
-                syncElevationScrub: false
+                syncElevationScrub: false,
+                syncLiveRideOverlay: false
             )
         }
         let syncFog = fogVisibilityChanged || revisionChanged || styleChanged || privacyZoneMaskedChanged
@@ -127,6 +133,7 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         let syncManualHexes = styleChanged || manualHexRevisionChanged
         let syncExactWaypoints = styleChanged || exactWaypointsRevisionChanged
         let syncElevationScrub = styleChanged || elevationScrubRevisionChanged
+        let syncLiveRideOverlay = styleChanged || liveOverlayRevisionChanged
         return MapOverlaySyncPlan(
             reloadStyle: false,
             syncFog: syncFog,
@@ -135,7 +142,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
             syncUserLocation: syncUserLocation,
             syncManualHexes: syncManualHexes,
             syncExactWaypoints: syncExactWaypoints,
-            syncElevationScrub: syncElevationScrub
+            syncElevationScrub: syncElevationScrub,
+            syncLiveRideOverlay: syncLiveRideOverlay
         )
     }
 }
@@ -152,9 +160,12 @@ public enum FogLayerZOrderPolicy {
         "privacy-zone-center",
         "route-casing",
         "route",
+        "live-ride-track-casing",
+        "live-ride-track",
         "manual-hex-pins",
         "exact-waypoint-pins",
         "elevation-scrub-marker",
+        "elevation-scrub-cursor",
         "user-location-halo",
         "user-location-dot",
     ]
@@ -779,11 +790,16 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public private(set) var manualSelectedHexes: [ManualSelectedRouteHex] = []
     public private(set) var exactWaypoints: [PlannedWaypoint] = []
     public private(set) var elevationScrubCoordinate: RedactedGeoPoint?
+    public private(set) var liveSessionCells: [FogCellInput] = []
+    public private(set) var liveSessionTrack: [RedactedGeoPoint] = []
+    public private(set) var flyToTarget: (coordinate: RedactedGeoPoint, zoom: Double)?
     private(set) var cells: [FogCellInput]
     @Published private(set) var revision: UInt64 = 0
     @Published public private(set) var manualHexRevision: UInt64 = 0
     @Published public private(set) var exactWaypointsRevision: UInt64 = 0
     @Published public private(set) var elevationScrubRevision: UInt64 = 0
+    @Published public private(set) var liveOverlayRevision: UInt64 = 0
+    @Published public private(set) var flyToRevision: UInt64 = 0
     @Published public private(set) var recenterRevision: UInt64 = 0
     @Published public private(set) var cameraTrackingRevision: UInt64 = 0
     @Published public private(set) var dynamicBottomInset: Double?
@@ -796,11 +812,12 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
     private var reloadID: UInt64 = 0
     private var cellsRevision: UInt64 = 0
+    private var liveSessionCellsRevision: UInt64 = 0
     private var privacyZonesRevision: UInt64 = 0
     private var cachedUnmaskedFogUnion: (cellsRevision: UInt64, geometry: FogUnionGeometry)?
+    private var cachedLiveSessionFogUnion: (liveCellsRevision: UInt64, geometry: FogUnionGeometry)?
     private var cachedMaskedFogUnion: (cellsRevision: UInt64, privacyRevision: UInt64, geometry: FogUnionGeometry)?
     private var maskedPrecomputeTask: Task<Void, Never>?
-    private let viewports = NSHashTable<AtlasFogViewport>.weakObjects()
     public private(set) var center: RedactedGeoPoint
     #if canImport(MapLibre) && canImport(UIKit)
     private weak var latestPostcardMapView: MLNMapView?
@@ -954,6 +971,50 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         elevationScrubRevision &+= 1
     }
 
+    public func updateLiveRideOverlay(
+        sessionCells: [FogCellInput],
+        liveTrack: [RedactedGeoPoint]
+    ) {
+        let cellsChanged = liveSessionCells != sessionCells
+        let trackChanged = liveSessionTrack != liveTrack
+        guard cellsChanged || trackChanged else { return }
+        if cellsChanged {
+            liveSessionCells = sessionCells
+            liveSessionCellsRevision &+= 1
+            cachedLiveSessionFogUnion = nil
+        }
+        if trackChanged {
+            liveSessionTrack = liveTrack
+        }
+        liveOverlayRevision &+= 1
+    }
+
+    public func clearLiveRideOverlay() {
+        guard !liveSessionCells.isEmpty || !liveSessionTrack.isEmpty else { return }
+        liveSessionCells = []
+        liveSessionTrack = []
+        liveSessionCellsRevision &+= 1
+        cachedLiveSessionFogUnion = nil
+        liveOverlayRevision &+= 1
+    }
+
+    public func requestFlyTo(coordinate: RedactedGeoPoint, zoom: Double = 15.2) {
+        guard Self.isValidCoordinate(coordinate) else { return }
+        flyToTarget = (coordinate, min(max(zoom, 4.0), 18.0))
+        flyToRevision &+= 1
+    }
+
+    public func cachedOrBuildLiveSessionFogUnionGeometry() -> FogUnionGeometry {
+        guard !liveSessionCells.isEmpty else { return .empty }
+        if let cached = cachedLiveSessionFogUnion, cached.liveCellsRevision == liveSessionCellsRevision {
+            return cached.geometry
+        }
+        // INVARIANT: Only rebuild contour for tiny liveSessionCells (never full-city cells[]) to keep HUD 60 FPS with 0 stutter.
+        let built = FogUnionContourBuilder.build(cells: liveSessionCells)
+        cachedLiveSessionFogUnion = (liveSessionCellsRevision, built)
+        return built
+    }
+
     public func setDynamicBottomInset(_ inset: Double?) {
         let normalized = inset.flatMap { $0.isFinite ? max(0.0, $0) : nil }
         guard dynamicBottomInset != normalized else { return }
@@ -1094,10 +1155,6 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
                       self.privacyZonesRevision == targetPrivacyRevision else { return }
                 self.cachedMaskedFogUnion = (targetCellsRevision, targetPrivacyRevision, built)
             }
-        }
-        for viewport in viewports.allObjects where viewport.excludesPrivacyZones {
-            let filtered = Self.filterCells(cells, excluding: zones)
-            try? viewport.replaceCells(filtered)
         }
         revision &+= 1
     }
@@ -1360,9 +1417,6 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             return (updated, maskedForShare, unmaskedUnion, maskedUnion)
         }.value
         guard request == reloadID, computed.0 != cells else { return }
-        for viewport in viewports.allObjects {
-            try viewport.replaceCells(viewport.excludesPrivacyZones ? computed.1 : computed.0)
-        }
         cells = computed.0
         cellsRevision &+= 1
         cachedUnmaskedFogUnion = (cellsRevision, computed.2)
@@ -1372,13 +1426,6 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             cachedMaskedFogUnion = nil
         }
         revision &+= 1
-    }
-
-    func openViewport(excludesPrivacyZones: Bool = false) throws -> AtlasFogViewport {
-        let controller = try makeController(excludesPrivacyZones: excludesPrivacyZones)
-        let viewport = AtlasFogViewport(controller: controller, excludesPrivacyZones: excludesPrivacyZones)
-        viewports.add(viewport)
-        return viewport
     }
 
     func makeController(excludesPrivacyZones: Bool = false) throws -> MapFogEngineController {
@@ -1407,78 +1454,6 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
     }
     #endif
-}
-
-@MainActor
-final class AtlasFogViewport {
-    let controller: MapFogEngineController
-    let excludesPrivacyZones: Bool
-    var redraw: (() -> Void)?
-    private var camera: (visibleBounds: GeoBoundingBox, zoom: Double, pitch: Double, overscan: Bool)?
-    private(set) var coveredBounds: GeoBoundingBox?
-    private(set) var lastSubmittedZoom: Double?
-    private var pendingGeneration: UInt64?
-    private var waitTask: Task<Void, Never>?
-
-    init(controller: MapFogEngineController, excludesPrivacyZones: Bool = false) {
-        self.controller = controller
-        self.excludesPrivacyZones = excludesPrivacyZones
-    }
-
-    deinit {
-        waitTask?.cancel()
-    }
-
-    @discardableResult
-    func submitIfNeededForGesture(visibleBounds: GeoBoundingBox, zoom: Double, pitch: Double) throws -> UInt64? {
-        guard FogViewportCoveragePolicy.shouldSubmitDuringGesture(
-            visible: visibleBounds,
-            zoom: zoom,
-            coveredBounds: coveredBounds,
-            lastZoom: lastSubmittedZoom
-        ) else {
-            return nil
-        }
-        return try submit(bounds: visibleBounds, zoom: zoom, pitch: pitch, overscan: true)
-    }
-
-    @discardableResult
-    func submit(bounds: GeoBoundingBox, zoom: Double, pitch: Double, overscan: Bool = false) throws -> UInt64 {
-        camera = (bounds, zoom, pitch, overscan)
-        let targetBounds = overscan ? FogViewportCoveragePolicy.expandedBounds(for: bounds) : bounds
-        let padRatio = overscan ? FogViewportCoveragePolicy.submissionPadRatio : 0.15
-        let generation = try controller.submitViewport(
-            bbox: targetBounds,
-            zoom: zoom,
-            pitchDeg: pitch,
-            padRatio: padRatio
-        )
-        coveredBounds = overscan ? targetBounds : nil
-        lastSubmittedZoom = zoom
-        pendingGeneration = generation
-        if redraw != nil {
-            waitTask?.cancel()
-            waitTask = Task { [weak self, controller] in
-                let ready = await Task.detached {
-                    controller.waitLatestGeometry(minGenerationId: generation) != nil
-                }.value
-                guard !Task.isCancelled else { return }
-                if ready, let self, self.pendingGeneration == generation {
-                    self.redraw?()
-                }
-            }
-        }
-        return generation
-    }
-
-    func replaceCells(_ cells: [FogCellInput]) throws {
-        try controller.setExploredCells(cells)
-        controller.invalidateVisibilityMask()
-        coveredBounds = nil
-        if let camera {
-            try submit(bounds: camera.visibleBounds, zoom: camera.zoom, pitch: camera.pitch, overscan: camera.overscan)
-        }
-    }
 }
 
 private struct OffscreenAtlasMask: View {
@@ -1559,6 +1534,8 @@ private struct LiveAtlasMapHost: View {
             manualHexRevision: provider.manualHexRevision,
             exactWaypointsRevision: provider.exactWaypointsRevision,
             elevationScrubRevision: provider.elevationScrubRevision,
+            liveOverlayRevision: provider.liveOverlayRevision,
+            flyToRevision: provider.flyToRevision,
             recenterRevision: provider.recenterRevision,
             cameraTrackingRevision: provider.cameraTrackingRevision,
             dynamicBottomInset: provider.dynamicBottomInset,
@@ -1582,6 +1559,8 @@ private struct AtlasMapView: UIViewRepresentable {
     let manualHexRevision: UInt64
     let exactWaypointsRevision: UInt64
     let elevationScrubRevision: UInt64
+    let liveOverlayRevision: UInt64
+    let flyToRevision: UInt64
     let recenterRevision: UInt64
     let cameraTrackingRevision: UInt64
     let dynamicBottomInset: Double?
@@ -1624,10 +1603,6 @@ private struct AtlasMapView: UIViewRepresentable {
         MapLibreLogClamp.configure(profile: .release)
         let map = MLNMapView(frame: .zero, styleJSON: context.coordinator.style(self))
         map.delegate = context.coordinator
-        context.coordinator.viewport?.redraw = { [weak map] in
-            (map?.style?.layer(withIdentifier: "fog") as? MLNCustomStyleLayer)?.setNeedsDisplay()
-            map?.setNeedsDisplay()
-        }
         map.automaticallyAdjustsContentInset = false
         map.contentInset.top = viewTopInset
         map.contentInset.bottom = viewDockInset
@@ -1735,12 +1710,11 @@ private struct AtlasMapView: UIViewRepresentable {
         let previous = delegate.view
         let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
         let layersChanged = previous.settings.isCyclewaysVisible != settings.isCyclewaysVisible
-            || previous.settings.isContoursVisible != settings.isContoursVisible
             || previous.settings.isBuildings3DVisible != settings.isBuildings3DVisible
-        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme preset/mode, relief/layer style, or provider identity changes.
+        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme preset/mode, layer style, or provider identity changes.
         let syncPlan = MapOverlaySyncPlan.compute(
             themeModeChanged: previous.theme.mode != theme.mode,
-            reliefModeChanged: previous.settings.isReliefMode != settings.isReliefMode,
+            reliefModeChanged: false,
             providerChanged: previous.provider !== provider,
             basemapChanged: basemapChanged,
             fogVisibilityChanged: previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible,
@@ -1755,9 +1729,11 @@ private struct AtlasMapView: UIViewRepresentable {
             themePresetChanged: previous.theme.preset != theme.preset,
             layersVisibilityChanged: layersChanged,
             exactWaypointsRevisionChanged: previous.exactWaypointsRevision != exactWaypointsRevision,
-            elevationScrubRevisionChanged: previous.elevationScrubRevision != elevationScrubRevision
+            elevationScrubRevisionChanged: previous.elevationScrubRevision != elevationScrubRevision,
+            liveOverlayRevisionChanged: previous.liveOverlayRevision != liveOverlayRevision
         )
         let recenterRequested = previous.recenterRevision != recenterRevision
+        let flyToRequested = previous.flyToRevision != flyToRevision
         let cameraTrackingRequested = previous.cameraTrackingRevision != cameraTrackingRevision
             || previous.settings.cameraTrackingMode != settings.cameraTrackingMode
             || abs(previous.settings.cameraBearingDeg - settings.cameraBearingDeg) >= 1.5
@@ -1846,7 +1822,13 @@ private struct AtlasMapView: UIViewRepresentable {
             delegate.fitCameraToRouteAndWaypoints(on: map, animated: settings.animateCamera)
         }
 
-        if recenterRequested && settings.style != .privacyZoneEditor {
+        if flyToRequested, let flyTarget = provider.flyToTarget, settings.style != .privacyZoneEditor {
+            map.setCenter(
+                CLLocationCoordinate2D(latitude: flyTarget.coordinate.latDeg, longitude: flyTarget.coordinate.lonDeg),
+                zoomLevel: flyTarget.zoom,
+                animated: settings.animateCamera
+            )
+        } else if recenterRequested && settings.style != .privacyZoneEditor {
             let resolved = LiveMapLibreViewportProvider.resolveRecenterTarget(
                 mapUserLocation: Self.validCoordinate(from: map.userLocation?.location),
                 latestUserLocation: latestUserLocation,
@@ -1858,7 +1840,7 @@ private struct AtlasMapView: UIViewRepresentable {
             let camera = map.camera
             camera.centerCoordinate = CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg)
             camera.heading = settings.cameraBearingDeg
-            camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            camera.pitch = CGFloat(settings.cameraPitchDeg)
             map.setCamera(camera, withDuration: settings.animateCamera ? 0.30 : 0.0, animationTimingFunction: nil)
         } else if cameraTrackingRequested && !isPostcard && settings.style != .privacyZoneEditor {
             let camera = map.camera
@@ -1871,10 +1853,10 @@ private struct AtlasMapView: UIViewRepresentable {
             if let qaPitch = DebugMapCameraOverride.pitch {
                 camera.pitch = CGFloat(qaPitch)
             } else {
-                camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+                camera.pitch = CGFloat(settings.cameraPitchDeg)
             }
             #else
-            camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            camera.pitch = CGFloat(settings.cameraPitchDeg)
             #endif
             map.setCamera(camera, withDuration: settings.animateCamera ? 0.24 : 0.0, animationTimingFunction: nil)
         }
@@ -1899,8 +1881,11 @@ private struct AtlasMapView: UIViewRepresentable {
         private static let manualHexPinsLayerId = "manual-hex-pins"
         private static let exactWaypointsSourceId = "exact-waypoint-pins-source"
         private static let exactWaypointsLayerId = "exact-waypoint-pins"
-        private static let elevationScrubSourceId = "elevation-scrub-source"
-        private static let elevationScrubLayerId = "elevation-scrub-marker"
+        private static let elevationScrubSourceId = "elevation-scrub-cursor"
+        private static let elevationScrubLayerId = "elevation-scrub-cursor"
+        private static let liveTrackSourceId = "live-ride-track-source"
+        private static let liveTrackCasingLayerId = "live-ride-track-casing"
+        private static let liveTrackLayerId = "live-ride-track"
         private static let routeSourceId = "planned-route"
         private static let routeCasingLayerId = RouteLineLayerPolicy.routeCasingLayerId
         private static let routeLayerId = RouteLineLayerPolicy.routeLayerId
@@ -1914,15 +1899,12 @@ private struct AtlasMapView: UIViewRepresentable {
         private static let privacyCenterLayerId = "privacy-zone-center"
 
         var view: AtlasMapView
-        let viewport: AtlasFogViewport?
         var hasAutoCenteredOnUserLocation = false
         var draggingWaypointId: String?
         var isProgrammaticPrivacyCentering = false
 
         init(_ view: AtlasMapView) {
             self.view = view
-            let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
-            viewport = try? view.provider.openViewport(excludesPrivacyZones: shouldMaskPrivacy)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -2020,34 +2002,7 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         }
 
-        func mapViewRegionIsChanging(_ map: MLNMapView) {
-            let bounds = map.visibleCoordinateBounds
-            let visible = GeoBoundingBox(
-                minLat: bounds.sw.latitude,
-                maxLat: bounds.ne.latitude,
-                minLon: bounds.sw.longitude,
-                maxLon: bounds.ne.longitude
-            )
-            _ = try? viewport?.submitIfNeededForGesture(
-                visibleBounds: visible,
-                zoom: map.zoomLevel,
-                pitch: map.camera.pitch
-            )
-        }
-
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
-            let bounds = map.visibleCoordinateBounds
-            _ = try? viewport?.submit(
-                bounds: .init(
-                    minLat: bounds.sw.latitude,
-                    maxLat: bounds.ne.latitude,
-                    minLon: bounds.sw.longitude,
-                    maxLon: bounds.ne.longitude
-                ),
-                zoom: map.zoomLevel,
-                pitch: map.camera.pitch,
-                overscan: true
-            )
             if view.settings.style == .privacyZoneEditor,
                !view.settings.isPrivacyZoneCenterLocked,
                !isProgrammaticPrivacyCentering {
@@ -2066,10 +2021,10 @@ private struct AtlasMapView: UIViewRepresentable {
             if let qaPitch = DebugMapCameraOverride.pitch {
                 camera.pitch = CGFloat(qaPitch)
             } else {
-                camera.pitch = view.settings.isReliefMode ? 42 : 0
+                camera.pitch = CGFloat(view.settings.cameraPitchDeg)
             }
             #else
-            camera.pitch = view.settings.isReliefMode ? 42 : 0
+            camera.pitch = CGFloat(view.settings.cameraPitchDeg)
             #endif
             map.camera = camera
             syncDynamicOverlays(on: map, style: style)
@@ -2117,7 +2072,7 @@ private struct AtlasMapView: UIViewRepresentable {
             plan: MapOverlaySyncPlan = .allOverlays
         ) {
             guard let style = overrideStyle ?? map.style else { return }
-            if plan.syncFog {
+            if plan.syncFog || plan.syncLiveRideOverlay {
                 syncFogOverlay(on: map, style: style)
             }
             if plan.syncPrivacyZone {
@@ -2129,13 +2084,16 @@ private struct AtlasMapView: UIViewRepresentable {
             if plan.syncRoute {
                 syncRouteOverlay(on: style)
             }
+            if plan.syncLiveRideOverlay {
+                syncLiveRideTrackOverlay(on: style)
+            }
             if plan.syncExactWaypoints {
                 syncExactWaypointPins(on: style)
             }
             if plan.syncElevationScrub {
                 syncElevationScrubMarker(on: style)
             }
-            if plan.syncManualHexes || plan.syncExactWaypoints || plan.syncElevationScrub || plan.syncRoute {
+            if plan.syncManualHexes || plan.syncExactWaypoints || plan.syncElevationScrub || plan.syncRoute || plan.syncLiveRideOverlay {
                 ensurePinsAboveRoute(on: style)
             }
             if plan.syncUserLocation {
@@ -2410,6 +2368,10 @@ private struct AtlasMapView: UIViewRepresentable {
             let unionGeo: FogUnionGeometry = isColdOnboarding
                 ? .empty
                 : view.provider.cachedOrBuildFogUnionGeometry(maskPrivacyZones: shouldMaskPrivacy)
+            // INVARIANT: Live HUD session cells merge incrementally from cached live union — zero full-city FogUnionContourBuilder rebuilds.
+            let liveUnionGeo: FogUnionGeometry = (!isColdOnboarding && !shouldMaskPrivacy)
+                ? view.provider.cachedOrBuildLiveSessionFogUnionGeometry()
+                : .empty
             var worldCoords = [
                 CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
                 CLLocationCoordinate2D(latitude: -85.0, longitude: 180.0),
@@ -2417,7 +2379,8 @@ private struct AtlasMapView: UIViewRepresentable {
                 CLLocationCoordinate2D(latitude: 85.0, longitude: -180.0),
                 CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
             ]
-            let holePolygons: [MLNPolygon] = unionGeo.revealedHoles.compactMap { ring in
+            let allHoles = unionGeo.revealedHoles + liveUnionGeo.revealedHoles
+            let holePolygons: [MLNPolygon] = allHoles.compactMap { ring in
                 guard ring.count >= 4 else { return nil }
                 var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
                 return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
@@ -2436,7 +2399,8 @@ private struct AtlasMapView: UIViewRepresentable {
                 ? fogPolygons[0]
                 : MLNMultiPolygon(polygons: fogPolygons)
 
-            let frontierPolylines: [MLNPolyline] = unionGeo.frontierRings.compactMap { ring in
+            let allFrontiers = unionGeo.frontierRings + liveUnionGeo.frontierRings
+            let frontierPolylines: [MLNPolyline] = allFrontiers.compactMap { ring in
                 guard ring.count >= 4 else { return nil }
                 var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
                 return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
@@ -2540,6 +2504,56 @@ private struct AtlasMapView: UIViewRepresentable {
                     style.addLayer(strokeLayer)
                 }
             }
+        }
+
+        private func syncLiveRideTrackOverlay(on style: MLNStyle) {
+            let pts = view.provider.liveSessionTrack
+            guard view.settings.style == .sunlightActiveRide || view.settings.style == .atlasCorridor,
+                  pts.count >= 2 else {
+                for layerId in [Self.liveTrackLayerId, Self.liveTrackCasingLayerId] {
+                    if let existing = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existing)
+                    }
+                }
+                if let source = style.source(withIdentifier: Self.liveTrackSourceId) {
+                    style.removeSource(source)
+                }
+                return
+            }
+
+            let coords = pts.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+            let polyline = MLNPolyline(coordinates: coords, count: UInt(coords.count))
+            let trackColor: UIColor = .init(view.theme.colors.mapTrack)
+            let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
+
+            if let source = style.source(withIdentifier: Self.liveTrackSourceId) as? MLNShapeSource {
+                source.shape = polyline
+                if let layer = style.layer(withIdentifier: Self.liveTrackLayerId) as? MLNLineStyleLayer {
+                    layer.lineColor = NSExpression(forConstantValue: trackColor)
+                }
+                if let casing = style.layer(withIdentifier: Self.liveTrackCasingLayerId) as? MLNLineStyleLayer {
+                    casing.lineColor = NSExpression(forConstantValue: casingColor)
+                }
+                return
+            }
+
+            let source = MLNShapeSource(identifier: Self.liveTrackSourceId, shape: polyline, options: nil)
+            style.addSource(source)
+
+            let casing = MLNLineStyleLayer(identifier: Self.liveTrackCasingLayerId, source: source)
+            casing.lineColor = NSExpression(forConstantValue: casingColor)
+            casing.lineWidth = NSExpression(forConstantValue: 7.0)
+            casing.lineCap = NSExpression(forConstantValue: "round")
+            casing.lineJoin = NSExpression(forConstantValue: "round")
+
+            let line = MLNLineStyleLayer(identifier: Self.liveTrackLayerId, source: source)
+            line.lineColor = NSExpression(forConstantValue: trackColor)
+            line.lineWidth = NSExpression(forConstantValue: 4.5)
+            line.lineCap = NSExpression(forConstantValue: "round")
+            line.lineJoin = NSExpression(forConstantValue: "round")
+
+            style.addLayer(line)
+            style.insertLayer(casing, below: line)
         }
 
         private func syncRouteOverlay(on style: MLNStyle) {
@@ -2691,24 +2705,6 @@ private struct AtlasMapView: UIViewRepresentable {
                 }
             }
         }
-    }
-}
-
-private final class AtlasFogLayer: MLNCustomStyleLayer {
-    let driver: FogStyleLayerDriver
-    init(_ controller: MapFogEngineController) {
-        driver = FogStyleLayerDriver(controller: controller)
-        super.init(identifier: "fog")
-    }
-    override func didMove(to mapView: MLNMapView) { driver.didAttachToMap() }
-    override func willMove(from mapView: MLNMapView) { driver.willDetachFromMap() }
-    override func draw(in mapView: MLNMapView, with context: MLNStyleLayerDrawingContext) {
-        let m = context.projectionMatrix
-        let matrix = simd_double4x4(.init(m.m00, m.m01, m.m02, m.m03), .init(m.m10, m.m11, m.m12, m.m13),
-            .init(m.m20, m.m21, m.m22, m.m23), .init(m.m30, m.m31, m.m32, m.m33))
-        driver.drawMetalFrame(projectionMatrix: matrix, zoomLevel: context.zoomLevel,
-            viewportPixels: (Int(context.size.width * mapView.contentScaleFactor), Int(context.size.height * mapView.contentScaleFactor)),
-            renderEncoder: renderEncoder)
     }
 }
 #endif

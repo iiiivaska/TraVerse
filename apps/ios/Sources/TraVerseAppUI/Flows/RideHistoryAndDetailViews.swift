@@ -523,7 +523,8 @@ public struct RideHistoryLedgerSection: View {
                             ForEach(Array(group.rides.enumerated()), id: \.element.id) { idx, summary in
                                 RideHistoryRowView(
                                     summary: summary,
-                                    bikes: store.bikeGarage.bikes
+                                    bikes: store.bikeGarage.bikes,
+                                    silhouette: store.rideTrackSilhouettes[summary.id] ?? []
                                 ) {
                                     store.openRideDetail(rideId: summary.id)
                                 }
@@ -610,44 +611,53 @@ public struct RideHistoryLedgerSection: View {
 
 private struct RideTrackSilhouetteThumbnail: View {
     @Environment(\.tvTheme) private var theme
+    let silhouette: [NormalizedSilhouettePoint]
     let seed: Int
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let variant = abs(seed) % 3
+        let insetRatio: CGFloat = 0.16
 
         Canvas { context, size in
             let w = size.width
             let h = size.height
             guard w > 4, h > 4 else { return }
             var path = Path()
-            switch variant {
-            case 0:
-                path.move(to: CGPoint(x: w * 0.18, y: h * 0.78))
-                path.addCurve(
-                    to: CGPoint(x: w * 0.82, y: h * 0.24),
-                    control1: CGPoint(x: w * 0.34, y: h * 0.28),
-                    control2: CGPoint(x: w * 0.66, y: h * 0.72)
-                )
-            case 1:
-                path.move(to: CGPoint(x: w * 0.24, y: h * 0.74))
-                path.addCurve(
-                    to: CGPoint(x: w * 0.76, y: h * 0.56),
-                    control1: CGPoint(x: w * 0.20, y: h * 0.20),
-                    control2: CGPoint(x: w * 0.80, y: h * 0.22)
-                )
-                path.addQuadCurve(
-                    to: CGPoint(x: w * 0.24, y: h * 0.74),
-                    control: CGPoint(x: w * 0.52, y: h * 0.82)
-                )
-            default:
-                path.move(to: CGPoint(x: w * 0.20, y: h * 0.34))
-                path.addCurve(
-                    to: CGPoint(x: w * 0.80, y: h * 0.72),
-                    control1: CGPoint(x: w * 0.52, y: h * 0.18),
-                    control2: CGPoint(x: w * 0.44, y: h * 0.84)
-                )
+            if silhouette.count >= 2 {
+                let drawW = w * (1.0 - insetRatio * 2.0)
+                let drawH = h * (1.0 - insetRatio * 2.0)
+                let offsetX = w * insetRatio
+                let offsetY = h * insetRatio
+                for (index, pt) in silhouette.enumerated() {
+                    let point = CGPoint(
+                        x: offsetX + CGFloat(pt.x) * drawW,
+                        y: offsetY + CGFloat(pt.y) * drawH
+                    )
+                    if index == 0 {
+                        path.move(to: point)
+                    } else {
+                        path.addLine(to: point)
+                    }
+                }
+            } else {
+                // Graceful fallback only for legacy rides without stored track vertices.
+                let variant = abs(seed) % 3
+                switch variant {
+                case 0:
+                    path.move(to: CGPoint(x: w * 0.22, y: h * 0.76))
+                    path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.44))
+                    path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.24))
+                case 1:
+                    path.move(to: CGPoint(x: w * 0.24, y: h * 0.72))
+                    path.addLine(to: CGPoint(x: w * 0.76, y: h * 0.28))
+                    path.addLine(to: CGPoint(x: w * 0.76, y: h * 0.72))
+                    path.addLine(to: CGPoint(x: w * 0.24, y: h * 0.72))
+                default:
+                    path.move(to: CGPoint(x: w * 0.20, y: h * 0.34))
+                    path.addLine(to: CGPoint(x: w * 0.52, y: h * 0.66))
+                    path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.34))
+                }
             }
             context.stroke(
                 path,
@@ -666,6 +676,7 @@ private struct RideHistoryRowView: View {
 
     let summary: PersistedRideSummary
     let bikes: [PersistedBikeWithMileage]
+    let silhouette: [NormalizedSilhouettePoint]
     let onTap: () -> Void
 
     var body: some View {
@@ -685,7 +696,7 @@ private struct RideHistoryRowView: View {
 
         Button(action: onTap) {
             HStack(spacing: theme.metrics.spacingMd) {
-                RideTrackSilhouetteThumbnail(seed: summary.id.hashValue)
+                RideTrackSilhouetteThumbnail(silhouette: silhouette, seed: summary.id.hashValue)
 
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
                     Text(titleText)
@@ -792,10 +803,7 @@ public struct RideDetailView: View {
                             RideDetailTrackMapHero(
                                 provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
                                 displaySegments: detail.displaySegments,
-                                scrubCoordinate: RideDetailTrackGeometry.coordinateAtFraction(
-                                    detail.elevationScrubFraction,
-                                    displaySegments: detail.displaySegments
-                                ),
+                                scrubCoordinate: store.rideDetailScrubCoordinate(for: detail.elevationScrubFraction),
                                 height: mapHeight,
                                 parentBackLabel: store.backParentTitle,
                                 isMaskPrivacyZonesOnPreview: detail.isMaskPrivacyZonesOnPreview,
@@ -1127,6 +1135,24 @@ public struct RideDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canShare || detail.isPreparingExport)
+            }
+
+            // INVARIANT: Apple 5.1.3 — "Повторить маршрут" blocks APPLE_HEALTHKIT rides from saving into main.sqlite saved_routes.
+            if !ride.provenance.sourceProvider.isHealthKit {
+                Button {
+                    TvHaptics.trigger(.selection)
+                    _ = store.repeatRideAsRoute(ride, saveToLibrary: true)
+                } label: {
+                    HStack(spacing: theme.metrics.spacingXs) {
+                        TvIconView(.route, size: theme.metrics.spacingLg, color: theme.colors.inkPrimary, weight: .semibold)
+                        Text("Повторить маршрут")
+                            .tvTextStyle(theme.typography.buttonLabel)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
+                    .background(theme.colors.surfaceElevated, in: ctaShape)
+                }
+                .buttonStyle(.plain)
             }
         }
     }

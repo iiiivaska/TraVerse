@@ -28,6 +28,39 @@ public enum TimeLapseScope: String, CaseIterable, Codable, Identifiable, Sendabl
     }
 }
 
+public enum TimeLapsePeriodFilter: String, CaseIterable, Codable, Identifiable, Sendable, Equatable, Hashable {
+    case last30Days = "LAST_30_DAYS"
+    case season = "SEASON"
+    case year = "YEAR"
+    case allTime = "ALL_TIME"
+
+    public var id: String { rawValue }
+
+    public var labelRu: String {
+        switch self {
+        case .last30Days: return "30 дн"
+        case .season: return "Сезон"
+        case .year: return "Год"
+        case .allTime: return "Всё время"
+        }
+    }
+
+    public func cutoffEpochMs(nowEpochMs: Int64) -> Int64? {
+        let dayMs: Int64 = 86_400_000
+        let safeNow = max(0, nowEpochMs)
+        switch self {
+        case .last30Days:
+            return max(0, safeNow - 30 * dayMs)
+        case .season:
+            return max(0, safeNow - 180 * dayMs)
+        case .year:
+            return max(0, safeNow - 365 * dayMs)
+        case .allTime:
+            return nil
+        }
+    }
+}
+
 public enum TimeLapsePlaybackSpeed: String, CaseIterable, Codable, Identifiable, Sendable, Equatable, Hashable {
     case normal1x = "1X"
     case fast2x = "2X"
@@ -193,6 +226,8 @@ public enum AtlasTimeLapseEngine {
         unlockedHexes: [PersistedTimedHexUnlock],
         rideSummaries: [PersistedRideSummary],
         scope: TimeLapseScope = .personalAllSources,
+        periodFilter: TimeLapsePeriodFilter = .allTime,
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0),
         activePrivacyZones: [PersistedPrivacyZone] = [],
         maskPrivacyZones: Bool = true,
         hexCenterResolver: ((UInt64) -> RedactedGeoPoint?)? = nil,
@@ -203,6 +238,7 @@ public enum AtlasTimeLapseEngine {
         let effectiveScope: TimeLapseScope = forExternalShare ? .shareSafeNonHealthKit : scope
         let effectiveMaskPrivacy = maskPrivacyZones || forExternalShare
         let activeZones = effectiveMaskPrivacy ? activePrivacyZones.filter(\.active) : []
+        let cutoffMs = periodFilter.cutoffEpochMs(nowEpochMs: nowEpochMs)
 
         let privacyMasks: [EffectivePrivacyMask]
         if !activeZones.isEmpty {
@@ -240,6 +276,9 @@ public enum AtlasTimeLapseEngine {
                 excludedHkHexCount += 1
                 continue
             }
+            if let cutoffMs, hex.unlockedAtMs > 0, hex.unlockedAtMs < cutoffMs {
+                continue
+            }
             if !privacyMasks.isEmpty {
                 guard let center = hexCenterResolver?(hex.hexId),
                       !isMaskedByAnyZone(center, masks: privacyMasks) else {
@@ -268,6 +307,9 @@ public enum AtlasTimeLapseEngine {
                 || !ride.provenance.socialVisibilityEligible
             if effectiveScope == .shareSafeNonHealthKit && isHkOrNonShareable {
                 excludedHkRideCount += 1
+                continue
+            }
+            if let cutoffMs, ride.endedAtMs > 0, ride.endedAtMs < cutoffMs {
                 continue
             }
             survivingRides.append(ride)
@@ -545,6 +587,7 @@ public enum AtlasTimeLapseEngine {
 public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     public var isLoading: Bool
     public var scope: TimeLapseScope
+    public var periodFilter: TimeLapsePeriodFilter
     public var speed: TimeLapsePlaybackSpeed
     public var isPlaying: Bool
     public var isMaskPrivacyZonesEnabled: Bool
@@ -584,6 +627,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     public init(
         isLoading: Bool = false,
         scope: TimeLapseScope = .shareSafeNonHealthKit,
+        periodFilter: TimeLapsePeriodFilter = .allTime,
         speed: TimeLapsePlaybackSpeed = .normal1x,
         isPlaying: Bool = false,
         isMaskPrivacyZonesEnabled: Bool = true,
@@ -599,6 +643,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     ) {
         self.isLoading = isLoading
         self.scope = scope
+        self.periodFilter = periodFilter
         self.speed = speed
         self.isPlaying = isPlaying
         self.isMaskPrivacyZonesEnabled = isMaskPrivacyZonesEnabled
@@ -634,6 +679,40 @@ private struct TimeLapseActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 #endif
+
+private struct TimeLapsePeriodFilterBar: View {
+    @Environment(\.tvTheme) private var theme
+    let selected: TimeLapsePeriodFilter
+    let onSelect: (TimeLapsePeriodFilter) -> Void
+
+    var body: some View {
+        let itemShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let containerShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous)
+
+        HStack(spacing: theme.metrics.spacingXs) {
+            ForEach(TimeLapsePeriodFilter.allCases) { period in
+                let isSelected = period == selected
+                Button {
+                    TvHaptics.trigger(.selection)
+                    onSelect(period)
+                } label: {
+                    Text(period.labelRu)
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .fontWeight(isSelected ? .semibold : .regular)
+                        .foregroundStyle(isSelected ? theme.colors.inkOnAccent : theme.colors.inkSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                        .background(isSelected ? theme.colors.accentPrimary : Color.clear, in: itemShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+        .padding(theme.metrics.spacingXs)
+        .background(theme.colors.surfaceElevated, in: containerShape)
+    }
+}
 
 public struct AtlasTimeLapseView: View {
     @Environment(\.tvTheme) private var theme
@@ -737,6 +816,10 @@ public struct AtlasTimeLapseView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
+                    TimeLapsePeriodFilterBar(selected: tl.periodFilter) { period in
+                        store.setTimeLapsePeriodFilter(period, reduceMotion: reduceMotion)
+                    }
+
                     if tl.hasHealthKitData {
                         HStack(spacing: theme.metrics.spacingXs) {
                             ForEach(TimeLapseScope.allCases) { scope in

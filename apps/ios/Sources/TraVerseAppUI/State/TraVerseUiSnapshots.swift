@@ -316,6 +316,30 @@ public struct RegionPackRowSnapshot: Sendable, Equatable, Hashable, Identifiable
     }
 }
 
+public enum AtlasExpandedSheetTab: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
+    case fogQuests = "FOG_QUESTS"
+    case savedRoutes = "SAVED_ROUTES"
+
+    public var id: String { rawValue }
+
+    public var labelRu: String {
+        switch self {
+        case .fogQuests: return "Квесты в туман"
+        case .savedRoutes: return "Мои маршруты"
+        }
+    }
+}
+
+public enum HudDistanceSecondaryMetric: Int, CaseIterable, Sendable, Equatable {
+    case remainingOrDone = 0
+    case avgSpeed = 1
+    case elevationGain = 2
+
+    public var next: HudDistanceSecondaryMetric {
+        HudDistanceSecondaryMetric(rawValue: (rawValue + 1) % Self.allCases.count) ?? .remainingOrDone
+    }
+}
+
 public struct AtlasMapUiSnapshot: Sendable, Equatable {
     public var isLoading: Bool
     public var locationTitle: String
@@ -390,6 +414,12 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
     public var gpsHorizontalAccuracyMeters: Double?
     public var offlineCoverage: OfflineCoverageAssessment?
     public var unlockedPercentTenths: Double
+    public var activeSheetTab: AtlasExpandedSheetTab
+    public var savedRoutes: [SavedRouteRecord]
+    public var offlineSearchQuery: String
+    public var offlineSearchResults: [GazetteerSearchResult]
+    public var isGazetteerReady: Bool
+    public var isRouteBuilderElevationExpanded: Bool
 
     public var formattedUnlockedPercentRu: String {
         let val = unlockedPercentTenths > 0 ? unlockedPercentTenths : Double(unlockedPercent)
@@ -470,7 +500,13 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         gpsSignalQuality: GpsSignalQuality = .good,
         gpsHorizontalAccuracyMeters: Double? = nil,
         offlineCoverage: OfflineCoverageAssessment? = nil,
-        unlockedPercentTenths: Double = 18.4
+        unlockedPercentTenths: Double = 18.4,
+        activeSheetTab: AtlasExpandedSheetTab = .fogQuests,
+        savedRoutes: [SavedRouteRecord] = [],
+        offlineSearchQuery: String = "",
+        offlineSearchResults: [GazetteerSearchResult] = [],
+        isGazetteerReady: Bool = false,
+        isRouteBuilderElevationExpanded: Bool = false
     ) {
         self.isLoading = isLoading
         self.locationTitle = locationTitle
@@ -545,13 +581,19 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         self.gpsHorizontalAccuracyMeters = gpsHorizontalAccuracyMeters
         self.offlineCoverage = offlineCoverage
         self.unlockedPercentTenths = max(0.0, min(100.0, unlockedPercentTenths))
+        self.activeSheetTab = activeSheetTab
+        self.savedRoutes = savedRoutes
+        self.offlineSearchQuery = offlineSearchQuery
+        self.offlineSearchResults = offlineSearchResults
+        self.isGazetteerReady = isGazetteerReady
+        self.isRouteBuilderElevationExpanded = isRouteBuilderElevationExpanded
     }
 
     public static let previewDefault = AtlasMapUiSnapshot()
 
     public static let liveEmpty = AtlasMapUiSnapshot(
         isLoading: false,
-        locationTitle: "Москва",
+        locationTitle: "Атлас",
         unlockedPercent: 0,
         unlockedHexCount: 0,
         fogMode: .fogOfWar,
@@ -569,12 +611,12 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         questEyebrowLight: "ВЕЛОКВЕСТ · ОФЛАЙН",
         questTitleLight: "Свежий круг в туман",
         questSubtitleLight: "Прогулка по новым улицам",
-        questPrimaryMetaLight: "15.0 КМ · +0 ГЕКСОВ H3",
+        questPrimaryMetaLight: "15.0 КМ",
         questSecondaryMetaLight: "ГОРОД",
         questEyebrowDark: "ВЕЧЕРНИЙ ВЫЕЗД · ОФЛАЙН",
         questTitleDark: "Свежий круг в туман",
         questSubtitleDark: "Прогулка по новым улицам",
-        questPrimaryMetaDark: "15.0 КМ · +0 ГЕКСОВ H3",
+        questPrimaryMetaDark: "15.0 КМ",
         questSecondaryMetaDark: "ГОРОД",
         questEstimatedMinutes: 0,
         reliefElevationGainText: "0 М",
@@ -619,6 +661,14 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
     public var isPendingFinishUndoActive: Bool
     public var pendingFinishUndoSecondsRemaining: Int
     public var hasActivePlannedRoute: Bool
+    public var roundaboutExitCount: Int
+    public var thenManeuverText: String?
+    public var thenManeuverIcon: TvIcon?
+    public var isRerouting: Bool
+    public var isAutoPaused: Bool
+    public var isAutoPauseEnabled: Bool
+    public var elevationGainMeters: Double
+    public var distanceCardSecondaryMetric: HudDistanceSecondaryMetric
 
     public var isRideActive: Bool {
         phase == .recording || phase == .paused || phase == .finalizing
@@ -644,7 +694,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         progressFraction: Double = 0.63,
         targetDurationLabel: String = "60 МИН",
         maneuverDistanceText: String? = "Через 220 м",
-        maneuverInstructionText: String? = "Направо на Фрунзенскую набережную",
+        maneuverInstructionText: String? = "Направо · Фрунзенская набережная",
         maneuverIcon: TvIcon = .turnRight,
         isScreenLocked: Bool = false,
         isVoiceGuidanceEnabled: Bool = true,
@@ -664,7 +714,15 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         cameraAutoRecenterSeconds: Int? = nil,
         isPendingFinishUndoActive: Bool = false,
         pendingFinishUndoSecondsRemaining: Int = 0,
-        hasActivePlannedRoute: Bool = true
+        hasActivePlannedRoute: Bool = true,
+        roundaboutExitCount: Int = 0,
+        thenManeuverText: String? = nil,
+        thenManeuverIcon: TvIcon? = nil,
+        isRerouting: Bool = false,
+        isAutoPaused: Bool = false,
+        isAutoPauseEnabled: Bool = true,
+        elevationGainMeters: Double = 0.0,
+        distanceCardSecondaryMetric: HudDistanceSecondaryMetric = .remainingOrDone
     ) {
         self.phase = phase
         self.elapsedFormatted = elapsedFormatted
@@ -697,6 +755,14 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         self.isPendingFinishUndoActive = isPendingFinishUndoActive
         self.pendingFinishUndoSecondsRemaining = max(0, pendingFinishUndoSecondsRemaining)
         self.hasActivePlannedRoute = hasActivePlannedRoute
+        self.roundaboutExitCount = max(0, roundaboutExitCount)
+        self.thenManeuverText = thenManeuverText
+        self.thenManeuverIcon = thenManeuverIcon
+        self.isRerouting = isRerouting
+        self.isAutoPaused = isAutoPaused
+        self.isAutoPauseEnabled = isAutoPauseEnabled
+        self.elevationGainMeters = elevationGainMeters.isFinite ? max(0.0, elevationGainMeters) : 0.0
+        self.distanceCardSecondaryMetric = distanceCardSecondaryMetric
     }
 
     public static let previewDefault = ActiveRideHudUiSnapshot()
@@ -755,6 +821,15 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     public var privacyZoneRadiusMeters: Int?
     public var exportConfirmed: Bool
     public var errorMessage: String?
+    public var completedRideId: String?
+    public var rideTitle: String
+    public var selectedBikeId: String?
+    public var durationFormatted: String
+    public var elevationGainMeters: Double
+    public var cityPercentBeforeTenths: Double
+    public var cityPercentAfterTenths: Double
+    public var overdueMaintenanceMessage: String?
+    public var postcardThemePreset: TvVisualPreset
 
     public var hasQuarantinedSegments: Bool {
         quarantinedSegmentCount > 0 || canOverrideDescent
@@ -778,7 +853,16 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
         privacyZoneName: String = "Дом",
         privacyZoneRadiusMeters: Int? = 500,
         exportConfirmed: Bool = false,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        completedRideId: String? = nil,
+        rideTitle: String = "",
+        selectedBikeId: String? = nil,
+        durationFormatted: String = "00:42",
+        elevationGainMeters: Double = 145.0,
+        cityPercentBeforeTenths: Double = 18.9,
+        cityPercentAfterTenths: Double = 19.2,
+        overdueMaintenanceMessage: String? = nil,
+        postcardThemePreset: TvVisualPreset = .cube
     ) {
         self.isLoading = isLoading
         self.isPreparingExport = isPreparingExport
@@ -798,6 +882,15 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
         self.privacyZoneRadiusMeters = privacyZoneRadiusMeters
         self.exportConfirmed = exportConfirmed
         self.errorMessage = errorMessage
+        self.completedRideId = completedRideId
+        self.rideTitle = rideTitle
+        self.selectedBikeId = selectedBikeId
+        self.durationFormatted = durationFormatted
+        self.elevationGainMeters = elevationGainMeters.isFinite ? max(0.0, elevationGainMeters) : 0.0
+        self.cityPercentBeforeTenths = max(0.0, min(100.0, cityPercentBeforeTenths))
+        self.cityPercentAfterTenths = max(0.0, min(100.0, cityPercentAfterTenths))
+        self.overdueMaintenanceMessage = overdueMaintenanceMessage
+        self.postcardThemePreset = postcardThemePreset
     }
 
     public static let previewDefault = PostRideSummaryUiSnapshot()

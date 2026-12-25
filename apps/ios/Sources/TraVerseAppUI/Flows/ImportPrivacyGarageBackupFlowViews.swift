@@ -670,6 +670,31 @@ public struct SettingsHubView: View {
                     ) {
                         store.navigate(to: .settingsPrivacyZoneEdit)
                     }
+
+                    Rectangle()
+                        .fill(theme.colors.borderSeparator)
+                        .frame(height: sizing.hairline)
+                        .padding(.leading, theme.metrics.touchMin + theme.metrics.spacingMd)
+
+                    HStack(spacing: theme.metrics.spacingMd) {
+                        TvIconView(.pause, size: theme.metrics.spacingLg, color: theme.colors.inkSecondary, weight: .medium)
+                            .frame(width: theme.metrics.spacingXl)
+
+                        Toggle(isOn: Binding(
+                            get: { store.activeRide.isAutoPauseEnabled },
+                            set: { store.setAutoPauseEnabled($0) }
+                        )) {
+                            Text("Автопауза на светофорах")
+                                .tvTextStyle(theme.typography.bodyPrimary)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .tint(theme.colors.accentPrimary)
+                    }
+                    .padding(.horizontal, theme.metrics.spacingLg)
+                    .padding(.vertical, theme.metrics.spacingMd)
+                    .frame(minHeight: theme.metrics.touchMin)
                 }
                 .background(theme.colors.surfaceCard, in: cardShape)
             }

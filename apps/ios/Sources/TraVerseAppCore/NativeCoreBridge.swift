@@ -2,6 +2,9 @@ import Foundation
 #if canImport(RecABI)
 import RecABI
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -228,6 +231,145 @@ public enum NativeRouteOptimization: Int32, Sendable, Equatable, Hashable {
     #endif
 }
 
+public enum NativeRouteLanguage: UInt32, Sendable, Equatable, Hashable {
+    case ru = 0
+    case en = 1
+}
+
+public enum NativeOdinManeuverType: Int32, Sendable, Equatable, Hashable {
+    case none = 0
+    case start = 1
+    case startRight = 2
+    case startLeft = 3
+    case destination = 4
+    case destinationRight = 5
+    case destinationLeft = 6
+    case becomes = 7
+    case `continue` = 8
+    case slightRight = 9
+    case right = 10
+    case sharpRight = 11
+    case uTurnRight = 12
+    case uTurnLeft = 13
+    case sharpLeft = 14
+    case left = 15
+    case slightLeft = 16
+    case rampStraight = 17
+    case rampRight = 18
+    case rampLeft = 19
+    case exitRight = 20
+    case exitLeft = 21
+    case stayStraight = 22
+    case stayRight = 23
+    case stayLeft = 24
+    case merge = 25
+    case roundaboutEnter = 26
+    case roundaboutExit = 27
+    case ferryEnter = 28
+    case ferryExit = 29
+    case transit = 30
+    case transitTransfer = 31
+    case transitRemainOn = 32
+    case transitConnectionStart = 33
+    case transitConnectionTransfer = 34
+    case transitConnectionDestination = 35
+    case postTransitConnectionDestination = 36
+    case mergeRight = 37
+    case mergeLeft = 38
+    case elevatorEnter = 39
+    case stepsEnter = 40
+    case escalatorEnter = 41
+    case buildingEnter = 42
+    case buildingExit = 43
+
+    public var isDestination: Bool {
+        self == .destination || self == .destinationRight || self == .destinationLeft
+    }
+
+    public var isStart: Bool {
+        self == .start || self == .startRight || self == .startLeft
+    }
+
+    public var isRoundaboutEnter: Bool {
+        self == .roundaboutEnter
+    }
+
+    public static func fromValhallaCode(_ code: UInt32) -> NativeOdinManeuverType {
+        NativeOdinManeuverType(rawValue: Int32(code)) ?? .none
+    }
+}
+
+public struct NativeOdinManeuver: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let type: NativeOdinManeuverType
+    public let beginShapeIndex: Int
+    public let endShapeIndex: Int
+    public let roundaboutExitCount: Int
+    public let lengthMeters: Double
+    public let timeSeconds: Double
+    public let streetName: String?
+    public let instruction: String?
+
+    public init(
+        type: NativeOdinManeuverType,
+        beginShapeIndex: Int,
+        endShapeIndex: Int,
+        roundaboutExitCount: Int = 0,
+        lengthMeters: Double = 0.0,
+        timeSeconds: Double = 0.0,
+        streetName: String? = nil,
+        instruction: String? = nil
+    ) {
+        self.type = type
+        self.beginShapeIndex = max(0, beginShapeIndex)
+        self.endShapeIndex = max(max(0, beginShapeIndex), endShapeIndex)
+        self.roundaboutExitCount = max(0, roundaboutExitCount)
+        self.lengthMeters = lengthMeters.isFinite ? max(0.0, lengthMeters) : 0.0
+        self.timeSeconds = timeSeconds.isFinite ? max(0.0, timeSeconds) : 0.0
+        let cleanedStreet = streetName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.streetName = (cleanedStreet?.isEmpty == false) ? cleanedStreet : nil
+        let cleanedInstruction = instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.instruction = (cleanedInstruction?.isEmpty == false) ? cleanedInstruction : nil
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never leak street names or navigation instructions into logs/breadcrumbs.
+    public var description: String { "NativeOdinManeuver(<redacted>)" }
+    public var debugDescription: String { "NativeOdinManeuver(<redacted>)" }
+}
+
+public struct NativeRouteResult: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let points: [RedactedGeoPoint]
+    public let maneuvers: [NativeOdinManeuver]
+    public let distanceMeters: Double
+    public let durationSeconds: Double
+
+    public init(
+        points: [RedactedGeoPoint],
+        maneuvers: [NativeOdinManeuver] = [],
+        distanceMeters: Double = 0.0,
+        durationSeconds: Double = 0.0
+    ) {
+        self.points = points
+        self.maneuvers = maneuvers
+        self.distanceMeters = distanceMeters.isFinite ? max(0.0, distanceMeters) : 0.0
+        self.durationSeconds = durationSeconds.isFinite ? max(0.0, durationSeconds) : 0.0
+    }
+
+    public var description: String { "NativeRouteResult(points=\(points.count), maneuvers=\(maneuvers.count))" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeGazetteerBuildStats: Sendable, Equatable {
+    public let tilesScanned: UInt32
+    public let entriesWritten: UInt32
+    public let elapsedMs: UInt32
+
+    public init(tilesScanned: UInt32, entriesWritten: UInt32, elapsedMs: UInt32) {
+        self.tilesScanned = tilesScanned
+        self.entriesWritten = entriesWritten
+        self.elapsedMs = elapsedMs
+    }
+}
+
 public struct NativeRoutingPreferences: Sendable, Equatable, Hashable {
     public static let maxSupportedAlternates: Int = 2
     public static let `default` = NativeRoutingPreferences()
@@ -365,6 +507,14 @@ public protocol NativeCoreBridging: Sendable {
         waypoints: [RedactedGeoPoint],
         preferences: NativeRoutingPreferences
     ) throws -> [[RedactedGeoPoint]]
+    func bicycleRouteWithManeuvers(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage
+    ) throws -> NativeRouteResult
+    func buildGazetteerFromPMTiles(pmtilesPath: String, outputBinPath: String) throws -> NativeGazetteerBuildStats
+    func evictCachedRouteActor()
     func openWal(path: String) throws -> UInt64
     func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws
     func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult
@@ -388,6 +538,26 @@ public extension NativeCoreBridging {
     ) throws -> [[RedactedGeoPoint]] {
         [try bicycleRoute(packDirectory: packDirectory, waypoints: waypoints, profile: preferences.profile)]
     }
+    func bicycleRouteWithManeuvers(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage
+    ) throws -> NativeRouteResult {
+        let candidates = try bicycleRouteCandidates(
+            packDirectory: packDirectory,
+            waypoints: waypoints,
+            preferences: preferences
+        )
+        guard let primary = candidates.first else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        return NativeRouteResult(points: primary, maneuvers: [])
+    }
+    func buildGazetteerFromPMTiles(pmtilesPath: String, outputBinPath: String) throws -> NativeGazetteerBuildStats {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func evictCachedRouteActor() {}
     func openWal(path: String) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws { throw NativeCoreBridgeError.unavailable }
     func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult { throw NativeCoreBridgeError.unavailable }
@@ -425,10 +595,16 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     private var handle: UnsafeMutableRawPointer?
     // INVARIANT: Lock ordering is strictly rwLock -> routeActorCache.lock; close() invalidates cached actor before dlclose().
     private let routeActorCache = RoutingActorCache<OpaquePointer>()
+    private var memoryWarningObserver: NSObjectProtocol?
     internal var allowRouteV2Symbol: Bool = true
+    internal var allowRouteV3Symbol: Bool = true
 
     internal var routeActorCacheStats: (opens: Int, reuses: Int, closes: Int) {
         routeActorCache.stats
+    }
+
+    public func evictCachedRouteActor() {
+        invalidateCachedRouteActor()
     }
 
     public func invalidateCachedRouteActor() {
@@ -464,9 +640,22 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             close()
             throw error
         }
+        #if canImport(UIKit)
+        // INVARIANT: Single-pack 16 MiB Valhalla pthread stack eviction on iOS memory pressure.
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.invalidateCachedRouteActor()
+        }
+        #endif
     }
 
     deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
         close()
         pthread_rwlock_destroy(rwLock)
         rwLock.deallocate()
@@ -941,6 +1130,203 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                     return [primaryPts]
                 }
             )
+        }
+    }
+
+    public func bicycleRouteWithManeuvers(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage = .ru
+    ) throws -> NativeRouteResult {
+        struct Metadata: Decodable { let graph_epoch_id: String }
+        let metadata = try JSONDecoder().decode(
+            Metadata.self,
+            from: Data(contentsOf: packDirectory.appendingPathComponent("manifest.json"))
+        )
+        let cacheKey = try RoutingActorCacheKey.make(
+            packDirectory: packDirectory,
+            graphEpochId: metadata.graph_epoch_id
+        )
+        let destination = packDirectory.appendingPathComponent("routing")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+
+        let v3Result: NativeRouteResult? = try withLibrary { lib in
+            guard allowRouteV3Symbol,
+                  let rawV3 = dlsym(lib, "tv_route_actor_route_v3"),
+                  let rawFreeV3 = dlsym(lib, "tv_route_response_v3_free") else {
+                return nil
+            }
+            typealias Assemble = @convention(c) (
+                UnsafePointer<tv_route_pack_input_t>, Int, UnsafePointer<CChar>, UInt64, UInt64,
+                UnsafeMutablePointer<tv_route_assembly_result_t>
+            ) -> tv_route_status_t
+            typealias Open = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<OpaquePointer?>) -> tv_route_status_t
+            typealias Close = @convention(c) (OpaquePointer) -> Void
+            typealias RouteV3 = @convention(c) (
+                OpaquePointer, UnsafePointer<tv_route_request_t>?, UnsafePointer<tv_route_options_v3_t>?,
+                UnsafeMutablePointer<tv_route_response_v3_t>?
+            ) -> tv_route_status_t
+            typealias FreeV3 = @convention(c) (UnsafeMutablePointer<tv_route_response_v3_t>?) -> Void
+
+            let assemble = try symbol(lib, "tv_route_assemble_packs", as: Assemble.self)
+            let openActor = try symbol(lib, "tv_route_actor_open", as: Open.self)
+            let closeActor = try symbol(lib, "tv_route_actor_close", as: Close.self)
+            let routeV3 = unsafeBitCast(rawV3, to: RouteV3.self)
+            let freeV3 = unsafeBitCast(rawFreeV3, to: FreeV3.self)
+
+            return try routeActorCache.withActor(
+                key: cacheKey,
+                open: {
+                    var output = tv_route_assembly_result_t()
+                    try cacheKey.routingTarPath.withCString { path in
+                        try metadata.graph_epoch_id.withCString { epoch in
+                            var pack = tv_route_pack_input_t(tar_path: path, graph_epoch_id: epoch)
+                            try self.check(Int32(assemble(&pack, 1, destination.path, 0, 0, &output).rawValue))
+                        }
+                    }
+                    var opened: OpaquePointer?
+                    try withUnsafeBytes(of: &output.combined_tar_path) {
+                        try self.check(Int32(openActor($0.bindMemory(to: CChar.self).baseAddress!, &opened).rawValue))
+                    }
+                    guard let opened else { throw NativeCoreBridgeError.unavailable }
+                    return opened
+                },
+                close: { actor in
+                    closeActor(actor)
+                },
+                body: { actor in
+                    let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
+                    var outResp = tv_route_response_v3_t()
+                    defer { freeV3(&outResp) }
+
+                    var optsV3 = tv_route_options_v3_t(
+                        base: tv_route_options_v2_t(
+                            struct_size: UInt32(MemoryLayout<tv_route_options_v2_t>.size),
+                            bike_costing: preferences.profile.cCosting,
+                            road_pref: preferences.roadPreference.cRoadPref,
+                            opt_mode: preferences.optimization.cOptMode,
+                            search_cutoff_m: 500,
+                            steps_factor: 50,
+                            max_alternates: 0,
+                            flags: 0
+                        ),
+                        language: language.rawValue,
+                        reserved: (0, 0, 0)
+                    )
+
+                    try coords.withUnsafeBufferPointer { coordBuf in
+                        var req = tv_route_request_t(
+                            waypoints: coordBuf.baseAddress,
+                            waypoint_count: coordBuf.count,
+                            costing: preferences.profile.cCosting,
+                            search_cutoff_m: 500,
+                            steps_factor: 50
+                        )
+                        try self.check(Int32(routeV3(actor, &req, &optsV3, &outResp).rawValue))
+                    }
+
+                    let points: [RedactedGeoPoint]
+                    if let ptr = outResp.base.geometry_points, outResp.base.point_count > 0 {
+                        points = UnsafeBufferPointer(start: ptr, count: Int(outResp.base.point_count)).map {
+                            RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)
+                        }
+                    } else {
+                        points = []
+                    }
+
+                    var maneuvers: [NativeOdinManeuver] = []
+                    if let mPtr = outResp.maneuvers, outResp.maneuver_count > 0 {
+                        let safeCount = min(outResp.maneuver_count, Int(TV_ROUTE_MAX_MANEUVERS))
+                        maneuvers.reserveCapacity(safeCount)
+                        let buf = UnsafeBufferPointer(start: mPtr, count: safeCount)
+                        for item in buf {
+                            var streetTuple = item.street_name
+                            let street = Self.decodeFixedUtf8CString(&streetTuple, maxBytes: MemoryLayout.size(ofValue: streetTuple))
+                            var instrTuple = item.instruction
+                            let instruction = Self.decodeFixedUtf8CString(&instrTuple, maxBytes: MemoryLayout.size(ofValue: instrTuple))
+                            maneuvers.append(
+                                NativeOdinManeuver(
+                                    type: NativeOdinManeuverType.fromValhallaCode(item.type),
+                                    beginShapeIndex: Int(item.begin_shape_index),
+                                    endShapeIndex: Int(item.end_shape_index),
+                                    roundaboutExitCount: Int(item.roundabout_exit_count),
+                                    lengthMeters: item.length_m,
+                                    timeSeconds: item.time_s,
+                                    streetName: street,
+                                    instruction: instruction
+                                )
+                            )
+                        }
+                    }
+
+                    return NativeRouteResult(
+                        points: points,
+                        maneuvers: maneuvers,
+                        distanceMeters: outResp.base.distance_m,
+                        durationSeconds: outResp.base.duration_s
+                    )
+                }
+            )
+        }
+
+        if let v3Result {
+            return v3Result
+        }
+
+        // INVARIANT: Graceful fallback to v2/v1 when tv_route_actor_route_v3 is unavailable in mock/older binaries.
+        let fallbackCandidates = try bicycleRouteCandidates(
+            packDirectory: packDirectory,
+            waypoints: waypoints,
+            preferences: preferences
+        )
+        guard let primary = fallbackCandidates.first else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        return NativeRouteResult(points: primary, maneuvers: [])
+    }
+
+    public func buildGazetteerFromPMTiles(pmtilesPath: String, outputBinPath: String) throws -> NativeGazetteerBuildStats {
+        guard !pmtilesPath.isEmpty, !outputBinPath.isEmpty else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        typealias BuildFn = @convention(c) (
+            UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafeMutablePointer<tv_gazetteer_stats_t>?
+        ) -> Int32
+
+        let stats = try withLibrary { lib -> NativeGazetteerBuildStats in
+            let buildFn = try symbol(lib, "tv_gazetteer_build_from_pmtiles", as: BuildFn.self)
+            var outStats = tv_gazetteer_stats_t()
+            let status: Int32 = pmtilesPath.withCString { cPmtiles in
+                outputBinPath.withCString { cOutput in
+                    buildFn(cPmtiles, cOutput, &outStats)
+                }
+            }
+            try check(status)
+            return NativeGazetteerBuildStats(
+                tilesScanned: outStats.tiles_scanned,
+                entriesWritten: outStats.entries_written,
+                elapsedMs: outStats.elapsed_ms
+            )
+        }
+        var outputURL = URL(fileURLWithPath: outputBinPath)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? outputURL.setResourceValues(values)
+        return stats
+    }
+
+    private static func decodeFixedUtf8CString<T>(_ tuple: inout T, maxBytes: Int) -> String? {
+        withUnsafeBytes(of: &tuple) { raw -> String? in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let count = min(bytes.count, maxBytes)
+            var len = 0
+            while len < count && bytes[len] != 0 {
+                len += 1
+            }
+            guard len > 0 else { return nil }
+            let slice = UnsafeBufferPointer(start: bytes.baseAddress, count: len)
+            return String(decoding: slice, as: UTF8.self)
         }
     }
 
