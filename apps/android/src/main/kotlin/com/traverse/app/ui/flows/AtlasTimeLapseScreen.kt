@@ -892,12 +892,14 @@ private fun AtlasTimeLapseLiveMapView(
     var unionGeometry by remember(view) { mutableStateOf(FogUnionGeometry.EMPTY) }
     LaunchedEffect(visibleHexes, maskedPrivacyZones) {
         unionGeometry = withContext(Dispatchers.Default) {
-            val centers = visibleHexes.mapNotNull { unlock -> graph.cachedHexCenter(unlock.hexId) }
-            val rev = SparseFogUnionBuilder.computeCentersRevision(centers)
+            val hexIds = visibleHexes.map { it.hexId }
+            val rev = SparseFogUnionBuilder.computeHexIdsRevision(hexIds)
             val pzSig = SparseFogUnionBuilder.computePrivacyZonesSignature(maskedPrivacyZones)
             timeLapseUnionCache.getOrCompute(rev, pzSig) {
-                SparseFogUnionBuilder.build(
-                    centers = centers,
+                SparseFogUnionBuilder.buildHexUnion(
+                    hexIds = hexIds,
+                    hexCenterResolver = { id -> graph.cachedHexCenter(id) },
+                    neighborResolver = { id -> runCatching { graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
                     maskedPrivacyZones = maskedPrivacyZones,
                     cellsRevision = rev,
                     privacyZonesSignature = pzSig,
@@ -908,11 +910,15 @@ private fun AtlasTimeLapseLiveMapView(
 
     LaunchedEffect(style, unionGeometry) {
         val loaded = style ?: return@LaunchedEffect
-        val (maskFc, frontierFc) = withContext(Dispatchers.Default) {
-            SparseFogUnionBuilder.buildMaskFeatureCollection(unionGeometry) to
-                SparseFogUnionBuilder.buildFrontierFeatureCollection(unionGeometry)
+        val (maskFc, facetsFc, frontierFc) = withContext(Dispatchers.Default) {
+            Triple(
+                SparseFogUnionBuilder.buildMaskFeatureCollection(unionGeometry),
+                SparseFogUnionBuilder.buildHexFacetsFeatureCollection(unionGeometry),
+                SparseFogUnionBuilder.buildFrontierFeatureCollection(unionGeometry),
+            )
         }
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(facetsFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(frontierFc)
     }
 }
@@ -938,13 +944,22 @@ private fun AtlasTimeLapseFallbackCanvas(
                 0f
             }
             val radius = (minOf(w, h) * 0.36f) * (0.25f + 0.75f * fraction)
-            val center = Offset(w * 0.50f, h * 0.42f)
-            drawCircle(color = theme.mapFog.ground, radius = radius, center = center)
-            drawCircle(
+            val cx = w * 0.50f
+            val cy = h * 0.42f
+            val hexPath = Path().apply {
+                for (i in 0 until 6) {
+                    val angle = (kotlin.math.PI / 3.0) * i - (kotlin.math.PI / 6.0)
+                    val px = cx + (radius * kotlin.math.cos(angle)).toFloat()
+                    val py = cy + (radius * kotlin.math.sin(angle)).toFloat()
+                    if (i == 0) moveTo(px, py) else lineTo(px, py)
+                }
+                close()
+            }
+            drawPath(path = hexPath, color = theme.mapFog.ground)
+            drawPath(
+                path = hexPath,
                 color = theme.mapFog.frontierStroke,
-                radius = radius,
-                center = center,
-                style = Stroke(width = 4f),
+                style = Stroke(width = 4f, join = StrokeJoin.Miter),
             )
         }
         Text(

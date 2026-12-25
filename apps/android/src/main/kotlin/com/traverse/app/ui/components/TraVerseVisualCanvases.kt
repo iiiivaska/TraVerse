@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -260,39 +263,56 @@ private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFract
                     cubicTo(w * 0.52f, h * 0.48f, w * 0.64f, h * 0.36f, w * 0.78f, h * 0.22f)
                 }
 
-                // Single merged outer frontier contour (C2 rule: 0% interior H3 grid edges)
+                // Crisp 120° geometric hexagonal step frontier (TraVerse 3.0 sharp-hex invariant, 0 rounding)
+                val hexR = w * 0.085f
+                val dxH = hexR * 0.866f
+                val dyH = hexR * 0.5f
                 val leftFrontier = Path().apply {
-                    moveTo(w * 0.27f, 0f)
-                    lineTo(w * 0.31f, h * 0.20f)
-                    lineTo(w * 0.24f, h * 0.42f)
-                    lineTo(w * 0.30f, h * 0.66f)
-                    lineTo(w * 0.25f, h)
+                    moveTo(w * 0.28f, 0f)
+                    lineTo(w * 0.28f, h * 0.14f)
+                    lineTo(w * 0.28f + dxH, h * 0.14f + dyH)
+                    lineTo(w * 0.28f + dxH, h * 0.14f + dyH + hexR)
+                    lineTo(w * 0.28f, h * 0.14f + dyH * 2f + hexR)
+                    lineTo(w * 0.28f, h * 0.14f + dyH * 2f + hexR * 2f)
+                    lineTo(w * 0.28f - dxH, h * 0.14f + dyH * 3f + hexR * 2f)
+                    lineTo(w * 0.28f - dxH, h * 0.14f + dyH * 3f + hexR * 3f)
+                    lineTo(w * 0.28f, h * 0.14f + dyH * 4f + hexR * 3f)
+                    lineTo(w * 0.28f, h)
                 }
                 val rightFrontier = Path().apply {
-                    moveTo(w * 0.75f, 0f)
-                    lineTo(w * 0.70f, h * 0.24f)
-                    lineTo(w * 0.77f, h * 0.48f)
-                    lineTo(w * 0.71f, h * 0.74f)
-                    lineTo(w * 0.76f, h)
+                    moveTo(w * 0.72f, 0f)
+                    lineTo(w * 0.72f, h * 0.18f)
+                    lineTo(w * 0.72f - dxH, h * 0.18f + dyH)
+                    lineTo(w * 0.72f - dxH, h * 0.18f + dyH + hexR)
+                    lineTo(w * 0.72f, h * 0.18f + dyH * 2f + hexR)
+                    lineTo(w * 0.72f, h * 0.18f + dyH * 2f + hexR * 2f)
+                    lineTo(w * 0.72f + dxH, h * 0.18f + dyH * 3f + hexR * 2f)
+                    lineTo(w * 0.72f + dxH, h * 0.18f + dyH * 3f + hexR * 3f)
+                    lineTo(w * 0.72f, h * 0.18f + dyH * 4f + hexR * 3f)
+                    lineTo(w * 0.72f, h)
                 }
                 val leftFogPoly = Path().apply {
                     moveTo(0f, 0f)
-                    lineTo(w * 0.27f, 0f)
-                    lineTo(w * 0.31f, h * 0.20f)
-                    lineTo(w * 0.24f, h * 0.42f)
-                    lineTo(w * 0.30f, h * 0.66f)
-                    lineTo(w * 0.25f, h)
+                    addPath(leftFrontier)
                     lineTo(0f, h)
                     close()
                 }
                 val rightFogPoly = Path().apply {
                     moveTo(w, 0f)
-                    lineTo(w * 0.75f, 0f)
-                    lineTo(w * 0.70f, h * 0.24f)
-                    lineTo(w * 0.77f, h * 0.48f)
-                    lineTo(w * 0.71f, h * 0.74f)
-                    lineTo(w * 0.76f, h)
+                    addPath(rightFrontier)
                     lineTo(w, h)
+                    close()
+                }
+                val coldStartHex = Path().apply {
+                    val cx = w * 0.50f
+                    val cy = h * 0.52f
+                    val r = w * 0.17f
+                    for (i in 0 until 6) {
+                        val angle = (PI / 3.0) * i - (PI / 6.0)
+                        val px = cx + (r * cos(angle)).toFloat()
+                        val py = cy + (r * sin(angle)).toFloat()
+                        if (i == 0) moveTo(px, py) else lineTo(px, py)
+                    }
                     close()
                 }
 
@@ -360,16 +380,18 @@ private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFract
                         AtlasBackdropStyle.COLD_START_FOG -> {
                             drawRect(color = fogOverlayColor)
                             val sparkCenter = Offset(w * 0.50f, h * 0.52f)
-                            val outerR = w * 0.16f
-                            drawCircle(color = frontierHaloColor, radius = outerR + spacingSmPx, center = sparkCenter)
-                            drawCircle(
-                                color = frontierStrokeColor,
-                                radius = outerR,
-                                center = sparkCenter,
-                                style = Stroke(width = strongPx * 1.3f, pathEffect = dashEffect),
+                            drawPath(
+                                path = coldStartHex,
+                                color = frontierHaloColor,
+                                style = Stroke(width = spacingSmPx * 0.9f, join = StrokeJoin.Miter),
                             )
-                            drawCircle(color = inversePill, radius = spacingSmPx * 2.2f, center = sparkCenter)
-                            drawCircle(color = theme.colors.hudManeuverBg, radius = spacingSmPx * 1.1f, center = sparkCenter)
+                            drawPath(
+                                path = coldStartHex,
+                                color = frontierStrokeColor,
+                                style = Stroke(width = strongPx * 1.2f, join = StrokeJoin.Miter),
+                            )
+                            drawCircle(color = inversePill, radius = spacingSmPx * 2.0f, center = sparkCenter)
+                            drawCircle(color = theme.colors.accentPrimary, radius = spacingSmPx * 1.1f, center = sparkCenter)
                         }
 
                         AtlasBackdropStyle.PRIVACY_ZONE_EDIT -> {
@@ -464,11 +486,11 @@ private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFract
                         AtlasBackdropStyle.RELIEF_HILLSHADE,
                         AtlasBackdropStyle.SUNLIGHT_NAVIGATION,
                         -> {
-                            // Unexplored fog flanks + C2 frontier-only halo & amber stroke (0% interior H3 grid)
+                            // Unexplored fog flanks + sharp 120° miter-joined frontier halo & razor edge
                             drawPath(leftFogPoly, color = fogOverlayColor)
                             drawPath(rightFogPoly, color = fogOverlayColor)
-                            val haloStroke = Stroke(width = spacingSmPx * 0.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            val frontierStroke = Stroke(width = strongPx * 1.3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            val haloStroke = Stroke(width = spacingSmPx * 0.85f, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+                            val frontierStroke = Stroke(width = strongPx * 1.2f, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
                             drawPath(leftFrontier, color = frontierHaloColor, style = haloStroke)
                             drawPath(rightFrontier, color = frontierHaloColor, style = haloStroke)
                             drawPath(leftFrontier, color = frontierStrokeColor, style = frontierStroke)
@@ -588,7 +610,9 @@ fun TraVerseElevationChart(
                 if (safeSamples.size >= 2) {
                     val minElev = safeSamples.min()
                     val maxElev = safeSamples.max()
-                    val span = (maxElev - minElev).takeIf { it > 0.01 } ?: 1.0
+                    val rawSpan = (maxElev - minElev).takeIf { it > 0.01 } ?: 1.0
+                    // +15% Y-axis headroom so peak never clips into a flat trapezoid or collides with the peak badge.
+                    val paddedSpan = rawSpan * 1.15
                     var peakIdx = 0
                     var peakVal = safeSamples[0]
                     val built = ArrayList<Offset>(safeSamples.size)
@@ -601,11 +625,11 @@ fun TraVerseElevationChart(
                         }
                         val x = hPadPx + plotW * (idx.toFloat() / lastIdx.toFloat())
                         val normalized = if (maxElev - minElev <= 0.01) {
-                            0.5f
+                            0.45f
                         } else {
-                            ((elev - minElev) / span).toFloat().coerceIn(0f, 1f)
+                            ((elev - minElev) / paddedSpan).toFloat().coerceIn(0f, 1f)
                         }
-                        val y = h * (0.85f - normalized * 0.63f)
+                        val y = h * (0.88f - normalized * 0.54f)
                         built.add(Offset(x, y))
                     }
                     points = built
@@ -1387,12 +1411,12 @@ fun BikeShowcaseSlot3DReady(
                                     y = (shadowMinY + shadowMaxY) * 0.5f - ovalH * 0.5f,
                                 )
                                 drawOval(
-                                    color = colors.inkPrimary.copy(alpha = 0.07f),
+                                    color = colors.inkPrimary.copy(alpha = 0.045f),
                                     topLeft = topLeft,
                                     size = Size(ovalW, ovalH),
                                 )
                                 drawOval(
-                                    color = colors.inkPrimary.copy(alpha = 0.05f),
+                                    color = colors.inkPrimary.copy(alpha = 0.025f),
                                     topLeft = Offset(topLeft.x + ovalW * 0.14f, topLeft.y + ovalH * 0.18f),
                                     size = Size(ovalW * 0.72f, ovalH * 0.64f),
                                 )
@@ -1407,10 +1431,10 @@ fun BikeShowcaseSlot3DReady(
                                 when (seg.role) {
                                     Bike3DComponentRole.GROUND_SHADOW -> {
                                         drawLine(
-                                            color = colors.borderSeparator.copy(alpha = 0.36f),
+                                            color = colors.borderSeparator.copy(alpha = 0.14f),
                                             start = start,
                                             end = end,
-                                            strokeWidth = (strokePx * 0.65f).coerceAtLeast(0.8f),
+                                            strokeWidth = (strokePx * 0.50f).coerceAtLeast(0.6f),
                                             cap = StrokeCap.Round,
                                         )
                                     }
@@ -1526,20 +1550,83 @@ fun TraVerseThemePickerRow(
 ) {
     val theme = LocalTvTheme.current
     val view = LocalView.current
-    Row(
+    val paletteCards = remember {
+        listOf(
+            Triple(AppThemeSelection.ALABASTER, "Alabaster", "День"),
+            Triple(AppThemeSelection.ALPINE, "Alpine", "Топо"),
+            Triple(AppThemeSelection.OBSIDIAN, "Obsidian", "Ночь"),
+        )
+    }
+    Column(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
-        AppThemeSelection.entries.forEach { option ->
-            TraVerseThemePreviewTile(
-                selection = option,
-                isSelected = option == selectedTheme,
-                onClick = {
-                    TvHaptics.perform(view, TvHapticCue.LightImpact)
-                    onSelectTheme(option)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        ) {
+            paletteCards.forEach { (option, title, subtitle) ->
+                TraVerseThemePreviewTile(
+                    selection = option,
+                    title = title,
+                    subtitle = subtitle,
+                    isSelected = option == selectedTheme,
+                    onClick = {
+                        TvHaptics.perform(view, TvHapticCue.LightImpact)
+                        onSelectTheme(option)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        val isAuto = selectedTheme == AppThemeSelection.AUTO
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = theme.metrics.touchMin)
+                .semantics {
+                    role = Role.Switch
+                    selected = isAuto
+                    contentDescription = "Авто по системной теме"
                 },
-                modifier = Modifier.weight(1f),
-            )
+            shape = RoundedCornerShape(theme.metrics.radiusChip),
+            color = if (isAuto) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken,
+            border = BorderStroke(
+                width = theme.hairlineBorder,
+                color = if (isAuto) theme.colors.accentPrimary else theme.colors.borderSubtle,
+            ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        TvHaptics.perform(view, TvHapticCue.Selection)
+                        onSelectTheme(if (isAuto) AppThemeSelection.ALABASTER else AppThemeSelection.AUTO)
+                    }
+                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Авто по заходу солнца",
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = if (isAuto) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                )
+                Switch(
+                    checked = isAuto,
+                    onCheckedChange = { checked ->
+                        TvHaptics.perform(view, TvHapticCue.Selection)
+                        onSelectTheme(if (checked) AppThemeSelection.AUTO else AppThemeSelection.ALABASTER)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = theme.colors.inkOnAccent,
+                        checkedTrackColor = theme.colors.accentPrimary,
+                        uncheckedThumbColor = theme.colors.inkSecondary,
+                        uncheckedTrackColor = theme.colors.surfaceElevated,
+                        uncheckedBorderColor = theme.colors.borderSubtle,
+                    ),
+                )
+            }
         }
     }
 }
@@ -1547,100 +1634,124 @@ fun TraVerseThemePickerRow(
 @Composable
 private fun TraVerseThemePreviewTile(
     selection: AppThemeSelection,
+    title: String,
+    subtitle: String,
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    val cubePreview = remember { TvTheme.resolve(TvVisualPreset.ALABASTER) }
-    val vicePreview = remember { TvTheme.resolve(TvVisualPreset.OBSIDIAN) }
     val previewTheme = remember(selection) {
         when (selection) {
-            AppThemeSelection.AUTO -> cubePreview
-            AppThemeSelection.ALABASTER -> cubePreview
             AppThemeSelection.ALPINE -> TvTheme.resolve(TvVisualPreset.ALPINE)
-            AppThemeSelection.OBSIDIAN -> vicePreview
+            AppThemeSelection.OBSIDIAN -> TvTheme.resolve(TvVisualPreset.OBSIDIAN)
+            AppThemeSelection.ALABASTER,
+            AppThemeSelection.AUTO,
+            -> TvTheme.resolve(TvVisualPreset.ALABASTER)
         }
     }
-    Column(
+    val previewHeight = theme.metrics.touchHudSecondary
+    val borderWidth = if (isSelected) theme.strongBorder else theme.hairlineBorder
+    val borderColor = if (isSelected) theme.colors.accentPrimary else theme.colors.borderSubtle
+
+    Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(theme.metrics.radiusMd))
-            .clickable(onClick = onClick)
             .semantics {
                 role = Role.RadioButton
                 selected = isSelected
-                contentDescription = "Тема ${selection.labelRu}"
-            }
-            .padding(vertical = theme.metrics.spacingXs),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                contentDescription = "Тема $title ($subtitle)"
+            },
+        shape = RoundedCornerShape(theme.metrics.radiusInnerCard),
+        color = if (isSelected) theme.colors.accentPrimarySoft else theme.colors.surfacePrimary,
+        border = BorderStroke(borderWidth, borderColor),
     ) {
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(theme.metrics.touchMin),
-            shape = RoundedCornerShape(theme.metrics.radiusMd),
-            color = previewTheme.mapFog.ground,
-            border = BorderStroke(
-                width = if (isSelected) theme.strongBorder else theme.hairlineBorder,
-                color = if (isSelected) theme.colors.accentPrimary else theme.colors.borderControl,
-            ),
+                .clickable(onClick = onClick)
+                .padding(theme.metrics.spacingSm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
         ) {
             Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selection == AppThemeSelection.AUTO) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(cubePreview.mapFog.ground),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(vicePreview.mapFog.ground),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth(0.68f)
-                            .height(theme.metrics.spacingXs + theme.strongBorder)
-                            .clip(RoundedCornerShape(theme.metrics.radiusPill)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(cubePreview.mapFog.plannedRoute),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(vicePreview.mapFog.plannedRoute),
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.68f)
-                            .height(theme.metrics.spacingXs + theme.strongBorder)
-                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                            .background(previewTheme.mapFog.plannedRoute),
-                    )
-                }
-            }
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(previewHeight)
+                    .clip(RoundedCornerShape(theme.metrics.radiusBadgeSm))
+                    .background(previewTheme.mapFog.land)
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        val strongPx = theme.strongBorder.toPx()
+                        val parkPatch = Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(w * 0.44f, 0f)
+                            lineTo(w * 0.34f, h * 0.52f)
+                            lineTo(0f, h * 0.42f)
+                            close()
+                        }
+                        val river = Path().apply {
+                            moveTo(w * 0.10f, h * 0.88f)
+                            cubicTo(w * 0.38f, h * 0.72f, w * 0.62f, h * 0.46f, w * 0.96f, h * 0.22f)
+                        }
+                        val route = Path().apply {
+                            moveTo(w * 0.22f, h * 0.72f)
+                            lineTo(w * 0.50f, h * 0.50f)
+                            lineTo(w * 0.78f, h * 0.32f)
+                        }
+                        val fogCorner = Path().apply {
+                            moveTo(w * 0.56f, 0f)
+                            lineTo(w, 0f)
+                            lineTo(w, h * 0.66f)
+                            lineTo(w * 0.74f, h * 0.50f)
+                            lineTo(w * 0.64f, h * 0.24f)
+                            close()
+                        }
+                        val frontier = Path().apply {
+                            moveTo(w * 0.56f, 0f)
+                            lineTo(w * 0.64f, h * 0.24f)
+                            lineTo(w * 0.74f, h * 0.50f)
+                            lineTo(w, h * 0.66f)
+                        }
+                        onDrawBehind {
+                            drawPath(parkPatch, color = previewTheme.mapFog.park)
+                            drawPath(
+                                path = river,
+                                color = previewTheme.mapFog.water,
+                                style = Stroke(width = strongPx * 3.4f, cap = StrokeCap.Round),
+                            )
+                            drawPath(fogCorner, color = previewTheme.mapFog.fog)
+                            drawPath(
+                                path = frontier,
+                                color = previewTheme.mapFog.frontierStroke,
+                                style = Stroke(width = strongPx * 0.9f, join = StrokeJoin.Miter),
+                            )
+                            drawPath(
+                                path = route,
+                                color = previewTheme.mapFog.routeCasing,
+                                style = Stroke(width = strongPx * 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                            drawPath(
+                                path = route,
+                                color = previewTheme.mapFog.plannedRoute,
+                                style = Stroke(width = strongPx * 1.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                        }
+                    },
+            )
+            Text(
+                text = title,
+                style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                color = if (isSelected) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                maxLines = 1,
+            )
+            Text(
+                text = subtitle,
+                style = theme.typography.captionMetric.textStyle,
+                color = theme.colors.inkTertiary,
+                maxLines = 1,
+            )
         }
-        Text(
-            text = selection.labelRu,
-            style = theme.typography.captionMetric.textStyle,
-            color = if (isSelected) theme.colors.accentPrimary else theme.colors.inkSecondary,
-            maxLines = 1,
-        )
     }
 }
 
@@ -1731,10 +1842,14 @@ fun TraVerseBottomNavigationBar(
 ) {
     val theme = LocalTvTheme.current
     val view = LocalView.current
-    val barHeight = theme.metrics.touchHudPrimary - theme.metrics.spacingXs
-    val barCorner = theme.metrics.radiusXl + theme.metrics.spacingXs
-    val sideMargin = theme.metrics.spacingMd + theme.strongBorder
-    val iconSize = theme.metrics.spacingXl + theme.strongBorder
+    val barHeight = theme.metrics.touchHudPrimary - theme.strongBorder
+    val barCorner = theme.metrics.radiusDock
+    val innerPillCorner = theme.metrics.radiusDockPill
+    val sideMargin = theme.metrics.spacingLg
+    val dockPadding = theme.metrics.spacingXs
+    val iconSize = theme.metrics.spacingXl
+    val specularColor = theme.colors.surfaceGlassSpecular
+    val hairlinePx = theme.hairlineBorder
 
     Box(
         modifier = modifier
@@ -1750,60 +1865,85 @@ fun TraVerseBottomNavigationBar(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(barHeight),
+                .height(barHeight)
+                .drawWithContent {
+                    drawContent()
+                    // Machined top specular highlight (TraVerse 3.0 Liquid Glass craft)
+                    if (!theme.isOpaqueSurfaceRequired && specularColor.alpha > 0f) {
+                        val inset = barCorner.toPx() * 0.65f
+                        drawLine(
+                            color = specularColor,
+                            start = Offset(inset, hairlinePx.toPx()),
+                            end = Offset(size.width - inset, hairlinePx.toPx()),
+                            strokeWidth = hairlinePx.toPx(),
+                        )
+                    }
+                },
             shape = RoundedCornerShape(barCorner),
-            color = theme.colors.surfaceGlass,
-            border = if (theme.isDarkAppearance) {
-                BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke)
-            } else {
-                null
-            },
-            shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.floatingControl.elevation,
+            color = theme.colors.surfaceGlass.copy(alpha = 0.92f),
+            border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder),
+            shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.dock.elevation,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = theme.metrics.spacingSm),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(dockPadding),
+                horizontalArrangement = Arrangement.spacedBy(dockPadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RootTab.entries.forEach { tab ->
                     val isSelected = tab == activeTab
                     val label = rootTabDisplayLabelRu(tab)
-                    val contentColor = if (isSelected) theme.colors.accentPrimary else theme.colors.inkSecondary
+                    val contentColor = if (isSelected) theme.colors.accentPrimary else theme.colors.inkTertiary
 
-                    Column(
+                    Surface(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .padding(vertical = theme.metrics.spacingXs)
-                            .clip(RoundedCornerShape(theme.metrics.radiusXl))
-                            .background(if (isSelected) theme.colors.accentPrimaryTint else Color.Transparent)
-                            .clickable {
-                                if (!isSelected) {
-                                    TvHaptics.perform(view, TvHapticCue.Selection)
-                                    onSelectTab(tab)
-                                }
-                            }
                             .semantics {
                                 role = Role.Tab
                                 selected = isSelected
                                 contentDescription = label
                             },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                        shape = RoundedCornerShape(innerPillCorner),
+                        color = if (isSelected) theme.colors.surfaceElevated else Color.Transparent,
+                        border = if (isSelected && theme.isDarkAppearance) {
+                            BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder)
+                        } else {
+                            null
+                        },
+                        shadowElevation = if (isSelected && !theme.isDarkAppearance) {
+                            theme.elevation.cardSubtle.elevation
+                        } else {
+                            0.dp
+                        },
                     ) {
-                        TvIconView(
-                            icon = rootTabTvIcon(tab),
-                            size = iconSize,
-                            tint = contentColor,
-                        )
-                        Text(
-                            text = label,
-                            style = theme.typography.captionMetric.textStyle,
-                            color = contentColor,
-                            maxLines = 1,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable {
+                                    if (!isSelected) {
+                                        TvHaptics.perform(view, TvHapticCue.Selection)
+                                        onSelectTab(tab)
+                                    }
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder, Alignment.CenterVertically),
+                        ) {
+                            TvIconView(
+                                icon = rootTabTvIcon(tab),
+                                size = iconSize,
+                                tint = contentColor,
+                            )
+                            Text(
+                                text = label,
+                                style = theme.typography.captionMetric.textStyle.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = contentColor,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

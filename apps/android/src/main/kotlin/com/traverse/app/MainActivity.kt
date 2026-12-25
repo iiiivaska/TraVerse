@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private var requestedActivePackId by mutableStateOf<String?>(null)
     private var requestedDebugSearchQuery by mutableStateOf<String?>(null)
     private var requestedDebugSavedRoutesSheet by mutableStateOf(false)
+    private var requestedDebugLayersSheet by mutableStateOf(false)
+    private var requestedDebugGarageOverdue by mutableStateOf(false)
     private var requestedDebugRouteBuilderScrub by mutableStateOf(false)
     private var requestedDebugHudShowcase by mutableStateOf(false)
     private var requestedDebugPostRideClean by mutableStateOf(false)
@@ -75,6 +77,9 @@ class MainActivity : ComponentActivity() {
         }
         if (requestedSeedRideHistoryFixture) {
             seedDebugRideHistoryFixtureIfNeeded(appGraph)
+        }
+        if (requestedDebugGarageOverdue) {
+            seedDebugGarageOverdueIfNeeded(appGraph)
         }
         if (requestedDebugSavedRoutesSheet || requestedDebugRouteBuilderScrub ||
             requestedDebugHudShowcase || requestedDebugPostRideClean || requestedDebugPostcardShare
@@ -100,6 +105,7 @@ class MainActivity : ComponentActivity() {
                     usePreviewFixtures = requestedPreviewFixtures,
                     openActiveHudRequestToken = openActiveHudRequestToken,
                     debugInitialSavedRoutesSheet = requestedDebugSavedRoutesSheet,
+                    debugInitialLayersSheet = requestedDebugLayersSheet,
                     debugInitialScrubFraction = if (requestedDebugRouteBuilderScrub) 0.45f else null,
                     debugInitialHudMapOverlay = requestedDebugHudShowcase,
                     debugInitialSearchQuery = requestedDebugSearchQuery,
@@ -160,6 +166,8 @@ class MainActivity : ComponentActivity() {
         requestedActivePackId = intent.getStringExtra(EXTRA_ACTIVE_PACK_ID)?.trim()?.takeIf { it.isNotEmpty() }
         requestedDebugSearchQuery = intent.getStringExtra(EXTRA_DEBUG_SEARCH_QUERY)?.trim()?.takeIf { it.isNotEmpty() }
         requestedDebugSavedRoutesSheet = intent.getBooleanExtra(EXTRA_DEBUG_SAVED_ROUTES_SHEET, false)
+        requestedDebugLayersSheet = intent.getBooleanExtra(EXTRA_DEBUG_LAYERS_SHEET, false)
+        requestedDebugGarageOverdue = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_OVERDUE, false)
         requestedDebugRouteBuilderScrub = intent.getBooleanExtra(EXTRA_DEBUG_ROUTE_BUILDER_SCRUB, false)
         requestedDebugHudShowcase = intent.getBooleanExtra(EXTRA_DEBUG_HUD_SHOWCASE, false)
         requestedDebugPostRideClean = intent.getBooleanExtra(EXTRA_DEBUG_POST_RIDE_CLEAN, false)
@@ -167,8 +175,16 @@ class MainActivity : ComponentActivity() {
         val camLat = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LAT, Double.NaN)
         val camLon = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LON, Double.NaN)
         val camZoom = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_ZOOM, Double.NaN)
+        val camTilt = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_TILT, 0.0)
+        val camBearing = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_BEARING, 0.0)
         requestedDebugCamera = if (camLat.isFinite() && camLon.isFinite() && camZoom.isFinite()) {
-            DebugCameraOverride(latDeg = camLat, lonDeg = camLon, zoom = camZoom)
+            DebugCameraOverride(
+                latDeg = camLat,
+                lonDeg = camLon,
+                zoom = camZoom,
+                tilt = if (camTilt.isFinite()) camTilt else 0.0,
+                bearing = if (camBearing.isFinite()) camBearing else 0.0,
+            )
         } else {
             null
         }
@@ -232,8 +248,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            if (appGraph.storage.getMainRidesOnly().isEmpty()) {
-                val centerCell = runCatching { appGraph.h3.cell(GeoCoordinate(55.7558, 37.6173), 10) }.getOrNull()
+            if (appGraph.storage.getMainRidesOnly().isEmpty() || requestedActivePackId == "by-hm-minsk") {
+                val seedCenter = if (requestedActivePackId == "by-hm-minsk") {
+                    GeoCoordinate(53.9045, 27.5590)
+                } else {
+                    GeoCoordinate(55.7558, 37.6173)
+                }
+                val centerCell = runCatching { appGraph.h3.cell(seedCenter, 10) }.getOrNull()
                 if (centerCell != null) {
                     val islandSet = LinkedHashSet<HexId>().apply { add(centerCell) }
                     var frontier = listOf(centerCell)
@@ -246,8 +267,27 @@ class MainActivity : ComponentActivity() {
                         }
                         frontier = next
                     }
+                    // Add a scenic hex ribbon along riverfront for unmistakable geometric H3 hex contours
+                    val corridorEnd = if (requestedActivePackId == "by-hm-minsk") {
+                        GeoCoordinate(53.9140, 27.5420)
+                    } else {
+                        GeoCoordinate(55.7310, 37.5990)
+                    }
+                    for (step in 0..24) {
+                        val t = step / 24.0
+                        val pt = GeoCoordinate(
+                            seedCenter.latDeg * (1.0 - t) + corridorEnd.latDeg * t,
+                            seedCenter.lonDeg * (1.0 - t) + corridorEnd.lonDeg * t,
+                        )
+                        runCatching { appGraph.h3.cell(pt, 10) }.getOrNull()?.let { c ->
+                            islandSet.add(c)
+                            for (n in runCatching { appGraph.h3.gridDiskK1(c) }.getOrDefault(emptyList()).take(2)) {
+                                islandSet.add(n)
+                            }
+                        }
+                    }
                     val res7 = islandSet.mapNotNull { runCatching { appGraph.h3.parent(it, 7) }.getOrNull() }.toSet()
-                    val startRes8 = runCatching { appGraph.h3.cell(GeoCoordinate(55.7558, 37.6173), 8) }.getOrNull()
+                    val startRes8 = runCatching { appGraph.h3.cell(seedCenter, 8) }.getOrNull()
                         ?: HexId(0x881f1d4817fffffL)
                     val rideId = appGraph.idGenerator.next()
                     val ride = Ride(
@@ -255,7 +295,11 @@ class MainActivity : ComponentActivity() {
                         riderId = appGraph.riderId,
                         bikeId = bikeId,
                         questId = appGraph.idGenerator.next(),
-                        title = "Набережные Москвы · Утренний круг",
+                        title = if (requestedActivePackId == "by-hm-minsk") {
+                            "Свислочь · Минск"
+                        } else {
+                            "Набережные Москвы"
+                        },
                         startedAtMs = nowMs - 3_600_000L,
                         endedAtMs = nowMs,
                         distanceMeters = 28_400.0,
@@ -269,8 +313,8 @@ class MainActivity : ComponentActivity() {
                                 TrackSegment(
                                     index = 0,
                                     points = listOf(
-                                        TrackPoint(55.7510, 37.6110, nowMs - 3_600_000L),
-                                        TrackPoint(55.7590, 37.6240, nowMs),
+                                        TrackPoint(seedCenter.latDeg, seedCenter.lonDeg, nowMs - 3_600_000L),
+                                        TrackPoint(corridorEnd.latDeg, corridorEnd.lonDeg, nowMs),
                                     ),
                                 ),
                             ),
@@ -465,6 +509,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun seedDebugGarageOverdueIfNeeded(appGraph: com.traverse.app.di.TraVerseAppGraph) {
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) return
+        runBlocking {
+            val bikes = appGraph.storage.getAllBikes()
+            for (target in bikes) {
+                val totalKm = target.cumulativeDistanceMeters / 1000.0
+                // Seed honest overdue chain (+40 km past 500 km limit -> 0%) and healthy 54% pads for Smart Garage 3.0 QA.
+                appGraph.maintenanceStore?.setWearOffsets(
+                    target.id,
+                    com.traverse.app.di.BikeWearOffsets(
+                        chainKmOffset = totalKm - 540.0,
+                        chainLimitKm = 500.0,
+                        padsKmOffset = totalKm - 690.0,
+                        padsLimitKm = 1500.0,
+                    ),
+                )
+            }
+            appGraph.maintenanceStore?.refreshFromStorage()
+        }
+    }
+
     private fun applyDebugActivePackIfDebuggable(
         appGraph: com.traverse.app.di.TraVerseAppGraph,
         packId: String,
@@ -515,6 +581,31 @@ class MainActivity : ComponentActivity() {
                 }
                 if (requestedDebugRouteBuilderScrub) {
                     appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.EnterExactRouteBuilder)
+                    val demoPins = listOf(
+                        GeoCoordinate(55.7313, 37.6001),
+                        GeoCoordinate(55.7248, 37.5880),
+                        GeoCoordinate(55.7186, 37.5744),
+                        GeoCoordinate(55.7115, 37.5551),
+                    )
+                    runCatching { appGraph.ensureRoutingOpenForPack() }
+                    for (pin in demoPins) {
+                        appGraph.atlasMapViewModel.onIntent(
+                            AtlasMapIntent.TapMapForExactWaypoint(
+                                coordinate = pin,
+                                hitRadiusMeters = 10.0,
+                                riderOrigin = demoPins.first(),
+                                viewportOrigin = demoPins[1],
+                                packBBox = com.traverse.domain.quest.RegionBBox(55.57, 55.92, 37.32, 37.88),
+                                regionName = "Москва",
+                            ),
+                        )
+                        delay(120L)
+                    }
+                    // Ensure elevation profile is populated even if routing.tar wasn't opened yet
+                    if ((appGraph.atlasMapViewModel.uiState.value.plannedRouteMetrics?.elevationProfileMeters?.size ?: 0) < 2) {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ImportGpxForNavigation(sampleGpx))
+                        delay(150L)
+                    }
                 }
             }
             if (requestedDebugHudShowcase) {
@@ -573,9 +664,9 @@ class MainActivity : ComponentActivity() {
                 delay(150L)
                 val livePts = listOf(
                     TrackPoint(55.7313, 37.6001, nowMs - 40_000L, altitudeMeters = 128.0, speedMps = 6.2),
-                    TrackPoint(55.7320, 37.6012, nowMs - 30_000L, altitudeMeters = 131.0, speedMps = 6.4),
-                    TrackPoint(55.7326, 37.6020, nowMs - 20_000L, altitudeMeters = 134.0, speedMps = 0.2),
-                    TrackPoint(55.7326, 37.6020, nowMs - 5_000L, altitudeMeters = 134.0, speedMps = 0.1),
+                    TrackPoint(55.7318, 37.6009, nowMs - 25_000L, altitudeMeters = 131.0, speedMps = 6.5),
+                    TrackPoint(55.7322, 37.6015, nowMs - 10_000L, altitudeMeters = 135.0, speedMps = 6.8),
+                    TrackPoint(55.7324, 37.6018, nowMs - 2_000L, altitudeMeters = 137.0, speedMps = 6.9),
                 )
                 for (pt in livePts) {
                     val cell = runCatching { appGraph.h3.cell(GeoCoordinate(pt.latDeg, pt.lonDeg), 10) }.getOrNull()
@@ -632,9 +723,13 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEBUG_CAMERA_LAT: String = "debug_camera_lat"
         const val EXTRA_DEBUG_CAMERA_LON: String = "debug_camera_lon"
         const val EXTRA_DEBUG_CAMERA_ZOOM: String = "debug_camera_zoom"
+        const val EXTRA_DEBUG_CAMERA_TILT: String = "debug_camera_tilt"
+        const val EXTRA_DEBUG_CAMERA_BEARING: String = "debug_camera_bearing"
         const val EXTRA_ACTIVE_PACK_ID: String = "active_pack_id"
         const val EXTRA_DEBUG_SEARCH_QUERY: String = "debug_search_query"
         const val EXTRA_DEBUG_SAVED_ROUTES_SHEET: String = "debug_saved_routes_sheet"
+        const val EXTRA_DEBUG_LAYERS_SHEET: String = "debug_layers_sheet"
+        const val EXTRA_DEBUG_GARAGE_OVERDUE: String = "debug_garage_overdue"
         const val EXTRA_DEBUG_ROUTE_BUILDER_SCRUB: String = "debug_route_builder_scrub"
         const val EXTRA_DEBUG_HUD_SHOWCASE: String = "debug_hud_showcase"
         const val EXTRA_DEBUG_POST_RIDE_CLEAN: String = "debug_post_ride_clean"

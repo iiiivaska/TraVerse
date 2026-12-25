@@ -79,6 +79,8 @@ import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.OSM_ATTRIBUTION
+import com.traverse.app.ui.components.FogUnionGeometry
+import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseElevationChart
 import com.traverse.app.ui.components.TraVerseSecondaryTopBar
@@ -97,6 +99,7 @@ import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.RideSummary
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.TrackSegment
@@ -482,7 +485,7 @@ fun JournalLogbookScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
     ) {
-        // Header: Журнал (title.large) + quick file import (+)
+        // Header: Журнал (title.large) + Таймлапс button + quick file import (+)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -495,30 +498,131 @@ fun JournalLogbookScreen(
                 style = theme.typography.titleLarge.textStyle,
                 color = theme.colors.inkPrimary,
             )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = theme.metrics.touchMin)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                    color = theme.colors.accentPrimarySoft,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable {
+                                TvHaptics.perform(view, TvHapticCue.Selection)
+                                onOpenTimeLapse()
+                            }
+                            .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.PlayCircle,
+                            size = theme.metrics.spacingLg,
+                            tint = theme.colors.accentPrimary,
+                        )
+                        Text(
+                            text = "Таймлапс",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.accentPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(addButtonSize)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Импортировать поездку"
+                        },
+                    shape = CircleShape,
+                    color = theme.colors.surfaceSunken,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable {
+                                TvHaptics.perform(view, TvHapticCue.LightImpact)
+                                onQuickImportFile()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Plus,
+                            size = theme.metrics.spacingXl,
+                            tint = theme.colors.inkPrimary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Clean TraVerse 3.0 Season Summary Card
+        if (rideHistory.allSummaries.isNotEmpty()) {
+            val seasonKm = remember(rideHistory.allSummaries) {
+                rideHistory.allSummaries.sumOf { it.distanceMeters } / 1000.0
+            }
+            val seasonKmText = remember(seasonKm) { TraVerseUiProjector.formatDecimalCommaRu(seasonKm, 1) }
+            val pctText = remember(territoryDashboard.masteryPercentPrecise) {
+                TraVerseUiProjector.formatDecimalCommaRu(territoryDashboard.masteryPercentPrecise, 1)
+            }
             Surface(
                 modifier = Modifier
-                    .size(addButtonSize)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = "Импортировать поездку"
-                    },
-                shape = CircleShape,
-                color = theme.colors.surfaceElevated,
+                    .fillMaxWidth()
+                    .padding(horizontal = theme.metrics.spacingLg),
+                shape = RoundedCornerShape(theme.metrics.radiusCard),
+                color = theme.colors.surfacePrimary,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
             ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clickable {
-                            TvHaptics.perform(view, TvHapticCue.LightImpact)
-                            onQuickImportFile()
-                        },
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingLg),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                 ) {
-                    TvIconView(
-                        icon = TvIcon.Plus,
-                        size = theme.metrics.spacingXl,
-                        tint = theme.colors.inkPrimary,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(
+                            text = "$seasonKmText км",
+                            style = theme.typography.displayHero.textStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${territoryDashboard.regionName} · $pctText%",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.accentPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                    Text(
+                        text = "${rideHistory.allSummaries.size} заездов · ${TraVerseUiProjector.formatIntSpaced(territoryDashboard.shareableHexCount)} открытых гексов",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                        maxLines = 1,
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(theme.metrics.spacingXs + theme.hairlineBorder)
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                            .background(theme.colors.surfaceSunken),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(territoryDashboard.masteryProgressFraction.coerceIn(0.03f, 1f))
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                                .background(theme.colors.accentPrimary),
+                        )
+                    }
                 }
             }
         }
@@ -1098,12 +1202,25 @@ private fun JournalRideRow(
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = distanceText,
-                style = theme.typography.metricInline.textStyle,
-                color = theme.colors.inkPrimary,
-                maxLines = 1,
-            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
+            ) {
+                Text(
+                    text = distanceText,
+                    style = theme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = theme.colors.inkPrimary,
+                    maxLines = 1,
+                )
+                if (summary.unlockedHexCount > 0) {
+                    Text(
+                        text = "+${TraVerseUiProjector.russianHexNounPhrase(summary.unlockedHexCount)}",
+                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                        color = theme.colors.accentSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
             TvIconView(
                 icon = TvIcon.ChevronForward,
                 size = theme.metrics.spacingLg,
@@ -1336,6 +1453,7 @@ private fun JournalProgressSegmentContent(
 fun RideDetailScreen(
     state: RideDetailUiState,
     primaryPrivacyRadiusLabel: String? = null,
+    activePrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
     statusMessage: String?,
     statusTone: TvToastTone,
     onBack: () -> Unit,
@@ -1506,6 +1624,8 @@ fun RideDetailScreen(
                 // 42% live MapLibre map with solid 2-layer track + floating glass Таймлапс button
                 RideDetailTrackMapHero(
                     displaySegments = state.displaySegments,
+                    unlockedHexIds = ride.unlockedHexIds,
+                    maskedPrivacyZones = if (state.isMaskPrivacyZonesOnPreview) activePrivacyZones else emptyList(),
                     scrubCoordinate = scrubReadout?.coordinate,
                     isMaskPrivacyZonesOnPreview = state.isMaskPrivacyZonesOnPreview,
                     activePrivacyZoneCount = state.activePrivacyZoneCount,
@@ -1903,6 +2023,8 @@ fun RideDetailScreen(
 @Composable
 private fun RideDetailTrackMapHero(
     displaySegments: List<TrackSegment>,
+    unlockedHexIds: Set<HexId>,
+    maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone>,
     scrubCoordinate: GeoCoordinate?,
     isMaskPrivacyZonesOnPreview: Boolean,
     activePrivacyZoneCount: Int,
@@ -1927,6 +2049,8 @@ private fun RideDetailTrackMapHero(
                 host = host,
                 displaySegments = displaySegments,
                 scrubCoordinate = scrubCoordinate,
+                unlockedHexIds = unlockedHexIds,
+                maskedPrivacyZones = maskedPrivacyZones,
             )
         } else {
             RideDetailFallbackTrackCanvas(displaySegments = displaySegments)
@@ -2020,11 +2144,37 @@ private fun RideDetailTrackMapHero(
     }
 }
 
+internal fun resolveRideDetailFogHexIds(
+    unlockedHexIds: Set<HexId>,
+    displaySegments: List<TrackSegment>,
+    allowSegmentFallback: Boolean = true,
+    cellResolver: (GeoCoordinate) -> HexId?,
+): Set<HexId> {
+    if (unlockedHexIds.isNotEmpty()) return unlockedHexIds
+    if (!allowSegmentFallback) return emptySet()
+    // INVARIANT: Legacy rides without stored hex IDs fall back strictly to non-motorized segments;
+    // a 100% quarantined ride (all segments suspectedMotorized) never opens Fog of War.
+    val cleanSegments = displaySegments.filter { !it.suspectedMotorized }
+    if (cleanSegments.isEmpty()) return emptySet()
+    val resolved = LinkedHashSet<HexId>()
+    for (seg in cleanSegments) {
+        for (pt in seg.points) {
+            if (pt.latDeg.isFinite() && pt.lonDeg.isFinite()) {
+                cellResolver(GeoCoordinate(pt.latDeg, pt.lonDeg))?.let(resolved::add)
+            }
+        }
+    }
+    return resolved
+}
+
 @Composable
 internal fun RideDetailLiveMapLibreView(
     host: LiveMapHost,
     displaySegments: List<TrackSegment>,
     scrubCoordinate: GeoCoordinate?,
+    unlockedHexIds: Set<HexId> = emptySet(),
+    maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
+    allowSegmentFallback: Boolean = true,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -2140,6 +2290,18 @@ internal fun RideDetailLiveMapLibreView(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
+                // INVARIANT (R2-01): Keep solid fog mask visible with 0 holes until off-main-thread union is ready;
+                // hide only facet/frontier accent layers until computed.
+                loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+                    ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+                    ?.setProperties(PropertyFactory.visibility("visible"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
                 val source = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SOURCE_ID, trackGeoJson)
                 loaded.addSource(source)
                 // INVARIANT: Anti-Slop Law #7 — solid 2-layer cased route track (zero dashes on clean track).
@@ -2199,6 +2361,49 @@ internal fun RideDetailLiveMapLibreView(
             }
         }
         onDispose { valid = false }
+    }
+
+    LaunchedEffect(style, displaySegments, unlockedHexIds, maskedPrivacyZones, allowSegmentFallback) {
+        val loaded = style ?: return@LaunchedEffect
+        val fogResult = withContext(Dispatchers.Default) {
+            val rideHexes = resolveRideDetailFogHexIds(
+                unlockedHexIds = unlockedHexIds,
+                displaySegments = displaySegments,
+                allowSegmentFallback = allowSegmentFallback,
+                cellResolver = { coord -> runCatching { host.graph.h3.cell(coord, 10) }.getOrNull() },
+            )
+            if (rideHexes.isEmpty()) {
+                null
+            } else {
+                val geom = SparseFogUnionBuilder.buildHexUnion(
+                    hexIds = rideHexes,
+                    hexCenterResolver = { id -> host.graph.cachedHexCenter(id) },
+                    neighborResolver = { id -> runCatching { host.graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                    maskedPrivacyZones = maskedPrivacyZones,
+                )
+                if (geom.isEmpty) {
+                    null
+                } else {
+                    Triple(
+                        SparseFogUnionBuilder.buildMaskFeatureCollection(geom),
+                        SparseFogUnionBuilder.buildHexFacetsFeatureCollection(geom),
+                        SparseFogUnionBuilder.buildFrontierFeatureCollection(geom),
+                    )
+                }
+            }
+        }
+        val accentVisProp = PropertyFactory.visibility(if (fogResult != null) "visible" else "none")
+        val emptyFc = FeatureCollection.fromFeatures(emptyList())
+        val maskFc = fogResult?.first ?: SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
+            ?.setGeoJson(fogResult?.second ?: emptyFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
+            ?.setGeoJson(fogResult?.third ?: emptyFc)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(accentVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(accentVisProp)
     }
 
     LaunchedEffect(style, trackGeoJson) {

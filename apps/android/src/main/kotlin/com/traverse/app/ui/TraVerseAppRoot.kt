@@ -53,6 +53,7 @@ import com.traverse.app.di.RegionPackManifestParser
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.MapCameraCycleStage
 import com.traverse.app.ui.components.MapLayerVisibility
 import com.traverse.app.ui.components.TraVerseBottomNavigationBar
 import com.traverse.app.ui.components.rememberAndroidReduceMotion
@@ -206,6 +207,7 @@ fun TraVerseAppRoot(
     openActiveHudRequestToken: Int = 0,
     hudActiveTimer: RideHudActiveTimer = TraVerseRideRecordingService.sharedRideHudActiveTimer,
     debugInitialSavedRoutesSheet: Boolean = false,
+    debugInitialLayersSheet: Boolean = false,
     debugInitialScrubFraction: Float? = null,
     debugInitialHudMapOverlay: Boolean = false,
     debugInitialSearchQuery: String? = null,
@@ -358,10 +360,36 @@ fun TraVerseAppRoot(
         )
     }
     val emptyCameraFlow = remember { MutableStateFlow(defaultCameraSnapshot) }
+    val emptyCycleStageFlow = remember { MutableStateFlow(MapCameraCycleStage.CENTER_2D) }
     val emptyLayerFlow = remember { MutableStateFlow(MapLayerVisibility()) }
     val emptyCameraCenterFlow = remember { MutableStateFlow<GeoCoordinate?>(null) }
     val cameraSnapshot by (mapHost?.cameraSnapshot ?: emptyCameraFlow).collectAsStateWithLifecycle()
+    val cameraCycleStage by (mapHost?.cameraCycleStage ?: emptyCycleStageFlow).collectAsStateWithLifecycle()
+    val is3dPitchActive = cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ||
+        (mapHost?.debugCameraOverride?.tilt ?: 0.0) > 15.0
     val layerVisibility by (mapHost?.layerVisibility ?: emptyLayerFlow).collectAsStateWithLifecycle()
+    var postcardPreset by remember {
+        mutableStateOf(
+            if (themeSelection.resolvePreset(isSystemDark) == TvVisualPreset.OBSIDIAN) {
+                TvVisualPreset.OBSIDIAN
+            } else {
+                TvVisualPreset.ALABASTER
+            },
+        )
+    }
+    LaunchedEffect(themeSelection, isSystemDark) {
+        postcardPreset = if (themeSelection.resolvePreset(isSystemDark) == TvVisualPreset.OBSIDIAN) {
+            TvVisualPreset.OBSIDIAN
+        } else {
+            TvVisualPreset.ALABASTER
+        }
+    }
+    var showMapLayersSheet by remember(debugInitialLayersSheet) { mutableStateOf(debugInitialLayersSheet) }
+    LaunchedEffect(debugInitialLayersSheet, mapHost) {
+        if (debugInitialLayersSheet) {
+            mapHost?.updateLayerVisibility { it.copy(showRelief = true) }
+        }
+    }
     val activeCameraCenter by (mapHost?.activeCameraCenter ?: emptyCameraCenterFlow).collectAsStateWithLifecycle()
     val atlasRootState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
     val rideHudRootState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
@@ -1547,8 +1575,7 @@ fun TraVerseAppRoot(
                         val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
                         val activeZones = maxOf(summaryUi.activePrivacyZoneCount, effect.snapshot.appliedZoneIds.size)
                         val unlockedHexCount = currentRide?.unlockedHexIds?.size ?: effect.snapshot.maskedHexIds.size
-                        val sharePreset = themeSelection.resolvePreset(isSystemDark)
-                        val shareTheme = TvTheme.resolve(sharePreset, sharePreset.defaultMode)
+                        val shareTheme = TvTheme.resolve(postcardPreset, postcardPreset.defaultMode)
                         try {
                             val artifact = withContext(Dispatchers.IO) {
                                 AndroidShareExportGateway.prepareArtifact(
@@ -1897,7 +1924,9 @@ fun TraVerseAppRoot(
         )
         val showBottomTabBar = navState.isTabBarVisible &&
             !atlasRootState.isExactRouteBuilderActive &&
-            !atlasRootState.isManualRouteBuilderActive
+            !atlasRootState.isManualRouteBuilderActive &&
+            !atlasRootState.isSearchOpen &&
+            !showMapLayersSheet
         if (showPermissionRationale) {
             val (rationaleTitle, rationaleBody) = AndroidRuntimePermissionPolicy.showPermissionRationaleContent()
             AlertDialog(
@@ -1946,21 +1975,12 @@ fun TraVerseAppRoot(
                 dismissButton = { TextButton(onClick = { choosingPrivacyZone = false }) { Text("Отмена") } },
             )
         }
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = animatedContainerBg,
-            contentWindowInsets = WindowInsets(0.dp),
-            bottomBar = {
-                if (showBottomTabBar) {
-                    TraVerseBottomNavigationBar(
-                        activeTab = navState.activeRootTab,
-                        onSelectTab = { tab ->
-                            navState = navState.selectRootTab(tab, isDarkTheme = userDarkThemeEnabled)
-                        },
-                    )
-                }
-            },
-        ) { innerPadding ->
+        // TraVerse 3.0 Full-bleed root canvas with floating translucent Glass Tab Dock overlaid directly above map/content.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(animatedContainerBg),
+        ) {
             val transitionDurationMs = TvMotion.resolvedDurationMillis(TvMotion.tabSwitch, reduceMotion)
             AnimatedContent(
                 targetState = navState.current,
@@ -1972,9 +1992,7 @@ fun TraVerseAppRoot(
                     )
                 },
                 label = "rootDestinationTransition",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+                modifier = Modifier.fillMaxSize(),
             ) { currentDestination ->
                 when (currentDestination) {
             TraVerseDestination.OnboardingWelcomeZeroLogin -> {
@@ -2163,6 +2181,10 @@ fun TraVerseAppRoot(
                         com.traverse.designsystem.components.TvSheetDetent.Peek
                     },
                     initialSavedRoutesTab = debugInitialSavedRoutesSheet,
+                    initialLayersSheetOpen = showMapLayersSheet,
+                    onLayersSheetOpenChange = { showMapLayersSheet = it },
+                    is3dPitchActive = is3dPitchActive,
+                    onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
                         val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
@@ -2315,6 +2337,10 @@ fun TraVerseAppRoot(
                         com.traverse.designsystem.components.TvSheetDetent.Peek
                     },
                     initialSavedRoutesTab = debugInitialSavedRoutesSheet,
+                    initialLayersSheetOpen = showMapLayersSheet,
+                    onLayersSheetOpenChange = { showMapLayersSheet = it },
+                    is3dPitchActive = is3dPitchActive,
+                    onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
                         val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
@@ -2620,6 +2646,78 @@ fun TraVerseAppRoot(
                     val targetBikeId = summaryState.ride?.bikeId ?: activeBikeItem?.bike?.id
                     garageRootState.bikes.firstOrNull { it.bike.id == targetBikeId }?.bike?.name
                 }
+                val activePrivacyZones = remember(privacyRootState.zones) {
+                    privacyRootState.zones.filter { it.active }
+                }
+                val postRidePrivacyStatus = remember(privacyRootState.zones) {
+                    PrivacyZoneStatusFormatter.format(privacyRootState.zones)
+                }
+                val currentRide = summaryState.ride
+                val currentRideTrack = currentRide?.track
+                val matchingExportPreview = summaryState.exportPreview?.takeIf {
+                    currentRide != null && it.rideId == currentRide.id
+                }
+                val computedMaskedPreview by androidx.compose.runtime.produceState<Pair<List<com.traverse.domain.model.TrackSegment>, Set<com.traverse.domain.model.HexId>>?>(
+                    initialValue = null,
+                    currentRide,
+                    activePrivacyZones,
+                    matchingExportPreview,
+                ) {
+                    if (currentRide == null || currentRideTrack == null || activePrivacyZones.isEmpty() || matchingExportPreview != null) {
+                        value = null
+                    } else {
+                        value = withContext(Dispatchers.Default) {
+                            val clipped = runCatching {
+                                appGraph.circleClipperAdapter.clipTrackAndHexes(
+                                    track = currentRideTrack,
+                                    rideHexIds = currentRide.unlockedHexIds,
+                                    circles = activePrivacyZones.map { z ->
+                                        com.traverse.domain.ports.ClipCircle(
+                                            centerLatDeg = z.effectiveCenterLatDeg,
+                                            centerLonDeg = z.effectiveCenterLonDeg,
+                                            radiusMeters = z.radiusMeters,
+                                        )
+                                    },
+                                    extraTrimMinMeters = 50.0,
+                                    extraTrimMaxMeters = 150.0,
+                                    seed = currentRide.startedAtMs,
+                                )
+                            }.getOrNull()
+                            if (clipped != null) {
+                                clipped.segments to clipped.survivingHexIds
+                            } else {
+                                emptyList<com.traverse.domain.model.TrackSegment>() to emptySet()
+                            }
+                        }
+                    }
+                }
+                val (previewSegments, previewHexIds, isPrivacyMaskApplied) = when {
+                    currentRide == null -> Triple(
+                        emptyList<com.traverse.domain.model.TrackSegment>(),
+                        emptySet<com.traverse.domain.model.HexId>(),
+                        false,
+                    )
+                    activePrivacyZones.isEmpty() -> Triple(
+                        currentRideTrack?.segments.orEmpty(),
+                        currentRide.unlockedHexIds,
+                        false,
+                    )
+                    matchingExportPreview != null -> Triple(
+                        matchingExportPreview.maskedTrackSegments,
+                        matchingExportPreview.maskedHexIds,
+                        true,
+                    )
+                    computedMaskedPreview != null -> Triple(
+                        computedMaskedPreview!!.first,
+                        computedMaskedPreview!!.second,
+                        true,
+                    )
+                    else -> Triple(
+                        emptyList<com.traverse.domain.model.TrackSegment>(),
+                        emptySet<com.traverse.domain.model.HexId>(),
+                        false,
+                    )
+                }
                 val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures, activeRegionName, rideBikeName) {
                     TraVerseUiProjector.projectPostRide(
                         state = summaryState,
@@ -2631,7 +2729,11 @@ fun TraVerseAppRoot(
                 }
                 PostRideAntiCheatQuarantineScreen(
                     summary = summary,
-                    rideSegments = summaryState.ride?.track?.segments.orEmpty(),
+                    rideSegments = previewSegments,
+                    rideUnlockedHexIds = previewHexIds,
+                    maskedPrivacyZones = activePrivacyZones,
+                    primaryPrivacyRadiusLabel = postRidePrivacyStatus.primaryRadiusLabelRu,
+                    isPrivacyMaskApplied = isPrivacyMaskApplied,
                     onUpdateRideTitle = { newTitle ->
                         val targetId = summaryState.ride?.id ?: summary.rideId
                         if (targetId != null) {
@@ -2669,8 +2771,13 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PostRideShareCardPrivacyZone -> {
                 val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
-                val sharePreset = themeSelection.resolvePreset(isSystemDark)
-                LaunchedEffect(summaryState.exportPreview, sharePreset) {
+                val activePrivacyZones = remember(privacyRootState.zones) {
+                    privacyRootState.zones.filter { it.active }
+                }
+                val postcardPrivacyStatus = remember(privacyRootState.zones) {
+                    PrivacyZoneStatusFormatter.format(privacyRootState.zones)
+                }
+                LaunchedEffect(summaryState.exportPreview, postcardPreset) {
                     capturedPostcardMapBitmap = null
                 }
                 DisposableEffect(Unit) {
@@ -2704,6 +2811,13 @@ fun TraVerseAppRoot(
                     shareStatusMessage = shareStatusMessage,
                     shareStatusTone = shareStatusTone,
                     exportPreview = summaryState.exportPreview,
+                    selectedPreset = postcardPreset,
+                    onSelectPreset = { next ->
+                        postcardPreset = next
+                        capturedPostcardMapBitmap = null
+                    },
+                    maskedPrivacyZones = activePrivacyZones,
+                    primaryPrivacyRadiusLabel = postcardPrivacyStatus.primaryRadiusLabelRu,
                     onMapSnapshotCaptured = { bmp -> capturedPostcardMapBitmap = bmp },
                     onSharePostcard = {
                         if (summaryState.exportPreview != null) {
@@ -2848,9 +2962,13 @@ fun TraVerseAppRoot(
                 val ridePrivacyStatus = remember(privacyRootState.zones) {
                     PrivacyZoneStatusFormatter.format(privacyRootState.zones)
                 }
+                val activeRidePrivacyZones = remember(privacyRootState.zones) {
+                    privacyRootState.zones.filter { it.active }
+                }
                 RideDetailScreen(
                     state = rideDetailState,
                     primaryPrivacyRadiusLabel = ridePrivacyStatus.primaryRadiusLabelRu,
+                    activePrivacyZones = activeRidePrivacyZones,
                     statusMessage = rideDetailStatusMessage,
                     statusTone = rideDetailStatusTone,
                     onBack = { navigateBackOrToTab(RootTab.DATA) },
@@ -3178,6 +3296,22 @@ fun TraVerseAppRoot(
                         isEditingExistingBike = garage.activeBikeId != null
                         navigateTo(TraVerseDestination.GarageEditBike)
                     },
+                    onOpenRideLogbook = {
+                        navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled)
+                    },
+                    onUpdateComponentLimits = { chainLimitKm, padsLimitKm ->
+                        val targetBikeId = garage.activeBikeId
+                        if (targetBikeId != null) {
+                            val current = appGraph.maintenanceStore?.getWearOffsets(targetBikeId)
+                                ?: com.traverse.app.di.BikeWearOffsets()
+                            appGraph.maintenanceStore?.setWearOffsets(
+                                targetBikeId,
+                                current.copy(chainLimitKm = chainLimitKm, padsLimitKm = padsLimitKm),
+                            )
+                            garageUndoMessage = "Интервалы обновлены: цепь ${chainLimitKm.toInt()} км · колодки ${padsLimitKm.toInt()} км"
+                            garageUndoSnapshot = targetBikeId to current
+                        }
+                    },
                     onSelectValhallaProfile = { profile ->
                         pendingNewBikeSave = null
                         val activeId = garage.activeBikeId ?: return@GarageBikeDetailDefaultScreen
@@ -3377,6 +3511,16 @@ fun TraVerseAppRoot(
                 )
             }
                 }
+            }
+
+            if (showBottomTabBar) {
+                TraVerseBottomNavigationBar(
+                    activeTab = navState.activeRootTab,
+                    onSelectTab = { tab ->
+                        navState = navState.selectRootTab(tab, isDarkTheme = userDarkThemeEnabled)
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
         }
     }
