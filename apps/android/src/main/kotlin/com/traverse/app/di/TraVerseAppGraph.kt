@@ -883,15 +883,12 @@ class TraVerseAppGraph private constructor(
                         }
                         is ActiveRideHudEffect.WalAppendRejected -> Unit
                         is ActiveRideHudEffect.RideFinalized -> {
-                            withContext(Dispatchers.IO) {
-                                AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.ride.id)
-                            }
+                            // WHY: runs on vmScope's background dispatcher (Dispatchers.Default in prod, StandardTestDispatcher in tests) — off Main thread and race-free without hopping to Dispatchers.IO.
+                            AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.ride.id)
                             activeRideHudUiEffectsChannel.trySend(effect)
                         }
                         is ActiveRideHudEffect.EmptyRideDiscarded -> {
-                            withContext(Dispatchers.IO) {
-                                AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.rideId)
-                            }
+                            AndroidWalCrashRecovery.deleteWalFile(storageHandle.paths.walDirectory, effect.rideId)
                             activeRideHudUiEffectsChannel.trySend(effect)
                         }
                         else -> {
