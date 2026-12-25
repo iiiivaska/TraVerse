@@ -1,5 +1,5 @@
 // DO NOT EDIT — GENERATED FROM tokens/
-// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-008), 235 variables.
+// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 264 variables.
 
 import Foundation
 #if canImport(CoreGraphics)
@@ -33,24 +33,52 @@ public enum TvThemeMode: String, CaseIterable, Sendable, Equatable, Hashable, Id
 }
 
 public enum TvVisualPreset: String, CaseIterable, Codable, Sendable, Equatable, Hashable, Identifiable {
-    case cube = "cube"
-    case horizon = "horizon"
-    case vice = "vice"
+    case alabaster = "alabaster"
+    case alpine = "alpine"
+    case obsidian = "obsidian"
+
+    // Backward-compatible TraVerse 2.0 aliases (Cube -> Alabaster, Horizon -> Alpine, Vice -> Obsidian)
+    public static let cube: TvVisualPreset = .alabaster
+    public static let horizon: TvVisualPreset = .alpine
+    public static let vice: TvVisualPreset = .obsidian
+
+    public static func fromStorageCode(_ raw: String?) -> TvVisualPreset? {
+        guard let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else { return nil }
+        switch normalized {
+        case "alabaster", "cube": return .alabaster
+        case "alpine", "horizon": return .alpine
+        case "obsidian", "vice": return .obsidian
+        default: return nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let resolved = TvVisualPreset.fromStorageCode(raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown TvVisualPreset value: \(raw)"
+            )
+        }
+        self = resolved
+    }
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .cube: return "Cube"
-        case .horizon: return "Horizon"
-        case .vice: return "Vice"
+        case .alabaster: return "Alabaster"
+        case .alpine: return "Alpine"
+        case .obsidian: return "Obsidian"
         }
     }
 
     public var defaultMode: TvThemeMode {
         switch self {
-        case .cube, .horizon: return .atlasLight
-        case .vice: return .atlasDark
+        case .alabaster, .alpine: return .atlasLight
+        case .obsidian: return .atlasDark
         }
     }
 }
@@ -84,20 +112,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let surfaceAtlasCard: TvColorRGBA
         let surfaceAtlasDock: TvColorRGBA
         let surfaceBase: TvColorRGBA
+        let surfaceCanvas: TvColorRGBA
         let surfaceCard: TvColorRGBA
         let surfaceDock: TvColorRGBA
         let surfaceElevated: TvColorRGBA
         let surfaceGlass: TvColorRGBA
+        let surfaceGlassBorder: TvColorRGBA
+        let surfaceGlassSpecular: TvColorRGBA
         let surfaceGlassStroke: TvColorRGBA
         let surfaceHudBase: TvColorRGBA
         let surfaceHudCard: TvColorRGBA
         let surfaceInversePill: TvColorRGBA
+        let surfacePrimary: TvColorRGBA
+        let surfaceScrim: TvColorRGBA
+        let surfaceSunken: TvColorRGBA
         let borderAtlasSubtle: TvColorRGBA
         let borderControl: TvColorRGBA
         let borderFocus: TvColorRGBA
         let borderSeparator: TvColorRGBA
         let borderStrong: TvColorRGBA
         let borderSubtle: TvColorRGBA
+        let inkDisabled: TvColorRGBA
         let inkInverse: TvColorRGBA
         let inkMuted: TvColorRGBA
         let inkOnAccent: TvColorRGBA
@@ -110,14 +145,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let accentAmberTint: TvColorRGBA
         let accentCobaltTint: TvColorRGBA
         let accentCorridor: TvColorRGBA
+        let accentFogFrontier: TvColorRGBA
+        let accentFogGlow: TvColorRGBA
         let accentPrimary: TvColorRGBA
         let accentPrimaryPressed: TvColorRGBA
+        let accentPrimarySoft: TvColorRGBA
         let accentPrimaryTint: TvColorRGBA
         let accentRecordGreen: TvColorRGBA
         let accentRecordGreenTint: TvColorRGBA
+        let accentRouteAlt: TvColorRGBA
+        let accentRouteCasing: TvColorRGBA
+        let accentRoutePrimary: TvColorRGBA
         let accentSecondary: TvColorRGBA
+        let accentSecondarySoft: TvColorRGBA
         let accentTimerRed: TvColorRGBA
         let accentTimerRedTint: TvColorRGBA
+        let statusDanger: TvColorRGBA
+        let statusDangerSoft: TvColorRGBA
+        let statusOk: TvColorRGBA
+        let statusOkSoft: TvColorRGBA
+        let statusWarn: TvColorRGBA
+        let statusWarnSoft: TvColorRGBA
         let hudClimbHigh: TvColorRGBA
         let hudClimbLow: TvColorRGBA
         let hudClimbMed: TvColorRGBA
@@ -125,6 +173,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let hudManeuverBg: TvColorRGBA
         let hudManeuverInk: TvColorRGBA
         let hudMetricAccent: TvColorRGBA
+        let hudTimerAccent: TvColorRGBA
         let hudTimerRed: TvColorRGBA
         let wearOk: TvColorRGBA
         let wearOkTint: TvColorRGBA
@@ -139,6 +188,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let mapCorridorStroke: TvColorRGBA
         let mapCycleway: TvColorRGBA
         let mapFog: TvColorRGBA
+        let mapFogFill: TvColorRGBA
+        let mapFogFrontier: TvColorRGBA
         let mapForest: TvColorRGBA
         let mapFrontierHalo: TvColorRGBA
         let mapFrontierStroke: TvColorRGBA
@@ -150,6 +201,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let mapLabelSecondary: TvColorRGBA
         let mapLabelTransit: TvColorRGBA
         let mapLabelWater: TvColorRGBA
+        let mapLand: TvColorRGBA
         let mapLanduseIndustrial: TvColorRGBA
         let mapLanduseResidential: TvColorRGBA
         let mapPark: TvColorRGBA
@@ -160,8 +212,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let mapPlannedRoute: TvColorRGBA
         let mapPrivacyZone: TvColorRGBA
         let mapRail: TvColorRGBA
+        let mapReliefContour: TvColorRGBA
+        let mapReliefHighlight: TvColorRGBA
+        let mapReliefShadow: TvColorRGBA
+        let mapReliefTintHigh: TvColorRGBA
         let mapRoadCasing: TvColorRGBA
         let mapRoadFill: TvColorRGBA
+        let mapRoadMajor: TvColorRGBA
         let mapRoadMinor: TvColorRGBA
         let mapRoadMinorCasing: TvColorRGBA
         let mapRoadMotorway: TvColorRGBA
@@ -171,8 +228,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let mapRoadService: TvColorRGBA
         let mapRouteCasing: TvColorRGBA
         let mapRouteHighlight: TvColorRGBA
+        let mapRouteStroke: TvColorRGBA
         let mapSand: TvColorRGBA
         let mapTrack: TvColorRGBA
+        let mapTrackActive: TvColorRGBA
         let mapWater: TvColorRGBA
         let mapWaterStroke: TvColorRGBA
 
@@ -180,20 +239,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             surfaceAtlasCard: TvColorRGBA,
             surfaceAtlasDock: TvColorRGBA,
             surfaceBase: TvColorRGBA,
+            surfaceCanvas: TvColorRGBA,
             surfaceCard: TvColorRGBA,
             surfaceDock: TvColorRGBA,
             surfaceElevated: TvColorRGBA,
             surfaceGlass: TvColorRGBA,
+            surfaceGlassBorder: TvColorRGBA,
+            surfaceGlassSpecular: TvColorRGBA,
             surfaceGlassStroke: TvColorRGBA,
             surfaceHudBase: TvColorRGBA,
             surfaceHudCard: TvColorRGBA,
             surfaceInversePill: TvColorRGBA,
+            surfacePrimary: TvColorRGBA,
+            surfaceScrim: TvColorRGBA,
+            surfaceSunken: TvColorRGBA,
             borderAtlasSubtle: TvColorRGBA,
             borderControl: TvColorRGBA,
             borderFocus: TvColorRGBA,
             borderSeparator: TvColorRGBA,
             borderStrong: TvColorRGBA,
             borderSubtle: TvColorRGBA,
+            inkDisabled: TvColorRGBA,
             inkInverse: TvColorRGBA,
             inkMuted: TvColorRGBA,
             inkOnAccent: TvColorRGBA,
@@ -206,14 +272,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             accentAmberTint: TvColorRGBA,
             accentCobaltTint: TvColorRGBA,
             accentCorridor: TvColorRGBA,
+            accentFogFrontier: TvColorRGBA,
+            accentFogGlow: TvColorRGBA,
             accentPrimary: TvColorRGBA,
             accentPrimaryPressed: TvColorRGBA,
+            accentPrimarySoft: TvColorRGBA,
             accentPrimaryTint: TvColorRGBA,
             accentRecordGreen: TvColorRGBA,
             accentRecordGreenTint: TvColorRGBA,
+            accentRouteAlt: TvColorRGBA,
+            accentRouteCasing: TvColorRGBA,
+            accentRoutePrimary: TvColorRGBA,
             accentSecondary: TvColorRGBA,
+            accentSecondarySoft: TvColorRGBA,
             accentTimerRed: TvColorRGBA,
             accentTimerRedTint: TvColorRGBA,
+            statusDanger: TvColorRGBA,
+            statusDangerSoft: TvColorRGBA,
+            statusOk: TvColorRGBA,
+            statusOkSoft: TvColorRGBA,
+            statusWarn: TvColorRGBA,
+            statusWarnSoft: TvColorRGBA,
             hudClimbHigh: TvColorRGBA,
             hudClimbLow: TvColorRGBA,
             hudClimbMed: TvColorRGBA,
@@ -221,6 +300,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             hudManeuverBg: TvColorRGBA,
             hudManeuverInk: TvColorRGBA,
             hudMetricAccent: TvColorRGBA,
+            hudTimerAccent: TvColorRGBA,
             hudTimerRed: TvColorRGBA,
             wearOk: TvColorRGBA,
             wearOkTint: TvColorRGBA,
@@ -235,6 +315,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapCorridorStroke: TvColorRGBA,
             mapCycleway: TvColorRGBA,
             mapFog: TvColorRGBA,
+            mapFogFill: TvColorRGBA,
+            mapFogFrontier: TvColorRGBA,
             mapForest: TvColorRGBA,
             mapFrontierHalo: TvColorRGBA,
             mapFrontierStroke: TvColorRGBA,
@@ -246,6 +328,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapLabelSecondary: TvColorRGBA,
             mapLabelTransit: TvColorRGBA,
             mapLabelWater: TvColorRGBA,
+            mapLand: TvColorRGBA,
             mapLanduseIndustrial: TvColorRGBA,
             mapLanduseResidential: TvColorRGBA,
             mapPark: TvColorRGBA,
@@ -256,8 +339,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapPlannedRoute: TvColorRGBA,
             mapPrivacyZone: TvColorRGBA,
             mapRail: TvColorRGBA,
+            mapReliefContour: TvColorRGBA,
+            mapReliefHighlight: TvColorRGBA,
+            mapReliefShadow: TvColorRGBA,
+            mapReliefTintHigh: TvColorRGBA,
             mapRoadCasing: TvColorRGBA,
             mapRoadFill: TvColorRGBA,
+            mapRoadMajor: TvColorRGBA,
             mapRoadMinor: TvColorRGBA,
             mapRoadMinorCasing: TvColorRGBA,
             mapRoadMotorway: TvColorRGBA,
@@ -267,28 +355,37 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapRoadService: TvColorRGBA,
             mapRouteCasing: TvColorRGBA,
             mapRouteHighlight: TvColorRGBA,
+            mapRouteStroke: TvColorRGBA,
             mapSand: TvColorRGBA,
             mapTrack: TvColorRGBA,
+            mapTrackActive: TvColorRGBA,
             mapWater: TvColorRGBA,
             mapWaterStroke: TvColorRGBA
         ) {
             self.surfaceAtlasCard = surfaceAtlasCard
             self.surfaceAtlasDock = surfaceAtlasDock
             self.surfaceBase = surfaceBase
+            self.surfaceCanvas = surfaceCanvas
             self.surfaceCard = surfaceCard
             self.surfaceDock = surfaceDock
             self.surfaceElevated = surfaceElevated
             self.surfaceGlass = surfaceGlass
+            self.surfaceGlassBorder = surfaceGlassBorder
+            self.surfaceGlassSpecular = surfaceGlassSpecular
             self.surfaceGlassStroke = surfaceGlassStroke
             self.surfaceHudBase = surfaceHudBase
             self.surfaceHudCard = surfaceHudCard
             self.surfaceInversePill = surfaceInversePill
+            self.surfacePrimary = surfacePrimary
+            self.surfaceScrim = surfaceScrim
+            self.surfaceSunken = surfaceSunken
             self.borderAtlasSubtle = borderAtlasSubtle
             self.borderControl = borderControl
             self.borderFocus = borderFocus
             self.borderSeparator = borderSeparator
             self.borderStrong = borderStrong
             self.borderSubtle = borderSubtle
+            self.inkDisabled = inkDisabled
             self.inkInverse = inkInverse
             self.inkMuted = inkMuted
             self.inkOnAccent = inkOnAccent
@@ -301,14 +398,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             self.accentAmberTint = accentAmberTint
             self.accentCobaltTint = accentCobaltTint
             self.accentCorridor = accentCorridor
+            self.accentFogFrontier = accentFogFrontier
+            self.accentFogGlow = accentFogGlow
             self.accentPrimary = accentPrimary
             self.accentPrimaryPressed = accentPrimaryPressed
+            self.accentPrimarySoft = accentPrimarySoft
             self.accentPrimaryTint = accentPrimaryTint
             self.accentRecordGreen = accentRecordGreen
             self.accentRecordGreenTint = accentRecordGreenTint
+            self.accentRouteAlt = accentRouteAlt
+            self.accentRouteCasing = accentRouteCasing
+            self.accentRoutePrimary = accentRoutePrimary
             self.accentSecondary = accentSecondary
+            self.accentSecondarySoft = accentSecondarySoft
             self.accentTimerRed = accentTimerRed
             self.accentTimerRedTint = accentTimerRedTint
+            self.statusDanger = statusDanger
+            self.statusDangerSoft = statusDangerSoft
+            self.statusOk = statusOk
+            self.statusOkSoft = statusOkSoft
+            self.statusWarn = statusWarn
+            self.statusWarnSoft = statusWarnSoft
             self.hudClimbHigh = hudClimbHigh
             self.hudClimbLow = hudClimbLow
             self.hudClimbMed = hudClimbMed
@@ -316,6 +426,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             self.hudManeuverBg = hudManeuverBg
             self.hudManeuverInk = hudManeuverInk
             self.hudMetricAccent = hudMetricAccent
+            self.hudTimerAccent = hudTimerAccent
             self.hudTimerRed = hudTimerRed
             self.wearOk = wearOk
             self.wearOkTint = wearOkTint
@@ -330,6 +441,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             self.mapCorridorStroke = mapCorridorStroke
             self.mapCycleway = mapCycleway
             self.mapFog = mapFog
+            self.mapFogFill = mapFogFill
+            self.mapFogFrontier = mapFogFrontier
             self.mapForest = mapForest
             self.mapFrontierHalo = mapFrontierHalo
             self.mapFrontierStroke = mapFrontierStroke
@@ -341,6 +454,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             self.mapLabelSecondary = mapLabelSecondary
             self.mapLabelTransit = mapLabelTransit
             self.mapLabelWater = mapLabelWater
+            self.mapLand = mapLand
             self.mapLanduseIndustrial = mapLanduseIndustrial
             self.mapLanduseResidential = mapLanduseResidential
             self.mapPark = mapPark
@@ -351,8 +465,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             self.mapPlannedRoute = mapPlannedRoute
             self.mapPrivacyZone = mapPrivacyZone
             self.mapRail = mapRail
+            self.mapReliefContour = mapReliefContour
+            self.mapReliefHighlight = mapReliefHighlight
+            self.mapReliefShadow = mapReliefShadow
+            self.mapReliefTintHigh = mapReliefTintHigh
             self.mapRoadCasing = mapRoadCasing
             self.mapRoadFill = mapRoadFill
+            self.mapRoadMajor = mapRoadMajor
             self.mapRoadMinor = mapRoadMinor
             self.mapRoadMinorCasing = mapRoadMinorCasing
             self.mapRoadMotorway = mapRoadMotorway
@@ -362,8 +481,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             self.mapRoadService = mapRoadService
             self.mapRouteCasing = mapRouteCasing
             self.mapRouteHighlight = mapRouteHighlight
+            self.mapRouteStroke = mapRouteStroke
             self.mapSand = mapSand
             self.mapTrack = mapTrack
+            self.mapTrackActive = mapTrackActive
             self.mapWater = mapWater
             self.mapWaterStroke = mapWaterStroke
         }
@@ -374,20 +495,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var surfaceAtlasCard: TvColorRGBA { storage.surfaceAtlasCard }
     public var surfaceAtlasDock: TvColorRGBA { storage.surfaceAtlasDock }
     public var surfaceBase: TvColorRGBA { storage.surfaceBase }
+    public var surfaceCanvas: TvColorRGBA { storage.surfaceCanvas }
     public var surfaceCard: TvColorRGBA { storage.surfaceCard }
     public var surfaceDock: TvColorRGBA { storage.surfaceDock }
     public var surfaceElevated: TvColorRGBA { storage.surfaceElevated }
     public var surfaceGlass: TvColorRGBA { storage.surfaceGlass }
+    public var surfaceGlassBorder: TvColorRGBA { storage.surfaceGlassBorder }
+    public var surfaceGlassSpecular: TvColorRGBA { storage.surfaceGlassSpecular }
     public var surfaceGlassStroke: TvColorRGBA { storage.surfaceGlassStroke }
     public var surfaceHudBase: TvColorRGBA { storage.surfaceHudBase }
     public var surfaceHudCard: TvColorRGBA { storage.surfaceHudCard }
     public var surfaceInversePill: TvColorRGBA { storage.surfaceInversePill }
+    public var surfacePrimary: TvColorRGBA { storage.surfacePrimary }
+    public var surfaceScrim: TvColorRGBA { storage.surfaceScrim }
+    public var surfaceSunken: TvColorRGBA { storage.surfaceSunken }
     public var borderAtlasSubtle: TvColorRGBA { storage.borderAtlasSubtle }
     public var borderControl: TvColorRGBA { storage.borderControl }
     public var borderFocus: TvColorRGBA { storage.borderFocus }
     public var borderSeparator: TvColorRGBA { storage.borderSeparator }
     public var borderStrong: TvColorRGBA { storage.borderStrong }
     public var borderSubtle: TvColorRGBA { storage.borderSubtle }
+    public var inkDisabled: TvColorRGBA { storage.inkDisabled }
     public var inkInverse: TvColorRGBA { storage.inkInverse }
     public var inkMuted: TvColorRGBA { storage.inkMuted }
     public var inkOnAccent: TvColorRGBA { storage.inkOnAccent }
@@ -400,14 +528,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var accentAmberTint: TvColorRGBA { storage.accentAmberTint }
     public var accentCobaltTint: TvColorRGBA { storage.accentCobaltTint }
     public var accentCorridor: TvColorRGBA { storage.accentCorridor }
+    public var accentFogFrontier: TvColorRGBA { storage.accentFogFrontier }
+    public var accentFogGlow: TvColorRGBA { storage.accentFogGlow }
     public var accentPrimary: TvColorRGBA { storage.accentPrimary }
     public var accentPrimaryPressed: TvColorRGBA { storage.accentPrimaryPressed }
+    public var accentPrimarySoft: TvColorRGBA { storage.accentPrimarySoft }
     public var accentPrimaryTint: TvColorRGBA { storage.accentPrimaryTint }
     public var accentRecordGreen: TvColorRGBA { storage.accentRecordGreen }
     public var accentRecordGreenTint: TvColorRGBA { storage.accentRecordGreenTint }
+    public var accentRouteAlt: TvColorRGBA { storage.accentRouteAlt }
+    public var accentRouteCasing: TvColorRGBA { storage.accentRouteCasing }
+    public var accentRoutePrimary: TvColorRGBA { storage.accentRoutePrimary }
     public var accentSecondary: TvColorRGBA { storage.accentSecondary }
+    public var accentSecondarySoft: TvColorRGBA { storage.accentSecondarySoft }
     public var accentTimerRed: TvColorRGBA { storage.accentTimerRed }
     public var accentTimerRedTint: TvColorRGBA { storage.accentTimerRedTint }
+    public var statusDanger: TvColorRGBA { storage.statusDanger }
+    public var statusDangerSoft: TvColorRGBA { storage.statusDangerSoft }
+    public var statusOk: TvColorRGBA { storage.statusOk }
+    public var statusOkSoft: TvColorRGBA { storage.statusOkSoft }
+    public var statusWarn: TvColorRGBA { storage.statusWarn }
+    public var statusWarnSoft: TvColorRGBA { storage.statusWarnSoft }
     public var hudClimbHigh: TvColorRGBA { storage.hudClimbHigh }
     public var hudClimbLow: TvColorRGBA { storage.hudClimbLow }
     public var hudClimbMed: TvColorRGBA { storage.hudClimbMed }
@@ -415,6 +556,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var hudManeuverBg: TvColorRGBA { storage.hudManeuverBg }
     public var hudManeuverInk: TvColorRGBA { storage.hudManeuverInk }
     public var hudMetricAccent: TvColorRGBA { storage.hudMetricAccent }
+    public var hudTimerAccent: TvColorRGBA { storage.hudTimerAccent }
     public var hudTimerRed: TvColorRGBA { storage.hudTimerRed }
     public var wearOk: TvColorRGBA { storage.wearOk }
     public var wearOkTint: TvColorRGBA { storage.wearOkTint }
@@ -429,6 +571,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var mapCorridorStroke: TvColorRGBA { storage.mapCorridorStroke }
     public var mapCycleway: TvColorRGBA { storage.mapCycleway }
     public var mapFog: TvColorRGBA { storage.mapFog }
+    public var mapFogFill: TvColorRGBA { storage.mapFogFill }
+    public var mapFogFrontier: TvColorRGBA { storage.mapFogFrontier }
     public var mapForest: TvColorRGBA { storage.mapForest }
     public var mapFrontierHalo: TvColorRGBA { storage.mapFrontierHalo }
     public var mapFrontierStroke: TvColorRGBA { storage.mapFrontierStroke }
@@ -440,6 +584,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var mapLabelSecondary: TvColorRGBA { storage.mapLabelSecondary }
     public var mapLabelTransit: TvColorRGBA { storage.mapLabelTransit }
     public var mapLabelWater: TvColorRGBA { storage.mapLabelWater }
+    public var mapLand: TvColorRGBA { storage.mapLand }
     public var mapLanduseIndustrial: TvColorRGBA { storage.mapLanduseIndustrial }
     public var mapLanduseResidential: TvColorRGBA { storage.mapLanduseResidential }
     public var mapPark: TvColorRGBA { storage.mapPark }
@@ -450,8 +595,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var mapPlannedRoute: TvColorRGBA { storage.mapPlannedRoute }
     public var mapPrivacyZone: TvColorRGBA { storage.mapPrivacyZone }
     public var mapRail: TvColorRGBA { storage.mapRail }
+    public var mapReliefContour: TvColorRGBA { storage.mapReliefContour }
+    public var mapReliefHighlight: TvColorRGBA { storage.mapReliefHighlight }
+    public var mapReliefShadow: TvColorRGBA { storage.mapReliefShadow }
+    public var mapReliefTintHigh: TvColorRGBA { storage.mapReliefTintHigh }
     public var mapRoadCasing: TvColorRGBA { storage.mapRoadCasing }
     public var mapRoadFill: TvColorRGBA { storage.mapRoadFill }
+    public var mapRoadMajor: TvColorRGBA { storage.mapRoadMajor }
     public var mapRoadMinor: TvColorRGBA { storage.mapRoadMinor }
     public var mapRoadMinorCasing: TvColorRGBA { storage.mapRoadMinorCasing }
     public var mapRoadMotorway: TvColorRGBA { storage.mapRoadMotorway }
@@ -461,8 +611,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var mapRoadService: TvColorRGBA { storage.mapRoadService }
     public var mapRouteCasing: TvColorRGBA { storage.mapRouteCasing }
     public var mapRouteHighlight: TvColorRGBA { storage.mapRouteHighlight }
+    public var mapRouteStroke: TvColorRGBA { storage.mapRouteStroke }
     public var mapSand: TvColorRGBA { storage.mapSand }
     public var mapTrack: TvColorRGBA { storage.mapTrack }
+    public var mapTrackActive: TvColorRGBA { storage.mapTrackActive }
     public var mapWater: TvColorRGBA { storage.mapWater }
     public var mapWaterStroke: TvColorRGBA { storage.mapWaterStroke }
 
@@ -470,20 +622,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         surfaceAtlasCard: TvColorRGBA,
         surfaceAtlasDock: TvColorRGBA,
         surfaceBase: TvColorRGBA,
+        surfaceCanvas: TvColorRGBA,
         surfaceCard: TvColorRGBA,
         surfaceDock: TvColorRGBA,
         surfaceElevated: TvColorRGBA,
         surfaceGlass: TvColorRGBA,
+        surfaceGlassBorder: TvColorRGBA,
+        surfaceGlassSpecular: TvColorRGBA,
         surfaceGlassStroke: TvColorRGBA,
         surfaceHudBase: TvColorRGBA,
         surfaceHudCard: TvColorRGBA,
         surfaceInversePill: TvColorRGBA,
+        surfacePrimary: TvColorRGBA,
+        surfaceScrim: TvColorRGBA,
+        surfaceSunken: TvColorRGBA,
         borderAtlasSubtle: TvColorRGBA,
         borderControl: TvColorRGBA,
         borderFocus: TvColorRGBA,
         borderSeparator: TvColorRGBA,
         borderStrong: TvColorRGBA,
         borderSubtle: TvColorRGBA,
+        inkDisabled: TvColorRGBA,
         inkInverse: TvColorRGBA,
         inkMuted: TvColorRGBA,
         inkOnAccent: TvColorRGBA,
@@ -496,14 +655,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         accentAmberTint: TvColorRGBA,
         accentCobaltTint: TvColorRGBA,
         accentCorridor: TvColorRGBA,
+        accentFogFrontier: TvColorRGBA,
+        accentFogGlow: TvColorRGBA,
         accentPrimary: TvColorRGBA,
         accentPrimaryPressed: TvColorRGBA,
+        accentPrimarySoft: TvColorRGBA,
         accentPrimaryTint: TvColorRGBA,
         accentRecordGreen: TvColorRGBA,
         accentRecordGreenTint: TvColorRGBA,
+        accentRouteAlt: TvColorRGBA,
+        accentRouteCasing: TvColorRGBA,
+        accentRoutePrimary: TvColorRGBA,
         accentSecondary: TvColorRGBA,
+        accentSecondarySoft: TvColorRGBA,
         accentTimerRed: TvColorRGBA,
         accentTimerRedTint: TvColorRGBA,
+        statusDanger: TvColorRGBA,
+        statusDangerSoft: TvColorRGBA,
+        statusOk: TvColorRGBA,
+        statusOkSoft: TvColorRGBA,
+        statusWarn: TvColorRGBA,
+        statusWarnSoft: TvColorRGBA,
         hudClimbHigh: TvColorRGBA,
         hudClimbLow: TvColorRGBA,
         hudClimbMed: TvColorRGBA,
@@ -511,6 +683,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hudManeuverBg: TvColorRGBA,
         hudManeuverInk: TvColorRGBA,
         hudMetricAccent: TvColorRGBA,
+        hudTimerAccent: TvColorRGBA,
         hudTimerRed: TvColorRGBA,
         wearOk: TvColorRGBA,
         wearOkTint: TvColorRGBA,
@@ -525,6 +698,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         mapCorridorStroke: TvColorRGBA,
         mapCycleway: TvColorRGBA,
         mapFog: TvColorRGBA,
+        mapFogFill: TvColorRGBA,
+        mapFogFrontier: TvColorRGBA,
         mapForest: TvColorRGBA,
         mapFrontierHalo: TvColorRGBA,
         mapFrontierStroke: TvColorRGBA,
@@ -536,6 +711,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         mapLabelSecondary: TvColorRGBA,
         mapLabelTransit: TvColorRGBA,
         mapLabelWater: TvColorRGBA,
+        mapLand: TvColorRGBA,
         mapLanduseIndustrial: TvColorRGBA,
         mapLanduseResidential: TvColorRGBA,
         mapPark: TvColorRGBA,
@@ -546,8 +722,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         mapPlannedRoute: TvColorRGBA,
         mapPrivacyZone: TvColorRGBA,
         mapRail: TvColorRGBA,
+        mapReliefContour: TvColorRGBA,
+        mapReliefHighlight: TvColorRGBA,
+        mapReliefShadow: TvColorRGBA,
+        mapReliefTintHigh: TvColorRGBA,
         mapRoadCasing: TvColorRGBA,
         mapRoadFill: TvColorRGBA,
+        mapRoadMajor: TvColorRGBA,
         mapRoadMinor: TvColorRGBA,
         mapRoadMinorCasing: TvColorRGBA,
         mapRoadMotorway: TvColorRGBA,
@@ -557,8 +738,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         mapRoadService: TvColorRGBA,
         mapRouteCasing: TvColorRGBA,
         mapRouteHighlight: TvColorRGBA,
+        mapRouteStroke: TvColorRGBA,
         mapSand: TvColorRGBA,
         mapTrack: TvColorRGBA,
+        mapTrackActive: TvColorRGBA,
         mapWater: TvColorRGBA,
         mapWaterStroke: TvColorRGBA
     ) {
@@ -566,20 +749,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             surfaceAtlasCard: surfaceAtlasCard,
             surfaceAtlasDock: surfaceAtlasDock,
             surfaceBase: surfaceBase,
+            surfaceCanvas: surfaceCanvas,
             surfaceCard: surfaceCard,
             surfaceDock: surfaceDock,
             surfaceElevated: surfaceElevated,
             surfaceGlass: surfaceGlass,
+            surfaceGlassBorder: surfaceGlassBorder,
+            surfaceGlassSpecular: surfaceGlassSpecular,
             surfaceGlassStroke: surfaceGlassStroke,
             surfaceHudBase: surfaceHudBase,
             surfaceHudCard: surfaceHudCard,
             surfaceInversePill: surfaceInversePill,
+            surfacePrimary: surfacePrimary,
+            surfaceScrim: surfaceScrim,
+            surfaceSunken: surfaceSunken,
             borderAtlasSubtle: borderAtlasSubtle,
             borderControl: borderControl,
             borderFocus: borderFocus,
             borderSeparator: borderSeparator,
             borderStrong: borderStrong,
             borderSubtle: borderSubtle,
+            inkDisabled: inkDisabled,
             inkInverse: inkInverse,
             inkMuted: inkMuted,
             inkOnAccent: inkOnAccent,
@@ -592,14 +782,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             accentAmberTint: accentAmberTint,
             accentCobaltTint: accentCobaltTint,
             accentCorridor: accentCorridor,
+            accentFogFrontier: accentFogFrontier,
+            accentFogGlow: accentFogGlow,
             accentPrimary: accentPrimary,
             accentPrimaryPressed: accentPrimaryPressed,
+            accentPrimarySoft: accentPrimarySoft,
             accentPrimaryTint: accentPrimaryTint,
             accentRecordGreen: accentRecordGreen,
             accentRecordGreenTint: accentRecordGreenTint,
+            accentRouteAlt: accentRouteAlt,
+            accentRouteCasing: accentRouteCasing,
+            accentRoutePrimary: accentRoutePrimary,
             accentSecondary: accentSecondary,
+            accentSecondarySoft: accentSecondarySoft,
             accentTimerRed: accentTimerRed,
             accentTimerRedTint: accentTimerRedTint,
+            statusDanger: statusDanger,
+            statusDangerSoft: statusDangerSoft,
+            statusOk: statusOk,
+            statusOkSoft: statusOkSoft,
+            statusWarn: statusWarn,
+            statusWarnSoft: statusWarnSoft,
             hudClimbHigh: hudClimbHigh,
             hudClimbLow: hudClimbLow,
             hudClimbMed: hudClimbMed,
@@ -607,6 +810,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             hudManeuverBg: hudManeuverBg,
             hudManeuverInk: hudManeuverInk,
             hudMetricAccent: hudMetricAccent,
+            hudTimerAccent: hudTimerAccent,
             hudTimerRed: hudTimerRed,
             wearOk: wearOk,
             wearOkTint: wearOkTint,
@@ -621,6 +825,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapCorridorStroke: mapCorridorStroke,
             mapCycleway: mapCycleway,
             mapFog: mapFog,
+            mapFogFill: mapFogFill,
+            mapFogFrontier: mapFogFrontier,
             mapForest: mapForest,
             mapFrontierHalo: mapFrontierHalo,
             mapFrontierStroke: mapFrontierStroke,
@@ -632,6 +838,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapLabelSecondary: mapLabelSecondary,
             mapLabelTransit: mapLabelTransit,
             mapLabelWater: mapLabelWater,
+            mapLand: mapLand,
             mapLanduseIndustrial: mapLanduseIndustrial,
             mapLanduseResidential: mapLanduseResidential,
             mapPark: mapPark,
@@ -642,8 +849,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapPlannedRoute: mapPlannedRoute,
             mapPrivacyZone: mapPrivacyZone,
             mapRail: mapRail,
+            mapReliefContour: mapReliefContour,
+            mapReliefHighlight: mapReliefHighlight,
+            mapReliefShadow: mapReliefShadow,
+            mapReliefTintHigh: mapReliefTintHigh,
             mapRoadCasing: mapRoadCasing,
             mapRoadFill: mapRoadFill,
+            mapRoadMajor: mapRoadMajor,
             mapRoadMinor: mapRoadMinor,
             mapRoadMinorCasing: mapRoadMinorCasing,
             mapRoadMotorway: mapRoadMotorway,
@@ -653,8 +865,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapRoadService: mapRoadService,
             mapRouteCasing: mapRouteCasing,
             mapRouteHighlight: mapRouteHighlight,
+            mapRouteStroke: mapRouteStroke,
             mapSand: mapSand,
             mapTrack: mapTrack,
+            mapTrackActive: mapTrackActive,
             mapWater: mapWater,
             mapWaterStroke: mapWaterStroke
         )
@@ -665,20 +879,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         return lhs.storage.surfaceAtlasCard == rhs.storage.surfaceAtlasCard
             && lhs.storage.surfaceAtlasDock == rhs.storage.surfaceAtlasDock
             && lhs.storage.surfaceBase == rhs.storage.surfaceBase
+            && lhs.storage.surfaceCanvas == rhs.storage.surfaceCanvas
             && lhs.storage.surfaceCard == rhs.storage.surfaceCard
             && lhs.storage.surfaceDock == rhs.storage.surfaceDock
             && lhs.storage.surfaceElevated == rhs.storage.surfaceElevated
             && lhs.storage.surfaceGlass == rhs.storage.surfaceGlass
+            && lhs.storage.surfaceGlassBorder == rhs.storage.surfaceGlassBorder
+            && lhs.storage.surfaceGlassSpecular == rhs.storage.surfaceGlassSpecular
             && lhs.storage.surfaceGlassStroke == rhs.storage.surfaceGlassStroke
             && lhs.storage.surfaceHudBase == rhs.storage.surfaceHudBase
             && lhs.storage.surfaceHudCard == rhs.storage.surfaceHudCard
             && lhs.storage.surfaceInversePill == rhs.storage.surfaceInversePill
+            && lhs.storage.surfacePrimary == rhs.storage.surfacePrimary
+            && lhs.storage.surfaceScrim == rhs.storage.surfaceScrim
+            && lhs.storage.surfaceSunken == rhs.storage.surfaceSunken
             && lhs.storage.borderAtlasSubtle == rhs.storage.borderAtlasSubtle
             && lhs.storage.borderControl == rhs.storage.borderControl
             && lhs.storage.borderFocus == rhs.storage.borderFocus
             && lhs.storage.borderSeparator == rhs.storage.borderSeparator
             && lhs.storage.borderStrong == rhs.storage.borderStrong
             && lhs.storage.borderSubtle == rhs.storage.borderSubtle
+            && lhs.storage.inkDisabled == rhs.storage.inkDisabled
             && lhs.storage.inkInverse == rhs.storage.inkInverse
             && lhs.storage.inkMuted == rhs.storage.inkMuted
             && lhs.storage.inkOnAccent == rhs.storage.inkOnAccent
@@ -691,14 +912,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             && lhs.storage.accentAmberTint == rhs.storage.accentAmberTint
             && lhs.storage.accentCobaltTint == rhs.storage.accentCobaltTint
             && lhs.storage.accentCorridor == rhs.storage.accentCorridor
+            && lhs.storage.accentFogFrontier == rhs.storage.accentFogFrontier
+            && lhs.storage.accentFogGlow == rhs.storage.accentFogGlow
             && lhs.storage.accentPrimary == rhs.storage.accentPrimary
             && lhs.storage.accentPrimaryPressed == rhs.storage.accentPrimaryPressed
+            && lhs.storage.accentPrimarySoft == rhs.storage.accentPrimarySoft
             && lhs.storage.accentPrimaryTint == rhs.storage.accentPrimaryTint
             && lhs.storage.accentRecordGreen == rhs.storage.accentRecordGreen
             && lhs.storage.accentRecordGreenTint == rhs.storage.accentRecordGreenTint
+            && lhs.storage.accentRouteAlt == rhs.storage.accentRouteAlt
+            && lhs.storage.accentRouteCasing == rhs.storage.accentRouteCasing
+            && lhs.storage.accentRoutePrimary == rhs.storage.accentRoutePrimary
             && lhs.storage.accentSecondary == rhs.storage.accentSecondary
+            && lhs.storage.accentSecondarySoft == rhs.storage.accentSecondarySoft
             && lhs.storage.accentTimerRed == rhs.storage.accentTimerRed
             && lhs.storage.accentTimerRedTint == rhs.storage.accentTimerRedTint
+            && lhs.storage.statusDanger == rhs.storage.statusDanger
+            && lhs.storage.statusDangerSoft == rhs.storage.statusDangerSoft
+            && lhs.storage.statusOk == rhs.storage.statusOk
+            && lhs.storage.statusOkSoft == rhs.storage.statusOkSoft
+            && lhs.storage.statusWarn == rhs.storage.statusWarn
+            && lhs.storage.statusWarnSoft == rhs.storage.statusWarnSoft
             && lhs.storage.hudClimbHigh == rhs.storage.hudClimbHigh
             && lhs.storage.hudClimbLow == rhs.storage.hudClimbLow
             && lhs.storage.hudClimbMed == rhs.storage.hudClimbMed
@@ -706,6 +940,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             && lhs.storage.hudManeuverBg == rhs.storage.hudManeuverBg
             && lhs.storage.hudManeuverInk == rhs.storage.hudManeuverInk
             && lhs.storage.hudMetricAccent == rhs.storage.hudMetricAccent
+            && lhs.storage.hudTimerAccent == rhs.storage.hudTimerAccent
             && lhs.storage.hudTimerRed == rhs.storage.hudTimerRed
             && lhs.storage.wearOk == rhs.storage.wearOk
             && lhs.storage.wearOkTint == rhs.storage.wearOkTint
@@ -720,6 +955,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             && lhs.storage.mapCorridorStroke == rhs.storage.mapCorridorStroke
             && lhs.storage.mapCycleway == rhs.storage.mapCycleway
             && lhs.storage.mapFog == rhs.storage.mapFog
+            && lhs.storage.mapFogFill == rhs.storage.mapFogFill
+            && lhs.storage.mapFogFrontier == rhs.storage.mapFogFrontier
             && lhs.storage.mapForest == rhs.storage.mapForest
             && lhs.storage.mapFrontierHalo == rhs.storage.mapFrontierHalo
             && lhs.storage.mapFrontierStroke == rhs.storage.mapFrontierStroke
@@ -731,6 +968,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             && lhs.storage.mapLabelSecondary == rhs.storage.mapLabelSecondary
             && lhs.storage.mapLabelTransit == rhs.storage.mapLabelTransit
             && lhs.storage.mapLabelWater == rhs.storage.mapLabelWater
+            && lhs.storage.mapLand == rhs.storage.mapLand
             && lhs.storage.mapLanduseIndustrial == rhs.storage.mapLanduseIndustrial
             && lhs.storage.mapLanduseResidential == rhs.storage.mapLanduseResidential
             && lhs.storage.mapPark == rhs.storage.mapPark
@@ -741,8 +979,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             && lhs.storage.mapPlannedRoute == rhs.storage.mapPlannedRoute
             && lhs.storage.mapPrivacyZone == rhs.storage.mapPrivacyZone
             && lhs.storage.mapRail == rhs.storage.mapRail
+            && lhs.storage.mapReliefContour == rhs.storage.mapReliefContour
+            && lhs.storage.mapReliefHighlight == rhs.storage.mapReliefHighlight
+            && lhs.storage.mapReliefShadow == rhs.storage.mapReliefShadow
+            && lhs.storage.mapReliefTintHigh == rhs.storage.mapReliefTintHigh
             && lhs.storage.mapRoadCasing == rhs.storage.mapRoadCasing
             && lhs.storage.mapRoadFill == rhs.storage.mapRoadFill
+            && lhs.storage.mapRoadMajor == rhs.storage.mapRoadMajor
             && lhs.storage.mapRoadMinor == rhs.storage.mapRoadMinor
             && lhs.storage.mapRoadMinorCasing == rhs.storage.mapRoadMinorCasing
             && lhs.storage.mapRoadMotorway == rhs.storage.mapRoadMotorway
@@ -752,8 +995,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             && lhs.storage.mapRoadService == rhs.storage.mapRoadService
             && lhs.storage.mapRouteCasing == rhs.storage.mapRouteCasing
             && lhs.storage.mapRouteHighlight == rhs.storage.mapRouteHighlight
+            && lhs.storage.mapRouteStroke == rhs.storage.mapRouteStroke
             && lhs.storage.mapSand == rhs.storage.mapSand
             && lhs.storage.mapTrack == rhs.storage.mapTrack
+            && lhs.storage.mapTrackActive == rhs.storage.mapTrackActive
             && lhs.storage.mapWater == rhs.storage.mapWater
             && lhs.storage.mapWaterStroke == rhs.storage.mapWaterStroke
     }
@@ -762,20 +1007,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.surfaceAtlasCard)
         hasher.combine(storage.surfaceAtlasDock)
         hasher.combine(storage.surfaceBase)
+        hasher.combine(storage.surfaceCanvas)
         hasher.combine(storage.surfaceCard)
         hasher.combine(storage.surfaceDock)
         hasher.combine(storage.surfaceElevated)
         hasher.combine(storage.surfaceGlass)
+        hasher.combine(storage.surfaceGlassBorder)
+        hasher.combine(storage.surfaceGlassSpecular)
         hasher.combine(storage.surfaceGlassStroke)
         hasher.combine(storage.surfaceHudBase)
         hasher.combine(storage.surfaceHudCard)
         hasher.combine(storage.surfaceInversePill)
+        hasher.combine(storage.surfacePrimary)
+        hasher.combine(storage.surfaceScrim)
+        hasher.combine(storage.surfaceSunken)
         hasher.combine(storage.borderAtlasSubtle)
         hasher.combine(storage.borderControl)
         hasher.combine(storage.borderFocus)
         hasher.combine(storage.borderSeparator)
         hasher.combine(storage.borderStrong)
         hasher.combine(storage.borderSubtle)
+        hasher.combine(storage.inkDisabled)
         hasher.combine(storage.inkInverse)
         hasher.combine(storage.inkMuted)
         hasher.combine(storage.inkOnAccent)
@@ -788,14 +1040,27 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.accentAmberTint)
         hasher.combine(storage.accentCobaltTint)
         hasher.combine(storage.accentCorridor)
+        hasher.combine(storage.accentFogFrontier)
+        hasher.combine(storage.accentFogGlow)
         hasher.combine(storage.accentPrimary)
         hasher.combine(storage.accentPrimaryPressed)
+        hasher.combine(storage.accentPrimarySoft)
         hasher.combine(storage.accentPrimaryTint)
         hasher.combine(storage.accentRecordGreen)
         hasher.combine(storage.accentRecordGreenTint)
+        hasher.combine(storage.accentRouteAlt)
+        hasher.combine(storage.accentRouteCasing)
+        hasher.combine(storage.accentRoutePrimary)
         hasher.combine(storage.accentSecondary)
+        hasher.combine(storage.accentSecondarySoft)
         hasher.combine(storage.accentTimerRed)
         hasher.combine(storage.accentTimerRedTint)
+        hasher.combine(storage.statusDanger)
+        hasher.combine(storage.statusDangerSoft)
+        hasher.combine(storage.statusOk)
+        hasher.combine(storage.statusOkSoft)
+        hasher.combine(storage.statusWarn)
+        hasher.combine(storage.statusWarnSoft)
         hasher.combine(storage.hudClimbHigh)
         hasher.combine(storage.hudClimbLow)
         hasher.combine(storage.hudClimbMed)
@@ -803,6 +1068,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.hudManeuverBg)
         hasher.combine(storage.hudManeuverInk)
         hasher.combine(storage.hudMetricAccent)
+        hasher.combine(storage.hudTimerAccent)
         hasher.combine(storage.hudTimerRed)
         hasher.combine(storage.wearOk)
         hasher.combine(storage.wearOkTint)
@@ -817,6 +1083,8 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.mapCorridorStroke)
         hasher.combine(storage.mapCycleway)
         hasher.combine(storage.mapFog)
+        hasher.combine(storage.mapFogFill)
+        hasher.combine(storage.mapFogFrontier)
         hasher.combine(storage.mapForest)
         hasher.combine(storage.mapFrontierHalo)
         hasher.combine(storage.mapFrontierStroke)
@@ -828,6 +1096,7 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.mapLabelSecondary)
         hasher.combine(storage.mapLabelTransit)
         hasher.combine(storage.mapLabelWater)
+        hasher.combine(storage.mapLand)
         hasher.combine(storage.mapLanduseIndustrial)
         hasher.combine(storage.mapLanduseResidential)
         hasher.combine(storage.mapPark)
@@ -838,8 +1107,13 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.mapPlannedRoute)
         hasher.combine(storage.mapPrivacyZone)
         hasher.combine(storage.mapRail)
+        hasher.combine(storage.mapReliefContour)
+        hasher.combine(storage.mapReliefHighlight)
+        hasher.combine(storage.mapReliefShadow)
+        hasher.combine(storage.mapReliefTintHigh)
         hasher.combine(storage.mapRoadCasing)
         hasher.combine(storage.mapRoadFill)
+        hasher.combine(storage.mapRoadMajor)
         hasher.combine(storage.mapRoadMinor)
         hasher.combine(storage.mapRoadMinorCasing)
         hasher.combine(storage.mapRoadMotorway)
@@ -849,24 +1123,29 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.mapRoadService)
         hasher.combine(storage.mapRouteCasing)
         hasher.combine(storage.mapRouteHighlight)
+        hasher.combine(storage.mapRouteStroke)
         hasher.combine(storage.mapSand)
         hasher.combine(storage.mapTrack)
+        hasher.combine(storage.mapTrackActive)
         hasher.combine(storage.mapWater)
         hasher.combine(storage.mapWaterStroke)
     }
+
+    public var canvas: TvColorRGBA { surfaceCanvas }
 
     public var surfaceValues: [(name: String, value: TvColorRGBA)] {[
         ("surface/atlas-card", surfaceAtlasCard),
         ("surface/atlas-dock", surfaceAtlasDock),
         ("surface/base", surfaceBase),
+        ("surface/canvas", surfaceCanvas),
         ("surface/card", surfaceCard),
         ("surface/dock", surfaceDock),
         ("surface/elevated", surfaceElevated),
-        ("surface/glass", surfaceGlass),
-        ("surface/glass-stroke", surfaceGlassStroke),
         ("surface/hud-base", surfaceHudBase),
         ("surface/hud-card", surfaceHudCard),
         ("surface/inverse-pill", surfaceInversePill),
+        ("surface/primary", surfacePrimary),
+        ("surface/sunken", surfaceSunken),
     ]}
 }
 
@@ -878,23 +1157,31 @@ public struct TvColorTokens: Sendable, Equatable {
         self.raw = raw
     }
 
+    public var canvas: Color { raw.surfaceCanvas.color }
     public var surfaceAtlasCard: Color { raw.surfaceAtlasCard.color }
     public var surfaceAtlasDock: Color { raw.surfaceAtlasDock.color }
     public var surfaceBase: Color { raw.surfaceBase.color }
+    public var surfaceCanvas: Color { raw.surfaceCanvas.color }
     public var surfaceCard: Color { raw.surfaceCard.color }
     public var surfaceDock: Color { raw.surfaceDock.color }
     public var surfaceElevated: Color { raw.surfaceElevated.color }
     public var surfaceGlass: Color { raw.surfaceGlass.color }
+    public var surfaceGlassBorder: Color { raw.surfaceGlassBorder.color }
+    public var surfaceGlassSpecular: Color { raw.surfaceGlassSpecular.color }
     public var surfaceGlassStroke: Color { raw.surfaceGlassStroke.color }
     public var surfaceHudBase: Color { raw.surfaceHudBase.color }
     public var surfaceHudCard: Color { raw.surfaceHudCard.color }
     public var surfaceInversePill: Color { raw.surfaceInversePill.color }
+    public var surfacePrimary: Color { raw.surfacePrimary.color }
+    public var surfaceScrim: Color { raw.surfaceScrim.color }
+    public var surfaceSunken: Color { raw.surfaceSunken.color }
     public var borderAtlasSubtle: Color { raw.borderAtlasSubtle.color }
     public var borderControl: Color { raw.borderControl.color }
     public var borderFocus: Color { raw.borderFocus.color }
     public var borderSeparator: Color { raw.borderSeparator.color }
     public var borderStrong: Color { raw.borderStrong.color }
     public var borderSubtle: Color { raw.borderSubtle.color }
+    public var inkDisabled: Color { raw.inkDisabled.color }
     public var inkInverse: Color { raw.inkInverse.color }
     public var inkMuted: Color { raw.inkMuted.color }
     public var inkOnAccent: Color { raw.inkOnAccent.color }
@@ -907,14 +1194,27 @@ public struct TvColorTokens: Sendable, Equatable {
     public var accentAmberTint: Color { raw.accentAmberTint.color }
     public var accentCobaltTint: Color { raw.accentCobaltTint.color }
     public var accentCorridor: Color { raw.accentCorridor.color }
+    public var accentFogFrontier: Color { raw.accentFogFrontier.color }
+    public var accentFogGlow: Color { raw.accentFogGlow.color }
     public var accentPrimary: Color { raw.accentPrimary.color }
     public var accentPrimaryPressed: Color { raw.accentPrimaryPressed.color }
+    public var accentPrimarySoft: Color { raw.accentPrimarySoft.color }
     public var accentPrimaryTint: Color { raw.accentPrimaryTint.color }
     public var accentRecordGreen: Color { raw.accentRecordGreen.color }
     public var accentRecordGreenTint: Color { raw.accentRecordGreenTint.color }
+    public var accentRouteAlt: Color { raw.accentRouteAlt.color }
+    public var accentRouteCasing: Color { raw.accentRouteCasing.color }
+    public var accentRoutePrimary: Color { raw.accentRoutePrimary.color }
     public var accentSecondary: Color { raw.accentSecondary.color }
+    public var accentSecondarySoft: Color { raw.accentSecondarySoft.color }
     public var accentTimerRed: Color { raw.accentTimerRed.color }
     public var accentTimerRedTint: Color { raw.accentTimerRedTint.color }
+    public var statusDanger: Color { raw.statusDanger.color }
+    public var statusDangerSoft: Color { raw.statusDangerSoft.color }
+    public var statusOk: Color { raw.statusOk.color }
+    public var statusOkSoft: Color { raw.statusOkSoft.color }
+    public var statusWarn: Color { raw.statusWarn.color }
+    public var statusWarnSoft: Color { raw.statusWarnSoft.color }
     public var hudClimbHigh: Color { raw.hudClimbHigh.color }
     public var hudClimbLow: Color { raw.hudClimbLow.color }
     public var hudClimbMed: Color { raw.hudClimbMed.color }
@@ -922,6 +1222,7 @@ public struct TvColorTokens: Sendable, Equatable {
     public var hudManeuverBg: Color { raw.hudManeuverBg.color }
     public var hudManeuverInk: Color { raw.hudManeuverInk.color }
     public var hudMetricAccent: Color { raw.hudMetricAccent.color }
+    public var hudTimerAccent: Color { raw.hudTimerAccent.color }
     public var hudTimerRed: Color { raw.hudTimerRed.color }
     public var wearOk: Color { raw.wearOk.color }
     public var wearOkTint: Color { raw.wearOkTint.color }
@@ -936,6 +1237,8 @@ public struct TvColorTokens: Sendable, Equatable {
     public var mapCorridorStroke: Color { raw.mapCorridorStroke.color }
     public var mapCycleway: Color { raw.mapCycleway.color }
     public var mapFog: Color { raw.mapFog.color }
+    public var mapFogFill: Color { raw.mapFogFill.color }
+    public var mapFogFrontier: Color { raw.mapFogFrontier.color }
     public var mapForest: Color { raw.mapForest.color }
     public var mapFrontierHalo: Color { raw.mapFrontierHalo.color }
     public var mapFrontierStroke: Color { raw.mapFrontierStroke.color }
@@ -947,6 +1250,7 @@ public struct TvColorTokens: Sendable, Equatable {
     public var mapLabelSecondary: Color { raw.mapLabelSecondary.color }
     public var mapLabelTransit: Color { raw.mapLabelTransit.color }
     public var mapLabelWater: Color { raw.mapLabelWater.color }
+    public var mapLand: Color { raw.mapLand.color }
     public var mapLanduseIndustrial: Color { raw.mapLanduseIndustrial.color }
     public var mapLanduseResidential: Color { raw.mapLanduseResidential.color }
     public var mapPark: Color { raw.mapPark.color }
@@ -957,8 +1261,13 @@ public struct TvColorTokens: Sendable, Equatable {
     public var mapPlannedRoute: Color { raw.mapPlannedRoute.color }
     public var mapPrivacyZone: Color { raw.mapPrivacyZone.color }
     public var mapRail: Color { raw.mapRail.color }
+    public var mapReliefContour: Color { raw.mapReliefContour.color }
+    public var mapReliefHighlight: Color { raw.mapReliefHighlight.color }
+    public var mapReliefShadow: Color { raw.mapReliefShadow.color }
+    public var mapReliefTintHigh: Color { raw.mapReliefTintHigh.color }
     public var mapRoadCasing: Color { raw.mapRoadCasing.color }
     public var mapRoadFill: Color { raw.mapRoadFill.color }
+    public var mapRoadMajor: Color { raw.mapRoadMajor.color }
     public var mapRoadMinor: Color { raw.mapRoadMinor.color }
     public var mapRoadMinorCasing: Color { raw.mapRoadMinorCasing.color }
     public var mapRoadMotorway: Color { raw.mapRoadMotorway.color }
@@ -968,8 +1277,10 @@ public struct TvColorTokens: Sendable, Equatable {
     public var mapRoadService: Color { raw.mapRoadService.color }
     public var mapRouteCasing: Color { raw.mapRouteCasing.color }
     public var mapRouteHighlight: Color { raw.mapRouteHighlight.color }
+    public var mapRouteStroke: Color { raw.mapRouteStroke.color }
     public var mapSand: Color { raw.mapSand.color }
     public var mapTrack: Color { raw.mapTrack.color }
+    public var mapTrackActive: Color { raw.mapTrackActive.color }
     public var mapWater: Color { raw.mapWater.color }
     public var mapWaterStroke: Color { raw.mapWaterStroke.color }
 }
@@ -977,14 +1288,30 @@ public struct TvColorTokens: Sendable, Equatable {
 
 public struct TvMetricTokens: Sendable, Equatable, Hashable {
     private final class Storage: Sendable {
+        let radiusBadgeSm: TvDimension
+        let radiusButtonLg: TvDimension
+        let radiusButtonMd: TvDimension
+        let radiusCard: TvDimension
+        let radiusChip: TvDimension
+        let radiusDock: TvDimension
+        let radiusDockPill: TvDimension
+        let radiusInnerCard: TvDimension
         let radiusLg: TvDimension
         let radiusMd: TvDimension
         let radiusPill: TvDimension
+        let radiusSheet: TvDimension
         let radiusSm: TvDimension
         let radiusXl: TvDimension
         let safeAreaBottom: TvDimension
         let safeAreaSide: TvDimension
         let safeAreaTop: TvDimension
+        let space1: TvDimension
+        let space2: TvDimension
+        let space3: TvDimension
+        let space4: TvDimension
+        let space5: TvDimension
+        let space6: TvDimension
+        let space8: TvDimension
         let spacing2xl: TvDimension
         let spacing3xl: TvDimension
         let spacingLg: TvDimension
@@ -997,14 +1324,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         let touchMin: TvDimension
 
         init(
+            radiusBadgeSm: TvDimension,
+            radiusButtonLg: TvDimension,
+            radiusButtonMd: TvDimension,
+            radiusCard: TvDimension,
+            radiusChip: TvDimension,
+            radiusDock: TvDimension,
+            radiusDockPill: TvDimension,
+            radiusInnerCard: TvDimension,
             radiusLg: TvDimension,
             radiusMd: TvDimension,
             radiusPill: TvDimension,
+            radiusSheet: TvDimension,
             radiusSm: TvDimension,
             radiusXl: TvDimension,
             safeAreaBottom: TvDimension,
             safeAreaSide: TvDimension,
             safeAreaTop: TvDimension,
+            space1: TvDimension,
+            space2: TvDimension,
+            space3: TvDimension,
+            space4: TvDimension,
+            space5: TvDimension,
+            space6: TvDimension,
+            space8: TvDimension,
             spacing2xl: TvDimension,
             spacing3xl: TvDimension,
             spacingLg: TvDimension,
@@ -1016,14 +1359,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
             touchHudSecondary: TvDimension,
             touchMin: TvDimension
         ) {
+            self.radiusBadgeSm = radiusBadgeSm
+            self.radiusButtonLg = radiusButtonLg
+            self.radiusButtonMd = radiusButtonMd
+            self.radiusCard = radiusCard
+            self.radiusChip = radiusChip
+            self.radiusDock = radiusDock
+            self.radiusDockPill = radiusDockPill
+            self.radiusInnerCard = radiusInnerCard
             self.radiusLg = radiusLg
             self.radiusMd = radiusMd
             self.radiusPill = radiusPill
+            self.radiusSheet = radiusSheet
             self.radiusSm = radiusSm
             self.radiusXl = radiusXl
             self.safeAreaBottom = safeAreaBottom
             self.safeAreaSide = safeAreaSide
             self.safeAreaTop = safeAreaTop
+            self.space1 = space1
+            self.space2 = space2
+            self.space3 = space3
+            self.space4 = space4
+            self.space5 = space5
+            self.space6 = space6
+            self.space8 = space8
             self.spacing2xl = spacing2xl
             self.spacing3xl = spacing3xl
             self.spacingLg = spacingLg
@@ -1039,14 +1398,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
 
     private let storage: Storage
 
+    public var radiusBadgeSm: TvDimension { storage.radiusBadgeSm }
+    public var radiusButtonLg: TvDimension { storage.radiusButtonLg }
+    public var radiusButtonMd: TvDimension { storage.radiusButtonMd }
+    public var radiusCard: TvDimension { storage.radiusCard }
+    public var radiusChip: TvDimension { storage.radiusChip }
+    public var radiusDock: TvDimension { storage.radiusDock }
+    public var radiusDockPill: TvDimension { storage.radiusDockPill }
+    public var radiusInnerCard: TvDimension { storage.radiusInnerCard }
     public var radiusLg: TvDimension { storage.radiusLg }
     public var radiusMd: TvDimension { storage.radiusMd }
     public var radiusPill: TvDimension { storage.radiusPill }
+    public var radiusSheet: TvDimension { storage.radiusSheet }
     public var radiusSm: TvDimension { storage.radiusSm }
     public var radiusXl: TvDimension { storage.radiusXl }
     public var safeAreaBottom: TvDimension { storage.safeAreaBottom }
     public var safeAreaSide: TvDimension { storage.safeAreaSide }
     public var safeAreaTop: TvDimension { storage.safeAreaTop }
+    public var space1: TvDimension { storage.space1 }
+    public var space2: TvDimension { storage.space2 }
+    public var space3: TvDimension { storage.space3 }
+    public var space4: TvDimension { storage.space4 }
+    public var space5: TvDimension { storage.space5 }
+    public var space6: TvDimension { storage.space6 }
+    public var space8: TvDimension { storage.space8 }
     public var spacing2xl: TvDimension { storage.spacing2xl }
     public var spacing3xl: TvDimension { storage.spacing3xl }
     public var spacingLg: TvDimension { storage.spacingLg }
@@ -1059,14 +1434,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     public var touchMin: TvDimension { storage.touchMin }
 
     public init(
+        radiusBadgeSm: TvDimension,
+        radiusButtonLg: TvDimension,
+        radiusButtonMd: TvDimension,
+        radiusCard: TvDimension,
+        radiusChip: TvDimension,
+        radiusDock: TvDimension,
+        radiusDockPill: TvDimension,
+        radiusInnerCard: TvDimension,
         radiusLg: TvDimension,
         radiusMd: TvDimension,
         radiusPill: TvDimension,
+        radiusSheet: TvDimension,
         radiusSm: TvDimension,
         radiusXl: TvDimension,
         safeAreaBottom: TvDimension,
         safeAreaSide: TvDimension,
         safeAreaTop: TvDimension,
+        space1: TvDimension,
+        space2: TvDimension,
+        space3: TvDimension,
+        space4: TvDimension,
+        space5: TvDimension,
+        space6: TvDimension,
+        space8: TvDimension,
         spacing2xl: TvDimension,
         spacing3xl: TvDimension,
         spacingLg: TvDimension,
@@ -1079,14 +1470,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         touchMin: TvDimension
     ) {
         self.storage = Storage(
+            radiusBadgeSm: radiusBadgeSm,
+            radiusButtonLg: radiusButtonLg,
+            radiusButtonMd: radiusButtonMd,
+            radiusCard: radiusCard,
+            radiusChip: radiusChip,
+            radiusDock: radiusDock,
+            radiusDockPill: radiusDockPill,
+            radiusInnerCard: radiusInnerCard,
             radiusLg: radiusLg,
             radiusMd: radiusMd,
             radiusPill: radiusPill,
+            radiusSheet: radiusSheet,
             radiusSm: radiusSm,
             radiusXl: radiusXl,
             safeAreaBottom: safeAreaBottom,
             safeAreaSide: safeAreaSide,
             safeAreaTop: safeAreaTop,
+            space1: space1,
+            space2: space2,
+            space3: space3,
+            space4: space4,
+            space5: space5,
+            space6: space6,
+            space8: space8,
             spacing2xl: spacing2xl,
             spacing3xl: spacing3xl,
             spacingLg: spacingLg,
@@ -1102,14 +1509,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
 
     public static func == (lhs: TvMetricTokens, rhs: TvMetricTokens) -> Bool {
         if lhs.storage === rhs.storage { return true }
-        return lhs.storage.radiusLg == rhs.storage.radiusLg
+        return lhs.storage.radiusBadgeSm == rhs.storage.radiusBadgeSm
+            && lhs.storage.radiusButtonLg == rhs.storage.radiusButtonLg
+            && lhs.storage.radiusButtonMd == rhs.storage.radiusButtonMd
+            && lhs.storage.radiusCard == rhs.storage.radiusCard
+            && lhs.storage.radiusChip == rhs.storage.radiusChip
+            && lhs.storage.radiusDock == rhs.storage.radiusDock
+            && lhs.storage.radiusDockPill == rhs.storage.radiusDockPill
+            && lhs.storage.radiusInnerCard == rhs.storage.radiusInnerCard
+            && lhs.storage.radiusLg == rhs.storage.radiusLg
             && lhs.storage.radiusMd == rhs.storage.radiusMd
             && lhs.storage.radiusPill == rhs.storage.radiusPill
+            && lhs.storage.radiusSheet == rhs.storage.radiusSheet
             && lhs.storage.radiusSm == rhs.storage.radiusSm
             && lhs.storage.radiusXl == rhs.storage.radiusXl
             && lhs.storage.safeAreaBottom == rhs.storage.safeAreaBottom
             && lhs.storage.safeAreaSide == rhs.storage.safeAreaSide
             && lhs.storage.safeAreaTop == rhs.storage.safeAreaTop
+            && lhs.storage.space1 == rhs.storage.space1
+            && lhs.storage.space2 == rhs.storage.space2
+            && lhs.storage.space3 == rhs.storage.space3
+            && lhs.storage.space4 == rhs.storage.space4
+            && lhs.storage.space5 == rhs.storage.space5
+            && lhs.storage.space6 == rhs.storage.space6
+            && lhs.storage.space8 == rhs.storage.space8
             && lhs.storage.spacing2xl == rhs.storage.spacing2xl
             && lhs.storage.spacing3xl == rhs.storage.spacing3xl
             && lhs.storage.spacingLg == rhs.storage.spacingLg
@@ -1123,14 +1546,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.radiusBadgeSm)
+        hasher.combine(storage.radiusButtonLg)
+        hasher.combine(storage.radiusButtonMd)
+        hasher.combine(storage.radiusCard)
+        hasher.combine(storage.radiusChip)
+        hasher.combine(storage.radiusDock)
+        hasher.combine(storage.radiusDockPill)
+        hasher.combine(storage.radiusInnerCard)
         hasher.combine(storage.radiusLg)
         hasher.combine(storage.radiusMd)
         hasher.combine(storage.radiusPill)
+        hasher.combine(storage.radiusSheet)
         hasher.combine(storage.radiusSm)
         hasher.combine(storage.radiusXl)
         hasher.combine(storage.safeAreaBottom)
         hasher.combine(storage.safeAreaSide)
         hasher.combine(storage.safeAreaTop)
+        hasher.combine(storage.space1)
+        hasher.combine(storage.space2)
+        hasher.combine(storage.space3)
+        hasher.combine(storage.space4)
+        hasher.combine(storage.space5)
+        hasher.combine(storage.space6)
+        hasher.combine(storage.space8)
         hasher.combine(storage.spacing2xl)
         hasher.combine(storage.spacing3xl)
         hasher.combine(storage.spacingLg)
@@ -1144,14 +1583,30 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     }
 
     public static let standard = TvMetricTokens(
+        radiusBadgeSm: 8.0,
+        radiusButtonLg: 16.0,
+        radiusButtonMd: 12.0,
+        radiusCard: 22.0,
+        radiusChip: 12.0,
+        radiusDock: 28.0,
+        radiusDockPill: 24.0,
+        radiusInnerCard: 16.0,
         radiusLg: 16.0,
         radiusMd: 12.0,
         radiusPill: 999.0,
+        radiusSheet: 32.0,
         radiusSm: 8.0,
         radiusXl: 24.0,
         safeAreaBottom: 34.0,
         safeAreaSide: 20.0,
         safeAreaTop: 59.0,
+        space1: 4.0,
+        space2: 8.0,
+        space3: 12.0,
+        space4: 16.0,
+        space5: 20.0,
+        space6: 24.0,
+        space8: 32.0,
         spacing2xl: 24.0,
         spacing3xl: 32.0,
         spacingLg: 16.0,
@@ -2043,9 +2498,13 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         let labelTransit: TvColorRGBA
         let frontierStroke: TvColorRGBA
         let frontierHalo: TvColorRGBA
+        let reliefShadow: TvColorRGBA
+        let reliefHighlight: TvColorRGBA
+        let reliefTintHigh: TvColorRGBA
         let track: TvColorRGBA
         let plannedRoute: TvColorRGBA
         let routeCasing: TvColorRGBA
+        let routeAlt: TvColorRGBA
         let pinFill: TvColorRGBA
         let pinInk: TvColorRGBA
         let pinBorder: TvColorRGBA
@@ -2092,9 +2551,13 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             labelTransit: TvColorRGBA,
             frontierStroke: TvColorRGBA,
             frontierHalo: TvColorRGBA,
+            reliefShadow: TvColorRGBA,
+            reliefHighlight: TvColorRGBA,
+            reliefTintHigh: TvColorRGBA,
             track: TvColorRGBA,
             plannedRoute: TvColorRGBA,
             routeCasing: TvColorRGBA,
+            routeAlt: TvColorRGBA,
             pinFill: TvColorRGBA,
             pinInk: TvColorRGBA,
             pinBorder: TvColorRGBA,
@@ -2140,9 +2603,13 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             self.labelTransit = labelTransit
             self.frontierStroke = frontierStroke
             self.frontierHalo = frontierHalo
+            self.reliefShadow = reliefShadow
+            self.reliefHighlight = reliefHighlight
+            self.reliefTintHigh = reliefTintHigh
             self.track = track
             self.plannedRoute = plannedRoute
             self.routeCasing = routeCasing
+            self.routeAlt = routeAlt
             self.pinFill = pinFill
             self.pinInk = pinInk
             self.pinBorder = pinBorder
@@ -2192,9 +2659,13 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
     public var labelTransit: TvColorRGBA { storage.labelTransit }
     public var frontierStroke: TvColorRGBA { storage.frontierStroke }
     public var frontierHalo: TvColorRGBA { storage.frontierHalo }
+    public var reliefShadow: TvColorRGBA { storage.reliefShadow }
+    public var reliefHighlight: TvColorRGBA { storage.reliefHighlight }
+    public var reliefTintHigh: TvColorRGBA { storage.reliefTintHigh }
     public var track: TvColorRGBA { storage.track }
     public var plannedRoute: TvColorRGBA { storage.plannedRoute }
     public var routeCasing: TvColorRGBA { storage.routeCasing }
+    public var routeAlt: TvColorRGBA { storage.routeAlt }
     public var pinFill: TvColorRGBA { storage.pinFill }
     public var pinInk: TvColorRGBA { storage.pinInk }
     public var pinBorder: TvColorRGBA { storage.pinBorder }
@@ -2202,6 +2673,15 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
     public var routeWidth: Double { storage.routeWidth }
     public var routeCasingWidth: Double { storage.routeCasingWidth }
     public var routeSolid: Bool { storage.routeSolid }
+
+    // TraVerse 3.0 canonical Cartography 3.0 aliases
+    public var land: TvColorRGBA { storage.ground }
+    public var roadMajor: TvColorRGBA { storage.roadFill }
+    public var fogFill: TvColorRGBA { storage.fog }
+    public var fogFrontier: TvColorRGBA { storage.frontierStroke }
+    public var fogGlow: TvColorRGBA { storage.frontierHalo }
+    public var reliefContour: TvColorRGBA { storage.contour }
+    public var routePrimary: TvColorRGBA { storage.plannedRoute }
 
     public init(
         fog: TvColorRGBA,
@@ -2241,15 +2721,19 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         labelTransit: TvColorRGBA,
         frontierStroke: TvColorRGBA,
         frontierHalo: TvColorRGBA,
+        reliefShadow: TvColorRGBA,
+        reliefHighlight: TvColorRGBA,
+        reliefTintHigh: TvColorRGBA,
         track: TvColorRGBA,
         plannedRoute: TvColorRGBA,
         routeCasing: TvColorRGBA,
+        routeAlt: TvColorRGBA,
         pinFill: TvColorRGBA,
         pinInk: TvColorRGBA,
         pinBorder: TvColorRGBA,
         hexInteriorOpacity: Double,
         routeWidth: Double = 5.5,
-        routeCasingWidth: Double = 9.0,
+        routeCasingWidth: Double = 10.0,
         routeSolid: Bool = true
     ) {
         self.storage = Storage(
@@ -2290,9 +2774,13 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             labelTransit: labelTransit,
             frontierStroke: frontierStroke,
             frontierHalo: frontierHalo,
+            reliefShadow: reliefShadow,
+            reliefHighlight: reliefHighlight,
+            reliefTintHigh: reliefTintHigh,
             track: track,
             plannedRoute: plannedRoute,
             routeCasing: routeCasing,
+            routeAlt: routeAlt,
             pinFill: pinFill,
             pinInk: pinInk,
             pinBorder: pinBorder,
@@ -2342,9 +2830,13 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             && lhs.storage.labelTransit == rhs.storage.labelTransit
             && lhs.storage.frontierStroke == rhs.storage.frontierStroke
             && lhs.storage.frontierHalo == rhs.storage.frontierHalo
+            && lhs.storage.reliefShadow == rhs.storage.reliefShadow
+            && lhs.storage.reliefHighlight == rhs.storage.reliefHighlight
+            && lhs.storage.reliefTintHigh == rhs.storage.reliefTintHigh
             && lhs.storage.track == rhs.storage.track
             && lhs.storage.plannedRoute == rhs.storage.plannedRoute
             && lhs.storage.routeCasing == rhs.storage.routeCasing
+            && lhs.storage.routeAlt == rhs.storage.routeAlt
             && lhs.storage.pinFill == rhs.storage.pinFill
             && lhs.storage.pinInk == rhs.storage.pinInk
             && lhs.storage.pinBorder == rhs.storage.pinBorder
@@ -2392,9 +2884,13 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.labelTransit)
         hasher.combine(storage.frontierStroke)
         hasher.combine(storage.frontierHalo)
+        hasher.combine(storage.reliefShadow)
+        hasher.combine(storage.reliefHighlight)
+        hasher.combine(storage.reliefTintHigh)
         hasher.combine(storage.track)
         hasher.combine(storage.plannedRoute)
         hasher.combine(storage.routeCasing)
+        hasher.combine(storage.routeAlt)
         hasher.combine(storage.pinFill)
         hasher.combine(storage.pinInk)
         hasher.combine(storage.pinBorder)
@@ -2469,11 +2965,11 @@ public struct TvTheme: Sendable, Equatable {
         elevation: TvElevationTokens,
         hexInteriorOpacity: Double = 0.0,
         routeWidth: Double = 5.5,
-        routeCasingWidth: Double = 9.0,
+        routeCasingWidth: Double = 10.0,
         routeSolid: Bool = true
     ) {
-        let resolvedPreset = preset ?? (mode == .atlasDark ? .vice : .cube)
-        let resolvedDark = isDarkAppearance ?? (mode == .atlasDark || (resolvedPreset == .vice && mode == .sunlightHud))
+        let resolvedPreset = preset ?? (mode == .atlasDark ? .obsidian : .alabaster)
+        let resolvedDark = isDarkAppearance ?? (mode == .atlasDark)
         let mapFog = TvMapFogTokens(
             fog: rawColors.mapFog,
             privacyZone: rawColors.mapPrivacyZone,
@@ -2512,9 +3008,13 @@ public struct TvTheme: Sendable, Equatable {
             labelTransit: rawColors.mapLabelTransit,
             frontierStroke: rawColors.mapFrontierStroke,
             frontierHalo: rawColors.mapFrontierHalo,
+            reliefShadow: rawColors.mapReliefShadow,
+            reliefHighlight: rawColors.mapReliefHighlight,
+            reliefTintHigh: rawColors.mapReliefTintHigh,
             track: rawColors.mapTrack,
             plannedRoute: rawColors.mapPlannedRoute,
             routeCasing: rawColors.mapRouteCasing,
+            routeAlt: rawColors.accentRouteAlt,
             pinFill: rawColors.mapPinFill,
             pinInk: rawColors.mapPinInk,
             pinBorder: rawColors.mapPinBorder,
@@ -2548,108 +3048,139 @@ public struct TvTheme: Sendable, Equatable {
     }
 
     public static let figmaFileId = "qUk9Mi2T6aDBg2O11pd6We"
-    public static let figmaChangelogRev = "rev-008"
-    public static let totalVariableCount = 235
+    public static let figmaChangelogRev = "rev-009"
+    public static let totalVariableCount = 264
 
     public static let atlasLight = TvTheme(
-        preset: .cube,
+        preset: .alabaster,
         mode: .atlasLight,
         isDarkAppearance: false,
         rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 0.949020, green: 0.933333, blue: 0.898039, alpha: 1.000000, hex: "#F2EEE5"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.988235, green: 0.984314, blue: 0.972549, alpha: 1.000000, hex: "#FCFBF8"),
-            surfaceBase: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
-            surfaceCard: TvColorRGBA(red: 0.945098, green: 0.952941, blue: 0.964706, alpha: 1.000000, hex: "#F1F3F6"),
+            surfaceAtlasCard: TvColorRGBA(red: 0.921569, green: 0.941176, blue: 0.960784, alpha: 1.000000, hex: "#EBF0F5"),
+            surfaceAtlasDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceBase: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceCanvas: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceElevated: TvColorRGBA(red: 0.901961, green: 0.913725, blue: 0.937255, alpha: 1.000000, hex: "#E6E9EF"),
-            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.819608, hex: "#FFFFFFD1"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 0.078431, hex: "#11131714"),
-            surfaceHudBase: TvColorRGBA(red: 0.988235, green: 0.984314, blue: 0.972549, alpha: 1.000000, hex: "#FCFBF8"),
-            surfaceHudCard: TvColorRGBA(red: 0.949020, green: 0.933333, blue: 0.898039, alpha: 1.000000, hex: "#F2EEE5"),
-            surfaceInversePill: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.866667, green: 0.835294, blue: 0.772549, alpha: 1.000000, hex: "#DDD5C5"),
-            borderControl: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 0.160784, hex: "#11131729"),
-            borderFocus: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            borderSeparator: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 0.101961, hex: "#1113171A"),
-            borderStrong: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
-            borderSubtle: TvColorRGBA(red: 0.835294, green: 0.854902, blue: 0.890196, alpha: 1.000000, hex: "#D5DAE3"),
+            surfaceElevated: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.780392, hex: "#FFFFFFC7"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.090196, hex: "#0D111717"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.921569, hex: "#FFFFFFEB"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.090196, hex: "#0D111717"),
+            surfaceHudBase: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceInversePill: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceScrim: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.360784, hex: "#0D11175C"),
+            surfaceSunken: TvColorRGBA(red: 0.921569, green: 0.941176, blue: 0.960784, alpha: 1.000000, hex: "#EBF0F5"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.847059, green: 0.878431, blue: 0.917647, alpha: 1.000000, hex: "#D8E0EA"),
+            borderControl: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.160784, hex: "#0D111729"),
+            borderFocus: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            borderSeparator: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
+            borderStrong: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            borderSubtle: TvColorRGBA(red: 0.847059, green: 0.878431, blue: 0.917647, alpha: 1.000000, hex: "#D8E0EA"),
+            inkDisabled: TvColorRGBA(red: 0.596078, green: 0.635294, blue: 0.701961, alpha: 1.000000, hex: "#98A2B3"),
             inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkMuted: TvColorRGBA(red: 0.364706, green: 0.400000, blue: 0.458824, alpha: 1.000000, hex: "#5D6675"),
+            inkMuted: TvColorRGBA(red: 0.388235, green: 0.427451, blue: 0.494118, alpha: 1.000000, hex: "#636D7E"),
             inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
-            inkSecondary: TvColorRGBA(red: 0.262745, green: 0.294118, blue: 0.349020, alpha: 1.000000, hex: "#434B59"),
-            inkTertiary: TvColorRGBA(red: 0.364706, green: 0.400000, blue: 0.458824, alpha: 1.000000, hex: "#5D6675"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberBorder: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            accentAmberTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            accentCobaltTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentCorridor: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            accentPrimary: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.086275, green: 0.239216, blue: 0.682353, alpha: 1.000000, hex: "#163DAE"),
-            accentPrimaryTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentRecordGreen: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            accentSecondary: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            hudClimbHigh: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            hudClimbLow: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            hudClimbMed: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            hudManeuverArrow: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            hudManeuverBg: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            hudManeuverInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            hudMetricAccent: TvColorRGBA(red: 0.784314, green: 0.490196, blue: 0.000000, alpha: 1.000000, hex: "#C87D00"),
-            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOk: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            wearOkTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            wearOverdue: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            wearSoon: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
-            mapBuilding: TvColorRGBA(red: 0.909804, green: 0.890196, blue: 0.847059, alpha: 1.000000, hex: "#E8E3D8"),
-            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
-            mapContour: TvColorRGBA(red: 0.709804, green: 0.607843, blue: 0.447059, alpha: 0.549020, hex: "#B59B728C"),
-            mapCorridorStroke: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            mapCycleway: TvColorRGBA(red: 0.078431, green: 0.490196, blue: 0.247059, alpha: 1.000000, hex: "#147D3F"),
-            mapFog: TvColorRGBA(red: 0.874510, green: 0.850980, blue: 0.800000, alpha: 0.780392, hex: "#DFD9CCC7"),
-            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 0.180392, hex: "#F5A6002E"),
-            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.545098, blue: 0.000000, alpha: 1.000000, hex: "#D98B00"),
-            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
-            mapGround: TvColorRGBA(red: 0.952941, green: 0.937255, blue: 0.901961, alpha: 1.000000, hex: "#F3EFE6"),
-            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
-            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
-            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
-            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
-            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
-            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.886275, blue: 0.847059, alpha: 1.000000, hex: "#E6E2D8"),
-            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.909804, blue: 0.870588, alpha: 1.000000, hex: "#ECE8DE"),
-            mapPark: TvColorRGBA(red: 0.776471, green: 0.886275, blue: 0.745098, alpha: 1.000000, hex: "#C6E2BE"),
-            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
+            inkPrimary: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            inkSecondary: TvColorRGBA(red: 0.278431, green: 0.329412, blue: 0.403922, alpha: 1.000000, hex: "#475467"),
+            inkTertiary: TvColorRGBA(red: 0.388235, green: 0.427451, blue: 0.494118, alpha: 1.000000, hex: "#636D7E"),
+            accentAmber: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            accentAmberBorder: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            accentAmberInk: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            accentFogGlow: TvColorRGBA(red: 0.878431, green: 0.352941, blue: 0.133333, alpha: 0.200000, hex: "#E05A2233"),
+            accentPrimary: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.000000, green: 0.239216, blue: 0.721569, alpha: 1.000000, hex: "#003DB8"),
+            accentPrimarySoft: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 0.109804, hex: "#0052E61C"),
+            accentPrimaryTint: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 0.109804, hex: "#0052E61C"),
+            accentRecordGreen: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.392157, green: 0.454902, blue: 0.545098, alpha: 0.721569, hex: "#64748BB8"),
+            accentRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.949020, hex: "#FFFFFFF2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentSecondary: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 1.000000, hex: "#C94612"),
+            accentSecondarySoft: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 0.121569, hex: "#C946121F"),
+            accentTimerRed: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            statusDangerSoft: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 0.121569, hex: "#C81E321F"),
+            statusOk: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            statusOkSoft: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.121569, hex: "#0E7A551F"),
+            statusWarn: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            statusWarnSoft: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 0.129412, hex: "#B25E0921"),
+            hudClimbHigh: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            hudClimbLow: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            hudClimbMed: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudMetricAccent: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 1.000000, hex: "#C94612"),
+            hudTimerAccent: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            hudTimerRed: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            wearOk: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            wearOkTint: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.121569, hex: "#0E7A551F"),
+            wearOverdue: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            wearOverdueTint: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 0.121569, hex: "#C81E321F"),
+            wearSoon: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            wearSoonTint: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 0.129412, hex: "#B25E0921"),
+            mapBridgeCasing: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.807843, alpha: 1.000000, hex: "#B4BFCE"),
+            mapBuilding: TvColorRGBA(red: 0.890196, green: 0.909804, blue: 0.937255, alpha: 1.000000, hex: "#E3E8EF"),
+            mapBuildingOutline: TvColorRGBA(red: 0.803922, green: 0.835294, blue: 0.878431, alpha: 1.000000, hex: "#CDD5E0"),
+            mapContour: TvColorRGBA(red: 0.552941, green: 0.600000, blue: 0.682353, alpha: 0.478431, hex: "#8D99AE7A"),
+            mapCorridorStroke: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapCycleway: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.850980, hex: "#0E7A55D9"),
+            mapFog: TvColorRGBA(red: 0.811765, green: 0.847059, blue: 0.894118, alpha: 0.639216, hex: "#CFD8E4A3"),
+            mapFogFill: TvColorRGBA(red: 0.811765, green: 0.847059, blue: 0.894118, alpha: 0.639216, hex: "#CFD8E4A3"),
+            mapFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            mapForest: TvColorRGBA(red: 0.796078, green: 0.886275, blue: 0.819608, alpha: 1.000000, hex: "#CBE2D1"),
+            mapFrontierHalo: TvColorRGBA(red: 0.878431, green: 0.352941, blue: 0.133333, alpha: 0.200000, hex: "#E05A2233"),
+            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            mapGrass: TvColorRGBA(red: 0.890196, green: 0.941176, blue: 0.898039, alpha: 1.000000, hex: "#E3F0E5"),
+            mapGround: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.968627, alpha: 1.000000, hex: "#F2F4F7"),
+            mapLabelHalo: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 0.921569, hex: "#F5F7FAEB"),
+            mapLabelPark: TvColorRGBA(red: 0.054902, green: 0.400000, blue: 0.278431, alpha: 1.000000, hex: "#0E6647"),
+            mapLabelPrimary: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.160784, alpha: 1.000000, hex: "#161E29"),
+            mapLabelSecondary: TvColorRGBA(red: 0.294118, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4B586B"),
+            mapLabelTransit: TvColorRGBA(red: 0.243137, green: 0.298039, blue: 0.376471, alpha: 1.000000, hex: "#3E4C60"),
+            mapLabelWater: TvColorRGBA(red: 0.086275, green: 0.305882, blue: 0.478431, alpha: 1.000000, hex: "#164E7A"),
+            mapLand: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.968627, alpha: 1.000000, hex: "#F2F4F7"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.898039, green: 0.913725, blue: 0.941176, alpha: 1.000000, hex: "#E5E9F0"),
+            mapLanduseResidential: TvColorRGBA(red: 0.917647, green: 0.933333, blue: 0.952941, alpha: 1.000000, hex: "#EAEEF3"),
+            mapPark: TvColorRGBA(red: 0.862745, green: 0.925490, blue: 0.878431, alpha: 1.000000, hex: "#DCECE0"),
+            mapPath: TvColorRGBA(red: 0.611765, green: 0.658824, blue: 0.721569, alpha: 1.000000, hex: "#9CA8B8"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPinFill: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
+            mapPinFill: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            mapPrivacyZone: TvColorRGBA(red: 0.486275, green: 0.227451, blue: 0.929412, alpha: 0.219608, hex: "#7C3AED38"),
-            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
-            mapRoadCasing: TvColorRGBA(red: 0.788235, green: 0.760784, blue: 0.705882, alpha: 1.000000, hex: "#C9C2B4"),
+            mapPlannedRoute: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapPrivacyZone: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.160784, hex: "#0E7A5529"),
+            mapRail: TvColorRGBA(red: 0.658824, green: 0.701961, blue: 0.760784, alpha: 1.000000, hex: "#A8B3C2"),
+            mapReliefContour: TvColorRGBA(red: 0.552941, green: 0.600000, blue: 0.682353, alpha: 0.478431, hex: "#8D99AE7A"),
+            mapReliefHighlight: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.258824, hex: "#FFFFFF42"),
+            mapReliefShadow: TvColorRGBA(red: 0.356863, green: 0.400000, blue: 0.470588, alpha: 0.121569, hex: "#5B66781F"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 0.121569, hex: "#CBD5E11F"),
+            mapRoadCasing: TvColorRGBA(red: 0.847059, green: 0.878431, blue: 0.917647, alpha: 1.000000, hex: "#D8E0EA"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
-            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
-            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
-            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
-            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRouteHighlight: TvColorRGBA(red: 0.784314, green: 0.509804, blue: 0.000000, alpha: 1.000000, hex: "#C88200"),
-            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
-            mapTrack: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
-            mapWater: TvColorRGBA(red: 0.560784, green: 0.768627, blue: 0.933333, alpha: 1.000000, hex: "#8FC4EE"),
-            mapWaterStroke: TvColorRGBA(red: 0.372549, green: 0.627451, blue: 0.839216, alpha: 1.000000, hex: "#5FA0D6")
+            mapRoadMajor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.992157, alpha: 1.000000, hex: "#FAFBFD"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.905882, blue: 0.933333, alpha: 1.000000, hex: "#E2E7EE"),
+            mapRoadMotorway: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 1.000000, hex: "#CBD5E1"),
+            mapRoadPrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.827451, green: 0.862745, blue: 0.901961, alpha: 1.000000, hex: "#D3DCE6"),
+            mapRoadService: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 0.749020, hex: "#F5F7FABF"),
+            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.949020, hex: "#FFFFFFF2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapRouteStroke: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.925490, blue: 0.890196, alpha: 1.000000, hex: "#EFECE3"),
+            mapTrack: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            mapTrackActive: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            mapWater: TvColorRGBA(red: 0.788235, green: 0.874510, blue: 0.949020, alpha: 1.000000, hex: "#C9DFF2"),
+            mapWaterStroke: TvColorRGBA(red: 0.552941, green: 0.705882, blue: 0.847059, alpha: 1.000000, hex: "#8DB4D8")
         ),
         metrics: .standard,
         typography: .standard,
@@ -2658,135 +3189,166 @@ public struct TvTheme: Sendable, Equatable {
                 figmaStyle: "Elevation/Dock",
                 offsetX: 0.0,
                 offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.08,
+                blurRadius: 28.0,
+                opacity: 0.11,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             floatingControl: TvElevationStyleToken(
                 figmaStyle: "Elevation/FloatingControl",
                 offsetX: 0.0,
                 offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.12,
+                blurRadius: 16.0,
+                opacity: 0.09,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             cardSubtle: TvElevationStyleToken(
                 figmaStyle: "Elevation/CardSubtle",
                 offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
                 opacity: 0.05,
                 sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             )
         ),
         hexInteriorOpacity: 0.0,
         routeWidth: 5.5,
-        routeCasingWidth: 9.0,
+        routeCasingWidth: 10.0,
         routeSolid: true
     )
 
     public static let atlasDark = TvTheme(
-        preset: .vice,
+        preset: .obsidian,
         mode: .atlasDark,
         isDarkAppearance: true,
         rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 0.109804, green: 0.141176, blue: 0.196078, alpha: 1.000000, hex: "#1C2432"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.141176, alpha: 1.000000, hex: "#141A24"),
-            surfaceBase: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            surfaceCard: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.164706, alpha: 1.000000, hex: "#1E222A"),
-            surfaceDock: TvColorRGBA(red: 0.086275, green: 0.098039, blue: 0.121569, alpha: 1.000000, hex: "#16191F"),
-            surfaceElevated: TvColorRGBA(red: 0.164706, green: 0.184314, blue: 0.227451, alpha: 1.000000, hex: "#2A2F3A"),
-            surfaceGlass: TvColorRGBA(red: 0.086275, green: 0.098039, blue: 0.121569, alpha: 0.800000, hex: "#16191FCC"),
-            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.101961, hex: "#FFFFFF1A"),
-            surfaceHudBase: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.141176, alpha: 1.000000, hex: "#141A24"),
-            surfaceHudCard: TvColorRGBA(red: 0.109804, green: 0.141176, blue: 0.196078, alpha: 1.000000, hex: "#1C2432"),
-            surfaceInversePill: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.164706, green: 0.207843, blue: 0.282353, alpha: 1.000000, hex: "#2A3548"),
-            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.141176, hex: "#FFFFFF24"),
-            borderFocus: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
-            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.090196, hex: "#FFFFFF17"),
-            borderStrong: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
-            borderSubtle: TvColorRGBA(red: 0.164706, green: 0.184314, blue: 0.227451, alpha: 1.000000, hex: "#2A2F3A"),
-            inkInverse: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            inkMuted: TvColorRGBA(red: 0.509804, green: 0.549020, blue: 0.615686, alpha: 1.000000, hex: "#828C9D"),
-            inkOnAccent: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            inkPrimary: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
-            inkSecondary: TvColorRGBA(red: 0.647059, green: 0.682353, blue: 0.741176, alpha: 1.000000, hex: "#A5AEBD"),
-            inkTertiary: TvColorRGBA(red: 0.509804, green: 0.549020, blue: 0.615686, alpha: 1.000000, hex: "#828C9D"),
-            accentAmber: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            accentAmberBorder: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            accentAmberInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            accentAmberTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            accentCobaltTint: TvColorRGBA(red: 0.070588, green: 0.137255, blue: 0.278431, alpha: 1.000000, hex: "#122347"),
-            accentCorridor: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
-            accentPrimary: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.231373, green: 0.450980, blue: 0.901961, alpha: 1.000000, hex: "#3B73E6"),
-            accentPrimaryTint: TvColorRGBA(red: 0.070588, green: 0.137255, blue: 0.278431, alpha: 1.000000, hex: "#122347"),
-            accentRecordGreen: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
-            accentSecondary: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            accentTimerRed: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            accentTimerRedTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.070588, alpha: 1.000000, hex: "#331412"),
-            hudClimbHigh: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            hudClimbLow: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
-            hudClimbMed: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            hudManeuverArrow: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            hudManeuverBg: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            hudManeuverInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            hudMetricAccent: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            hudTimerRed: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            wearOk: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            wearOkTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
-            wearOverdue: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            wearOverdueTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.070588, alpha: 1.000000, hex: "#331412"),
-            wearSoon: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            wearSoonTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            mapBridgeCasing: TvColorRGBA(red: 0.027451, green: 0.043137, blue: 0.074510, alpha: 1.000000, hex: "#070B13"),
-            mapBuilding: TvColorRGBA(red: 0.109804, green: 0.141176, blue: 0.196078, alpha: 1.000000, hex: "#1C2432"),
-            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.200000, blue: 0.301961, alpha: 0.650980, hex: "#27334DA6"),
-            mapContour: TvColorRGBA(red: 0.278431, green: 0.333333, blue: 0.411765, alpha: 0.549020, hex: "#4755698C"),
-            mapCorridorStroke: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
-            mapCycleway: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
-            mapFog: TvColorRGBA(red: 0.035294, green: 0.050980, blue: 0.078431, alpha: 0.839216, hex: "#090D14D6"),
-            mapForest: TvColorRGBA(red: 0.066667, green: 0.152941, blue: 0.129412, alpha: 1.000000, hex: "#112721"),
-            mapFrontierHalo: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 0.239216, hex: "#FFB81C3D"),
-            mapFrontierStroke: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            mapGrass: TvColorRGBA(red: 0.094118, green: 0.207843, blue: 0.180392, alpha: 1.000000, hex: "#18352E"),
-            mapGround: TvColorRGBA(red: 0.070588, green: 0.094118, blue: 0.129412, alpha: 1.000000, hex: "#121821"),
-            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.062745, blue: 0.105882, alpha: 0.921569, hex: "#0B101BEB"),
-            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.588235, alpha: 1.000000, hex: "#66C296"),
-            mapLabelPrimary: TvColorRGBA(red: 0.862745, green: 0.894118, blue: 0.949020, alpha: 1.000000, hex: "#DCE4F2"),
-            mapLabelSecondary: TvColorRGBA(red: 0.556863, green: 0.611765, blue: 0.709804, alpha: 1.000000, hex: "#8E9CB5"),
-            mapLabelTransit: TvColorRGBA(red: 0.643137, green: 0.701961, blue: 0.800000, alpha: 1.000000, hex: "#A4B3CC"),
-            mapLabelWater: TvColorRGBA(red: 0.415686, green: 0.698039, blue: 0.909804, alpha: 1.000000, hex: "#6AB2E8"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.070588, green: 0.094118, blue: 0.133333, alpha: 1.000000, hex: "#121822"),
-            mapLanduseResidential: TvColorRGBA(red: 0.078431, green: 0.105882, blue: 0.149020, alpha: 1.000000, hex: "#141B26"),
-            mapPark: TvColorRGBA(red: 0.090196, green: 0.200000, blue: 0.156863, alpha: 1.000000, hex: "#173328"),
-            mapPath: TvColorRGBA(red: 0.176471, green: 0.250980, blue: 0.305882, alpha: 1.000000, hex: "#2D404E"),
-            mapPinBorder: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            mapPinFill: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
-            mapPinInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            mapPlannedRoute: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            mapPrivacyZone: TvColorRGBA(red: 0.654902, green: 0.545098, blue: 0.980392, alpha: 0.278431, hex: "#A78BFA47"),
-            mapRail: TvColorRGBA(red: 0.172549, green: 0.211765, blue: 0.290196, alpha: 1.000000, hex: "#2C364A"),
-            mapRoadCasing: TvColorRGBA(red: 0.035294, green: 0.050980, blue: 0.070588, alpha: 1.000000, hex: "#090D12"),
-            mapRoadFill: TvColorRGBA(red: 0.160784, green: 0.203922, blue: 0.270588, alpha: 1.000000, hex: "#293445"),
-            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.145098, blue: 0.215686, alpha: 1.000000, hex: "#1C2537"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
-            mapRoadMotorway: TvColorRGBA(red: 0.223529, green: 0.278431, blue: 0.388235, alpha: 1.000000, hex: "#394763"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.039216, green: 0.058824, blue: 0.101961, alpha: 1.000000, hex: "#0A0F1A"),
-            mapRoadPrimary: TvColorRGBA(red: 0.180392, green: 0.231373, blue: 0.329412, alpha: 1.000000, hex: "#2E3B54"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.047059, green: 0.066667, blue: 0.113725, alpha: 1.000000, hex: "#0C111D"),
-            mapRoadService: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.180392, alpha: 0.690196, hex: "#161E2EB0"),
-            mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            mapSand: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.168627, alpha: 1.000000, hex: "#1E222B"),
-            mapTrack: TvColorRGBA(red: 0.972549, green: 0.980392, blue: 0.988235, alpha: 1.000000, hex: "#F8FAFC"),
-            mapWater: TvColorRGBA(red: 0.062745, green: 0.172549, blue: 0.286275, alpha: 1.000000, hex: "#102C49"),
-            mapWaterStroke: TvColorRGBA(red: 0.113725, green: 0.301961, blue: 0.482353, alpha: 1.000000, hex: "#1D4D7B")
+            surfaceAtlasCard: TvColorRGBA(red: 0.094118, green: 0.117647, blue: 0.164706, alpha: 1.000000, hex: "#181E2A"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCanvas: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceDock: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceElevated: TvColorRGBA(red: 0.094118, green: 0.117647, blue: 0.164706, alpha: 1.000000, hex: "#181E2A"),
+            surfaceGlass: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 0.780392, hex: "#11151EC7"),
+            surfaceGlassBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.180392, hex: "#FFFFFF2E"),
+            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceHudBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceHudCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceInversePill: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfacePrimary: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceScrim: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.639216, hex: "#020408A3"),
+            surfaceSunken: TvColorRGBA(red: 0.050980, green: 0.062745, blue: 0.090196, alpha: 1.000000, hex: "#0D1017"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.137255, green: 0.168627, blue: 0.227451, alpha: 1.000000, hex: "#232B3A"),
+            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderFocus: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            borderStrong: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            borderSubtle: TvColorRGBA(red: 0.137255, green: 0.168627, blue: 0.227451, alpha: 1.000000, hex: "#232B3A"),
+            inkDisabled: TvColorRGBA(red: 0.305882, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4E586B"),
+            inkInverse: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            inkMuted: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            inkOnAccent: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            inkPrimary: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            inkSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            inkTertiary: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            accentAmber: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberBorder: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberInk: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            accentAmberTint: TvColorRGBA(red: 0.176471, green: 0.133333, blue: 0.050980, alpha: 1.000000, hex: "#2D220D"),
+            accentCobaltTint: TvColorRGBA(red: 0.062745, green: 0.117647, blue: 0.219608, alpha: 1.000000, hex: "#101E38"),
+            accentCorridor: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            accentFogGlow: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            accentPrimary: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.227451, green: 0.501961, blue: 0.921569, alpha: 1.000000, hex: "#3A80EB"),
+            accentPrimarySoft: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentPrimaryTint: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentRecordGreen: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.129412, alpha: 1.000000, hex: "#0F2921"),
+            accentRouteAlt: TvColorRGBA(red: 0.392157, green: 0.470588, blue: 0.588235, alpha: 0.749020, hex: "#647896BF"),
+            accentRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            accentSecondary: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            accentSecondarySoft: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.141176, hex: "#2DD4BF24"),
+            accentTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            accentTimerRedTint: TvColorRGBA(red: 0.196078, green: 0.082353, blue: 0.109804, alpha: 1.000000, hex: "#32151C"),
+            statusDanger: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            statusDangerSoft: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            statusOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            statusOkSoft: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            statusWarn: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            statusWarnSoft: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            hudClimbHigh: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudClimbLow: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudClimbMed: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            hudManeuverArrow: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudManeuverBg: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudManeuverInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudMetricAccent: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            hudTimerAccent: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            wearOkTint: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            wearOverdue: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOverdueTint: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            wearSoon: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            wearSoonTint: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            mapBridgeCasing: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.054902, alpha: 1.000000, hex: "#06080E"),
+            mapBuilding: TvColorRGBA(red: 0.086275, green: 0.109804, blue: 0.152941, alpha: 1.000000, hex: "#161C27"),
+            mapBuildingOutline: TvColorRGBA(red: 0.149020, green: 0.188235, blue: 0.258824, alpha: 0.650980, hex: "#263042A6"),
+            mapContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.701961, hex: "#2DD4BFB3"),
+            mapFog: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFill: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapForest: TvColorRGBA(red: 0.058824, green: 0.109804, blue: 0.094118, alpha: 1.000000, hex: "#0F1C18"),
+            mapFrontierHalo: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            mapFrontierStroke: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapGrass: TvColorRGBA(red: 0.074510, green: 0.141176, blue: 0.121569, alpha: 1.000000, hex: "#13241F"),
+            mapGround: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLabelHalo: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.921569, hex: "#090B10EB"),
+            mapLabelPark: TvColorRGBA(red: 0.368627, green: 0.831373, blue: 0.658824, alpha: 1.000000, hex: "#5ED4A8"),
+            mapLabelPrimary: TvColorRGBA(red: 0.901961, green: 0.925490, blue: 0.960784, alpha: 1.000000, hex: "#E6ECF5"),
+            mapLabelSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            mapLabelTransit: TvColorRGBA(red: 0.650980, green: 0.705882, blue: 0.788235, alpha: 1.000000, hex: "#A6B4C9"),
+            mapLabelWater: TvColorRGBA(red: 0.462745, green: 0.737255, blue: 0.937255, alpha: 1.000000, hex: "#76BCEF"),
+            mapLand: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.062745, green: 0.078431, blue: 0.113725, alpha: 1.000000, hex: "#10141D"),
+            mapLanduseResidential: TvColorRGBA(red: 0.066667, green: 0.086275, blue: 0.125490, alpha: 1.000000, hex: "#111620"),
+            mapPark: TvColorRGBA(red: 0.070588, green: 0.129412, blue: 0.113725, alpha: 1.000000, hex: "#12211D"),
+            mapPath: TvColorRGBA(red: 0.172549, green: 0.227451, blue: 0.282353, alpha: 1.000000, hex: "#2C3A48"),
+            mapPinBorder: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapPinFill: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapPinInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            mapPlannedRoute: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapPrivacyZone: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.180392, hex: "#2DD4BF2E"),
+            mapRail: TvColorRGBA(red: 0.168627, green: 0.207843, blue: 0.282353, alpha: 1.000000, hex: "#2B3548"),
+            mapReliefContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapReliefHighlight: TvColorRGBA(red: 0.278431, green: 0.364706, blue: 0.521569, alpha: 0.141176, hex: "#475D8524"),
+            mapReliefShadow: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.321569, hex: "#02040852"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.137255, green: 0.196078, blue: 0.301961, alpha: 0.141176, hex: "#23324D24"),
+            mapRoadCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadFill: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMajor: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMinor: TvColorRGBA(red: 0.101961, green: 0.125490, blue: 0.176471, alpha: 1.000000, hex: "#1A202D"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.047059, green: 0.062745, blue: 0.094118, alpha: 1.000000, hex: "#0C1018"),
+            mapRoadMotorway: TvColorRGBA(red: 0.180392, green: 0.219608, blue: 0.301961, alpha: 1.000000, hex: "#2E384D"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
+            mapRoadPrimary: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadService: TvColorRGBA(red: 0.082353, green: 0.101961, blue: 0.149020, alpha: 0.690196, hex: "#151A26B0"),
+            mapRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapRouteStroke: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapSand: TvColorRGBA(red: 0.101961, green: 0.117647, blue: 0.149020, alpha: 1.000000, hex: "#1A1E26"),
+            mapTrack: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapTrackActive: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapWater: TvColorRGBA(red: 0.050980, green: 0.109804, blue: 0.180392, alpha: 1.000000, hex: "#0D1C2E"),
+            mapWaterStroke: TvColorRGBA(red: 0.105882, green: 0.211765, blue: 0.329412, alpha: 1.000000, hex: "#1B3654")
         ),
         metrics: .standard,
         typography: .standard,
@@ -2795,135 +3357,166 @@ public struct TvTheme: Sendable, Equatable {
                 figmaStyle: "Elevation/Dock",
                 offsetX: 0.0,
                 offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.36,
+                blurRadius: 28.0,
+                opacity: 0.48,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             floatingControl: TvElevationStyleToken(
                 figmaStyle: "Elevation/FloatingControl",
                 offsetX: 0.0,
                 offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.44,
+                blurRadius: 16.0,
+                opacity: 0.42,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             cardSubtle: TvElevationStyleToken(
                 figmaStyle: "Elevation/CardSubtle",
                 offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.24,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.00,
                 sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             )
         ),
         hexInteriorOpacity: 0.0,
         routeWidth: 5.5,
-        routeCasingWidth: 9.0,
+        routeCasingWidth: 10.0,
         routeSolid: true
     )
 
     public static let sunlightHud = TvTheme(
-        preset: .cube,
+        preset: .alabaster,
         mode: .sunlightHud,
         isDarkAppearance: false,
         rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 0.949020, green: 0.933333, blue: 0.898039, alpha: 1.000000, hex: "#F2EEE5"),
+            surfaceAtlasCard: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.972549, alpha: 1.000000, hex: "#F2F4F8"),
             surfaceAtlasDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceCard: TvColorRGBA(red: 0.945098, green: 0.952941, blue: 0.964706, alpha: 1.000000, hex: "#F1F3F6"),
+            surfaceCanvas: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceElevated: TvColorRGBA(red: 0.901961, green: 0.913725, blue: 0.937255, alpha: 1.000000, hex: "#E6E9EF"),
-            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
+            surfaceElevated: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.972549, alpha: 1.000000, hex: "#F2F4F8"),
+            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.980392, hex: "#FFFFFFFA"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.000000, hex: "#FFFFFF00"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
             surfaceHudBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceHudCard: TvColorRGBA(red: 0.949020, green: 0.933333, blue: 0.898039, alpha: 1.000000, hex: "#F2EEE5"),
-            surfaceInversePill: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
-            borderControl: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            borderFocus: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            borderSeparator: TvColorRGBA(red: 0.725490, green: 0.756863, blue: 0.807843, alpha: 1.000000, hex: "#B9C1CE"),
-            borderStrong: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            borderSubtle: TvColorRGBA(red: 0.725490, green: 0.756863, blue: 0.807843, alpha: 1.000000, hex: "#B9C1CE"),
+            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceInversePill: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceScrim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.549020, hex: "#0000008C"),
+            surfaceSunken: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 1.000000, hex: "#EEF1F6"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderControl: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderFocus: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            borderSeparator: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            borderStrong: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderSubtle: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.807843, alpha: 1.000000, hex: "#B4BFCE"),
+            inkDisabled: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
             inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkMuted: TvColorRGBA(red: 0.262745, green: 0.294118, blue: 0.349020, alpha: 1.000000, hex: "#434B59"),
+            inkMuted: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
             inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            inkSecondary: TvColorRGBA(red: 0.164706, green: 0.184314, blue: 0.227451, alpha: 1.000000, hex: "#2A2F3A"),
-            inkTertiary: TvColorRGBA(red: 0.262745, green: 0.294118, blue: 0.349020, alpha: 1.000000, hex: "#434B59"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberBorder: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            accentAmberInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            accentAmberTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            accentCobaltTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentCorridor: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            accentPrimary: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.086275, green: 0.239216, blue: 0.682353, alpha: 1.000000, hex: "#163DAE"),
-            accentPrimaryTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentRecordGreen: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            accentSecondary: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            hudClimbHigh: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            hudClimbLow: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            hudClimbMed: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            hudManeuverArrow: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            hudManeuverBg: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
-            hudManeuverInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
-            hudMetricAccent: TvColorRGBA(red: 0.784314, green: 0.490196, blue: 0.000000, alpha: 1.000000, hex: "#C87D00"),
-            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOk: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            wearOkTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            wearOverdue: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            wearSoon: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
-            mapBuilding: TvColorRGBA(red: 0.909804, green: 0.890196, blue: 0.847059, alpha: 1.000000, hex: "#E8E3D8"),
-            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
-            mapContour: TvColorRGBA(red: 0.709804, green: 0.607843, blue: 0.447059, alpha: 0.549020, hex: "#B59B728C"),
-            mapCorridorStroke: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            mapCycleway: TvColorRGBA(red: 0.078431, green: 0.490196, blue: 0.247059, alpha: 1.000000, hex: "#147D3F"),
-            mapFog: TvColorRGBA(red: 0.874510, green: 0.850980, blue: 0.800000, alpha: 0.741176, hex: "#DFD9CCBD"),
-            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 0.180392, hex: "#F5A6002E"),
-            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.545098, blue: 0.000000, alpha: 1.000000, hex: "#D98B00"),
-            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
-            mapGround: TvColorRGBA(red: 0.952941, green: 0.937255, blue: 0.901961, alpha: 1.000000, hex: "#F3EFE6"),
-            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
-            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
-            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
-            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
-            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
-            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.886275, blue: 0.847059, alpha: 1.000000, hex: "#E6E2D8"),
-            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.909804, blue: 0.870588, alpha: 1.000000, hex: "#ECE8DE"),
-            mapPark: TvColorRGBA(red: 0.776471, green: 0.886275, blue: 0.745098, alpha: 1.000000, hex: "#C6E2BE"),
-            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
+            inkPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            inkSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            inkTertiary: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
+            accentAmber: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            accentAmberBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberInk: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogGlow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            accentPrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.000000, green: 0.109804, blue: 0.349020, alpha: 1.000000, hex: "#001C59"),
+            accentPrimarySoft: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentPrimaryTint: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentRecordGreen: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.901961, hex: "#374151E6"),
+            accentRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            accentRoutePrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentSecondary: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            accentSecondarySoft: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 0.141176, hex: "#9A340024"),
+            accentTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            statusDangerSoft: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            statusOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            statusOkSoft: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            statusWarn: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            statusWarnSoft: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            hudClimbHigh: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudClimbLow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudClimbMed: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudMetricAccent: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            hudTimerAccent: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            wearOkTint: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            wearOverdue: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOverdueTint: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            wearSoon: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            wearSoonTint: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            mapBridgeCasing: TvColorRGBA(red: 0.392157, green: 0.454902, blue: 0.545098, alpha: 1.000000, hex: "#64748B"),
+            mapBuilding: TvColorRGBA(red: 0.847059, green: 0.874510, blue: 0.909804, alpha: 1.000000, hex: "#D8DFE8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.682353, green: 0.725490, blue: 0.780392, alpha: 1.000000, hex: "#AEB9C7"),
+            mapContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapCycleway: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapForest: TvColorRGBA(red: 0.784314, green: 0.874510, blue: 0.788235, alpha: 1.000000, hex: "#C8DFC9"),
+            mapFrontierHalo: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            mapFrontierStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.941176, blue: 0.886275, alpha: 1.000000, hex: "#E2F0E2"),
+            mapGround: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLabelHalo: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.960784, hex: "#FFFFFFF5"),
+            mapLabelPark: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapLabelPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapLabelSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelTransit: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelWater: TvColorRGBA(red: 0.000000, green: 0.239216, blue: 0.450980, alpha: 1.000000, hex: "#003D73"),
+            mapLand: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.909804, green: 0.925490, blue: 0.949020, alpha: 1.000000, hex: "#E8ECF2"),
+            mapLanduseResidential: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.964706, alpha: 1.000000, hex: "#EFF2F6"),
+            mapPark: TvColorRGBA(red: 0.862745, green: 0.921569, blue: 0.862745, alpha: 1.000000, hex: "#DCEBDC"),
+            mapPath: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPinFill: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
+            mapPinFill: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            mapPrivacyZone: TvColorRGBA(red: 0.486275, green: 0.227451, blue: 0.929412, alpha: 0.219608, hex: "#7C3AED38"),
-            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
-            mapRoadCasing: TvColorRGBA(red: 0.788235, green: 0.760784, blue: 0.705882, alpha: 1.000000, hex: "#C9C2B4"),
+            mapPlannedRoute: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapPrivacyZone: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.160784, hex: "#0E7A5529"),
+            mapRail: TvColorRGBA(red: 0.482353, green: 0.521569, blue: 0.580392, alpha: 1.000000, hex: "#7B8594"),
+            mapReliefContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapReliefHighlight: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.301961, hex: "#FFFFFF4D"),
+            mapReliefShadow: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.141176, hex: "#37415124"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 0.101961, hex: "#CBD5E11A"),
+            mapRoadCasing: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.803922, alpha: 1.000000, hex: "#B4BFCD"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
-            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
-            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
-            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
+            mapRoadMajor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.898039, green: 0.913725, blue: 0.941176, alpha: 1.000000, hex: "#E5E9F0"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.760784, green: 0.796078, blue: 0.839216, alpha: 1.000000, hex: "#C2CBD6"),
+            mapRoadMotorway: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.580392, green: 0.639216, blue: 0.721569, alpha: 1.000000, hex: "#94A3B8"),
+            mapRoadPrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.639216, green: 0.694118, blue: 0.760784, alpha: 1.000000, hex: "#A3B1C2"),
+            mapRoadService: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 0.749020, hex: "#EEF1F6BF"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRouteHighlight: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
-            mapTrack: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
-            mapWater: TvColorRGBA(red: 0.560784, green: 0.768627, blue: 0.933333, alpha: 1.000000, hex: "#8FC4EE"),
-            mapWaterStroke: TvColorRGBA(red: 0.372549, green: 0.627451, blue: 0.839216, alpha: 1.000000, hex: "#5FA0D6")
+            mapRouteHighlight: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapRouteStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapSand: TvColorRGBA(red: 0.941176, green: 0.937255, blue: 0.905882, alpha: 1.000000, hex: "#F0EFE7"),
+            mapTrack: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapTrackActive: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapWater: TvColorRGBA(red: 0.701961, green: 0.831373, blue: 0.941176, alpha: 1.000000, hex: "#B3D4F0"),
+            mapWaterStroke: TvColorRGBA(red: 0.474510, green: 0.705882, blue: 0.886275, alpha: 1.000000, hex: "#79B4E2")
         ),
         metrics: .standard,
         typography: .standard,
@@ -2932,135 +3525,166 @@ public struct TvTheme: Sendable, Equatable {
                 figmaStyle: "Elevation/Dock",
                 offsetX: 0.0,
                 offsetY: -4.0,
-                blurRadius: 20.0,
+                blurRadius: 28.0,
                 opacity: 0.00,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             floatingControl: TvElevationStyleToken(
                 figmaStyle: "Elevation/FloatingControl",
                 offsetX: 0.0,
                 offsetY: 4.0,
-                blurRadius: 12.0,
+                blurRadius: 16.0,
                 opacity: 0.00,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             cardSubtle: TvElevationStyleToken(
                 figmaStyle: "Elevation/CardSubtle",
                 offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
                 opacity: 0.00,
                 sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             )
         ),
         hexInteriorOpacity: 0.0,
         routeWidth: 5.5,
-        routeCasingWidth: 9.0,
+        routeCasingWidth: 10.0,
         routeSolid: true
     )
 
-    public static let cubeLight = TvTheme(
-        preset: .cube,
+    public static let alabasterLight = TvTheme(
+        preset: .alabaster,
         mode: .atlasLight,
         isDarkAppearance: false,
         rawColors: TvColorRGBATokens(
             surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            surfaceBase: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceBase: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceCanvas: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
             surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceElevated: TvColorRGBA(red: 0.921569, green: 0.913725, blue: 0.886275, alpha: 1.000000, hex: "#EBE9E2"),
-            surfaceGlass: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 0.819608, hex: "#F5F4EFD1"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.078431, hex: "#14161914"),
-            surfaceHudBase: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
+            surfaceElevated: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.780392, hex: "#FFFFFFC7"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.090196, hex: "#0D111717"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.921569, hex: "#FFFFFFEB"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.090196, hex: "#0D111717"),
+            surfaceHudBase: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
             surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceInversePill: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.850980, green: 0.843137, blue: 0.811765, alpha: 1.000000, hex: "#D9D7CF"),
-            borderControl: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.160784, hex: "#14161929"),
-            borderFocus: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            borderSeparator: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.101961, hex: "#1416191A"),
-            borderStrong: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            borderSubtle: TvColorRGBA(red: 0.850980, green: 0.843137, blue: 0.811765, alpha: 1.000000, hex: "#D9D7CF"),
+            surfaceInversePill: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceScrim: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.360784, hex: "#0D11175C"),
+            surfaceSunken: TvColorRGBA(red: 0.921569, green: 0.941176, blue: 0.960784, alpha: 1.000000, hex: "#EBF0F5"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
+            borderControl: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.160784, hex: "#0D111729"),
+            borderFocus: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            borderSeparator: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
+            borderStrong: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.160784, hex: "#0D111729"),
+            borderSubtle: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
+            inkDisabled: TvColorRGBA(red: 0.596078, green: 0.635294, blue: 0.701961, alpha: 1.000000, hex: "#98A2B3"),
             inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkMuted: TvColorRGBA(red: 0.290196, green: 0.309804, blue: 0.341176, alpha: 1.000000, hex: "#4A4F57"),
+            inkMuted: TvColorRGBA(red: 0.388235, green: 0.427451, blue: 0.494118, alpha: 1.000000, hex: "#636D7E"),
             inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            inkSecondary: TvColorRGBA(red: 0.290196, green: 0.309804, blue: 0.341176, alpha: 1.000000, hex: "#4A4F57"),
-            inkTertiary: TvColorRGBA(red: 0.541176, green: 0.564706, blue: 0.600000, alpha: 1.000000, hex: "#8A9099"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberBorder: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            accentCobaltTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentCorridor: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentPrimary: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.705882, green: 0.137255, blue: 0.094118, alpha: 1.000000, hex: "#B42318"),
-            accentPrimaryTint: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 0.101961, hex: "#D92D201A"),
-            accentRecordGreen: TvColorRGBA(red: 0.086275, green: 0.639216, blue: 0.290196, alpha: 1.000000, hex: "#16A34A"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            accentSecondary: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            accentTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            hudClimbHigh: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            hudClimbLow: TvColorRGBA(red: 0.007843, green: 0.517647, blue: 0.780392, alpha: 1.000000, hex: "#0284C7"),
-            hudClimbMed: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            hudManeuverArrow: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
-            hudManeuverBg: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
+            inkPrimary: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            inkSecondary: TvColorRGBA(red: 0.278431, green: 0.329412, blue: 0.403922, alpha: 1.000000, hex: "#475467"),
+            inkTertiary: TvColorRGBA(red: 0.388235, green: 0.427451, blue: 0.494118, alpha: 1.000000, hex: "#636D7E"),
+            accentAmber: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            accentAmberBorder: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            accentAmberInk: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            accentFogGlow: TvColorRGBA(red: 0.878431, green: 0.352941, blue: 0.133333, alpha: 0.200000, hex: "#E05A2233"),
+            accentPrimary: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.000000, green: 0.239216, blue: 0.721569, alpha: 1.000000, hex: "#003DB8"),
+            accentPrimarySoft: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 0.109804, hex: "#0052E61C"),
+            accentPrimaryTint: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 0.109804, hex: "#0052E61C"),
+            accentRecordGreen: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.392157, green: 0.454902, blue: 0.545098, alpha: 0.721569, hex: "#64748BB8"),
+            accentRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.949020, hex: "#FFFFFFF2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentSecondary: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 1.000000, hex: "#C94612"),
+            accentSecondarySoft: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 0.121569, hex: "#C946121F"),
+            accentTimerRed: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            statusDangerSoft: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 0.121569, hex: "#C81E321F"),
+            statusOk: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            statusOkSoft: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.121569, hex: "#0E7A551F"),
+            statusWarn: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            statusWarnSoft: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 0.129412, hex: "#B25E0921"),
+            hudClimbHigh: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            hudClimbLow: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            hudClimbMed: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
             hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            hudMetricAccent: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOk: TvColorRGBA(red: 0.086275, green: 0.639216, blue: 0.290196, alpha: 1.000000, hex: "#16A34A"),
-            wearOkTint: TvColorRGBA(red: 0.086275, green: 0.639216, blue: 0.290196, alpha: 0.121569, hex: "#16A34A1F"),
-            wearOverdue: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOverdueTint: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 0.121569, hex: "#D92D201F"),
-            wearSoon: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            wearSoonTint: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 0.121569, hex: "#D977061F"),
-            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
-            mapBuilding: TvColorRGBA(red: 0.898039, green: 0.886275, blue: 0.850980, alpha: 1.000000, hex: "#E5E2D9"),
-            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
-            mapContour: TvColorRGBA(red: 0.772549, green: 0.756863, blue: 0.705882, alpha: 0.501961, hex: "#C5C1B480"),
-            mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapCycleway: TvColorRGBA(red: 0.086275, green: 0.501961, blue: 0.235294, alpha: 1.000000, hex: "#16803C"),
-            mapFog: TvColorRGBA(red: 0.094118, green: 0.113725, blue: 0.149020, alpha: 0.219608, hex: "#181D2638"),
-            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
-            mapFrontierHalo: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 0.141176, hex: "#C27D1424"),
-            mapFrontierStroke: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
-            mapGround: TvColorRGBA(red: 0.956863, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#F4F3EE"),
-            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
-            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
-            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
-            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
-            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
-            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#E6E4DC"),
-            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.917647, blue: 0.886275, alpha: 1.000000, hex: "#ECEAE2"),
-            mapPark: TvColorRGBA(red: 0.835294, green: 0.905882, blue: 0.800000, alpha: 1.000000, hex: "#D5E7CC"),
-            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
+            hudMetricAccent: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 1.000000, hex: "#C94612"),
+            hudTimerAccent: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            hudTimerRed: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            wearOk: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            wearOkTint: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.121569, hex: "#0E7A551F"),
+            wearOverdue: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            wearOverdueTint: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 0.121569, hex: "#C81E321F"),
+            wearSoon: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            wearSoonTint: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 0.129412, hex: "#B25E0921"),
+            mapBridgeCasing: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.807843, alpha: 1.000000, hex: "#B4BFCE"),
+            mapBuilding: TvColorRGBA(red: 0.890196, green: 0.909804, blue: 0.937255, alpha: 1.000000, hex: "#E3E8EF"),
+            mapBuildingOutline: TvColorRGBA(red: 0.803922, green: 0.835294, blue: 0.878431, alpha: 1.000000, hex: "#CDD5E0"),
+            mapContour: TvColorRGBA(red: 0.552941, green: 0.600000, blue: 0.682353, alpha: 0.478431, hex: "#8D99AE7A"),
+            mapCorridorStroke: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapCycleway: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.850980, hex: "#0E7A55D9"),
+            mapFog: TvColorRGBA(red: 0.811765, green: 0.847059, blue: 0.894118, alpha: 0.639216, hex: "#CFD8E4A3"),
+            mapFogFill: TvColorRGBA(red: 0.811765, green: 0.847059, blue: 0.894118, alpha: 0.639216, hex: "#CFD8E4A3"),
+            mapFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            mapForest: TvColorRGBA(red: 0.796078, green: 0.886275, blue: 0.819608, alpha: 1.000000, hex: "#CBE2D1"),
+            mapFrontierHalo: TvColorRGBA(red: 0.878431, green: 0.352941, blue: 0.133333, alpha: 0.200000, hex: "#E05A2233"),
+            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            mapGrass: TvColorRGBA(red: 0.890196, green: 0.941176, blue: 0.898039, alpha: 1.000000, hex: "#E3F0E5"),
+            mapGround: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.968627, alpha: 1.000000, hex: "#F2F4F7"),
+            mapLabelHalo: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 0.921569, hex: "#F5F7FAEB"),
+            mapLabelPark: TvColorRGBA(red: 0.054902, green: 0.400000, blue: 0.278431, alpha: 1.000000, hex: "#0E6647"),
+            mapLabelPrimary: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.160784, alpha: 1.000000, hex: "#161E29"),
+            mapLabelSecondary: TvColorRGBA(red: 0.294118, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4B586B"),
+            mapLabelTransit: TvColorRGBA(red: 0.243137, green: 0.298039, blue: 0.376471, alpha: 1.000000, hex: "#3E4C60"),
+            mapLabelWater: TvColorRGBA(red: 0.086275, green: 0.305882, blue: 0.478431, alpha: 1.000000, hex: "#164E7A"),
+            mapLand: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.968627, alpha: 1.000000, hex: "#F2F4F7"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.898039, green: 0.913725, blue: 0.941176, alpha: 1.000000, hex: "#E5E9F0"),
+            mapLanduseResidential: TvColorRGBA(red: 0.917647, green: 0.933333, blue: 0.952941, alpha: 1.000000, hex: "#EAEEF3"),
+            mapPark: TvColorRGBA(red: 0.862745, green: 0.925490, blue: 0.878431, alpha: 1.000000, hex: "#DCECE0"),
+            mapPath: TvColorRGBA(red: 0.611765, green: 0.658824, blue: 0.721569, alpha: 1.000000, hex: "#9CA8B8"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPinFill: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
+            mapPinFill: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapPrivacyZone: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 0.160784, hex: "#15803D29"),
-            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
-            mapRoadCasing: TvColorRGBA(red: 0.835294, green: 0.823529, blue: 0.780392, alpha: 1.000000, hex: "#D5D2C7"),
+            mapPlannedRoute: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapPrivacyZone: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.160784, hex: "#0E7A5529"),
+            mapRail: TvColorRGBA(red: 0.658824, green: 0.701961, blue: 0.760784, alpha: 1.000000, hex: "#A8B3C2"),
+            mapReliefContour: TvColorRGBA(red: 0.552941, green: 0.600000, blue: 0.682353, alpha: 0.478431, hex: "#8D99AE7A"),
+            mapReliefHighlight: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.258824, hex: "#FFFFFF42"),
+            mapReliefShadow: TvColorRGBA(red: 0.356863, green: 0.400000, blue: 0.470588, alpha: 0.121569, hex: "#5B66781F"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 0.121569, hex: "#CBD5E11F"),
+            mapRoadCasing: TvColorRGBA(red: 0.847059, green: 0.878431, blue: 0.917647, alpha: 1.000000, hex: "#D8E0EA"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
-            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
-            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
-            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
-            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRouteHighlight: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
-            mapTrack: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            mapWater: TvColorRGBA(red: 0.721569, green: 0.843137, blue: 0.933333, alpha: 1.000000, hex: "#B8D7EE"),
-            mapWaterStroke: TvColorRGBA(red: 0.556863, green: 0.717647, blue: 0.850980, alpha: 1.000000, hex: "#8EB7D9")
+            mapRoadMajor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.992157, alpha: 1.000000, hex: "#FAFBFD"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.905882, blue: 0.933333, alpha: 1.000000, hex: "#E2E7EE"),
+            mapRoadMotorway: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 1.000000, hex: "#CBD5E1"),
+            mapRoadPrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.827451, green: 0.862745, blue: 0.901961, alpha: 1.000000, hex: "#D3DCE6"),
+            mapRoadService: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 0.749020, hex: "#F5F7FABF"),
+            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.949020, hex: "#FFFFFFF2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapRouteStroke: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.925490, blue: 0.890196, alpha: 1.000000, hex: "#EFECE3"),
+            mapTrack: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            mapTrackActive: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            mapWater: TvColorRGBA(red: 0.788235, green: 0.874510, blue: 0.949020, alpha: 1.000000, hex: "#C9DFF2"),
+            mapWaterStroke: TvColorRGBA(red: 0.552941, green: 0.705882, blue: 0.847059, alpha: 1.000000, hex: "#8DB4D8")
         ),
         metrics: .standard,
         typography: .standard,
@@ -3069,957 +3693,166 @@ public struct TvTheme: Sendable, Equatable {
                 figmaStyle: "Elevation/Dock",
                 offsetX: 0.0,
                 offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.08,
+                blurRadius: 28.0,
+                opacity: 0.11,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             floatingControl: TvElevationStyleToken(
                 figmaStyle: "Elevation/FloatingControl",
                 offsetX: 0.0,
                 offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.12,
+                blurRadius: 16.0,
+                opacity: 0.09,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             cardSubtle: TvElevationStyleToken(
                 figmaStyle: "Elevation/CardSubtle",
                 offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
                 opacity: 0.05,
                 sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             )
         ),
         hexInteriorOpacity: 0.0,
         routeWidth: 5.5,
-        routeCasingWidth: 9.0,
+        routeCasingWidth: 10.0,
         routeSolid: true
     )
 
-    public static let cubeDark = TvTheme(
-        preset: .cube,
+    public static let alabasterDark = TvTheme(
+        preset: .alabaster,
         mode: .atlasDark,
         isDarkAppearance: true,
         rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 0.082353, green: 0.094118, blue: 0.121569, alpha: 1.000000, hex: "#15181F"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.047059, green: 0.054902, blue: 0.070588, alpha: 1.000000, hex: "#0C0E12"),
-            surfaceBase: TvColorRGBA(red: 0.062745, green: 0.070588, blue: 0.086275, alpha: 1.000000, hex: "#101216"),
-            surfaceCard: TvColorRGBA(red: 0.086275, green: 0.098039, blue: 0.125490, alpha: 1.000000, hex: "#161920"),
-            surfaceDock: TvColorRGBA(red: 0.086275, green: 0.098039, blue: 0.125490, alpha: 1.000000, hex: "#161920"),
-            surfaceElevated: TvColorRGBA(red: 0.125490, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#20242E"),
-            surfaceGlass: TvColorRGBA(red: 0.078431, green: 0.090196, blue: 0.113725, alpha: 0.800000, hex: "#14171DCC"),
-            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.101961, hex: "#FFFFFF1A"),
-            surfaceHudBase: TvColorRGBA(red: 0.047059, green: 0.054902, blue: 0.070588, alpha: 1.000000, hex: "#0C0E12"),
-            surfaceHudCard: TvColorRGBA(red: 0.082353, green: 0.094118, blue: 0.121569, alpha: 1.000000, hex: "#15181F"),
-            surfaceInversePill: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
-            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.141176, hex: "#FFFFFF24"),
-            borderFocus: TvColorRGBA(red: 0.941176, green: 0.266667, blue: 0.219608, alpha: 1.000000, hex: "#F04438"),
-            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.090196, hex: "#FFFFFF17"),
-            borderStrong: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            borderSubtle: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
-            inkInverse: TvColorRGBA(red: 0.062745, green: 0.070588, blue: 0.086275, alpha: 1.000000, hex: "#101216"),
-            inkMuted: TvColorRGBA(red: 0.647059, green: 0.674510, blue: 0.721569, alpha: 1.000000, hex: "#A5ACB8"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            inkSecondary: TvColorRGBA(red: 0.647059, green: 0.674510, blue: 0.721569, alpha: 1.000000, hex: "#A5ACB8"),
-            inkTertiary: TvColorRGBA(red: 0.486275, green: 0.513725, blue: 0.564706, alpha: 1.000000, hex: "#7C8390"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentAmberBorder: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            accentCobaltTint: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.227451, alpha: 1.000000, hex: "#16243A"),
-            accentCorridor: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentPrimary: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.705882, green: 0.137255, blue: 0.094118, alpha: 1.000000, hex: "#B42318"),
-            accentPrimaryTint: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 0.160784, hex: "#D92D2029"),
-            accentRecordGreen: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
-            accentSecondary: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
-            accentTimerRed: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            accentTimerRedTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.109804, alpha: 1.000000, hex: "#33141C"),
-            hudClimbHigh: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            hudClimbLow: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            hudClimbMed: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
-            hudManeuverArrow: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
-            hudManeuverBg: TvColorRGBA(red: 0.094118, green: 0.109804, blue: 0.141176, alpha: 1.000000, hex: "#181C24"),
-            hudManeuverInk: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            hudMetricAccent: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
-            hudTimerRed: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            wearOk: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            wearOkTint: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 0.160784, hex: "#22C55E29"),
-            wearOverdue: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
-            wearOverdueTint: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 0.180392, hex: "#FF5A4E2E"),
-            wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
-            wearSoonTint: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 0.160784, hex: "#F59E0B29"),
-            mapBridgeCasing: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.047059, alpha: 1.000000, hex: "#06080C"),
-            mapBuilding: TvColorRGBA(red: 0.101961, green: 0.117647, blue: 0.152941, alpha: 1.000000, hex: "#1A1E27"),
-            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.176471, blue: 0.231373, alpha: 0.650980, hex: "#272D3BA6"),
-            mapContour: TvColorRGBA(red: 0.172549, green: 0.203922, blue: 0.258824, alpha: 0.501961, hex: "#2C344280"),
-            mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapCycleway: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            mapFog: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.047059, alpha: 0.658824, hex: "#06080CA8"),
-            mapForest: TvColorRGBA(red: 0.066667, green: 0.129412, blue: 0.105882, alpha: 1.000000, hex: "#11211B"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 0.200000, hex: "#F5B82E33"),
-            mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
-            mapGrass: TvColorRGBA(red: 0.098039, green: 0.164706, blue: 0.137255, alpha: 1.000000, hex: "#192A23"),
-            mapGround: TvColorRGBA(red: 0.062745, green: 0.070588, blue: 0.086275, alpha: 1.000000, hex: "#101216"),
-            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.050980, blue: 0.070588, alpha: 0.921569, hex: "#0B0D12EB"),
-            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.560784, alpha: 1.000000, hex: "#66C28F"),
-            mapLabelPrimary: TvColorRGBA(red: 0.901961, green: 0.909804, blue: 0.933333, alpha: 1.000000, hex: "#E6E8EE"),
-            mapLabelSecondary: TvColorRGBA(red: 0.603922, green: 0.639216, blue: 0.698039, alpha: 1.000000, hex: "#9AA3B2"),
-            mapLabelTransit: TvColorRGBA(red: 0.658824, green: 0.694118, blue: 0.760784, alpha: 1.000000, hex: "#A8B1C2"),
-            mapLabelWater: TvColorRGBA(red: 0.431373, green: 0.698039, blue: 0.901961, alpha: 1.000000, hex: "#6EB2E6"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.070588, green: 0.082353, blue: 0.105882, alpha: 1.000000, hex: "#12151B"),
-            mapLanduseResidential: TvColorRGBA(red: 0.078431, green: 0.090196, blue: 0.113725, alpha: 1.000000, hex: "#14171D"),
-            mapPark: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.117647, alpha: 1.000000, hex: "#16241E"),
-            mapPath: TvColorRGBA(red: 0.172549, green: 0.203922, blue: 0.258824, alpha: 1.000000, hex: "#2C3442"),
-            mapPinBorder: TvColorRGBA(red: 0.062745, green: 0.070588, blue: 0.086275, alpha: 1.000000, hex: "#101216"),
-            mapPinFill: TvColorRGBA(red: 0.941176, green: 0.266667, blue: 0.219608, alpha: 1.000000, hex: "#F04438"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.941176, green: 0.266667, blue: 0.219608, alpha: 1.000000, hex: "#F04438"),
-            mapPrivacyZone: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 0.180392, hex: "#22C55E2E"),
-            mapRail: TvColorRGBA(red: 0.180392, green: 0.203922, blue: 0.258824, alpha: 1.000000, hex: "#2E3442"),
-            mapRoadCasing: TvColorRGBA(red: 0.043137, green: 0.050980, blue: 0.070588, alpha: 1.000000, hex: "#0B0D12"),
-            mapRoadFill: TvColorRGBA(red: 0.133333, green: 0.152941, blue: 0.200000, alpha: 1.000000, hex: "#222733"),
-            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.125490, blue: 0.168627, alpha: 1.000000, hex: "#1C202B"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.054902, green: 0.062745, blue: 0.086275, alpha: 1.000000, hex: "#0E1016"),
-            mapRoadMotorway: TvColorRGBA(red: 0.231373, green: 0.266667, blue: 0.341176, alpha: 1.000000, hex: "#3B4457"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
-            mapRoadPrimary: TvColorRGBA(red: 0.184314, green: 0.215686, blue: 0.278431, alpha: 1.000000, hex: "#2F3747"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.043137, green: 0.050980, blue: 0.070588, alpha: 1.000000, hex: "#0B0D12"),
-            mapRoadService: TvColorRGBA(red: 0.090196, green: 0.105882, blue: 0.141176, alpha: 0.690196, hex: "#171B24B0"),
-            mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
-            mapRouteHighlight: TvColorRGBA(red: 0.941176, green: 0.266667, blue: 0.219608, alpha: 1.000000, hex: "#F04438"),
-            mapSand: TvColorRGBA(red: 0.117647, green: 0.125490, blue: 0.149020, alpha: 1.000000, hex: "#1E2026"),
-            mapTrack: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            mapWater: TvColorRGBA(red: 0.054902, green: 0.133333, blue: 0.219608, alpha: 1.000000, hex: "#0E2238"),
-            mapWaterStroke: TvColorRGBA(red: 0.090196, green: 0.215686, blue: 0.349020, alpha: 1.000000, hex: "#173759")
-        ),
-        metrics: .standard,
-        typography: .standard,
-        elevation: TvElevationTokens(
-            dock: TvElevationStyleToken(
-                figmaStyle: "Elevation/Dock",
-                offsetX: 0.0,
-                offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.36,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            floatingControl: TvElevationStyleToken(
-                figmaStyle: "Elevation/FloatingControl",
-                offsetX: 0.0,
-                offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.44,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            cardSubtle: TvElevationStyleToken(
-                figmaStyle: "Elevation/CardSubtle",
-                offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.24,
-                sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            )
-        ),
-        hexInteriorOpacity: 0.0,
-        routeWidth: 5.5,
-        routeCasingWidth: 9.0,
-        routeSolid: true
-    )
-
-    public static let cubeSunlightHud = TvTheme(
-        preset: .cube,
-        mode: .sunlightHud,
-        isDarkAppearance: false,
-        rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            surfaceBase: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceElevated: TvColorRGBA(red: 0.921569, green: 0.913725, blue: 0.886275, alpha: 1.000000, hex: "#EBE9E2"),
-            surfaceGlass: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            surfaceHudBase: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
-            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceInversePill: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.721569, green: 0.713725, blue: 0.682353, alpha: 1.000000, hex: "#B8B6AE"),
-            borderControl: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            borderFocus: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            borderSeparator: TvColorRGBA(red: 0.721569, green: 0.713725, blue: 0.682353, alpha: 1.000000, hex: "#B8B6AE"),
-            borderStrong: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            borderSubtle: TvColorRGBA(red: 0.721569, green: 0.713725, blue: 0.682353, alpha: 1.000000, hex: "#B8B6AE"),
-            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkMuted: TvColorRGBA(red: 0.262745, green: 0.294118, blue: 0.349020, alpha: 1.000000, hex: "#434B59"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            inkSecondary: TvColorRGBA(red: 0.164706, green: 0.184314, blue: 0.227451, alpha: 1.000000, hex: "#2A2F3A"),
-            inkTertiary: TvColorRGBA(red: 0.262745, green: 0.294118, blue: 0.349020, alpha: 1.000000, hex: "#434B59"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberBorder: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            accentCobaltTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            accentCorridor: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentPrimary: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.705882, green: 0.137255, blue: 0.094118, alpha: 1.000000, hex: "#B42318"),
-            accentPrimaryTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            accentRecordGreen: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            accentSecondary: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            accentTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            hudClimbHigh: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            hudClimbLow: TvColorRGBA(red: 0.007843, green: 0.517647, blue: 0.780392, alpha: 1.000000, hex: "#0284C7"),
-            hudClimbMed: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            hudManeuverArrow: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
-            hudManeuverBg: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            hudMetricAccent: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOk: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            wearOkTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            wearOverdue: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            wearSoon: TvColorRGBA(red: 0.705882, green: 0.325490, blue: 0.035294, alpha: 1.000000, hex: "#B45309"),
-            wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
-            mapBuilding: TvColorRGBA(red: 0.898039, green: 0.886275, blue: 0.850980, alpha: 1.000000, hex: "#E5E2D9"),
-            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
-            mapContour: TvColorRGBA(red: 0.772549, green: 0.756863, blue: 0.705882, alpha: 0.501961, hex: "#C5C1B480"),
-            mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapCycleway: TvColorRGBA(red: 0.086275, green: 0.501961, blue: 0.235294, alpha: 1.000000, hex: "#16803C"),
-            mapFog: TvColorRGBA(red: 0.094118, green: 0.113725, blue: 0.149020, alpha: 0.219608, hex: "#181D2638"),
-            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
-            mapFrontierHalo: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 0.141176, hex: "#C27D1424"),
-            mapFrontierStroke: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
-            mapGround: TvColorRGBA(red: 0.956863, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#F4F3EE"),
-            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
-            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
-            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
-            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
-            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
-            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#E6E4DC"),
-            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.917647, blue: 0.886275, alpha: 1.000000, hex: "#ECEAE2"),
-            mapPark: TvColorRGBA(red: 0.835294, green: 0.905882, blue: 0.800000, alpha: 1.000000, hex: "#D5E7CC"),
-            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
-            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPinFill: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapPrivacyZone: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 0.160784, hex: "#15803D29"),
-            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
-            mapRoadCasing: TvColorRGBA(red: 0.835294, green: 0.823529, blue: 0.780392, alpha: 1.000000, hex: "#D5D2C7"),
-            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
-            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
-            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
-            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
-            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRouteHighlight: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
-            mapTrack: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            mapWater: TvColorRGBA(red: 0.721569, green: 0.843137, blue: 0.933333, alpha: 1.000000, hex: "#B8D7EE"),
-            mapWaterStroke: TvColorRGBA(red: 0.556863, green: 0.717647, blue: 0.850980, alpha: 1.000000, hex: "#8EB7D9")
-        ),
-        metrics: .standard,
-        typography: .standard,
-        elevation: TvElevationTokens(
-            dock: TvElevationStyleToken(
-                figmaStyle: "Elevation/Dock",
-                offsetX: 0.0,
-                offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.00,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            floatingControl: TvElevationStyleToken(
-                figmaStyle: "Elevation/FloatingControl",
-                offsetX: 0.0,
-                offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.00,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            cardSubtle: TvElevationStyleToken(
-                figmaStyle: "Elevation/CardSubtle",
-                offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.00,
-                sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            )
-        ),
-        hexInteriorOpacity: 0.0,
-        routeWidth: 5.5,
-        routeCasingWidth: 9.0,
-        routeSolid: true
-    )
-
-    public static let horizonLight = TvTheme(
-        preset: .horizon,
-        mode: .atlasLight,
-        isDarkAppearance: false,
-        rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 1.000000, hex: "#F7F5EE"),
-            surfaceBase: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 1.000000, hex: "#F7F5EE"),
-            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceElevated: TvColorRGBA(red: 0.925490, green: 0.913725, blue: 0.874510, alpha: 1.000000, hex: "#ECE9DF"),
-            surfaceGlass: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 0.819608, hex: "#F7F5EED1"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 0.078431, hex: "#16201C14"),
-            surfaceHudBase: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 1.000000, hex: "#F7F5EE"),
-            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceInversePill: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.850980, green: 0.843137, blue: 0.811765, alpha: 1.000000, hex: "#D9D7CF"),
-            borderControl: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 0.160784, hex: "#16201C29"),
-            borderFocus: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            borderSeparator: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 0.101961, hex: "#16201C1A"),
-            borderStrong: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            borderSubtle: TvColorRGBA(red: 0.850980, green: 0.843137, blue: 0.811765, alpha: 1.000000, hex: "#D9D7CF"),
-            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkMuted: TvColorRGBA(red: 0.243137, green: 0.301961, blue: 0.278431, alpha: 1.000000, hex: "#3E4D47"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            inkSecondary: TvColorRGBA(red: 0.243137, green: 0.301961, blue: 0.278431, alpha: 1.000000, hex: "#3E4D47"),
-            inkTertiary: TvColorRGBA(red: 0.478431, green: 0.533333, blue: 0.505882, alpha: 1.000000, hex: "#7A8881"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberBorder: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            accentCobaltTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentCorridor: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            accentPrimary: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.043137, green: 0.305882, blue: 0.819608, alpha: 1.000000, hex: "#0B4ED1"),
-            accentPrimaryTint: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 0.101961, hex: "#0F62FE1A"),
-            accentRecordGreen: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            accentSecondary: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            accentTimerRed: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 1.000000, hex: "#DC2626"),
-            accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            hudClimbHigh: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 1.000000, hex: "#DC2626"),
-            hudClimbLow: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            hudClimbMed: TvColorRGBA(red: 0.878431, green: 0.478431, blue: 0.168627, alpha: 1.000000, hex: "#E07A2B"),
-            hudManeuverArrow: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
-            hudManeuverBg: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            hudMetricAccent: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            wearOk: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            wearOkTint: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 0.121569, hex: "#15803D1F"),
-            wearOverdue: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 1.000000, hex: "#DC2626"),
-            wearOverdueTint: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 0.121569, hex: "#DC26261F"),
-            wearSoon: TvColorRGBA(red: 0.760784, green: 0.470588, blue: 0.011765, alpha: 1.000000, hex: "#C27803"),
-            wearSoonTint: TvColorRGBA(red: 0.760784, green: 0.470588, blue: 0.011765, alpha: 0.121569, hex: "#C278031F"),
-            mapBridgeCasing: TvColorRGBA(red: 0.701961, green: 0.666667, blue: 0.584314, alpha: 1.000000, hex: "#B3AA95"),
-            mapBuilding: TvColorRGBA(red: 0.894118, green: 0.866667, blue: 0.784314, alpha: 1.000000, hex: "#E4DDC8"),
-            mapBuildingOutline: TvColorRGBA(red: 0.803922, green: 0.768627, blue: 0.678431, alpha: 1.000000, hex: "#CDC4AD"),
-            mapContour: TvColorRGBA(red: 0.698039, green: 0.654902, blue: 0.556863, alpha: 0.650980, hex: "#B2A78EA6"),
-            mapCorridorStroke: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapCycleway: TvColorRGBA(red: 0.058824, green: 0.482353, blue: 0.305882, alpha: 1.000000, hex: "#0F7B4E"),
-            mapFog: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.109804, alpha: 0.211765, hex: "#16241C36"),
-            mapForest: TvColorRGBA(red: 0.658824, green: 0.815686, blue: 0.619608, alpha: 1.000000, hex: "#A8D09E"),
-            mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 0.141176, hex: "#D95D3924"),
-            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapGrass: TvColorRGBA(red: 0.839216, green: 0.917647, blue: 0.780392, alpha: 1.000000, hex: "#D6EAC7"),
-            mapGround: TvColorRGBA(red: 0.956863, green: 0.937255, blue: 0.882353, alpha: 1.000000, hex: "#F4EFE1"),
-            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.949020, blue: 0.901961, alpha: 0.921569, hex: "#F6F2E6EB"),
-            mapLabelPark: TvColorRGBA(red: 0.117647, green: 0.364706, blue: 0.207843, alpha: 1.000000, hex: "#1E5D35"),
-            mapLabelPrimary: TvColorRGBA(red: 0.113725, green: 0.172549, blue: 0.137255, alpha: 1.000000, hex: "#1D2C23"),
-            mapLabelSecondary: TvColorRGBA(red: 0.298039, green: 0.364706, blue: 0.325490, alpha: 1.000000, hex: "#4C5D53"),
-            mapLabelTransit: TvColorRGBA(red: 0.239216, green: 0.305882, blue: 0.270588, alpha: 1.000000, hex: "#3D4E45"),
-            mapLabelWater: TvColorRGBA(red: 0.101961, green: 0.360784, blue: 0.501961, alpha: 1.000000, hex: "#1A5C80"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.890196, green: 0.862745, blue: 0.796078, alpha: 1.000000, hex: "#E3DCCB"),
-            mapLanduseResidential: TvColorRGBA(red: 0.921569, green: 0.894118, blue: 0.827451, alpha: 1.000000, hex: "#EBE4D3"),
-            mapPark: TvColorRGBA(red: 0.760784, green: 0.874510, blue: 0.713725, alpha: 1.000000, hex: "#C2DFB6"),
-            mapPath: TvColorRGBA(red: 0.713725, green: 0.537255, blue: 0.341176, alpha: 1.000000, hex: "#B68957"),
-            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPinFill: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapPrivacyZone: TvColorRGBA(red: 0.105882, green: 0.478431, blue: 0.294118, alpha: 0.160784, hex: "#1B7A4B29"),
-            mapRail: TvColorRGBA(red: 0.611765, green: 0.584314, blue: 0.525490, alpha: 1.000000, hex: "#9C9586"),
-            mapRoadCasing: TvColorRGBA(red: 0.811765, green: 0.780392, blue: 0.705882, alpha: 1.000000, hex: "#CFC7B4"),
-            mapRoadFill: TvColorRGBA(red: 1.000000, green: 0.992157, blue: 0.968627, alpha: 1.000000, hex: "#FFFDF7"),
-            mapRoadMinor: TvColorRGBA(red: 0.980392, green: 0.968627, blue: 0.933333, alpha: 1.000000, hex: "#FAF7EE"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.874510, green: 0.847059, blue: 0.780392, alpha: 1.000000, hex: "#DFD8C7"),
-            mapRoadMotorway: TvColorRGBA(red: 0.949020, green: 0.772549, blue: 0.447059, alpha: 1.000000, hex: "#F2C572"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.803922, green: 0.619608, blue: 0.294118, alpha: 1.000000, hex: "#CD9E4B"),
-            mapRoadPrimary: TvColorRGBA(red: 0.980392, green: 0.917647, blue: 0.674510, alpha: 1.000000, hex: "#FAEAAC"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.835294, green: 0.760784, blue: 0.505882, alpha: 1.000000, hex: "#D5C281"),
-            mapRoadService: TvColorRGBA(red: 0.945098, green: 0.921569, blue: 0.866667, alpha: 0.721569, hex: "#F1EBDDB8"),
-            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRouteHighlight: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapSand: TvColorRGBA(red: 0.937255, green: 0.878431, blue: 0.737255, alpha: 1.000000, hex: "#EFE0BC"),
-            mapTrack: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapWater: TvColorRGBA(red: 0.541176, green: 0.780392, blue: 0.898039, alpha: 1.000000, hex: "#8AC7E5"),
-            mapWaterStroke: TvColorRGBA(red: 0.356863, green: 0.639216, blue: 0.784314, alpha: 1.000000, hex: "#5BA3C8")
-        ),
-        metrics: .standard,
-        typography: .standard,
-        elevation: TvElevationTokens(
-            dock: TvElevationStyleToken(
-                figmaStyle: "Elevation/Dock",
-                offsetX: 0.0,
-                offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.08,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            floatingControl: TvElevationStyleToken(
-                figmaStyle: "Elevation/FloatingControl",
-                offsetX: 0.0,
-                offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.12,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            cardSubtle: TvElevationStyleToken(
-                figmaStyle: "Elevation/CardSubtle",
-                offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.05,
-                sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            )
-        ),
-        hexInteriorOpacity: 0.0,
-        routeWidth: 5.5,
-        routeCasingWidth: 9.0,
-        routeSolid: true
-    )
-
-    public static let horizonDark = TvTheme(
-        preset: .horizon,
-        mode: .atlasDark,
-        isDarkAppearance: true,
-        rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 0.070588, green: 0.109804, blue: 0.141176, alpha: 1.000000, hex: "#121C24"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.039216, green: 0.062745, blue: 0.082353, alpha: 1.000000, hex: "#0A1015"),
-            surfaceBase: TvColorRGBA(red: 0.047059, green: 0.074510, blue: 0.094118, alpha: 1.000000, hex: "#0C1318"),
-            surfaceCard: TvColorRGBA(red: 0.074510, green: 0.117647, blue: 0.149020, alpha: 1.000000, hex: "#131E26"),
-            surfaceDock: TvColorRGBA(red: 0.074510, green: 0.117647, blue: 0.149020, alpha: 1.000000, hex: "#131E26"),
-            surfaceElevated: TvColorRGBA(red: 0.109804, green: 0.164706, blue: 0.207843, alpha: 1.000000, hex: "#1C2A35"),
-            surfaceGlass: TvColorRGBA(red: 0.058824, green: 0.094118, blue: 0.125490, alpha: 0.800000, hex: "#0F1820CC"),
-            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.101961, hex: "#FFFFFF1A"),
-            surfaceHudBase: TvColorRGBA(red: 0.039216, green: 0.062745, blue: 0.082353, alpha: 1.000000, hex: "#0A1015"),
-            surfaceHudCard: TvColorRGBA(red: 0.070588, green: 0.109804, blue: 0.141176, alpha: 1.000000, hex: "#121C24"),
-            surfaceInversePill: TvColorRGBA(red: 0.949020, green: 0.964706, blue: 0.956863, alpha: 1.000000, hex: "#F2F6F4"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
-            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.141176, hex: "#FFFFFF24"),
-            borderFocus: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.090196, hex: "#FFFFFF17"),
-            borderStrong: TvColorRGBA(red: 0.949020, green: 0.964706, blue: 0.956863, alpha: 1.000000, hex: "#F2F6F4"),
-            borderSubtle: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
-            inkInverse: TvColorRGBA(red: 0.047059, green: 0.074510, blue: 0.094118, alpha: 1.000000, hex: "#0C1318"),
-            inkMuted: TvColorRGBA(red: 0.607843, green: 0.690196, blue: 0.658824, alpha: 1.000000, hex: "#9BB0A8"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.949020, green: 0.964706, blue: 0.956863, alpha: 1.000000, hex: "#F2F6F4"),
-            inkSecondary: TvColorRGBA(red: 0.607843, green: 0.690196, blue: 0.658824, alpha: 1.000000, hex: "#9BB0A8"),
-            inkTertiary: TvColorRGBA(red: 0.450980, green: 0.529412, blue: 0.498039, alpha: 1.000000, hex: "#73877F"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentAmberBorder: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            accentCobaltTint: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.227451, alpha: 1.000000, hex: "#16243A"),
-            accentCorridor: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            accentPrimary: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.043137, green: 0.305882, blue: 0.819608, alpha: 1.000000, hex: "#0B4ED1"),
-            accentPrimaryTint: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 0.180392, hex: "#0F62FE2E"),
-            accentRecordGreen: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
-            accentSecondary: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentTimerRed: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 1.000000, hex: "#F43F5E"),
-            accentTimerRedTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.109804, alpha: 1.000000, hex: "#33141C"),
-            hudClimbHigh: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 1.000000, hex: "#F43F5E"),
-            hudClimbLow: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            hudClimbMed: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            hudManeuverArrow: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
-            hudManeuverBg: TvColorRGBA(red: 0.078431, green: 0.133333, blue: 0.168627, alpha: 1.000000, hex: "#14222B"),
-            hudManeuverInk: TvColorRGBA(red: 0.949020, green: 0.964706, blue: 0.956863, alpha: 1.000000, hex: "#F2F6F4"),
-            hudMetricAccent: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            hudTimerRed: TvColorRGBA(red: 0.949020, green: 0.501961, blue: 0.368627, alpha: 1.000000, hex: "#F2805E"),
-            wearOk: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            wearOkTint: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 0.160784, hex: "#22C55E29"),
-            wearOverdue: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 1.000000, hex: "#F43F5E"),
-            wearOverdueTint: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 0.180392, hex: "#F43F5E2E"),
-            wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
-            wearSoonTint: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 0.160784, hex: "#F59E0B29"),
-            mapBridgeCasing: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.050980, alpha: 1.000000, hex: "#05090D"),
-            mapBuilding: TvColorRGBA(red: 0.086275, green: 0.129412, blue: 0.168627, alpha: 1.000000, hex: "#16212B"),
-            mapBuildingOutline: TvColorRGBA(red: 0.141176, green: 0.203922, blue: 0.258824, alpha: 0.650980, hex: "#243442A6"),
-            mapContour: TvColorRGBA(red: 0.152941, green: 0.227451, blue: 0.290196, alpha: 0.501961, hex: "#273A4A80"),
-            mapCorridorStroke: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapCycleway: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
-            mapFog: TvColorRGBA(red: 0.019608, green: 0.039216, blue: 0.058824, alpha: 0.658824, hex: "#050A0FA8"),
-            mapForest: TvColorRGBA(red: 0.058824, green: 0.141176, blue: 0.117647, alpha: 1.000000, hex: "#0F241E"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.200000, hex: "#F5A62333"),
-            mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            mapGrass: TvColorRGBA(red: 0.086275, green: 0.188235, blue: 0.152941, alpha: 1.000000, hex: "#163027"),
-            mapGround: TvColorRGBA(red: 0.047059, green: 0.074510, blue: 0.094118, alpha: 1.000000, hex: "#0C1318"),
-            mapLabelHalo: TvColorRGBA(red: 0.031373, green: 0.054902, blue: 0.070588, alpha: 0.921569, hex: "#080E12EB"),
-            mapLabelPark: TvColorRGBA(red: 0.368627, green: 0.792157, blue: 0.580392, alpha: 1.000000, hex: "#5ECA94"),
-            mapLabelPrimary: TvColorRGBA(red: 0.890196, green: 0.925490, blue: 0.909804, alpha: 1.000000, hex: "#E3ECE8"),
-            mapLabelSecondary: TvColorRGBA(red: 0.568627, green: 0.658824, blue: 0.627451, alpha: 1.000000, hex: "#91A8A0"),
-            mapLabelTransit: TvColorRGBA(red: 0.623529, green: 0.709804, blue: 0.678431, alpha: 1.000000, hex: "#9FB5AD"),
-            mapLabelWater: TvColorRGBA(red: 0.360784, green: 0.752941, blue: 0.909804, alpha: 1.000000, hex: "#5CC0E8"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.058824, green: 0.090196, blue: 0.117647, alpha: 1.000000, hex: "#0F171E"),
-            mapLanduseResidential: TvColorRGBA(red: 0.062745, green: 0.101961, blue: 0.129412, alpha: 1.000000, hex: "#101A21"),
-            mapPark: TvColorRGBA(red: 0.074510, green: 0.160784, blue: 0.133333, alpha: 1.000000, hex: "#132922"),
-            mapPath: TvColorRGBA(red: 0.219608, green: 0.278431, blue: 0.247059, alpha: 1.000000, hex: "#38473F"),
-            mapPinBorder: TvColorRGBA(red: 0.047059, green: 0.074510, blue: 0.094118, alpha: 1.000000, hex: "#0C1318"),
-            mapPinFill: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            mapPrivacyZone: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.180392, hex: "#34D3992E"),
-            mapRail: TvColorRGBA(red: 0.152941, green: 0.215686, blue: 0.270588, alpha: 1.000000, hex: "#273745"),
-            mapRoadCasing: TvColorRGBA(red: 0.031373, green: 0.054902, blue: 0.070588, alpha: 1.000000, hex: "#080E12"),
-            mapRoadFill: TvColorRGBA(red: 0.121569, green: 0.180392, blue: 0.231373, alpha: 1.000000, hex: "#1F2E3B"),
-            mapRoadMinor: TvColorRGBA(red: 0.094118, green: 0.145098, blue: 0.188235, alpha: 1.000000, hex: "#182530"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.043137, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0B1117"),
-            mapRoadMotorway: TvColorRGBA(red: 0.200000, green: 0.290196, blue: 0.368627, alpha: 1.000000, hex: "#334A5E"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.027451, green: 0.047059, blue: 0.062745, alpha: 1.000000, hex: "#070C10"),
-            mapRoadPrimary: TvColorRGBA(red: 0.156863, green: 0.235294, blue: 0.301961, alpha: 1.000000, hex: "#283C4D"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.031373, green: 0.054902, blue: 0.070588, alpha: 1.000000, hex: "#080E12"),
-            mapRoadService: TvColorRGBA(red: 0.074510, green: 0.117647, blue: 0.156863, alpha: 0.690196, hex: "#131E28B0"),
-            mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
-            mapRouteHighlight: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            mapSand: TvColorRGBA(red: 0.113725, green: 0.133333, blue: 0.141176, alpha: 1.000000, hex: "#1D2224"),
-            mapTrack: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            mapWater: TvColorRGBA(red: 0.047059, green: 0.145098, blue: 0.239216, alpha: 1.000000, hex: "#0C253D"),
-            mapWaterStroke: TvColorRGBA(red: 0.086275, green: 0.239216, blue: 0.380392, alpha: 1.000000, hex: "#163D61")
-        ),
-        metrics: .standard,
-        typography: .standard,
-        elevation: TvElevationTokens(
-            dock: TvElevationStyleToken(
-                figmaStyle: "Elevation/Dock",
-                offsetX: 0.0,
-                offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.36,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            floatingControl: TvElevationStyleToken(
-                figmaStyle: "Elevation/FloatingControl",
-                offsetX: 0.0,
-                offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.44,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            cardSubtle: TvElevationStyleToken(
-                figmaStyle: "Elevation/CardSubtle",
-                offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.24,
-                sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            )
-        ),
-        hexInteriorOpacity: 0.0,
-        routeWidth: 5.5,
-        routeCasingWidth: 9.0,
-        routeSolid: true
-    )
-
-    public static let horizonSunlightHud = TvTheme(
-        preset: .horizon,
-        mode: .sunlightHud,
-        isDarkAppearance: false,
-        rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 1.000000, hex: "#F7F5EE"),
-            surfaceBase: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 1.000000, hex: "#F7F5EE"),
-            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceElevated: TvColorRGBA(red: 0.925490, green: 0.913725, blue: 0.874510, alpha: 1.000000, hex: "#ECE9DF"),
-            surfaceGlass: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 1.000000, hex: "#F7F5EE"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            surfaceHudBase: TvColorRGBA(red: 0.968627, green: 0.960784, blue: 0.933333, alpha: 1.000000, hex: "#F7F5EE"),
-            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceInversePill: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.721569, green: 0.709804, blue: 0.666667, alpha: 1.000000, hex: "#B8B5AA"),
-            borderControl: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            borderFocus: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            borderSeparator: TvColorRGBA(red: 0.721569, green: 0.709804, blue: 0.666667, alpha: 1.000000, hex: "#B8B5AA"),
-            borderStrong: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            borderSubtle: TvColorRGBA(red: 0.721569, green: 0.709804, blue: 0.666667, alpha: 1.000000, hex: "#B8B5AA"),
-            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkMuted: TvColorRGBA(red: 0.247059, green: 0.301961, blue: 0.278431, alpha: 1.000000, hex: "#3F4D47"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            inkSecondary: TvColorRGBA(red: 0.141176, green: 0.200000, blue: 0.176471, alpha: 1.000000, hex: "#24332D"),
-            inkTertiary: TvColorRGBA(red: 0.247059, green: 0.301961, blue: 0.278431, alpha: 1.000000, hex: "#3F4D47"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberBorder: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            accentCobaltTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentCorridor: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            accentPrimary: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.043137, green: 0.305882, blue: 0.819608, alpha: 1.000000, hex: "#0B4ED1"),
-            accentPrimaryTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentRecordGreen: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            accentSecondary: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            accentTimerRed: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 1.000000, hex: "#DC2626"),
-            accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            hudClimbHigh: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 1.000000, hex: "#DC2626"),
-            hudClimbLow: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            hudClimbMed: TvColorRGBA(red: 0.878431, green: 0.478431, blue: 0.168627, alpha: 1.000000, hex: "#E07A2B"),
-            hudManeuverArrow: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
-            hudManeuverBg: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            hudMetricAccent: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            wearOk: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            wearOkTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            wearOverdue: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 1.000000, hex: "#DC2626"),
-            wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            wearSoon: TvColorRGBA(red: 0.705882, green: 0.325490, blue: 0.035294, alpha: 1.000000, hex: "#B45309"),
-            wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            mapBridgeCasing: TvColorRGBA(red: 0.701961, green: 0.666667, blue: 0.584314, alpha: 1.000000, hex: "#B3AA95"),
-            mapBuilding: TvColorRGBA(red: 0.894118, green: 0.866667, blue: 0.784314, alpha: 1.000000, hex: "#E4DDC8"),
-            mapBuildingOutline: TvColorRGBA(red: 0.803922, green: 0.768627, blue: 0.678431, alpha: 1.000000, hex: "#CDC4AD"),
-            mapContour: TvColorRGBA(red: 0.698039, green: 0.654902, blue: 0.556863, alpha: 0.650980, hex: "#B2A78EA6"),
-            mapCorridorStroke: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapCycleway: TvColorRGBA(red: 0.058824, green: 0.482353, blue: 0.305882, alpha: 1.000000, hex: "#0F7B4E"),
-            mapFog: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.109804, alpha: 0.211765, hex: "#16241C36"),
-            mapForest: TvColorRGBA(red: 0.658824, green: 0.815686, blue: 0.619608, alpha: 1.000000, hex: "#A8D09E"),
-            mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 0.141176, hex: "#D95D3924"),
-            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapGrass: TvColorRGBA(red: 0.839216, green: 0.917647, blue: 0.780392, alpha: 1.000000, hex: "#D6EAC7"),
-            mapGround: TvColorRGBA(red: 0.956863, green: 0.937255, blue: 0.882353, alpha: 1.000000, hex: "#F4EFE1"),
-            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.949020, blue: 0.901961, alpha: 0.921569, hex: "#F6F2E6EB"),
-            mapLabelPark: TvColorRGBA(red: 0.117647, green: 0.364706, blue: 0.207843, alpha: 1.000000, hex: "#1E5D35"),
-            mapLabelPrimary: TvColorRGBA(red: 0.113725, green: 0.172549, blue: 0.137255, alpha: 1.000000, hex: "#1D2C23"),
-            mapLabelSecondary: TvColorRGBA(red: 0.298039, green: 0.364706, blue: 0.325490, alpha: 1.000000, hex: "#4C5D53"),
-            mapLabelTransit: TvColorRGBA(red: 0.239216, green: 0.305882, blue: 0.270588, alpha: 1.000000, hex: "#3D4E45"),
-            mapLabelWater: TvColorRGBA(red: 0.101961, green: 0.360784, blue: 0.501961, alpha: 1.000000, hex: "#1A5C80"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.890196, green: 0.862745, blue: 0.796078, alpha: 1.000000, hex: "#E3DCCB"),
-            mapLanduseResidential: TvColorRGBA(red: 0.921569, green: 0.894118, blue: 0.827451, alpha: 1.000000, hex: "#EBE4D3"),
-            mapPark: TvColorRGBA(red: 0.760784, green: 0.874510, blue: 0.713725, alpha: 1.000000, hex: "#C2DFB6"),
-            mapPath: TvColorRGBA(red: 0.713725, green: 0.537255, blue: 0.341176, alpha: 1.000000, hex: "#B68957"),
-            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPinFill: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapPrivacyZone: TvColorRGBA(red: 0.105882, green: 0.478431, blue: 0.294118, alpha: 0.160784, hex: "#1B7A4B29"),
-            mapRail: TvColorRGBA(red: 0.611765, green: 0.584314, blue: 0.525490, alpha: 1.000000, hex: "#9C9586"),
-            mapRoadCasing: TvColorRGBA(red: 0.811765, green: 0.780392, blue: 0.705882, alpha: 1.000000, hex: "#CFC7B4"),
-            mapRoadFill: TvColorRGBA(red: 1.000000, green: 0.992157, blue: 0.968627, alpha: 1.000000, hex: "#FFFDF7"),
-            mapRoadMinor: TvColorRGBA(red: 0.980392, green: 0.968627, blue: 0.933333, alpha: 1.000000, hex: "#FAF7EE"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.874510, green: 0.847059, blue: 0.780392, alpha: 1.000000, hex: "#DFD8C7"),
-            mapRoadMotorway: TvColorRGBA(red: 0.949020, green: 0.772549, blue: 0.447059, alpha: 1.000000, hex: "#F2C572"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.803922, green: 0.619608, blue: 0.294118, alpha: 1.000000, hex: "#CD9E4B"),
-            mapRoadPrimary: TvColorRGBA(red: 0.980392, green: 0.917647, blue: 0.674510, alpha: 1.000000, hex: "#FAEAAC"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.835294, green: 0.760784, blue: 0.505882, alpha: 1.000000, hex: "#D5C281"),
-            mapRoadService: TvColorRGBA(red: 0.945098, green: 0.921569, blue: 0.866667, alpha: 0.721569, hex: "#F1EBDDB8"),
-            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRouteHighlight: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapSand: TvColorRGBA(red: 0.937255, green: 0.878431, blue: 0.737255, alpha: 1.000000, hex: "#EFE0BC"),
-            mapTrack: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapWater: TvColorRGBA(red: 0.541176, green: 0.780392, blue: 0.898039, alpha: 1.000000, hex: "#8AC7E5"),
-            mapWaterStroke: TvColorRGBA(red: 0.356863, green: 0.639216, blue: 0.784314, alpha: 1.000000, hex: "#5BA3C8")
-        ),
-        metrics: .standard,
-        typography: .standard,
-        elevation: TvElevationTokens(
-            dock: TvElevationStyleToken(
-                figmaStyle: "Elevation/Dock",
-                offsetX: 0.0,
-                offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.00,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            floatingControl: TvElevationStyleToken(
-                figmaStyle: "Elevation/FloatingControl",
-                offsetX: 0.0,
-                offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.00,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            cardSubtle: TvElevationStyleToken(
-                figmaStyle: "Elevation/CardSubtle",
-                offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.00,
-                sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            )
-        ),
-        hexInteriorOpacity: 0.0,
-        routeWidth: 5.5,
-        routeCasingWidth: 9.0,
-        routeSolid: true
-    )
-
-    public static let viceLight = TvTheme(
-        preset: .vice,
-        mode: .atlasLight,
-        isDarkAppearance: false,
-        rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 1.000000, hex: "#F5F1EB"),
-            surfaceBase: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 1.000000, hex: "#F5F1EB"),
-            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceElevated: TvColorRGBA(red: 0.917647, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#EAE4DC"),
-            surfaceGlass: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 0.819608, hex: "#F5F1EBD1"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.078431, hex: "#14161914"),
-            surfaceHudBase: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 1.000000, hex: "#F5F1EB"),
-            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            surfaceInversePill: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.850980, green: 0.843137, blue: 0.811765, alpha: 1.000000, hex: "#D9D7CF"),
-            borderControl: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.160784, hex: "#14161929"),
-            borderFocus: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
-            borderSeparator: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.101961, hex: "#1416191A"),
-            borderStrong: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            borderSubtle: TvColorRGBA(red: 0.850980, green: 0.843137, blue: 0.811765, alpha: 1.000000, hex: "#D9D7CF"),
-            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkMuted: TvColorRGBA(red: 0.282353, green: 0.301961, blue: 0.341176, alpha: 1.000000, hex: "#484D57"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            inkSecondary: TvColorRGBA(red: 0.282353, green: 0.301961, blue: 0.341176, alpha: 1.000000, hex: "#484D57"),
-            inkTertiary: TvColorRGBA(red: 0.478431, green: 0.501961, blue: 0.549020, alpha: 1.000000, hex: "#7A808C"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberBorder: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            accentCobaltTint: TvColorRGBA(red: 0.909804, green: 0.941176, blue: 0.996078, alpha: 1.000000, hex: "#E8F0FE"),
-            accentCorridor: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
-            accentPrimary: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.705882, green: 0.090196, blue: 0.341176, alpha: 1.000000, hex: "#B41757"),
-            accentPrimaryTint: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 0.101961, hex: "#D61F691A"),
-            accentRecordGreen: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
-            accentSecondary: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            accentTimerRed: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.282353, alpha: 1.000000, hex: "#E11D48"),
-            accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
-            hudClimbHigh: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
-            hudClimbLow: TvColorRGBA(red: 0.007843, green: 0.517647, blue: 0.780392, alpha: 1.000000, hex: "#0284C7"),
-            hudClimbMed: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
-            hudManeuverBg: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            hudMetricAccent: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            hudTimerRed: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
-            wearOk: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            wearOkTint: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 0.121569, hex: "#15803D1F"),
-            wearOverdue: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.282353, alpha: 1.000000, hex: "#E11D48"),
-            wearOverdueTint: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.282353, alpha: 0.121569, hex: "#E11D481F"),
-            wearSoon: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            wearSoonTint: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 0.121569, hex: "#D977061F"),
-            mapBridgeCasing: TvColorRGBA(red: 0.737255, green: 0.698039, blue: 0.650980, alpha: 1.000000, hex: "#BCB2A6"),
-            mapBuilding: TvColorRGBA(red: 0.917647, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#EAE4DC"),
-            mapBuildingOutline: TvColorRGBA(red: 0.831373, green: 0.800000, blue: 0.760784, alpha: 1.000000, hex: "#D4CCC2"),
-            mapContour: TvColorRGBA(red: 0.780392, green: 0.749020, blue: 0.705882, alpha: 0.501961, hex: "#C7BFB480"),
-            mapCorridorStroke: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
-            mapCycleway: TvColorRGBA(red: 0.058824, green: 0.462745, blue: 0.431373, alpha: 1.000000, hex: "#0F766E"),
-            mapFog: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.200000, hex: "#14161933"),
-            mapForest: TvColorRGBA(red: 0.752941, green: 0.850980, blue: 0.752941, alpha: 1.000000, hex: "#C0D9C0"),
-            mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 0.149020, hex: "#D9770626"),
-            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
-            mapGrass: TvColorRGBA(red: 0.878431, green: 0.929412, blue: 0.878431, alpha: 1.000000, hex: "#E0EDE0"),
-            mapGround: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 1.000000, hex: "#F5F1EB"),
-            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.952941, blue: 0.929412, alpha: 0.921569, hex: "#F6F3EDEB"),
-            mapLabelPark: TvColorRGBA(red: 0.156863, green: 0.407843, blue: 0.262745, alpha: 1.000000, hex: "#286843"),
-            mapLabelPrimary: TvColorRGBA(red: 0.133333, green: 0.149020, blue: 0.188235, alpha: 1.000000, hex: "#222630"),
-            mapLabelSecondary: TvColorRGBA(red: 0.337255, green: 0.364706, blue: 0.419608, alpha: 1.000000, hex: "#565D6B"),
-            mapLabelTransit: TvColorRGBA(red: 0.274510, green: 0.301961, blue: 0.360784, alpha: 1.000000, hex: "#464D5C"),
-            mapLabelWater: TvColorRGBA(red: 0.141176, green: 0.400000, blue: 0.560784, alpha: 1.000000, hex: "#24668F"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E6DFD6"),
-            mapLanduseResidential: TvColorRGBA(red: 0.929412, green: 0.905882, blue: 0.874510, alpha: 1.000000, hex: "#EDE7DF"),
-            mapPark: TvColorRGBA(red: 0.839216, green: 0.898039, blue: 0.831373, alpha: 1.000000, hex: "#D6E5D4"),
-            mapPath: TvColorRGBA(red: 0.768627, green: 0.729412, blue: 0.690196, alpha: 1.000000, hex: "#C4BAB0"),
-            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPinFill: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.454902, alpha: 1.000000, hex: "#E11D74"),
-            mapPrivacyZone: TvColorRGBA(red: 0.058824, green: 0.462745, blue: 0.431373, alpha: 0.160784, hex: "#0F766E29"),
-            mapRail: TvColorRGBA(red: 0.701961, green: 0.666667, blue: 0.627451, alpha: 1.000000, hex: "#B3AAA0"),
-            mapRoadCasing: TvColorRGBA(red: 0.866667, green: 0.839216, blue: 0.800000, alpha: 1.000000, hex: "#DDD6CC"),
-            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRoadMinor: TvColorRGBA(red: 0.988235, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FCFBF9"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.901961, green: 0.878431, blue: 0.843137, alpha: 1.000000, hex: "#E6E0D7"),
-            mapRoadMotorway: TvColorRGBA(red: 0.968627, green: 0.819608, blue: 0.603922, alpha: 1.000000, hex: "#F7D19A"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.850980, green: 0.674510, blue: 0.435294, alpha: 1.000000, hex: "#D9AC6F"),
-            mapRoadPrimary: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.831373, alpha: 1.000000, hex: "#FCEED4"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.870588, green: 0.796078, blue: 0.682353, alpha: 1.000000, hex: "#DECBAE"),
-            mapRoadService: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 0.749020, hex: "#F5F1EBBF"),
-            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapRouteHighlight: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.454902, alpha: 1.000000, hex: "#E11D74"),
-            mapSand: TvColorRGBA(red: 0.949020, green: 0.905882, blue: 0.811765, alpha: 1.000000, hex: "#F2E7CF"),
-            mapTrack: TvColorRGBA(red: 0.007843, green: 0.517647, blue: 0.780392, alpha: 1.000000, hex: "#0284C7"),
-            mapWater: TvColorRGBA(red: 0.745098, green: 0.878431, blue: 0.941176, alpha: 1.000000, hex: "#BEE0F0"),
-            mapWaterStroke: TvColorRGBA(red: 0.588235, green: 0.768627, blue: 0.862745, alpha: 1.000000, hex: "#96C4DC")
-        ),
-        metrics: .standard,
-        typography: .standard,
-        elevation: TvElevationTokens(
-            dock: TvElevationStyleToken(
-                figmaStyle: "Elevation/Dock",
-                offsetX: 0.0,
-                offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.08,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            floatingControl: TvElevationStyleToken(
-                figmaStyle: "Elevation/FloatingControl",
-                offsetX: 0.0,
-                offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.12,
-                sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            ),
-            cardSubtle: TvElevationStyleToken(
-                figmaStyle: "Elevation/CardSubtle",
-                offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.05,
-                sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
-            )
-        ),
-        hexInteriorOpacity: 0.0,
-        routeWidth: 5.5,
-        routeCasingWidth: 9.0,
-        routeSolid: true
-    )
-
-    public static let viceDark = TvTheme(
-        preset: .vice,
-        mode: .atlasDark,
-        isDarkAppearance: true,
-        rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.149020, alpha: 1.000000, hex: "#141A26"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            surfaceBase: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
-            surfaceCard: TvColorRGBA(red: 0.082353, green: 0.105882, blue: 0.152941, alpha: 1.000000, hex: "#151B27"),
-            surfaceDock: TvColorRGBA(red: 0.082353, green: 0.105882, blue: 0.152941, alpha: 1.000000, hex: "#151B27"),
-            surfaceElevated: TvColorRGBA(red: 0.117647, green: 0.149020, blue: 0.211765, alpha: 1.000000, hex: "#1E2636"),
-            surfaceGlass: TvColorRGBA(red: 0.070588, green: 0.094118, blue: 0.141176, alpha: 0.800000, hex: "#121824CC"),
-            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.101961, hex: "#FFFFFF1A"),
-            surfaceHudBase: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            surfaceHudCard: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.149020, alpha: 1.000000, hex: "#141A26"),
-            surfaceInversePill: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
-            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.141176, hex: "#FFFFFF24"),
-            borderFocus: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.090196, hex: "#FFFFFF17"),
-            borderStrong: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            borderSubtle: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
-            inkInverse: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
-            inkMuted: TvColorRGBA(red: 0.611765, green: 0.650980, blue: 0.721569, alpha: 1.000000, hex: "#9CA6B8"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            inkSecondary: TvColorRGBA(red: 0.611765, green: 0.650980, blue: 0.721569, alpha: 1.000000, hex: "#9CA6B8"),
-            inkTertiary: TvColorRGBA(red: 0.431373, green: 0.470588, blue: 0.541176, alpha: 1.000000, hex: "#6E788A"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentAmberBorder: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            accentCobaltTint: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.227451, alpha: 1.000000, hex: "#16243A"),
-            accentCorridor: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            accentPrimary: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.709804, green: 0.078431, blue: 0.333333, alpha: 1.000000, hex: "#B51455"),
-            accentPrimaryTint: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 0.141176, hex: "#D91B6824"),
-            accentRecordGreen: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
-            accentSecondary: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentTimerRed: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 1.000000, hex: "#F43F5E"),
-            accentTimerRedTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.109804, alpha: 1.000000, hex: "#33141C"),
-            hudClimbHigh: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
-            hudClimbLow: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            hudClimbMed: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
-            hudManeuverBg: TvColorRGBA(red: 0.098039, green: 0.133333, blue: 0.200000, alpha: 1.000000, hex: "#192233"),
-            hudManeuverInk: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            hudMetricAccent: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            hudTimerRed: TvColorRGBA(red: 1.000000, green: 0.360784, blue: 0.619608, alpha: 1.000000, hex: "#FF5C9E"),
-            wearOk: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            wearOkTint: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 0.160784, hex: "#22C55E29"),
-            wearOverdue: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 1.000000, hex: "#F43F5E"),
-            wearOverdueTint: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 0.180392, hex: "#F43F5E2E"),
-            wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
-            wearSoonTint: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 0.160784, hex: "#F59E0B29"),
-            mapBridgeCasing: TvColorRGBA(red: 0.027451, green: 0.043137, blue: 0.074510, alpha: 1.000000, hex: "#070B13"),
-            mapBuilding: TvColorRGBA(red: 0.101961, green: 0.137255, blue: 0.211765, alpha: 1.000000, hex: "#1A2336"),
-            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.200000, blue: 0.301961, alpha: 0.650980, hex: "#27334DA6"),
-            mapContour: TvColorRGBA(red: 0.156863, green: 0.215686, blue: 0.313725, alpha: 0.501961, hex: "#28375080"),
-            mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
-            mapFog: TvColorRGBA(red: 0.019608, green: 0.031373, blue: 0.062745, alpha: 0.407843, hex: "#05081068"),
-            mapForest: TvColorRGBA(red: 0.066667, green: 0.152941, blue: 0.129412, alpha: 1.000000, hex: "#112721"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.180392, hex: "#F5A6232E"),
-            mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            mapGrass: TvColorRGBA(red: 0.094118, green: 0.207843, blue: 0.180392, alpha: 1.000000, hex: "#18352E"),
-            mapGround: TvColorRGBA(red: 0.058824, green: 0.082353, blue: 0.133333, alpha: 1.000000, hex: "#0F1522"),
-            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.062745, blue: 0.105882, alpha: 0.921569, hex: "#0B101BEB"),
-            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.588235, alpha: 1.000000, hex: "#66C296"),
-            mapLabelPrimary: TvColorRGBA(red: 0.862745, green: 0.894118, blue: 0.949020, alpha: 1.000000, hex: "#DCE4F2"),
-            mapLabelSecondary: TvColorRGBA(red: 0.556863, green: 0.611765, blue: 0.709804, alpha: 1.000000, hex: "#8E9CB5"),
-            mapLabelTransit: TvColorRGBA(red: 0.643137, green: 0.701961, blue: 0.800000, alpha: 1.000000, hex: "#A4B3CC"),
-            mapLabelWater: TvColorRGBA(red: 0.478431, green: 0.760784, blue: 0.960784, alpha: 1.000000, hex: "#7AC2F5"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
-            mapLanduseResidential: TvColorRGBA(red: 0.074510, green: 0.105882, blue: 0.168627, alpha: 1.000000, hex: "#131B2B"),
-            mapPark: TvColorRGBA(red: 0.086275, green: 0.188235, blue: 0.160784, alpha: 1.000000, hex: "#163029"),
-            mapPath: TvColorRGBA(red: 0.176471, green: 0.250980, blue: 0.305882, alpha: 1.000000, hex: "#2D404E"),
-            mapPinBorder: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
-            mapPinFill: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
+            surfaceAtlasCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCanvas: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceDock: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceElevated: TvColorRGBA(red: 0.094118, green: 0.117647, blue: 0.164706, alpha: 1.000000, hex: "#181E2A"),
+            surfaceGlass: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 0.780392, hex: "#11151EC7"),
+            surfaceGlassBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.180392, hex: "#FFFFFF2E"),
+            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceHudBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceHudCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceInversePill: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            surfacePrimary: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceScrim: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.639216, hex: "#020408A3"),
+            surfaceSunken: TvColorRGBA(red: 0.050980, green: 0.062745, blue: 0.090196, alpha: 1.000000, hex: "#0D1017"),
+            borderAtlasSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderFocus: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            borderStrong: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            inkDisabled: TvColorRGBA(red: 0.305882, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4E586B"),
+            inkInverse: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            inkMuted: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            inkOnAccent: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            inkPrimary: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            inkSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            inkTertiary: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            accentAmber: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberBorder: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberInk: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            accentAmberTint: TvColorRGBA(red: 0.176471, green: 0.133333, blue: 0.050980, alpha: 1.000000, hex: "#2D220D"),
+            accentCobaltTint: TvColorRGBA(red: 0.062745, green: 0.117647, blue: 0.219608, alpha: 1.000000, hex: "#101E38"),
+            accentCorridor: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            accentFogGlow: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            accentPrimary: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.227451, green: 0.501961, blue: 0.921569, alpha: 1.000000, hex: "#3A80EB"),
+            accentPrimarySoft: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentPrimaryTint: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentRecordGreen: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.129412, alpha: 1.000000, hex: "#0F2921"),
+            accentRouteAlt: TvColorRGBA(red: 0.392157, green: 0.470588, blue: 0.588235, alpha: 0.749020, hex: "#647896BF"),
+            accentRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            accentSecondary: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            accentSecondarySoft: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.141176, hex: "#2DD4BF24"),
+            accentTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            accentTimerRedTint: TvColorRGBA(red: 0.196078, green: 0.082353, blue: 0.109804, alpha: 1.000000, hex: "#32151C"),
+            statusDanger: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            statusDangerSoft: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            statusOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            statusOkSoft: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            statusWarn: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            statusWarnSoft: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            hudClimbHigh: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudClimbLow: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudClimbMed: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            hudManeuverArrow: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudManeuverBg: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudManeuverInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudMetricAccent: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            hudTimerAccent: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            wearOkTint: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            wearOverdue: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOverdueTint: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            wearSoon: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            wearSoonTint: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            mapBridgeCasing: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.054902, alpha: 1.000000, hex: "#06080E"),
+            mapBuilding: TvColorRGBA(red: 0.086275, green: 0.109804, blue: 0.152941, alpha: 1.000000, hex: "#161C27"),
+            mapBuildingOutline: TvColorRGBA(red: 0.149020, green: 0.188235, blue: 0.258824, alpha: 0.650980, hex: "#263042A6"),
+            mapContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.701961, hex: "#2DD4BFB3"),
+            mapFog: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFill: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapForest: TvColorRGBA(red: 0.058824, green: 0.109804, blue: 0.094118, alpha: 1.000000, hex: "#0F1C18"),
+            mapFrontierHalo: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            mapFrontierStroke: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapGrass: TvColorRGBA(red: 0.074510, green: 0.141176, blue: 0.121569, alpha: 1.000000, hex: "#13241F"),
+            mapGround: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLabelHalo: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.921569, hex: "#090B10EB"),
+            mapLabelPark: TvColorRGBA(red: 0.368627, green: 0.831373, blue: 0.658824, alpha: 1.000000, hex: "#5ED4A8"),
+            mapLabelPrimary: TvColorRGBA(red: 0.901961, green: 0.925490, blue: 0.960784, alpha: 1.000000, hex: "#E6ECF5"),
+            mapLabelSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            mapLabelTransit: TvColorRGBA(red: 0.650980, green: 0.705882, blue: 0.788235, alpha: 1.000000, hex: "#A6B4C9"),
+            mapLabelWater: TvColorRGBA(red: 0.462745, green: 0.737255, blue: 0.937255, alpha: 1.000000, hex: "#76BCEF"),
+            mapLand: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.062745, green: 0.078431, blue: 0.113725, alpha: 1.000000, hex: "#10141D"),
+            mapLanduseResidential: TvColorRGBA(red: 0.066667, green: 0.086275, blue: 0.125490, alpha: 1.000000, hex: "#111620"),
+            mapPark: TvColorRGBA(red: 0.070588, green: 0.129412, blue: 0.113725, alpha: 1.000000, hex: "#12211D"),
+            mapPath: TvColorRGBA(red: 0.172549, green: 0.227451, blue: 0.282353, alpha: 1.000000, hex: "#2C3A48"),
+            mapPinBorder: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapPinFill: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapPinInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            mapPlannedRoute: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
             mapPrivacyZone: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.180392, hex: "#2DD4BF2E"),
-            mapRail: TvColorRGBA(red: 0.172549, green: 0.211765, blue: 0.290196, alpha: 1.000000, hex: "#2C364A"),
-            mapRoadCasing: TvColorRGBA(red: 0.054902, green: 0.078431, blue: 0.129412, alpha: 1.000000, hex: "#0E1421"),
-            mapRoadFill: TvColorRGBA(red: 0.141176, green: 0.184314, blue: 0.270588, alpha: 1.000000, hex: "#242F45"),
-            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.145098, blue: 0.215686, alpha: 1.000000, hex: "#1C2537"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
-            mapRoadMotorway: TvColorRGBA(red: 0.270588, green: 0.337255, blue: 0.462745, alpha: 1.000000, hex: "#455676"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.039216, green: 0.058824, blue: 0.101961, alpha: 1.000000, hex: "#0A0F1A"),
-            mapRoadPrimary: TvColorRGBA(red: 0.215686, green: 0.278431, blue: 0.400000, alpha: 1.000000, hex: "#374766"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.047059, green: 0.066667, blue: 0.113725, alpha: 1.000000, hex: "#0C111D"),
-            mapRoadService: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.180392, alpha: 0.690196, hex: "#161E2EB0"),
-            mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
-            mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
-            mapSand: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.168627, alpha: 1.000000, hex: "#1E222B"),
-            mapTrack: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            mapWater: TvColorRGBA(red: 0.050980, green: 0.164706, blue: 0.290196, alpha: 1.000000, hex: "#0D2A4A"),
-            mapWaterStroke: TvColorRGBA(red: 0.117647, green: 0.298039, blue: 0.470588, alpha: 1.000000, hex: "#1E4C78")
+            mapRail: TvColorRGBA(red: 0.168627, green: 0.207843, blue: 0.282353, alpha: 1.000000, hex: "#2B3548"),
+            mapReliefContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapReliefHighlight: TvColorRGBA(red: 0.278431, green: 0.364706, blue: 0.521569, alpha: 0.141176, hex: "#475D8524"),
+            mapReliefShadow: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.321569, hex: "#02040852"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.137255, green: 0.196078, blue: 0.301961, alpha: 0.141176, hex: "#23324D24"),
+            mapRoadCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadFill: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMajor: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMinor: TvColorRGBA(red: 0.101961, green: 0.125490, blue: 0.176471, alpha: 1.000000, hex: "#1A202D"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.047059, green: 0.062745, blue: 0.094118, alpha: 1.000000, hex: "#0C1018"),
+            mapRoadMotorway: TvColorRGBA(red: 0.180392, green: 0.219608, blue: 0.301961, alpha: 1.000000, hex: "#2E384D"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
+            mapRoadPrimary: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadService: TvColorRGBA(red: 0.082353, green: 0.101961, blue: 0.149020, alpha: 0.690196, hex: "#151A26B0"),
+            mapRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapRouteStroke: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapSand: TvColorRGBA(red: 0.101961, green: 0.117647, blue: 0.149020, alpha: 1.000000, hex: "#1A1E26"),
+            mapTrack: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapTrackActive: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapWater: TvColorRGBA(red: 0.050980, green: 0.109804, blue: 0.180392, alpha: 1.000000, hex: "#0D1C2E"),
+            mapWaterStroke: TvColorRGBA(red: 0.105882, green: 0.211765, blue: 0.329412, alpha: 1.000000, hex: "#1B3654")
         ),
         metrics: .standard,
         typography: .standard,
@@ -4028,135 +3861,502 @@ public struct TvTheme: Sendable, Equatable {
                 figmaStyle: "Elevation/Dock",
                 offsetX: 0.0,
                 offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.36,
+                blurRadius: 28.0,
+                opacity: 0.48,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             floatingControl: TvElevationStyleToken(
                 figmaStyle: "Elevation/FloatingControl",
                 offsetX: 0.0,
                 offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.44,
+                blurRadius: 16.0,
+                opacity: 0.42,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             cardSubtle: TvElevationStyleToken(
                 figmaStyle: "Elevation/CardSubtle",
                 offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
-                opacity: 0.24,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.00,
                 sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             )
         ),
         hexInteriorOpacity: 0.0,
         routeWidth: 5.5,
-        routeCasingWidth: 9.0,
+        routeCasingWidth: 10.0,
         routeSolid: true
     )
 
-    public static let viceSunlightHud = TvTheme(
-        preset: .vice,
+    public static let alabasterSunlightHud = TvTheme(
+        preset: .alabaster,
         mode: .sunlightHud,
+        isDarkAppearance: false,
+        rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceAtlasDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceCanvas: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceElevated: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.972549, alpha: 1.000000, hex: "#F2F4F8"),
+            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.980392, hex: "#FFFFFFFA"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.000000, hex: "#FFFFFF00"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
+            surfaceHudBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceInversePill: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceScrim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.549020, hex: "#0000008C"),
+            surfaceSunken: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 1.000000, hex: "#EEF1F6"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            borderControl: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderFocus: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            borderSeparator: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            borderStrong: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            inkDisabled: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
+            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkMuted: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
+            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            inkSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            inkTertiary: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
+            accentAmber: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            accentAmberBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberInk: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogGlow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            accentPrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.000000, green: 0.109804, blue: 0.349020, alpha: 1.000000, hex: "#001C59"),
+            accentPrimarySoft: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentPrimaryTint: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentRecordGreen: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.901961, hex: "#374151E6"),
+            accentRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            accentRoutePrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentSecondary: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            accentSecondarySoft: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 0.141176, hex: "#9A340024"),
+            accentTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            statusDangerSoft: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            statusOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            statusOkSoft: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            statusWarn: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            statusWarnSoft: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            hudClimbHigh: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudClimbLow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudClimbMed: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudMetricAccent: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            hudTimerAccent: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            wearOkTint: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            wearOverdue: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOverdueTint: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            wearSoon: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            wearSoonTint: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            mapBridgeCasing: TvColorRGBA(red: 0.392157, green: 0.454902, blue: 0.545098, alpha: 1.000000, hex: "#64748B"),
+            mapBuilding: TvColorRGBA(red: 0.847059, green: 0.874510, blue: 0.909804, alpha: 1.000000, hex: "#D8DFE8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.682353, green: 0.725490, blue: 0.780392, alpha: 1.000000, hex: "#AEB9C7"),
+            mapContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapCycleway: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapForest: TvColorRGBA(red: 0.784314, green: 0.874510, blue: 0.788235, alpha: 1.000000, hex: "#C8DFC9"),
+            mapFrontierHalo: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            mapFrontierStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.941176, blue: 0.886275, alpha: 1.000000, hex: "#E2F0E2"),
+            mapGround: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLabelHalo: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.960784, hex: "#FFFFFFF5"),
+            mapLabelPark: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapLabelPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapLabelSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelTransit: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelWater: TvColorRGBA(red: 0.000000, green: 0.239216, blue: 0.450980, alpha: 1.000000, hex: "#003D73"),
+            mapLand: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.909804, green: 0.925490, blue: 0.949020, alpha: 1.000000, hex: "#E8ECF2"),
+            mapLanduseResidential: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.964706, alpha: 1.000000, hex: "#EFF2F6"),
+            mapPark: TvColorRGBA(red: 0.862745, green: 0.921569, blue: 0.862745, alpha: 1.000000, hex: "#DCEBDC"),
+            mapPath: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
+            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPinFill: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPlannedRoute: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapPrivacyZone: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.160784, hex: "#004D3329"),
+            mapRail: TvColorRGBA(red: 0.482353, green: 0.521569, blue: 0.580392, alpha: 1.000000, hex: "#7B8594"),
+            mapReliefContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapReliefHighlight: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.301961, hex: "#FFFFFF4D"),
+            mapReliefShadow: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.141176, hex: "#37415124"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 0.101961, hex: "#CBD5E11A"),
+            mapRoadCasing: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.803922, alpha: 1.000000, hex: "#B4BFCD"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMajor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.898039, green: 0.913725, blue: 0.941176, alpha: 1.000000, hex: "#E5E9F0"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.760784, green: 0.796078, blue: 0.839216, alpha: 1.000000, hex: "#C2CBD6"),
+            mapRoadMotorway: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.580392, green: 0.639216, blue: 0.721569, alpha: 1.000000, hex: "#94A3B8"),
+            mapRoadPrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.639216, green: 0.694118, blue: 0.760784, alpha: 1.000000, hex: "#A3B1C2"),
+            mapRoadService: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 0.749020, hex: "#EEF1F6BF"),
+            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRouteHighlight: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapRouteStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapSand: TvColorRGBA(red: 0.941176, green: 0.937255, blue: 0.905882, alpha: 1.000000, hex: "#F0EFE7"),
+            mapTrack: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapTrackActive: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapWater: TvColorRGBA(red: 0.701961, green: 0.831373, blue: 0.941176, alpha: 1.000000, hex: "#B3D4F0"),
+            mapWaterStroke: TvColorRGBA(red: 0.474510, green: 0.705882, blue: 0.886275, alpha: 1.000000, hex: "#79B4E2")
+        ),
+        metrics: .standard,
+        typography: .standard,
+        elevation: TvElevationTokens(
+            dock: TvElevationStyleToken(
+                figmaStyle: "Elevation/Dock",
+                offsetX: 0.0,
+                offsetY: -4.0,
+                blurRadius: 28.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            floatingControl: TvElevationStyleToken(
+                figmaStyle: "Elevation/FloatingControl",
+                offsetX: 0.0,
+                offsetY: 4.0,
+                blurRadius: 16.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            cardSubtle: TvElevationStyleToken(
+                figmaStyle: "Elevation/CardSubtle",
+                offsetX: 0.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 1.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            )
+        ),
+        hexInteriorOpacity: 0.0,
+        routeWidth: 5.5,
+        routeCasingWidth: 10.0,
+        routeSolid: true
+    )
+
+    public static let alpineLight = TvTheme(
+        preset: .alpine,
+        mode: .atlasLight,
+        isDarkAppearance: false,
+        rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.933333, green: 0.949020, blue: 0.933333, alpha: 1.000000, hex: "#EEF2EE"),
+            surfaceBase: TvColorRGBA(red: 0.933333, green: 0.949020, blue: 0.933333, alpha: 1.000000, hex: "#EEF2EE"),
+            surfaceCanvas: TvColorRGBA(red: 0.933333, green: 0.949020, blue: 0.933333, alpha: 1.000000, hex: "#EEF2EE"),
+            surfaceCard: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
+            surfaceDock: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
+            surfaceElevated: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceGlass: TvColorRGBA(red: 0.972549, green: 0.980392, blue: 0.968627, alpha: 0.800000, hex: "#F8FAF7CC"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 0.101961, hex: "#101C171A"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.878431, hex: "#FFFFFFE0"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 0.101961, hex: "#101C171A"),
+            surfaceHudBase: TvColorRGBA(red: 0.933333, green: 0.949020, blue: 0.933333, alpha: 1.000000, hex: "#EEF2EE"),
+            surfaceHudCard: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
+            surfaceInversePill: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 1.000000, hex: "#101C17"),
+            surfacePrimary: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
+            surfaceScrim: TvColorRGBA(red: 0.043137, green: 0.078431, blue: 0.062745, alpha: 0.400000, hex: "#0B141066"),
+            surfaceSunken: TvColorRGBA(red: 0.886275, green: 0.909804, blue: 0.886275, alpha: 1.000000, hex: "#E2E8E2"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 0.078431, hex: "#101C1714"),
+            borderControl: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 0.180392, hex: "#101C172E"),
+            borderFocus: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            borderSeparator: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 0.078431, hex: "#101C1714"),
+            borderStrong: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 0.180392, hex: "#101C172E"),
+            borderSubtle: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 0.078431, hex: "#101C1714"),
+            inkDisabled: TvColorRGBA(red: 0.552941, green: 0.619608, blue: 0.584314, alpha: 1.000000, hex: "#8D9E95"),
+            inkInverse: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
+            inkMuted: TvColorRGBA(red: 0.325490, green: 0.396078, blue: 0.364706, alpha: 1.000000, hex: "#53655D"),
+            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkPrimary: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 1.000000, hex: "#101C17"),
+            inkSecondary: TvColorRGBA(red: 0.247059, green: 0.325490, blue: 0.290196, alpha: 1.000000, hex: "#3F534A"),
+            inkTertiary: TvColorRGBA(red: 0.325490, green: 0.396078, blue: 0.364706, alpha: 1.000000, hex: "#53655D"),
+            accentAmber: TvColorRGBA(red: 0.658824, green: 0.349020, blue: 0.039216, alpha: 1.000000, hex: "#A8590A"),
+            accentAmberBorder: TvColorRGBA(red: 0.658824, green: 0.349020, blue: 0.039216, alpha: 1.000000, hex: "#A8590A"),
+            accentAmberInk: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 1.000000, hex: "#101C17"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            accentFogFrontier: TvColorRGBA(red: 0.784314, green: 0.352941, blue: 0.090196, alpha: 0.921569, hex: "#C85A17EB"),
+            accentFogGlow: TvColorRGBA(red: 0.831373, green: 0.396078, blue: 0.133333, alpha: 0.219608, hex: "#D4652238"),
+            accentPrimary: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.031373, green: 0.360784, blue: 0.254902, alpha: 1.000000, hex: "#085C41"),
+            accentPrimarySoft: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 0.121569, hex: "#0B75531F"),
+            accentPrimaryTint: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 0.121569, hex: "#0B75531F"),
+            accentRecordGreen: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.360784, green: 0.450980, blue: 0.411765, alpha: 0.749020, hex: "#5C7369BF"),
+            accentRouteCasing: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 0.949020, hex: "#FAFBF9F2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            accentSecondary: TvColorRGBA(red: 0.721569, green: 0.305882, blue: 0.078431, alpha: 1.000000, hex: "#B84E14"),
+            accentSecondarySoft: TvColorRGBA(red: 0.721569, green: 0.305882, blue: 0.078431, alpha: 0.129412, hex: "#B84E1421"),
+            accentTimerRed: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 1.000000, hex: "#BE2532"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 1.000000, hex: "#BE2532"),
+            statusDangerSoft: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 0.121569, hex: "#BE25321F"),
+            statusOk: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            statusOkSoft: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 0.121569, hex: "#0B75531F"),
+            statusWarn: TvColorRGBA(red: 0.658824, green: 0.349020, blue: 0.039216, alpha: 1.000000, hex: "#A8590A"),
+            statusWarnSoft: TvColorRGBA(red: 0.658824, green: 0.349020, blue: 0.039216, alpha: 0.129412, hex: "#A8590A21"),
+            hudClimbHigh: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 1.000000, hex: "#BE2532"),
+            hudClimbLow: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            hudClimbMed: TvColorRGBA(red: 0.658824, green: 0.349020, blue: 0.039216, alpha: 1.000000, hex: "#A8590A"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudMetricAccent: TvColorRGBA(red: 0.721569, green: 0.305882, blue: 0.078431, alpha: 1.000000, hex: "#B84E14"),
+            hudTimerAccent: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 1.000000, hex: "#BE2532"),
+            hudTimerRed: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 1.000000, hex: "#BE2532"),
+            wearOk: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            wearOkTint: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 0.121569, hex: "#0B75531F"),
+            wearOverdue: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 1.000000, hex: "#BE2532"),
+            wearOverdueTint: TvColorRGBA(red: 0.745098, green: 0.145098, blue: 0.196078, alpha: 0.121569, hex: "#BE25321F"),
+            wearSoon: TvColorRGBA(red: 0.658824, green: 0.349020, blue: 0.039216, alpha: 1.000000, hex: "#A8590A"),
+            wearSoonTint: TvColorRGBA(red: 0.658824, green: 0.349020, blue: 0.039216, alpha: 0.129412, hex: "#A8590A21"),
+            mapBridgeCasing: TvColorRGBA(red: 0.658824, green: 0.717647, blue: 0.674510, alpha: 1.000000, hex: "#A8B7AC"),
+            mapBuilding: TvColorRGBA(red: 0.870588, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#DEE4DC"),
+            mapBuildingOutline: TvColorRGBA(red: 0.772549, green: 0.811765, blue: 0.760784, alpha: 1.000000, hex: "#C5CFC2"),
+            mapContour: TvColorRGBA(red: 0.482353, green: 0.556863, blue: 0.509804, alpha: 0.580392, hex: "#7B8E8294"),
+            mapCorridorStroke: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            mapCycleway: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 0.901961, hex: "#0B7553E6"),
+            mapFog: TvColorRGBA(red: 0.772549, green: 0.815686, blue: 0.788235, alpha: 0.658824, hex: "#C5D0C9A8"),
+            mapFogFill: TvColorRGBA(red: 0.772549, green: 0.815686, blue: 0.788235, alpha: 0.658824, hex: "#C5D0C9A8"),
+            mapFogFrontier: TvColorRGBA(red: 0.784314, green: 0.352941, blue: 0.090196, alpha: 0.921569, hex: "#C85A17EB"),
+            mapForest: TvColorRGBA(red: 0.760784, green: 0.850980, blue: 0.768627, alpha: 1.000000, hex: "#C2D9C4"),
+            mapFrontierHalo: TvColorRGBA(red: 0.831373, green: 0.396078, blue: 0.133333, alpha: 0.219608, hex: "#D4652238"),
+            mapFrontierStroke: TvColorRGBA(red: 0.784314, green: 0.352941, blue: 0.090196, alpha: 0.921569, hex: "#C85A17EB"),
+            mapGrass: TvColorRGBA(red: 0.866667, green: 0.925490, blue: 0.850980, alpha: 1.000000, hex: "#DDECD9"),
+            mapGround: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.929412, alpha: 1.000000, hex: "#EFF2ED"),
+            mapLabelHalo: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.929412, alpha: 0.921569, hex: "#EFF2EDEB"),
+            mapLabelPark: TvColorRGBA(red: 0.043137, green: 0.384314, blue: 0.266667, alpha: 1.000000, hex: "#0B6244"),
+            mapLabelPrimary: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 1.000000, hex: "#101C17"),
+            mapLabelSecondary: TvColorRGBA(red: 0.247059, green: 0.325490, blue: 0.290196, alpha: 1.000000, hex: "#3F534A"),
+            mapLabelTransit: TvColorRGBA(red: 0.219608, green: 0.298039, blue: 0.262745, alpha: 1.000000, hex: "#384C43"),
+            mapLabelWater: TvColorRGBA(red: 0.070588, green: 0.301961, blue: 0.431373, alpha: 1.000000, hex: "#124D6E"),
+            mapLand: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.929412, alpha: 1.000000, hex: "#EFF2ED"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.882353, green: 0.905882, blue: 0.874510, alpha: 1.000000, hex: "#E1E7DF"),
+            mapLanduseResidential: TvColorRGBA(red: 0.905882, green: 0.925490, blue: 0.898039, alpha: 1.000000, hex: "#E7ECE5"),
+            mapPark: TvColorRGBA(red: 0.839216, green: 0.901961, blue: 0.843137, alpha: 1.000000, hex: "#D6E6D7"),
+            mapPath: TvColorRGBA(red: 0.498039, green: 0.580392, blue: 0.525490, alpha: 1.000000, hex: "#7F9486"),
+            mapPinBorder: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
+            mapPinFill: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPlannedRoute: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            mapPrivacyZone: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 0.160784, hex: "#0B755329"),
+            mapRail: TvColorRGBA(red: 0.588235, green: 0.647059, blue: 0.607843, alpha: 1.000000, hex: "#96A59B"),
+            mapReliefContour: TvColorRGBA(red: 0.482353, green: 0.556863, blue: 0.509804, alpha: 0.580392, hex: "#7B8E8294"),
+            mapReliefHighlight: TvColorRGBA(red: 0.980392, green: 0.988235, blue: 0.972549, alpha: 0.278431, hex: "#FAFCF847"),
+            mapReliefShadow: TvColorRGBA(red: 0.270588, green: 0.345098, blue: 0.298039, alpha: 0.168627, hex: "#45584C2B"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.721569, green: 0.780392, blue: 0.737255, alpha: 0.141176, hex: "#B8C7BC24"),
+            mapRoadCasing: TvColorRGBA(red: 0.823529, green: 0.862745, blue: 0.831373, alpha: 1.000000, hex: "#D2DCD4"),
+            mapRoadFill: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.980392, alpha: 1.000000, hex: "#FAFBFA"),
+            mapRoadMajor: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.980392, alpha: 1.000000, hex: "#FAFBFA"),
+            mapRoadMinor: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.952941, alpha: 1.000000, hex: "#F4F6F3"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.862745, green: 0.890196, blue: 0.858824, alpha: 1.000000, hex: "#DCE3DB"),
+            mapRoadMotorway: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.980392, alpha: 1.000000, hex: "#FAFBFA"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.768627, green: 0.815686, blue: 0.780392, alpha: 1.000000, hex: "#C4D0C7"),
+            mapRoadPrimary: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.980392, alpha: 1.000000, hex: "#FAFBFA"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.796078, green: 0.839216, blue: 0.803922, alpha: 1.000000, hex: "#CBD6CD"),
+            mapRoadService: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.929412, alpha: 0.749020, hex: "#EFF2EDBF"),
+            mapRouteCasing: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 0.949020, hex: "#FAFBF9F2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            mapRouteStroke: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 1.000000, hex: "#0B7553"),
+            mapSand: TvColorRGBA(red: 0.921569, green: 0.909804, blue: 0.862745, alpha: 1.000000, hex: "#EBE8DC"),
+            mapTrack: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 1.000000, hex: "#101C17"),
+            mapTrackActive: TvColorRGBA(red: 0.062745, green: 0.109804, blue: 0.090196, alpha: 1.000000, hex: "#101C17"),
+            mapWater: TvColorRGBA(red: 0.741176, green: 0.843137, blue: 0.901961, alpha: 1.000000, hex: "#BDD7E6"),
+            mapWaterStroke: TvColorRGBA(red: 0.482353, green: 0.658824, blue: 0.768627, alpha: 1.000000, hex: "#7BA8C4")
+        ),
+        metrics: .standard,
+        typography: .standard,
+        elevation: TvElevationTokens(
+            dock: TvElevationStyleToken(
+                figmaStyle: "Elevation/Dock",
+                offsetX: 0.0,
+                offsetY: -4.0,
+                blurRadius: 28.0,
+                opacity: 0.11,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            floatingControl: TvElevationStyleToken(
+                figmaStyle: "Elevation/FloatingControl",
+                offsetX: 0.0,
+                offsetY: 4.0,
+                blurRadius: 16.0,
+                opacity: 0.09,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            cardSubtle: TvElevationStyleToken(
+                figmaStyle: "Elevation/CardSubtle",
+                offsetX: 0.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.05,
+                sunlightBorderWidth: 1.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            )
+        ),
+        hexInteriorOpacity: 0.0,
+        routeWidth: 5.5,
+        routeCasingWidth: 10.0,
+        routeSolid: true
+    )
+
+    public static let alpineDark = TvTheme(
+        preset: .alpine,
+        mode: .atlasDark,
         isDarkAppearance: true,
         rawColors: TvColorRGBATokens(
-            surfaceAtlasCard: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.149020, alpha: 1.000000, hex: "#141A26"),
-            surfaceAtlasDock: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            surfaceBase: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            surfaceCard: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.149020, alpha: 1.000000, hex: "#141A26"),
-            surfaceDock: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.149020, alpha: 1.000000, hex: "#141A26"),
-            surfaceElevated: TvColorRGBA(red: 0.117647, green: 0.149020, blue: 0.211765, alpha: 1.000000, hex: "#1E2636"),
-            surfaceGlass: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            surfaceGlassStroke: TvColorRGBA(red: 0.294118, green: 0.337255, blue: 0.419608, alpha: 1.000000, hex: "#4B566B"),
-            surfaceHudBase: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            surfaceHudCard: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.149020, alpha: 1.000000, hex: "#141A26"),
-            surfaceInversePill: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.223529, green: 0.266667, blue: 0.349020, alpha: 1.000000, hex: "#394459"),
-            borderControl: TvColorRGBA(red: 0.823529, green: 0.850980, blue: 0.901961, alpha: 1.000000, hex: "#D2D9E6"),
-            borderFocus: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            borderSeparator: TvColorRGBA(red: 0.223529, green: 0.266667, blue: 0.349020, alpha: 1.000000, hex: "#394459"),
-            borderStrong: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            borderSubtle: TvColorRGBA(red: 0.223529, green: 0.266667, blue: 0.349020, alpha: 1.000000, hex: "#394459"),
-            inkInverse: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            inkMuted: TvColorRGBA(red: 0.643137, green: 0.682353, blue: 0.752941, alpha: 1.000000, hex: "#A4AEC0"),
-            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            inkPrimary: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            inkSecondary: TvColorRGBA(red: 0.823529, green: 0.850980, blue: 0.901961, alpha: 1.000000, hex: "#D2D9E6"),
-            inkTertiary: TvColorRGBA(red: 0.643137, green: 0.682353, blue: 0.752941, alpha: 1.000000, hex: "#A4AEC0"),
-            accentAmber: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentAmberBorder: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            accentAmberInk: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
-            accentAmberTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            accentCobaltTint: TvColorRGBA(red: 0.227451, green: 0.082353, blue: 0.160784, alpha: 1.000000, hex: "#3A1529"),
-            accentCorridor: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            accentPrimary: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            accentPrimaryPressed: TvColorRGBA(red: 0.709804, green: 0.078431, blue: 0.333333, alpha: 1.000000, hex: "#B51455"),
-            accentPrimaryTint: TvColorRGBA(red: 0.227451, green: 0.082353, blue: 0.160784, alpha: 1.000000, hex: "#3A1529"),
-            accentRecordGreen: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
-            accentSecondary: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            accentTimerRed: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 1.000000, hex: "#F43F5E"),
-            accentTimerRedTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.109804, alpha: 1.000000, hex: "#33141C"),
-            hudClimbHigh: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
-            hudClimbLow: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            hudClimbMed: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
-            hudManeuverBg: TvColorRGBA(red: 0.098039, green: 0.133333, blue: 0.200000, alpha: 1.000000, hex: "#192233"),
-            hudManeuverInk: TvColorRGBA(red: 0.956863, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F4F6FA"),
-            hudMetricAccent: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            hudTimerRed: TvColorRGBA(red: 1.000000, green: 0.360784, blue: 0.619608, alpha: 1.000000, hex: "#FF5C9E"),
-            wearOk: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
-            wearOkTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
-            wearOverdue: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 1.000000, hex: "#F43F5E"),
-            wearOverdueTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.109804, alpha: 1.000000, hex: "#33141C"),
-            wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
-            wearSoonTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            mapBridgeCasing: TvColorRGBA(red: 0.027451, green: 0.043137, blue: 0.074510, alpha: 1.000000, hex: "#070B13"),
-            mapBuilding: TvColorRGBA(red: 0.101961, green: 0.137255, blue: 0.211765, alpha: 1.000000, hex: "#1A2336"),
-            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.200000, blue: 0.301961, alpha: 0.650980, hex: "#27334DA6"),
-            mapContour: TvColorRGBA(red: 0.156863, green: 0.215686, blue: 0.313725, alpha: 0.501961, hex: "#28375080"),
-            mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
-            mapFog: TvColorRGBA(red: 0.019608, green: 0.031373, blue: 0.062745, alpha: 0.407843, hex: "#05081068"),
-            mapForest: TvColorRGBA(red: 0.066667, green: 0.152941, blue: 0.129412, alpha: 1.000000, hex: "#112721"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.180392, hex: "#F5A6232E"),
-            mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            mapGrass: TvColorRGBA(red: 0.094118, green: 0.207843, blue: 0.180392, alpha: 1.000000, hex: "#18352E"),
-            mapGround: TvColorRGBA(red: 0.058824, green: 0.082353, blue: 0.133333, alpha: 1.000000, hex: "#0F1522"),
-            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.062745, blue: 0.105882, alpha: 0.921569, hex: "#0B101BEB"),
-            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.588235, alpha: 1.000000, hex: "#66C296"),
-            mapLabelPrimary: TvColorRGBA(red: 0.862745, green: 0.894118, blue: 0.949020, alpha: 1.000000, hex: "#DCE4F2"),
-            mapLabelSecondary: TvColorRGBA(red: 0.556863, green: 0.611765, blue: 0.709804, alpha: 1.000000, hex: "#8E9CB5"),
-            mapLabelTransit: TvColorRGBA(red: 0.643137, green: 0.701961, blue: 0.800000, alpha: 1.000000, hex: "#A4B3CC"),
-            mapLabelWater: TvColorRGBA(red: 0.478431, green: 0.760784, blue: 0.960784, alpha: 1.000000, hex: "#7AC2F5"),
-            mapLanduseIndustrial: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
-            mapLanduseResidential: TvColorRGBA(red: 0.074510, green: 0.105882, blue: 0.168627, alpha: 1.000000, hex: "#131B2B"),
-            mapPark: TvColorRGBA(red: 0.086275, green: 0.188235, blue: 0.160784, alpha: 1.000000, hex: "#163029"),
-            mapPath: TvColorRGBA(red: 0.176471, green: 0.250980, blue: 0.305882, alpha: 1.000000, hex: "#2D404E"),
-            mapPinBorder: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
-            mapPinFill: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
-            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
-            mapPlannedRoute: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
+            surfaceAtlasCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCanvas: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceDock: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceElevated: TvColorRGBA(red: 0.094118, green: 0.117647, blue: 0.164706, alpha: 1.000000, hex: "#181E2A"),
+            surfaceGlass: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 0.780392, hex: "#11151EC7"),
+            surfaceGlassBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.180392, hex: "#FFFFFF2E"),
+            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceHudBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceHudCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceInversePill: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            surfacePrimary: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceScrim: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.639216, hex: "#020408A3"),
+            surfaceSunken: TvColorRGBA(red: 0.050980, green: 0.062745, blue: 0.090196, alpha: 1.000000, hex: "#0D1017"),
+            borderAtlasSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderFocus: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            borderStrong: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            inkDisabled: TvColorRGBA(red: 0.305882, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4E586B"),
+            inkInverse: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            inkMuted: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            inkOnAccent: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            inkPrimary: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            inkSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            inkTertiary: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            accentAmber: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberBorder: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberInk: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            accentAmberTint: TvColorRGBA(red: 0.176471, green: 0.133333, blue: 0.050980, alpha: 1.000000, hex: "#2D220D"),
+            accentCobaltTint: TvColorRGBA(red: 0.062745, green: 0.117647, blue: 0.219608, alpha: 1.000000, hex: "#101E38"),
+            accentCorridor: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            accentFogGlow: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            accentPrimary: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.227451, green: 0.501961, blue: 0.921569, alpha: 1.000000, hex: "#3A80EB"),
+            accentPrimarySoft: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentPrimaryTint: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentRecordGreen: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.129412, alpha: 1.000000, hex: "#0F2921"),
+            accentRouteAlt: TvColorRGBA(red: 0.392157, green: 0.470588, blue: 0.588235, alpha: 0.749020, hex: "#647896BF"),
+            accentRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            accentSecondary: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            accentSecondarySoft: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.141176, hex: "#2DD4BF24"),
+            accentTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            accentTimerRedTint: TvColorRGBA(red: 0.196078, green: 0.082353, blue: 0.109804, alpha: 1.000000, hex: "#32151C"),
+            statusDanger: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            statusDangerSoft: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            statusOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            statusOkSoft: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            statusWarn: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            statusWarnSoft: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            hudClimbHigh: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudClimbLow: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudClimbMed: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            hudManeuverArrow: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudManeuverBg: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudManeuverInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudMetricAccent: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            hudTimerAccent: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            wearOkTint: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            wearOverdue: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOverdueTint: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            wearSoon: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            wearSoonTint: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            mapBridgeCasing: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.054902, alpha: 1.000000, hex: "#06080E"),
+            mapBuilding: TvColorRGBA(red: 0.086275, green: 0.109804, blue: 0.152941, alpha: 1.000000, hex: "#161C27"),
+            mapBuildingOutline: TvColorRGBA(red: 0.149020, green: 0.188235, blue: 0.258824, alpha: 0.650980, hex: "#263042A6"),
+            mapContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.701961, hex: "#2DD4BFB3"),
+            mapFog: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFill: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapForest: TvColorRGBA(red: 0.058824, green: 0.109804, blue: 0.094118, alpha: 1.000000, hex: "#0F1C18"),
+            mapFrontierHalo: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            mapFrontierStroke: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapGrass: TvColorRGBA(red: 0.074510, green: 0.141176, blue: 0.121569, alpha: 1.000000, hex: "#13241F"),
+            mapGround: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLabelHalo: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.921569, hex: "#090B10EB"),
+            mapLabelPark: TvColorRGBA(red: 0.368627, green: 0.831373, blue: 0.658824, alpha: 1.000000, hex: "#5ED4A8"),
+            mapLabelPrimary: TvColorRGBA(red: 0.901961, green: 0.925490, blue: 0.960784, alpha: 1.000000, hex: "#E6ECF5"),
+            mapLabelSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            mapLabelTransit: TvColorRGBA(red: 0.650980, green: 0.705882, blue: 0.788235, alpha: 1.000000, hex: "#A6B4C9"),
+            mapLabelWater: TvColorRGBA(red: 0.462745, green: 0.737255, blue: 0.937255, alpha: 1.000000, hex: "#76BCEF"),
+            mapLand: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.062745, green: 0.078431, blue: 0.113725, alpha: 1.000000, hex: "#10141D"),
+            mapLanduseResidential: TvColorRGBA(red: 0.066667, green: 0.086275, blue: 0.125490, alpha: 1.000000, hex: "#111620"),
+            mapPark: TvColorRGBA(red: 0.070588, green: 0.129412, blue: 0.113725, alpha: 1.000000, hex: "#12211D"),
+            mapPath: TvColorRGBA(red: 0.172549, green: 0.227451, blue: 0.282353, alpha: 1.000000, hex: "#2C3A48"),
+            mapPinBorder: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapPinFill: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapPinInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            mapPlannedRoute: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
             mapPrivacyZone: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.180392, hex: "#2DD4BF2E"),
-            mapRail: TvColorRGBA(red: 0.172549, green: 0.211765, blue: 0.290196, alpha: 1.000000, hex: "#2C364A"),
-            mapRoadCasing: TvColorRGBA(red: 0.054902, green: 0.078431, blue: 0.129412, alpha: 1.000000, hex: "#0E1421"),
-            mapRoadFill: TvColorRGBA(red: 0.141176, green: 0.184314, blue: 0.270588, alpha: 1.000000, hex: "#242F45"),
-            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.145098, blue: 0.215686, alpha: 1.000000, hex: "#1C2537"),
-            mapRoadMinorCasing: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
-            mapRoadMotorway: TvColorRGBA(red: 0.270588, green: 0.337255, blue: 0.462745, alpha: 1.000000, hex: "#455676"),
-            mapRoadMotorwayCasing: TvColorRGBA(red: 0.039216, green: 0.058824, blue: 0.101961, alpha: 1.000000, hex: "#0A0F1A"),
-            mapRoadPrimary: TvColorRGBA(red: 0.215686, green: 0.278431, blue: 0.400000, alpha: 1.000000, hex: "#374766"),
-            mapRoadPrimaryCasing: TvColorRGBA(red: 0.047059, green: 0.066667, blue: 0.113725, alpha: 1.000000, hex: "#0C111D"),
-            mapRoadService: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.180392, alpha: 0.690196, hex: "#161E2EB0"),
-            mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
-            mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
-            mapSand: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.168627, alpha: 1.000000, hex: "#1E222B"),
-            mapTrack: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            mapWater: TvColorRGBA(red: 0.050980, green: 0.164706, blue: 0.290196, alpha: 1.000000, hex: "#0D2A4A"),
-            mapWaterStroke: TvColorRGBA(red: 0.117647, green: 0.298039, blue: 0.470588, alpha: 1.000000, hex: "#1E4C78")
+            mapRail: TvColorRGBA(red: 0.168627, green: 0.207843, blue: 0.282353, alpha: 1.000000, hex: "#2B3548"),
+            mapReliefContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapReliefHighlight: TvColorRGBA(red: 0.278431, green: 0.364706, blue: 0.521569, alpha: 0.141176, hex: "#475D8524"),
+            mapReliefShadow: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.321569, hex: "#02040852"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.137255, green: 0.196078, blue: 0.301961, alpha: 0.141176, hex: "#23324D24"),
+            mapRoadCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadFill: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMajor: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMinor: TvColorRGBA(red: 0.101961, green: 0.125490, blue: 0.176471, alpha: 1.000000, hex: "#1A202D"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.047059, green: 0.062745, blue: 0.094118, alpha: 1.000000, hex: "#0C1018"),
+            mapRoadMotorway: TvColorRGBA(red: 0.180392, green: 0.219608, blue: 0.301961, alpha: 1.000000, hex: "#2E384D"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
+            mapRoadPrimary: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadService: TvColorRGBA(red: 0.082353, green: 0.101961, blue: 0.149020, alpha: 0.690196, hex: "#151A26B0"),
+            mapRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapRouteStroke: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapSand: TvColorRGBA(red: 0.101961, green: 0.117647, blue: 0.149020, alpha: 1.000000, hex: "#1A1E26"),
+            mapTrack: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapTrackActive: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapWater: TvColorRGBA(red: 0.050980, green: 0.109804, blue: 0.180392, alpha: 1.000000, hex: "#0D1C2E"),
+            mapWaterStroke: TvColorRGBA(red: 0.105882, green: 0.211765, blue: 0.329412, alpha: 1.000000, hex: "#1B3654")
         ),
         metrics: .standard,
         typography: .standard,
@@ -4165,39 +4365,725 @@ public struct TvTheme: Sendable, Equatable {
                 figmaStyle: "Elevation/Dock",
                 offsetX: 0.0,
                 offsetY: -4.0,
-                blurRadius: 20.0,
-                opacity: 0.00,
+                blurRadius: 28.0,
+                opacity: 0.48,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             floatingControl: TvElevationStyleToken(
                 figmaStyle: "Elevation/FloatingControl",
                 offsetX: 0.0,
                 offsetY: 4.0,
-                blurRadius: 12.0,
-                opacity: 0.00,
+                blurRadius: 16.0,
+                opacity: 0.42,
                 sunlightBorderWidth: 2.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             ),
             cardSubtle: TvElevationStyleToken(
                 figmaStyle: "Elevation/CardSubtle",
                 offsetX: 0.0,
-                offsetY: 1.0,
-                blurRadius: 4.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
                 opacity: 0.00,
                 sunlightBorderWidth: 1.0,
-                shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
             )
         ),
         hexInteriorOpacity: 0.0,
         routeWidth: 5.5,
-        routeCasingWidth: 9.0,
+        routeCasingWidth: 10.0,
         routeSolid: true
     )
 
-    public static var cube: TvTheme { cubeLight }
-    public static var horizon: TvTheme { horizonLight }
-    public static var vice: TvTheme { viceDark }
+    public static let alpineSunlightHud = TvTheme(
+        preset: .alpine,
+        mode: .sunlightHud,
+        isDarkAppearance: false,
+        rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceAtlasDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceCanvas: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceElevated: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.972549, alpha: 1.000000, hex: "#F2F4F8"),
+            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.980392, hex: "#FFFFFFFA"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.000000, hex: "#FFFFFF00"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
+            surfaceHudBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceInversePill: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceScrim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.549020, hex: "#0000008C"),
+            surfaceSunken: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 1.000000, hex: "#EEF1F6"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            borderControl: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderFocus: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            borderSeparator: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            borderStrong: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            inkDisabled: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
+            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkMuted: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
+            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            inkSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            inkTertiary: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
+            accentAmber: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            accentAmberBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberInk: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogGlow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            accentPrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.000000, green: 0.109804, blue: 0.349020, alpha: 1.000000, hex: "#001C59"),
+            accentPrimarySoft: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentPrimaryTint: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentRecordGreen: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.901961, hex: "#374151E6"),
+            accentRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            accentRoutePrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentSecondary: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            accentSecondarySoft: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 0.141176, hex: "#9A340024"),
+            accentTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            statusDangerSoft: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            statusOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            statusOkSoft: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            statusWarn: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            statusWarnSoft: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            hudClimbHigh: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudClimbLow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudClimbMed: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudMetricAccent: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            hudTimerAccent: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            wearOkTint: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            wearOverdue: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOverdueTint: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            wearSoon: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            wearSoonTint: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            mapBridgeCasing: TvColorRGBA(red: 0.392157, green: 0.454902, blue: 0.545098, alpha: 1.000000, hex: "#64748B"),
+            mapBuilding: TvColorRGBA(red: 0.847059, green: 0.874510, blue: 0.909804, alpha: 1.000000, hex: "#D8DFE8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.682353, green: 0.725490, blue: 0.780392, alpha: 1.000000, hex: "#AEB9C7"),
+            mapContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapCycleway: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapForest: TvColorRGBA(red: 0.784314, green: 0.874510, blue: 0.788235, alpha: 1.000000, hex: "#C8DFC9"),
+            mapFrontierHalo: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            mapFrontierStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.941176, blue: 0.886275, alpha: 1.000000, hex: "#E2F0E2"),
+            mapGround: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLabelHalo: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.960784, hex: "#FFFFFFF5"),
+            mapLabelPark: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapLabelPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapLabelSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelTransit: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelWater: TvColorRGBA(red: 0.000000, green: 0.239216, blue: 0.450980, alpha: 1.000000, hex: "#003D73"),
+            mapLand: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.909804, green: 0.925490, blue: 0.949020, alpha: 1.000000, hex: "#E8ECF2"),
+            mapLanduseResidential: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.964706, alpha: 1.000000, hex: "#EFF2F6"),
+            mapPark: TvColorRGBA(red: 0.862745, green: 0.921569, blue: 0.862745, alpha: 1.000000, hex: "#DCEBDC"),
+            mapPath: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
+            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPinFill: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPlannedRoute: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapPrivacyZone: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.160784, hex: "#004D3329"),
+            mapRail: TvColorRGBA(red: 0.482353, green: 0.521569, blue: 0.580392, alpha: 1.000000, hex: "#7B8594"),
+            mapReliefContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapReliefHighlight: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.301961, hex: "#FFFFFF4D"),
+            mapReliefShadow: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.141176, hex: "#37415124"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 0.101961, hex: "#CBD5E11A"),
+            mapRoadCasing: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.803922, alpha: 1.000000, hex: "#B4BFCD"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMajor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.898039, green: 0.913725, blue: 0.941176, alpha: 1.000000, hex: "#E5E9F0"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.760784, green: 0.796078, blue: 0.839216, alpha: 1.000000, hex: "#C2CBD6"),
+            mapRoadMotorway: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.580392, green: 0.639216, blue: 0.721569, alpha: 1.000000, hex: "#94A3B8"),
+            mapRoadPrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.639216, green: 0.694118, blue: 0.760784, alpha: 1.000000, hex: "#A3B1C2"),
+            mapRoadService: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 0.749020, hex: "#EEF1F6BF"),
+            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRouteHighlight: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapRouteStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapSand: TvColorRGBA(red: 0.941176, green: 0.937255, blue: 0.905882, alpha: 1.000000, hex: "#F0EFE7"),
+            mapTrack: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapTrackActive: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapWater: TvColorRGBA(red: 0.701961, green: 0.831373, blue: 0.941176, alpha: 1.000000, hex: "#B3D4F0"),
+            mapWaterStroke: TvColorRGBA(red: 0.474510, green: 0.705882, blue: 0.886275, alpha: 1.000000, hex: "#79B4E2")
+        ),
+        metrics: .standard,
+        typography: .standard,
+        elevation: TvElevationTokens(
+            dock: TvElevationStyleToken(
+                figmaStyle: "Elevation/Dock",
+                offsetX: 0.0,
+                offsetY: -4.0,
+                blurRadius: 28.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            floatingControl: TvElevationStyleToken(
+                figmaStyle: "Elevation/FloatingControl",
+                offsetX: 0.0,
+                offsetY: 4.0,
+                blurRadius: 16.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            cardSubtle: TvElevationStyleToken(
+                figmaStyle: "Elevation/CardSubtle",
+                offsetX: 0.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 1.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            )
+        ),
+        hexInteriorOpacity: 0.0,
+        routeWidth: 5.5,
+        routeCasingWidth: 10.0,
+        routeSolid: true
+    )
+
+    public static let obsidianLight = TvTheme(
+        preset: .obsidian,
+        mode: .atlasLight,
+        isDarkAppearance: false,
+        rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceBase: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceCanvas: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceElevated: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.780392, hex: "#FFFFFFC7"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.090196, hex: "#0D111717"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.921569, hex: "#FFFFFFEB"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.090196, hex: "#0D111717"),
+            surfaceHudBase: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
+            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceInversePill: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceScrim: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.360784, hex: "#0D11175C"),
+            surfaceSunken: TvColorRGBA(red: 0.921569, green: 0.941176, blue: 0.960784, alpha: 1.000000, hex: "#EBF0F5"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
+            borderControl: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.160784, hex: "#0D111729"),
+            borderFocus: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            borderSeparator: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
+            borderStrong: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.160784, hex: "#0D111729"),
+            borderSubtle: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
+            inkDisabled: TvColorRGBA(red: 0.596078, green: 0.635294, blue: 0.701961, alpha: 1.000000, hex: "#98A2B3"),
+            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkMuted: TvColorRGBA(red: 0.388235, green: 0.427451, blue: 0.494118, alpha: 1.000000, hex: "#636D7E"),
+            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkPrimary: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            inkSecondary: TvColorRGBA(red: 0.278431, green: 0.329412, blue: 0.403922, alpha: 1.000000, hex: "#475467"),
+            inkTertiary: TvColorRGBA(red: 0.388235, green: 0.427451, blue: 0.494118, alpha: 1.000000, hex: "#636D7E"),
+            accentAmber: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            accentAmberBorder: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            accentAmberInk: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            accentFogGlow: TvColorRGBA(red: 0.878431, green: 0.352941, blue: 0.133333, alpha: 0.200000, hex: "#E05A2233"),
+            accentPrimary: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.000000, green: 0.239216, blue: 0.721569, alpha: 1.000000, hex: "#003DB8"),
+            accentPrimarySoft: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 0.109804, hex: "#0052E61C"),
+            accentPrimaryTint: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 0.109804, hex: "#0052E61C"),
+            accentRecordGreen: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.392157, green: 0.454902, blue: 0.545098, alpha: 0.721569, hex: "#64748BB8"),
+            accentRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.949020, hex: "#FFFFFFF2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            accentSecondary: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 1.000000, hex: "#C94612"),
+            accentSecondarySoft: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 0.121569, hex: "#C946121F"),
+            accentTimerRed: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            statusDangerSoft: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 0.121569, hex: "#C81E321F"),
+            statusOk: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            statusOkSoft: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.121569, hex: "#0E7A551F"),
+            statusWarn: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            statusWarnSoft: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 0.129412, hex: "#B25E0921"),
+            hudClimbHigh: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            hudClimbLow: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            hudClimbMed: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudMetricAccent: TvColorRGBA(red: 0.788235, green: 0.274510, blue: 0.070588, alpha: 1.000000, hex: "#C94612"),
+            hudTimerAccent: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            hudTimerRed: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            wearOk: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 1.000000, hex: "#0E7A55"),
+            wearOkTint: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.121569, hex: "#0E7A551F"),
+            wearOverdue: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 1.000000, hex: "#C81E32"),
+            wearOverdueTint: TvColorRGBA(red: 0.784314, green: 0.117647, blue: 0.196078, alpha: 0.121569, hex: "#C81E321F"),
+            wearSoon: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 1.000000, hex: "#B25E09"),
+            wearSoonTint: TvColorRGBA(red: 0.698039, green: 0.368627, blue: 0.035294, alpha: 0.129412, hex: "#B25E0921"),
+            mapBridgeCasing: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.807843, alpha: 1.000000, hex: "#B4BFCE"),
+            mapBuilding: TvColorRGBA(red: 0.890196, green: 0.909804, blue: 0.937255, alpha: 1.000000, hex: "#E3E8EF"),
+            mapBuildingOutline: TvColorRGBA(red: 0.803922, green: 0.835294, blue: 0.878431, alpha: 1.000000, hex: "#CDD5E0"),
+            mapContour: TvColorRGBA(red: 0.552941, green: 0.600000, blue: 0.682353, alpha: 0.478431, hex: "#8D99AE7A"),
+            mapCorridorStroke: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapCycleway: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.850980, hex: "#0E7A55D9"),
+            mapFog: TvColorRGBA(red: 0.811765, green: 0.847059, blue: 0.894118, alpha: 0.639216, hex: "#CFD8E4A3"),
+            mapFogFill: TvColorRGBA(red: 0.811765, green: 0.847059, blue: 0.894118, alpha: 0.639216, hex: "#CFD8E4A3"),
+            mapFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            mapForest: TvColorRGBA(red: 0.796078, green: 0.886275, blue: 0.819608, alpha: 1.000000, hex: "#CBE2D1"),
+            mapFrontierHalo: TvColorRGBA(red: 0.878431, green: 0.352941, blue: 0.133333, alpha: 0.200000, hex: "#E05A2233"),
+            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.921569, hex: "#D9531EEB"),
+            mapGrass: TvColorRGBA(red: 0.890196, green: 0.941176, blue: 0.898039, alpha: 1.000000, hex: "#E3F0E5"),
+            mapGround: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.968627, alpha: 1.000000, hex: "#F2F4F7"),
+            mapLabelHalo: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 0.921569, hex: "#F5F7FAEB"),
+            mapLabelPark: TvColorRGBA(red: 0.054902, green: 0.400000, blue: 0.278431, alpha: 1.000000, hex: "#0E6647"),
+            mapLabelPrimary: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.160784, alpha: 1.000000, hex: "#161E29"),
+            mapLabelSecondary: TvColorRGBA(red: 0.294118, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4B586B"),
+            mapLabelTransit: TvColorRGBA(red: 0.243137, green: 0.298039, blue: 0.376471, alpha: 1.000000, hex: "#3E4C60"),
+            mapLabelWater: TvColorRGBA(red: 0.086275, green: 0.305882, blue: 0.478431, alpha: 1.000000, hex: "#164E7A"),
+            mapLand: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.968627, alpha: 1.000000, hex: "#F2F4F7"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.898039, green: 0.913725, blue: 0.941176, alpha: 1.000000, hex: "#E5E9F0"),
+            mapLanduseResidential: TvColorRGBA(red: 0.917647, green: 0.933333, blue: 0.952941, alpha: 1.000000, hex: "#EAEEF3"),
+            mapPark: TvColorRGBA(red: 0.862745, green: 0.925490, blue: 0.878431, alpha: 1.000000, hex: "#DCECE0"),
+            mapPath: TvColorRGBA(red: 0.611765, green: 0.658824, blue: 0.721569, alpha: 1.000000, hex: "#9CA8B8"),
+            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPinFill: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPlannedRoute: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapPrivacyZone: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.160784, hex: "#0E7A5529"),
+            mapRail: TvColorRGBA(red: 0.658824, green: 0.701961, blue: 0.760784, alpha: 1.000000, hex: "#A8B3C2"),
+            mapReliefContour: TvColorRGBA(red: 0.552941, green: 0.600000, blue: 0.682353, alpha: 0.478431, hex: "#8D99AE7A"),
+            mapReliefHighlight: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.258824, hex: "#FFFFFF42"),
+            mapReliefShadow: TvColorRGBA(red: 0.356863, green: 0.400000, blue: 0.470588, alpha: 0.121569, hex: "#5B66781F"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 0.121569, hex: "#CBD5E11F"),
+            mapRoadCasing: TvColorRGBA(red: 0.847059, green: 0.878431, blue: 0.917647, alpha: 1.000000, hex: "#D8E0EA"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMajor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.992157, alpha: 1.000000, hex: "#FAFBFD"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.905882, blue: 0.933333, alpha: 1.000000, hex: "#E2E7EE"),
+            mapRoadMotorway: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 1.000000, hex: "#CBD5E1"),
+            mapRoadPrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.827451, green: 0.862745, blue: 0.901961, alpha: 1.000000, hex: "#D3DCE6"),
+            mapRoadService: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 0.749020, hex: "#F5F7FABF"),
+            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.949020, hex: "#FFFFFFF2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapRouteStroke: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.925490, blue: 0.890196, alpha: 1.000000, hex: "#EFECE3"),
+            mapTrack: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            mapTrackActive: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
+            mapWater: TvColorRGBA(red: 0.788235, green: 0.874510, blue: 0.949020, alpha: 1.000000, hex: "#C9DFF2"),
+            mapWaterStroke: TvColorRGBA(red: 0.552941, green: 0.705882, blue: 0.847059, alpha: 1.000000, hex: "#8DB4D8")
+        ),
+        metrics: .standard,
+        typography: .standard,
+        elevation: TvElevationTokens(
+            dock: TvElevationStyleToken(
+                figmaStyle: "Elevation/Dock",
+                offsetX: 0.0,
+                offsetY: -4.0,
+                blurRadius: 28.0,
+                opacity: 0.11,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            floatingControl: TvElevationStyleToken(
+                figmaStyle: "Elevation/FloatingControl",
+                offsetX: 0.0,
+                offsetY: 4.0,
+                blurRadius: 16.0,
+                opacity: 0.09,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            cardSubtle: TvElevationStyleToken(
+                figmaStyle: "Elevation/CardSubtle",
+                offsetX: 0.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.05,
+                sunlightBorderWidth: 1.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            )
+        ),
+        hexInteriorOpacity: 0.0,
+        routeWidth: 5.5,
+        routeCasingWidth: 10.0,
+        routeSolid: true
+    )
+
+    public static let obsidianDark = TvTheme(
+        preset: .obsidian,
+        mode: .atlasDark,
+        isDarkAppearance: true,
+        rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCanvas: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceDock: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceElevated: TvColorRGBA(red: 0.094118, green: 0.117647, blue: 0.164706, alpha: 1.000000, hex: "#181E2A"),
+            surfaceGlass: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 0.780392, hex: "#11151EC7"),
+            surfaceGlassBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.180392, hex: "#FFFFFF2E"),
+            surfaceGlassStroke: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.109804, hex: "#FFFFFF1C"),
+            surfaceHudBase: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            surfaceHudCard: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceInversePill: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            surfacePrimary: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
+            surfaceScrim: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.639216, hex: "#020408A3"),
+            surfaceSunken: TvColorRGBA(red: 0.050980, green: 0.062745, blue: 0.090196, alpha: 1.000000, hex: "#0D1017"),
+            borderAtlasSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderFocus: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            borderStrong: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
+            inkDisabled: TvColorRGBA(red: 0.305882, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4E586B"),
+            inkInverse: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            inkMuted: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            inkOnAccent: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            inkPrimary: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            inkSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            inkTertiary: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
+            accentAmber: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberBorder: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            accentAmberInk: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            accentAmberTint: TvColorRGBA(red: 0.176471, green: 0.133333, blue: 0.050980, alpha: 1.000000, hex: "#2D220D"),
+            accentCobaltTint: TvColorRGBA(red: 0.062745, green: 0.117647, blue: 0.219608, alpha: 1.000000, hex: "#101E38"),
+            accentCorridor: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            accentFogGlow: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            accentPrimary: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.227451, green: 0.501961, blue: 0.921569, alpha: 1.000000, hex: "#3A80EB"),
+            accentPrimarySoft: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentPrimaryTint: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 0.149020, hex: "#4F95FF26"),
+            accentRecordGreen: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.129412, alpha: 1.000000, hex: "#0F2921"),
+            accentRouteAlt: TvColorRGBA(red: 0.392157, green: 0.470588, blue: 0.588235, alpha: 0.749020, hex: "#647896BF"),
+            accentRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            accentRoutePrimary: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            accentSecondary: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            accentSecondarySoft: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.141176, hex: "#2DD4BF24"),
+            accentTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            accentTimerRedTint: TvColorRGBA(red: 0.196078, green: 0.082353, blue: 0.109804, alpha: 1.000000, hex: "#32151C"),
+            statusDanger: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            statusDangerSoft: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            statusOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            statusOkSoft: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            statusWarn: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            statusWarnSoft: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            hudClimbHigh: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudClimbLow: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudClimbMed: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            hudManeuverArrow: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudManeuverBg: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            hudManeuverInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            hudMetricAccent: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
+            hudTimerAccent: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            hudTimerRed: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOk: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            wearOkTint: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.141176, hex: "#34D39924"),
+            wearOverdue: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 1.000000, hex: "#FB7185"),
+            wearOverdueTint: TvColorRGBA(red: 0.984314, green: 0.443137, blue: 0.521569, alpha: 0.149020, hex: "#FB718526"),
+            wearSoon: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 1.000000, hex: "#FBBF24"),
+            wearSoonTint: TvColorRGBA(red: 0.984314, green: 0.749020, blue: 0.141176, alpha: 0.149020, hex: "#FBBF2426"),
+            mapBridgeCasing: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.054902, alpha: 1.000000, hex: "#06080E"),
+            mapBuilding: TvColorRGBA(red: 0.086275, green: 0.109804, blue: 0.152941, alpha: 1.000000, hex: "#161C27"),
+            mapBuildingOutline: TvColorRGBA(red: 0.149020, green: 0.188235, blue: 0.258824, alpha: 0.650980, hex: "#263042A6"),
+            mapContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.701961, hex: "#2DD4BFB3"),
+            mapFog: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFill: TvColorRGBA(red: 0.015686, green: 0.023529, blue: 0.039216, alpha: 0.760784, hex: "#04060AC2"),
+            mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapForest: TvColorRGBA(red: 0.058824, green: 0.109804, blue: 0.094118, alpha: 1.000000, hex: "#0F1C18"),
+            mapFrontierHalo: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.239216, hex: "#2DD4BF3D"),
+            mapFrontierStroke: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.901961, hex: "#2DD4BFE6"),
+            mapGrass: TvColorRGBA(red: 0.074510, green: 0.141176, blue: 0.121569, alpha: 1.000000, hex: "#13241F"),
+            mapGround: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLabelHalo: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.921569, hex: "#090B10EB"),
+            mapLabelPark: TvColorRGBA(red: 0.368627, green: 0.831373, blue: 0.658824, alpha: 1.000000, hex: "#5ED4A8"),
+            mapLabelPrimary: TvColorRGBA(red: 0.901961, green: 0.925490, blue: 0.960784, alpha: 1.000000, hex: "#E6ECF5"),
+            mapLabelSecondary: TvColorRGBA(red: 0.603922, green: 0.647059, blue: 0.721569, alpha: 1.000000, hex: "#9AA5B8"),
+            mapLabelTransit: TvColorRGBA(red: 0.650980, green: 0.705882, blue: 0.788235, alpha: 1.000000, hex: "#A6B4C9"),
+            mapLabelWater: TvColorRGBA(red: 0.462745, green: 0.737255, blue: 0.937255, alpha: 1.000000, hex: "#76BCEF"),
+            mapLand: TvColorRGBA(red: 0.054902, green: 0.070588, blue: 0.101961, alpha: 1.000000, hex: "#0E121A"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.062745, green: 0.078431, blue: 0.113725, alpha: 1.000000, hex: "#10141D"),
+            mapLanduseResidential: TvColorRGBA(red: 0.066667, green: 0.086275, blue: 0.125490, alpha: 1.000000, hex: "#111620"),
+            mapPark: TvColorRGBA(red: 0.070588, green: 0.129412, blue: 0.113725, alpha: 1.000000, hex: "#12211D"),
+            mapPath: TvColorRGBA(red: 0.172549, green: 0.227451, blue: 0.282353, alpha: 1.000000, hex: "#2C3A48"),
+            mapPinBorder: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapPinFill: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
+            mapPinInk: TvColorRGBA(red: 0.023529, green: 0.062745, blue: 0.129412, alpha: 1.000000, hex: "#061021"),
+            mapPlannedRoute: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapPrivacyZone: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.180392, hex: "#2DD4BF2E"),
+            mapRail: TvColorRGBA(red: 0.168627, green: 0.207843, blue: 0.282353, alpha: 1.000000, hex: "#2B3548"),
+            mapReliefContour: TvColorRGBA(red: 0.200000, green: 0.270588, blue: 0.388235, alpha: 0.549020, hex: "#3345638C"),
+            mapReliefHighlight: TvColorRGBA(red: 0.278431, green: 0.364706, blue: 0.521569, alpha: 0.141176, hex: "#475D8524"),
+            mapReliefShadow: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.321569, hex: "#02040852"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.137255, green: 0.196078, blue: 0.301961, alpha: 0.141176, hex: "#23324D24"),
+            mapRoadCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadFill: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMajor: TvColorRGBA(red: 0.145098, green: 0.176471, blue: 0.239216, alpha: 1.000000, hex: "#252D3D"),
+            mapRoadMinor: TvColorRGBA(red: 0.101961, green: 0.125490, blue: 0.176471, alpha: 1.000000, hex: "#1A202D"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.047059, green: 0.062745, blue: 0.094118, alpha: 1.000000, hex: "#0C1018"),
+            mapRoadMotorway: TvColorRGBA(red: 0.180392, green: 0.219608, blue: 0.301961, alpha: 1.000000, hex: "#2E384D"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.043137, green: 0.058824, blue: 0.090196, alpha: 1.000000, hex: "#0B0F17"),
+            mapRoadPrimary: TvColorRGBA(red: 0.164706, green: 0.203922, blue: 0.278431, alpha: 1.000000, hex: "#2A3447"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadService: TvColorRGBA(red: 0.082353, green: 0.101961, blue: 0.149020, alpha: 0.690196, hex: "#151A26B0"),
+            mapRouteCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 0.949020, hex: "#090B10F2"),
+            mapRouteHighlight: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapRouteStroke: TvColorRGBA(red: 0.360784, green: 0.627451, blue: 1.000000, alpha: 1.000000, hex: "#5CA0FF"),
+            mapSand: TvColorRGBA(red: 0.101961, green: 0.117647, blue: 0.149020, alpha: 1.000000, hex: "#1A1E26"),
+            mapTrack: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapTrackActive: TvColorRGBA(red: 0.952941, green: 0.964706, blue: 0.980392, alpha: 1.000000, hex: "#F3F6FA"),
+            mapWater: TvColorRGBA(red: 0.050980, green: 0.109804, blue: 0.180392, alpha: 1.000000, hex: "#0D1C2E"),
+            mapWaterStroke: TvColorRGBA(red: 0.105882, green: 0.211765, blue: 0.329412, alpha: 1.000000, hex: "#1B3654")
+        ),
+        metrics: .standard,
+        typography: .standard,
+        elevation: TvElevationTokens(
+            dock: TvElevationStyleToken(
+                figmaStyle: "Elevation/Dock",
+                offsetX: 0.0,
+                offsetY: -4.0,
+                blurRadius: 28.0,
+                opacity: 0.48,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            floatingControl: TvElevationStyleToken(
+                figmaStyle: "Elevation/FloatingControl",
+                offsetX: 0.0,
+                offsetY: 4.0,
+                blurRadius: 16.0,
+                opacity: 0.42,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            cardSubtle: TvElevationStyleToken(
+                figmaStyle: "Elevation/CardSubtle",
+                offsetX: 0.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 1.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            )
+        ),
+        hexInteriorOpacity: 0.0,
+        routeWidth: 5.5,
+        routeCasingWidth: 10.0,
+        routeSolid: true
+    )
+
+    public static let obsidianSunlightHud = TvTheme(
+        preset: .obsidian,
+        mode: .sunlightHud,
+        isDarkAppearance: false,
+        rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceAtlasDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceCanvas: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceElevated: TvColorRGBA(red: 0.949020, green: 0.956863, blue: 0.972549, alpha: 1.000000, hex: "#F2F4F8"),
+            surfaceGlass: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.980392, hex: "#FFFFFFFA"),
+            surfaceGlassBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
+            surfaceGlassSpecular: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.000000, hex: "#FFFFFF00"),
+            surfaceGlassStroke: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.239216, hex: "#0000003D"),
+            surfaceHudBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceHudCard: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceInversePill: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            surfaceScrim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.549020, hex: "#0000008C"),
+            surfaceSunken: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 1.000000, hex: "#EEF1F6"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            borderControl: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderFocus: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            borderSeparator: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            borderStrong: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
+            inkDisabled: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
+            inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkMuted: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
+            inkOnAccent: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            inkPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            inkSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            inkTertiary: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
+            accentAmber: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            accentAmberBorder: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberInk: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            accentAmberTint: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.905882, alpha: 1.000000, hex: "#FCEEE7"),
+            accentCobaltTint: TvColorRGBA(red: 0.901961, green: 0.937255, blue: 0.988235, alpha: 1.000000, hex: "#E6EFFC"),
+            accentCorridor: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentFogGlow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            accentPrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentPrimaryPressed: TvColorRGBA(red: 0.000000, green: 0.109804, blue: 0.349020, alpha: 1.000000, hex: "#001C59"),
+            accentPrimarySoft: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentPrimaryTint: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.141176, hex: "#002A8024"),
+            accentRecordGreen: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            accentRecordGreenTint: TvColorRGBA(red: 0.898039, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#E5F3EE"),
+            accentRouteAlt: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.901961, hex: "#374151E6"),
+            accentRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            accentRoutePrimary: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            accentSecondary: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            accentSecondarySoft: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 0.141176, hex: "#9A340024"),
+            accentTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            accentTimerRedTint: TvColorRGBA(red: 0.984314, green: 0.909804, blue: 0.921569, alpha: 1.000000, hex: "#FBE8EB"),
+            statusDanger: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            statusDangerSoft: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            statusOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            statusOkSoft: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            statusWarn: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            statusWarnSoft: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            hudClimbHigh: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudClimbLow: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudClimbMed: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            hudManeuverArrow: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudManeuverBg: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            hudManeuverInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            hudMetricAccent: TvColorRGBA(red: 0.603922, green: 0.203922, blue: 0.000000, alpha: 1.000000, hex: "#9A3400"),
+            hudTimerAccent: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            hudTimerRed: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOk: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            wearOkTint: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.141176, hex: "#004D3324"),
+            wearOverdue: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 1.000000, hex: "#7A0012"),
+            wearOverdueTint: TvColorRGBA(red: 0.478431, green: 0.000000, blue: 0.070588, alpha: 0.141176, hex: "#7A001224"),
+            wearSoon: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 1.000000, hex: "#7C3F00"),
+            wearSoonTint: TvColorRGBA(red: 0.486275, green: 0.247059, blue: 0.000000, alpha: 0.149020, hex: "#7C3F0026"),
+            mapBridgeCasing: TvColorRGBA(red: 0.392157, green: 0.454902, blue: 0.545098, alpha: 1.000000, hex: "#64748B"),
+            mapBuilding: TvColorRGBA(red: 0.847059, green: 0.874510, blue: 0.909804, alpha: 1.000000, hex: "#D8DFE8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.682353, green: 0.725490, blue: 0.780392, alpha: 1.000000, hex: "#AEB9C7"),
+            mapContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapCorridorStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapCycleway: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
+            mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapForest: TvColorRGBA(red: 0.784314, green: 0.874510, blue: 0.788235, alpha: 1.000000, hex: "#C8DFC9"),
+            mapFrontierHalo: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 0.180392, hex: "#002A802E"),
+            mapFrontierStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.941176, blue: 0.886275, alpha: 1.000000, hex: "#E2F0E2"),
+            mapGround: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLabelHalo: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.960784, hex: "#FFFFFFF5"),
+            mapLabelPark: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 1.000000, hex: "#004D33"),
+            mapLabelPrimary: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapLabelSecondary: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelTransit: TvColorRGBA(red: 0.117647, green: 0.141176, blue: 0.180392, alpha: 1.000000, hex: "#1E242E"),
+            mapLabelWater: TvColorRGBA(red: 0.000000, green: 0.239216, blue: 0.450980, alpha: 1.000000, hex: "#003D73"),
+            mapLand: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.909804, green: 0.925490, blue: 0.949020, alpha: 1.000000, hex: "#E8ECF2"),
+            mapLanduseResidential: TvColorRGBA(red: 0.937255, green: 0.949020, blue: 0.964706, alpha: 1.000000, hex: "#EFF2F6"),
+            mapPark: TvColorRGBA(red: 0.862745, green: 0.921569, blue: 0.862745, alpha: 1.000000, hex: "#DCEBDC"),
+            mapPath: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
+            mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPinFill: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapPlannedRoute: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapPrivacyZone: TvColorRGBA(red: 0.000000, green: 0.301961, blue: 0.200000, alpha: 0.160784, hex: "#004D3329"),
+            mapRail: TvColorRGBA(red: 0.482353, green: 0.521569, blue: 0.580392, alpha: 1.000000, hex: "#7B8594"),
+            mapReliefContour: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 0.549020, hex: "#6B72808C"),
+            mapReliefHighlight: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.301961, hex: "#FFFFFF4D"),
+            mapReliefShadow: TvColorRGBA(red: 0.215686, green: 0.254902, blue: 0.317647, alpha: 0.141176, hex: "#37415124"),
+            mapReliefTintHigh: TvColorRGBA(red: 0.796078, green: 0.835294, blue: 0.882353, alpha: 0.101961, hex: "#CBD5E11A"),
+            mapRoadCasing: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.803922, alpha: 1.000000, hex: "#B4BFCD"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMajor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.898039, green: 0.913725, blue: 0.941176, alpha: 1.000000, hex: "#E5E9F0"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.760784, green: 0.796078, blue: 0.839216, alpha: 1.000000, hex: "#C2CBD6"),
+            mapRoadMotorway: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.580392, green: 0.639216, blue: 0.721569, alpha: 1.000000, hex: "#94A3B8"),
+            mapRoadPrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.639216, green: 0.694118, blue: 0.760784, alpha: 1.000000, hex: "#A3B1C2"),
+            mapRoadService: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 0.749020, hex: "#EEF1F6BF"),
+            mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRouteHighlight: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapRouteStroke: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
+            mapSand: TvColorRGBA(red: 0.941176, green: 0.937255, blue: 0.905882, alpha: 1.000000, hex: "#F0EFE7"),
+            mapTrack: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapTrackActive: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            mapWater: TvColorRGBA(red: 0.701961, green: 0.831373, blue: 0.941176, alpha: 1.000000, hex: "#B3D4F0"),
+            mapWaterStroke: TvColorRGBA(red: 0.474510, green: 0.705882, blue: 0.886275, alpha: 1.000000, hex: "#79B4E2")
+        ),
+        metrics: .standard,
+        typography: .standard,
+        elevation: TvElevationTokens(
+            dock: TvElevationStyleToken(
+                figmaStyle: "Elevation/Dock",
+                offsetX: 0.0,
+                offsetY: -4.0,
+                blurRadius: 28.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            floatingControl: TvElevationStyleToken(
+                figmaStyle: "Elevation/FloatingControl",
+                offsetX: 0.0,
+                offsetY: 4.0,
+                blurRadius: 16.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 2.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            ),
+            cardSubtle: TvElevationStyleToken(
+                figmaStyle: "Elevation/CardSubtle",
+                offsetX: 0.0,
+                offsetY: 2.0,
+                blurRadius: 12.0,
+                opacity: 0.00,
+                sunlightBorderWidth: 1.0,
+                shadowColor: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117")
+            )
+        ),
+        hexInteriorOpacity: 0.0,
+        routeWidth: 5.5,
+        routeCasingWidth: 10.0,
+        routeSolid: true
+    )
+
+    public static var alabaster: TvTheme { alabasterLight }
+    public static var alpine: TvTheme { alpineLight }
+    public static var obsidian: TvTheme { obsidianDark }
+
+    // Backward-compatible TraVerse 2.0 preset aliases (Cube -> Alabaster, Horizon -> Alpine, Vice -> Obsidian)
+    public static var cube: TvTheme { alabasterLight }
+    public static var cubeLight: TvTheme { alabasterLight }
+    public static var cubeDark: TvTheme { alabasterDark }
+    public static var cubeSunlightHud: TvTheme { alabasterSunlightHud }
+    public static var horizon: TvTheme { alpineLight }
+    public static var horizonLight: TvTheme { alpineLight }
+    public static var horizonDark: TvTheme { alpineDark }
+    public static var horizonSunlightHud: TvTheme { alpineSunlightHud }
+    public static var vice: TvTheme { obsidianDark }
+    public static var viceLight: TvTheme { obsidianLight }
+    public static var viceDark: TvTheme { obsidianDark }
+    public static var viceSunlightHud: TvTheme { obsidianSunlightHud }
 
     public static func resolve(_ mode: TvThemeMode) -> TvTheme {
         switch mode {
@@ -4210,15 +5096,15 @@ public struct TvTheme: Sendable, Equatable {
     public static func resolve(preset: TvVisualPreset, mode: TvThemeMode? = nil) -> TvTheme {
         let resolvedMode = mode ?? preset.defaultMode
         switch (preset, resolvedMode) {
-        case (.cube, .atlasLight): return .cubeLight
-        case (.cube, .atlasDark): return .cubeDark
-        case (.cube, .sunlightHud): return .cubeSunlightHud
-        case (.horizon, .atlasLight): return .horizonLight
-        case (.horizon, .atlasDark): return .horizonDark
-        case (.horizon, .sunlightHud): return .horizonSunlightHud
-        case (.vice, .atlasLight): return .viceLight
-        case (.vice, .atlasDark): return .viceDark
-        case (.vice, .sunlightHud): return .viceSunlightHud
+        case (.alabaster, .atlasLight): return .alabasterLight
+        case (.alabaster, .atlasDark): return .alabasterDark
+        case (.alabaster, .sunlightHud): return .alabasterSunlightHud
+        case (.alpine, .atlasLight): return .alpineLight
+        case (.alpine, .atlasDark): return .alpineDark
+        case (.alpine, .sunlightHud): return .alpineSunlightHud
+        case (.obsidian, .atlasLight): return .obsidianLight
+        case (.obsidian, .atlasDark): return .obsidianDark
+        case (.obsidian, .sunlightHud): return .obsidianSunlightHud
         }
     }
 }

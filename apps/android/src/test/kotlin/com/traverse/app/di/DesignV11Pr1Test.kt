@@ -301,26 +301,26 @@ class DesignV11Pr1Test {
     }
 
     @Test
-    fun offlineAtlasStyleUsesC1TopoPaperAndAmberTokensInLightAndDark() {
+    fun offlineAtlasStyleUsesCartography30MineralTokensInLightAndDark() {
         val fakeTiles = File("/tmp/basemap.pmtiles")
-        val dayJson = offlineStyle(fakeTiles, TvTheme.AtlasLight, relief = false)
-        assertTrue(dayJson.contains("#F3EFE6"))
-        assertTrue(dayJson.contains("#C6E2BE"))
-        assertTrue(dayJson.contains("#8FC4EE"))
-        assertTrue(dayJson.contains("#5FA0D6"))
-        assertTrue(dayJson.contains("#C9C2B4"))
-        assertTrue(dayJson.contains("#147D3F"))
-        assertTrue(dayJson.contains("#D97706"))
+        val dayJson = offlineStyle(fakeTiles, TvTheme.Alabaster, relief = false)
+        assertTrue(dayJson.contains("#F2F4F7"))
+        assertTrue(dayJson.contains("#DCECE0"))
+        assertTrue(dayJson.contains("#CBE2D1"))
+        assertTrue(dayJson.contains("#C9DFF2"))
+        assertTrue(dayJson.contains("#CBD5E1"))
+        assertTrue(dayJson.contains("#0E7A55"))
+        assertTrue(dayJson.contains("#0052E6"))
         assertTrue(dayJson.contains("© OpenStreetMap contributors"))
 
-        val nightJson = offlineStyle(fakeTiles, TvTheme.AtlasDark, relief = false)
-        assertTrue(nightJson.contains("#121821"))
-        assertTrue(nightJson.contains("#173328"))
-        assertTrue(nightJson.contains("#102C49"))
-        assertTrue(nightJson.contains("#1D4D7B"))
-        assertTrue(nightJson.contains("#293445"))
-        assertTrue(nightJson.contains("#34D399"))
-        assertTrue(nightJson.contains("#FFB81C"))
+        val nightJson = offlineStyle(fakeTiles, TvTheme.Obsidian, relief = false)
+        assertTrue(nightJson.contains("#0E121A"))
+        assertTrue(nightJson.contains("#12211D"))
+        assertTrue(nightJson.contains("#0F1C18"))
+        assertTrue(nightJson.contains("#0D1C2E"))
+        assertTrue(nightJson.contains("#1B3654"))
+        assertTrue(nightJson.contains("#252D3D"))
+        assertTrue(nightJson.contains("#2DD4BF"))
     }
 
     @Test

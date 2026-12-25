@@ -26,16 +26,16 @@ enum class AppThemeSelection(
     val labelRu: String,
 ) {
     AUTO("AUTO", "Авто"),
-    CUBE("CUBE", "Cube"),
-    HORIZON("HORIZON", "Horizon"),
-    VICE("VICE", "Vice"),
+    ALABASTER("ALABASTER", "Alabaster"),
+    ALPINE("ALPINE", "Alpine"),
+    OBSIDIAN("OBSIDIAN", "Obsidian"),
     ;
 
     fun resolvePreset(isSystemDark: Boolean): TvVisualPreset = when (this) {
-        AUTO -> if (isSystemDark) TvVisualPreset.VICE else TvVisualPreset.CUBE
-        CUBE -> TvVisualPreset.CUBE
-        HORIZON -> TvVisualPreset.HORIZON
-        VICE -> TvVisualPreset.VICE
+        AUTO -> if (isSystemDark) TvVisualPreset.OBSIDIAN else TvVisualPreset.ALABASTER
+        ALABASTER -> TvVisualPreset.ALABASTER
+        ALPINE -> TvVisualPreset.ALPINE
+        OBSIDIAN -> TvVisualPreset.OBSIDIAN
     }
 
     fun resolvePresetAndMode(
@@ -48,9 +48,18 @@ enum class AppThemeSelection(
     }
 
     companion object {
+        // Backward-compatible TraVerse 2.0 aliases (Cube -> Alabaster, Horizon -> Alpine, Vice -> Obsidian)
+        val CUBE: AppThemeSelection get() = ALABASTER
+        val HORIZON: AppThemeSelection get() = ALPINE
+        val VICE: AppThemeSelection get() = OBSIDIAN
+
         fun fromStorageCode(raw: String?): AppThemeSelection {
-            val normalized = raw?.trim()?.uppercase() ?: return AUTO
-            return entries.firstOrNull { it.storageCode == normalized } ?: AUTO
+            return when (raw?.trim()?.uppercase()) {
+                "ALABASTER", "CUBE" -> ALABASTER
+                "ALPINE", "HORIZON" -> ALPINE
+                "OBSIDIAN", "VICE" -> OBSIDIAN
+                else -> AUTO
+            }
         }
     }
 }

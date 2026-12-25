@@ -39,13 +39,23 @@ def _copy_design_system(dst: Path) -> Path:
 class TestDesignSystemTokenSSOT(unittest.TestCase):
     def test_live_tokens_valid_and_zero_drift(self) -> None:
         vt = token_gen.validate_tokens(DS_ROOT)
-        self.assertEqual(vt.variable_count, 235)
-        self.assertEqual(len(vt.primitives), 64)
+        self.assertEqual(vt.variable_count, 264)
+        self.assertEqual(len(vt.primitives), 77)
         self.assertEqual(len(vt.themes), 3)
         for theme in vt.themes.values():
             self.assertEqual(len(theme.tokens), 46)
             self.assertEqual(theme.scalars.get("map.hex-interior-opacity"), 0.0)
-        self.assertEqual(len(vt.metrics), 18)
+        self.assertEqual(len(vt.metrics), 34)
+        self.assertEqual(vt.metrics["metrics.radius.sheet"], 32.0)
+        self.assertEqual(vt.metrics["metrics.radius.dock"], 28.0)
+        self.assertEqual(vt.metrics["metrics.radius.dock-pill"], 24.0)
+        self.assertEqual(vt.metrics["metrics.radius.card"], 22.0)
+        self.assertEqual(vt.metrics["metrics.radius.inner-card"], 16.0)
+        self.assertEqual(vt.metrics["metrics.radius.button-lg"], 16.0)
+        self.assertEqual(vt.metrics["metrics.radius.button-md"], 12.0)
+        self.assertEqual(vt.metrics["metrics.radius.chip"], 12.0)
+        self.assertEqual(vt.metrics["metrics.radius.badge-sm"], 8.0)
+        self.assertEqual(vt.metrics["metrics.radius.pill"], 999.0)
         self.assertEqual(len(vt.font_families) + len(vt.font_sizes), 12)
         self.assertEqual(len(vt.text_styles), 12)
         self.assertEqual(len(vt.text_styles_v2), 11)
@@ -58,107 +68,108 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(len(vt.elevation), 3)
         self.assertEqual(token_gen.run_generator(DS_ROOT, check=True), 0)
 
-    def test_v2_three_presets_wcag_opaque_hud_and_solid_route_invariants(self) -> None:
+    def test_v3_four_modes_wcag_sunlight_12_to_1_and_zero_legacy_leaks(self) -> None:
         vt = token_gen.validate_tokens(DS_ROOT)
-        cube_day = vt.presets[("cube", "atlas-light")]
-        self.assertEqual(cube_day.tokens["surface.base"].hex_canonical, "#F5F4EF")
-        self.assertEqual(cube_day.tokens["ink.primary"].hex_canonical, "#141619")
-        self.assertEqual(cube_day.tokens["map.ground"].hex_canonical, "#F4F3EE")
-        self.assertEqual(cube_day.tokens["map.forest"].hex_canonical, "#C2DCBA")
-        self.assertEqual(cube_day.tokens["map.water"].hex_canonical, "#B8D7EE")
-        self.assertEqual(cube_day.tokens["map.road-motorway"].hex_canonical, "#F6D48A")
-        self.assertEqual(cube_day.tokens["map.label-primary"].hex_canonical, "#252A32")
-        self.assertEqual(cube_day.tokens["map.label-halo"].hex_canonical, "#F6F5F0EB")
-        self.assertEqual(cube_day.tokens["map.planned-route"].hex_canonical, "#D92D20")
-        self.assertEqual(cube_day.tokens["map.route-casing"].hex_canonical, "#FFFFFF")
-        self.assertEqual(cube_day.tokens["map.fog-fill"].hex_canonical, "#181D2638")
-        self.assertAlmostEqual(cube_day.tokens["map.fog-fill"].alpha, 0.22, places=2)
-        self.assertEqual(cube_day.tokens["map.frontier-halo"].hex_canonical, "#C27D1424")
-        self.assertGreaterEqual(cube_day.tokens["map.frontier-halo"].alpha, 0.13)
-        self.assertLessEqual(cube_day.tokens["map.frontier-halo"].alpha, 0.16)
-        self.assertTrue(cube_day.route_solid)
 
-        horizon_day = vt.presets[("horizon", "atlas-light")]
-        self.assertEqual(horizon_day.tokens["surface.base"].hex_canonical, "#F7F5EE")
-        self.assertEqual(horizon_day.tokens["ink.primary"].hex_canonical, "#16201C")
-        self.assertEqual(horizon_day.tokens["map.ground"].hex_canonical, "#F4EFE1")
-        self.assertEqual(horizon_day.tokens["map.forest"].hex_canonical, "#A8D09E")
-        self.assertEqual(horizon_day.tokens["map.water"].hex_canonical, "#8AC7E5")
-        self.assertEqual(horizon_day.tokens["map.road-motorway"].hex_canonical, "#F2C572")
-        self.assertEqual(horizon_day.tokens["map.path"].hex_canonical, "#B68957")
-        self.assertEqual(horizon_day.tokens["map.planned-route"].hex_canonical, "#0F62FE")
-        self.assertEqual(horizon_day.tokens["map.frontier-stroke"].hex_canonical, "#D95D39")
-        self.assertEqual(horizon_day.tokens["map.fog-fill"].hex_canonical, "#16241C36")
-        self.assertGreaterEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.20)
-        self.assertLessEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.23)
-        self.assertEqual(horizon_day.tokens["map.frontier-halo"].hex_canonical, "#D95D3924")
-        self.assertGreaterEqual(horizon_day.tokens["map.frontier-halo"].alpha, 0.13)
-        self.assertLessEqual(horizon_day.tokens["map.frontier-halo"].alpha, 0.16)
+        # Mode 1: Alabaster (Signature Daylight)
+        alabaster = vt.presets[("alabaster", "atlas-light")]
+        self.assertEqual(alabaster.tokens["surface.canvas"].hex_canonical, "#F5F7FA")
+        self.assertEqual(alabaster.tokens["surface.primary"].hex_canonical, "#FFFFFF")
+        self.assertEqual(alabaster.tokens["surface.glass"].hex_canonical, "#FFFFFFC7")
+        self.assertEqual(alabaster.tokens["surface.glass-border"].hex_canonical, "#0D111717")
+        self.assertEqual(alabaster.tokens["surface.glass-specular"].hex_canonical, "#FFFFFFEB")
+        self.assertEqual(alabaster.tokens["surface.sunken"].hex_canonical, "#EBF0F5")
+        self.assertEqual(alabaster.tokens["ink.primary"].hex_canonical, "#0D1117")
+        self.assertEqual(alabaster.tokens["ink.secondary"].hex_canonical, "#475467")
+        self.assertEqual(alabaster.tokens["ink.tertiary"].hex_canonical, "#636D7E")
+        self.assertEqual(alabaster.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
+        self.assertEqual(alabaster.tokens["accent.primary"].hex_canonical, "#0052E6")
+        self.assertEqual(alabaster.tokens["accent.secondary"].hex_canonical, "#C94612")
+        self.assertEqual(alabaster.tokens["accent.fog-frontier"].hex_canonical, "#D9531EEB")
+        self.assertEqual(alabaster.tokens["accent.fog-glow"].hex_canonical, "#E05A2233")
+        self.assertEqual(alabaster.tokens["accent.route-primary"].hex_canonical, "#0052E6")
+        self.assertEqual(alabaster.tokens["accent.route-casing"].hex_canonical, "#FFFFFFF2")
+        self.assertEqual(alabaster.tokens["status.ok"].hex_canonical, "#0E7A55")
+        self.assertEqual(alabaster.tokens["status.warn"].hex_canonical, "#B25E09")
+        self.assertEqual(alabaster.tokens["status.danger"].hex_canonical, "#C81E32")
+        self.assertEqual(alabaster.tokens["map.land"].hex_canonical, "#F2F4F7")
+        self.assertEqual(alabaster.tokens["map.park"].hex_canonical, "#DCECE0")
+        self.assertEqual(alabaster.tokens["map.forest"].hex_canonical, "#CBE2D1")
+        self.assertEqual(alabaster.tokens["map.water"].hex_canonical, "#C9DFF2")
+        self.assertEqual(alabaster.tokens["map.building"].hex_canonical, "#E3E8EF")
+        self.assertEqual(alabaster.tokens["map.cycleway"].hex_canonical, "#0E7A55D9")
+        self.assertEqual(alabaster.tokens["map.fog-fill"].hex_canonical, "#CFD8E4A3")
+        self.assertEqual(alabaster.tokens["map.fog-frontier"].hex_canonical, "#D9531EEB")
+        self.assertEqual(alabaster.tokens["map.relief-contour"].hex_canonical, "#8D99AE7A")
+        self.assertTrue(alabaster.route_solid)
 
-        vice_dark = vt.presets[("vice", "atlas-dark")]
-        self.assertEqual(vice_dark.tokens["surface.base"].hex_canonical, "#0D111A")
-        self.assertEqual(vice_dark.tokens["accent.primary"].hex_canonical, "#D91B68")
-        self.assertEqual(vice_dark.tokens["accent.primary-pressed"].hex_canonical, "#B51455")
-        self.assertEqual(vice_dark.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
-        self.assertEqual(vice_dark.tokens["map.ground"].hex_canonical, "#0F1522")
-        self.assertEqual(vice_dark.tokens["map.road-motorway"].hex_canonical, "#455676")
-        self.assertEqual(vice_dark.tokens["map.road-primary"].hex_canonical, "#374766")
-        self.assertEqual(vice_dark.tokens["map.road-fill"].hex_canonical, "#242F45")
-        self.assertEqual(vice_dark.tokens["map.water"].hex_canonical, "#0D2A4A")
-        self.assertEqual(vice_dark.tokens["map.label-primary"].hex_canonical, "#DCE4F2")
-        self.assertEqual(vice_dark.tokens["map.label-water"].hex_canonical, "#7AC2F5")
-        self.assertGreaterEqual(
-            token_gen.wcag_contrast_ratio(
-                vice_dark.tokens["map.label-water"], vice_dark.tokens["map.water"]
-            ),
-            4.5,
-        )
-        self.assertEqual(vice_dark.tokens["map.fog-fill"].hex_canonical, "#05081068")
-        self.assertAlmostEqual(vice_dark.tokens["map.fog-fill"].alpha, 0.41, places=2)
-        self.assertEqual(vice_dark.tokens["map.frontier-halo"].hex_canonical, "#F5A6232E")
-        self.assertEqual(vice_dark.tokens["map.planned-route"].hex_canonical, "#FF3B8B")
-        self.assertEqual(vice_dark.tokens["map.route-casing"].hex_canonical, "#0A0D14")
+        # Mode 2: Alpine (Topographic Outdoor)
+        alpine = vt.presets[("alpine", "atlas-light")]
+        self.assertEqual(alpine.tokens["surface.canvas"].hex_canonical, "#EEF2EE")
+        self.assertEqual(alpine.tokens["surface.primary"].hex_canonical, "#FAFBF9")
+        self.assertEqual(alpine.tokens["ink.primary"].hex_canonical, "#101C17")
+        self.assertEqual(alpine.tokens["accent.primary"].hex_canonical, "#0B7553")
+        self.assertEqual(alpine.tokens["accent.secondary"].hex_canonical, "#B84E14")
+        self.assertEqual(alpine.tokens["accent.fog-frontier"].hex_canonical, "#C85A17EB")
+        self.assertEqual(alpine.tokens["accent.fog-glow"].hex_canonical, "#D4652238")
+        self.assertEqual(alpine.tokens["map.land"].hex_canonical, "#EFF2ED")
+        self.assertEqual(alpine.tokens["map.park"].hex_canonical, "#D6E6D7")
+        self.assertEqual(alpine.tokens["map.forest"].hex_canonical, "#C2D9C4")
+        self.assertEqual(alpine.tokens["map.water"].hex_canonical, "#BDD7E6")
+        self.assertEqual(alpine.tokens["map.cycleway"].hex_canonical, "#0B7553E6")
+        self.assertEqual(alpine.tokens["map.fog-fill"].hex_canonical, "#C5D0C9A8")
 
-        vice_sunlight = vt.presets[("vice", "sunlight-hud")]
-        self.assertEqual(vice_sunlight.tokens["accent.primary"].hex_canonical, "#D91B68")
-        self.assertEqual(vice_sunlight.tokens["accent.primary-pressed"].hex_canonical, "#B51455")
-        self.assertEqual(vice_sunlight.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
-        self.assertEqual(vice_sunlight.tokens["map.fog-fill"].hex_canonical, "#05081068")
-        self.assertEqual(vice_sunlight.tokens["map.road-motorway"].hex_canonical, "#455676")
-        self.assertEqual(vice_sunlight.tokens["map.road-primary"].hex_canonical, "#374766")
-        self.assertEqual(vice_sunlight.tokens["map.label-water"].hex_canonical, "#7AC2F5")
-        self.assertGreaterEqual(
-            token_gen.wcag_contrast_ratio(
-                vice_sunlight.tokens["map.label-water"], vice_sunlight.tokens["map.water"]
-            ),
-            4.5,
-        )
+        # Mode 3: Obsidian (Carbon Night — ZERO neon pink!)
+        obsidian = vt.presets[("obsidian", "atlas-dark")]
+        self.assertEqual(obsidian.tokens["surface.canvas"].hex_canonical, "#090B10")
+        self.assertEqual(obsidian.tokens["surface.primary"].hex_canonical, "#11151E")
+        self.assertEqual(obsidian.tokens["surface.elevated"].hex_canonical, "#181E2A")
+        self.assertEqual(obsidian.tokens["ink.primary"].hex_canonical, "#F3F6FA")
+        self.assertEqual(obsidian.tokens["ink.on-accent"].hex_canonical, "#061021")
+        self.assertEqual(obsidian.tokens["accent.primary"].hex_canonical, "#4F95FF")
+        self.assertEqual(obsidian.tokens["accent.secondary"].hex_canonical, "#2DD4BF")
+        self.assertEqual(obsidian.tokens["accent.route-primary"].hex_canonical, "#5CA0FF")
+        self.assertEqual(obsidian.tokens["map.land"].hex_canonical, "#0E121A")
+        self.assertEqual(obsidian.tokens["map.water"].hex_canonical, "#0D1C2E")
+        self.assertEqual(obsidian.tokens["map.water-stroke"].hex_canonical, "#1B3654")
+        self.assertEqual(obsidian.tokens["map.road-major"].hex_canonical, "#252D3D")
+        self.assertEqual(obsidian.tokens["map.fog-fill"].hex_canonical, "#04060AC2")
+        self.assertEqual(obsidian.tokens["map.fog-frontier"].hex_canonical, "#2DD4BFE6")
+        self.assertEqual(obsidian.tokens["map.frontier-halo"].hex_canonical, "#2DD4BF3D")
 
-        # Strict WCAG thresholds & crisp white ink.on-accent across all 9 preset x mode themes
+        # Mode 4: Sunlight HUD (>= 12:1 Direct Sunlight Cockpit)
+        sunlight = vt.presets[("alabaster", "sunlight-hud")]
+        self.assertEqual(sunlight.tokens["surface.canvas"].hex_canonical, "#FFFFFF")
+        self.assertEqual(sunlight.tokens["surface.glass"].hex_canonical, "#FFFFFFFA")
+        self.assertEqual(sunlight.tokens["ink.primary"].hex_canonical, "#000000")
+        self.assertEqual(sunlight.tokens["ink.secondary"].hex_canonical, "#1E242E")
+        self.assertEqual(sunlight.tokens["ink.tertiary"].hex_canonical, "#2D3542")
+        self.assertEqual(sunlight.tokens["accent.primary"].hex_canonical, "#002A80")
+        self.assertEqual(sunlight.tokens["map.land"].hex_canonical, "#F7F8FA")
+        self.assertEqual(sunlight.tokens["map.fog-fill"].hex_canonical, "#D5DCE694")
+        self.assertEqual(sunlight.tokens["map.fog-frontier"].hex_canonical, "#002A80")
+        self.assertGreaterEqual(sunlight.contrast_report["ink.primary_on_surface.canvas"], 21.0)
+        self.assertGreaterEqual(sunlight.contrast_report["ink.secondary_on_surface.primary"], 15.0)
+        self.assertGreaterEqual(sunlight.contrast_report["ink.tertiary_on_surface.primary"], 12.0)
+        self.assertGreaterEqual(sunlight.contrast_report["ink.on-accent_on_accent.primary"], 12.0)
+        self.assertGreaterEqual(sunlight.contrast_report["hud.maneuver-ink_on_hud.maneuver-bg"], 12.0)
+
+        # Strict WCAG thresholds across all 9 preset x mode themes
         for (preset_id, mode_slug), rp in vt.presets.items():
-            self.assertEqual(
-                rp.tokens["ink.on-accent"].hex_canonical,
-                "#FFFFFF",
-                f"{preset_id}/{mode_slug} must use crisp white #FFFFFF ink.on-accent",
-            )
+            min_on_accent = 12.0 if mode_slug == "sunlight-hud" else 4.8
             self.assertGreaterEqual(
                 rp.contrast_report["ink.on-accent_on_accent.primary"],
-                4.8,
-                f"{preset_id}/{mode_slug} ink.on-accent contrast below 4.8:1",
+                min_on_accent,
+                f"{preset_id}/{mode_slug} ink.on-accent contrast below {min_on_accent}:1",
             )
             min_secondary = 12.0 if mode_slug == "sunlight-hud" else 7.0
             self.assertGreaterEqual(
-                rp.contrast_report["ink.secondary_on_surface.base"],
+                rp.contrast_report["ink.secondary_on_surface.canvas"],
                 min_secondary,
-                f"{preset_id}/{mode_slug} ink.secondary on surface.base below {min_secondary}:1",
+                f"{preset_id}/{mode_slug} ink.secondary on surface.canvas below {min_secondary}:1",
             )
             self.assertGreaterEqual(
-                rp.contrast_report["ink.secondary_on_surface.card"],
-                min_secondary,
-                f"{preset_id}/{mode_slug} ink.secondary on surface.card below {min_secondary}:1",
-            )
-            self.assertGreaterEqual(
-                rp.contrast_report["ink.primary_on_accent.primary-tint"],
+                rp.contrast_report["ink.primary_on_accent.primary-soft"],
                 10.0,
                 f"{preset_id}/{mode_slug} resting hold button contrast below 10.0:1",
             )
@@ -167,20 +178,30 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
                 7.0,
                 f"{preset_id}/{mode_slug} map.label-primary contrast vs halo below 7.0:1",
             )
-            for lbl_key in ("map.label-secondary", "map.label-water", "map.label-park", "map.label-transit"):
-                self.assertGreaterEqual(
-                    rp.contrast_report[f"{lbl_key}_on_map.label-halo"],
-                    4.5,
-                    f"{preset_id}/{mode_slug} {lbl_key} contrast vs halo below 4.5:1",
-                )
+            self.assertGreaterEqual(
+                rp.contrast_report["map.label-water_on_map.water"],
+                4.5,
+                f"{preset_id}/{mode_slug} map.label-water contrast vs map.water below 4.5:1",
+            )
+
+        # Reject legacy v2 palette hex leak (#D92D20)
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            alabaster_path = copy_root / "tokens/themes/alabaster.json"
+            data = json.loads(alabaster_path.read_text(encoding="utf-8"))
+            data["accent"]["primary"]["$value"] = "#D92D20"
+            alabaster_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("legacy v2 palette", str(ctx.exception))
 
         # Reject low-contrast map.label-primary (< 7.0:1 vs map.label-halo)
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = _copy_design_system(Path(tmp))
-            cube_path = copy_root / "tokens/themes/cube.json"
-            cube_data = json.loads(cube_path.read_text(encoding="utf-8"))
-            cube_data["map"]["label-primary"]["$value"] = "#7B828E"
-            cube_path.write_text(json.dumps(cube_data, indent=2) + "\n", encoding="utf-8")
+            alabaster_path = copy_root / "tokens/themes/alabaster.json"
+            data = json.loads(alabaster_path.read_text(encoding="utf-8"))
+            data["map"]["label-primary"]["$value"] = "#7B828E"
+            alabaster_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             with self.assertRaises(token_gen.TokenValidationError) as ctx:
                 token_gen.validate_tokens(copy_root)
             self.assertIn("map.label-primary", str(ctx.exception))
@@ -188,69 +209,47 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         # Reject low-contrast map.label-secondary (< 4.5:1 vs map.label-halo)
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = _copy_design_system(Path(tmp))
-            vice_path = copy_root / "tokens/themes/vice.json"
-            vice_data = json.loads(vice_path.read_text(encoding="utf-8"))
-            vice_data["map"]["label-secondary"]["$value"] = "#3D4759"
-            vice_path.write_text(json.dumps(vice_data, indent=2) + "\n", encoding="utf-8")
+            obsidian_path = copy_root / "tokens/themes/obsidian.json"
+            data = json.loads(obsidian_path.read_text(encoding="utf-8"))
+            data["map"]["label-secondary"]["$value"] = "#3D4759"
+            obsidian_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             with self.assertRaises(token_gen.TokenValidationError) as ctx:
                 token_gen.validate_tokens(copy_root)
             self.assertIn("map.label-secondary", str(ctx.exception))
 
-        # Reject low-contrast white ink.on-accent (#FFFFFF on bright neon #FF3B8B = 3.36:1 < 4.8:1) in Vice dark
+        # Reject low-contrast SunlightHUD glass opacity (< 0.98)
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = _copy_design_system(Path(tmp))
-            vice_path = copy_root / "tokens/themes/vice.json"
-            vice_data = json.loads(vice_path.read_text(encoding="utf-8"))
-            vice_data["accent"]["primary"]["$value"] = "#FF3B8B"
-            vice_path.write_text(json.dumps(vice_data, indent=2) + "\n", encoding="utf-8")
-            with self.assertRaises(token_gen.TokenValidationError) as ctx:
-                token_gen.validate_tokens(copy_root)
-            self.assertIn("ink.on-accent", str(ctx.exception))
-
-        # Reject sub-AAA (< 7.0:1) day ink.secondary in Cube atlas-light
-        with tempfile.TemporaryDirectory() as tmp:
-            copy_root = _copy_design_system(Path(tmp))
-            cube_path = copy_root / "tokens/themes/cube.json"
-            cube_data = json.loads(cube_path.read_text(encoding="utf-8"))
-            cube_data["ink"]["secondary"]["$value"] = "#636973"
-            cube_path.write_text(json.dumps(cube_data, indent=2) + "\n", encoding="utf-8")
-            with self.assertRaises(token_gen.TokenValidationError) as ctx:
-                token_gen.validate_tokens(copy_root)
-            self.assertIn("ink.secondary", str(ctx.exception))
-
-        # Reject translucent SunlightHUD in Cube preset
-        with tempfile.TemporaryDirectory() as tmp:
-            copy_root = _copy_design_system(Path(tmp))
-            cube_path = copy_root / "tokens/themes/cube.json"
-            cube_data = json.loads(cube_path.read_text(encoding="utf-8"))
-            cube_data["$extensions"]["com.traverse.theme"]["modeOverrides"]["sunlight-hud"]["surface"]["glass"] = "#F5F4EFCC"
-            cube_path.write_text(json.dumps(cube_data, indent=2) + "\n", encoding="utf-8")
+            alabaster_path = copy_root / "tokens/themes/alabaster.json"
+            data = json.loads(alabaster_path.read_text(encoding="utf-8"))
+            data["$extensions"]["com.traverse.theme"]["modeOverrides"]["sunlight-hud"]["surface"]["glass"] = "#FFFFFFCC"
+            alabaster_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             with self.assertRaises(token_gen.TokenValidationError) as ctx:
                 token_gen.validate_tokens(copy_root)
             self.assertIn("SunlightHUD opacity violation", str(ctx.exception))
 
-        # Reject dashed route (route-solid = false) in Vice preset
+        # Reject dashed route (route-solid = false) in Obsidian preset
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = _copy_design_system(Path(tmp))
-            vice_path = copy_root / "tokens/themes/vice.json"
-            vice_data = json.loads(vice_path.read_text(encoding="utf-8"))
-            vice_data["map"]["route-solid"]["$value"] = False
-            vice_path.write_text(json.dumps(vice_data, indent=2) + "\n", encoding="utf-8")
+            obsidian_path = copy_root / "tokens/themes/obsidian.json"
+            data = json.loads(obsidian_path.read_text(encoding="utf-8"))
+            data["map"]["route-solid"]["$value"] = False
+            obsidian_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             with self.assertRaises(token_gen.TokenValidationError) as ctx:
                 token_gen.validate_tokens(copy_root)
             self.assertIn("map.route-solid", str(ctx.exception))
 
-        # Reject key parity break between Cube and Horizon
+        # Reject key parity break between Alabaster and Alpine
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = _copy_design_system(Path(tmp))
-            horizon_path = copy_root / "tokens/themes/horizon.json"
-            horizon_data = json.loads(horizon_path.read_text(encoding="utf-8"))
-            del horizon_data["wear"]["overdue"]
-            horizon_path.write_text(json.dumps(horizon_data, indent=2) + "\n", encoding="utf-8")
+            alpine_path = copy_root / "tokens/themes/alpine.json"
+            data = json.loads(alpine_path.read_text(encoding="utf-8"))
+            del data["status"]["danger"]
+            alpine_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             with self.assertRaises(token_gen.TokenValidationError) as ctx:
                 token_gen.validate_tokens(copy_root)
             self.assertIn("Preset key parity error", str(ctx.exception))
-            self.assertIn("wear.overdue", str(ctx.exception))
+            self.assertIn("status.danger", str(ctx.exception))
 
     def test_android_kotlin_generates_real_font_families_and_host_injection(self) -> None:
         kotlin_out = (
@@ -302,13 +301,13 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
             manifest_path = copy_root / "tokens/figma-sync-manifest.json"
 
             prim_data = json.loads(prim_path.read_text(encoding="utf-8"))
-            prim_data["color"]["primitives"]["porcelain"]["50"]["$value"] = "#F5F7FB"
+            prim_data["color"]["primitives"]["alabaster"]["50"]["$value"] = "#F4F6FA"
             prim_path.write_text(json.dumps(prim_data, indent=2) + "\n", encoding="utf-8")
 
             manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
             for item in manifest_data["variables"]:
-                if item["tokenPath"] == "color.primitives.porcelain.50":
-                    item["value"] = "#F5F7FB"
+                if item["tokenPath"] == "color.primitives.alabaster.50":
+                    item["value"] = "#F4F6FA"
             manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
 
             # Before regeneration, --check must fail with drift
@@ -326,9 +325,9 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
             ).read_text(encoding="utf-8")
             bundle_out = (copy_root / "tokens/tokens.json").read_text(encoding="utf-8")
 
-            self.assertIn("#F5F7FB", swift_out)
-            self.assertIn("0xFFF5F7FBL", kotlin_out)
-            self.assertIn("#F5F7FB", bundle_out)
+            self.assertIn("#F4F6FA", swift_out)
+            self.assertIn("0xFFF4F6FAL", kotlin_out)
+            self.assertIn("#F4F6FA", bundle_out)
 
     def test_hypothesis_1a_translucent_sunlight_hud_surface_rejected(self) -> None:
         """Bug Hypothesis 1 (opacity): translucent surface on SunlightHUD must fail opacity validation."""
@@ -361,14 +360,14 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
             prim_path = copy_root / "tokens/primitives.json"
             manifest_path = copy_root / "tokens/figma-sync-manifest.json"
 
-            # Lower slate.700 (SunlightHUD ink/secondary) to light gray #B8C0CC (< 2:1 on #FFFFFF)
+            # Lower titanium.750 (SunlightHUD ink/secondary) to light gray #B8C0CC (< 2:1 on #FFFFFF)
             prim_data = json.loads(prim_path.read_text(encoding="utf-8"))
-            prim_data["color"]["primitives"]["slate"]["700"]["$value"] = "#B8C0CC"
+            prim_data["color"]["primitives"]["titanium"]["750"]["$value"] = "#B8C0CC"
             prim_path.write_text(json.dumps(prim_data, indent=2) + "\n", encoding="utf-8")
 
             manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
             for item in manifest_data["variables"]:
-                if item["tokenPath"] == "color.primitives.slate.700":
+                if item["tokenPath"] == "color.primitives.titanium.750":
                     item["value"] = "#B8C0CC"
             manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
 

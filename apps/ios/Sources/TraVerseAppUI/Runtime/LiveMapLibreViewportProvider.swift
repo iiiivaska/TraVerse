@@ -179,6 +179,10 @@ public enum RouteLineLayerPolicy {
     public static let routeCasingLayerId = "route-casing"
     public static let routeLayerId = "route"
     public static let routeUsesDashPattern = false
+    public static let routeWidthMinPt: Double = 5.0
+    public static let routeWidthMaxPt: Double = 6.5
+    public static let routeCasingWidthMinPt: Double = 9.0
+    public static let routeCasingWidthMaxPt: Double = 12.0
 }
 
 public enum VectorFogLayerPolicy {
@@ -187,20 +191,28 @@ public enum VectorFogLayerPolicy {
     public static let fogFrontierSourceId = "vector-fog-frontier-source"
     public static let fogFrontierHaloLayerId = "vector-fog-frontier-halo"
     public static let fogFrontierStrokeLayerId = "vector-fog-frontier-stroke"
-    public static let frontierStrokeWidthPt: Double = 2.0
-    public static let frontierHaloWidthPt: Double = 5.0
-    public static let frontierHaloBlurPt: Double = 3.0
+    public static let frontierStrokeWidthMinPt: Double = 1.4
+    public static let frontierStrokeWidthMaxPt: Double = 2.2
+    public static let frontierStrokeWidthPt: Double = 2.2
+    public static let frontierHaloWidthMinPt: Double = 4.0
+    public static let frontierHaloWidthMaxPt: Double = 7.0
+    public static let frontierHaloWidthPt: Double = 7.0
+    public static let frontierHaloBlurPt: Double = 4.0
     public static let frontierHaloMaxOpacity: Double = 0.24
     public static let revealUnionRadiusMeters: Double = 92.0
     public static let sparseGridStepMeters: Double = 42.0
     public static let simplifyToleranceMeters: Double = 2.5
 
     public static func fogFillOpacity(for theme: TvTheme) -> Double {
-        min(max(theme.mapFog.fog.alpha, 0.0), 1.0)
+        min(max(theme.mapFog.fogFill.alpha, 0.0), 1.0)
+    }
+
+    public static func frontierStrokeOpacity(for theme: TvTheme) -> Double {
+        min(max(theme.mapFog.fogFrontier.alpha, 0.0), 1.0)
     }
 
     public static func frontierHaloOpacity(for theme: TvTheme) -> Double {
-        min(max(theme.mapFog.frontierHalo.alpha, 0.0), frontierHaloMaxOpacity)
+        min(max(theme.mapFog.fogGlow.alpha, 0.0), frontierHaloMaxOpacity)
     }
 }
 
@@ -2415,7 +2427,7 @@ private struct AtlasMapView: UIViewRepresentable {
 
             let baseStrokeColor: UIColor = .init(view.theme.colors.mapFrontierStroke)
             let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
-            let strokeOpacity = view.theme.mapFog.frontierStroke.alpha
+            let strokeOpacity = VectorFogLayerPolicy.frontierStrokeOpacity(for: view.theme)
 
             let baseHaloColor: UIColor = .init(view.theme.colors.mapFrontierHalo)
             let haloRgbColor = baseHaloColor.withAlphaComponent(1.0)
@@ -2463,16 +2475,35 @@ private struct AtlasMapView: UIViewRepresentable {
                 }
             }
 
+            let haloWidthExpr = NSExpression(
+                forMLNInterpolating: .zoomLevelVariable,
+                curveType: .linear,
+                parameters: nil,
+                stops: NSExpression(forConstantValue: [
+                    10: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthMinPt),
+                    15: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthMaxPt),
+                ])
+            )
+            let strokeWidthExpr = NSExpression(
+                forMLNInterpolating: .zoomLevelVariable,
+                curveType: .linear,
+                parameters: nil,
+                stops: NSExpression(forConstantValue: [
+                    10: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthMinPt),
+                    15: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthMaxPt),
+                ])
+            )
+
             if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) as? MLNLineStyleLayer {
                 haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
                 haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
-                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineWidth = haloWidthExpr
                 haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
             } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
                 let haloLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierHaloLayerId, source: frontierSource)
                 haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
                 haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
-                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineWidth = haloWidthExpr
                 haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
                 haloLayer.lineJoin = NSExpression(forConstantValue: "round")
                 haloLayer.lineCap = NSExpression(forConstantValue: "round")
@@ -2488,12 +2519,12 @@ private struct AtlasMapView: UIViewRepresentable {
             if let strokeLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId) as? MLNLineStyleLayer {
                 strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
                 strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
-                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+                strokeLayer.lineWidth = strokeWidthExpr
             } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
                 let strokeLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId, source: frontierSource)
                 strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
                 strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
-                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+                strokeLayer.lineWidth = strokeWidthExpr
                 strokeLayer.lineJoin = NSExpression(forConstantValue: "round")
                 strokeLayer.lineCap = NSExpression(forConstantValue: "round")
                 if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) {
@@ -2595,19 +2626,39 @@ private struct AtlasMapView: UIViewRepresentable {
                 ? .init(view.theme.colors.mapTrack)
                 : .init(view.theme.colors.mapPlannedRoute)
             let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
-            let lineWidth = NSNumber(value: isPostcardTrack ? 4.5 : Double(view.theme.mapFog.routeWidth))
-            let casingWidth = NSNumber(value: isPostcardTrack ? 7.5 : Double(view.theme.mapFog.routeCasingWidth))
+            let lineWidthExpr: NSExpression = isPostcardTrack
+                ? NSExpression(forConstantValue: 4.5)
+                : NSExpression(
+                    forMLNInterpolating: .zoomLevelVariable,
+                    curveType: .linear,
+                    parameters: nil,
+                    stops: NSExpression(forConstantValue: [
+                        10: NSNumber(value: RouteLineLayerPolicy.routeWidthMinPt),
+                        15: NSNumber(value: RouteLineLayerPolicy.routeWidthMaxPt),
+                    ])
+                )
+            let casingWidthExpr: NSExpression = isPostcardTrack
+                ? NSExpression(forConstantValue: 7.5)
+                : NSExpression(
+                    forMLNInterpolating: .zoomLevelVariable,
+                    curveType: .linear,
+                    parameters: nil,
+                    stops: NSExpression(forConstantValue: [
+                        10: NSNumber(value: RouteLineLayerPolicy.routeCasingWidthMinPt),
+                        15: NSNumber(value: RouteLineLayerPolicy.routeCasingWidthMaxPt),
+                    ])
+                )
 
             if let existingSource = style.source(withIdentifier: Self.routeSourceId) as? MLNShapeSource {
                 existingSource.shape = shape
                 if let existingCasing = style.layer(withIdentifier: Self.routeCasingLayerId) as? MLNLineStyleLayer {
                     existingCasing.lineColor = NSExpression(forConstantValue: casingColor)
-                    existingCasing.lineWidth = NSExpression(forConstantValue: casingWidth)
+                    existingCasing.lineWidth = casingWidthExpr
                     existingCasing.lineDashPattern = nil
                 }
                 if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) as? MLNLineStyleLayer {
                     existingLayer.lineColor = NSExpression(forConstantValue: stroke)
-                    existingLayer.lineWidth = NSExpression(forConstantValue: lineWidth)
+                    existingLayer.lineWidth = lineWidthExpr
                     existingLayer.lineDashPattern = nil
                 }
                 return
@@ -2616,17 +2667,17 @@ private struct AtlasMapView: UIViewRepresentable {
             let source = MLNShapeSource(identifier: Self.routeSourceId, shape: shape, options: nil)
             style.addSource(source)
 
-            // INVARIANT: TraVerse 2.0 Anti-Slop Law #7 — planned/active route is ALWAYS a 100% solid 2-layer cased line (zero dashes).
+            // INVARIANT: TraVerse 3.0 Cartography 3.0 — planned/active route is ALWAYS a 100% solid 2-layer cased line (zero dashes).
             let casingLayer = MLNLineStyleLayer(identifier: Self.routeCasingLayerId, source: source)
             casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
-            casingLayer.lineWidth = NSExpression(forConstantValue: casingWidth)
+            casingLayer.lineWidth = casingWidthExpr
             casingLayer.lineCap = NSExpression(forConstantValue: "round")
             casingLayer.lineJoin = NSExpression(forConstantValue: "round")
             casingLayer.lineDashPattern = nil
 
             let layer = MLNLineStyleLayer(identifier: Self.routeLayerId, source: source)
             layer.lineColor = NSExpression(forConstantValue: stroke)
-            layer.lineWidth = NSExpression(forConstantValue: lineWidth)
+            layer.lineWidth = lineWidthExpr
             layer.lineCap = NSExpression(forConstantValue: "round")
             layer.lineJoin = NSExpression(forConstantValue: "round")
             layer.lineDashPattern = nil

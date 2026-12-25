@@ -880,9 +880,9 @@ private struct ThemePreviewTileButton: View {
 
     var body: some View {
         let tileShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let cubeTheme = TvTheme.resolve(preset: .cube, mode: .atlasLight)
-        let horizonTheme = TvTheme.resolve(preset: .horizon, mode: .atlasLight)
-        let viceTheme = TvTheme.resolve(preset: .vice, mode: .atlasDark)
+        let alabasterTheme = TvTheme.resolve(preset: .alabaster, mode: .atlasLight)
+        let alpineTheme = TvTheme.resolve(preset: .alpine, mode: .atlasLight)
+        let obsidianTheme = TvTheme.resolve(preset: .obsidian, mode: .atlasDark)
 
         Button(action: action) {
             VStack(spacing: theme.metrics.spacingXs) {
@@ -893,20 +893,20 @@ private struct ThemePreviewTileButton: View {
 
                     switch selection {
                     case .auto:
-                        // 50/50 split Cube (left) | Vice (right)
-                        context.fill(Path(CGRect(x: 0, y: 0, width: w * 0.5, height: h)), with: .color(cubeTheme.mapFog.ground.color))
-                        context.fill(Path(CGRect(x: w * 0.5, y: 0, width: w * 0.5, height: h)), with: .color(viceTheme.mapFog.ground.color))
-                        drawRouteSwatch(context: &context, size: size, casing: cubeTheme.colors.mapRouteCasing, stroke: cubeTheme.colors.mapPlannedRoute, half: .left)
-                        drawRouteSwatch(context: &context, size: size, casing: viceTheme.colors.mapRouteCasing, stroke: viceTheme.colors.mapPlannedRoute, half: .right)
-                    case .cube:
-                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(cubeTheme.mapFog.ground.color))
-                        drawRouteSwatch(context: &context, size: size, casing: cubeTheme.colors.mapRouteCasing, stroke: cubeTheme.colors.mapPlannedRoute, half: .full)
-                    case .horizon:
-                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(horizonTheme.mapFog.ground.color))
-                        drawRouteSwatch(context: &context, size: size, casing: horizonTheme.colors.mapRouteCasing, stroke: horizonTheme.colors.mapPlannedRoute, half: .full)
-                    case .vice:
-                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(viceTheme.mapFog.ground.color))
-                        drawRouteSwatch(context: &context, size: size, casing: viceTheme.colors.mapRouteCasing, stroke: viceTheme.colors.mapPlannedRoute, half: .full)
+                        // 50/50 split Alabaster (left) | Obsidian (right)
+                        context.fill(Path(CGRect(x: 0, y: 0, width: w * 0.5, height: h)), with: .color(alabasterTheme.mapFog.land.color))
+                        context.fill(Path(CGRect(x: w * 0.5, y: 0, width: w * 0.5, height: h)), with: .color(obsidianTheme.mapFog.land.color))
+                        drawRouteSwatch(context: &context, size: size, casing: alabasterTheme.colors.mapRouteCasing, stroke: alabasterTheme.colors.mapPlannedRoute, half: .left)
+                        drawRouteSwatch(context: &context, size: size, casing: obsidianTheme.colors.mapRouteCasing, stroke: obsidianTheme.colors.mapPlannedRoute, half: .right)
+                    case .alabaster:
+                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(alabasterTheme.mapFog.land.color))
+                        drawRouteSwatch(context: &context, size: size, casing: alabasterTheme.colors.mapRouteCasing, stroke: alabasterTheme.colors.mapPlannedRoute, half: .full)
+                    case .alpine:
+                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(alpineTheme.mapFog.land.color))
+                        drawRouteSwatch(context: &context, size: size, casing: alpineTheme.colors.mapRouteCasing, stroke: alpineTheme.colors.mapPlannedRoute, half: .full)
+                    case .obsidian:
+                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(obsidianTheme.mapFog.land.color))
+                        drawRouteSwatch(context: &context, size: size, casing: obsidianTheme.colors.mapRouteCasing, stroke: obsidianTheme.colors.mapPlannedRoute, half: .full)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: sizing.themeTileHeight, maxHeight: sizing.themeTileHeight)

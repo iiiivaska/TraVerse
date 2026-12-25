@@ -280,7 +280,7 @@ fun MapHomeDarkScreen(
     exactRoute: ExactRouteBuilderProjection = ExactRouteBuilderProjection(),
     signalHud: MapSignalHudProjection = MapSignalHudProjection(),
     layerVisibility: MapLayerVisibility = MapLayerVisibility(),
-    selectedTheme: AppThemeSelection = AppThemeSelection.VICE,
+    selectedTheme: AppThemeSelection = AppThemeSelection.OBSIDIAN,
     scrubReadout: ElevationScrubReadout? = null,
     onOpenProgress: () -> Unit = {},
     onDegradedStatusClick: () -> Unit = {},
@@ -2429,14 +2429,14 @@ private fun ThemeQuickSwatchCard(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    val cubePreview = remember { TvTheme.resolve(TvVisualPreset.CUBE) }
-    val vicePreview = remember { TvTheme.resolve(TvVisualPreset.VICE) }
+    val cubePreview = remember { TvTheme.resolve(TvVisualPreset.ALABASTER) }
+    val vicePreview = remember { TvTheme.resolve(TvVisualPreset.OBSIDIAN) }
     val previewTheme = remember(selection) {
         when (selection) {
             AppThemeSelection.AUTO -> cubePreview
-            AppThemeSelection.CUBE -> cubePreview
-            AppThemeSelection.HORIZON -> TvTheme.resolve(TvVisualPreset.HORIZON)
-            AppThemeSelection.VICE -> vicePreview
+            AppThemeSelection.ALABASTER -> cubePreview
+            AppThemeSelection.ALPINE -> TvTheme.resolve(TvVisualPreset.ALPINE)
+            AppThemeSelection.OBSIDIAN -> vicePreview
         }
     }
     Column(

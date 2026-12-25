@@ -3,255 +3,255 @@
   "$extensions": {
     "com.traverse.theme": {
       "id": "atlas-dark",
-      "figmaCollection": "Theme/AtlasDark",
+      "figmaCollection": "Theme/Obsidian",
       "opaqueSurfacesRequired": false
     }
   },
   "surface": {
     "base": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.950}",
       "$type": "color",
-      "$description": "Primary screen canvas background"
+      "$description": "Obsidian OLED carbon screen canvas"
     },
     "dock": {
-      "$value": "{color.primitives.slate.850}",
+      "$value": "{color.primitives.titanium.850}",
       "$type": "color",
-      "$description": "Matte bottom sheet and tactile dock surface"
+      "$description": "Obsidian primary card and dock surface"
     },
     "card": {
-      "$value": "{color.primitives.slate.800}",
+      "$value": "{color.primitives.titanium.850}",
       "$type": "color",
-      "$description": "Nested panel and card surface inside dock"
+      "$description": "Obsidian primary card surface without muddy shadows"
     },
     "elevated": {
-      "$value": "{color.primitives.slate.700}",
+      "$value": "{color.primitives.titanium.800}",
       "$type": "color",
-      "$description": "Raised interactive control and pill surface"
+      "$description": "Obsidian elevated panel and active segment surface"
     },
     "inverse-pill": {
-      "$value": "{color.primitives.porcelain.50}",
+      "$value": "{color.primitives.alabaster.50}",
       "$type": "color",
-      "$description": "High-contrast inverted header capsule background"
+      "$description": "High-contrast inverted light capsule fill"
     },
     "atlas-dock": {
-      "$value": "{color.primitives.atlas.night-dock}",
+      "$value": "{color.primitives.titanium.850}",
       "$type": "color",
-      "$description": "Deep indigo matte dock surface for night topo map"
+      "$description": "Obsidian opaque dock backing above map"
     },
     "atlas-card": {
-      "$value": "{color.primitives.atlas.night-card}",
+      "$value": "{color.primitives.titanium.800}",
       "$type": "color",
-      "$description": "Deep indigo nested card surface inside dock"
+      "$description": "Obsidian elevated tile surface inside dock"
     }
   },
   "border": {
     "subtle": {
-      "$value": "{color.primitives.slate.700}",
+      "$value": "{color.primitives.atlas.night-border}",
       "$type": "color",
-      "$description": "Hairline divider and card outline"
+      "$description": "Obsidian crisp subtle hairline divider"
     },
     "strong": {
-      "$value": "{color.primitives.porcelain.50}",
+      "$value": "{color.primitives.alabaster.50}",
       "$type": "color",
-      "$description": "High-contrast active outline and tactile bezel"
+      "$description": "Obsidian high-contrast active outline"
     },
     "focus": {
       "$value": "{color.primitives.cobalt.400}",
       "$type": "color",
-      "$description": "Keyboard and selected control focus ring"
+      "$description": "Obsidian ice-cobalt focus ring"
     },
     "atlas-subtle": {
       "$value": "{color.primitives.atlas.night-border}",
       "$type": "color",
-      "$description": "Deep indigo subtle card border"
+      "$description": "Obsidian subtle map chrome hairline border"
     }
   },
   "ink": {
     "primary": {
-      "$value": "{color.primitives.porcelain.50}",
+      "$value": "{color.primitives.atlas.track-dark}",
       "$type": "color",
-      "$description": "Primary headings, telemetry numerals, and body copy"
+      "$description": "Obsidian primary silver-white ink (18.16:1)"
     },
     "secondary": {
-      "$value": "{color.primitives.slate.300}",
+      "$value": "{color.primitives.titanium.300}",
       "$type": "color",
-      "$description": "Subtitles and supporting descriptions (WCAG AAA >= 7:1)"
+      "$description": "Obsidian secondary ink (7.35:1 AAA)"
     },
     "muted": {
-      "$value": "{color.primitives.slate.400}",
+      "$value": "{color.primitives.titanium.400}",
       "$type": "color",
-      "$description": "Leader-row labels and metadata captions (WCAG AA >= 4.5:1)"
+      "$description": "Obsidian tertiary metadata ink (5.24:1 AA)"
     },
     "inverse": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.950}",
       "$type": "color",
-      "$description": "Text and icons on inverse capsule surfaces"
+      "$description": "Dark carbon ink on inverse light capsules"
     },
     "on-accent": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.975}",
       "$type": "color",
-      "$description": "Foreground ink on cobalt, emerald, and vermilion accent fills"
+      "$description": "Deep carbon-navy ink on ice-cobalt primary accent (6.41:1 AA+)"
     }
   },
   "accent": {
     "amber": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.mandarin.400}",
       "$type": "color",
-      "$description": "Instrument amber primary HUD control and maneuver banner fill"
+      "$description": "Obsidian warning status amber"
     },
     "amber-ink": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.950}",
       "$type": "color",
-      "$description": "High-contrast ink on instrument amber surfaces"
+      "$description": "High-contrast dark ink on amber surfaces"
     },
     "amber-tint": {
-      "$value": "{color.primitives.amber.950}",
+      "$value": "{color.primitives.mandarin.950}",
       "$type": "color",
-      "$description": "Soft amber banner and stress-note surface tint"
+      "$description": "Obsidian soft warning surface tint"
     },
     "amber-border": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.mandarin.400}",
       "$type": "color",
-      "$description": "Amber highlight border for alert or callout boxes"
+      "$description": "Obsidian warning highlight border"
     },
     "corridor": {
       "$value": "{color.primitives.cobalt.400}",
       "$type": "color",
-      "$description": "Explored corridor and hex discovery primary accent"
+      "$description": "Obsidian ice-cobalt primary action accent"
     },
     "cobalt-tint": {
       "$value": "{color.primitives.cobalt.950}",
       "$type": "color",
-      "$description": "Soft cobalt surface tint for informational callouts"
+      "$description": "Obsidian soft cobalt surface tint"
     },
     "record-green": {
       "$value": "{color.primitives.emerald.400}",
       "$type": "color",
-      "$description": "Active 1Hz WAL recording and offline-ready status indicator"
+      "$description": "Obsidian healthy status and recording emerald"
     },
     "record-green-tint": {
       "$value": "{color.primitives.emerald.950}",
       "$type": "color",
-      "$description": "Soft emerald status surface tint"
+      "$description": "Obsidian soft emerald status tint"
     },
     "timer-red": {
-      "$value": "{color.primitives.vermilion.400}",
+      "$value": "{color.primitives.crimson.400}",
       "$type": "color",
-      "$description": "Timer, anomaly warning, and GPS-loss alert accent"
+      "$description": "Obsidian danger status rose"
     },
     "timer-red-tint": {
-      "$value": "{color.primitives.vermilion.950}",
+      "$value": "{color.primitives.crimson.950}",
       "$type": "color",
-      "$description": "Soft vermilion error surface tint"
+      "$description": "Obsidian soft danger surface tint"
     }
   },
   "map": {
     "fog": {
-      "$value": "{color.primitives.fog.dark}",
+      "$value": "{color.primitives.fog.obsidian}",
       "$type": "color",
-      "$description": "Unified GPU fog overlay tint and alpha for map-fog-engine"
+      "$description": "Obsidian translucent carbon Frontier Veil overlay at 76% opacity"
     },
     "route-highlight": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.cobalt.450}",
       "$type": "color",
-      "$description": "Dashed active route highlight stroke on map canvas"
+      "$description": "Obsidian solid ice-cobalt active route highlight stroke"
     },
     "privacy-zone": {
       "$value": "{color.primitives.privacy.dark}",
       "$type": "color",
-      "$description": "Privacy mask overlay tint and alpha for map canvas"
+      "$description": "Obsidian privacy mask overlay tint at 18% opacity"
     },
     "corridor-stroke": {
       "$value": "{color.primitives.cobalt.400}",
       "$type": "color",
-      "$description": "Explored corridor outline stroke on map canvas"
+      "$description": "Obsidian explored corridor outline stroke"
     },
     "ground": {
-      "$value": "{color.primitives.atlas.night-ground}",
+      "$value": "{color.primitives.atlas.land-dark}",
       "$type": "color",
-      "$description": "Deep indigo night basemap background"
+      "$description": "Obsidian carbon basemap ground"
     },
     "park": {
       "$value": "{color.primitives.atlas.park-dark}",
       "$type": "color",
-      "$description": "Night parks, greens, and pine woodland fill"
+      "$description": "Obsidian night park fill"
     },
     "water": {
       "$value": "{color.primitives.atlas.water-dark}",
       "$type": "color",
-      "$description": "Night sapphire rivers, canals, and lakes fill"
+      "$description": "Obsidian night river and lake fill"
     },
     "water-stroke": {
       "$value": "{color.primitives.atlas.water-stroke-dark}",
       "$type": "color",
-      "$description": "Night water shoreline casing stroke"
+      "$description": "Obsidian luminous deep navy water shoreline outline"
     },
     "road-fill": {
-      "$value": "{color.primitives.atlas.road-fill-dark}",
+      "$value": "{color.primitives.atlas.road-major-dark}",
       "$type": "color",
-      "$description": "Night primary and secondary road fill"
+      "$description": "Obsidian calibrated slate major road fill"
     },
     "road-casing": {
       "$value": "{color.primitives.atlas.road-casing-dark}",
       "$type": "color",
-      "$description": "Night road casing outline"
+      "$description": "Obsidian carbon road casing outline"
     },
     "cycleway": {
       "$value": "{color.primitives.atlas.cycleway-dark}",
       "$type": "color",
-      "$description": "Night mint dashed cycleway stroke"
+      "$description": "Obsidian lunar teal cycleway stroke at 70% opacity"
     },
     "contour": {
       "$value": "{color.primitives.atlas.contour-dark}",
       "$type": "color",
-      "$description": "Night topographic relief contour line at 55% opacity"
+      "$description": "Obsidian topographic relief contour at 55% opacity"
     },
     "frontier-stroke": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.atlas.frontier-dark}",
       "$type": "color",
-      "$description": "Night outer frontier boundary stroke on revealed fog perimeter"
+      "$description": "Obsidian lunar teal living fog frontier stroke"
     },
     "frontier-halo": {
-      "$value": "{color.primitives.atlas.frontier-halo-dark}",
+      "$value": "{color.primitives.atlas.frontier-glow-dark}",
       "$type": "color",
-      "$description": "Night soft outer amber halo along fog frontier"
+      "$description": "Obsidian lunar teal directional fog frontier glow at 24% opacity"
     },
     "track": {
       "$value": "{color.primitives.atlas.track-dark}",
       "$type": "color",
-      "$description": "Night recorded and active track stroke"
+      "$description": "Obsidian recorded and active track stroke"
     },
     "planned-route": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.cobalt.450}",
       "$type": "color",
-      "$description": "Night dashed planned exploration route into fog"
+      "$description": "Obsidian solid ice-cobalt planned route stroke"
     },
     "hex-interior-opacity": {
       "$value": 0.0,
       "$type": "number",
-      "$description": "Zero interior H3 grid opacity inside revealed area (frontier-only boundary rule)"
+      "$description": "Zero interior cell grid opacity inside revealed area"
     }
   },
   "hud": {
     "maneuver-bg": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.cobalt.400}",
       "$type": "color",
-      "$description": "High-contrast amber turn maneuver banner background"
+      "$description": "Obsidian Odin turn maneuver banner ice-cobalt fill"
     },
     "maneuver-ink": {
-      "$value": "{color.primitives.slate.950}",
+      "$value": "{color.primitives.titanium.975}",
       "$type": "color",
-      "$description": "Deep graphite ink on maneuver banner"
+      "$description": "Deep carbon-navy ink on Obsidian maneuver banner (6.41:1)"
     },
     "timer-red": {
-      "$value": "{color.primitives.vermilion.400}",
+      "$value": "{color.primitives.crimson.400}",
       "$type": "color",
-      "$description": "High-legibility night red ride timer readout"
+      "$description": "Obsidian high-legibility danger readout"
     },
     "metric-accent": {
-      "$value": "{color.primitives.amber.400}",
+      "$value": "{color.primitives.emerald.450}",
       "$type": "color",
-      "$description": "Amber HUD secondary metric highlight"
+      "$description": "Obsidian lunar teal exploration metric delta highlight"
     }
   }
 }

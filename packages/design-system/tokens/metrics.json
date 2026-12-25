@@ -5,37 +5,74 @@
       "xs": {
         "$value": 4,
         "$type": "dimension",
-        "$description": "Base 4pt micro spacing"
+        "$description": "Base 4pt micro spacing (space1)"
       },
       "sm": {
         "$value": 8,
         "$type": "dimension",
-        "$description": "Compact element gap (8pt)"
+        "$description": "Compact element gap (8pt, space2)"
       },
       "md": {
         "$value": 12,
         "$type": "dimension",
-        "$description": "Default internal padding (12pt)"
+        "$description": "Default internal padding (12pt, space3)"
       },
       "lg": {
         "$value": 16,
         "$type": "dimension",
-        "$description": "Standard card and section spacing (16pt)"
+        "$description": "Standard card and section spacing (16pt, space4)"
       },
       "xl": {
         "$value": 20,
         "$type": "dimension",
-        "$description": "Horizontal viewport safe gutter (20pt)"
+        "$description": "Horizontal viewport safe gutter (20pt, space5)"
       },
       "2xl": {
         "$value": 24,
         "$type": "dimension",
-        "$description": "Major dock section gap (24pt)"
+        "$description": "Major dock section gap (24pt, space6)"
       },
       "3xl": {
         "$value": 32,
         "$type": "dimension",
-        "$description": "Hero layout breathing room (32pt)"
+        "$description": "Hero layout breathing room (32pt, space8)"
+      }
+    },
+    "space": {
+      "1": {
+        "$value": 4,
+        "$type": "dimension",
+        "$description": "TraVerse 3.0 micro grid step (4pt)"
+      },
+      "2": {
+        "$value": 8,
+        "$type": "dimension",
+        "$description": "TraVerse 3.0 compact rhythm (8pt)"
+      },
+      "3": {
+        "$value": 12,
+        "$type": "dimension",
+        "$description": "TraVerse 3.0 inner control rhythm (12pt)"
+      },
+      "4": {
+        "$value": 16,
+        "$type": "dimension",
+        "$description": "TraVerse 3.0 screen edge and sheet inner margin (16pt)"
+      },
+      "5": {
+        "$value": 20,
+        "$type": "dimension",
+        "$description": "TraVerse 3.0 medium section gap (20pt)"
+      },
+      "6": {
+        "$value": 24,
+        "$type": "dimension",
+        "$description": "TraVerse 3.0 section separation rhythm (24pt)"
+      },
+      "8": {
+        "$value": 32,
+        "$type": "dimension",
+        "$description": "TraVerse 3.0 hero vertical spacing (32pt)"
       }
     },
     "radius": {
@@ -57,7 +94,52 @@
       "xl": {
         "$value": 24,
         "$type": "dimension",
-        "$description": "Tactile dock and modal sheet corner radius (24pt)"
+        "$description": "Dock pill and modal container corner radius (24pt)"
+      },
+      "sheet": {
+        "$value": 32,
+        "$type": "dimension",
+        "$description": "Concentric bottom sheet top corner radius (32pt = 16pt pad + 16pt inner)"
+      },
+      "dock": {
+        "$value": 28,
+        "$type": "dimension",
+        "$description": "Floating glass tab dock outer corner radius (28pt = 4pt pad + 24pt pill)"
+      },
+      "dock-pill": {
+        "$value": 24,
+        "$type": "dimension",
+        "$description": "Concentric active tab capsule corner radius inside dock (24pt)"
+      },
+      "card": {
+        "$value": 22,
+        "$type": "dimension",
+        "$description": "Primary glass and elevated card corner radius (22pt)"
+      },
+      "inner-card": {
+        "$value": 16,
+        "$type": "dimension",
+        "$description": "Concentric inner panel and telemetry tile corner radius (16pt)"
+      },
+      "button-lg": {
+        "$value": 16,
+        "$type": "dimension",
+        "$description": "Large primary CTA corner radius concentric with sheet (16pt)"
+      },
+      "button-md": {
+        "$value": 12,
+        "$type": "dimension",
+        "$description": "Medium compact button and segmented control inner corner radius (12pt)"
+      },
+      "chip": {
+        "$value": 12,
+        "$type": "dimension",
+        "$description": "Quick preset chip and route pin chip corner radius (12pt)"
+      },
+      "badge-sm": {
+        "$value": 8,
+        "$type": "dimension",
+        "$description": "Compact status tag and mini preview corner radius (8pt)"
       },
       "pill": {
         "$value": 999,

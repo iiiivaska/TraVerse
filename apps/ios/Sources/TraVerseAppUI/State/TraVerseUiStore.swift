@@ -266,7 +266,7 @@ public final class TraVerseUiStore: ObservableObject {
         }()
         let restoredVisualSelection: TraVerseVisualThemeSelection = {
             if let raw = userDefaults?.string(forKey: Self.visualThemeSelectionDefaultsKey),
-               let parsed = TraVerseVisualThemeSelection(rawValue: raw) {
+               let parsed = TraVerseVisualThemeSelection.fromStorageCode(raw) {
                 return parsed
             }
             return .auto
@@ -276,8 +276,8 @@ public final class TraVerseUiStore: ObservableObject {
         let resolvedInitialRoute: TraVerseScreenRoute = {
             guard themeModeOverride == nil else { return initialRoute }
             if initialRoute == .mapHomeDefault || initialRoute == .mapHomeDark {
-                if restoredVisualSelection == .vice { return .mapHomeDark }
-                if restoredVisualSelection == .cube || restoredVisualSelection == .horizon { return .mapHomeDefault }
+                if restoredVisualSelection == .obsidian { return .mapHomeDark }
+                if restoredVisualSelection == .alabaster || restoredVisualSelection == .alpine { return .mapHomeDefault }
                 switch restoredThemePreference {
                 case .dark: return .mapHomeDark
                 case .light: return .mapHomeDefault
@@ -288,9 +288,9 @@ public final class TraVerseUiStore: ObservableObject {
         }()
         self.currentRoute = resolvedInitialRoute
         self.navigationRootRoute = resolvedInitialRoute
-        if restoredVisualSelection == .vice {
+        if restoredVisualSelection == .obsidian {
             self.preferredAtlasRoute = .mapHomeDark
-        } else if restoredVisualSelection == .cube || restoredVisualSelection == .horizon {
+        } else if restoredVisualSelection == .alabaster || restoredVisualSelection == .alpine {
             self.preferredAtlasRoute = .mapHomeDefault
         } else {
             switch restoredThemePreference {
@@ -431,14 +431,14 @@ public final class TraVerseUiStore: ObservableObject {
 
     public var resolvedVisualPreset: TvVisualPreset {
         switch visualThemeSelection {
-        case .cube:
-            return .cube
-        case .horizon:
-            return .horizon
-        case .vice:
-            return .vice
+        case .alabaster:
+            return .alabaster
+        case .alpine:
+            return .alpine
+        case .obsidian:
+            return .obsidian
         case .auto:
-            return resolvedThemeMode == .atlasDark ? .vice : .cube
+            return resolvedThemeMode == .atlasDark ? .obsidian : .alabaster
         }
     }
 
@@ -453,9 +453,9 @@ public final class TraVerseUiStore: ObservableObject {
             return .atlasDark
         default:
             switch visualThemeSelection {
-            case .cube, .horizon:
+            case .alabaster, .alpine:
                 return .atlasLight
-            case .vice:
+            case .obsidian:
                 return .atlasDark
             case .auto:
                 switch themePreference {
@@ -526,11 +526,11 @@ public final class TraVerseUiStore: ObservableObject {
             themePreference = .auto
             userDefaults?.set(TraVerseThemePreference.auto.rawValue, forKey: Self.themePreferenceDefaultsKey)
             preferredAtlasRoute = (systemColorScheme == .dark) ? .mapHomeDark : .mapHomeDefault
-        case .cube, .horizon:
+        case .alabaster, .alpine:
             themePreference = .light
             userDefaults?.set(TraVerseThemePreference.light.rawValue, forKey: Self.themePreferenceDefaultsKey)
             preferredAtlasRoute = .mapHomeDefault
-        case .vice:
+        case .obsidian:
             themePreference = .dark
             userDefaults?.set(TraVerseThemePreference.dark.rawValue, forKey: Self.themePreferenceDefaultsKey)
             preferredAtlasRoute = .mapHomeDark

@@ -60,7 +60,7 @@ enum OfflineAtlasStyle {
 
         var sources: [String: Any] = [:]
         var layers: [[String: Any]] = [
-            ["id": "background", "type": "background", "paint": ["background-color": m.ground.hex]]
+            ["id": "background", "type": "background", "paint": ["background-color": rgbHex(m.land)]]
         ]
 
         if let overviewBasemap {
@@ -82,7 +82,7 @@ enum OfflineAtlasStyle {
                     "source": "regional-mask",
                     "minzoom": 7,
                     "paint": [
-                        "fill-color": m.ground.hex,
+                        "fill-color": rgbHex(m.land),
                         "fill-opacity": 1.0,
                     ],
                 ])
@@ -101,7 +101,6 @@ enum OfflineAtlasStyle {
             layers.append(contentsOf: makeSurfaceRoadLayers(m: m, floorMinZoom: floorMinZoom))
             layers.append(contentsOf: makeCyclewayAndBridgeLayers(
                 m: m,
-                isHorizon: theme.preset == .horizon,
                 cyclewaysVisible: cyclewaysVisible,
                 floorMinZoom: floorMinZoom
             ))
@@ -109,14 +108,14 @@ enum OfflineAtlasStyle {
             layers.append(contentsOf: makeAboveFogLabelLayers(m: m, floorMinZoom: floorMinZoom))
         }
 
-        let lightColor = theme.isDarkAppearance ? rgbHex(m.labelPrimary) : rgbHex(m.roadFill)
+        let lightColor = theme.isDarkAppearance ? rgbHex(m.labelPrimary) : rgbHex(m.roadMajor)
         let style: [String: Any] = [
             "version": 8,
             "glyphs": resolvedGlyphs,
             "light": [
                 "anchor": "viewport",
                 "color": lightColor,
-                "intensity": relief ? 0.42 : 0.32,
+                "intensity": relief ? 0.42 : 0.34,
                 "position": [1.2, 210, 45] as [Any],
             ],
             "sources": sources,
@@ -219,21 +218,21 @@ enum OfflineAtlasStyle {
         // INVARIANT: no maxzoom cap on overview layers so MapLibre overzooms z6 everywhere outside a downloaded regional pack.
         let landcoverColor: [Any] = [
             "match", ["get", "class"],
-            "wood", m.forest.hex,
-            "grass", m.grass.hex,
-            "sand", m.sand.hex,
-            m.ground.hex,
+            "wood", rgbHex(m.forest),
+            "grass", rgbHex(m.grass),
+            "sand", rgbHex(m.sand),
+            rgbHex(m.land),
         ]
-        let roadWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 2, 0.6, 6, 1.8, 10, 2.6]
+        let roadWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 2, 0.6, 6, 1.8, 10, 2.6]
         let placeTextSize: [Any] = ["interpolate", ["linear"], ["zoom"], 1, 10.0, 4, 12.0, 6, 14.0]
         let placeFilter: [Any] = ["match", ["get", "class"], ["country", "state", "city", "town"], true, false]
         return [
             vectorLayer("overview-landcover", "fill", sourceId: "overview", sourceLayer: "landcover", paint: [
                 "fill-color": landcoverColor,
-                "fill-opacity": 0.80,
+                "fill-opacity": 0.82,
             ]),
             vectorLayer("overview-landuse", "fill", sourceId: "overview", sourceLayer: "landuse", paint: [
-                "fill-color": m.landuseResidential.hex,
+                "fill-color": rgbHex(m.landuseResidential),
                 "fill-opacity": 0.65,
             ]),
             vectorLayer(
@@ -241,18 +240,18 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "overview",
                 sourceLayer: "park",
-                paint: ["fill-color": m.park.hex, "fill-opacity": 0.85],
+                paint: ["fill-color": rgbHex(m.park), "fill-opacity": 0.85],
                 filter: ["all", ["==", ["geometry-type"], "Polygon"], ["!=", ["get", "class"], "protected_area"]]
             ),
             vectorLayer("overview-water", "fill", sourceId: "overview", sourceLayer: "water", paint: [
-                "fill-color": m.water.hex,
+                "fill-color": rgbHex(m.water),
             ]),
             vectorLayer("overview-waterways", "line", sourceId: "overview", sourceLayer: "waterway", paint: [
-                "line-color": m.waterStroke.hex,
+                "line-color": rgbHex(m.waterStroke),
                 "line-width": 1.0,
             ]),
             vectorLayer("overview-boundaries", "line", sourceId: "overview", sourceLayer: "boundary", paint: [
-                "line-color": m.roadCasing.hex,
+                "line-color": rgbHex(m.roadCasing),
                 "line-width": 1.0,
                 "line-dasharray": [4, 3],
             ]),
@@ -261,7 +260,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "overview",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.roadMotorway.hex, "line-width": roadWidth],
+                paint: ["line-color": rgbHex(m.roadMotorwayCasing), "line-width": roadWidth],
                 layout: ["line-cap": "round", "line-join": "round"]
             ),
             vectorLayer(
@@ -270,9 +269,10 @@ enum OfflineAtlasStyle {
                 sourceId: "overview",
                 sourceLayer: "place",
                 paint: [
-                    "text-color": m.labelPrimary.hex,
+                    "text-color": rgbHex(m.labelPrimary),
                     "text-halo-color": cssColor(m.labelHalo),
-                    "text-halo-width": 1.6,
+                    "text-halo-width": 1.8,
+                    "text-halo-blur": 0.4,
                 ],
                 layout: [
                     "text-field": labelTextExpression(),
@@ -287,7 +287,7 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 2. Landscape & Water Layers
+    // MARK: - 2. Cartography 3.0 Mineral Landscape & Shoreline-Cased Water
 
     private static func makeLandscapeAndWaterLayers(m: TvMapFogTokens, floorMinZoom: Double?) -> [[String: Any]] {
         let residentialFilter: [Any] = [
@@ -302,7 +302,7 @@ enum OfflineAtlasStyle {
         ]
         let parkLanduseFilter: [Any] = [
             "match", ["get", "class"],
-            ["park", "recreation_ground", "cemetery", "pitch", "stadium", "playground"], true,
+            ["park", "recreation_ground", "cemetery", "pitch", "stadium", "playground", "leisure"], true,
             false,
         ]
         let grassFilter: [Any] = [
@@ -320,13 +320,15 @@ enum OfflineAtlasStyle {
             ["==", ["get", "class"], "wood"],
             ["match", ["get", "subclass"], ["wood", "forest"], true, false],
         ]
+        let residentialOpacity: [Any] = ["interpolate", ["linear"], ["zoom"], 10.5, 0.0, 12.0, 0.78]
+        let industrialOpacity: [Any] = ["interpolate", ["linear"], ["zoom"], 11.0, 0.0, 12.5, 0.74]
         let waterwayWidth: [Any] = [
-            "interpolate", ["linear"], ["zoom"],
+            "interpolate", ["exponential", 1.5], ["zoom"],
             9, ["match", ["get", "class"], "river", 1.2, "canal", 0.9, 0.5],
-            14, ["match", ["get", "class"], "river", 3.2, "canal", 2.2, 1.1],
-            17, ["match", ["get", "class"], "river", 5.5, "canal", 3.8, 1.8],
+            14, ["match", ["get", "class"], "river", 3.4, "canal", 2.3, 1.1],
+            17, ["match", ["get", "class"], "river", 6.0, "canal", 4.0, 1.9],
         ]
-        let waterStrokeWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 8, 0.8, 14, 1.1, 17, 1.3]
+        let waterStrokeWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 8, 0.9, 14, 1.1, 17, 1.35]
 
         return [
             vectorLayer(
@@ -334,16 +336,16 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "landuse",
-                paint: ["fill-color": m.landuseResidential.hex, "fill-opacity": 0.85],
+                paint: ["fill-color": rgbHex(m.landuseResidential), "fill-opacity": residentialOpacity],
                 filter: residentialFilter,
-                minZoom: effectiveMinZoom(10.0, floor: floorMinZoom)
+                minZoom: effectiveMinZoom(10.5, floor: floorMinZoom)
             ),
             vectorLayer(
                 "landuse-industrial",
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "landuse",
-                paint: ["fill-color": m.landuseIndustrial.hex, "fill-opacity": 0.80],
+                paint: ["fill-color": rgbHex(m.landuseIndustrial), "fill-opacity": industrialOpacity],
                 filter: industrialFilter,
                 minZoom: effectiveMinZoom(11.0, floor: floorMinZoom)
             ),
@@ -352,7 +354,7 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "landuse",
-                paint: ["fill-color": m.park.hex, "fill-opacity": 0.78],
+                paint: ["fill-color": rgbHex(m.park), "fill-opacity": 0.80],
                 filter: parkLanduseFilter,
                 minZoom: effectiveMinZoom(11.0, floor: floorMinZoom)
             ),
@@ -361,7 +363,7 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "landcover",
-                paint: ["fill-color": m.grass.hex, "fill-opacity": 0.88],
+                paint: ["fill-color": rgbHex(m.grass), "fill-opacity": 0.88],
                 filter: grassFilter,
                 minZoom: effectiveMinZoom(9.0, floor: floorMinZoom)
             ),
@@ -370,7 +372,7 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "landcover",
-                paint: ["fill-color": m.sand.hex, "fill-opacity": 0.90],
+                paint: ["fill-color": rgbHex(m.sand), "fill-opacity": 0.90],
                 filter: sandFilter,
                 minZoom: effectiveMinZoom(10.0, floor: floorMinZoom)
             ),
@@ -379,7 +381,7 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "park",
-                paint: ["fill-color": m.park.hex, "fill-opacity": 0.88],
+                paint: ["fill-color": rgbHex(m.park), "fill-opacity": 0.90],
                 filter: [
                     "all",
                     ["==", ["geometry-type"], "Polygon"],
@@ -393,7 +395,7 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "landcover",
-                paint: ["fill-color": m.forest.hex, "fill-opacity": 0.92],
+                paint: ["fill-color": rgbHex(m.forest), "fill-opacity": 0.92],
                 filter: woodFilter,
                 minZoom: effectiveMinZoom(8.0, floor: floorMinZoom)
             ),
@@ -402,7 +404,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "waterway",
-                paint: ["line-color": m.waterStroke.hex, "line-width": waterwayWidth],
+                paint: ["line-color": rgbHex(m.waterStroke), "line-width": waterwayWidth, "line-opacity": 0.92],
                 layout: ["line-cap": "round", "line-join": "round"],
                 filter: ["!=", ["get", "brunnel"], "tunnel"],
                 minZoom: effectiveMinZoom(9.0, floor: floorMinZoom)
@@ -413,8 +415,8 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "waterway",
                 paint: [
-                    "line-color": m.waterStroke.hex,
-                    "line-opacity": 0.35,
+                    "line-color": rgbHex(m.waterStroke),
+                    "line-opacity": 0.32,
                     "line-width": 1.0,
                     "line-dasharray": [3, 3],
                 ],
@@ -427,7 +429,7 @@ enum OfflineAtlasStyle {
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "water",
-                paint: ["fill-color": m.water.hex],
+                paint: ["fill-color": rgbHex(m.water)],
                 minZoom: effectiveMinZoom(7.0, floor: floorMinZoom)
             ),
             vectorLayer(
@@ -435,13 +437,13 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "water",
-                paint: ["line-color": m.waterStroke.hex, "line-width": waterStrokeWidth],
+                paint: ["line-color": rgbHex(m.waterStroke), "line-width": waterStrokeWidth, "line-opacity": 0.92],
                 minZoom: effectiveMinZoom(8.0, floor: floorMinZoom)
             ),
         ]
     }
 
-    // MARK: - 3. Architectural 2D + 3D Buildings
+    // MARK: - 3. Architectural 2D + Clamped 3D Extruded Buildings
 
     private static func makeBuildingLayers(
         m: TvMapFogTokens,
@@ -450,10 +452,11 @@ enum OfflineAtlasStyle {
         floorMinZoom: Double?
     ) -> [[String: Any]] {
         let visible = buildingsVisible || relief
-        let opacity2d: [Any] = ["interpolate", ["linear"], ["zoom"], 13.0, 0.55, 14.2, 0.88]
+        let opacity2d: [Any] = ["interpolate", ["linear"], ["zoom"], 13.0, 0.0, 13.8, 0.88, 15.0, 0.65]
         let baseHeight: [Any] = ["coalesce", ["get", "render_min_height"], 0]
         let rawHeight: [Any] = ["coalesce", ["get", "render_height"], 6]
-        let extrusionHeight: Any = relief ? (["*", rawHeight, 1.35] as [Any]) : rawHeight
+        let scaledHeight: [Any] = relief ? ["*", rawHeight, 1.25] : rawHeight
+        let clampedHeight: [Any] = ["min", scaledHeight, 180]
         let opacity3d: [Any] = ["interpolate", ["linear"], ["zoom"], 14.5, 0.0, 15.2, relief ? 0.90 : 0.84]
         return [
             vectorLayer(
@@ -462,7 +465,7 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "building",
                 paint: [
-                    "fill-color": m.building.hex,
+                    "fill-color": rgbHex(m.building),
                     "fill-outline-color": cssColor(m.buildingOutline),
                     "fill-opacity": opacity2d,
                 ],
@@ -475,10 +478,10 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "building",
                 paint: [
-                    "fill-extrusion-color": m.building.hex,
+                    "fill-extrusion-color": rgbHex(m.building),
                     "fill-extrusion-vertical-gradient": true,
                     "fill-extrusion-base": baseHeight,
-                    "fill-extrusion-height": extrusionHeight,
+                    "fill-extrusion-height": clampedHeight,
                     "fill-extrusion-opacity": opacity3d,
                 ],
                 filter: ["!=", ["get", "hide_3d"], true],
@@ -488,7 +491,7 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 4. Tunnels, Rail & Footpaths
+    // MARK: - 4. Tunnels, Rail & Park Footpaths
 
     private static func makeTunnelRailAndPathLayers(m: TvMapFogTokens, floorMinZoom: Double?) -> [[String: Any]] {
         let tunnelFilter: [Any] = [
@@ -513,11 +516,11 @@ enum OfflineAtlasStyle {
             ["match", ["get", "subclass"], ["footway", "pedestrian", "path", "steps"], true, false],
             ["!=", ["get", "bicycle"], "designated"],
         ]
-        let tunnelCasingWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 12, 3.0, 14, 5.8, 16, 10.5, 18, 16.5]
-        let tunnelFillWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 12, 1.8, 14, 4.2, 16, 8.2, 18, 13.5]
+        let tunnelCasingWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 12, 3.0, 14, 5.8, 16, 10.5, 18, 16.5]
+        let tunnelFillWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 12, 1.8, 14, 4.2, 16, 8.2, 18, 13.5]
         let railBaseWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 11, 0.7, 14, 1.2, 16, 1.8, 18, 2.4]
         let railDashWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 12.5, 2.0, 14, 2.6, 16, 3.8, 18, 5.0]
-        let pathWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 14, 0.9, 16, 1.5, 18, 2.2]
+        let pathWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 14, 0.9, 16, 1.5, 18, 2.2]
 
         return [
             vectorLayer(
@@ -526,8 +529,8 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.roadCasing.hex,
-                    "line-opacity": 0.42,
+                    "line-color": rgbHex(m.roadCasing),
+                    "line-opacity": 0.38,
                     "line-dasharray": [3, 3],
                     "line-width": tunnelCasingWidth,
                 ],
@@ -541,8 +544,8 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.roadFill.hex,
-                    "line-opacity": 0.42,
+                    "line-color": rgbHex(m.roadMajor),
+                    "line-opacity": 0.38,
                     "line-width": tunnelFillWidth,
                 ],
                 layout: ["line-cap": "butt", "line-join": "round"],
@@ -554,7 +557,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.rail.hex, "line-width": railBaseWidth],
+                paint: ["line-color": rgbHex(m.rail), "line-width": railBaseWidth, "line-opacity": 0.85],
                 filter: railFilter,
                 minZoom: effectiveMinZoom(11.0, floor: floorMinZoom)
             ),
@@ -564,8 +567,8 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.rail.hex,
-                    "line-opacity": 0.75,
+                    "line-color": rgbHex(m.rail),
+                    "line-opacity": 0.72,
                     "line-dasharray": [1.5, 5.5],
                     "line-width": railDashWidth,
                 ],
@@ -578,9 +581,9 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.path.hex,
-                    "line-opacity": 0.85,
-                    "line-dasharray": [2, 2.2],
+                    "line-color": rgbHex(m.path),
+                    "line-opacity": 0.82,
+                    "line-dasharray": [2.2, 2.2],
                     "line-width": pathWidth,
                 ],
                 layout: ["line-cap": "round", "line-join": "round"],
@@ -590,7 +593,7 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 5. Surface 6-Tier Road Hierarchy (Excludes Subways, Indoor, Bridges & Tunnels)
+    // MARK: - 5. Laser-Etched Exponential 6-Tier Road Network
 
     private static func surfaceRoadFilter(classes: [String]) -> [Any] {
         [
@@ -611,35 +614,35 @@ enum OfflineAtlasStyle {
         let primaryFilter = surfaceRoadFilter(classes: ["primary"])
         let motorwayFilter = surfaceRoadFilter(classes: ["motorway", "trunk"])
 
-        let serviceWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 14.5, 1.2, 16, 2.2, 18, 4.2]
-        let minorCasingWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 13.5, 2.4, 14, 2.8, 16, 5.4, 18, 8.8]
+        let serviceWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 14.5, 1.2, 16, 2.2, 18, 4.2]
+        let minorCasingWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 13.5, 2.4, 14, 2.9, 16, 5.6, 18, 9.0]
         let minorCasingOpacity: [Any] = ["interpolate", ["linear"], ["zoom"], 13.5, 0.0, 14.2, 1.0]
-        let minorWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 12.5, 1.0, 14, 1.8, 16, 4.4, 18, 7.8]
+        let minorWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 12.5, 1.0, 14, 1.9, 16, 4.5, 18, 7.8]
         let minorOpacity: [Any] = ["interpolate", ["linear"], ["zoom"], 12.5, 0.0, 13.5, 1.0]
 
-        let secondaryCasingWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 10, 1.8, 12, 3.0, 14, 4.8, 16, 8.2, 18, 12.4]
-        let secondaryWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 10, 0.8, 12, 1.6, 14, 3.4, 16, 6.8, 18, 11.0]
+        let secondaryCasingWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 10, 1.8, 12, 3.0, 14, 5.0, 16, 8.4, 18, 12.8]
+        let secondaryWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 10, 0.8, 12, 1.6, 14, 3.5, 16, 6.9, 18, 11.2]
 
-        let primaryCasingWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 8, 1.8, 10, 2.6, 12, 4.2, 14, 6.6, 16, 11.0, 18, 16.3]
-        let primaryWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 8, 0.8, 10, 1.2, 12, 2.4, 14, 4.8, 16, 9.2, 18, 14.5]
+        let primaryCasingWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 8, 1.8, 10, 2.6, 12, 4.4, 14, 6.8, 16, 11.4, 18, 16.8]
+        let primaryWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 8, 0.8, 10, 1.2, 12, 2.5, 14, 4.9, 16, 9.4, 18, 14.8]
 
         let motorwayCasingWidth: [Any] = [
-            "interpolate", ["linear"], ["zoom"],
+            "interpolate", ["exponential", 1.5], ["zoom"],
             6, ["case", ["==", ["get", "ramp"], 1], 1.4, 2.2],
             10, ["case", ["==", ["get", "ramp"], 1], 2.4, 3.8],
-            12, ["case", ["==", ["get", "ramp"], 1], 3.4, 5.2],
-            14, ["case", ["==", ["get", "ramp"], 1], 5.2, 8.0],
-            16, ["case", ["==", ["get", "ramp"], 1], 8.6, 13.5],
-            18, ["case", ["==", ["get", "ramp"], 1], 13.0, 20.0],
+            12, ["case", ["==", ["get", "ramp"], 1], 3.4, 5.4],
+            14, ["case", ["==", ["get", "ramp"], 1], 5.2, 8.4],
+            16, ["case", ["==", ["get", "ramp"], 1], 8.6, 14.0],
+            18, ["case", ["==", ["get", "ramp"], 1], 13.0, 20.8],
         ]
         let motorwayWidth: [Any] = [
-            "interpolate", ["linear"], ["zoom"],
+            "interpolate", ["exponential", 1.5], ["zoom"],
             6, ["case", ["==", ["get", "ramp"], 1], 0.6, 1.0],
             10, ["case", ["==", ["get", "ramp"], 1], 1.1, 1.8],
-            12, ["case", ["==", ["get", "ramp"], 1], 2.0, 3.2],
-            14, ["case", ["==", ["get", "ramp"], 1], 3.8, 6.0],
-            16, ["case", ["==", ["get", "ramp"], 1], 6.8, 11.5],
-            18, ["case", ["==", ["get", "ramp"], 1], 11.0, 18.0],
+            12, ["case", ["==", ["get", "ramp"], 1], 2.0, 3.4],
+            14, ["case", ["==", ["get", "ramp"], 1], 3.8, 6.2],
+            16, ["case", ["==", ["get", "ramp"], 1], 6.8, 11.8],
+            18, ["case", ["==", ["get", "ramp"], 1], 11.0, 18.4],
         ]
 
         return [
@@ -663,7 +666,7 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.roadMinorCasing.hex,
+                    "line-color": rgbHex(m.roadMinorCasing),
                     "line-opacity": minorCasingOpacity,
                     "line-width": minorCasingWidth,
                 ],
@@ -677,7 +680,7 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.roadMinor.hex,
+                    "line-color": rgbHex(m.roadMinor),
                     "line-opacity": minorOpacity,
                     "line-width": minorWidth,
                 ],
@@ -690,7 +693,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.roadCasing.hex, "line-width": secondaryCasingWidth],
+                paint: ["line-color": rgbHex(m.roadCasing), "line-width": secondaryCasingWidth],
                 layout: roundLayout,
                 filter: secondaryFilter,
                 minZoom: effectiveMinZoom(10.0, floor: floorMinZoom)
@@ -700,7 +703,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.roadFill.hex, "line-width": secondaryWidth],
+                paint: ["line-color": rgbHex(m.roadMajor), "line-width": secondaryWidth],
                 layout: roundLayout,
                 filter: secondaryFilter,
                 minZoom: effectiveMinZoom(10.0, floor: floorMinZoom)
@@ -710,7 +713,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.roadPrimaryCasing.hex, "line-width": primaryCasingWidth],
+                paint: ["line-color": rgbHex(m.roadPrimaryCasing), "line-width": primaryCasingWidth],
                 layout: roundLayout,
                 filter: primaryFilter,
                 minZoom: effectiveMinZoom(8.0, floor: floorMinZoom)
@@ -720,7 +723,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.roadPrimary.hex, "line-width": primaryWidth],
+                paint: ["line-color": rgbHex(m.roadPrimary), "line-width": primaryWidth],
                 layout: roundLayout,
                 filter: primaryFilter,
                 minZoom: effectiveMinZoom(8.0, floor: floorMinZoom)
@@ -730,7 +733,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.roadMotorwayCasing.hex, "line-width": motorwayCasingWidth],
+                paint: ["line-color": rgbHex(m.roadMotorwayCasing), "line-width": motorwayCasingWidth],
                 layout: roundLayout,
                 filter: motorwayFilter,
                 minZoom: effectiveMinZoom(6.0, floor: floorMinZoom)
@@ -740,7 +743,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.roadMotorway.hex, "line-width": motorwayWidth],
+                paint: ["line-color": rgbHex(m.roadMotorway), "line-width": motorwayWidth],
                 layout: roundLayout,
                 filter: motorwayFilter,
                 minZoom: effectiveMinZoom(6.0, floor: floorMinZoom)
@@ -748,23 +751,22 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 6. Cycleways (OpenMapTiles subclass/bicycle Filter) & Bridges Above Water
+    // MARK: - 6. Hero Cycleways (2.2 -> 4.0px Solid Emerald/Teal + Soft Casing) & Bridges Above Water
 
     private static func makeCyclewayAndBridgeLayers(
         m: TvMapFogTokens,
-        isHorizon: Bool,
         cyclewaysVisible: Bool,
         floorMinZoom: Double?
     ) -> [[String: Any]] {
         let cyclewayFilter: [Any] = [
             "all",
             ["!=", ["get", "brunnel"], "tunnel"],
+            ["!=", ["get", "subclass"], "subway"],
             ["!=", ["get", "indoor"], 1],
             ["any", ["==", ["get", "subclass"], "cycleway"], ["==", ["get", "bicycle"], "designated"]],
         ]
-        let cyclewayCasingWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 11.5, 2.6, 14, 3.4, 16, 4.4, 18, 5.4]
-        let cyclewayWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 11.5, 1.4, 14, 2.0, 16, 2.8, 18, 3.6]
-        let cyclewayDash: [Double] = isHorizon ? [5.0, 2.5] : [4.0, 3.0]
+        let cyclewayCasingWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 11.5, 3.6, 14, 4.4, 16, 5.2, 18, 6.0]
+        let cyclewayWidth: [Any] = ["interpolate", ["exponential", 1.5], ["zoom"], 11.5, 2.2, 14, 2.8, 16, 3.4, 18, 4.0]
 
         let bridgeFilter: [Any] = [
             "all",
@@ -774,27 +776,27 @@ enum OfflineAtlasStyle {
             ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "residential", "service"], true, false],
         ]
         let bridgeCasingWidth: [Any] = [
-            "interpolate", ["linear"], ["zoom"],
+            "interpolate", ["exponential", 1.5], ["zoom"],
             10, ["match", ["get", "class"], ["motorway", "trunk"], 4.8, "primary", 3.8, ["secondary", "tertiary"], 2.8, 1.8],
-            12, ["match", ["get", "class"], ["motorway", "trunk"], 6.2, "primary", 5.0, ["secondary", "tertiary"], 4.0, 2.6],
-            14, ["match", ["get", "class"], ["motorway", "trunk"], 9.0, "primary", 7.4, ["secondary", "tertiary"], 5.8, 4.0],
-            16, ["match", ["get", "class"], ["motorway", "trunk"], 14.5, "primary", 11.8, ["secondary", "tertiary"], 9.4, 6.6],
-            18, ["match", ["get", "class"], ["motorway", "trunk"], 21.0, "primary", 17.1, ["secondary", "tertiary"], 13.6, 10.0],
+            12, ["match", ["get", "class"], ["motorway", "trunk"], 6.4, "primary", 5.2, ["secondary", "tertiary"], 4.0, 2.6],
+            14, ["match", ["get", "class"], ["motorway", "trunk"], 9.4, "primary", 7.6, ["secondary", "tertiary"], 6.0, 4.0],
+            16, ["match", ["get", "class"], ["motorway", "trunk"], 15.0, "primary", 12.2, ["secondary", "tertiary"], 9.6, 6.8],
+            18, ["match", ["get", "class"], ["motorway", "trunk"], 21.8, "primary", 17.6, ["secondary", "tertiary"], 14.0, 10.2],
         ]
         let bridgeFillColor: [Any] = [
             "match", ["get", "class"],
-            ["motorway", "trunk"], m.roadMotorway.hex,
-            "primary", m.roadPrimary.hex,
-            ["secondary", "tertiary"], m.roadFill.hex,
-            m.roadMinor.hex,
+            ["motorway", "trunk"], rgbHex(m.roadMotorway),
+            "primary", rgbHex(m.roadPrimary),
+            ["secondary", "tertiary"], rgbHex(m.roadMajor),
+            rgbHex(m.roadMinor),
         ]
         let bridgeFillWidth: [Any] = [
-            "interpolate", ["linear"], ["zoom"],
+            "interpolate", ["exponential", 1.5], ["zoom"],
             10, ["match", ["get", "class"], ["motorway", "trunk"], 1.8, "primary", 1.2, ["secondary", "tertiary"], 0.8, 0.5],
-            12, ["match", ["get", "class"], ["motorway", "trunk"], 3.2, "primary", 2.4, ["secondary", "tertiary"], 1.6, 1.0],
-            14, ["match", ["get", "class"], ["motorway", "trunk"], 6.0, "primary", 4.8, ["secondary", "tertiary"], 3.4, 1.8],
-            16, ["match", ["get", "class"], ["motorway", "trunk"], 11.5, "primary", 9.2, ["secondary", "tertiary"], 6.8, 4.4],
-            18, ["match", ["get", "class"], ["motorway", "trunk"], 18.0, "primary", 14.5, ["secondary", "tertiary"], 11.0, 7.8],
+            12, ["match", ["get", "class"], ["motorway", "trunk"], 3.4, "primary", 2.5, ["secondary", "tertiary"], 1.6, 1.0],
+            14, ["match", ["get", "class"], ["motorway", "trunk"], 6.2, "primary", 4.9, ["secondary", "tertiary"], 3.5, 1.9],
+            16, ["match", ["get", "class"], ["motorway", "trunk"], 11.8, "primary", 9.4, ["secondary", "tertiary"], 6.9, 4.5],
+            18, ["match", ["get", "class"], ["motorway", "trunk"], 18.4, "primary", 14.8, ["secondary", "tertiary"], 11.2, 7.8],
         ]
 
         return [
@@ -804,8 +806,8 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.ground.hex,
-                    "line-opacity": 0.60,
+                    "line-color": rgbHex(m.land),
+                    "line-opacity": 0.68,
                     "line-width": cyclewayCasingWidth,
                 ],
                 layout: ["line-cap": "round", "line-join": "round"],
@@ -819,9 +821,9 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "transportation",
                 paint: [
-                    "line-color": m.cycleway.hex,
+                    "line-color": rgbHex(m.cycleway),
+                    "line-opacity": m.cycleway.alpha,
                     "line-width": cyclewayWidth,
-                    "line-dasharray": cyclewayDash,
                 ],
                 layout: ["line-cap": "round", "line-join": "round"],
                 filter: cyclewayFilter,
@@ -833,7 +835,7 @@ enum OfflineAtlasStyle {
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "transportation",
-                paint: ["line-color": m.bridgeCasing.hex, "line-width": bridgeCasingWidth],
+                paint: ["line-color": rgbHex(m.bridgeCasing), "line-width": bridgeCasingWidth],
                 layout: ["line-cap": "butt", "line-join": "round"],
                 filter: bridgeFilter,
                 minZoom: effectiveMinZoom(10.0, floor: floorMinZoom)
@@ -851,13 +853,15 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 7. Offline Cyrillic Labels Below Fog (Bloom When Unlocked)
+    // MARK: - 7. Anti-Slop Cyrillic Cartographic Typography Below Fog (100% Bundled Noto Sans PBF)
 
     private static func makeUnderFogLabelLayers(m: TvMapFogTokens, floorMinZoom: Double?) -> [[String: Any]] {
         let halo = cssColor(m.labelHalo)
+        let waterHalo = rgbHex(m.water)
         let waterLineSize: [Any] = ["interpolate", ["linear"], ["zoom"], 11, 10.5, 15, 13.0]
         let waterPointSize: [Any] = ["interpolate", ["linear"], ["zoom"], 11.5, 10.5, 15, 13.0]
         let parkSize: [Any] = ["interpolate", ["linear"], ["zoom"], 11.5, 10.5, 15, 13.0]
+        let transitSize: [Any] = ["interpolate", ["linear"], ["zoom"], 14, 10.0, 16, 11.5]
         let minorSize: [Any] = ["interpolate", ["linear"], ["zoom"], 15, 10.0, 17, 11.5]
         let secondarySize: [Any] = ["interpolate", ["linear"], ["zoom"], 13.5, 10.0, 16, 12.0]
         let primarySize: [Any] = ["interpolate", ["linear"], ["zoom"], 12, 10.5, 16, 13.0]
@@ -868,7 +872,12 @@ enum OfflineAtlasStyle {
                 "symbol",
                 sourceId: "basemap",
                 sourceLayer: "waterway",
-                paint: ["text-color": m.labelWater.hex, "text-halo-color": halo, "text-halo-width": 1.6],
+                paint: [
+                    "text-color": rgbHex(m.labelWater),
+                    "text-halo-color": waterHalo,
+                    "text-halo-width": 1.8,
+                    "text-halo-blur": 0.4,
+                ],
                 layout: [
                     "symbol-placement": "line",
                     "symbol-spacing": 380,
@@ -886,7 +895,12 @@ enum OfflineAtlasStyle {
                 "symbol",
                 sourceId: "basemap",
                 sourceLayer: "water_name",
-                paint: ["text-color": m.labelWater.hex, "text-halo-color": halo, "text-halo-width": 1.6],
+                paint: [
+                    "text-color": rgbHex(m.labelWater),
+                    "text-halo-color": waterHalo,
+                    "text-halo-width": 1.8,
+                    "text-halo-blur": 0.4,
+                ],
                 layout: [
                     "text-field": labelTextExpression(),
                     "text-font": [fontItalic],
@@ -902,7 +916,12 @@ enum OfflineAtlasStyle {
                 "symbol",
                 sourceId: "basemap",
                 sourceLayer: "park",
-                paint: ["text-color": m.labelPark.hex, "text-halo-color": halo, "text-halo-width": 1.6],
+                paint: [
+                    "text-color": rgbHex(m.labelPark),
+                    "text-halo-color": halo,
+                    "text-halo-width": 1.8,
+                    "text-halo-blur": 0.4,
+                ],
                 layout: [
                     "text-field": labelTextExpression(),
                     "text-font": [fontMedium],
@@ -920,11 +939,37 @@ enum OfflineAtlasStyle {
                 minZoom: effectiveMinZoom(11.5, floor: floorMinZoom)
             ),
             vectorLayer(
+                "poi-transit",
+                "symbol",
+                sourceId: "basemap",
+                sourceLayer: "poi",
+                paint: [
+                    "text-color": rgbHex(m.labelTransit),
+                    "text-halo-color": halo,
+                    "text-halo-width": 1.7,
+                    "text-halo-blur": 0.4,
+                ],
+                layout: [
+                    "text-field": labelTextExpression(),
+                    "text-font": [fontMedium],
+                    "text-size": transitSize,
+                    "text-max-width": 8,
+                    "text-padding": 10,
+                ],
+                filter: ["match", ["get", "class"], ["railway", "subway", "transit"], true, false],
+                minZoom: effectiveMinZoom(14.0, floor: floorMinZoom)
+            ),
+            vectorLayer(
                 "road-label-minor",
                 "symbol",
                 sourceId: "basemap",
                 sourceLayer: "transportation_name",
-                paint: ["text-color": m.labelSecondary.hex, "text-halo-color": halo, "text-halo-width": 1.5],
+                paint: [
+                    "text-color": rgbHex(m.labelSecondary),
+                    "text-halo-color": halo,
+                    "text-halo-width": 1.6,
+                    "text-halo-blur": 0.4,
+                ],
                 layout: [
                     "symbol-placement": "line",
                     "symbol-spacing": 280,
@@ -932,7 +977,7 @@ enum OfflineAtlasStyle {
                     "text-font": [fontRegular],
                     "text-size": minorSize,
                     "text-max-angle": 28,
-                    "text-padding": 5,
+                    "text-padding": 6,
                 ],
                 filter: ["match", ["get", "class"], ["minor", "residential"], true, false],
                 minZoom: effectiveMinZoom(15.0, floor: floorMinZoom)
@@ -942,7 +987,12 @@ enum OfflineAtlasStyle {
                 "symbol",
                 sourceId: "basemap",
                 sourceLayer: "transportation_name",
-                paint: ["text-color": m.labelPrimary.hex, "text-halo-color": halo, "text-halo-width": 1.6],
+                paint: [
+                    "text-color": rgbHex(m.labelPrimary),
+                    "text-halo-color": halo,
+                    "text-halo-width": 1.8,
+                    "text-halo-blur": 0.4,
+                ],
                 layout: [
                     "symbol-placement": "line",
                     "symbol-spacing": 300,
@@ -961,7 +1011,12 @@ enum OfflineAtlasStyle {
                 "symbol",
                 sourceId: "basemap",
                 sourceLayer: "transportation_name",
-                paint: ["text-color": m.labelPrimary.hex, "text-halo-color": halo, "text-halo-width": 1.8],
+                paint: [
+                    "text-color": rgbHex(m.labelPrimary),
+                    "text-halo-color": halo,
+                    "text-halo-width": 2.0,
+                    "text-halo-blur": 0.4,
+                ],
                 layout: [
                     "symbol-placement": "line",
                     "symbol-spacing": 340,
@@ -970,7 +1025,7 @@ enum OfflineAtlasStyle {
                     "text-size": primarySize,
                     "text-letter-spacing": 0.02,
                     "text-max-angle": 30,
-                    "text-padding": 6,
+                    "text-padding": 8,
                 ],
                 filter: ["match", ["get", "class"], ["motorway", "trunk", "primary"], true, false],
                 minZoom: effectiveMinZoom(12.0, floor: floorMinZoom)
@@ -978,7 +1033,7 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 8. Macro-Orientation Labels Above Fog (FogLayerZOrderPolicy inserts Fog below place-neighbourhood)
+    // MARK: - 8. Macro-Orientation Labels Above Fog (FogLayerZOrderPolicy inserts Frontier Veil below place-neighbourhood)
 
     private static func makeAboveFogLabelLayers(m: TvMapFogTokens, floorMinZoom: Double?) -> [[String: Any]] {
         let halo = cssColor(m.labelHalo)
@@ -992,10 +1047,11 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "place",
                 paint: [
-                    "text-color": m.labelSecondary.hex,
+                    "text-color": rgbHex(m.labelSecondary),
                     "text-opacity": 0.85,
                     "text-halo-color": halo,
-                    "text-halo-width": 1.6,
+                    "text-halo-width": 1.8,
+                    "text-halo-blur": 0.4,
                 ],
                 layout: [
                     "text-field": labelTextExpression(),
@@ -1016,9 +1072,10 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "place",
                 paint: [
-                    "text-color": m.labelPrimary.hex,
+                    "text-color": rgbHex(m.labelPrimary),
                     "text-halo-color": halo,
-                    "text-halo-width": 1.8,
+                    "text-halo-width": 2.0,
+                    "text-halo-blur": 0.4,
                 ],
                 layout: [
                     "text-field": labelTextExpression(),

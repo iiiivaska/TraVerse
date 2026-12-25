@@ -2,342 +2,407 @@
   "$schema": "https://tr.designtokens.org/format/",
   "color": {
     "primitives": {
-      "porcelain": {
+      "alabaster": {
         "0": {
           "$value": "#FFFFFF",
           "$type": "color",
-          "$description": "Pure porcelain white base surface"
+          "$description": "Pure alabaster white primary surface"
         },
         "50": {
-          "$value": "#F7F8FA",
+          "$value": "#F5F7FA",
           "$type": "color",
-          "$description": "Porcelain light screen background and dark primary ink"
+          "$description": "Mineral alabaster daylight canvas background"
         },
         "100": {
-          "$value": "#F1F3F6",
+          "$value": "#F2F4F8",
           "$type": "color",
-          "$description": "Porcelain card surface"
+          "$description": "Sunlight elevated card surface"
+        },
+        "150": {
+          "$value": "#EEF1F6",
+          "$type": "color",
+          "$description": "Sunlight sunken input and meter track surface"
         },
         "200": {
-          "$value": "#E6E9EF",
+          "$value": "#EBF0F5",
           "$type": "color",
-          "$description": "Porcelain elevated control surface"
+          "$description": "Alabaster sunken input and meter track surface"
         },
         "300": {
-          "$value": "#D5DAE3",
+          "$value": "#D8E0EA",
           "$type": "color",
-          "$description": "Porcelain subtle hairline border"
+          "$description": "Alabaster crisp subtle border and road casing"
         },
         "400": {
-          "$value": "#B9C1CE",
+          "$value": "#B4BFCE",
           "$type": "color",
-          "$description": "Porcelain high-contrast sunlight subtle border"
+          "$description": "Sunlight strengthened subtle border"
         }
       },
-      "slate": {
+      "titanium": {
         "300": {
-          "$value": "#A5AEBD",
+          "$value": "#9AA5B8",
           "$type": "color",
-          "$description": "Dark mode secondary ink (WCAG AAA >= 7:1)"
+          "$description": "Obsidian night secondary ink (WCAG AAA >= 7:1)"
         },
         "400": {
-          "$value": "#828C9D",
+          "$value": "#8591A6",
           "$type": "color",
-          "$description": "Dark mode muted leader-row ink (WCAG AA >= 4.5:1)"
+          "$description": "Obsidian night tertiary metadata ink (WCAG AA >= 4.5:1)"
         },
         "500": {
-          "$value": "#5D6675",
+          "$value": "#636D7E",
           "$type": "color",
-          "$description": "Light mode muted leader-row ink (WCAG AA >= 5:1)"
+          "$description": "Alabaster daylight tertiary metadata ink (WCAG AA >= 4.5:1)"
         },
         "600": {
-          "$value": "#434B59",
+          "$value": "#475467",
           "$type": "color",
-          "$description": "Light mode secondary ink and sunlight muted ink"
+          "$description": "Alabaster daylight secondary ink (WCAG AAA >= 7:1)"
         },
         "700": {
-          "$value": "#2A2F3A",
+          "$value": "#2D3542",
           "$type": "color",
-          "$description": "Dark subtle border, dark elevated surface, and sunlight secondary ink"
+          "$description": "Sunlight HUD tertiary ink (WCAG AAA >= 12:1)"
+        },
+        "750": {
+          "$value": "#1E242E",
+          "$type": "color",
+          "$description": "Sunlight HUD secondary ink (WCAG AAA >= 15:1)"
         },
         "800": {
-          "$value": "#1E222A",
+          "$value": "#181E2A",
           "$type": "color",
-          "$description": "Graphite dark nested card surface"
+          "$description": "Obsidian carbon elevated panel surface"
         },
         "850": {
-          "$value": "#16191F",
+          "$value": "#11151E",
           "$type": "color",
-          "$description": "Graphite dark matte dock surface"
+          "$description": "Obsidian carbon primary card and dock surface"
         },
         "900": {
-          "$value": "#111317",
+          "$value": "#0D1117",
           "$type": "color",
-          "$description": "Light primary ink, inverse capsule pill, and strong border"
+          "$description": "Alabaster primary titanium ink and inverse capsule fill"
         },
         "950": {
-          "$value": "#0A0C0F",
+          "$value": "#090B10",
           "$type": "color",
-          "$description": "Deep graphite dark base, sunlight primary ink, and amber contrast ink"
-        }
-      },
-      "amber": {
-        "50": {
-          "$value": "#FFF4D6",
-          "$type": "color",
-          "$description": "Light instrument amber soft tint"
+          "$description": "Obsidian OLED carbon canvas background"
         },
-        "400": {
-          "$value": "#FFB81C",
+        "975": {
+          "$value": "#061021",
           "$type": "color",
-          "$description": "Dark mode instrument amber accent and route highlight"
+          "$description": "Obsidian high-contrast ink on ice-cobalt primary accent"
         },
-        "500": {
-          "$value": "#F5A600",
+        "1000": {
+          "$value": "#000000",
           "$type": "color",
-          "$description": "Light and sunlight instrument amber (pause control and maneuver banner)"
-        },
-        "600": {
-          "$value": "#C88200",
-          "$type": "color",
-          "$description": "Light mode high-legibility dashed route highlight"
-        },
-        "950": {
-          "$value": "#332507",
-          "$type": "color",
-          "$description": "Dark mode instrument amber subtle tint"
+          "$description": "Sunlight HUD pure black maximum-contrast ink and bezel (21:1)"
         }
       },
       "cobalt": {
         "50": {
-          "$value": "#E8F0FE",
+          "$value": "#E6EFFC",
           "$type": "color",
-          "$description": "Light cobalt accent soft tint"
+          "$description": "Alabaster opaque soft cobalt tint"
         },
         "400": {
-          "$value": "#528BFF",
+          "$value": "#4F95FF",
           "$type": "color",
-          "$description": "Dark mode corridor and hex discovery accent"
+          "$description": "Obsidian ice-cobalt primary action accent"
+        },
+        "450": {
+          "$value": "#5CA0FF",
+          "$type": "color",
+          "$description": "Obsidian luminous solid route primary stroke"
         },
         "600": {
-          "$value": "#1D4ED8",
+          "$value": "#0052E6",
           "$type": "color",
-          "$description": "Light and sunlight corridor and hex discovery accent"
+          "$description": "Alabaster international cobalt primary action and route accent"
+        },
+        "800": {
+          "$value": "#002A80",
+          "$type": "color",
+          "$description": "Sunlight HUD deep cobalt cockpit accent (>= 12.78:1)"
         },
         "950": {
-          "$value": "#122347",
+          "$value": "#101E38",
           "$type": "color",
-          "$description": "Dark mode cobalt soft tint"
+          "$description": "Obsidian soft cobalt surface tint"
+        }
+      },
+      "mandarin": {
+        "50": {
+          "$value": "#FCEEE7",
+          "$type": "color",
+          "$description": "Alabaster opaque soft mandarin tint"
+        },
+        "400": {
+          "$value": "#FBBF24",
+          "$type": "color",
+          "$description": "Obsidian high-contrast warning amber"
+        },
+        "500": {
+          "$value": "#D9531E",
+          "$type": "color",
+          "$description": "Alabaster living fog frontier stroke"
+        },
+        "600": {
+          "$value": "#C94612",
+          "$type": "color",
+          "$description": "Alabaster signal mandarin secondary exploration accent"
+        },
+        "700": {
+          "$value": "#B25E09",
+          "$type": "color",
+          "$description": "Alabaster warning status amber"
+        },
+        "800": {
+          "$value": "#7C3F00",
+          "$type": "color",
+          "$description": "Sunlight HUD high-contrast warning amber"
+        },
+        "900": {
+          "$value": "#9A3400",
+          "$type": "color",
+          "$description": "Sunlight HUD high-contrast secondary accent"
+        },
+        "950": {
+          "$value": "#2D220D",
+          "$type": "color",
+          "$description": "Obsidian warning soft surface tint"
         }
       },
       "emerald": {
         "50": {
-          "$value": "#E6F7ED",
+          "$value": "#E5F3EE",
           "$type": "color",
-          "$description": "Light recording-active emerald soft tint"
+          "$description": "Alabaster opaque healthy status tint"
         },
         "400": {
-          "$value": "#22C55E",
+          "$value": "#34D399",
           "$type": "color",
-          "$description": "Dark mode active recording and offline-ready accent"
+          "$description": "Obsidian healthy status emerald"
+        },
+        "450": {
+          "$value": "#2DD4BF",
+          "$type": "color",
+          "$description": "Obsidian lunar teal secondary accent and frontier stroke"
         },
         "600": {
-          "$value": "#15803D",
+          "$value": "#0E7A55",
           "$type": "color",
-          "$description": "Light and sunlight active recording and offline-ready accent"
+          "$description": "Alabaster healthy status and dedicated cycleway emerald"
+        },
+        "800": {
+          "$value": "#004D33",
+          "$type": "color",
+          "$description": "Sunlight HUD deep emerald status and cycleway"
         },
         "950": {
-          "$value": "#0F291A",
+          "$value": "#0F2921",
           "$type": "color",
-          "$description": "Dark mode recording-active emerald soft tint"
+          "$description": "Obsidian soft emerald status tint"
         }
       },
-      "vermilion": {
+      "crimson": {
         "50": {
-          "$value": "#FEECEB",
+          "$value": "#FBE8EB",
           "$type": "color",
-          "$description": "Light alert vermilion soft tint"
+          "$description": "Alabaster opaque danger status tint"
         },
         "400": {
-          "$value": "#FF5A4E",
+          "$value": "#FB7185",
           "$type": "color",
-          "$description": "Dark mode timer, anomaly, and GPS-loss alert accent"
+          "$description": "Obsidian danger status rose"
         },
         "600": {
-          "$value": "#D92D20",
+          "$value": "#C81E32",
           "$type": "color",
-          "$description": "Light and sunlight timer, anomaly, and GPS-loss alert accent"
+          "$description": "Alabaster danger status crimson (strictly danger/destructive only)"
+        },
+        "800": {
+          "$value": "#7A0012",
+          "$type": "color",
+          "$description": "Sunlight HUD high-contrast danger crimson"
         },
         "950": {
-          "$value": "#331412",
+          "$value": "#32151C",
           "$type": "color",
-          "$description": "Dark mode alert vermilion soft tint"
+          "$description": "Obsidian soft danger status tint"
         }
       },
       "fog": {
-        "light": {
-          "$value": "#DFD9CCC7",
+        "alabaster": {
+          "$value": "#CFD8E4A3",
           "$type": "color",
-          "$description": "AtlasLight warm parchment GPU fog overlay tint at 78% opacity"
+          "$description": "Alabaster translucent mineral Frontier Veil overlay at 64% opacity"
         },
-        "dark": {
-          "$value": "#090D14D6",
+        "obsidian": {
+          "$value": "#04060AC2",
           "$type": "color",
-          "$description": "AtlasDark deep indigo GPU fog overlay tint at 84% opacity"
+          "$description": "Obsidian nocturnal Frontier Veil overlay at 76% opacity"
         },
         "sunlight": {
-          "$value": "#DFD9CCBD",
+          "$value": "#D5DCE694",
           "$type": "color",
-          "$description": "SunlightHUD warm parchment GPU fog overlay tint at 74% opacity"
+          "$description": "Sunlight HUD mineral Frontier Veil overlay at 58% opacity"
         }
       },
       "privacy": {
         "light": {
-          "$value": "#7C3AED38",
+          "$value": "#0E7A5529",
           "$type": "color",
-          "$description": "Light and sunlight map privacy mask overlay at 22% opacity"
+          "$description": "Daylight privacy mask overlay at 16% opacity"
         },
         "dark": {
-          "$value": "#A78BFA47",
+          "$value": "#2DD4BF2E",
           "$type": "color",
-          "$description": "Dark mode map privacy mask overlay at 28% opacity"
+          "$description": "Obsidian night privacy mask overlay at 18% opacity"
         }
       },
       "atlas": {
-        "paper-dock": {
-          "$value": "#FCFBF8",
+        "land-light": {
+          "$value": "#F2F4F7",
           "$type": "color",
-          "$description": "Warm paper light dock surface"
+          "$description": "Alabaster mineral basemap land fill"
         },
-        "paper-card": {
-          "$value": "#F2EEE5",
+        "land-dark": {
+          "$value": "#0E121A",
           "$type": "color",
-          "$description": "Warm paper light nested card surface"
+          "$description": "Obsidian carbon basemap land fill"
         },
-        "paper-border": {
-          "$value": "#DDD5C5",
+        "land-sunlight": {
+          "$value": "#F7F8FA",
           "$type": "color",
-          "$description": "Warm paper light subtle hairline border"
-        },
-        "paper-ground": {
-          "$value": "#F3EFE6",
-          "$type": "color",
-          "$description": "Swiss topo warm paper basemap ground"
-        },
-        "night-dock": {
-          "$value": "#141A24",
-          "$type": "color",
-          "$description": "Deep indigo dark dock surface"
-        },
-        "night-card": {
-          "$value": "#1C2432",
-          "$type": "color",
-          "$description": "Deep indigo dark nested card surface"
-        },
-        "night-border": {
-          "$value": "#2A3548",
-          "$type": "color",
-          "$description": "Deep indigo dark subtle border"
-        },
-        "night-ground": {
-          "$value": "#121821",
-          "$type": "color",
-          "$description": "Deep indigo dark basemap ground"
+          "$description": "Sunlight HUD clean basemap land fill"
         },
         "park-light": {
-          "$value": "#C6E2BE",
+          "$value": "#DCECE0",
           "$type": "color",
-          "$description": "Daylight basemap park and woodland fill"
+          "$description": "Alabaster daylight park fill"
         },
         "park-dark": {
-          "$value": "#173328",
+          "$value": "#12211D",
           "$type": "color",
-          "$description": "Night basemap pine park and woodland fill"
+          "$description": "Obsidian night park fill"
+        },
+        "park-sunlight": {
+          "$value": "#DCEBDC",
+          "$type": "color",
+          "$description": "Sunlight HUD park fill"
         },
         "water-light": {
-          "$value": "#8FC4EE",
+          "$value": "#C9DFF2",
           "$type": "color",
-          "$description": "Daylight basemap river and lake fill"
+          "$description": "Alabaster river and lake fill"
         },
         "water-dark": {
-          "$value": "#102C49",
+          "$value": "#0D1C2E",
           "$type": "color",
-          "$description": "Night basemap sapphire river and lake fill"
+          "$description": "Obsidian night water fill"
+        },
+        "water-sunlight": {
+          "$value": "#B3D4F0",
+          "$type": "color",
+          "$description": "Sunlight HUD crisp river and lake fill"
         },
         "water-stroke-light": {
-          "$value": "#5FA0D6",
+          "$value": "#8DB4D8",
           "$type": "color",
-          "$description": "Daylight basemap water shoreline stroke"
+          "$description": "Alabaster crisp shoreline outline"
         },
         "water-stroke-dark": {
-          "$value": "#1D4D7B",
+          "$value": "#1B3654",
           "$type": "color",
-          "$description": "Night basemap water shoreline stroke"
+          "$description": "Obsidian luminous deep navy shoreline outline"
         },
-        "road-fill-dark": {
-          "$value": "#293445",
+        "water-stroke-sunlight": {
+          "$value": "#79B4E2",
           "$type": "color",
-          "$description": "Night basemap road fill"
+          "$description": "Sunlight HUD crisp shoreline outline"
+        },
+        "road-major-dark": {
+          "$value": "#252D3D",
+          "$type": "color",
+          "$description": "Obsidian calibrated slate major road fill"
         },
         "road-casing-light": {
-          "$value": "#C9C2B4",
+          "$value": "#D8E0EA",
           "$type": "color",
-          "$description": "Daylight basemap road casing for sun contrast"
+          "$description": "Alabaster laser-etched road casing"
         },
         "road-casing-dark": {
-          "$value": "#090D12",
+          "$value": "#090B10",
           "$type": "color",
-          "$description": "Night basemap road casing"
+          "$description": "Obsidian carbon road casing"
+        },
+        "road-casing-sunlight": {
+          "$value": "#B4BFCD",
+          "$type": "color",
+          "$description": "Sunlight HUD road casing"
         },
         "cycleway-light": {
-          "$value": "#147D3F",
+          "$value": "#0E7A55D9",
           "$type": "color",
-          "$description": "Daylight dashed cycleway highlight"
+          "$description": "Alabaster emerald cycleway stroke at 85% opacity"
         },
         "cycleway-dark": {
-          "$value": "#34D399",
+          "$value": "#2DD4BFB3",
           "$type": "color",
-          "$description": "Night mint dashed cycleway highlight"
+          "$description": "Obsidian teal cycleway stroke at 70% opacity"
         },
         "contour-light": {
-          "$value": "#B59B728C",
+          "$value": "#8D99AE7A",
           "$type": "color",
-          "$description": "Daylight topographic elevation contour at 55% opacity"
+          "$description": "Alabaster topographic relief contour at 48% opacity"
         },
         "contour-dark": {
-          "$value": "#4755698C",
+          "$value": "#3345638C",
           "$type": "color",
-          "$description": "Night topographic elevation contour at 55% opacity"
+          "$description": "Obsidian topographic relief contour at 55% opacity"
+        },
+        "contour-sunlight": {
+          "$value": "#6B72808C",
+          "$type": "color",
+          "$description": "Sunlight HUD topographic relief contour at 55% opacity"
         },
         "frontier-light": {
-          "$value": "#D98B00",
+          "$value": "#D9531EEB",
           "$type": "color",
-          "$description": "Daylight outer frontier boundary stroke"
+          "$description": "Alabaster living fog frontier stroke at 92% opacity"
         },
-        "frontier-halo-light": {
-          "$value": "#F5A6002E",
+        "frontier-dark": {
+          "$value": "#2DD4BFE6",
           "$type": "color",
-          "$description": "Daylight outer frontier soft halo at 18% opacity"
+          "$description": "Obsidian lunar teal fog frontier stroke at 90% opacity"
         },
-        "frontier-halo-dark": {
-          "$value": "#FFB81C3D",
+        "frontier-glow-light": {
+          "$value": "#E05A2233",
           "$type": "color",
-          "$description": "Night outer frontier soft halo at 24% opacity"
+          "$description": "Alabaster directional fog frontier glow at 20% opacity"
+        },
+        "frontier-glow-dark": {
+          "$value": "#2DD4BF3D",
+          "$type": "color",
+          "$description": "Obsidian directional fog frontier glow at 24% opacity"
+        },
+        "frontier-glow-sunlight": {
+          "$value": "#002A802E",
+          "$type": "color",
+          "$description": "Sunlight HUD directional fog frontier glow at 18% opacity"
+        },
+        "night-border": {
+          "$value": "#232B3A",
+          "$type": "color",
+          "$description": "Obsidian hairline subtle divider"
         },
         "track-dark": {
-          "$value": "#F8FAFC",
+          "$value": "#F3F6FA",
           "$type": "color",
-          "$description": "Night recorded track high-contrast stroke"
-        },
-        "route-light": {
-          "$value": "#D97706",
-          "$type": "color",
-          "$description": "Daylight dashed planned route into fog"
-        },
-        "metric-amber-light": {
-          "$value": "#C87D00",
-          "$type": "color",
-          "$description": "Daylight high-legibility HUD metric amber accent"
+          "$description": "Obsidian recorded track high-contrast stroke"
         }
       }
     }

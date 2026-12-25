@@ -666,7 +666,8 @@ class TraVerse20LogbookGarageSettingsTest {
         assertEquals(42.0, SparseFogUnionBuilder.STEP_METERS, 0.001)
         assertEquals(92.0, SparseFogUnionBuilder.CELL_RADIUS_METERS, 0.001)
         assertEquals(0.0f, SparseFogUnionBuilder.HEX_INTERIOR_OPACITY, 0.0001f)
-        assertEquals(2.0f, SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_DP, 0.0001f)
+        assertEquals(1.4f, SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MIN_DP, 0.0001f)
+        assertEquals(2.2f, SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_DP, 0.0001f)
 
         // Bijective Long coordinate packing across negative & positive quadrants (0 collisions)
         val packedKeys = HashSet<Long>()
@@ -725,8 +726,9 @@ class TraVerse20LogbookGarageSettingsTest {
         assertTrue(singleRing.size >= 8, "Chaikin-smoothed single-cell contour should have organic curvature (got ${singleRing.size} vertices)")
         assertTrue(isPointInsidePolygon(GeoCoordinate(originLat, originLon), singleRing))
         assertEquals("fog-union-frontier-halo", SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
-        assertEquals(5.0f, SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_DP, 0.001f)
-        assertEquals(3.0f, SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP, 0.001f)
+        assertEquals(4.0f, SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MIN_DP, 0.001f)
+        assertEquals(7.0f, SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_DP, 0.001f)
+        assertEquals(4.0f, SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP, 0.001f)
 
         val maskFc = SparseFogUnionBuilder.buildMaskFeatureCollection(union)
         val frontierFc = SparseFogUnionBuilder.buildFrontierFeatureCollection(union)

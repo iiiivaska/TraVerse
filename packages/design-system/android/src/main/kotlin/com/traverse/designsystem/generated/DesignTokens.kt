@@ -1,5 +1,5 @@
 // DO NOT EDIT — GENERATED FROM tokens/
-// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-008), 235 variables.
+// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 264 variables.
 @file:Suppress("MagicNumber", "LongParameterList")
 
 package com.traverse.designsystem.generated
@@ -29,9 +29,24 @@ enum class TvVisualPreset(
     val displayName: String,
     val defaultMode: TvThemeMode,
 ) {
-    CUBE("cube", "Cube", TvThemeMode.AtlasLight),
-    HORIZON("horizon", "Horizon", TvThemeMode.AtlasLight),
-    VICE("vice", "Vice", TvThemeMode.AtlasDark),
+    ALABASTER("alabaster", "Alabaster", TvThemeMode.AtlasLight),
+    ALPINE("alpine", "Alpine", TvThemeMode.AtlasLight),
+    OBSIDIAN("obsidian", "Obsidian", TvThemeMode.AtlasDark),
+    ;
+
+    companion object {
+        // Backward-compatible TraVerse 2.0 aliases (Cube -> Alabaster, Horizon -> Alpine, Vice -> Obsidian)
+        val CUBE: TvVisualPreset get() = ALABASTER
+        val HORIZON: TvVisualPreset get() = ALPINE
+        val VICE: TvVisualPreset get() = OBSIDIAN
+
+        fun fromStorageCode(raw: String?): TvVisualPreset? = when (raw?.trim()?.lowercase()) {
+            "alabaster", "cube" -> ALABASTER
+            "alpine", "horizon" -> ALPINE
+            "obsidian", "vice" -> OBSIDIAN
+            else -> null
+        }
+    }
 }
 
 @Immutable
@@ -65,113 +80,194 @@ data class TvFontFamilies(
 }
 
 @Immutable
-data class TvColorTokens(
-    val surfaceAtlasCard: Color,
-    val surfaceAtlasDock: Color,
-    val surfaceBase: Color,
-    val surfaceCard: Color,
-    val surfaceDock: Color,
-    val surfaceElevated: Color,
-    val surfaceGlass: Color,
-    val surfaceGlassStroke: Color,
-    val surfaceHudBase: Color,
-    val surfaceHudCard: Color,
-    val surfaceInversePill: Color,
-    val borderAtlasSubtle: Color,
-    val borderControl: Color,
-    val borderFocus: Color,
-    val borderSeparator: Color,
-    val borderStrong: Color,
-    val borderSubtle: Color,
-    val inkInverse: Color,
-    val inkMuted: Color,
-    val inkOnAccent: Color,
-    val inkPrimary: Color,
-    val inkSecondary: Color,
-    val inkTertiary: Color,
-    val accentAmber: Color,
-    val accentAmberBorder: Color,
-    val accentAmberInk: Color,
-    val accentAmberTint: Color,
-    val accentCobaltTint: Color,
-    val accentCorridor: Color,
-    val accentPrimary: Color,
-    val accentPrimaryPressed: Color,
-    val accentPrimaryTint: Color,
-    val accentRecordGreen: Color,
-    val accentRecordGreenTint: Color,
-    val accentSecondary: Color,
-    val accentTimerRed: Color,
-    val accentTimerRedTint: Color,
-    val hudClimbHigh: Color,
-    val hudClimbLow: Color,
-    val hudClimbMed: Color,
-    val hudManeuverArrow: Color,
-    val hudManeuverBg: Color,
-    val hudManeuverInk: Color,
-    val hudMetricAccent: Color,
-    val hudTimerRed: Color,
-    val wearOk: Color,
-    val wearOkTint: Color,
-    val wearOverdue: Color,
-    val wearOverdueTint: Color,
-    val wearSoon: Color,
-    val wearSoonTint: Color,
-    val mapBridgeCasing: Color,
-    val mapBuilding: Color,
-    val mapBuildingOutline: Color,
-    val mapContour: Color,
-    val mapCorridorStroke: Color,
-    val mapCycleway: Color,
-    val mapFog: Color,
-    val mapForest: Color,
-    val mapFrontierHalo: Color,
-    val mapFrontierStroke: Color,
-    val mapGrass: Color,
-    val mapGround: Color,
-    val mapLabelHalo: Color,
-    val mapLabelPark: Color,
-    val mapLabelPrimary: Color,
-    val mapLabelSecondary: Color,
-    val mapLabelTransit: Color,
-    val mapLabelWater: Color,
-    val mapLanduseIndustrial: Color,
-    val mapLanduseResidential: Color,
-    val mapPark: Color,
-    val mapPath: Color,
-    val mapPinBorder: Color,
-    val mapPinFill: Color,
-    val mapPinInk: Color,
-    val mapPlannedRoute: Color,
-    val mapPrivacyZone: Color,
-    val mapRail: Color,
-    val mapRoadCasing: Color,
-    val mapRoadFill: Color,
-    val mapRoadMinor: Color,
-    val mapRoadMinorCasing: Color,
-    val mapRoadMotorway: Color,
-    val mapRoadMotorwayCasing: Color,
-    val mapRoadPrimary: Color,
-    val mapRoadPrimaryCasing: Color,
-    val mapRoadService: Color,
-    val mapRouteCasing: Color,
-    val mapRouteHighlight: Color,
-    val mapSand: Color,
-    val mapTrack: Color,
-    val mapWater: Color,
-    val mapWaterStroke: Color,
-)
+class TvColorTokens internal constructor(
+    private val packed: LongArray,
+) {
+    val surfaceAtlasCard: Color get() = Color(packed[0].toULong())
+    val surfaceAtlasDock: Color get() = Color(packed[1].toULong())
+    val surfaceBase: Color get() = Color(packed[2].toULong())
+    val surfaceCanvas: Color get() = Color(packed[3].toULong())
+    val surfaceCard: Color get() = Color(packed[4].toULong())
+    val surfaceDock: Color get() = Color(packed[5].toULong())
+    val surfaceElevated: Color get() = Color(packed[6].toULong())
+    val surfaceGlass: Color get() = Color(packed[7].toULong())
+    val surfaceGlassBorder: Color get() = Color(packed[8].toULong())
+    val surfaceGlassSpecular: Color get() = Color(packed[9].toULong())
+    val surfaceGlassStroke: Color get() = Color(packed[10].toULong())
+    val surfaceHudBase: Color get() = Color(packed[11].toULong())
+    val surfaceHudCard: Color get() = Color(packed[12].toULong())
+    val surfaceInversePill: Color get() = Color(packed[13].toULong())
+    val surfacePrimary: Color get() = Color(packed[14].toULong())
+    val surfaceScrim: Color get() = Color(packed[15].toULong())
+    val surfaceSunken: Color get() = Color(packed[16].toULong())
+    val borderAtlasSubtle: Color get() = Color(packed[17].toULong())
+    val borderControl: Color get() = Color(packed[18].toULong())
+    val borderFocus: Color get() = Color(packed[19].toULong())
+    val borderSeparator: Color get() = Color(packed[20].toULong())
+    val borderStrong: Color get() = Color(packed[21].toULong())
+    val borderSubtle: Color get() = Color(packed[22].toULong())
+    val inkDisabled: Color get() = Color(packed[23].toULong())
+    val inkInverse: Color get() = Color(packed[24].toULong())
+    val inkMuted: Color get() = Color(packed[25].toULong())
+    val inkOnAccent: Color get() = Color(packed[26].toULong())
+    val inkPrimary: Color get() = Color(packed[27].toULong())
+    val inkSecondary: Color get() = Color(packed[28].toULong())
+    val inkTertiary: Color get() = Color(packed[29].toULong())
+    val accentAmber: Color get() = Color(packed[30].toULong())
+    val accentAmberBorder: Color get() = Color(packed[31].toULong())
+    val accentAmberInk: Color get() = Color(packed[32].toULong())
+    val accentAmberTint: Color get() = Color(packed[33].toULong())
+    val accentCobaltTint: Color get() = Color(packed[34].toULong())
+    val accentCorridor: Color get() = Color(packed[35].toULong())
+    val accentFogFrontier: Color get() = Color(packed[36].toULong())
+    val accentFogGlow: Color get() = Color(packed[37].toULong())
+    val accentPrimary: Color get() = Color(packed[38].toULong())
+    val accentPrimaryPressed: Color get() = Color(packed[39].toULong())
+    val accentPrimarySoft: Color get() = Color(packed[40].toULong())
+    val accentPrimaryTint: Color get() = Color(packed[41].toULong())
+    val accentRecordGreen: Color get() = Color(packed[42].toULong())
+    val accentRecordGreenTint: Color get() = Color(packed[43].toULong())
+    val accentRouteAlt: Color get() = Color(packed[44].toULong())
+    val accentRouteCasing: Color get() = Color(packed[45].toULong())
+    val accentRoutePrimary: Color get() = Color(packed[46].toULong())
+    val accentSecondary: Color get() = Color(packed[47].toULong())
+    val accentSecondarySoft: Color get() = Color(packed[48].toULong())
+    val accentTimerRed: Color get() = Color(packed[49].toULong())
+    val accentTimerRedTint: Color get() = Color(packed[50].toULong())
+    val statusDanger: Color get() = Color(packed[51].toULong())
+    val statusDangerSoft: Color get() = Color(packed[52].toULong())
+    val statusOk: Color get() = Color(packed[53].toULong())
+    val statusOkSoft: Color get() = Color(packed[54].toULong())
+    val statusWarn: Color get() = Color(packed[55].toULong())
+    val statusWarnSoft: Color get() = Color(packed[56].toULong())
+    val hudClimbHigh: Color get() = Color(packed[57].toULong())
+    val hudClimbLow: Color get() = Color(packed[58].toULong())
+    val hudClimbMed: Color get() = Color(packed[59].toULong())
+    val hudManeuverArrow: Color get() = Color(packed[60].toULong())
+    val hudManeuverBg: Color get() = Color(packed[61].toULong())
+    val hudManeuverInk: Color get() = Color(packed[62].toULong())
+    val hudMetricAccent: Color get() = Color(packed[63].toULong())
+    val hudTimerAccent: Color get() = Color(packed[64].toULong())
+    val hudTimerRed: Color get() = Color(packed[65].toULong())
+    val wearOk: Color get() = Color(packed[66].toULong())
+    val wearOkTint: Color get() = Color(packed[67].toULong())
+    val wearOverdue: Color get() = Color(packed[68].toULong())
+    val wearOverdueTint: Color get() = Color(packed[69].toULong())
+    val wearSoon: Color get() = Color(packed[70].toULong())
+    val wearSoonTint: Color get() = Color(packed[71].toULong())
+    val mapBridgeCasing: Color get() = Color(packed[72].toULong())
+    val mapBuilding: Color get() = Color(packed[73].toULong())
+    val mapBuildingOutline: Color get() = Color(packed[74].toULong())
+    val mapContour: Color get() = Color(packed[75].toULong())
+    val mapCorridorStroke: Color get() = Color(packed[76].toULong())
+    val mapCycleway: Color get() = Color(packed[77].toULong())
+    val mapFog: Color get() = Color(packed[78].toULong())
+    val mapFogFill: Color get() = Color(packed[79].toULong())
+    val mapFogFrontier: Color get() = Color(packed[80].toULong())
+    val mapForest: Color get() = Color(packed[81].toULong())
+    val mapFrontierHalo: Color get() = Color(packed[82].toULong())
+    val mapFrontierStroke: Color get() = Color(packed[83].toULong())
+    val mapGrass: Color get() = Color(packed[84].toULong())
+    val mapGround: Color get() = Color(packed[85].toULong())
+    val mapLabelHalo: Color get() = Color(packed[86].toULong())
+    val mapLabelPark: Color get() = Color(packed[87].toULong())
+    val mapLabelPrimary: Color get() = Color(packed[88].toULong())
+    val mapLabelSecondary: Color get() = Color(packed[89].toULong())
+    val mapLabelTransit: Color get() = Color(packed[90].toULong())
+    val mapLabelWater: Color get() = Color(packed[91].toULong())
+    val mapLand: Color get() = Color(packed[92].toULong())
+    val mapLanduseIndustrial: Color get() = Color(packed[93].toULong())
+    val mapLanduseResidential: Color get() = Color(packed[94].toULong())
+    val mapPark: Color get() = Color(packed[95].toULong())
+    val mapPath: Color get() = Color(packed[96].toULong())
+    val mapPinBorder: Color get() = Color(packed[97].toULong())
+    val mapPinFill: Color get() = Color(packed[98].toULong())
+    val mapPinInk: Color get() = Color(packed[99].toULong())
+    val mapPlannedRoute: Color get() = Color(packed[100].toULong())
+    val mapPrivacyZone: Color get() = Color(packed[101].toULong())
+    val mapRail: Color get() = Color(packed[102].toULong())
+    val mapReliefContour: Color get() = Color(packed[103].toULong())
+    val mapReliefHighlight: Color get() = Color(packed[104].toULong())
+    val mapReliefShadow: Color get() = Color(packed[105].toULong())
+    val mapReliefTintHigh: Color get() = Color(packed[106].toULong())
+    val mapRoadCasing: Color get() = Color(packed[107].toULong())
+    val mapRoadFill: Color get() = Color(packed[108].toULong())
+    val mapRoadMajor: Color get() = Color(packed[109].toULong())
+    val mapRoadMinor: Color get() = Color(packed[110].toULong())
+    val mapRoadMinorCasing: Color get() = Color(packed[111].toULong())
+    val mapRoadMotorway: Color get() = Color(packed[112].toULong())
+    val mapRoadMotorwayCasing: Color get() = Color(packed[113].toULong())
+    val mapRoadPrimary: Color get() = Color(packed[114].toULong())
+    val mapRoadPrimaryCasing: Color get() = Color(packed[115].toULong())
+    val mapRoadService: Color get() = Color(packed[116].toULong())
+    val mapRouteCasing: Color get() = Color(packed[117].toULong())
+    val mapRouteHighlight: Color get() = Color(packed[118].toULong())
+    val mapRouteStroke: Color get() = Color(packed[119].toULong())
+    val mapSand: Color get() = Color(packed[120].toULong())
+    val mapTrack: Color get() = Color(packed[121].toULong())
+    val mapTrackActive: Color get() = Color(packed[122].toULong())
+    val mapWater: Color get() = Color(packed[123].toULong())
+    val mapWaterStroke: Color get() = Color(packed[124].toULong())
+    val canvas: Color get() = surfaceCanvas
+
+    fun copy(
+        surfaceGlass: Color = this.surfaceGlass,
+        surfaceGlassStroke: Color = this.surfaceGlassStroke,
+        surfaceGlassBorder: Color = this.surfaceGlassBorder,
+        surfaceCard: Color = this.surfaceCard,
+        surfacePrimary: Color = this.surfacePrimary,
+        surfaceElevated: Color = this.surfaceElevated,
+        surfaceCanvas: Color = this.surfaceCanvas,
+        surfaceBase: Color = this.surfaceBase,
+        borderSeparator: Color = this.borderSeparator,
+        borderSubtle: Color = this.borderSubtle,
+    ): TvColorTokens {
+        val next = packed.copyOf()
+        next[7] = surfaceGlass.value.toLong()
+        next[10] = surfaceGlassStroke.value.toLong()
+        next[8] = surfaceGlassBorder.value.toLong()
+        next[4] = surfaceCard.value.toLong()
+        next[14] = surfacePrimary.value.toLong()
+        next[6] = surfaceElevated.value.toLong()
+        next[3] = surfaceCanvas.value.toLong()
+        next[2] = surfaceBase.value.toLong()
+        next[20] = borderSeparator.value.toLong()
+        next[22] = borderSubtle.value.toLong()
+        return TvColorTokens(next)
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is TvColorTokens && packed.contentEquals(other.packed))
+
+    override fun hashCode(): Int = packed.contentHashCode()
+}
 
 @Immutable
 data class TvMetricTokens(
+    val radiusBadgeSm: Dp,
+    val radiusButtonLg: Dp,
+    val radiusButtonMd: Dp,
+    val radiusCard: Dp,
+    val radiusChip: Dp,
+    val radiusDock: Dp,
+    val radiusDockPill: Dp,
+    val radiusInnerCard: Dp,
     val radiusLg: Dp,
     val radiusMd: Dp,
     val radiusPill: Dp,
+    val radiusSheet: Dp,
     val radiusSm: Dp,
     val radiusXl: Dp,
     val safeAreaBottom: Dp,
     val safeAreaSide: Dp,
     val safeAreaTop: Dp,
+    val space1: Dp,
+    val space2: Dp,
+    val space3: Dp,
+    val space4: Dp,
+    val space5: Dp,
+    val space6: Dp,
+    val space8: Dp,
     val spacing2xl: Dp,
     val spacing3xl: Dp,
     val spacingLg: Dp,
@@ -185,14 +281,30 @@ data class TvMetricTokens(
 ) {
     companion object {
         val Standard = TvMetricTokens(
+            radiusBadgeSm = 8.0.dp,
+            radiusButtonLg = 16.0.dp,
+            radiusButtonMd = 12.0.dp,
+            radiusCard = 22.0.dp,
+            radiusChip = 12.0.dp,
+            radiusDock = 28.0.dp,
+            radiusDockPill = 24.0.dp,
+            radiusInnerCard = 16.0.dp,
             radiusLg = 16.0.dp,
             radiusMd = 12.0.dp,
             radiusPill = 999.0.dp,
+            radiusSheet = 32.0.dp,
             radiusSm = 8.0.dp,
             radiusXl = 24.0.dp,
             safeAreaBottom = 34.0.dp,
             safeAreaSide = 20.0.dp,
             safeAreaTop = 59.0.dp,
+            space1 = 4.0.dp,
+            space2 = 8.0.dp,
+            space3 = 12.0.dp,
+            space4 = 16.0.dp,
+            space5 = 20.0.dp,
+            space6 = 24.0.dp,
+            space8 = 32.0.dp,
             spacing2xl = 24.0.dp,
             spacing3xl = 32.0.dp,
             spacingLg = 16.0.dp,
@@ -735,6 +847,7 @@ data class TvMapFogTokens(
     val pathHex: String,
     val cycleway: Color,
     val cyclewayHex: String,
+    val cyclewayAlpha: Float,
     val rail: Color,
     val railHex: String,
     val bridgeCasing: Color,
@@ -757,15 +870,29 @@ data class TvMapFogTokens(
     val labelTransitHex: String,
     val frontierStroke: Color,
     val frontierStrokeHex: String,
+    val frontierStrokeAlpha: Float,
     val frontierHalo: Color,
     val frontierHaloHex: String,
     val frontierHaloAlpha: Float,
+    val reliefShadow: Color,
+    val reliefShadowHex: String,
+    val reliefShadowAlpha: Float,
+    val reliefHighlight: Color,
+    val reliefHighlightHex: String,
+    val reliefHighlightAlpha: Float,
+    val reliefTintHigh: Color,
+    val reliefTintHighHex: String,
+    val reliefTintHighAlpha: Float,
     val track: Color,
     val trackHex: String,
     val plannedRoute: Color,
     val plannedRouteHex: String,
     val routeCasing: Color,
     val routeCasingHex: String,
+    val routeCasingAlpha: Float,
+    val routeAlt: Color,
+    val routeAltHex: String,
+    val routeAltAlpha: Float,
     val pinFill: Color,
     val pinFillHex: String,
     val pinInk: Color,
@@ -774,9 +901,20 @@ data class TvMapFogTokens(
     val pinBorderHex: String,
     val hexInteriorOpacity: Float,
     val routeWidth: Float = 5.5f,
-    val routeCasingWidth: Float = 9.0f,
+    val routeCasingWidth: Float = 10.0f,
     val routeSolid: Boolean = true,
-)
+) {
+    // TraVerse 3.0 canonical Cartography 3.0 aliases
+    val land: Color get() = ground
+    val landHex: String get() = groundHex
+    val roadMajor: Color get() = roadFill
+    val roadMajorHex: String get() = roadFillHex
+    val fogFill: Color get() = fog
+    val fogFrontier: Color get() = frontierStroke
+    val fogGlow: Color get() = frontierHalo
+    val reliefContour: Color get() = contour
+    val routePrimary: Color get() = plannedRoute
+}
 
 @Immutable
 data class TvTheme(
@@ -786,113 +924,146 @@ data class TvTheme(
     val typography: TvTypographyTokens,
     val elevation: TvElevationTokens,
     val mapFog: TvMapFogTokens,
-    val preset: TvVisualPreset = if (mode == TvThemeMode.AtlasDark) TvVisualPreset.VICE else TvVisualPreset.CUBE,
-    val isDarkAppearance: Boolean = mode == TvThemeMode.AtlasDark || (preset == TvVisualPreset.VICE && mode == TvThemeMode.SunlightHud),
+    val preset: TvVisualPreset = if (mode == TvThemeMode.AtlasDark) TvVisualPreset.OBSIDIAN else TvVisualPreset.ALABASTER,
+    val isDarkAppearance: Boolean = mode == TvThemeMode.AtlasDark,
 ) {
     val isOpaqueSurfaceRequired: Boolean get() = mode.requiresOpaqueSurfaces
 
     companion object {
         const val FIGMA_FILE_ID: String = "qUk9Mi2T6aDBg2O11pd6We"
-        const val FIGMA_CHANGELOG_REV: String = "rev-008"
-        const val TOTAL_VARIABLE_COUNT: Int = 235
+        const val FIGMA_CHANGELOG_REV: String = "rev-009"
+        const val TOTAL_VARIABLE_COUNT: Int = 264
 
         val AtlasLight = TvTheme(
             mode = TvThemeMode.AtlasLight,
             colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFFF2EEE5L),
-                surfaceAtlasDock = Color(0xFFFCFBF8L),
-                surfaceBase = Color(0xFFF7F8FAL),
-                surfaceCard = Color(0xFFF1F3F6L),
-                surfaceDock = Color(0xFFFFFFFFL),
-                surfaceElevated = Color(0xFFE6E9EFL),
-                surfaceGlass = Color(0xD1FFFFFFL),
-                surfaceGlassStroke = Color(0x14111317L),
-                surfaceHudBase = Color(0xFFFCFBF8L),
-                surfaceHudCard = Color(0xFFF2EEE5L),
-                surfaceInversePill = Color(0xFF111317L),
-                borderAtlasSubtle = Color(0xFFDDD5C5L),
-                borderControl = Color(0x29111317L),
-                borderFocus = Color(0xFF1D4ED8L),
-                borderSeparator = Color(0x1A111317L),
-                borderStrong = Color(0xFF111317L),
-                borderSubtle = Color(0xFFD5DAE3L),
-                inkInverse = Color(0xFFFFFFFFL),
-                inkMuted = Color(0xFF5D6675L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFF111317L),
-                inkSecondary = Color(0xFF434B59L),
-                inkTertiary = Color(0xFF5D6675L),
-                accentAmber = Color(0xFFF5A600L),
-                accentAmberBorder = Color(0xFFF5A600L),
-                accentAmberInk = Color(0xFF0A0C0FL),
-                accentAmberTint = Color(0xFFFFF4D6L),
-                accentCobaltTint = Color(0xFFE8F0FEL),
-                accentCorridor = Color(0xFF1D4ED8L),
-                accentPrimary = Color(0xFF1D4ED8L),
-                accentPrimaryPressed = Color(0xFF163DAEL),
-                accentPrimaryTint = Color(0xFFE8F0FEL),
-                accentRecordGreen = Color(0xFF15803DL),
-                accentRecordGreenTint = Color(0xFFE6F7EDL),
-                accentSecondary = Color(0xFFF5A600L),
-                accentTimerRed = Color(0xFFD92D20L),
-                accentTimerRedTint = Color(0xFFFEECEBL),
-                hudClimbHigh = Color(0xFFD92D20L),
-                hudClimbLow = Color(0xFF1D4ED8L),
-                hudClimbMed = Color(0xFFF5A600L),
-                hudManeuverArrow = Color(0xFF0A0C0FL),
-                hudManeuverBg = Color(0xFFFFB81CL),
-                hudManeuverInk = Color(0xFF0A0C0FL),
-                hudMetricAccent = Color(0xFFC87D00L),
-                hudTimerRed = Color(0xFFD92D20L),
-                wearOk = Color(0xFF15803DL),
-                wearOkTint = Color(0xFFE6F7EDL),
-                wearOverdue = Color(0xFFD92D20L),
-                wearOverdueTint = Color(0xFFFEECEBL),
-                wearSoon = Color(0xFFF5A600L),
-                wearSoonTint = Color(0xFFFFF4D6L),
-                mapBridgeCasing = Color(0xFFB9B4A6L),
-                mapBuilding = Color(0xFFE8E3D8L),
-                mapBuildingOutline = Color(0xFFD2CEC2L),
-                mapContour = Color(0x8CB59B72L),
-                mapCorridorStroke = Color(0xFF1D4ED8L),
-                mapCycleway = Color(0xFF147D3FL),
-                mapFog = Color(0xC7DFD9CCL),
-                mapForest = Color(0xFFC2DCBAL),
-                mapFrontierHalo = Color(0x2EF5A600L),
-                mapFrontierStroke = Color(0xFFD98B00L),
-                mapGrass = Color(0xFFE2EFE0L),
-                mapGround = Color(0xFFF3EFE6L),
-                mapLabelHalo = Color(0xEBF6F5F0L),
-                mapLabelPark = Color(0xFF2D6A42L),
-                mapLabelPrimary = Color(0xFF252A32L),
-                mapLabelSecondary = Color(0xFF5B626EL),
-                mapLabelTransit = Color(0xFF4A5260L),
-                mapLabelWater = Color(0xFF2B6691L),
-                mapLanduseIndustrial = Color(0xFFE6E2D8L),
-                mapLanduseResidential = Color(0xFFECE8DEL),
-                mapPark = Color(0xFFC6E2BEL),
-                mapPath = Color(0xFFC2BEB2L),
-                mapPinBorder = Color(0xFFFFFFFFL),
-                mapPinFill = Color(0xFF111317L),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFD97706L),
-                mapPrivacyZone = Color(0x387C3AEDL),
-                mapRail = Color(0xFFB2AFA5L),
-                mapRoadCasing = Color(0xFFC9C2B4L),
-                mapRoadFill = Color(0xFFFFFFFFL),
-                mapRoadMinor = Color(0xFFFFFFFFL),
-                mapRoadMinorCasing = Color(0xFFE2DFD6L),
-                mapRoadMotorway = Color(0xFFF6D48AL),
-                mapRoadMotorwayCasing = Color(0xFFD7B063L),
-                mapRoadPrimary = Color(0xFFFBF0CFL),
-                mapRoadPrimaryCasing = Color(0xFFDDD0AEL),
-                mapRoadService = Color(0xBFF7F6F1L),
-                mapRouteCasing = Color(0xFFFFFFFFL),
-                mapRouteHighlight = Color(0xFFC88200L),
-                mapSand = Color(0xFFEFE9D6L),
-                mapTrack = Color(0xFF111317L),
-                mapWater = Color(0xFF8FC4EEL),
-                mapWaterStroke = Color(0xFF5FA0D6L),
+                longArrayOf(
+                    Color(0xFFEBF0F5L).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceBase
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceElevated
+                    Color(0xC7FFFFFFL).value.toLong(), // surfaceGlass
+                    Color(0x170D1117L).value.toLong(), // surfaceGlassBorder
+                    Color(0xEBFFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x170D1117L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudCard
+                    Color(0xFF0D1117L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
+                    Color(0x5C0D1117L).value.toLong(), // surfaceScrim
+                    Color(0xFFEBF0F5L).value.toLong(), // surfaceSunken
+                    Color(0xFFD8E0EAL).value.toLong(), // borderAtlasSubtle
+                    Color(0x290D1117L).value.toLong(), // borderControl
+                    Color(0xFF0052E6L).value.toLong(), // borderFocus
+                    Color(0x120D1117L).value.toLong(), // borderSeparator
+                    Color(0xFF0D1117L).value.toLong(), // borderStrong
+                    Color(0xFFD8E0EAL).value.toLong(), // borderSubtle
+                    Color(0xFF98A2B3L).value.toLong(), // inkDisabled
+                    Color(0xFFFFFFFFL).value.toLong(), // inkInverse
+                    Color(0xFF636D7EL).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF0D1117L).value.toLong(), // inkPrimary
+                    Color(0xFF475467L).value.toLong(), // inkSecondary
+                    Color(0xFF636D7EL).value.toLong(), // inkTertiary
+                    Color(0xFFB25E09L).value.toLong(), // accentAmber
+                    Color(0xFFB25E09L).value.toLong(), // accentAmberBorder
+                    Color(0xFF0D1117L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF0052E6L).value.toLong(), // accentCorridor
+                    Color(0xEBD9531EL).value.toLong(), // accentFogFrontier
+                    Color(0x33E05A22L).value.toLong(), // accentFogGlow
+                    Color(0xFF0052E6L).value.toLong(), // accentPrimary
+                    Color(0xFF003DB8L).value.toLong(), // accentPrimaryPressed
+                    Color(0x1C0052E6L).value.toLong(), // accentPrimarySoft
+                    Color(0x1C0052E6L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF0E7A55L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xB864748BL).value.toLong(), // accentRouteAlt
+                    Color(0xF2FFFFFFL).value.toLong(), // accentRouteCasing
+                    Color(0xFF0052E6L).value.toLong(), // accentRoutePrimary
+                    Color(0xFFC94612L).value.toLong(), // accentSecondary
+                    Color(0x1FC94612L).value.toLong(), // accentSecondarySoft
+                    Color(0xFFC81E32L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFC81E32L).value.toLong(), // statusDanger
+                    Color(0x1FC81E32L).value.toLong(), // statusDangerSoft
+                    Color(0xFF0E7A55L).value.toLong(), // statusOk
+                    Color(0x1F0E7A55L).value.toLong(), // statusOkSoft
+                    Color(0xFFB25E09L).value.toLong(), // statusWarn
+                    Color(0x21B25E09L).value.toLong(), // statusWarnSoft
+                    Color(0xFFC81E32L).value.toLong(), // hudClimbHigh
+                    Color(0xFF0E7A55L).value.toLong(), // hudClimbLow
+                    Color(0xFFB25E09L).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF0052E6L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFFC94612L).value.toLong(), // hudMetricAccent
+                    Color(0xFFC81E32L).value.toLong(), // hudTimerAccent
+                    Color(0xFFC81E32L).value.toLong(), // hudTimerRed
+                    Color(0xFF0E7A55L).value.toLong(), // wearOk
+                    Color(0x1F0E7A55L).value.toLong(), // wearOkTint
+                    Color(0xFFC81E32L).value.toLong(), // wearOverdue
+                    Color(0x1FC81E32L).value.toLong(), // wearOverdueTint
+                    Color(0xFFB25E09L).value.toLong(), // wearSoon
+                    Color(0x21B25E09L).value.toLong(), // wearSoonTint
+                    Color(0xFFB4BFCEL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFE3E8EFL).value.toLong(), // mapBuilding
+                    Color(0xFFCDD5E0L).value.toLong(), // mapBuildingOutline
+                    Color(0x7A8D99AEL).value.toLong(), // mapContour
+                    Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
+                    Color(0xD90E7A55L).value.toLong(), // mapCycleway
+                    Color(0xA3CFD8E4L).value.toLong(), // mapFog
+                    Color(0xA3CFD8E4L).value.toLong(), // mapFogFill
+                    Color(0xEBD9531EL).value.toLong(), // mapFogFrontier
+                    Color(0xFFCBE2D1L).value.toLong(), // mapForest
+                    Color(0x33E05A22L).value.toLong(), // mapFrontierHalo
+                    Color(0xEBD9531EL).value.toLong(), // mapFrontierStroke
+                    Color(0xFFE3F0E5L).value.toLong(), // mapGrass
+                    Color(0xFFF2F4F7L).value.toLong(), // mapGround
+                    Color(0xEBF5F7FAL).value.toLong(), // mapLabelHalo
+                    Color(0xFF0E6647L).value.toLong(), // mapLabelPark
+                    Color(0xFF161E29L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF4B586BL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF3E4C60L).value.toLong(), // mapLabelTransit
+                    Color(0xFF164E7AL).value.toLong(), // mapLabelWater
+                    Color(0xFFF2F4F7L).value.toLong(), // mapLand
+                    Color(0xFFE5E9F0L).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFEAEEF3L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFDCECE0L).value.toLong(), // mapPark
+                    Color(0xFF9CA8B8L).value.toLong(), // mapPath
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
+                    Color(0xFF0052E6L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF0052E6L).value.toLong(), // mapPlannedRoute
+                    Color(0x290E7A55L).value.toLong(), // mapPrivacyZone
+                    Color(0xFFA8B3C2L).value.toLong(), // mapRail
+                    Color(0x7A8D99AEL).value.toLong(), // mapReliefContour
+                    Color(0x42FFFFFFL).value.toLong(), // mapReliefHighlight
+                    Color(0x1F5B6678L).value.toLong(), // mapReliefShadow
+                    Color(0x1FCBD5E1L).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFD8E0EAL).value.toLong(), // mapRoadCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMajor
+                    Color(0xFFFAFBFDL).value.toLong(), // mapRoadMinor
+                    Color(0xFFE2E7EEL).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMotorway
+                    Color(0xFFCBD5E1L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFD3DCE6L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFF5F7FAL).value.toLong(), // mapRoadService
+                    Color(0xF2FFFFFFL).value.toLong(), // mapRouteCasing
+                    Color(0xFF0052E6L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF0052E6L).value.toLong(), // mapRouteStroke
+                    Color(0xFFEFECE3L).value.toLong(), // mapSand
+                    Color(0xFF0D1117L).value.toLong(), // mapTrack
+                    Color(0xFF0D1117L).value.toLong(), // mapTrackActive
+                    Color(0xFFC9DFF2L).value.toLong(), // mapWater
+                    Color(0xFF8DB4D8L).value.toLong(), // mapWaterStroke
+                ),
             ),
             metrics = TvMetricTokens.Standard,
             typography = TvTypographyTokens.Standard,
@@ -900,13 +1071,13 @@ data class TvTheme(
                 dock = TvElevationSpec(
                     figmaStyle = "Elevation/Dock",
                     elevation = 8.0.dp,
-                    shadowOpacity = 0.08f,
+                    shadowOpacity = 0.11f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 floatingControl = TvElevationSpec(
                     figmaStyle = "Elevation/FloatingControl",
                     elevation = 6.0.dp,
-                    shadowOpacity = 0.12f,
+                    shadowOpacity = 0.09f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 cardSubtle = TvElevationSpec(
@@ -917,204 +1088,252 @@ data class TvTheme(
                 ),
             ),
             mapFog = TvMapFogTokens(
-                fog = Color(0xC7DFD9CCL),
-                fogHex = "#DFD9CCC7",
-                fogHexRgb = "#DFD9CC",
-                fogAlpha = 0.780392f,
-                privacyZone = Color(0x387C3AEDL),
-                privacyZoneHex = "#7C3AED38",
-                privacyZoneAlpha = 0.219608f,
-                routeHighlight = Color(0xFFC88200L),
-                corridorStroke = Color(0xFF1D4ED8L),
-                ground = Color(0xFFF3EFE6L),
-                groundHex = "#F3EFE6",
-                landuseResidential = Color(0xFFECE8DEL),
-                landuseResidentialHex = "#ECE8DE",
-                landuseIndustrial = Color(0xFFE6E2D8L),
-                landuseIndustrialHex = "#E6E2D8",
-                forest = Color(0xFFC2DCBAL),
-                forestHex = "#C2DCBA",
-                park = Color(0xFFC6E2BEL),
-                parkHex = "#C6E2BE",
-                grass = Color(0xFFE2EFE0L),
-                grassHex = "#E2EFE0",
-                sand = Color(0xFFEFE9D6L),
-                sandHex = "#EFE9D6",
-                water = Color(0xFF8FC4EEL),
-                waterHex = "#8FC4EE",
-                waterStroke = Color(0xFF5FA0D6L),
-                waterStrokeHex = "#5FA0D6",
-                building = Color(0xFFE8E3D8L),
-                buildingHex = "#E8E3D8",
-                buildingOutline = Color(0xFFD2CEC2L),
-                buildingOutlineHex = "#D2CEC2",
+                fog = Color(0xA3CFD8E4L),
+                fogHex = "#CFD8E4A3",
+                fogHexRgb = "#CFD8E4",
+                fogAlpha = 0.639216f,
+                privacyZone = Color(0x290E7A55L),
+                privacyZoneHex = "#0E7A5529",
+                privacyZoneAlpha = 0.160784f,
+                routeHighlight = Color(0xFF0052E6L),
+                corridorStroke = Color(0xFF0052E6L),
+                ground = Color(0xFFF2F4F7L),
+                groundHex = "#F2F4F7",
+                landuseResidential = Color(0xFFEAEEF3L),
+                landuseResidentialHex = "#EAEEF3",
+                landuseIndustrial = Color(0xFFE5E9F0L),
+                landuseIndustrialHex = "#E5E9F0",
+                forest = Color(0xFFCBE2D1L),
+                forestHex = "#CBE2D1",
+                park = Color(0xFFDCECE0L),
+                parkHex = "#DCECE0",
+                grass = Color(0xFFE3F0E5L),
+                grassHex = "#E3F0E5",
+                sand = Color(0xFFEFECE3L),
+                sandHex = "#EFECE3",
+                water = Color(0xFFC9DFF2L),
+                waterHex = "#C9DFF2",
+                waterStroke = Color(0xFF8DB4D8L),
+                waterStrokeHex = "#8DB4D8",
+                building = Color(0xFFE3E8EFL),
+                buildingHex = "#E3E8EF",
+                buildingOutline = Color(0xFFCDD5E0L),
+                buildingOutlineHex = "#CDD5E0",
                 buildingOutlineAlpha = 1.000000f,
-                roadMotorway = Color(0xFFF6D48AL),
-                roadMotorwayHex = "#F6D48A",
-                roadMotorwayCasing = Color(0xFFD7B063L),
-                roadMotorwayCasingHex = "#D7B063",
-                roadPrimary = Color(0xFFFBF0CFL),
-                roadPrimaryHex = "#FBF0CF",
-                roadPrimaryCasing = Color(0xFFDDD0AEL),
-                roadPrimaryCasingHex = "#DDD0AE",
+                roadMotorway = Color(0xFFFFFFFFL),
+                roadMotorwayHex = "#FFFFFF",
+                roadMotorwayCasing = Color(0xFFCBD5E1L),
+                roadMotorwayCasingHex = "#CBD5E1",
+                roadPrimary = Color(0xFFFFFFFFL),
+                roadPrimaryHex = "#FFFFFF",
+                roadPrimaryCasing = Color(0xFFD3DCE6L),
+                roadPrimaryCasingHex = "#D3DCE6",
                 roadFill = Color(0xFFFFFFFFL),
                 roadFillHex = "#FFFFFF",
-                roadCasing = Color(0xFFC9C2B4L),
-                roadCasingHex = "#C9C2B4",
-                roadMinor = Color(0xFFFFFFFFL),
-                roadMinorHex = "#FFFFFF",
-                roadMinorCasing = Color(0xFFE2DFD6L),
-                roadMinorCasingHex = "#E2DFD6",
-                roadService = Color(0xBFF7F6F1L),
-                roadServiceHex = "#F7F6F1",
+                roadCasing = Color(0xFFD8E0EAL),
+                roadCasingHex = "#D8E0EA",
+                roadMinor = Color(0xFFFAFBFDL),
+                roadMinorHex = "#FAFBFD",
+                roadMinorCasing = Color(0xFFE2E7EEL),
+                roadMinorCasingHex = "#E2E7EE",
+                roadService = Color(0xBFF5F7FAL),
+                roadServiceHex = "#F5F7FA",
                 roadServiceAlpha = 0.749020f,
-                path = Color(0xFFC2BEB2L),
-                pathHex = "#C2BEB2",
-                cycleway = Color(0xFF147D3FL),
-                cyclewayHex = "#147D3F",
-                rail = Color(0xFFB2AFA5L),
-                railHex = "#B2AFA5",
-                bridgeCasing = Color(0xFFB9B4A6L),
-                bridgeCasingHex = "#B9B4A6",
-                contour = Color(0x8CB59B72L),
-                contourHexRgb = "#B59B72",
-                contourAlpha = 0.549020f,
-                labelPrimary = Color(0xFF252A32L),
-                labelPrimaryHex = "#252A32",
-                labelSecondary = Color(0xFF5B626EL),
-                labelSecondaryHex = "#5B626E",
-                labelHalo = Color(0xEBF6F5F0L),
-                labelHaloHex = "#F6F5F0",
+                path = Color(0xFF9CA8B8L),
+                pathHex = "#9CA8B8",
+                cycleway = Color(0xD90E7A55L),
+                cyclewayHex = "#0E7A55",
+                cyclewayAlpha = 0.850980f,
+                rail = Color(0xFFA8B3C2L),
+                railHex = "#A8B3C2",
+                bridgeCasing = Color(0xFFB4BFCEL),
+                bridgeCasingHex = "#B4BFCE",
+                contour = Color(0x7A8D99AEL),
+                contourHexRgb = "#8D99AE",
+                contourAlpha = 0.478431f,
+                labelPrimary = Color(0xFF161E29L),
+                labelPrimaryHex = "#161E29",
+                labelSecondary = Color(0xFF4B586BL),
+                labelSecondaryHex = "#4B586B",
+                labelHalo = Color(0xEBF5F7FAL),
+                labelHaloHex = "#F5F7FA",
                 labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF2B6691L),
-                labelWaterHex = "#2B6691",
-                labelPark = Color(0xFF2D6A42L),
-                labelParkHex = "#2D6A42",
-                labelTransit = Color(0xFF4A5260L),
-                labelTransitHex = "#4A5260",
-                frontierStroke = Color(0xFFD98B00L),
-                frontierStrokeHex = "#D98B00",
-                frontierHalo = Color(0x2EF5A600L),
-                frontierHaloHex = "#F5A6002E",
-                frontierHaloAlpha = 0.180392f,
-                track = Color(0xFF111317L),
-                trackHex = "#111317",
-                plannedRoute = Color(0xFFD97706L),
-                plannedRouteHex = "#D97706",
-                routeCasing = Color(0xFFFFFFFFL),
+                labelWater = Color(0xFF164E7AL),
+                labelWaterHex = "#164E7A",
+                labelPark = Color(0xFF0E6647L),
+                labelParkHex = "#0E6647",
+                labelTransit = Color(0xFF3E4C60L),
+                labelTransitHex = "#3E4C60",
+                frontierStroke = Color(0xEBD9531EL),
+                frontierStrokeHex = "#D9531E",
+                frontierStrokeAlpha = 0.921569f,
+                frontierHalo = Color(0x33E05A22L),
+                frontierHaloHex = "#E05A2233",
+                frontierHaloAlpha = 0.200000f,
+                reliefShadow = Color(0x1F5B6678L),
+                reliefShadowHex = "#5B6678",
+                reliefShadowAlpha = 0.121569f,
+                reliefHighlight = Color(0x42FFFFFFL),
+                reliefHighlightHex = "#FFFFFF",
+                reliefHighlightAlpha = 0.258824f,
+                reliefTintHigh = Color(0x1FCBD5E1L),
+                reliefTintHighHex = "#CBD5E1",
+                reliefTintHighAlpha = 0.121569f,
+                track = Color(0xFF0D1117L),
+                trackHex = "#0D1117",
+                plannedRoute = Color(0xFF0052E6L),
+                plannedRouteHex = "#0052E6",
+                routeCasing = Color(0xF2FFFFFFL),
                 routeCasingHex = "#FFFFFF",
-                pinFill = Color(0xFF111317L),
-                pinFillHex = "#111317",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xB864748BL),
+                routeAltHex = "#64748B",
+                routeAltAlpha = 0.721569f,
+                pinFill = Color(0xFF0052E6L),
+                pinFillHex = "#0052E6",
                 pinInk = Color(0xFFFFFFFFL),
                 pinInkHex = "#FFFFFF",
                 pinBorder = Color(0xFFFFFFFFL),
                 pinBorderHex = "#FFFFFF",
                 hexInteriorOpacity = 0.0f,
                 routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
+                routeCasingWidth = 10.0f,
                 routeSolid = true,
             ),
-            preset = TvVisualPreset.CUBE,
+            preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = false,
         )
 
         val AtlasDark = TvTheme(
             mode = TvThemeMode.AtlasDark,
             colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFF1C2432L),
-                surfaceAtlasDock = Color(0xFF141A24L),
-                surfaceBase = Color(0xFF0A0C0FL),
-                surfaceCard = Color(0xFF1E222AL),
-                surfaceDock = Color(0xFF16191FL),
-                surfaceElevated = Color(0xFF2A2F3AL),
-                surfaceGlass = Color(0xCC16191FL),
-                surfaceGlassStroke = Color(0x1AFFFFFFL),
-                surfaceHudBase = Color(0xFF141A24L),
-                surfaceHudCard = Color(0xFF1C2432L),
-                surfaceInversePill = Color(0xFFF7F8FAL),
-                borderAtlasSubtle = Color(0xFF2A3548L),
-                borderControl = Color(0x24FFFFFFL),
-                borderFocus = Color(0xFF528BFFL),
-                borderSeparator = Color(0x17FFFFFFL),
-                borderStrong = Color(0xFFF7F8FAL),
-                borderSubtle = Color(0xFF2A2F3AL),
-                inkInverse = Color(0xFF0A0C0FL),
-                inkMuted = Color(0xFF828C9DL),
-                inkOnAccent = Color(0xFF0A0C0FL),
-                inkPrimary = Color(0xFFF7F8FAL),
-                inkSecondary = Color(0xFFA5AEBDL),
-                inkTertiary = Color(0xFF828C9DL),
-                accentAmber = Color(0xFFFFB81CL),
-                accentAmberBorder = Color(0xFFFFB81CL),
-                accentAmberInk = Color(0xFF0A0C0FL),
-                accentAmberTint = Color(0xFF332507L),
-                accentCobaltTint = Color(0xFF122347L),
-                accentCorridor = Color(0xFF528BFFL),
-                accentPrimary = Color(0xFF528BFFL),
-                accentPrimaryPressed = Color(0xFF3B73E6L),
-                accentPrimaryTint = Color(0xFF122347L),
-                accentRecordGreen = Color(0xFF22C55EL),
-                accentRecordGreenTint = Color(0xFF0F291AL),
-                accentSecondary = Color(0xFFFFB81CL),
-                accentTimerRed = Color(0xFFFF5A4EL),
-                accentTimerRedTint = Color(0xFF331412L),
-                hudClimbHigh = Color(0xFFFF5A4EL),
-                hudClimbLow = Color(0xFF528BFFL),
-                hudClimbMed = Color(0xFFFFB81CL),
-                hudManeuverArrow = Color(0xFF0A0C0FL),
-                hudManeuverBg = Color(0xFFFFB81CL),
-                hudManeuverInk = Color(0xFF0A0C0FL),
-                hudMetricAccent = Color(0xFFFFB81CL),
-                hudTimerRed = Color(0xFFFF5A4EL),
-                wearOk = Color(0xFF22C55EL),
-                wearOkTint = Color(0xFF0F291AL),
-                wearOverdue = Color(0xFFFF5A4EL),
-                wearOverdueTint = Color(0xFF331412L),
-                wearSoon = Color(0xFFFFB81CL),
-                wearSoonTint = Color(0xFF332507L),
-                mapBridgeCasing = Color(0xFF070B13L),
-                mapBuilding = Color(0xFF1C2432L),
-                mapBuildingOutline = Color(0xA627334DL),
-                mapContour = Color(0x8C475569L),
-                mapCorridorStroke = Color(0xFF528BFFL),
-                mapCycleway = Color(0xFF34D399L),
-                mapFog = Color(0xD6090D14L),
-                mapForest = Color(0xFF112721L),
-                mapFrontierHalo = Color(0x3DFFB81CL),
-                mapFrontierStroke = Color(0xFFFFB81CL),
-                mapGrass = Color(0xFF18352EL),
-                mapGround = Color(0xFF121821L),
-                mapLabelHalo = Color(0xEB0B101BL),
-                mapLabelPark = Color(0xFF66C296L),
-                mapLabelPrimary = Color(0xFFDCE4F2L),
-                mapLabelSecondary = Color(0xFF8E9CB5L),
-                mapLabelTransit = Color(0xFFA4B3CCL),
-                mapLabelWater = Color(0xFF6AB2E8L),
-                mapLanduseIndustrial = Color(0xFF121822L),
-                mapLanduseResidential = Color(0xFF141B26L),
-                mapPark = Color(0xFF173328L),
-                mapPath = Color(0xFF2D404EL),
-                mapPinBorder = Color(0xFF0A0C0FL),
-                mapPinFill = Color(0xFFF7F8FAL),
-                mapPinInk = Color(0xFF0A0C0FL),
-                mapPlannedRoute = Color(0xFFFFB81CL),
-                mapPrivacyZone = Color(0x47A78BFAL),
-                mapRail = Color(0xFF2C364AL),
-                mapRoadCasing = Color(0xFF090D12L),
-                mapRoadFill = Color(0xFF293445L),
-                mapRoadMinor = Color(0xFF1C2537L),
-                mapRoadMinorCasing = Color(0xFF111826L),
-                mapRoadMotorway = Color(0xFF394763L),
-                mapRoadMotorwayCasing = Color(0xFF0A0F1AL),
-                mapRoadPrimary = Color(0xFF2E3B54L),
-                mapRoadPrimaryCasing = Color(0xFF0C111DL),
-                mapRoadService = Color(0xB0161E2EL),
-                mapRouteCasing = Color(0xFF0A0C0FL),
-                mapRouteHighlight = Color(0xFFFFB81CL),
-                mapSand = Color(0xFF1E222BL),
-                mapTrack = Color(0xFFF8FAFCL),
-                mapWater = Color(0xFF102C49L),
-                mapWaterStroke = Color(0xFF1D4D7BL),
+                longArrayOf(
+                    Color(0xFF181E2AL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFF11151EL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFF090B10L).value.toLong(), // surfaceBase
+                    Color(0xFF090B10L).value.toLong(), // surfaceCanvas
+                    Color(0xFF11151EL).value.toLong(), // surfaceCard
+                    Color(0xFF11151EL).value.toLong(), // surfaceDock
+                    Color(0xFF181E2AL).value.toLong(), // surfaceElevated
+                    Color(0xC711151EL).value.toLong(), // surfaceGlass
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassBorder
+                    Color(0x2EFFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassStroke
+                    Color(0xFF090B10L).value.toLong(), // surfaceHudBase
+                    Color(0xFF11151EL).value.toLong(), // surfaceHudCard
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceInversePill
+                    Color(0xFF11151EL).value.toLong(), // surfacePrimary
+                    Color(0xA3020408L).value.toLong(), // surfaceScrim
+                    Color(0xFF0D1017L).value.toLong(), // surfaceSunken
+                    Color(0xFF232B3AL).value.toLong(), // borderAtlasSubtle
+                    Color(0x29FFFFFFL).value.toLong(), // borderControl
+                    Color(0xFF4F95FFL).value.toLong(), // borderFocus
+                    Color(0x12FFFFFFL).value.toLong(), // borderSeparator
+                    Color(0xFFF5F7FAL).value.toLong(), // borderStrong
+                    Color(0xFF232B3AL).value.toLong(), // borderSubtle
+                    Color(0xFF4E586BL).value.toLong(), // inkDisabled
+                    Color(0xFF090B10L).value.toLong(), // inkInverse
+                    Color(0xFF8591A6L).value.toLong(), // inkMuted
+                    Color(0xFF061021L).value.toLong(), // inkOnAccent
+                    Color(0xFFF3F6FAL).value.toLong(), // inkPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // inkSecondary
+                    Color(0xFF8591A6L).value.toLong(), // inkTertiary
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmber
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmberBorder
+                    Color(0xFF090B10L).value.toLong(), // accentAmberInk
+                    Color(0xFF2D220DL).value.toLong(), // accentAmberTint
+                    Color(0xFF101E38L).value.toLong(), // accentCobaltTint
+                    Color(0xFF4F95FFL).value.toLong(), // accentCorridor
+                    Color(0xE62DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
+                    Color(0xFF4F95FFL).value.toLong(), // accentPrimary
+                    Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
+                    Color(0x264F95FFL).value.toLong(), // accentPrimarySoft
+                    Color(0x264F95FFL).value.toLong(), // accentPrimaryTint
+                    Color(0xFF34D399L).value.toLong(), // accentRecordGreen
+                    Color(0xFF0F2921L).value.toLong(), // accentRecordGreenTint
+                    Color(0xBF647896L).value.toLong(), // accentRouteAlt
+                    Color(0xF2090B10L).value.toLong(), // accentRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // accentRoutePrimary
+                    Color(0xFF2DD4BFL).value.toLong(), // accentSecondary
+                    Color(0x242DD4BFL).value.toLong(), // accentSecondarySoft
+                    Color(0xFFFB7185L).value.toLong(), // accentTimerRed
+                    Color(0xFF32151CL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFFB7185L).value.toLong(), // statusDanger
+                    Color(0x26FB7185L).value.toLong(), // statusDangerSoft
+                    Color(0xFF34D399L).value.toLong(), // statusOk
+                    Color(0x2434D399L).value.toLong(), // statusOkSoft
+                    Color(0xFFFBBF24L).value.toLong(), // statusWarn
+                    Color(0x26FBBF24L).value.toLong(), // statusWarnSoft
+                    Color(0xFFFB7185L).value.toLong(), // hudClimbHigh
+                    Color(0xFF4F95FFL).value.toLong(), // hudClimbLow
+                    Color(0xFFFBBF24L).value.toLong(), // hudClimbMed
+                    Color(0xFF061021L).value.toLong(), // hudManeuverArrow
+                    Color(0xFF4F95FFL).value.toLong(), // hudManeuverBg
+                    Color(0xFF061021L).value.toLong(), // hudManeuverInk
+                    Color(0xFF2DD4BFL).value.toLong(), // hudMetricAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerRed
+                    Color(0xFF34D399L).value.toLong(), // wearOk
+                    Color(0x2434D399L).value.toLong(), // wearOkTint
+                    Color(0xFFFB7185L).value.toLong(), // wearOverdue
+                    Color(0x26FB7185L).value.toLong(), // wearOverdueTint
+                    Color(0xFFFBBF24L).value.toLong(), // wearSoon
+                    Color(0x26FBBF24L).value.toLong(), // wearSoonTint
+                    Color(0xFF06080EL).value.toLong(), // mapBridgeCasing
+                    Color(0xFF161C27L).value.toLong(), // mapBuilding
+                    Color(0xA6263042L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
+                    Color(0xB32DD4BFL).value.toLong(), // mapCycleway
+                    Color(0xC204060AL).value.toLong(), // mapFog
+                    Color(0xC204060AL).value.toLong(), // mapFogFill
+                    Color(0xE62DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xFF0F1C18L).value.toLong(), // mapForest
+                    Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
+                    Color(0xE62DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xFF13241FL).value.toLong(), // mapGrass
+                    Color(0xFF0E121AL).value.toLong(), // mapGround
+                    Color(0xEB090B10L).value.toLong(), // mapLabelHalo
+                    Color(0xFF5ED4A8L).value.toLong(), // mapLabelPark
+                    Color(0xFFE6ECF5L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // mapLabelSecondary
+                    Color(0xFFA6B4C9L).value.toLong(), // mapLabelTransit
+                    Color(0xFF76BCEFL).value.toLong(), // mapLabelWater
+                    Color(0xFF0E121AL).value.toLong(), // mapLand
+                    Color(0xFF10141DL).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFF111620L).value.toLong(), // mapLanduseResidential
+                    Color(0xFF12211DL).value.toLong(), // mapPark
+                    Color(0xFF2C3A48L).value.toLong(), // mapPath
+                    Color(0xFF090B10L).value.toLong(), // mapPinBorder
+                    Color(0xFF4F95FFL).value.toLong(), // mapPinFill
+                    Color(0xFF061021L).value.toLong(), // mapPinInk
+                    Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
+                    Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
+                    Color(0xFF2B3548L).value.toLong(), // mapRail
+                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0x24475D85L).value.toLong(), // mapReliefHighlight
+                    Color(0x52020408L).value.toLong(), // mapReliefShadow
+                    Color(0x2423324DL).value.toLong(), // mapReliefTintHigh
+                    Color(0xFF090B10L).value.toLong(), // mapRoadCasing
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadFill
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadMajor
+                    Color(0xFF1A202DL).value.toLong(), // mapRoadMinor
+                    Color(0xFF0C1018L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFF2E384DL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF0B0F17L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFF2A3447L).value.toLong(), // mapRoadPrimary
+                    Color(0xFF090B10L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xB0151A26L).value.toLong(), // mapRoadService
+                    Color(0xF2090B10L).value.toLong(), // mapRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteHighlight
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteStroke
+                    Color(0xFF1A1E26L).value.toLong(), // mapSand
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrack
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrackActive
+                    Color(0xFF0D1C2EL).value.toLong(), // mapWater
+                    Color(0xFF1B3654L).value.toLong(), // mapWaterStroke
+                ),
             ),
             metrics = TvMetricTokens.Standard,
             typography = TvTypographyTokens.Standard,
@@ -1122,221 +1341,269 @@ data class TvTheme(
                 dock = TvElevationSpec(
                     figmaStyle = "Elevation/Dock",
                     elevation = 8.0.dp,
-                    shadowOpacity = 0.36f,
+                    shadowOpacity = 0.48f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 floatingControl = TvElevationSpec(
                     figmaStyle = "Elevation/FloatingControl",
                     elevation = 6.0.dp,
-                    shadowOpacity = 0.44f,
+                    shadowOpacity = 0.42f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 cardSubtle = TvElevationSpec(
                     figmaStyle = "Elevation/CardSubtle",
                     elevation = 2.0.dp,
-                    shadowOpacity = 0.24f,
+                    shadowOpacity = 0.00f,
                     sunlightBorderWidth = 1.0.dp,
                 ),
             ),
             mapFog = TvMapFogTokens(
-                fog = Color(0xD6090D14L),
-                fogHex = "#090D14D6",
-                fogHexRgb = "#090D14",
-                fogAlpha = 0.839216f,
-                privacyZone = Color(0x47A78BFAL),
-                privacyZoneHex = "#A78BFA47",
-                privacyZoneAlpha = 0.278431f,
-                routeHighlight = Color(0xFFFFB81CL),
-                corridorStroke = Color(0xFF528BFFL),
-                ground = Color(0xFF121821L),
-                groundHex = "#121821",
-                landuseResidential = Color(0xFF141B26L),
-                landuseResidentialHex = "#141B26",
-                landuseIndustrial = Color(0xFF121822L),
-                landuseIndustrialHex = "#121822",
-                forest = Color(0xFF112721L),
-                forestHex = "#112721",
-                park = Color(0xFF173328L),
-                parkHex = "#173328",
-                grass = Color(0xFF18352EL),
-                grassHex = "#18352E",
-                sand = Color(0xFF1E222BL),
-                sandHex = "#1E222B",
-                water = Color(0xFF102C49L),
-                waterHex = "#102C49",
-                waterStroke = Color(0xFF1D4D7BL),
-                waterStrokeHex = "#1D4D7B",
-                building = Color(0xFF1C2432L),
-                buildingHex = "#1C2432",
-                buildingOutline = Color(0xA627334DL),
-                buildingOutlineHex = "#27334D",
+                fog = Color(0xC204060AL),
+                fogHex = "#04060AC2",
+                fogHexRgb = "#04060A",
+                fogAlpha = 0.760784f,
+                privacyZone = Color(0x2E2DD4BFL),
+                privacyZoneHex = "#2DD4BF2E",
+                privacyZoneAlpha = 0.180392f,
+                routeHighlight = Color(0xFF5CA0FFL),
+                corridorStroke = Color(0xFF4F95FFL),
+                ground = Color(0xFF0E121AL),
+                groundHex = "#0E121A",
+                landuseResidential = Color(0xFF111620L),
+                landuseResidentialHex = "#111620",
+                landuseIndustrial = Color(0xFF10141DL),
+                landuseIndustrialHex = "#10141D",
+                forest = Color(0xFF0F1C18L),
+                forestHex = "#0F1C18",
+                park = Color(0xFF12211DL),
+                parkHex = "#12211D",
+                grass = Color(0xFF13241FL),
+                grassHex = "#13241F",
+                sand = Color(0xFF1A1E26L),
+                sandHex = "#1A1E26",
+                water = Color(0xFF0D1C2EL),
+                waterHex = "#0D1C2E",
+                waterStroke = Color(0xFF1B3654L),
+                waterStrokeHex = "#1B3654",
+                building = Color(0xFF161C27L),
+                buildingHex = "#161C27",
+                buildingOutline = Color(0xA6263042L),
+                buildingOutlineHex = "#263042",
                 buildingOutlineAlpha = 0.650980f,
-                roadMotorway = Color(0xFF394763L),
-                roadMotorwayHex = "#394763",
-                roadMotorwayCasing = Color(0xFF0A0F1AL),
-                roadMotorwayCasingHex = "#0A0F1A",
-                roadPrimary = Color(0xFF2E3B54L),
-                roadPrimaryHex = "#2E3B54",
-                roadPrimaryCasing = Color(0xFF0C111DL),
-                roadPrimaryCasingHex = "#0C111D",
-                roadFill = Color(0xFF293445L),
-                roadFillHex = "#293445",
-                roadCasing = Color(0xFF090D12L),
-                roadCasingHex = "#090D12",
-                roadMinor = Color(0xFF1C2537L),
-                roadMinorHex = "#1C2537",
-                roadMinorCasing = Color(0xFF111826L),
-                roadMinorCasingHex = "#111826",
-                roadService = Color(0xB0161E2EL),
-                roadServiceHex = "#161E2E",
+                roadMotorway = Color(0xFF2E384DL),
+                roadMotorwayHex = "#2E384D",
+                roadMotorwayCasing = Color(0xFF0B0F17L),
+                roadMotorwayCasingHex = "#0B0F17",
+                roadPrimary = Color(0xFF2A3447L),
+                roadPrimaryHex = "#2A3447",
+                roadPrimaryCasing = Color(0xFF090B10L),
+                roadPrimaryCasingHex = "#090B10",
+                roadFill = Color(0xFF252D3DL),
+                roadFillHex = "#252D3D",
+                roadCasing = Color(0xFF090B10L),
+                roadCasingHex = "#090B10",
+                roadMinor = Color(0xFF1A202DL),
+                roadMinorHex = "#1A202D",
+                roadMinorCasing = Color(0xFF0C1018L),
+                roadMinorCasingHex = "#0C1018",
+                roadService = Color(0xB0151A26L),
+                roadServiceHex = "#151A26",
                 roadServiceAlpha = 0.690196f,
-                path = Color(0xFF2D404EL),
-                pathHex = "#2D404E",
-                cycleway = Color(0xFF34D399L),
-                cyclewayHex = "#34D399",
-                rail = Color(0xFF2C364AL),
-                railHex = "#2C364A",
-                bridgeCasing = Color(0xFF070B13L),
-                bridgeCasingHex = "#070B13",
-                contour = Color(0x8C475569L),
-                contourHexRgb = "#475569",
+                path = Color(0xFF2C3A48L),
+                pathHex = "#2C3A48",
+                cycleway = Color(0xB32DD4BFL),
+                cyclewayHex = "#2DD4BF",
+                cyclewayAlpha = 0.701961f,
+                rail = Color(0xFF2B3548L),
+                railHex = "#2B3548",
+                bridgeCasing = Color(0xFF06080EL),
+                bridgeCasingHex = "#06080E",
+                contour = Color(0x8C334563L),
+                contourHexRgb = "#334563",
                 contourAlpha = 0.549020f,
-                labelPrimary = Color(0xFFDCE4F2L),
-                labelPrimaryHex = "#DCE4F2",
-                labelSecondary = Color(0xFF8E9CB5L),
-                labelSecondaryHex = "#8E9CB5",
-                labelHalo = Color(0xEB0B101BL),
-                labelHaloHex = "#0B101B",
+                labelPrimary = Color(0xFFE6ECF5L),
+                labelPrimaryHex = "#E6ECF5",
+                labelSecondary = Color(0xFF9AA5B8L),
+                labelSecondaryHex = "#9AA5B8",
+                labelHalo = Color(0xEB090B10L),
+                labelHaloHex = "#090B10",
                 labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF6AB2E8L),
-                labelWaterHex = "#6AB2E8",
-                labelPark = Color(0xFF66C296L),
-                labelParkHex = "#66C296",
-                labelTransit = Color(0xFFA4B3CCL),
-                labelTransitHex = "#A4B3CC",
-                frontierStroke = Color(0xFFFFB81CL),
-                frontierStrokeHex = "#FFB81C",
-                frontierHalo = Color(0x3DFFB81CL),
-                frontierHaloHex = "#FFB81C3D",
+                labelWater = Color(0xFF76BCEFL),
+                labelWaterHex = "#76BCEF",
+                labelPark = Color(0xFF5ED4A8L),
+                labelParkHex = "#5ED4A8",
+                labelTransit = Color(0xFFA6B4C9L),
+                labelTransitHex = "#A6B4C9",
+                frontierStroke = Color(0xE62DD4BFL),
+                frontierStrokeHex = "#2DD4BF",
+                frontierStrokeAlpha = 0.901961f,
+                frontierHalo = Color(0x3D2DD4BFL),
+                frontierHaloHex = "#2DD4BF3D",
                 frontierHaloAlpha = 0.239216f,
-                track = Color(0xFFF8FAFCL),
-                trackHex = "#F8FAFC",
-                plannedRoute = Color(0xFFFFB81CL),
-                plannedRouteHex = "#FFB81C",
-                routeCasing = Color(0xFF0A0C0FL),
-                routeCasingHex = "#0A0C0F",
-                pinFill = Color(0xFFF7F8FAL),
-                pinFillHex = "#F7F8FA",
-                pinInk = Color(0xFF0A0C0FL),
-                pinInkHex = "#0A0C0F",
-                pinBorder = Color(0xFF0A0C0FL),
-                pinBorderHex = "#0A0C0F",
+                reliefShadow = Color(0x52020408L),
+                reliefShadowHex = "#020408",
+                reliefShadowAlpha = 0.321569f,
+                reliefHighlight = Color(0x24475D85L),
+                reliefHighlightHex = "#475D85",
+                reliefHighlightAlpha = 0.141176f,
+                reliefTintHigh = Color(0x2423324DL),
+                reliefTintHighHex = "#23324D",
+                reliefTintHighAlpha = 0.141176f,
+                track = Color(0xFFF3F6FAL),
+                trackHex = "#F3F6FA",
+                plannedRoute = Color(0xFF5CA0FFL),
+                plannedRouteHex = "#5CA0FF",
+                routeCasing = Color(0xF2090B10L),
+                routeCasingHex = "#090B10",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xBF647896L),
+                routeAltHex = "#647896",
+                routeAltAlpha = 0.749020f,
+                pinFill = Color(0xFF4F95FFL),
+                pinFillHex = "#4F95FF",
+                pinInk = Color(0xFF061021L),
+                pinInkHex = "#061021",
+                pinBorder = Color(0xFF090B10L),
+                pinBorderHex = "#090B10",
                 hexInteriorOpacity = 0.0f,
                 routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
+                routeCasingWidth = 10.0f,
                 routeSolid = true,
             ),
-            preset = TvVisualPreset.VICE,
+            preset = TvVisualPreset.OBSIDIAN,
             isDarkAppearance = true,
         )
 
         val SunlightHud = TvTheme(
             mode = TvThemeMode.SunlightHud,
             colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFFF2EEE5L),
-                surfaceAtlasDock = Color(0xFFFFFFFFL),
-                surfaceBase = Color(0xFFFFFFFFL),
-                surfaceCard = Color(0xFFF1F3F6L),
-                surfaceDock = Color(0xFFFFFFFFL),
-                surfaceElevated = Color(0xFFE6E9EFL),
-                surfaceGlass = Color(0xFFFFFFFFL),
-                surfaceGlassStroke = Color(0xFF0A0C0FL),
-                surfaceHudBase = Color(0xFFFFFFFFL),
-                surfaceHudCard = Color(0xFFF2EEE5L),
-                surfaceInversePill = Color(0xFF0A0C0FL),
-                borderAtlasSubtle = Color(0xFF111317L),
-                borderControl = Color(0xFF0A0C0FL),
-                borderFocus = Color(0xFF1D4ED8L),
-                borderSeparator = Color(0xFFB9C1CEL),
-                borderStrong = Color(0xFF0A0C0FL),
-                borderSubtle = Color(0xFFB9C1CEL),
-                inkInverse = Color(0xFFFFFFFFL),
-                inkMuted = Color(0xFF434B59L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFF0A0C0FL),
-                inkSecondary = Color(0xFF2A2F3AL),
-                inkTertiary = Color(0xFF434B59L),
-                accentAmber = Color(0xFFF5A600L),
-                accentAmberBorder = Color(0xFF0A0C0FL),
-                accentAmberInk = Color(0xFF0A0C0FL),
-                accentAmberTint = Color(0xFFFFF4D6L),
-                accentCobaltTint = Color(0xFFE8F0FEL),
-                accentCorridor = Color(0xFF1D4ED8L),
-                accentPrimary = Color(0xFF1D4ED8L),
-                accentPrimaryPressed = Color(0xFF163DAEL),
-                accentPrimaryTint = Color(0xFFE8F0FEL),
-                accentRecordGreen = Color(0xFF15803DL),
-                accentRecordGreenTint = Color(0xFFE6F7EDL),
-                accentSecondary = Color(0xFFF5A600L),
-                accentTimerRed = Color(0xFFD92D20L),
-                accentTimerRedTint = Color(0xFFFEECEBL),
-                hudClimbHigh = Color(0xFFD92D20L),
-                hudClimbLow = Color(0xFF1D4ED8L),
-                hudClimbMed = Color(0xFFF5A600L),
-                hudManeuverArrow = Color(0xFF0A0C0FL),
-                hudManeuverBg = Color(0xFFFFB81CL),
-                hudManeuverInk = Color(0xFF0A0C0FL),
-                hudMetricAccent = Color(0xFFC87D00L),
-                hudTimerRed = Color(0xFFD92D20L),
-                wearOk = Color(0xFF15803DL),
-                wearOkTint = Color(0xFFE6F7EDL),
-                wearOverdue = Color(0xFFD92D20L),
-                wearOverdueTint = Color(0xFFFEECEBL),
-                wearSoon = Color(0xFFF5A600L),
-                wearSoonTint = Color(0xFFFFF4D6L),
-                mapBridgeCasing = Color(0xFFB9B4A6L),
-                mapBuilding = Color(0xFFE8E3D8L),
-                mapBuildingOutline = Color(0xFFD2CEC2L),
-                mapContour = Color(0x8CB59B72L),
-                mapCorridorStroke = Color(0xFF1D4ED8L),
-                mapCycleway = Color(0xFF147D3FL),
-                mapFog = Color(0xBDDFD9CCL),
-                mapForest = Color(0xFFC2DCBAL),
-                mapFrontierHalo = Color(0x2EF5A600L),
-                mapFrontierStroke = Color(0xFFD98B00L),
-                mapGrass = Color(0xFFE2EFE0L),
-                mapGround = Color(0xFFF3EFE6L),
-                mapLabelHalo = Color(0xEBF6F5F0L),
-                mapLabelPark = Color(0xFF2D6A42L),
-                mapLabelPrimary = Color(0xFF252A32L),
-                mapLabelSecondary = Color(0xFF5B626EL),
-                mapLabelTransit = Color(0xFF4A5260L),
-                mapLabelWater = Color(0xFF2B6691L),
-                mapLanduseIndustrial = Color(0xFFE6E2D8L),
-                mapLanduseResidential = Color(0xFFECE8DEL),
-                mapPark = Color(0xFFC6E2BEL),
-                mapPath = Color(0xFFC2BEB2L),
-                mapPinBorder = Color(0xFFFFFFFFL),
-                mapPinFill = Color(0xFF0A0C0FL),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFD97706L),
-                mapPrivacyZone = Color(0x387C3AEDL),
-                mapRail = Color(0xFFB2AFA5L),
-                mapRoadCasing = Color(0xFFC9C2B4L),
-                mapRoadFill = Color(0xFFFFFFFFL),
-                mapRoadMinor = Color(0xFFFFFFFFL),
-                mapRoadMinorCasing = Color(0xFFE2DFD6L),
-                mapRoadMotorway = Color(0xFFF6D48AL),
-                mapRoadMotorwayCasing = Color(0xFFD7B063L),
-                mapRoadPrimary = Color(0xFFFBF0CFL),
-                mapRoadPrimaryCasing = Color(0xFFDDD0AEL),
-                mapRoadService = Color(0xBFF7F6F1L),
-                mapRouteCasing = Color(0xFFFFFFFFL),
-                mapRouteHighlight = Color(0xFFF5A600L),
-                mapSand = Color(0xFFEFE9D6L),
-                mapTrack = Color(0xFF111317L),
-                mapWater = Color(0xFF8FC4EEL),
-                mapWaterStroke = Color(0xFF5FA0D6L),
+                longArrayOf(
+                    Color(0xFFF2F4F8L).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceDock
+                    Color(0xFFF2F4F8L).value.toLong(), // surfaceElevated
+                    Color(0xFAFFFFFFL).value.toLong(), // surfaceGlass
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassBorder
+                    Color(0x00FFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudCard
+                    Color(0xFF000000L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
+                    Color(0x8C000000L).value.toLong(), // surfaceScrim
+                    Color(0xFFEEF1F6L).value.toLong(), // surfaceSunken
+                    Color(0xFF000000L).value.toLong(), // borderAtlasSubtle
+                    Color(0xFF000000L).value.toLong(), // borderControl
+                    Color(0xFF002A80L).value.toLong(), // borderFocus
+                    Color(0x2E000000L).value.toLong(), // borderSeparator
+                    Color(0xFF000000L).value.toLong(), // borderStrong
+                    Color(0xFFB4BFCEL).value.toLong(), // borderSubtle
+                    Color(0xFF6B7280L).value.toLong(), // inkDisabled
+                    Color(0xFFFFFFFFL).value.toLong(), // inkInverse
+                    Color(0xFF2D3542L).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF000000L).value.toLong(), // inkPrimary
+                    Color(0xFF1E242EL).value.toLong(), // inkSecondary
+                    Color(0xFF2D3542L).value.toLong(), // inkTertiary
+                    Color(0xFF7C3F00L).value.toLong(), // accentAmber
+                    Color(0xFF000000L).value.toLong(), // accentAmberBorder
+                    Color(0xFF000000L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF002A80L).value.toLong(), // accentCorridor
+                    Color(0xFF002A80L).value.toLong(), // accentFogFrontier
+                    Color(0x2E002A80L).value.toLong(), // accentFogGlow
+                    Color(0xFF002A80L).value.toLong(), // accentPrimary
+                    Color(0xFF001C59L).value.toLong(), // accentPrimaryPressed
+                    Color(0x24002A80L).value.toLong(), // accentPrimarySoft
+                    Color(0x24002A80L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF004D33L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xE6374151L).value.toLong(), // accentRouteAlt
+                    Color(0xFFFFFFFFL).value.toLong(), // accentRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // accentRoutePrimary
+                    Color(0xFF9A3400L).value.toLong(), // accentSecondary
+                    Color(0x249A3400L).value.toLong(), // accentSecondarySoft
+                    Color(0xFF7A0012L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFF7A0012L).value.toLong(), // statusDanger
+                    Color(0x247A0012L).value.toLong(), // statusDangerSoft
+                    Color(0xFF004D33L).value.toLong(), // statusOk
+                    Color(0x24004D33L).value.toLong(), // statusOkSoft
+                    Color(0xFF7C3F00L).value.toLong(), // statusWarn
+                    Color(0x267C3F00L).value.toLong(), // statusWarnSoft
+                    Color(0xFF7A0012L).value.toLong(), // hudClimbHigh
+                    Color(0xFF002A80L).value.toLong(), // hudClimbLow
+                    Color(0xFF7C3F00L).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF002A80L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFF9A3400L).value.toLong(), // hudMetricAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerRed
+                    Color(0xFF004D33L).value.toLong(), // wearOk
+                    Color(0x24004D33L).value.toLong(), // wearOkTint
+                    Color(0xFF7A0012L).value.toLong(), // wearOverdue
+                    Color(0x247A0012L).value.toLong(), // wearOverdueTint
+                    Color(0xFF7C3F00L).value.toLong(), // wearSoon
+                    Color(0x267C3F00L).value.toLong(), // wearSoonTint
+                    Color(0xFF64748BL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFD8DFE8L).value.toLong(), // mapBuilding
+                    Color(0xFFAEB9C7L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C6B7280L).value.toLong(), // mapContour
+                    Color(0xFF002A80L).value.toLong(), // mapCorridorStroke
+                    Color(0xFF004D33L).value.toLong(), // mapCycleway
+                    Color(0x94D5DCE6L).value.toLong(), // mapFog
+                    Color(0x94D5DCE6L).value.toLong(), // mapFogFill
+                    Color(0xFF002A80L).value.toLong(), // mapFogFrontier
+                    Color(0xFFC8DFC9L).value.toLong(), // mapForest
+                    Color(0x2E002A80L).value.toLong(), // mapFrontierHalo
+                    Color(0xFF002A80L).value.toLong(), // mapFrontierStroke
+                    Color(0xFFE2F0E2L).value.toLong(), // mapGrass
+                    Color(0xFFF7F8FAL).value.toLong(), // mapGround
+                    Color(0xF5FFFFFFL).value.toLong(), // mapLabelHalo
+                    Color(0xFF004D33L).value.toLong(), // mapLabelPark
+                    Color(0xFF000000L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelTransit
+                    Color(0xFF003D73L).value.toLong(), // mapLabelWater
+                    Color(0xFFF7F8FAL).value.toLong(), // mapLand
+                    Color(0xFFE8ECF2L).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFEFF2F6L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFDCEBDCL).value.toLong(), // mapPark
+                    Color(0xFF6B7280L).value.toLong(), // mapPath
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
+                    Color(0xFF002A80L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF002A80L).value.toLong(), // mapPlannedRoute
+                    Color(0x290E7A55L).value.toLong(), // mapPrivacyZone
+                    Color(0xFF7B8594L).value.toLong(), // mapRail
+                    Color(0x8C6B7280L).value.toLong(), // mapReliefContour
+                    Color(0x4DFFFFFFL).value.toLong(), // mapReliefHighlight
+                    Color(0x24374151L).value.toLong(), // mapReliefShadow
+                    Color(0x1ACBD5E1L).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFB4BFCDL).value.toLong(), // mapRoadCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMajor
+                    Color(0xFFE5E9F0L).value.toLong(), // mapRoadMinor
+                    Color(0xFFC2CBD6L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF94A3B8L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFA3B1C2L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFEEF1F6L).value.toLong(), // mapRoadService
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF002A80L).value.toLong(), // mapRouteStroke
+                    Color(0xFFF0EFE7L).value.toLong(), // mapSand
+                    Color(0xFF000000L).value.toLong(), // mapTrack
+                    Color(0xFF000000L).value.toLong(), // mapTrackActive
+                    Color(0xFFB3D4F0L).value.toLong(), // mapWater
+                    Color(0xFF79B4E2L).value.toLong(), // mapWaterStroke
+                ),
             ),
             metrics = TvMetricTokens.Standard,
             typography = TvTypographyTokens.Standard,
@@ -1361,204 +1628,252 @@ data class TvTheme(
                 ),
             ),
             mapFog = TvMapFogTokens(
-                fog = Color(0xBDDFD9CCL),
-                fogHex = "#DFD9CCBD",
-                fogHexRgb = "#DFD9CC",
-                fogAlpha = 0.741176f,
-                privacyZone = Color(0x387C3AEDL),
-                privacyZoneHex = "#7C3AED38",
-                privacyZoneAlpha = 0.219608f,
-                routeHighlight = Color(0xFFF5A600L),
-                corridorStroke = Color(0xFF1D4ED8L),
-                ground = Color(0xFFF3EFE6L),
-                groundHex = "#F3EFE6",
-                landuseResidential = Color(0xFFECE8DEL),
-                landuseResidentialHex = "#ECE8DE",
-                landuseIndustrial = Color(0xFFE6E2D8L),
-                landuseIndustrialHex = "#E6E2D8",
-                forest = Color(0xFFC2DCBAL),
-                forestHex = "#C2DCBA",
-                park = Color(0xFFC6E2BEL),
-                parkHex = "#C6E2BE",
-                grass = Color(0xFFE2EFE0L),
-                grassHex = "#E2EFE0",
-                sand = Color(0xFFEFE9D6L),
-                sandHex = "#EFE9D6",
-                water = Color(0xFF8FC4EEL),
-                waterHex = "#8FC4EE",
-                waterStroke = Color(0xFF5FA0D6L),
-                waterStrokeHex = "#5FA0D6",
-                building = Color(0xFFE8E3D8L),
-                buildingHex = "#E8E3D8",
-                buildingOutline = Color(0xFFD2CEC2L),
-                buildingOutlineHex = "#D2CEC2",
+                fog = Color(0x94D5DCE6L),
+                fogHex = "#D5DCE694",
+                fogHexRgb = "#D5DCE6",
+                fogAlpha = 0.580392f,
+                privacyZone = Color(0x290E7A55L),
+                privacyZoneHex = "#0E7A5529",
+                privacyZoneAlpha = 0.160784f,
+                routeHighlight = Color(0xFF002A80L),
+                corridorStroke = Color(0xFF002A80L),
+                ground = Color(0xFFF7F8FAL),
+                groundHex = "#F7F8FA",
+                landuseResidential = Color(0xFFEFF2F6L),
+                landuseResidentialHex = "#EFF2F6",
+                landuseIndustrial = Color(0xFFE8ECF2L),
+                landuseIndustrialHex = "#E8ECF2",
+                forest = Color(0xFFC8DFC9L),
+                forestHex = "#C8DFC9",
+                park = Color(0xFFDCEBDCL),
+                parkHex = "#DCEBDC",
+                grass = Color(0xFFE2F0E2L),
+                grassHex = "#E2F0E2",
+                sand = Color(0xFFF0EFE7L),
+                sandHex = "#F0EFE7",
+                water = Color(0xFFB3D4F0L),
+                waterHex = "#B3D4F0",
+                waterStroke = Color(0xFF79B4E2L),
+                waterStrokeHex = "#79B4E2",
+                building = Color(0xFFD8DFE8L),
+                buildingHex = "#D8DFE8",
+                buildingOutline = Color(0xFFAEB9C7L),
+                buildingOutlineHex = "#AEB9C7",
                 buildingOutlineAlpha = 1.000000f,
-                roadMotorway = Color(0xFFF6D48AL),
-                roadMotorwayHex = "#F6D48A",
-                roadMotorwayCasing = Color(0xFFD7B063L),
-                roadMotorwayCasingHex = "#D7B063",
-                roadPrimary = Color(0xFFFBF0CFL),
-                roadPrimaryHex = "#FBF0CF",
-                roadPrimaryCasing = Color(0xFFDDD0AEL),
-                roadPrimaryCasingHex = "#DDD0AE",
+                roadMotorway = Color(0xFFFFFFFFL),
+                roadMotorwayHex = "#FFFFFF",
+                roadMotorwayCasing = Color(0xFF94A3B8L),
+                roadMotorwayCasingHex = "#94A3B8",
+                roadPrimary = Color(0xFFFFFFFFL),
+                roadPrimaryHex = "#FFFFFF",
+                roadPrimaryCasing = Color(0xFFA3B1C2L),
+                roadPrimaryCasingHex = "#A3B1C2",
                 roadFill = Color(0xFFFFFFFFL),
                 roadFillHex = "#FFFFFF",
-                roadCasing = Color(0xFFC9C2B4L),
-                roadCasingHex = "#C9C2B4",
-                roadMinor = Color(0xFFFFFFFFL),
-                roadMinorHex = "#FFFFFF",
-                roadMinorCasing = Color(0xFFE2DFD6L),
-                roadMinorCasingHex = "#E2DFD6",
-                roadService = Color(0xBFF7F6F1L),
-                roadServiceHex = "#F7F6F1",
+                roadCasing = Color(0xFFB4BFCDL),
+                roadCasingHex = "#B4BFCD",
+                roadMinor = Color(0xFFE5E9F0L),
+                roadMinorHex = "#E5E9F0",
+                roadMinorCasing = Color(0xFFC2CBD6L),
+                roadMinorCasingHex = "#C2CBD6",
+                roadService = Color(0xBFEEF1F6L),
+                roadServiceHex = "#EEF1F6",
                 roadServiceAlpha = 0.749020f,
-                path = Color(0xFFC2BEB2L),
-                pathHex = "#C2BEB2",
-                cycleway = Color(0xFF147D3FL),
-                cyclewayHex = "#147D3F",
-                rail = Color(0xFFB2AFA5L),
-                railHex = "#B2AFA5",
-                bridgeCasing = Color(0xFFB9B4A6L),
-                bridgeCasingHex = "#B9B4A6",
-                contour = Color(0x8CB59B72L),
-                contourHexRgb = "#B59B72",
+                path = Color(0xFF6B7280L),
+                pathHex = "#6B7280",
+                cycleway = Color(0xFF004D33L),
+                cyclewayHex = "#004D33",
+                cyclewayAlpha = 1.000000f,
+                rail = Color(0xFF7B8594L),
+                railHex = "#7B8594",
+                bridgeCasing = Color(0xFF64748BL),
+                bridgeCasingHex = "#64748B",
+                contour = Color(0x8C6B7280L),
+                contourHexRgb = "#6B7280",
                 contourAlpha = 0.549020f,
-                labelPrimary = Color(0xFF252A32L),
-                labelPrimaryHex = "#252A32",
-                labelSecondary = Color(0xFF5B626EL),
-                labelSecondaryHex = "#5B626E",
-                labelHalo = Color(0xEBF6F5F0L),
-                labelHaloHex = "#F6F5F0",
-                labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF2B6691L),
-                labelWaterHex = "#2B6691",
-                labelPark = Color(0xFF2D6A42L),
-                labelParkHex = "#2D6A42",
-                labelTransit = Color(0xFF4A5260L),
-                labelTransitHex = "#4A5260",
-                frontierStroke = Color(0xFFD98B00L),
-                frontierStrokeHex = "#D98B00",
-                frontierHalo = Color(0x2EF5A600L),
-                frontierHaloHex = "#F5A6002E",
+                labelPrimary = Color(0xFF000000L),
+                labelPrimaryHex = "#000000",
+                labelSecondary = Color(0xFF1E242EL),
+                labelSecondaryHex = "#1E242E",
+                labelHalo = Color(0xF5FFFFFFL),
+                labelHaloHex = "#FFFFFF",
+                labelHaloAlpha = 0.960784f,
+                labelWater = Color(0xFF003D73L),
+                labelWaterHex = "#003D73",
+                labelPark = Color(0xFF004D33L),
+                labelParkHex = "#004D33",
+                labelTransit = Color(0xFF1E242EL),
+                labelTransitHex = "#1E242E",
+                frontierStroke = Color(0xFF002A80L),
+                frontierStrokeHex = "#002A80",
+                frontierStrokeAlpha = 1.000000f,
+                frontierHalo = Color(0x2E002A80L),
+                frontierHaloHex = "#002A802E",
                 frontierHaloAlpha = 0.180392f,
-                track = Color(0xFF111317L),
-                trackHex = "#111317",
-                plannedRoute = Color(0xFFD97706L),
-                plannedRouteHex = "#D97706",
+                reliefShadow = Color(0x24374151L),
+                reliefShadowHex = "#374151",
+                reliefShadowAlpha = 0.141176f,
+                reliefHighlight = Color(0x4DFFFFFFL),
+                reliefHighlightHex = "#FFFFFF",
+                reliefHighlightAlpha = 0.301961f,
+                reliefTintHigh = Color(0x1ACBD5E1L),
+                reliefTintHighHex = "#CBD5E1",
+                reliefTintHighAlpha = 0.101961f,
+                track = Color(0xFF000000L),
+                trackHex = "#000000",
+                plannedRoute = Color(0xFF002A80L),
+                plannedRouteHex = "#002A80",
                 routeCasing = Color(0xFFFFFFFFL),
                 routeCasingHex = "#FFFFFF",
-                pinFill = Color(0xFF0A0C0FL),
-                pinFillHex = "#0A0C0F",
+                routeCasingAlpha = 1.000000f,
+                routeAlt = Color(0xE6374151L),
+                routeAltHex = "#374151",
+                routeAltAlpha = 0.901961f,
+                pinFill = Color(0xFF002A80L),
+                pinFillHex = "#002A80",
                 pinInk = Color(0xFFFFFFFFL),
                 pinInkHex = "#FFFFFF",
                 pinBorder = Color(0xFFFFFFFFL),
                 pinBorderHex = "#FFFFFF",
                 hexInteriorOpacity = 0.0f,
                 routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
+                routeCasingWidth = 10.0f,
                 routeSolid = true,
             ),
-            preset = TvVisualPreset.CUBE,
+            preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = false,
         )
 
-        val CubeLight = TvTheme(
+        val AlabasterLight = TvTheme(
             mode = TvThemeMode.AtlasLight,
             colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFFFFFFFFL),
-                surfaceAtlasDock = Color(0xFFF5F4EFL),
-                surfaceBase = Color(0xFFF5F4EFL),
-                surfaceCard = Color(0xFFFFFFFFL),
-                surfaceDock = Color(0xFFFFFFFFL),
-                surfaceElevated = Color(0xFFEBE9E2L),
-                surfaceGlass = Color(0xD1F5F4EFL),
-                surfaceGlassStroke = Color(0x14141619L),
-                surfaceHudBase = Color(0xFFF5F4EFL),
-                surfaceHudCard = Color(0xFFFFFFFFL),
-                surfaceInversePill = Color(0xFF141619L),
-                borderAtlasSubtle = Color(0xFFD9D7CFL),
-                borderControl = Color(0x29141619L),
-                borderFocus = Color(0xFFD92D20L),
-                borderSeparator = Color(0x1A141619L),
-                borderStrong = Color(0xFF141619L),
-                borderSubtle = Color(0xFFD9D7CFL),
-                inkInverse = Color(0xFFFFFFFFL),
-                inkMuted = Color(0xFF4A4F57L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFF141619L),
-                inkSecondary = Color(0xFF4A4F57L),
-                inkTertiary = Color(0xFF8A9099L),
-                accentAmber = Color(0xFFF5A600L),
-                accentAmberBorder = Color(0xFFF5A600L),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFFFFF4D6L),
-                accentCobaltTint = Color(0xFFE8F0FEL),
-                accentCorridor = Color(0xFFD92D20L),
-                accentPrimary = Color(0xFFD92D20L),
-                accentPrimaryPressed = Color(0xFFB42318L),
-                accentPrimaryTint = Color(0x1AD92D20L),
-                accentRecordGreen = Color(0xFF16A34AL),
-                accentRecordGreenTint = Color(0xFFE6F7EDL),
-                accentSecondary = Color(0xFFC27D14L),
-                accentTimerRed = Color(0xFFD92D20L),
-                accentTimerRedTint = Color(0xFFFEECEBL),
-                hudClimbHigh = Color(0xFFD92D20L),
-                hudClimbLow = Color(0xFF0284C7L),
-                hudClimbMed = Color(0xFFD97706L),
-                hudManeuverArrow = Color(0xFFF5B82EL),
-                hudManeuverBg = Color(0xFF141619L),
-                hudManeuverInk = Color(0xFFFFFFFFL),
-                hudMetricAccent = Color(0xFFC27D14L),
-                hudTimerRed = Color(0xFFD92D20L),
-                wearOk = Color(0xFF16A34AL),
-                wearOkTint = Color(0x1F16A34AL),
-                wearOverdue = Color(0xFFD92D20L),
-                wearOverdueTint = Color(0x1FD92D20L),
-                wearSoon = Color(0xFFD97706L),
-                wearSoonTint = Color(0x1FD97706L),
-                mapBridgeCasing = Color(0xFFB9B4A6L),
-                mapBuilding = Color(0xFFE5E2D9L),
-                mapBuildingOutline = Color(0xFFD2CEC2L),
-                mapContour = Color(0x80C5C1B4L),
-                mapCorridorStroke = Color(0xFFD92D20L),
-                mapCycleway = Color(0xFF16803CL),
-                mapFog = Color(0x38181D26L),
-                mapForest = Color(0xFFC2DCBAL),
-                mapFrontierHalo = Color(0x24C27D14L),
-                mapFrontierStroke = Color(0xFFC27D14L),
-                mapGrass = Color(0xFFE2EFE0L),
-                mapGround = Color(0xFFF4F3EEL),
-                mapLabelHalo = Color(0xEBF6F5F0L),
-                mapLabelPark = Color(0xFF2D6A42L),
-                mapLabelPrimary = Color(0xFF252A32L),
-                mapLabelSecondary = Color(0xFF5B626EL),
-                mapLabelTransit = Color(0xFF4A5260L),
-                mapLabelWater = Color(0xFF2B6691L),
-                mapLanduseIndustrial = Color(0xFFE6E4DCL),
-                mapLanduseResidential = Color(0xFFECEAE2L),
-                mapPark = Color(0xFFD5E7CCL),
-                mapPath = Color(0xFFC2BEB2L),
-                mapPinBorder = Color(0xFFFFFFFFL),
-                mapPinFill = Color(0xFF141619L),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFD92D20L),
-                mapPrivacyZone = Color(0x2915803DL),
-                mapRail = Color(0xFFB2AFA5L),
-                mapRoadCasing = Color(0xFFD5D2C7L),
-                mapRoadFill = Color(0xFFFFFFFFL),
-                mapRoadMinor = Color(0xFFFFFFFFL),
-                mapRoadMinorCasing = Color(0xFFE2DFD6L),
-                mapRoadMotorway = Color(0xFFF6D48AL),
-                mapRoadMotorwayCasing = Color(0xFFD7B063L),
-                mapRoadPrimary = Color(0xFFFBF0CFL),
-                mapRoadPrimaryCasing = Color(0xFFDDD0AEL),
-                mapRoadService = Color(0xBFF7F6F1L),
-                mapRouteCasing = Color(0xFFFFFFFFL),
-                mapRouteHighlight = Color(0xFFD92D20L),
-                mapSand = Color(0xFFEFE9D6L),
-                mapTrack = Color(0xFF141619L),
-                mapWater = Color(0xFFB8D7EEL),
-                mapWaterStroke = Color(0xFF8EB7D9L),
+                longArrayOf(
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceBase
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceElevated
+                    Color(0xC7FFFFFFL).value.toLong(), // surfaceGlass
+                    Color(0x170D1117L).value.toLong(), // surfaceGlassBorder
+                    Color(0xEBFFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x170D1117L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudCard
+                    Color(0xFF0D1117L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
+                    Color(0x5C0D1117L).value.toLong(), // surfaceScrim
+                    Color(0xFFEBF0F5L).value.toLong(), // surfaceSunken
+                    Color(0x120D1117L).value.toLong(), // borderAtlasSubtle
+                    Color(0x290D1117L).value.toLong(), // borderControl
+                    Color(0xFF0052E6L).value.toLong(), // borderFocus
+                    Color(0x120D1117L).value.toLong(), // borderSeparator
+                    Color(0x290D1117L).value.toLong(), // borderStrong
+                    Color(0x120D1117L).value.toLong(), // borderSubtle
+                    Color(0xFF98A2B3L).value.toLong(), // inkDisabled
+                    Color(0xFFFFFFFFL).value.toLong(), // inkInverse
+                    Color(0xFF636D7EL).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF0D1117L).value.toLong(), // inkPrimary
+                    Color(0xFF475467L).value.toLong(), // inkSecondary
+                    Color(0xFF636D7EL).value.toLong(), // inkTertiary
+                    Color(0xFFB25E09L).value.toLong(), // accentAmber
+                    Color(0xFFB25E09L).value.toLong(), // accentAmberBorder
+                    Color(0xFF0D1117L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF0052E6L).value.toLong(), // accentCorridor
+                    Color(0xEBD9531EL).value.toLong(), // accentFogFrontier
+                    Color(0x33E05A22L).value.toLong(), // accentFogGlow
+                    Color(0xFF0052E6L).value.toLong(), // accentPrimary
+                    Color(0xFF003DB8L).value.toLong(), // accentPrimaryPressed
+                    Color(0x1C0052E6L).value.toLong(), // accentPrimarySoft
+                    Color(0x1C0052E6L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF0E7A55L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xB864748BL).value.toLong(), // accentRouteAlt
+                    Color(0xF2FFFFFFL).value.toLong(), // accentRouteCasing
+                    Color(0xFF0052E6L).value.toLong(), // accentRoutePrimary
+                    Color(0xFFC94612L).value.toLong(), // accentSecondary
+                    Color(0x1FC94612L).value.toLong(), // accentSecondarySoft
+                    Color(0xFFC81E32L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFC81E32L).value.toLong(), // statusDanger
+                    Color(0x1FC81E32L).value.toLong(), // statusDangerSoft
+                    Color(0xFF0E7A55L).value.toLong(), // statusOk
+                    Color(0x1F0E7A55L).value.toLong(), // statusOkSoft
+                    Color(0xFFB25E09L).value.toLong(), // statusWarn
+                    Color(0x21B25E09L).value.toLong(), // statusWarnSoft
+                    Color(0xFFC81E32L).value.toLong(), // hudClimbHigh
+                    Color(0xFF0E7A55L).value.toLong(), // hudClimbLow
+                    Color(0xFFB25E09L).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF0052E6L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFFC94612L).value.toLong(), // hudMetricAccent
+                    Color(0xFFC81E32L).value.toLong(), // hudTimerAccent
+                    Color(0xFFC81E32L).value.toLong(), // hudTimerRed
+                    Color(0xFF0E7A55L).value.toLong(), // wearOk
+                    Color(0x1F0E7A55L).value.toLong(), // wearOkTint
+                    Color(0xFFC81E32L).value.toLong(), // wearOverdue
+                    Color(0x1FC81E32L).value.toLong(), // wearOverdueTint
+                    Color(0xFFB25E09L).value.toLong(), // wearSoon
+                    Color(0x21B25E09L).value.toLong(), // wearSoonTint
+                    Color(0xFFB4BFCEL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFE3E8EFL).value.toLong(), // mapBuilding
+                    Color(0xFFCDD5E0L).value.toLong(), // mapBuildingOutline
+                    Color(0x7A8D99AEL).value.toLong(), // mapContour
+                    Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
+                    Color(0xD90E7A55L).value.toLong(), // mapCycleway
+                    Color(0xA3CFD8E4L).value.toLong(), // mapFog
+                    Color(0xA3CFD8E4L).value.toLong(), // mapFogFill
+                    Color(0xEBD9531EL).value.toLong(), // mapFogFrontier
+                    Color(0xFFCBE2D1L).value.toLong(), // mapForest
+                    Color(0x33E05A22L).value.toLong(), // mapFrontierHalo
+                    Color(0xEBD9531EL).value.toLong(), // mapFrontierStroke
+                    Color(0xFFE3F0E5L).value.toLong(), // mapGrass
+                    Color(0xFFF2F4F7L).value.toLong(), // mapGround
+                    Color(0xEBF5F7FAL).value.toLong(), // mapLabelHalo
+                    Color(0xFF0E6647L).value.toLong(), // mapLabelPark
+                    Color(0xFF161E29L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF4B586BL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF3E4C60L).value.toLong(), // mapLabelTransit
+                    Color(0xFF164E7AL).value.toLong(), // mapLabelWater
+                    Color(0xFFF2F4F7L).value.toLong(), // mapLand
+                    Color(0xFFE5E9F0L).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFEAEEF3L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFDCECE0L).value.toLong(), // mapPark
+                    Color(0xFF9CA8B8L).value.toLong(), // mapPath
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
+                    Color(0xFF0052E6L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF0052E6L).value.toLong(), // mapPlannedRoute
+                    Color(0x290E7A55L).value.toLong(), // mapPrivacyZone
+                    Color(0xFFA8B3C2L).value.toLong(), // mapRail
+                    Color(0x7A8D99AEL).value.toLong(), // mapReliefContour
+                    Color(0x42FFFFFFL).value.toLong(), // mapReliefHighlight
+                    Color(0x1F5B6678L).value.toLong(), // mapReliefShadow
+                    Color(0x1FCBD5E1L).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFD8E0EAL).value.toLong(), // mapRoadCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMajor
+                    Color(0xFFFAFBFDL).value.toLong(), // mapRoadMinor
+                    Color(0xFFE2E7EEL).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMotorway
+                    Color(0xFFCBD5E1L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFD3DCE6L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFF5F7FAL).value.toLong(), // mapRoadService
+                    Color(0xF2FFFFFFL).value.toLong(), // mapRouteCasing
+                    Color(0xFF0052E6L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF0052E6L).value.toLong(), // mapRouteStroke
+                    Color(0xFFEFECE3L).value.toLong(), // mapSand
+                    Color(0xFF0D1117L).value.toLong(), // mapTrack
+                    Color(0xFF0D1117L).value.toLong(), // mapTrackActive
+                    Color(0xFFC9DFF2L).value.toLong(), // mapWater
+                    Color(0xFF8DB4D8L).value.toLong(), // mapWaterStroke
+                ),
             ),
             metrics = TvMetricTokens.Standard,
             typography = TvTypographyTokens.Standard,
@@ -1566,13 +1881,13 @@ data class TvTheme(
                 dock = TvElevationSpec(
                     figmaStyle = "Elevation/Dock",
                     elevation = 8.0.dp,
-                    shadowOpacity = 0.08f,
+                    shadowOpacity = 0.11f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 floatingControl = TvElevationSpec(
                     figmaStyle = "Elevation/FloatingControl",
                     elevation = 6.0.dp,
-                    shadowOpacity = 0.12f,
+                    shadowOpacity = 0.09f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 cardSubtle = TvElevationSpec(
@@ -1583,870 +1898,252 @@ data class TvTheme(
                 ),
             ),
             mapFog = TvMapFogTokens(
-                fog = Color(0x38181D26L),
-                fogHex = "#181D2638",
-                fogHexRgb = "#181D26",
-                fogAlpha = 0.219608f,
-                privacyZone = Color(0x2915803DL),
-                privacyZoneHex = "#15803D29",
+                fog = Color(0xA3CFD8E4L),
+                fogHex = "#CFD8E4A3",
+                fogHexRgb = "#CFD8E4",
+                fogAlpha = 0.639216f,
+                privacyZone = Color(0x290E7A55L),
+                privacyZoneHex = "#0E7A5529",
                 privacyZoneAlpha = 0.160784f,
-                routeHighlight = Color(0xFFD92D20L),
-                corridorStroke = Color(0xFFD92D20L),
-                ground = Color(0xFFF4F3EEL),
-                groundHex = "#F4F3EE",
-                landuseResidential = Color(0xFFECEAE2L),
-                landuseResidentialHex = "#ECEAE2",
-                landuseIndustrial = Color(0xFFE6E4DCL),
-                landuseIndustrialHex = "#E6E4DC",
-                forest = Color(0xFFC2DCBAL),
-                forestHex = "#C2DCBA",
-                park = Color(0xFFD5E7CCL),
-                parkHex = "#D5E7CC",
-                grass = Color(0xFFE2EFE0L),
-                grassHex = "#E2EFE0",
-                sand = Color(0xFFEFE9D6L),
-                sandHex = "#EFE9D6",
-                water = Color(0xFFB8D7EEL),
-                waterHex = "#B8D7EE",
-                waterStroke = Color(0xFF8EB7D9L),
-                waterStrokeHex = "#8EB7D9",
-                building = Color(0xFFE5E2D9L),
-                buildingHex = "#E5E2D9",
-                buildingOutline = Color(0xFFD2CEC2L),
-                buildingOutlineHex = "#D2CEC2",
+                routeHighlight = Color(0xFF0052E6L),
+                corridorStroke = Color(0xFF0052E6L),
+                ground = Color(0xFFF2F4F7L),
+                groundHex = "#F2F4F7",
+                landuseResidential = Color(0xFFEAEEF3L),
+                landuseResidentialHex = "#EAEEF3",
+                landuseIndustrial = Color(0xFFE5E9F0L),
+                landuseIndustrialHex = "#E5E9F0",
+                forest = Color(0xFFCBE2D1L),
+                forestHex = "#CBE2D1",
+                park = Color(0xFFDCECE0L),
+                parkHex = "#DCECE0",
+                grass = Color(0xFFE3F0E5L),
+                grassHex = "#E3F0E5",
+                sand = Color(0xFFEFECE3L),
+                sandHex = "#EFECE3",
+                water = Color(0xFFC9DFF2L),
+                waterHex = "#C9DFF2",
+                waterStroke = Color(0xFF8DB4D8L),
+                waterStrokeHex = "#8DB4D8",
+                building = Color(0xFFE3E8EFL),
+                buildingHex = "#E3E8EF",
+                buildingOutline = Color(0xFFCDD5E0L),
+                buildingOutlineHex = "#CDD5E0",
                 buildingOutlineAlpha = 1.000000f,
-                roadMotorway = Color(0xFFF6D48AL),
-                roadMotorwayHex = "#F6D48A",
-                roadMotorwayCasing = Color(0xFFD7B063L),
-                roadMotorwayCasingHex = "#D7B063",
-                roadPrimary = Color(0xFFFBF0CFL),
-                roadPrimaryHex = "#FBF0CF",
-                roadPrimaryCasing = Color(0xFFDDD0AEL),
-                roadPrimaryCasingHex = "#DDD0AE",
+                roadMotorway = Color(0xFFFFFFFFL),
+                roadMotorwayHex = "#FFFFFF",
+                roadMotorwayCasing = Color(0xFFCBD5E1L),
+                roadMotorwayCasingHex = "#CBD5E1",
+                roadPrimary = Color(0xFFFFFFFFL),
+                roadPrimaryHex = "#FFFFFF",
+                roadPrimaryCasing = Color(0xFFD3DCE6L),
+                roadPrimaryCasingHex = "#D3DCE6",
                 roadFill = Color(0xFFFFFFFFL),
                 roadFillHex = "#FFFFFF",
-                roadCasing = Color(0xFFD5D2C7L),
-                roadCasingHex = "#D5D2C7",
-                roadMinor = Color(0xFFFFFFFFL),
-                roadMinorHex = "#FFFFFF",
-                roadMinorCasing = Color(0xFFE2DFD6L),
-                roadMinorCasingHex = "#E2DFD6",
-                roadService = Color(0xBFF7F6F1L),
-                roadServiceHex = "#F7F6F1",
+                roadCasing = Color(0xFFD8E0EAL),
+                roadCasingHex = "#D8E0EA",
+                roadMinor = Color(0xFFFAFBFDL),
+                roadMinorHex = "#FAFBFD",
+                roadMinorCasing = Color(0xFFE2E7EEL),
+                roadMinorCasingHex = "#E2E7EE",
+                roadService = Color(0xBFF5F7FAL),
+                roadServiceHex = "#F5F7FA",
                 roadServiceAlpha = 0.749020f,
-                path = Color(0xFFC2BEB2L),
-                pathHex = "#C2BEB2",
-                cycleway = Color(0xFF16803CL),
-                cyclewayHex = "#16803C",
-                rail = Color(0xFFB2AFA5L),
-                railHex = "#B2AFA5",
-                bridgeCasing = Color(0xFFB9B4A6L),
-                bridgeCasingHex = "#B9B4A6",
-                contour = Color(0x80C5C1B4L),
-                contourHexRgb = "#C5C1B4",
-                contourAlpha = 0.501961f,
-                labelPrimary = Color(0xFF252A32L),
-                labelPrimaryHex = "#252A32",
-                labelSecondary = Color(0xFF5B626EL),
-                labelSecondaryHex = "#5B626E",
-                labelHalo = Color(0xEBF6F5F0L),
-                labelHaloHex = "#F6F5F0",
+                path = Color(0xFF9CA8B8L),
+                pathHex = "#9CA8B8",
+                cycleway = Color(0xD90E7A55L),
+                cyclewayHex = "#0E7A55",
+                cyclewayAlpha = 0.850980f,
+                rail = Color(0xFFA8B3C2L),
+                railHex = "#A8B3C2",
+                bridgeCasing = Color(0xFFB4BFCEL),
+                bridgeCasingHex = "#B4BFCE",
+                contour = Color(0x7A8D99AEL),
+                contourHexRgb = "#8D99AE",
+                contourAlpha = 0.478431f,
+                labelPrimary = Color(0xFF161E29L),
+                labelPrimaryHex = "#161E29",
+                labelSecondary = Color(0xFF4B586BL),
+                labelSecondaryHex = "#4B586B",
+                labelHalo = Color(0xEBF5F7FAL),
+                labelHaloHex = "#F5F7FA",
                 labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF2B6691L),
-                labelWaterHex = "#2B6691",
-                labelPark = Color(0xFF2D6A42L),
-                labelParkHex = "#2D6A42",
-                labelTransit = Color(0xFF4A5260L),
-                labelTransitHex = "#4A5260",
-                frontierStroke = Color(0xFFC27D14L),
-                frontierStrokeHex = "#C27D14",
-                frontierHalo = Color(0x24C27D14L),
-                frontierHaloHex = "#C27D1424",
-                frontierHaloAlpha = 0.141176f,
-                track = Color(0xFF141619L),
-                trackHex = "#141619",
-                plannedRoute = Color(0xFFD92D20L),
-                plannedRouteHex = "#D92D20",
-                routeCasing = Color(0xFFFFFFFFL),
-                routeCasingHex = "#FFFFFF",
-                pinFill = Color(0xFF141619L),
-                pinFillHex = "#141619",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFFFFFFFFL),
-                pinBorderHex = "#FFFFFF",
-                hexInteriorOpacity = 0.0f,
-                routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
-                routeSolid = true,
-            ),
-            preset = TvVisualPreset.CUBE,
-            isDarkAppearance = false,
-        )
-
-        val CubeDark = TvTheme(
-            mode = TvThemeMode.AtlasDark,
-            colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFF15181FL),
-                surfaceAtlasDock = Color(0xFF0C0E12L),
-                surfaceBase = Color(0xFF101216L),
-                surfaceCard = Color(0xFF161920L),
-                surfaceDock = Color(0xFF161920L),
-                surfaceElevated = Color(0xFF20242EL),
-                surfaceGlass = Color(0xCC14171DL),
-                surfaceGlassStroke = Color(0x1AFFFFFFL),
-                surfaceHudBase = Color(0xFF0C0E12L),
-                surfaceHudCard = Color(0xFF15181FL),
-                surfaceInversePill = Color(0xFFF5F4EFL),
-                borderAtlasSubtle = Color(0xFF2A3447L),
-                borderControl = Color(0x24FFFFFFL),
-                borderFocus = Color(0xFFF04438L),
-                borderSeparator = Color(0x17FFFFFFL),
-                borderStrong = Color(0xFFF5F4EFL),
-                borderSubtle = Color(0xFF2A3447L),
-                inkInverse = Color(0xFF101216L),
-                inkMuted = Color(0xFFA5ACB8L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFFF5F4EFL),
-                inkSecondary = Color(0xFFA5ACB8L),
-                inkTertiary = Color(0xFF7C8390L),
-                accentAmber = Color(0xFFF5A623L),
-                accentAmberBorder = Color(0xFFF5A623L),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFF332507L),
-                accentCobaltTint = Color(0xFF16243AL),
-                accentCorridor = Color(0xFFD92D20L),
-                accentPrimary = Color(0xFFD92D20L),
-                accentPrimaryPressed = Color(0xFFB42318L),
-                accentPrimaryTint = Color(0x29D92D20L),
-                accentRecordGreen = Color(0xFF22C55EL),
-                accentRecordGreenTint = Color(0xFF0F291AL),
-                accentSecondary = Color(0xFFF5B82EL),
-                accentTimerRed = Color(0xFFFF5A4EL),
-                accentTimerRedTint = Color(0xFF33141CL),
-                hudClimbHigh = Color(0xFFFF5A4EL),
-                hudClimbLow = Color(0xFF38BDF8L),
-                hudClimbMed = Color(0xFFF5B82EL),
-                hudManeuverArrow = Color(0xFFF5B82EL),
-                hudManeuverBg = Color(0xFF181C24L),
-                hudManeuverInk = Color(0xFFF5F4EFL),
-                hudMetricAccent = Color(0xFFF5B82EL),
-                hudTimerRed = Color(0xFFFF5A4EL),
-                wearOk = Color(0xFF22C55EL),
-                wearOkTint = Color(0x2922C55EL),
-                wearOverdue = Color(0xFFFF5A4EL),
-                wearOverdueTint = Color(0x2EFF5A4EL),
-                wearSoon = Color(0xFFF59E0BL),
-                wearSoonTint = Color(0x29F59E0BL),
-                mapBridgeCasing = Color(0xFF06080CL),
-                mapBuilding = Color(0xFF1A1E27L),
-                mapBuildingOutline = Color(0xA6272D3BL),
-                mapContour = Color(0x802C3442L),
-                mapCorridorStroke = Color(0xFFD92D20L),
-                mapCycleway = Color(0xFF22C55EL),
-                mapFog = Color(0xA806080CL),
-                mapForest = Color(0xFF11211BL),
-                mapFrontierHalo = Color(0x33F5B82EL),
-                mapFrontierStroke = Color(0xFFF5B82EL),
-                mapGrass = Color(0xFF192A23L),
-                mapGround = Color(0xFF101216L),
-                mapLabelHalo = Color(0xEB0B0D12L),
-                mapLabelPark = Color(0xFF66C28FL),
-                mapLabelPrimary = Color(0xFFE6E8EEL),
-                mapLabelSecondary = Color(0xFF9AA3B2L),
-                mapLabelTransit = Color(0xFFA8B1C2L),
-                mapLabelWater = Color(0xFF6EB2E6L),
-                mapLanduseIndustrial = Color(0xFF12151BL),
-                mapLanduseResidential = Color(0xFF14171DL),
-                mapPark = Color(0xFF16241EL),
-                mapPath = Color(0xFF2C3442L),
-                mapPinBorder = Color(0xFF101216L),
-                mapPinFill = Color(0xFFF04438L),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFF04438L),
-                mapPrivacyZone = Color(0x2E22C55EL),
-                mapRail = Color(0xFF2E3442L),
-                mapRoadCasing = Color(0xFF0B0D12L),
-                mapRoadFill = Color(0xFF222733L),
-                mapRoadMinor = Color(0xFF1C202BL),
-                mapRoadMinorCasing = Color(0xFF0E1016L),
-                mapRoadMotorway = Color(0xFF3B4457L),
-                mapRoadMotorwayCasing = Color(0xFF090B10L),
-                mapRoadPrimary = Color(0xFF2F3747L),
-                mapRoadPrimaryCasing = Color(0xFF0B0D12L),
-                mapRoadService = Color(0xB0171B24L),
-                mapRouteCasing = Color(0xFF0A0D14L),
-                mapRouteHighlight = Color(0xFFF04438L),
-                mapSand = Color(0xFF1E2026L),
-                mapTrack = Color(0xFFF5F4EFL),
-                mapWater = Color(0xFF0E2238L),
-                mapWaterStroke = Color(0xFF173759L),
-            ),
-            metrics = TvMetricTokens.Standard,
-            typography = TvTypographyTokens.Standard,
-            elevation = TvElevationTokens(
-                dock = TvElevationSpec(
-                    figmaStyle = "Elevation/Dock",
-                    elevation = 8.0.dp,
-                    shadowOpacity = 0.36f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                floatingControl = TvElevationSpec(
-                    figmaStyle = "Elevation/FloatingControl",
-                    elevation = 6.0.dp,
-                    shadowOpacity = 0.44f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                cardSubtle = TvElevationSpec(
-                    figmaStyle = "Elevation/CardSubtle",
-                    elevation = 2.0.dp,
-                    shadowOpacity = 0.24f,
-                    sunlightBorderWidth = 1.0.dp,
-                ),
-            ),
-            mapFog = TvMapFogTokens(
-                fog = Color(0xA806080CL),
-                fogHex = "#06080CA8",
-                fogHexRgb = "#06080C",
-                fogAlpha = 0.658824f,
-                privacyZone = Color(0x2E22C55EL),
-                privacyZoneHex = "#22C55E2E",
-                privacyZoneAlpha = 0.180392f,
-                routeHighlight = Color(0xFFF04438L),
-                corridorStroke = Color(0xFFD92D20L),
-                ground = Color(0xFF101216L),
-                groundHex = "#101216",
-                landuseResidential = Color(0xFF14171DL),
-                landuseResidentialHex = "#14171D",
-                landuseIndustrial = Color(0xFF12151BL),
-                landuseIndustrialHex = "#12151B",
-                forest = Color(0xFF11211BL),
-                forestHex = "#11211B",
-                park = Color(0xFF16241EL),
-                parkHex = "#16241E",
-                grass = Color(0xFF192A23L),
-                grassHex = "#192A23",
-                sand = Color(0xFF1E2026L),
-                sandHex = "#1E2026",
-                water = Color(0xFF0E2238L),
-                waterHex = "#0E2238",
-                waterStroke = Color(0xFF173759L),
-                waterStrokeHex = "#173759",
-                building = Color(0xFF1A1E27L),
-                buildingHex = "#1A1E27",
-                buildingOutline = Color(0xA6272D3BL),
-                buildingOutlineHex = "#272D3B",
-                buildingOutlineAlpha = 0.650980f,
-                roadMotorway = Color(0xFF3B4457L),
-                roadMotorwayHex = "#3B4457",
-                roadMotorwayCasing = Color(0xFF090B10L),
-                roadMotorwayCasingHex = "#090B10",
-                roadPrimary = Color(0xFF2F3747L),
-                roadPrimaryHex = "#2F3747",
-                roadPrimaryCasing = Color(0xFF0B0D12L),
-                roadPrimaryCasingHex = "#0B0D12",
-                roadFill = Color(0xFF222733L),
-                roadFillHex = "#222733",
-                roadCasing = Color(0xFF0B0D12L),
-                roadCasingHex = "#0B0D12",
-                roadMinor = Color(0xFF1C202BL),
-                roadMinorHex = "#1C202B",
-                roadMinorCasing = Color(0xFF0E1016L),
-                roadMinorCasingHex = "#0E1016",
-                roadService = Color(0xB0171B24L),
-                roadServiceHex = "#171B24",
-                roadServiceAlpha = 0.690196f,
-                path = Color(0xFF2C3442L),
-                pathHex = "#2C3442",
-                cycleway = Color(0xFF22C55EL),
-                cyclewayHex = "#22C55E",
-                rail = Color(0xFF2E3442L),
-                railHex = "#2E3442",
-                bridgeCasing = Color(0xFF06080CL),
-                bridgeCasingHex = "#06080C",
-                contour = Color(0x802C3442L),
-                contourHexRgb = "#2C3442",
-                contourAlpha = 0.501961f,
-                labelPrimary = Color(0xFFE6E8EEL),
-                labelPrimaryHex = "#E6E8EE",
-                labelSecondary = Color(0xFF9AA3B2L),
-                labelSecondaryHex = "#9AA3B2",
-                labelHalo = Color(0xEB0B0D12L),
-                labelHaloHex = "#0B0D12",
-                labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF6EB2E6L),
-                labelWaterHex = "#6EB2E6",
-                labelPark = Color(0xFF66C28FL),
-                labelParkHex = "#66C28F",
-                labelTransit = Color(0xFFA8B1C2L),
-                labelTransitHex = "#A8B1C2",
-                frontierStroke = Color(0xFFF5B82EL),
-                frontierStrokeHex = "#F5B82E",
-                frontierHalo = Color(0x33F5B82EL),
-                frontierHaloHex = "#F5B82E33",
+                labelWater = Color(0xFF164E7AL),
+                labelWaterHex = "#164E7A",
+                labelPark = Color(0xFF0E6647L),
+                labelParkHex = "#0E6647",
+                labelTransit = Color(0xFF3E4C60L),
+                labelTransitHex = "#3E4C60",
+                frontierStroke = Color(0xEBD9531EL),
+                frontierStrokeHex = "#D9531E",
+                frontierStrokeAlpha = 0.921569f,
+                frontierHalo = Color(0x33E05A22L),
+                frontierHaloHex = "#E05A2233",
                 frontierHaloAlpha = 0.200000f,
-                track = Color(0xFFF5F4EFL),
-                trackHex = "#F5F4EF",
-                plannedRoute = Color(0xFFF04438L),
-                plannedRouteHex = "#F04438",
-                routeCasing = Color(0xFF0A0D14L),
-                routeCasingHex = "#0A0D14",
-                pinFill = Color(0xFFF04438L),
-                pinFillHex = "#F04438",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFF101216L),
-                pinBorderHex = "#101216",
-                hexInteriorOpacity = 0.0f,
-                routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
-                routeSolid = true,
-            ),
-            preset = TvVisualPreset.CUBE,
-            isDarkAppearance = true,
-        )
-
-        val CubeSunlightHud = TvTheme(
-            mode = TvThemeMode.SunlightHud,
-            colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFFFFFFFFL),
-                surfaceAtlasDock = Color(0xFFF5F4EFL),
-                surfaceBase = Color(0xFFF5F4EFL),
-                surfaceCard = Color(0xFFFFFFFFL),
-                surfaceDock = Color(0xFFFFFFFFL),
-                surfaceElevated = Color(0xFFEBE9E2L),
-                surfaceGlass = Color(0xFFF5F4EFL),
-                surfaceGlassStroke = Color(0xFF141619L),
-                surfaceHudBase = Color(0xFFF5F4EFL),
-                surfaceHudCard = Color(0xFFFFFFFFL),
-                surfaceInversePill = Color(0xFF141619L),
-                borderAtlasSubtle = Color(0xFFB8B6AEL),
-                borderControl = Color(0xFF141619L),
-                borderFocus = Color(0xFFD92D20L),
-                borderSeparator = Color(0xFFB8B6AEL),
-                borderStrong = Color(0xFF141619L),
-                borderSubtle = Color(0xFFB8B6AEL),
-                inkInverse = Color(0xFFFFFFFFL),
-                inkMuted = Color(0xFF434B59L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFF141619L),
-                inkSecondary = Color(0xFF2A2F3AL),
-                inkTertiary = Color(0xFF434B59L),
-                accentAmber = Color(0xFFF5A600L),
-                accentAmberBorder = Color(0xFF141619L),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFFFFF4D6L),
-                accentCobaltTint = Color(0xFFFEECEBL),
-                accentCorridor = Color(0xFFD92D20L),
-                accentPrimary = Color(0xFFD92D20L),
-                accentPrimaryPressed = Color(0xFFB42318L),
-                accentPrimaryTint = Color(0xFFFEECEBL),
-                accentRecordGreen = Color(0xFF15803DL),
-                accentRecordGreenTint = Color(0xFFE6F7EDL),
-                accentSecondary = Color(0xFFC27D14L),
-                accentTimerRed = Color(0xFFD92D20L),
-                accentTimerRedTint = Color(0xFFFEECEBL),
-                hudClimbHigh = Color(0xFFD92D20L),
-                hudClimbLow = Color(0xFF0284C7L),
-                hudClimbMed = Color(0xFFD97706L),
-                hudManeuverArrow = Color(0xFFF5B82EL),
-                hudManeuverBg = Color(0xFF141619L),
-                hudManeuverInk = Color(0xFFFFFFFFL),
-                hudMetricAccent = Color(0xFFC27D14L),
-                hudTimerRed = Color(0xFFD92D20L),
-                wearOk = Color(0xFF15803DL),
-                wearOkTint = Color(0xFFE6F7EDL),
-                wearOverdue = Color(0xFFD92D20L),
-                wearOverdueTint = Color(0xFFFEECEBL),
-                wearSoon = Color(0xFFB45309L),
-                wearSoonTint = Color(0xFFFFF4D6L),
-                mapBridgeCasing = Color(0xFFB9B4A6L),
-                mapBuilding = Color(0xFFE5E2D9L),
-                mapBuildingOutline = Color(0xFFD2CEC2L),
-                mapContour = Color(0x80C5C1B4L),
-                mapCorridorStroke = Color(0xFFD92D20L),
-                mapCycleway = Color(0xFF16803CL),
-                mapFog = Color(0x38181D26L),
-                mapForest = Color(0xFFC2DCBAL),
-                mapFrontierHalo = Color(0x24C27D14L),
-                mapFrontierStroke = Color(0xFFC27D14L),
-                mapGrass = Color(0xFFE2EFE0L),
-                mapGround = Color(0xFFF4F3EEL),
-                mapLabelHalo = Color(0xEBF6F5F0L),
-                mapLabelPark = Color(0xFF2D6A42L),
-                mapLabelPrimary = Color(0xFF252A32L),
-                mapLabelSecondary = Color(0xFF5B626EL),
-                mapLabelTransit = Color(0xFF4A5260L),
-                mapLabelWater = Color(0xFF2B6691L),
-                mapLanduseIndustrial = Color(0xFFE6E4DCL),
-                mapLanduseResidential = Color(0xFFECEAE2L),
-                mapPark = Color(0xFFD5E7CCL),
-                mapPath = Color(0xFFC2BEB2L),
-                mapPinBorder = Color(0xFFFFFFFFL),
-                mapPinFill = Color(0xFF141619L),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFD92D20L),
-                mapPrivacyZone = Color(0x2915803DL),
-                mapRail = Color(0xFFB2AFA5L),
-                mapRoadCasing = Color(0xFFD5D2C7L),
-                mapRoadFill = Color(0xFFFFFFFFL),
-                mapRoadMinor = Color(0xFFFFFFFFL),
-                mapRoadMinorCasing = Color(0xFFE2DFD6L),
-                mapRoadMotorway = Color(0xFFF6D48AL),
-                mapRoadMotorwayCasing = Color(0xFFD7B063L),
-                mapRoadPrimary = Color(0xFFFBF0CFL),
-                mapRoadPrimaryCasing = Color(0xFFDDD0AEL),
-                mapRoadService = Color(0xBFF7F6F1L),
-                mapRouteCasing = Color(0xFFFFFFFFL),
-                mapRouteHighlight = Color(0xFFD92D20L),
-                mapSand = Color(0xFFEFE9D6L),
-                mapTrack = Color(0xFF141619L),
-                mapWater = Color(0xFFB8D7EEL),
-                mapWaterStroke = Color(0xFF8EB7D9L),
-            ),
-            metrics = TvMetricTokens.Standard,
-            typography = TvTypographyTokens.Standard,
-            elevation = TvElevationTokens(
-                dock = TvElevationSpec(
-                    figmaStyle = "Elevation/Dock",
-                    elevation = 8.0.dp,
-                    shadowOpacity = 0.00f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                floatingControl = TvElevationSpec(
-                    figmaStyle = "Elevation/FloatingControl",
-                    elevation = 6.0.dp,
-                    shadowOpacity = 0.00f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                cardSubtle = TvElevationSpec(
-                    figmaStyle = "Elevation/CardSubtle",
-                    elevation = 2.0.dp,
-                    shadowOpacity = 0.00f,
-                    sunlightBorderWidth = 1.0.dp,
-                ),
-            ),
-            mapFog = TvMapFogTokens(
-                fog = Color(0x38181D26L),
-                fogHex = "#181D2638",
-                fogHexRgb = "#181D26",
-                fogAlpha = 0.219608f,
-                privacyZone = Color(0x2915803DL),
-                privacyZoneHex = "#15803D29",
-                privacyZoneAlpha = 0.160784f,
-                routeHighlight = Color(0xFFD92D20L),
-                corridorStroke = Color(0xFFD92D20L),
-                ground = Color(0xFFF4F3EEL),
-                groundHex = "#F4F3EE",
-                landuseResidential = Color(0xFFECEAE2L),
-                landuseResidentialHex = "#ECEAE2",
-                landuseIndustrial = Color(0xFFE6E4DCL),
-                landuseIndustrialHex = "#E6E4DC",
-                forest = Color(0xFFC2DCBAL),
-                forestHex = "#C2DCBA",
-                park = Color(0xFFD5E7CCL),
-                parkHex = "#D5E7CC",
-                grass = Color(0xFFE2EFE0L),
-                grassHex = "#E2EFE0",
-                sand = Color(0xFFEFE9D6L),
-                sandHex = "#EFE9D6",
-                water = Color(0xFFB8D7EEL),
-                waterHex = "#B8D7EE",
-                waterStroke = Color(0xFF8EB7D9L),
-                waterStrokeHex = "#8EB7D9",
-                building = Color(0xFFE5E2D9L),
-                buildingHex = "#E5E2D9",
-                buildingOutline = Color(0xFFD2CEC2L),
-                buildingOutlineHex = "#D2CEC2",
-                buildingOutlineAlpha = 1.000000f,
-                roadMotorway = Color(0xFFF6D48AL),
-                roadMotorwayHex = "#F6D48A",
-                roadMotorwayCasing = Color(0xFFD7B063L),
-                roadMotorwayCasingHex = "#D7B063",
-                roadPrimary = Color(0xFFFBF0CFL),
-                roadPrimaryHex = "#FBF0CF",
-                roadPrimaryCasing = Color(0xFFDDD0AEL),
-                roadPrimaryCasingHex = "#DDD0AE",
-                roadFill = Color(0xFFFFFFFFL),
-                roadFillHex = "#FFFFFF",
-                roadCasing = Color(0xFFD5D2C7L),
-                roadCasingHex = "#D5D2C7",
-                roadMinor = Color(0xFFFFFFFFL),
-                roadMinorHex = "#FFFFFF",
-                roadMinorCasing = Color(0xFFE2DFD6L),
-                roadMinorCasingHex = "#E2DFD6",
-                roadService = Color(0xBFF7F6F1L),
-                roadServiceHex = "#F7F6F1",
-                roadServiceAlpha = 0.749020f,
-                path = Color(0xFFC2BEB2L),
-                pathHex = "#C2BEB2",
-                cycleway = Color(0xFF16803CL),
-                cyclewayHex = "#16803C",
-                rail = Color(0xFFB2AFA5L),
-                railHex = "#B2AFA5",
-                bridgeCasing = Color(0xFFB9B4A6L),
-                bridgeCasingHex = "#B9B4A6",
-                contour = Color(0x80C5C1B4L),
-                contourHexRgb = "#C5C1B4",
-                contourAlpha = 0.501961f,
-                labelPrimary = Color(0xFF252A32L),
-                labelPrimaryHex = "#252A32",
-                labelSecondary = Color(0xFF5B626EL),
-                labelSecondaryHex = "#5B626E",
-                labelHalo = Color(0xEBF6F5F0L),
-                labelHaloHex = "#F6F5F0",
-                labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF2B6691L),
-                labelWaterHex = "#2B6691",
-                labelPark = Color(0xFF2D6A42L),
-                labelParkHex = "#2D6A42",
-                labelTransit = Color(0xFF4A5260L),
-                labelTransitHex = "#4A5260",
-                frontierStroke = Color(0xFFC27D14L),
-                frontierStrokeHex = "#C27D14",
-                frontierHalo = Color(0x24C27D14L),
-                frontierHaloHex = "#C27D1424",
-                frontierHaloAlpha = 0.141176f,
-                track = Color(0xFF141619L),
-                trackHex = "#141619",
-                plannedRoute = Color(0xFFD92D20L),
-                plannedRouteHex = "#D92D20",
-                routeCasing = Color(0xFFFFFFFFL),
+                reliefShadow = Color(0x1F5B6678L),
+                reliefShadowHex = "#5B6678",
+                reliefShadowAlpha = 0.121569f,
+                reliefHighlight = Color(0x42FFFFFFL),
+                reliefHighlightHex = "#FFFFFF",
+                reliefHighlightAlpha = 0.258824f,
+                reliefTintHigh = Color(0x1FCBD5E1L),
+                reliefTintHighHex = "#CBD5E1",
+                reliefTintHighAlpha = 0.121569f,
+                track = Color(0xFF0D1117L),
+                trackHex = "#0D1117",
+                plannedRoute = Color(0xFF0052E6L),
+                plannedRouteHex = "#0052E6",
+                routeCasing = Color(0xF2FFFFFFL),
                 routeCasingHex = "#FFFFFF",
-                pinFill = Color(0xFF141619L),
-                pinFillHex = "#141619",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xB864748BL),
+                routeAltHex = "#64748B",
+                routeAltAlpha = 0.721569f,
+                pinFill = Color(0xFF0052E6L),
+                pinFillHex = "#0052E6",
                 pinInk = Color(0xFFFFFFFFL),
                 pinInkHex = "#FFFFFF",
                 pinBorder = Color(0xFFFFFFFFL),
                 pinBorderHex = "#FFFFFF",
                 hexInteriorOpacity = 0.0f,
                 routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
+                routeCasingWidth = 10.0f,
                 routeSolid = true,
             ),
-            preset = TvVisualPreset.CUBE,
+            preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = false,
         )
 
-        val HorizonLight = TvTheme(
-            mode = TvThemeMode.AtlasLight,
-            colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFFFFFFFFL),
-                surfaceAtlasDock = Color(0xFFF7F5EEL),
-                surfaceBase = Color(0xFFF7F5EEL),
-                surfaceCard = Color(0xFFFFFFFFL),
-                surfaceDock = Color(0xFFFFFFFFL),
-                surfaceElevated = Color(0xFFECE9DFL),
-                surfaceGlass = Color(0xD1F7F5EEL),
-                surfaceGlassStroke = Color(0x1416201CL),
-                surfaceHudBase = Color(0xFFF7F5EEL),
-                surfaceHudCard = Color(0xFFFFFFFFL),
-                surfaceInversePill = Color(0xFF16201CL),
-                borderAtlasSubtle = Color(0xFFD9D7CFL),
-                borderControl = Color(0x2916201CL),
-                borderFocus = Color(0xFF0F62FEL),
-                borderSeparator = Color(0x1A16201CL),
-                borderStrong = Color(0xFF16201CL),
-                borderSubtle = Color(0xFFD9D7CFL),
-                inkInverse = Color(0xFFFFFFFFL),
-                inkMuted = Color(0xFF3E4D47L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFF16201CL),
-                inkSecondary = Color(0xFF3E4D47L),
-                inkTertiary = Color(0xFF7A8881L),
-                accentAmber = Color(0xFFF5A600L),
-                accentAmberBorder = Color(0xFFF5A600L),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFFFFF4D6L),
-                accentCobaltTint = Color(0xFFE8F0FEL),
-                accentCorridor = Color(0xFF0F62FEL),
-                accentPrimary = Color(0xFF0F62FEL),
-                accentPrimaryPressed = Color(0xFF0B4ED1L),
-                accentPrimaryTint = Color(0x1A0F62FEL),
-                accentRecordGreen = Color(0xFF15803DL),
-                accentRecordGreenTint = Color(0xFFE6F7EDL),
-                accentSecondary = Color(0xFFD95D39L),
-                accentTimerRed = Color(0xFFDC2626L),
-                accentTimerRedTint = Color(0xFFFEECEBL),
-                hudClimbHigh = Color(0xFFDC2626L),
-                hudClimbLow = Color(0xFF0F62FEL),
-                hudClimbMed = Color(0xFFE07A2BL),
-                hudManeuverArrow = Color(0xFF34D399L),
-                hudManeuverBg = Color(0xFF16201CL),
-                hudManeuverInk = Color(0xFFFFFFFFL),
-                hudMetricAccent = Color(0xFFD95D39L),
-                hudTimerRed = Color(0xFFD95D39L),
-                wearOk = Color(0xFF15803DL),
-                wearOkTint = Color(0x1F15803DL),
-                wearOverdue = Color(0xFFDC2626L),
-                wearOverdueTint = Color(0x1FDC2626L),
-                wearSoon = Color(0xFFC27803L),
-                wearSoonTint = Color(0x1FC27803L),
-                mapBridgeCasing = Color(0xFFB3AA95L),
-                mapBuilding = Color(0xFFE4DDC8L),
-                mapBuildingOutline = Color(0xFFCDC4ADL),
-                mapContour = Color(0xA6B2A78EL),
-                mapCorridorStroke = Color(0xFF0F62FEL),
-                mapCycleway = Color(0xFF0F7B4EL),
-                mapFog = Color(0x3616241CL),
-                mapForest = Color(0xFFA8D09EL),
-                mapFrontierHalo = Color(0x24D95D39L),
-                mapFrontierStroke = Color(0xFFD95D39L),
-                mapGrass = Color(0xFFD6EAC7L),
-                mapGround = Color(0xFFF4EFE1L),
-                mapLabelHalo = Color(0xEBF6F2E6L),
-                mapLabelPark = Color(0xFF1E5D35L),
-                mapLabelPrimary = Color(0xFF1D2C23L),
-                mapLabelSecondary = Color(0xFF4C5D53L),
-                mapLabelTransit = Color(0xFF3D4E45L),
-                mapLabelWater = Color(0xFF1A5C80L),
-                mapLanduseIndustrial = Color(0xFFE3DCCBL),
-                mapLanduseResidential = Color(0xFFEBE4D3L),
-                mapPark = Color(0xFFC2DFB6L),
-                mapPath = Color(0xFFB68957L),
-                mapPinBorder = Color(0xFFFFFFFFL),
-                mapPinFill = Color(0xFF16201CL),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFF0F62FEL),
-                mapPrivacyZone = Color(0x291B7A4BL),
-                mapRail = Color(0xFF9C9586L),
-                mapRoadCasing = Color(0xFFCFC7B4L),
-                mapRoadFill = Color(0xFFFFFDF7L),
-                mapRoadMinor = Color(0xFFFAF7EEL),
-                mapRoadMinorCasing = Color(0xFFDFD8C7L),
-                mapRoadMotorway = Color(0xFFF2C572L),
-                mapRoadMotorwayCasing = Color(0xFFCD9E4BL),
-                mapRoadPrimary = Color(0xFFFAEAACL),
-                mapRoadPrimaryCasing = Color(0xFFD5C281L),
-                mapRoadService = Color(0xB8F1EBDDL),
-                mapRouteCasing = Color(0xFFFFFFFFL),
-                mapRouteHighlight = Color(0xFF0F62FEL),
-                mapSand = Color(0xFFEFE0BCL),
-                mapTrack = Color(0xFFD95D39L),
-                mapWater = Color(0xFF8AC7E5L),
-                mapWaterStroke = Color(0xFF5BA3C8L),
-            ),
-            metrics = TvMetricTokens.Standard,
-            typography = TvTypographyTokens.Standard,
-            elevation = TvElevationTokens(
-                dock = TvElevationSpec(
-                    figmaStyle = "Elevation/Dock",
-                    elevation = 8.0.dp,
-                    shadowOpacity = 0.08f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                floatingControl = TvElevationSpec(
-                    figmaStyle = "Elevation/FloatingControl",
-                    elevation = 6.0.dp,
-                    shadowOpacity = 0.12f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                cardSubtle = TvElevationSpec(
-                    figmaStyle = "Elevation/CardSubtle",
-                    elevation = 2.0.dp,
-                    shadowOpacity = 0.05f,
-                    sunlightBorderWidth = 1.0.dp,
-                ),
-            ),
-            mapFog = TvMapFogTokens(
-                fog = Color(0x3616241CL),
-                fogHex = "#16241C36",
-                fogHexRgb = "#16241C",
-                fogAlpha = 0.211765f,
-                privacyZone = Color(0x291B7A4BL),
-                privacyZoneHex = "#1B7A4B29",
-                privacyZoneAlpha = 0.160784f,
-                routeHighlight = Color(0xFF0F62FEL),
-                corridorStroke = Color(0xFF0F62FEL),
-                ground = Color(0xFFF4EFE1L),
-                groundHex = "#F4EFE1",
-                landuseResidential = Color(0xFFEBE4D3L),
-                landuseResidentialHex = "#EBE4D3",
-                landuseIndustrial = Color(0xFFE3DCCBL),
-                landuseIndustrialHex = "#E3DCCB",
-                forest = Color(0xFFA8D09EL),
-                forestHex = "#A8D09E",
-                park = Color(0xFFC2DFB6L),
-                parkHex = "#C2DFB6",
-                grass = Color(0xFFD6EAC7L),
-                grassHex = "#D6EAC7",
-                sand = Color(0xFFEFE0BCL),
-                sandHex = "#EFE0BC",
-                water = Color(0xFF8AC7E5L),
-                waterHex = "#8AC7E5",
-                waterStroke = Color(0xFF5BA3C8L),
-                waterStrokeHex = "#5BA3C8",
-                building = Color(0xFFE4DDC8L),
-                buildingHex = "#E4DDC8",
-                buildingOutline = Color(0xFFCDC4ADL),
-                buildingOutlineHex = "#CDC4AD",
-                buildingOutlineAlpha = 1.000000f,
-                roadMotorway = Color(0xFFF2C572L),
-                roadMotorwayHex = "#F2C572",
-                roadMotorwayCasing = Color(0xFFCD9E4BL),
-                roadMotorwayCasingHex = "#CD9E4B",
-                roadPrimary = Color(0xFFFAEAACL),
-                roadPrimaryHex = "#FAEAAC",
-                roadPrimaryCasing = Color(0xFFD5C281L),
-                roadPrimaryCasingHex = "#D5C281",
-                roadFill = Color(0xFFFFFDF7L),
-                roadFillHex = "#FFFDF7",
-                roadCasing = Color(0xFFCFC7B4L),
-                roadCasingHex = "#CFC7B4",
-                roadMinor = Color(0xFFFAF7EEL),
-                roadMinorHex = "#FAF7EE",
-                roadMinorCasing = Color(0xFFDFD8C7L),
-                roadMinorCasingHex = "#DFD8C7",
-                roadService = Color(0xB8F1EBDDL),
-                roadServiceHex = "#F1EBDD",
-                roadServiceAlpha = 0.721569f,
-                path = Color(0xFFB68957L),
-                pathHex = "#B68957",
-                cycleway = Color(0xFF0F7B4EL),
-                cyclewayHex = "#0F7B4E",
-                rail = Color(0xFF9C9586L),
-                railHex = "#9C9586",
-                bridgeCasing = Color(0xFFB3AA95L),
-                bridgeCasingHex = "#B3AA95",
-                contour = Color(0xA6B2A78EL),
-                contourHexRgb = "#B2A78E",
-                contourAlpha = 0.650980f,
-                labelPrimary = Color(0xFF1D2C23L),
-                labelPrimaryHex = "#1D2C23",
-                labelSecondary = Color(0xFF4C5D53L),
-                labelSecondaryHex = "#4C5D53",
-                labelHalo = Color(0xEBF6F2E6L),
-                labelHaloHex = "#F6F2E6",
-                labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF1A5C80L),
-                labelWaterHex = "#1A5C80",
-                labelPark = Color(0xFF1E5D35L),
-                labelParkHex = "#1E5D35",
-                labelTransit = Color(0xFF3D4E45L),
-                labelTransitHex = "#3D4E45",
-                frontierStroke = Color(0xFFD95D39L),
-                frontierStrokeHex = "#D95D39",
-                frontierHalo = Color(0x24D95D39L),
-                frontierHaloHex = "#D95D3924",
-                frontierHaloAlpha = 0.141176f,
-                track = Color(0xFFD95D39L),
-                trackHex = "#D95D39",
-                plannedRoute = Color(0xFF0F62FEL),
-                plannedRouteHex = "#0F62FE",
-                routeCasing = Color(0xFFFFFFFFL),
-                routeCasingHex = "#FFFFFF",
-                pinFill = Color(0xFF16201CL),
-                pinFillHex = "#16201C",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFFFFFFFFL),
-                pinBorderHex = "#FFFFFF",
-                hexInteriorOpacity = 0.0f,
-                routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
-                routeSolid = true,
-            ),
-            preset = TvVisualPreset.HORIZON,
-            isDarkAppearance = false,
-        )
-
-        val HorizonDark = TvTheme(
+        val AlabasterDark = TvTheme(
             mode = TvThemeMode.AtlasDark,
             colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFF121C24L),
-                surfaceAtlasDock = Color(0xFF0A1015L),
-                surfaceBase = Color(0xFF0C1318L),
-                surfaceCard = Color(0xFF131E26L),
-                surfaceDock = Color(0xFF131E26L),
-                surfaceElevated = Color(0xFF1C2A35L),
-                surfaceGlass = Color(0xCC0F1820L),
-                surfaceGlassStroke = Color(0x1AFFFFFFL),
-                surfaceHudBase = Color(0xFF0A1015L),
-                surfaceHudCard = Color(0xFF121C24L),
-                surfaceInversePill = Color(0xFFF2F6F4L),
-                borderAtlasSubtle = Color(0xFF2A3447L),
-                borderControl = Color(0x24FFFFFFL),
-                borderFocus = Color(0xFF38BDF8L),
-                borderSeparator = Color(0x17FFFFFFL),
-                borderStrong = Color(0xFFF2F6F4L),
-                borderSubtle = Color(0xFF2A3447L),
-                inkInverse = Color(0xFF0C1318L),
-                inkMuted = Color(0xFF9BB0A8L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFFF2F6F4L),
-                inkSecondary = Color(0xFF9BB0A8L),
-                inkTertiary = Color(0xFF73877FL),
-                accentAmber = Color(0xFFF5A623L),
-                accentAmberBorder = Color(0xFFF5A623L),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFF332507L),
-                accentCobaltTint = Color(0xFF16243AL),
-                accentCorridor = Color(0xFF0F62FEL),
-                accentPrimary = Color(0xFF0F62FEL),
-                accentPrimaryPressed = Color(0xFF0B4ED1L),
-                accentPrimaryTint = Color(0x2E0F62FEL),
-                accentRecordGreen = Color(0xFF22C55EL),
-                accentRecordGreenTint = Color(0xFF0F291AL),
-                accentSecondary = Color(0xFFF5A623L),
-                accentTimerRed = Color(0xFFF43F5EL),
-                accentTimerRedTint = Color(0xFF33141CL),
-                hudClimbHigh = Color(0xFFF43F5EL),
-                hudClimbLow = Color(0xFF38BDF8L),
-                hudClimbMed = Color(0xFFF5A623L),
-                hudManeuverArrow = Color(0xFF34D399L),
-                hudManeuverBg = Color(0xFF14222BL),
-                hudManeuverInk = Color(0xFFF2F6F4L),
-                hudMetricAccent = Color(0xFFF5A623L),
-                hudTimerRed = Color(0xFFF2805EL),
-                wearOk = Color(0xFF22C55EL),
-                wearOkTint = Color(0x2922C55EL),
-                wearOverdue = Color(0xFFF43F5EL),
-                wearOverdueTint = Color(0x2EF43F5EL),
-                wearSoon = Color(0xFFF59E0BL),
-                wearSoonTint = Color(0x29F59E0BL),
-                mapBridgeCasing = Color(0xFF05090DL),
-                mapBuilding = Color(0xFF16212BL),
-                mapBuildingOutline = Color(0xA6243442L),
-                mapContour = Color(0x80273A4AL),
-                mapCorridorStroke = Color(0xFF0F62FEL),
-                mapCycleway = Color(0xFF34D399L),
-                mapFog = Color(0xA8050A0FL),
-                mapForest = Color(0xFF0F241EL),
-                mapFrontierHalo = Color(0x33F5A623L),
-                mapFrontierStroke = Color(0xFFF5A623L),
-                mapGrass = Color(0xFF163027L),
-                mapGround = Color(0xFF0C1318L),
-                mapLabelHalo = Color(0xEB080E12L),
-                mapLabelPark = Color(0xFF5ECA94L),
-                mapLabelPrimary = Color(0xFFE3ECE8L),
-                mapLabelSecondary = Color(0xFF91A8A0L),
-                mapLabelTransit = Color(0xFF9FB5ADL),
-                mapLabelWater = Color(0xFF5CC0E8L),
-                mapLanduseIndustrial = Color(0xFF0F171EL),
-                mapLanduseResidential = Color(0xFF101A21L),
-                mapPark = Color(0xFF132922L),
-                mapPath = Color(0xFF38473FL),
-                mapPinBorder = Color(0xFF0C1318L),
-                mapPinFill = Color(0xFF0F62FEL),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFF38BDF8L),
-                mapPrivacyZone = Color(0x2E34D399L),
-                mapRail = Color(0xFF273745L),
-                mapRoadCasing = Color(0xFF080E12L),
-                mapRoadFill = Color(0xFF1F2E3BL),
-                mapRoadMinor = Color(0xFF182530L),
-                mapRoadMinorCasing = Color(0xFF0B1117L),
-                mapRoadMotorway = Color(0xFF334A5EL),
-                mapRoadMotorwayCasing = Color(0xFF070C10L),
-                mapRoadPrimary = Color(0xFF283C4DL),
-                mapRoadPrimaryCasing = Color(0xFF080E12L),
-                mapRoadService = Color(0xB0131E28L),
-                mapRouteCasing = Color(0xFF0A0D14L),
-                mapRouteHighlight = Color(0xFF38BDF8L),
-                mapSand = Color(0xFF1D2224L),
-                mapTrack = Color(0xFFF5A623L),
-                mapWater = Color(0xFF0C253DL),
-                mapWaterStroke = Color(0xFF163D61L),
+                longArrayOf(
+                    Color(0xFF11151EL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFF090B10L).value.toLong(), // surfaceAtlasDock
+                    Color(0xFF090B10L).value.toLong(), // surfaceBase
+                    Color(0xFF090B10L).value.toLong(), // surfaceCanvas
+                    Color(0xFF11151EL).value.toLong(), // surfaceCard
+                    Color(0xFF11151EL).value.toLong(), // surfaceDock
+                    Color(0xFF181E2AL).value.toLong(), // surfaceElevated
+                    Color(0xC711151EL).value.toLong(), // surfaceGlass
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassBorder
+                    Color(0x2EFFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassStroke
+                    Color(0xFF090B10L).value.toLong(), // surfaceHudBase
+                    Color(0xFF11151EL).value.toLong(), // surfaceHudCard
+                    Color(0xFFF3F6FAL).value.toLong(), // surfaceInversePill
+                    Color(0xFF11151EL).value.toLong(), // surfacePrimary
+                    Color(0xA3020408L).value.toLong(), // surfaceScrim
+                    Color(0xFF0D1017L).value.toLong(), // surfaceSunken
+                    Color(0x12FFFFFFL).value.toLong(), // borderAtlasSubtle
+                    Color(0x29FFFFFFL).value.toLong(), // borderControl
+                    Color(0xFF4F95FFL).value.toLong(), // borderFocus
+                    Color(0x12FFFFFFL).value.toLong(), // borderSeparator
+                    Color(0x29FFFFFFL).value.toLong(), // borderStrong
+                    Color(0x12FFFFFFL).value.toLong(), // borderSubtle
+                    Color(0xFF4E586BL).value.toLong(), // inkDisabled
+                    Color(0xFF090B10L).value.toLong(), // inkInverse
+                    Color(0xFF8591A6L).value.toLong(), // inkMuted
+                    Color(0xFF061021L).value.toLong(), // inkOnAccent
+                    Color(0xFFF3F6FAL).value.toLong(), // inkPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // inkSecondary
+                    Color(0xFF8591A6L).value.toLong(), // inkTertiary
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmber
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmberBorder
+                    Color(0xFF090B10L).value.toLong(), // accentAmberInk
+                    Color(0xFF2D220DL).value.toLong(), // accentAmberTint
+                    Color(0xFF101E38L).value.toLong(), // accentCobaltTint
+                    Color(0xFF4F95FFL).value.toLong(), // accentCorridor
+                    Color(0xE62DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
+                    Color(0xFF4F95FFL).value.toLong(), // accentPrimary
+                    Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
+                    Color(0x264F95FFL).value.toLong(), // accentPrimarySoft
+                    Color(0x264F95FFL).value.toLong(), // accentPrimaryTint
+                    Color(0xFF34D399L).value.toLong(), // accentRecordGreen
+                    Color(0xFF0F2921L).value.toLong(), // accentRecordGreenTint
+                    Color(0xBF647896L).value.toLong(), // accentRouteAlt
+                    Color(0xF2090B10L).value.toLong(), // accentRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // accentRoutePrimary
+                    Color(0xFF2DD4BFL).value.toLong(), // accentSecondary
+                    Color(0x242DD4BFL).value.toLong(), // accentSecondarySoft
+                    Color(0xFFFB7185L).value.toLong(), // accentTimerRed
+                    Color(0xFF32151CL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFFB7185L).value.toLong(), // statusDanger
+                    Color(0x26FB7185L).value.toLong(), // statusDangerSoft
+                    Color(0xFF34D399L).value.toLong(), // statusOk
+                    Color(0x2434D399L).value.toLong(), // statusOkSoft
+                    Color(0xFFFBBF24L).value.toLong(), // statusWarn
+                    Color(0x26FBBF24L).value.toLong(), // statusWarnSoft
+                    Color(0xFFFB7185L).value.toLong(), // hudClimbHigh
+                    Color(0xFF4F95FFL).value.toLong(), // hudClimbLow
+                    Color(0xFFFBBF24L).value.toLong(), // hudClimbMed
+                    Color(0xFF061021L).value.toLong(), // hudManeuverArrow
+                    Color(0xFF4F95FFL).value.toLong(), // hudManeuverBg
+                    Color(0xFF061021L).value.toLong(), // hudManeuverInk
+                    Color(0xFF2DD4BFL).value.toLong(), // hudMetricAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerRed
+                    Color(0xFF34D399L).value.toLong(), // wearOk
+                    Color(0x2434D399L).value.toLong(), // wearOkTint
+                    Color(0xFFFB7185L).value.toLong(), // wearOverdue
+                    Color(0x26FB7185L).value.toLong(), // wearOverdueTint
+                    Color(0xFFFBBF24L).value.toLong(), // wearSoon
+                    Color(0x26FBBF24L).value.toLong(), // wearSoonTint
+                    Color(0xFF06080EL).value.toLong(), // mapBridgeCasing
+                    Color(0xFF161C27L).value.toLong(), // mapBuilding
+                    Color(0xA6263042L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
+                    Color(0xB32DD4BFL).value.toLong(), // mapCycleway
+                    Color(0xC204060AL).value.toLong(), // mapFog
+                    Color(0xC204060AL).value.toLong(), // mapFogFill
+                    Color(0xE62DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xFF0F1C18L).value.toLong(), // mapForest
+                    Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
+                    Color(0xE62DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xFF13241FL).value.toLong(), // mapGrass
+                    Color(0xFF0E121AL).value.toLong(), // mapGround
+                    Color(0xEB090B10L).value.toLong(), // mapLabelHalo
+                    Color(0xFF5ED4A8L).value.toLong(), // mapLabelPark
+                    Color(0xFFE6ECF5L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // mapLabelSecondary
+                    Color(0xFFA6B4C9L).value.toLong(), // mapLabelTransit
+                    Color(0xFF76BCEFL).value.toLong(), // mapLabelWater
+                    Color(0xFF0E121AL).value.toLong(), // mapLand
+                    Color(0xFF10141DL).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFF111620L).value.toLong(), // mapLanduseResidential
+                    Color(0xFF12211DL).value.toLong(), // mapPark
+                    Color(0xFF2C3A48L).value.toLong(), // mapPath
+                    Color(0xFF090B10L).value.toLong(), // mapPinBorder
+                    Color(0xFF4F95FFL).value.toLong(), // mapPinFill
+                    Color(0xFF061021L).value.toLong(), // mapPinInk
+                    Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
+                    Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
+                    Color(0xFF2B3548L).value.toLong(), // mapRail
+                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0x24475D85L).value.toLong(), // mapReliefHighlight
+                    Color(0x52020408L).value.toLong(), // mapReliefShadow
+                    Color(0x2423324DL).value.toLong(), // mapReliefTintHigh
+                    Color(0xFF090B10L).value.toLong(), // mapRoadCasing
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadFill
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadMajor
+                    Color(0xFF1A202DL).value.toLong(), // mapRoadMinor
+                    Color(0xFF0C1018L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFF2E384DL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF0B0F17L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFF2A3447L).value.toLong(), // mapRoadPrimary
+                    Color(0xFF090B10L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xB0151A26L).value.toLong(), // mapRoadService
+                    Color(0xF2090B10L).value.toLong(), // mapRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteHighlight
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteStroke
+                    Color(0xFF1A1E26L).value.toLong(), // mapSand
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrack
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrackActive
+                    Color(0xFF0D1C2EL).value.toLong(), // mapWater
+                    Color(0xFF1B3654L).value.toLong(), // mapWaterStroke
+                ),
             ),
             metrics = TvMetricTokens.Standard,
             typography = TvTypographyTokens.Standard,
@@ -2454,235 +2151,13 @@ data class TvTheme(
                 dock = TvElevationSpec(
                     figmaStyle = "Elevation/Dock",
                     elevation = 8.0.dp,
-                    shadowOpacity = 0.36f,
+                    shadowOpacity = 0.48f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 floatingControl = TvElevationSpec(
                     figmaStyle = "Elevation/FloatingControl",
                     elevation = 6.0.dp,
-                    shadowOpacity = 0.44f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                cardSubtle = TvElevationSpec(
-                    figmaStyle = "Elevation/CardSubtle",
-                    elevation = 2.0.dp,
-                    shadowOpacity = 0.24f,
-                    sunlightBorderWidth = 1.0.dp,
-                ),
-            ),
-            mapFog = TvMapFogTokens(
-                fog = Color(0xA8050A0FL),
-                fogHex = "#050A0FA8",
-                fogHexRgb = "#050A0F",
-                fogAlpha = 0.658824f,
-                privacyZone = Color(0x2E34D399L),
-                privacyZoneHex = "#34D3992E",
-                privacyZoneAlpha = 0.180392f,
-                routeHighlight = Color(0xFF38BDF8L),
-                corridorStroke = Color(0xFF0F62FEL),
-                ground = Color(0xFF0C1318L),
-                groundHex = "#0C1318",
-                landuseResidential = Color(0xFF101A21L),
-                landuseResidentialHex = "#101A21",
-                landuseIndustrial = Color(0xFF0F171EL),
-                landuseIndustrialHex = "#0F171E",
-                forest = Color(0xFF0F241EL),
-                forestHex = "#0F241E",
-                park = Color(0xFF132922L),
-                parkHex = "#132922",
-                grass = Color(0xFF163027L),
-                grassHex = "#163027",
-                sand = Color(0xFF1D2224L),
-                sandHex = "#1D2224",
-                water = Color(0xFF0C253DL),
-                waterHex = "#0C253D",
-                waterStroke = Color(0xFF163D61L),
-                waterStrokeHex = "#163D61",
-                building = Color(0xFF16212BL),
-                buildingHex = "#16212B",
-                buildingOutline = Color(0xA6243442L),
-                buildingOutlineHex = "#243442",
-                buildingOutlineAlpha = 0.650980f,
-                roadMotorway = Color(0xFF334A5EL),
-                roadMotorwayHex = "#334A5E",
-                roadMotorwayCasing = Color(0xFF070C10L),
-                roadMotorwayCasingHex = "#070C10",
-                roadPrimary = Color(0xFF283C4DL),
-                roadPrimaryHex = "#283C4D",
-                roadPrimaryCasing = Color(0xFF080E12L),
-                roadPrimaryCasingHex = "#080E12",
-                roadFill = Color(0xFF1F2E3BL),
-                roadFillHex = "#1F2E3B",
-                roadCasing = Color(0xFF080E12L),
-                roadCasingHex = "#080E12",
-                roadMinor = Color(0xFF182530L),
-                roadMinorHex = "#182530",
-                roadMinorCasing = Color(0xFF0B1117L),
-                roadMinorCasingHex = "#0B1117",
-                roadService = Color(0xB0131E28L),
-                roadServiceHex = "#131E28",
-                roadServiceAlpha = 0.690196f,
-                path = Color(0xFF38473FL),
-                pathHex = "#38473F",
-                cycleway = Color(0xFF34D399L),
-                cyclewayHex = "#34D399",
-                rail = Color(0xFF273745L),
-                railHex = "#273745",
-                bridgeCasing = Color(0xFF05090DL),
-                bridgeCasingHex = "#05090D",
-                contour = Color(0x80273A4AL),
-                contourHexRgb = "#273A4A",
-                contourAlpha = 0.501961f,
-                labelPrimary = Color(0xFFE3ECE8L),
-                labelPrimaryHex = "#E3ECE8",
-                labelSecondary = Color(0xFF91A8A0L),
-                labelSecondaryHex = "#91A8A0",
-                labelHalo = Color(0xEB080E12L),
-                labelHaloHex = "#080E12",
-                labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF5CC0E8L),
-                labelWaterHex = "#5CC0E8",
-                labelPark = Color(0xFF5ECA94L),
-                labelParkHex = "#5ECA94",
-                labelTransit = Color(0xFF9FB5ADL),
-                labelTransitHex = "#9FB5AD",
-                frontierStroke = Color(0xFFF5A623L),
-                frontierStrokeHex = "#F5A623",
-                frontierHalo = Color(0x33F5A623L),
-                frontierHaloHex = "#F5A62333",
-                frontierHaloAlpha = 0.200000f,
-                track = Color(0xFFF5A623L),
-                trackHex = "#F5A623",
-                plannedRoute = Color(0xFF38BDF8L),
-                plannedRouteHex = "#38BDF8",
-                routeCasing = Color(0xFF0A0D14L),
-                routeCasingHex = "#0A0D14",
-                pinFill = Color(0xFF0F62FEL),
-                pinFillHex = "#0F62FE",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFF0C1318L),
-                pinBorderHex = "#0C1318",
-                hexInteriorOpacity = 0.0f,
-                routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
-                routeSolid = true,
-            ),
-            preset = TvVisualPreset.HORIZON,
-            isDarkAppearance = true,
-        )
-
-        val HorizonSunlightHud = TvTheme(
-            mode = TvThemeMode.SunlightHud,
-            colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFFFFFFFFL),
-                surfaceAtlasDock = Color(0xFFF7F5EEL),
-                surfaceBase = Color(0xFFF7F5EEL),
-                surfaceCard = Color(0xFFFFFFFFL),
-                surfaceDock = Color(0xFFFFFFFFL),
-                surfaceElevated = Color(0xFFECE9DFL),
-                surfaceGlass = Color(0xFFF7F5EEL),
-                surfaceGlassStroke = Color(0xFF16201CL),
-                surfaceHudBase = Color(0xFFF7F5EEL),
-                surfaceHudCard = Color(0xFFFFFFFFL),
-                surfaceInversePill = Color(0xFF16201CL),
-                borderAtlasSubtle = Color(0xFFB8B5AAL),
-                borderControl = Color(0xFF16201CL),
-                borderFocus = Color(0xFF0F62FEL),
-                borderSeparator = Color(0xFFB8B5AAL),
-                borderStrong = Color(0xFF16201CL),
-                borderSubtle = Color(0xFFB8B5AAL),
-                inkInverse = Color(0xFFFFFFFFL),
-                inkMuted = Color(0xFF3F4D47L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFF16201CL),
-                inkSecondary = Color(0xFF24332DL),
-                inkTertiary = Color(0xFF3F4D47L),
-                accentAmber = Color(0xFFF5A600L),
-                accentAmberBorder = Color(0xFF16201CL),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFFFFF4D6L),
-                accentCobaltTint = Color(0xFFE8F0FEL),
-                accentCorridor = Color(0xFF0F62FEL),
-                accentPrimary = Color(0xFF0F62FEL),
-                accentPrimaryPressed = Color(0xFF0B4ED1L),
-                accentPrimaryTint = Color(0xFFE8F0FEL),
-                accentRecordGreen = Color(0xFF15803DL),
-                accentRecordGreenTint = Color(0xFFE6F7EDL),
-                accentSecondary = Color(0xFFD95D39L),
-                accentTimerRed = Color(0xFFDC2626L),
-                accentTimerRedTint = Color(0xFFFEECEBL),
-                hudClimbHigh = Color(0xFFDC2626L),
-                hudClimbLow = Color(0xFF0F62FEL),
-                hudClimbMed = Color(0xFFE07A2BL),
-                hudManeuverArrow = Color(0xFF34D399L),
-                hudManeuverBg = Color(0xFF16201CL),
-                hudManeuverInk = Color(0xFFFFFFFFL),
-                hudMetricAccent = Color(0xFFD95D39L),
-                hudTimerRed = Color(0xFFD95D39L),
-                wearOk = Color(0xFF15803DL),
-                wearOkTint = Color(0xFFE6F7EDL),
-                wearOverdue = Color(0xFFDC2626L),
-                wearOverdueTint = Color(0xFFFEECEBL),
-                wearSoon = Color(0xFFB45309L),
-                wearSoonTint = Color(0xFFFFF4D6L),
-                mapBridgeCasing = Color(0xFFB3AA95L),
-                mapBuilding = Color(0xFFE4DDC8L),
-                mapBuildingOutline = Color(0xFFCDC4ADL),
-                mapContour = Color(0xA6B2A78EL),
-                mapCorridorStroke = Color(0xFF0F62FEL),
-                mapCycleway = Color(0xFF0F7B4EL),
-                mapFog = Color(0x3616241CL),
-                mapForest = Color(0xFFA8D09EL),
-                mapFrontierHalo = Color(0x24D95D39L),
-                mapFrontierStroke = Color(0xFFD95D39L),
-                mapGrass = Color(0xFFD6EAC7L),
-                mapGround = Color(0xFFF4EFE1L),
-                mapLabelHalo = Color(0xEBF6F2E6L),
-                mapLabelPark = Color(0xFF1E5D35L),
-                mapLabelPrimary = Color(0xFF1D2C23L),
-                mapLabelSecondary = Color(0xFF4C5D53L),
-                mapLabelTransit = Color(0xFF3D4E45L),
-                mapLabelWater = Color(0xFF1A5C80L),
-                mapLanduseIndustrial = Color(0xFFE3DCCBL),
-                mapLanduseResidential = Color(0xFFEBE4D3L),
-                mapPark = Color(0xFFC2DFB6L),
-                mapPath = Color(0xFFB68957L),
-                mapPinBorder = Color(0xFFFFFFFFL),
-                mapPinFill = Color(0xFF16201CL),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFF0F62FEL),
-                mapPrivacyZone = Color(0x291B7A4BL),
-                mapRail = Color(0xFF9C9586L),
-                mapRoadCasing = Color(0xFFCFC7B4L),
-                mapRoadFill = Color(0xFFFFFDF7L),
-                mapRoadMinor = Color(0xFFFAF7EEL),
-                mapRoadMinorCasing = Color(0xFFDFD8C7L),
-                mapRoadMotorway = Color(0xFFF2C572L),
-                mapRoadMotorwayCasing = Color(0xFFCD9E4BL),
-                mapRoadPrimary = Color(0xFFFAEAACL),
-                mapRoadPrimaryCasing = Color(0xFFD5C281L),
-                mapRoadService = Color(0xB8F1EBDDL),
-                mapRouteCasing = Color(0xFFFFFFFFL),
-                mapRouteHighlight = Color(0xFF0F62FEL),
-                mapSand = Color(0xFFEFE0BCL),
-                mapTrack = Color(0xFFD95D39L),
-                mapWater = Color(0xFF8AC7E5L),
-                mapWaterStroke = Color(0xFF5BA3C8L),
-            ),
-            metrics = TvMetricTokens.Standard,
-            typography = TvTypographyTokens.Standard,
-            elevation = TvElevationTokens(
-                dock = TvElevationSpec(
-                    figmaStyle = "Elevation/Dock",
-                    elevation = 8.0.dp,
-                    shadowOpacity = 0.00f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                floatingControl = TvElevationSpec(
-                    figmaStyle = "Elevation/FloatingControl",
-                    elevation = 6.0.dp,
-                    shadowOpacity = 0.00f,
+                    shadowOpacity = 0.42f,
                     sunlightBorderWidth = 2.0.dp,
                 ),
                 cardSubtle = TvElevationSpec(
@@ -2693,648 +2168,252 @@ data class TvTheme(
                 ),
             ),
             mapFog = TvMapFogTokens(
-                fog = Color(0x3616241CL),
-                fogHex = "#16241C36",
-                fogHexRgb = "#16241C",
-                fogAlpha = 0.211765f,
-                privacyZone = Color(0x291B7A4BL),
-                privacyZoneHex = "#1B7A4B29",
-                privacyZoneAlpha = 0.160784f,
-                routeHighlight = Color(0xFF0F62FEL),
-                corridorStroke = Color(0xFF0F62FEL),
-                ground = Color(0xFFF4EFE1L),
-                groundHex = "#F4EFE1",
-                landuseResidential = Color(0xFFEBE4D3L),
-                landuseResidentialHex = "#EBE4D3",
-                landuseIndustrial = Color(0xFFE3DCCBL),
-                landuseIndustrialHex = "#E3DCCB",
-                forest = Color(0xFFA8D09EL),
-                forestHex = "#A8D09E",
-                park = Color(0xFFC2DFB6L),
-                parkHex = "#C2DFB6",
-                grass = Color(0xFFD6EAC7L),
-                grassHex = "#D6EAC7",
-                sand = Color(0xFFEFE0BCL),
-                sandHex = "#EFE0BC",
-                water = Color(0xFF8AC7E5L),
-                waterHex = "#8AC7E5",
-                waterStroke = Color(0xFF5BA3C8L),
-                waterStrokeHex = "#5BA3C8",
-                building = Color(0xFFE4DDC8L),
-                buildingHex = "#E4DDC8",
-                buildingOutline = Color(0xFFCDC4ADL),
-                buildingOutlineHex = "#CDC4AD",
-                buildingOutlineAlpha = 1.000000f,
-                roadMotorway = Color(0xFFF2C572L),
-                roadMotorwayHex = "#F2C572",
-                roadMotorwayCasing = Color(0xFFCD9E4BL),
-                roadMotorwayCasingHex = "#CD9E4B",
-                roadPrimary = Color(0xFFFAEAACL),
-                roadPrimaryHex = "#FAEAAC",
-                roadPrimaryCasing = Color(0xFFD5C281L),
-                roadPrimaryCasingHex = "#D5C281",
-                roadFill = Color(0xFFFFFDF7L),
-                roadFillHex = "#FFFDF7",
-                roadCasing = Color(0xFFCFC7B4L),
-                roadCasingHex = "#CFC7B4",
-                roadMinor = Color(0xFFFAF7EEL),
-                roadMinorHex = "#FAF7EE",
-                roadMinorCasing = Color(0xFFDFD8C7L),
-                roadMinorCasingHex = "#DFD8C7",
-                roadService = Color(0xB8F1EBDDL),
-                roadServiceHex = "#F1EBDD",
-                roadServiceAlpha = 0.721569f,
-                path = Color(0xFFB68957L),
-                pathHex = "#B68957",
-                cycleway = Color(0xFF0F7B4EL),
-                cyclewayHex = "#0F7B4E",
-                rail = Color(0xFF9C9586L),
-                railHex = "#9C9586",
-                bridgeCasing = Color(0xFFB3AA95L),
-                bridgeCasingHex = "#B3AA95",
-                contour = Color(0xA6B2A78EL),
-                contourHexRgb = "#B2A78E",
-                contourAlpha = 0.650980f,
-                labelPrimary = Color(0xFF1D2C23L),
-                labelPrimaryHex = "#1D2C23",
-                labelSecondary = Color(0xFF4C5D53L),
-                labelSecondaryHex = "#4C5D53",
-                labelHalo = Color(0xEBF6F2E6L),
-                labelHaloHex = "#F6F2E6",
-                labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF1A5C80L),
-                labelWaterHex = "#1A5C80",
-                labelPark = Color(0xFF1E5D35L),
-                labelParkHex = "#1E5D35",
-                labelTransit = Color(0xFF3D4E45L),
-                labelTransitHex = "#3D4E45",
-                frontierStroke = Color(0xFFD95D39L),
-                frontierStrokeHex = "#D95D39",
-                frontierHalo = Color(0x24D95D39L),
-                frontierHaloHex = "#D95D3924",
-                frontierHaloAlpha = 0.141176f,
-                track = Color(0xFFD95D39L),
-                trackHex = "#D95D39",
-                plannedRoute = Color(0xFF0F62FEL),
-                plannedRouteHex = "#0F62FE",
-                routeCasing = Color(0xFFFFFFFFL),
-                routeCasingHex = "#FFFFFF",
-                pinFill = Color(0xFF16201CL),
-                pinFillHex = "#16201C",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFFFFFFFFL),
-                pinBorderHex = "#FFFFFF",
-                hexInteriorOpacity = 0.0f,
-                routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
-                routeSolid = true,
-            ),
-            preset = TvVisualPreset.HORIZON,
-            isDarkAppearance = false,
-        )
-
-        val ViceLight = TvTheme(
-            mode = TvThemeMode.AtlasLight,
-            colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFFFFFFFFL),
-                surfaceAtlasDock = Color(0xFFF5F1EBL),
-                surfaceBase = Color(0xFFF5F1EBL),
-                surfaceCard = Color(0xFFFFFFFFL),
-                surfaceDock = Color(0xFFFFFFFFL),
-                surfaceElevated = Color(0xFFEAE4DCL),
-                surfaceGlass = Color(0xD1F5F1EBL),
-                surfaceGlassStroke = Color(0x14141619L),
-                surfaceHudBase = Color(0xFFF5F1EBL),
-                surfaceHudCard = Color(0xFFFFFFFFL),
-                surfaceInversePill = Color(0xFF141619L),
-                borderAtlasSubtle = Color(0xFFD9D7CFL),
-                borderControl = Color(0x29141619L),
-                borderFocus = Color(0xFFD61F69L),
-                borderSeparator = Color(0x1A141619L),
-                borderStrong = Color(0xFF141619L),
-                borderSubtle = Color(0xFFD9D7CFL),
-                inkInverse = Color(0xFFFFFFFFL),
-                inkMuted = Color(0xFF484D57L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFF141619L),
-                inkSecondary = Color(0xFF484D57L),
-                inkTertiary = Color(0xFF7A808CL),
-                accentAmber = Color(0xFFF5A600L),
-                accentAmberBorder = Color(0xFFF5A600L),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFFFFF4D6L),
-                accentCobaltTint = Color(0xFFE8F0FEL),
-                accentCorridor = Color(0xFFD61F69L),
-                accentPrimary = Color(0xFFD61F69L),
-                accentPrimaryPressed = Color(0xFFB41757L),
-                accentPrimaryTint = Color(0x1AD61F69L),
-                accentRecordGreen = Color(0xFF15803DL),
-                accentRecordGreenTint = Color(0xFFE6F7EDL),
-                accentSecondary = Color(0xFFD97706L),
-                accentTimerRed = Color(0xFFE11D48L),
-                accentTimerRedTint = Color(0xFFFEECEBL),
-                hudClimbHigh = Color(0xFFD61F69L),
-                hudClimbLow = Color(0xFF0284C7L),
-                hudClimbMed = Color(0xFFD97706L),
-                hudManeuverArrow = Color(0xFFFF3B8BL),
-                hudManeuverBg = Color(0xFF141619L),
-                hudManeuverInk = Color(0xFFFFFFFFL),
-                hudMetricAccent = Color(0xFFD97706L),
-                hudTimerRed = Color(0xFFD61F69L),
-                wearOk = Color(0xFF15803DL),
-                wearOkTint = Color(0x1F15803DL),
-                wearOverdue = Color(0xFFE11D48L),
-                wearOverdueTint = Color(0x1FE11D48L),
-                wearSoon = Color(0xFFD97706L),
-                wearSoonTint = Color(0x1FD97706L),
-                mapBridgeCasing = Color(0xFFBCB2A6L),
-                mapBuilding = Color(0xFFEAE4DCL),
-                mapBuildingOutline = Color(0xFFD4CCC2L),
-                mapContour = Color(0x80C7BFB4L),
-                mapCorridorStroke = Color(0xFFD61F69L),
-                mapCycleway = Color(0xFF0F766EL),
-                mapFog = Color(0x33141619L),
-                mapForest = Color(0xFFC0D9C0L),
-                mapFrontierHalo = Color(0x26D97706L),
-                mapFrontierStroke = Color(0xFFD97706L),
-                mapGrass = Color(0xFFE0EDE0L),
-                mapGround = Color(0xFFF5F1EBL),
-                mapLabelHalo = Color(0xEBF6F3EDL),
-                mapLabelPark = Color(0xFF286843L),
-                mapLabelPrimary = Color(0xFF222630L),
-                mapLabelSecondary = Color(0xFF565D6BL),
-                mapLabelTransit = Color(0xFF464D5CL),
-                mapLabelWater = Color(0xFF24668FL),
-                mapLanduseIndustrial = Color(0xFFE6DFD6L),
-                mapLanduseResidential = Color(0xFFEDE7DFL),
-                mapPark = Color(0xFFD6E5D4L),
-                mapPath = Color(0xFFC4BAB0L),
-                mapPinBorder = Color(0xFFFFFFFFL),
-                mapPinFill = Color(0xFFD61F69L),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFE11D74L),
-                mapPrivacyZone = Color(0x290F766EL),
-                mapRail = Color(0xFFB3AAA0L),
-                mapRoadCasing = Color(0xFFDDD6CCL),
-                mapRoadFill = Color(0xFFFFFFFFL),
-                mapRoadMinor = Color(0xFFFCFBF9L),
-                mapRoadMinorCasing = Color(0xFFE6E0D7L),
-                mapRoadMotorway = Color(0xFFF7D19AL),
-                mapRoadMotorwayCasing = Color(0xFFD9AC6FL),
-                mapRoadPrimary = Color(0xFFFCEED4L),
-                mapRoadPrimaryCasing = Color(0xFFDECBAEL),
-                mapRoadService = Color(0xBFF5F1EBL),
-                mapRouteCasing = Color(0xFFFFFFFFL),
-                mapRouteHighlight = Color(0xFFE11D74L),
-                mapSand = Color(0xFFF2E7CFL),
-                mapTrack = Color(0xFF0284C7L),
-                mapWater = Color(0xFFBEE0F0L),
-                mapWaterStroke = Color(0xFF96C4DCL),
-            ),
-            metrics = TvMetricTokens.Standard,
-            typography = TvTypographyTokens.Standard,
-            elevation = TvElevationTokens(
-                dock = TvElevationSpec(
-                    figmaStyle = "Elevation/Dock",
-                    elevation = 8.0.dp,
-                    shadowOpacity = 0.08f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                floatingControl = TvElevationSpec(
-                    figmaStyle = "Elevation/FloatingControl",
-                    elevation = 6.0.dp,
-                    shadowOpacity = 0.12f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                cardSubtle = TvElevationSpec(
-                    figmaStyle = "Elevation/CardSubtle",
-                    elevation = 2.0.dp,
-                    shadowOpacity = 0.05f,
-                    sunlightBorderWidth = 1.0.dp,
-                ),
-            ),
-            mapFog = TvMapFogTokens(
-                fog = Color(0x33141619L),
-                fogHex = "#14161933",
-                fogHexRgb = "#141619",
-                fogAlpha = 0.200000f,
-                privacyZone = Color(0x290F766EL),
-                privacyZoneHex = "#0F766E29",
-                privacyZoneAlpha = 0.160784f,
-                routeHighlight = Color(0xFFE11D74L),
-                corridorStroke = Color(0xFFD61F69L),
-                ground = Color(0xFFF5F1EBL),
-                groundHex = "#F5F1EB",
-                landuseResidential = Color(0xFFEDE7DFL),
-                landuseResidentialHex = "#EDE7DF",
-                landuseIndustrial = Color(0xFFE6DFD6L),
-                landuseIndustrialHex = "#E6DFD6",
-                forest = Color(0xFFC0D9C0L),
-                forestHex = "#C0D9C0",
-                park = Color(0xFFD6E5D4L),
-                parkHex = "#D6E5D4",
-                grass = Color(0xFFE0EDE0L),
-                grassHex = "#E0EDE0",
-                sand = Color(0xFFF2E7CFL),
-                sandHex = "#F2E7CF",
-                water = Color(0xFFBEE0F0L),
-                waterHex = "#BEE0F0",
-                waterStroke = Color(0xFF96C4DCL),
-                waterStrokeHex = "#96C4DC",
-                building = Color(0xFFEAE4DCL),
-                buildingHex = "#EAE4DC",
-                buildingOutline = Color(0xFFD4CCC2L),
-                buildingOutlineHex = "#D4CCC2",
-                buildingOutlineAlpha = 1.000000f,
-                roadMotorway = Color(0xFFF7D19AL),
-                roadMotorwayHex = "#F7D19A",
-                roadMotorwayCasing = Color(0xFFD9AC6FL),
-                roadMotorwayCasingHex = "#D9AC6F",
-                roadPrimary = Color(0xFFFCEED4L),
-                roadPrimaryHex = "#FCEED4",
-                roadPrimaryCasing = Color(0xFFDECBAEL),
-                roadPrimaryCasingHex = "#DECBAE",
-                roadFill = Color(0xFFFFFFFFL),
-                roadFillHex = "#FFFFFF",
-                roadCasing = Color(0xFFDDD6CCL),
-                roadCasingHex = "#DDD6CC",
-                roadMinor = Color(0xFFFCFBF9L),
-                roadMinorHex = "#FCFBF9",
-                roadMinorCasing = Color(0xFFE6E0D7L),
-                roadMinorCasingHex = "#E6E0D7",
-                roadService = Color(0xBFF5F1EBL),
-                roadServiceHex = "#F5F1EB",
-                roadServiceAlpha = 0.749020f,
-                path = Color(0xFFC4BAB0L),
-                pathHex = "#C4BAB0",
-                cycleway = Color(0xFF0F766EL),
-                cyclewayHex = "#0F766E",
-                rail = Color(0xFFB3AAA0L),
-                railHex = "#B3AAA0",
-                bridgeCasing = Color(0xFFBCB2A6L),
-                bridgeCasingHex = "#BCB2A6",
-                contour = Color(0x80C7BFB4L),
-                contourHexRgb = "#C7BFB4",
-                contourAlpha = 0.501961f,
-                labelPrimary = Color(0xFF222630L),
-                labelPrimaryHex = "#222630",
-                labelSecondary = Color(0xFF565D6BL),
-                labelSecondaryHex = "#565D6B",
-                labelHalo = Color(0xEBF6F3EDL),
-                labelHaloHex = "#F6F3ED",
-                labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF24668FL),
-                labelWaterHex = "#24668F",
-                labelPark = Color(0xFF286843L),
-                labelParkHex = "#286843",
-                labelTransit = Color(0xFF464D5CL),
-                labelTransitHex = "#464D5C",
-                frontierStroke = Color(0xFFD97706L),
-                frontierStrokeHex = "#D97706",
-                frontierHalo = Color(0x26D97706L),
-                frontierHaloHex = "#D9770626",
-                frontierHaloAlpha = 0.149020f,
-                track = Color(0xFF0284C7L),
-                trackHex = "#0284C7",
-                plannedRoute = Color(0xFFE11D74L),
-                plannedRouteHex = "#E11D74",
-                routeCasing = Color(0xFFFFFFFFL),
-                routeCasingHex = "#FFFFFF",
-                pinFill = Color(0xFFD61F69L),
-                pinFillHex = "#D61F69",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFFFFFFFFL),
-                pinBorderHex = "#FFFFFF",
-                hexInteriorOpacity = 0.0f,
-                routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
-                routeSolid = true,
-            ),
-            preset = TvVisualPreset.VICE,
-            isDarkAppearance = false,
-        )
-
-        val ViceDark = TvTheme(
-            mode = TvThemeMode.AtlasDark,
-            colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFF141A26L),
-                surfaceAtlasDock = Color(0xFF0B0F17L),
-                surfaceBase = Color(0xFF0D111AL),
-                surfaceCard = Color(0xFF151B27L),
-                surfaceDock = Color(0xFF151B27L),
-                surfaceElevated = Color(0xFF1E2636L),
-                surfaceGlass = Color(0xCC121824L),
-                surfaceGlassStroke = Color(0x1AFFFFFFL),
-                surfaceHudBase = Color(0xFF0B0F17L),
-                surfaceHudCard = Color(0xFF141A26L),
-                surfaceInversePill = Color(0xFFF4F6FAL),
-                borderAtlasSubtle = Color(0xFF2A3447L),
-                borderControl = Color(0x24FFFFFFL),
-                borderFocus = Color(0xFFD91B68L),
-                borderSeparator = Color(0x17FFFFFFL),
-                borderStrong = Color(0xFFF4F6FAL),
-                borderSubtle = Color(0xFF2A3447L),
-                inkInverse = Color(0xFF0D111AL),
-                inkMuted = Color(0xFF9CA6B8L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFFF4F6FAL),
-                inkSecondary = Color(0xFF9CA6B8L),
-                inkTertiary = Color(0xFF6E788AL),
-                accentAmber = Color(0xFFF5A623L),
-                accentAmberBorder = Color(0xFFF5A623L),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFF332507L),
-                accentCobaltTint = Color(0xFF16243AL),
-                accentCorridor = Color(0xFFD91B68L),
-                accentPrimary = Color(0xFFD91B68L),
-                accentPrimaryPressed = Color(0xFFB51455L),
-                accentPrimaryTint = Color(0x24D91B68L),
-                accentRecordGreen = Color(0xFF22C55EL),
-                accentRecordGreenTint = Color(0xFF0F291AL),
-                accentSecondary = Color(0xFFF5A623L),
-                accentTimerRed = Color(0xFFF43F5EL),
-                accentTimerRedTint = Color(0xFF33141CL),
-                hudClimbHigh = Color(0xFFFF3B8BL),
-                hudClimbLow = Color(0xFF38BDF8L),
-                hudClimbMed = Color(0xFFF5A623L),
-                hudManeuverArrow = Color(0xFFFF3B8BL),
-                hudManeuverBg = Color(0xFF192233L),
-                hudManeuverInk = Color(0xFFF4F6FAL),
-                hudMetricAccent = Color(0xFFF5A623L),
-                hudTimerRed = Color(0xFFFF5C9EL),
-                wearOk = Color(0xFF22C55EL),
-                wearOkTint = Color(0x2922C55EL),
-                wearOverdue = Color(0xFFF43F5EL),
-                wearOverdueTint = Color(0x2EF43F5EL),
-                wearSoon = Color(0xFFF59E0BL),
-                wearSoonTint = Color(0x29F59E0BL),
-                mapBridgeCasing = Color(0xFF070B13L),
-                mapBuilding = Color(0xFF1A2336L),
-                mapBuildingOutline = Color(0xA627334DL),
-                mapContour = Color(0x80283750L),
-                mapCorridorStroke = Color(0xFFD91B68L),
-                mapCycleway = Color(0xFF2DD4BFL),
-                mapFog = Color(0x68050810L),
-                mapForest = Color(0xFF112721L),
-                mapFrontierHalo = Color(0x2EF5A623L),
-                mapFrontierStroke = Color(0xFFF5A623L),
-                mapGrass = Color(0xFF18352EL),
-                mapGround = Color(0xFF0F1522L),
-                mapLabelHalo = Color(0xEB0B101BL),
-                mapLabelPark = Color(0xFF66C296L),
-                mapLabelPrimary = Color(0xFFDCE4F2L),
-                mapLabelSecondary = Color(0xFF8E9CB5L),
-                mapLabelTransit = Color(0xFFA4B3CCL),
-                mapLabelWater = Color(0xFF7AC2F5L),
-                mapLanduseIndustrial = Color(0xFF111826L),
-                mapLanduseResidential = Color(0xFF131B2BL),
-                mapPark = Color(0xFF163029L),
-                mapPath = Color(0xFF2D404EL),
-                mapPinBorder = Color(0xFF0D111AL),
-                mapPinFill = Color(0xFFD91B68L),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFFF3B8BL),
-                mapPrivacyZone = Color(0x2E2DD4BFL),
-                mapRail = Color(0xFF2C364AL),
-                mapRoadCasing = Color(0xFF0E1421L),
-                mapRoadFill = Color(0xFF242F45L),
-                mapRoadMinor = Color(0xFF1C2537L),
-                mapRoadMinorCasing = Color(0xFF111826L),
-                mapRoadMotorway = Color(0xFF455676L),
-                mapRoadMotorwayCasing = Color(0xFF0A0F1AL),
-                mapRoadPrimary = Color(0xFF374766L),
-                mapRoadPrimaryCasing = Color(0xFF0C111DL),
-                mapRoadService = Color(0xB0161E2EL),
-                mapRouteCasing = Color(0xFF0A0D14L),
-                mapRouteHighlight = Color(0xFFFF3B8BL),
-                mapSand = Color(0xFF1E222BL),
-                mapTrack = Color(0xFF38BDF8L),
-                mapWater = Color(0xFF0D2A4AL),
-                mapWaterStroke = Color(0xFF1E4C78L),
-            ),
-            metrics = TvMetricTokens.Standard,
-            typography = TvTypographyTokens.Standard,
-            elevation = TvElevationTokens(
-                dock = TvElevationSpec(
-                    figmaStyle = "Elevation/Dock",
-                    elevation = 8.0.dp,
-                    shadowOpacity = 0.36f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                floatingControl = TvElevationSpec(
-                    figmaStyle = "Elevation/FloatingControl",
-                    elevation = 6.0.dp,
-                    shadowOpacity = 0.44f,
-                    sunlightBorderWidth = 2.0.dp,
-                ),
-                cardSubtle = TvElevationSpec(
-                    figmaStyle = "Elevation/CardSubtle",
-                    elevation = 2.0.dp,
-                    shadowOpacity = 0.24f,
-                    sunlightBorderWidth = 1.0.dp,
-                ),
-            ),
-            mapFog = TvMapFogTokens(
-                fog = Color(0x68050810L),
-                fogHex = "#05081068",
-                fogHexRgb = "#050810",
-                fogAlpha = 0.407843f,
+                fog = Color(0xC204060AL),
+                fogHex = "#04060AC2",
+                fogHexRgb = "#04060A",
+                fogAlpha = 0.760784f,
                 privacyZone = Color(0x2E2DD4BFL),
                 privacyZoneHex = "#2DD4BF2E",
                 privacyZoneAlpha = 0.180392f,
-                routeHighlight = Color(0xFFFF3B8BL),
-                corridorStroke = Color(0xFFD91B68L),
-                ground = Color(0xFF0F1522L),
-                groundHex = "#0F1522",
-                landuseResidential = Color(0xFF131B2BL),
-                landuseResidentialHex = "#131B2B",
-                landuseIndustrial = Color(0xFF111826L),
-                landuseIndustrialHex = "#111826",
-                forest = Color(0xFF112721L),
-                forestHex = "#112721",
-                park = Color(0xFF163029L),
-                parkHex = "#163029",
-                grass = Color(0xFF18352EL),
-                grassHex = "#18352E",
-                sand = Color(0xFF1E222BL),
-                sandHex = "#1E222B",
-                water = Color(0xFF0D2A4AL),
-                waterHex = "#0D2A4A",
-                waterStroke = Color(0xFF1E4C78L),
-                waterStrokeHex = "#1E4C78",
-                building = Color(0xFF1A2336L),
-                buildingHex = "#1A2336",
-                buildingOutline = Color(0xA627334DL),
-                buildingOutlineHex = "#27334D",
+                routeHighlight = Color(0xFF5CA0FFL),
+                corridorStroke = Color(0xFF4F95FFL),
+                ground = Color(0xFF0E121AL),
+                groundHex = "#0E121A",
+                landuseResidential = Color(0xFF111620L),
+                landuseResidentialHex = "#111620",
+                landuseIndustrial = Color(0xFF10141DL),
+                landuseIndustrialHex = "#10141D",
+                forest = Color(0xFF0F1C18L),
+                forestHex = "#0F1C18",
+                park = Color(0xFF12211DL),
+                parkHex = "#12211D",
+                grass = Color(0xFF13241FL),
+                grassHex = "#13241F",
+                sand = Color(0xFF1A1E26L),
+                sandHex = "#1A1E26",
+                water = Color(0xFF0D1C2EL),
+                waterHex = "#0D1C2E",
+                waterStroke = Color(0xFF1B3654L),
+                waterStrokeHex = "#1B3654",
+                building = Color(0xFF161C27L),
+                buildingHex = "#161C27",
+                buildingOutline = Color(0xA6263042L),
+                buildingOutlineHex = "#263042",
                 buildingOutlineAlpha = 0.650980f,
-                roadMotorway = Color(0xFF455676L),
-                roadMotorwayHex = "#455676",
-                roadMotorwayCasing = Color(0xFF0A0F1AL),
-                roadMotorwayCasingHex = "#0A0F1A",
-                roadPrimary = Color(0xFF374766L),
-                roadPrimaryHex = "#374766",
-                roadPrimaryCasing = Color(0xFF0C111DL),
-                roadPrimaryCasingHex = "#0C111D",
-                roadFill = Color(0xFF242F45L),
-                roadFillHex = "#242F45",
-                roadCasing = Color(0xFF0E1421L),
-                roadCasingHex = "#0E1421",
-                roadMinor = Color(0xFF1C2537L),
-                roadMinorHex = "#1C2537",
-                roadMinorCasing = Color(0xFF111826L),
-                roadMinorCasingHex = "#111826",
-                roadService = Color(0xB0161E2EL),
-                roadServiceHex = "#161E2E",
+                roadMotorway = Color(0xFF2E384DL),
+                roadMotorwayHex = "#2E384D",
+                roadMotorwayCasing = Color(0xFF0B0F17L),
+                roadMotorwayCasingHex = "#0B0F17",
+                roadPrimary = Color(0xFF2A3447L),
+                roadPrimaryHex = "#2A3447",
+                roadPrimaryCasing = Color(0xFF090B10L),
+                roadPrimaryCasingHex = "#090B10",
+                roadFill = Color(0xFF252D3DL),
+                roadFillHex = "#252D3D",
+                roadCasing = Color(0xFF090B10L),
+                roadCasingHex = "#090B10",
+                roadMinor = Color(0xFF1A202DL),
+                roadMinorHex = "#1A202D",
+                roadMinorCasing = Color(0xFF0C1018L),
+                roadMinorCasingHex = "#0C1018",
+                roadService = Color(0xB0151A26L),
+                roadServiceHex = "#151A26",
                 roadServiceAlpha = 0.690196f,
-                path = Color(0xFF2D404EL),
-                pathHex = "#2D404E",
-                cycleway = Color(0xFF2DD4BFL),
+                path = Color(0xFF2C3A48L),
+                pathHex = "#2C3A48",
+                cycleway = Color(0xB32DD4BFL),
                 cyclewayHex = "#2DD4BF",
-                rail = Color(0xFF2C364AL),
-                railHex = "#2C364A",
-                bridgeCasing = Color(0xFF070B13L),
-                bridgeCasingHex = "#070B13",
-                contour = Color(0x80283750L),
-                contourHexRgb = "#283750",
-                contourAlpha = 0.501961f,
-                labelPrimary = Color(0xFFDCE4F2L),
-                labelPrimaryHex = "#DCE4F2",
-                labelSecondary = Color(0xFF8E9CB5L),
-                labelSecondaryHex = "#8E9CB5",
-                labelHalo = Color(0xEB0B101BL),
-                labelHaloHex = "#0B101B",
+                cyclewayAlpha = 0.701961f,
+                rail = Color(0xFF2B3548L),
+                railHex = "#2B3548",
+                bridgeCasing = Color(0xFF06080EL),
+                bridgeCasingHex = "#06080E",
+                contour = Color(0x8C334563L),
+                contourHexRgb = "#334563",
+                contourAlpha = 0.549020f,
+                labelPrimary = Color(0xFFE6ECF5L),
+                labelPrimaryHex = "#E6ECF5",
+                labelSecondary = Color(0xFF9AA5B8L),
+                labelSecondaryHex = "#9AA5B8",
+                labelHalo = Color(0xEB090B10L),
+                labelHaloHex = "#090B10",
                 labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF7AC2F5L),
-                labelWaterHex = "#7AC2F5",
-                labelPark = Color(0xFF66C296L),
-                labelParkHex = "#66C296",
-                labelTransit = Color(0xFFA4B3CCL),
-                labelTransitHex = "#A4B3CC",
-                frontierStroke = Color(0xFFF5A623L),
-                frontierStrokeHex = "#F5A623",
-                frontierHalo = Color(0x2EF5A623L),
-                frontierHaloHex = "#F5A6232E",
-                frontierHaloAlpha = 0.180392f,
-                track = Color(0xFF38BDF8L),
-                trackHex = "#38BDF8",
-                plannedRoute = Color(0xFFFF3B8BL),
-                plannedRouteHex = "#FF3B8B",
-                routeCasing = Color(0xFF0A0D14L),
-                routeCasingHex = "#0A0D14",
-                pinFill = Color(0xFFD91B68L),
-                pinFillHex = "#D91B68",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFF0D111AL),
-                pinBorderHex = "#0D111A",
+                labelWater = Color(0xFF76BCEFL),
+                labelWaterHex = "#76BCEF",
+                labelPark = Color(0xFF5ED4A8L),
+                labelParkHex = "#5ED4A8",
+                labelTransit = Color(0xFFA6B4C9L),
+                labelTransitHex = "#A6B4C9",
+                frontierStroke = Color(0xE62DD4BFL),
+                frontierStrokeHex = "#2DD4BF",
+                frontierStrokeAlpha = 0.901961f,
+                frontierHalo = Color(0x3D2DD4BFL),
+                frontierHaloHex = "#2DD4BF3D",
+                frontierHaloAlpha = 0.239216f,
+                reliefShadow = Color(0x52020408L),
+                reliefShadowHex = "#020408",
+                reliefShadowAlpha = 0.321569f,
+                reliefHighlight = Color(0x24475D85L),
+                reliefHighlightHex = "#475D85",
+                reliefHighlightAlpha = 0.141176f,
+                reliefTintHigh = Color(0x2423324DL),
+                reliefTintHighHex = "#23324D",
+                reliefTintHighAlpha = 0.141176f,
+                track = Color(0xFFF3F6FAL),
+                trackHex = "#F3F6FA",
+                plannedRoute = Color(0xFF5CA0FFL),
+                plannedRouteHex = "#5CA0FF",
+                routeCasing = Color(0xF2090B10L),
+                routeCasingHex = "#090B10",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xBF647896L),
+                routeAltHex = "#647896",
+                routeAltAlpha = 0.749020f,
+                pinFill = Color(0xFF4F95FFL),
+                pinFillHex = "#4F95FF",
+                pinInk = Color(0xFF061021L),
+                pinInkHex = "#061021",
+                pinBorder = Color(0xFF090B10L),
+                pinBorderHex = "#090B10",
                 hexInteriorOpacity = 0.0f,
                 routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
+                routeCasingWidth = 10.0f,
                 routeSolid = true,
             ),
-            preset = TvVisualPreset.VICE,
+            preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = true,
         )
 
-        val ViceSunlightHud = TvTheme(
+        val AlabasterSunlightHud = TvTheme(
             mode = TvThemeMode.SunlightHud,
             colors = TvColorTokens(
-                surfaceAtlasCard = Color(0xFF141A26L),
-                surfaceAtlasDock = Color(0xFF0B0F17L),
-                surfaceBase = Color(0xFF0B0F17L),
-                surfaceCard = Color(0xFF141A26L),
-                surfaceDock = Color(0xFF141A26L),
-                surfaceElevated = Color(0xFF1E2636L),
-                surfaceGlass = Color(0xFF0B0F17L),
-                surfaceGlassStroke = Color(0xFF4B566BL),
-                surfaceHudBase = Color(0xFF0B0F17L),
-                surfaceHudCard = Color(0xFF141A26L),
-                surfaceInversePill = Color(0xFFF4F6FAL),
-                borderAtlasSubtle = Color(0xFF394459L),
-                borderControl = Color(0xFFD2D9E6L),
-                borderFocus = Color(0xFFD91B68L),
-                borderSeparator = Color(0xFF394459L),
-                borderStrong = Color(0xFFF4F6FAL),
-                borderSubtle = Color(0xFF394459L),
-                inkInverse = Color(0xFF0B0F17L),
-                inkMuted = Color(0xFFA4AEC0L),
-                inkOnAccent = Color(0xFFFFFFFFL),
-                inkPrimary = Color(0xFFF4F6FAL),
-                inkSecondary = Color(0xFFD2D9E6L),
-                inkTertiary = Color(0xFFA4AEC0L),
-                accentAmber = Color(0xFFF5A623L),
-                accentAmberBorder = Color(0xFFF4F6FAL),
-                accentAmberInk = Color(0xFF0B0F17L),
-                accentAmberTint = Color(0xFF332507L),
-                accentCobaltTint = Color(0xFF3A1529L),
-                accentCorridor = Color(0xFFD91B68L),
-                accentPrimary = Color(0xFFD91B68L),
-                accentPrimaryPressed = Color(0xFFB51455L),
-                accentPrimaryTint = Color(0xFF3A1529L),
-                accentRecordGreen = Color(0xFF22C55EL),
-                accentRecordGreenTint = Color(0xFF0F291AL),
-                accentSecondary = Color(0xFFF5A623L),
-                accentTimerRed = Color(0xFFF43F5EL),
-                accentTimerRedTint = Color(0xFF33141CL),
-                hudClimbHigh = Color(0xFFFF3B8BL),
-                hudClimbLow = Color(0xFF38BDF8L),
-                hudClimbMed = Color(0xFFF5A623L),
-                hudManeuverArrow = Color(0xFFFF3B8BL),
-                hudManeuverBg = Color(0xFF192233L),
-                hudManeuverInk = Color(0xFFF4F6FAL),
-                hudMetricAccent = Color(0xFFF5A623L),
-                hudTimerRed = Color(0xFFFF5C9EL),
-                wearOk = Color(0xFF22C55EL),
-                wearOkTint = Color(0xFF0F291AL),
-                wearOverdue = Color(0xFFF43F5EL),
-                wearOverdueTint = Color(0xFF33141CL),
-                wearSoon = Color(0xFFF59E0BL),
-                wearSoonTint = Color(0xFF332507L),
-                mapBridgeCasing = Color(0xFF070B13L),
-                mapBuilding = Color(0xFF1A2336L),
-                mapBuildingOutline = Color(0xA627334DL),
-                mapContour = Color(0x80283750L),
-                mapCorridorStroke = Color(0xFFD91B68L),
-                mapCycleway = Color(0xFF2DD4BFL),
-                mapFog = Color(0x68050810L),
-                mapForest = Color(0xFF112721L),
-                mapFrontierHalo = Color(0x2EF5A623L),
-                mapFrontierStroke = Color(0xFFF5A623L),
-                mapGrass = Color(0xFF18352EL),
-                mapGround = Color(0xFF0F1522L),
-                mapLabelHalo = Color(0xEB0B101BL),
-                mapLabelPark = Color(0xFF66C296L),
-                mapLabelPrimary = Color(0xFFDCE4F2L),
-                mapLabelSecondary = Color(0xFF8E9CB5L),
-                mapLabelTransit = Color(0xFFA4B3CCL),
-                mapLabelWater = Color(0xFF7AC2F5L),
-                mapLanduseIndustrial = Color(0xFF111826L),
-                mapLanduseResidential = Color(0xFF131B2BL),
-                mapPark = Color(0xFF163029L),
-                mapPath = Color(0xFF2D404EL),
-                mapPinBorder = Color(0xFF0D111AL),
-                mapPinFill = Color(0xFFD91B68L),
-                mapPinInk = Color(0xFFFFFFFFL),
-                mapPlannedRoute = Color(0xFFFF3B8BL),
-                mapPrivacyZone = Color(0x2E2DD4BFL),
-                mapRail = Color(0xFF2C364AL),
-                mapRoadCasing = Color(0xFF0E1421L),
-                mapRoadFill = Color(0xFF242F45L),
-                mapRoadMinor = Color(0xFF1C2537L),
-                mapRoadMinorCasing = Color(0xFF111826L),
-                mapRoadMotorway = Color(0xFF455676L),
-                mapRoadMotorwayCasing = Color(0xFF0A0F1AL),
-                mapRoadPrimary = Color(0xFF374766L),
-                mapRoadPrimaryCasing = Color(0xFF0C111DL),
-                mapRoadService = Color(0xB0161E2EL),
-                mapRouteCasing = Color(0xFF0A0D14L),
-                mapRouteHighlight = Color(0xFFFF3B8BL),
-                mapSand = Color(0xFF1E222BL),
-                mapTrack = Color(0xFF38BDF8L),
-                mapWater = Color(0xFF0D2A4AL),
-                mapWaterStroke = Color(0xFF1E4C78L),
+                longArrayOf(
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceDock
+                    Color(0xFFF2F4F8L).value.toLong(), // surfaceElevated
+                    Color(0xFAFFFFFFL).value.toLong(), // surfaceGlass
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassBorder
+                    Color(0x00FFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudCard
+                    Color(0xFF000000L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
+                    Color(0x8C000000L).value.toLong(), // surfaceScrim
+                    Color(0xFFEEF1F6L).value.toLong(), // surfaceSunken
+                    Color(0x2E000000L).value.toLong(), // borderAtlasSubtle
+                    Color(0xFF000000L).value.toLong(), // borderControl
+                    Color(0xFF002A80L).value.toLong(), // borderFocus
+                    Color(0x2E000000L).value.toLong(), // borderSeparator
+                    Color(0xFF000000L).value.toLong(), // borderStrong
+                    Color(0x2E000000L).value.toLong(), // borderSubtle
+                    Color(0xFF6B7280L).value.toLong(), // inkDisabled
+                    Color(0xFFFFFFFFL).value.toLong(), // inkInverse
+                    Color(0xFF2D3542L).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF000000L).value.toLong(), // inkPrimary
+                    Color(0xFF1E242EL).value.toLong(), // inkSecondary
+                    Color(0xFF2D3542L).value.toLong(), // inkTertiary
+                    Color(0xFF7C3F00L).value.toLong(), // accentAmber
+                    Color(0xFF000000L).value.toLong(), // accentAmberBorder
+                    Color(0xFF000000L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF002A80L).value.toLong(), // accentCorridor
+                    Color(0xFF002A80L).value.toLong(), // accentFogFrontier
+                    Color(0x2E002A80L).value.toLong(), // accentFogGlow
+                    Color(0xFF002A80L).value.toLong(), // accentPrimary
+                    Color(0xFF001C59L).value.toLong(), // accentPrimaryPressed
+                    Color(0x24002A80L).value.toLong(), // accentPrimarySoft
+                    Color(0x24002A80L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF004D33L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xE6374151L).value.toLong(), // accentRouteAlt
+                    Color(0xFFFFFFFFL).value.toLong(), // accentRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // accentRoutePrimary
+                    Color(0xFF9A3400L).value.toLong(), // accentSecondary
+                    Color(0x249A3400L).value.toLong(), // accentSecondarySoft
+                    Color(0xFF7A0012L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFF7A0012L).value.toLong(), // statusDanger
+                    Color(0x247A0012L).value.toLong(), // statusDangerSoft
+                    Color(0xFF004D33L).value.toLong(), // statusOk
+                    Color(0x24004D33L).value.toLong(), // statusOkSoft
+                    Color(0xFF7C3F00L).value.toLong(), // statusWarn
+                    Color(0x267C3F00L).value.toLong(), // statusWarnSoft
+                    Color(0xFF7A0012L).value.toLong(), // hudClimbHigh
+                    Color(0xFF002A80L).value.toLong(), // hudClimbLow
+                    Color(0xFF7C3F00L).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF002A80L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFF9A3400L).value.toLong(), // hudMetricAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerRed
+                    Color(0xFF004D33L).value.toLong(), // wearOk
+                    Color(0x24004D33L).value.toLong(), // wearOkTint
+                    Color(0xFF7A0012L).value.toLong(), // wearOverdue
+                    Color(0x247A0012L).value.toLong(), // wearOverdueTint
+                    Color(0xFF7C3F00L).value.toLong(), // wearSoon
+                    Color(0x267C3F00L).value.toLong(), // wearSoonTint
+                    Color(0xFF64748BL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFD8DFE8L).value.toLong(), // mapBuilding
+                    Color(0xFFAEB9C7L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C6B7280L).value.toLong(), // mapContour
+                    Color(0xFF002A80L).value.toLong(), // mapCorridorStroke
+                    Color(0xFF004D33L).value.toLong(), // mapCycleway
+                    Color(0x94D5DCE6L).value.toLong(), // mapFog
+                    Color(0x94D5DCE6L).value.toLong(), // mapFogFill
+                    Color(0xFF002A80L).value.toLong(), // mapFogFrontier
+                    Color(0xFFC8DFC9L).value.toLong(), // mapForest
+                    Color(0x2E002A80L).value.toLong(), // mapFrontierHalo
+                    Color(0xFF002A80L).value.toLong(), // mapFrontierStroke
+                    Color(0xFFE2F0E2L).value.toLong(), // mapGrass
+                    Color(0xFFF7F8FAL).value.toLong(), // mapGround
+                    Color(0xF5FFFFFFL).value.toLong(), // mapLabelHalo
+                    Color(0xFF004D33L).value.toLong(), // mapLabelPark
+                    Color(0xFF000000L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelTransit
+                    Color(0xFF003D73L).value.toLong(), // mapLabelWater
+                    Color(0xFFF7F8FAL).value.toLong(), // mapLand
+                    Color(0xFFE8ECF2L).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFEFF2F6L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFDCEBDCL).value.toLong(), // mapPark
+                    Color(0xFF6B7280L).value.toLong(), // mapPath
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
+                    Color(0xFF002A80L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF002A80L).value.toLong(), // mapPlannedRoute
+                    Color(0x29004D33L).value.toLong(), // mapPrivacyZone
+                    Color(0xFF7B8594L).value.toLong(), // mapRail
+                    Color(0x8C6B7280L).value.toLong(), // mapReliefContour
+                    Color(0x4DFFFFFFL).value.toLong(), // mapReliefHighlight
+                    Color(0x24374151L).value.toLong(), // mapReliefShadow
+                    Color(0x1ACBD5E1L).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFB4BFCDL).value.toLong(), // mapRoadCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMajor
+                    Color(0xFFE5E9F0L).value.toLong(), // mapRoadMinor
+                    Color(0xFFC2CBD6L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF94A3B8L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFA3B1C2L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFEEF1F6L).value.toLong(), // mapRoadService
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF002A80L).value.toLong(), // mapRouteStroke
+                    Color(0xFFF0EFE7L).value.toLong(), // mapSand
+                    Color(0xFF000000L).value.toLong(), // mapTrack
+                    Color(0xFF000000L).value.toLong(), // mapTrackActive
+                    Color(0xFFB3D4F0L).value.toLong(), // mapWater
+                    Color(0xFF79B4E2L).value.toLong(), // mapWaterStroke
+                ),
             ),
             metrics = TvMetricTokens.Standard,
             typography = TvTypographyTokens.Standard,
@@ -3359,110 +2438,1759 @@ data class TvTheme(
                 ),
             ),
             mapFog = TvMapFogTokens(
-                fog = Color(0x68050810L),
-                fogHex = "#05081068",
-                fogHexRgb = "#050810",
-                fogAlpha = 0.407843f,
+                fog = Color(0x94D5DCE6L),
+                fogHex = "#D5DCE694",
+                fogHexRgb = "#D5DCE6",
+                fogAlpha = 0.580392f,
+                privacyZone = Color(0x29004D33L),
+                privacyZoneHex = "#004D3329",
+                privacyZoneAlpha = 0.160784f,
+                routeHighlight = Color(0xFF002A80L),
+                corridorStroke = Color(0xFF002A80L),
+                ground = Color(0xFFF7F8FAL),
+                groundHex = "#F7F8FA",
+                landuseResidential = Color(0xFFEFF2F6L),
+                landuseResidentialHex = "#EFF2F6",
+                landuseIndustrial = Color(0xFFE8ECF2L),
+                landuseIndustrialHex = "#E8ECF2",
+                forest = Color(0xFFC8DFC9L),
+                forestHex = "#C8DFC9",
+                park = Color(0xFFDCEBDCL),
+                parkHex = "#DCEBDC",
+                grass = Color(0xFFE2F0E2L),
+                grassHex = "#E2F0E2",
+                sand = Color(0xFFF0EFE7L),
+                sandHex = "#F0EFE7",
+                water = Color(0xFFB3D4F0L),
+                waterHex = "#B3D4F0",
+                waterStroke = Color(0xFF79B4E2L),
+                waterStrokeHex = "#79B4E2",
+                building = Color(0xFFD8DFE8L),
+                buildingHex = "#D8DFE8",
+                buildingOutline = Color(0xFFAEB9C7L),
+                buildingOutlineHex = "#AEB9C7",
+                buildingOutlineAlpha = 1.000000f,
+                roadMotorway = Color(0xFFFFFFFFL),
+                roadMotorwayHex = "#FFFFFF",
+                roadMotorwayCasing = Color(0xFF94A3B8L),
+                roadMotorwayCasingHex = "#94A3B8",
+                roadPrimary = Color(0xFFFFFFFFL),
+                roadPrimaryHex = "#FFFFFF",
+                roadPrimaryCasing = Color(0xFFA3B1C2L),
+                roadPrimaryCasingHex = "#A3B1C2",
+                roadFill = Color(0xFFFFFFFFL),
+                roadFillHex = "#FFFFFF",
+                roadCasing = Color(0xFFB4BFCDL),
+                roadCasingHex = "#B4BFCD",
+                roadMinor = Color(0xFFE5E9F0L),
+                roadMinorHex = "#E5E9F0",
+                roadMinorCasing = Color(0xFFC2CBD6L),
+                roadMinorCasingHex = "#C2CBD6",
+                roadService = Color(0xBFEEF1F6L),
+                roadServiceHex = "#EEF1F6",
+                roadServiceAlpha = 0.749020f,
+                path = Color(0xFF6B7280L),
+                pathHex = "#6B7280",
+                cycleway = Color(0xFF004D33L),
+                cyclewayHex = "#004D33",
+                cyclewayAlpha = 1.000000f,
+                rail = Color(0xFF7B8594L),
+                railHex = "#7B8594",
+                bridgeCasing = Color(0xFF64748BL),
+                bridgeCasingHex = "#64748B",
+                contour = Color(0x8C6B7280L),
+                contourHexRgb = "#6B7280",
+                contourAlpha = 0.549020f,
+                labelPrimary = Color(0xFF000000L),
+                labelPrimaryHex = "#000000",
+                labelSecondary = Color(0xFF1E242EL),
+                labelSecondaryHex = "#1E242E",
+                labelHalo = Color(0xF5FFFFFFL),
+                labelHaloHex = "#FFFFFF",
+                labelHaloAlpha = 0.960784f,
+                labelWater = Color(0xFF003D73L),
+                labelWaterHex = "#003D73",
+                labelPark = Color(0xFF004D33L),
+                labelParkHex = "#004D33",
+                labelTransit = Color(0xFF1E242EL),
+                labelTransitHex = "#1E242E",
+                frontierStroke = Color(0xFF002A80L),
+                frontierStrokeHex = "#002A80",
+                frontierStrokeAlpha = 1.000000f,
+                frontierHalo = Color(0x2E002A80L),
+                frontierHaloHex = "#002A802E",
+                frontierHaloAlpha = 0.180392f,
+                reliefShadow = Color(0x24374151L),
+                reliefShadowHex = "#374151",
+                reliefShadowAlpha = 0.141176f,
+                reliefHighlight = Color(0x4DFFFFFFL),
+                reliefHighlightHex = "#FFFFFF",
+                reliefHighlightAlpha = 0.301961f,
+                reliefTintHigh = Color(0x1ACBD5E1L),
+                reliefTintHighHex = "#CBD5E1",
+                reliefTintHighAlpha = 0.101961f,
+                track = Color(0xFF000000L),
+                trackHex = "#000000",
+                plannedRoute = Color(0xFF002A80L),
+                plannedRouteHex = "#002A80",
+                routeCasing = Color(0xFFFFFFFFL),
+                routeCasingHex = "#FFFFFF",
+                routeCasingAlpha = 1.000000f,
+                routeAlt = Color(0xE6374151L),
+                routeAltHex = "#374151",
+                routeAltAlpha = 0.901961f,
+                pinFill = Color(0xFF002A80L),
+                pinFillHex = "#002A80",
+                pinInk = Color(0xFFFFFFFFL),
+                pinInkHex = "#FFFFFF",
+                pinBorder = Color(0xFFFFFFFFL),
+                pinBorderHex = "#FFFFFF",
+                hexInteriorOpacity = 0.0f,
+                routeWidth = 5.5f,
+                routeCasingWidth = 10.0f,
+                routeSolid = true,
+            ),
+            preset = TvVisualPreset.ALABASTER,
+            isDarkAppearance = false,
+        )
+
+        val AlpineLight = TvTheme(
+            mode = TvThemeMode.AtlasLight,
+            colors = TvColorTokens(
+                longArrayOf(
+                    Color(0xFFFAFBF9L).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFEEF2EEL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFEEF2EEL).value.toLong(), // surfaceBase
+                    Color(0xFFEEF2EEL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFAFBF9L).value.toLong(), // surfaceCard
+                    Color(0xFFFAFBF9L).value.toLong(), // surfaceDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceElevated
+                    Color(0xCCF8FAF7L).value.toLong(), // surfaceGlass
+                    Color(0x1A101C17L).value.toLong(), // surfaceGlassBorder
+                    Color(0xE0FFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x1A101C17L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFEEF2EEL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFAFBF9L).value.toLong(), // surfaceHudCard
+                    Color(0xFF101C17L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFAFBF9L).value.toLong(), // surfacePrimary
+                    Color(0x660B1410L).value.toLong(), // surfaceScrim
+                    Color(0xFFE2E8E2L).value.toLong(), // surfaceSunken
+                    Color(0x14101C17L).value.toLong(), // borderAtlasSubtle
+                    Color(0x2E101C17L).value.toLong(), // borderControl
+                    Color(0xFF0B7553L).value.toLong(), // borderFocus
+                    Color(0x14101C17L).value.toLong(), // borderSeparator
+                    Color(0x2E101C17L).value.toLong(), // borderStrong
+                    Color(0x14101C17L).value.toLong(), // borderSubtle
+                    Color(0xFF8D9E95L).value.toLong(), // inkDisabled
+                    Color(0xFFFAFBF9L).value.toLong(), // inkInverse
+                    Color(0xFF53655DL).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF101C17L).value.toLong(), // inkPrimary
+                    Color(0xFF3F534AL).value.toLong(), // inkSecondary
+                    Color(0xFF53655DL).value.toLong(), // inkTertiary
+                    Color(0xFFA8590AL).value.toLong(), // accentAmber
+                    Color(0xFFA8590AL).value.toLong(), // accentAmberBorder
+                    Color(0xFF101C17L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF0B7553L).value.toLong(), // accentCorridor
+                    Color(0xEBC85A17L).value.toLong(), // accentFogFrontier
+                    Color(0x38D46522L).value.toLong(), // accentFogGlow
+                    Color(0xFF0B7553L).value.toLong(), // accentPrimary
+                    Color(0xFF085C41L).value.toLong(), // accentPrimaryPressed
+                    Color(0x1F0B7553L).value.toLong(), // accentPrimarySoft
+                    Color(0x1F0B7553L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF0B7553L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xBF5C7369L).value.toLong(), // accentRouteAlt
+                    Color(0xF2FAFBF9L).value.toLong(), // accentRouteCasing
+                    Color(0xFF0B7553L).value.toLong(), // accentRoutePrimary
+                    Color(0xFFB84E14L).value.toLong(), // accentSecondary
+                    Color(0x21B84E14L).value.toLong(), // accentSecondarySoft
+                    Color(0xFFBE2532L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFBE2532L).value.toLong(), // statusDanger
+                    Color(0x1FBE2532L).value.toLong(), // statusDangerSoft
+                    Color(0xFF0B7553L).value.toLong(), // statusOk
+                    Color(0x1F0B7553L).value.toLong(), // statusOkSoft
+                    Color(0xFFA8590AL).value.toLong(), // statusWarn
+                    Color(0x21A8590AL).value.toLong(), // statusWarnSoft
+                    Color(0xFFBE2532L).value.toLong(), // hudClimbHigh
+                    Color(0xFF0B7553L).value.toLong(), // hudClimbLow
+                    Color(0xFFA8590AL).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF0B7553L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFFB84E14L).value.toLong(), // hudMetricAccent
+                    Color(0xFFBE2532L).value.toLong(), // hudTimerAccent
+                    Color(0xFFBE2532L).value.toLong(), // hudTimerRed
+                    Color(0xFF0B7553L).value.toLong(), // wearOk
+                    Color(0x1F0B7553L).value.toLong(), // wearOkTint
+                    Color(0xFFBE2532L).value.toLong(), // wearOverdue
+                    Color(0x1FBE2532L).value.toLong(), // wearOverdueTint
+                    Color(0xFFA8590AL).value.toLong(), // wearSoon
+                    Color(0x21A8590AL).value.toLong(), // wearSoonTint
+                    Color(0xFFA8B7ACL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFDEE4DCL).value.toLong(), // mapBuilding
+                    Color(0xFFC5CFC2L).value.toLong(), // mapBuildingOutline
+                    Color(0x947B8E82L).value.toLong(), // mapContour
+                    Color(0xFF0B7553L).value.toLong(), // mapCorridorStroke
+                    Color(0xE60B7553L).value.toLong(), // mapCycleway
+                    Color(0xA8C5D0C9L).value.toLong(), // mapFog
+                    Color(0xA8C5D0C9L).value.toLong(), // mapFogFill
+                    Color(0xEBC85A17L).value.toLong(), // mapFogFrontier
+                    Color(0xFFC2D9C4L).value.toLong(), // mapForest
+                    Color(0x38D46522L).value.toLong(), // mapFrontierHalo
+                    Color(0xEBC85A17L).value.toLong(), // mapFrontierStroke
+                    Color(0xFFDDECD9L).value.toLong(), // mapGrass
+                    Color(0xFFEFF2EDL).value.toLong(), // mapGround
+                    Color(0xEBEFF2EDL).value.toLong(), // mapLabelHalo
+                    Color(0xFF0B6244L).value.toLong(), // mapLabelPark
+                    Color(0xFF101C17L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF3F534AL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF384C43L).value.toLong(), // mapLabelTransit
+                    Color(0xFF124D6EL).value.toLong(), // mapLabelWater
+                    Color(0xFFEFF2EDL).value.toLong(), // mapLand
+                    Color(0xFFE1E7DFL).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFE7ECE5L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFD6E6D7L).value.toLong(), // mapPark
+                    Color(0xFF7F9486L).value.toLong(), // mapPath
+                    Color(0xFFFAFBF9L).value.toLong(), // mapPinBorder
+                    Color(0xFF0B7553L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF0B7553L).value.toLong(), // mapPlannedRoute
+                    Color(0x290B7553L).value.toLong(), // mapPrivacyZone
+                    Color(0xFF96A59BL).value.toLong(), // mapRail
+                    Color(0x947B8E82L).value.toLong(), // mapReliefContour
+                    Color(0x47FAFCF8L).value.toLong(), // mapReliefHighlight
+                    Color(0x2B45584CL).value.toLong(), // mapReliefShadow
+                    Color(0x24B8C7BCL).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFD2DCD4L).value.toLong(), // mapRoadCasing
+                    Color(0xFFFAFBFAL).value.toLong(), // mapRoadFill
+                    Color(0xFFFAFBFAL).value.toLong(), // mapRoadMajor
+                    Color(0xFFF4F6F3L).value.toLong(), // mapRoadMinor
+                    Color(0xFFDCE3DBL).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFAFBFAL).value.toLong(), // mapRoadMotorway
+                    Color(0xFFC4D0C7L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFAFBFAL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFCBD6CDL).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFEFF2EDL).value.toLong(), // mapRoadService
+                    Color(0xF2FAFBF9L).value.toLong(), // mapRouteCasing
+                    Color(0xFF0B7553L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF0B7553L).value.toLong(), // mapRouteStroke
+                    Color(0xFFEBE8DCL).value.toLong(), // mapSand
+                    Color(0xFF101C17L).value.toLong(), // mapTrack
+                    Color(0xFF101C17L).value.toLong(), // mapTrackActive
+                    Color(0xFFBDD7E6L).value.toLong(), // mapWater
+                    Color(0xFF7BA8C4L).value.toLong(), // mapWaterStroke
+                ),
+            ),
+            metrics = TvMetricTokens.Standard,
+            typography = TvTypographyTokens.Standard,
+            elevation = TvElevationTokens(
+                dock = TvElevationSpec(
+                    figmaStyle = "Elevation/Dock",
+                    elevation = 8.0.dp,
+                    shadowOpacity = 0.11f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                floatingControl = TvElevationSpec(
+                    figmaStyle = "Elevation/FloatingControl",
+                    elevation = 6.0.dp,
+                    shadowOpacity = 0.09f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                cardSubtle = TvElevationSpec(
+                    figmaStyle = "Elevation/CardSubtle",
+                    elevation = 2.0.dp,
+                    shadowOpacity = 0.05f,
+                    sunlightBorderWidth = 1.0.dp,
+                ),
+            ),
+            mapFog = TvMapFogTokens(
+                fog = Color(0xA8C5D0C9L),
+                fogHex = "#C5D0C9A8",
+                fogHexRgb = "#C5D0C9",
+                fogAlpha = 0.658824f,
+                privacyZone = Color(0x290B7553L),
+                privacyZoneHex = "#0B755329",
+                privacyZoneAlpha = 0.160784f,
+                routeHighlight = Color(0xFF0B7553L),
+                corridorStroke = Color(0xFF0B7553L),
+                ground = Color(0xFFEFF2EDL),
+                groundHex = "#EFF2ED",
+                landuseResidential = Color(0xFFE7ECE5L),
+                landuseResidentialHex = "#E7ECE5",
+                landuseIndustrial = Color(0xFFE1E7DFL),
+                landuseIndustrialHex = "#E1E7DF",
+                forest = Color(0xFFC2D9C4L),
+                forestHex = "#C2D9C4",
+                park = Color(0xFFD6E6D7L),
+                parkHex = "#D6E6D7",
+                grass = Color(0xFFDDECD9L),
+                grassHex = "#DDECD9",
+                sand = Color(0xFFEBE8DCL),
+                sandHex = "#EBE8DC",
+                water = Color(0xFFBDD7E6L),
+                waterHex = "#BDD7E6",
+                waterStroke = Color(0xFF7BA8C4L),
+                waterStrokeHex = "#7BA8C4",
+                building = Color(0xFFDEE4DCL),
+                buildingHex = "#DEE4DC",
+                buildingOutline = Color(0xFFC5CFC2L),
+                buildingOutlineHex = "#C5CFC2",
+                buildingOutlineAlpha = 1.000000f,
+                roadMotorway = Color(0xFFFAFBFAL),
+                roadMotorwayHex = "#FAFBFA",
+                roadMotorwayCasing = Color(0xFFC4D0C7L),
+                roadMotorwayCasingHex = "#C4D0C7",
+                roadPrimary = Color(0xFFFAFBFAL),
+                roadPrimaryHex = "#FAFBFA",
+                roadPrimaryCasing = Color(0xFFCBD6CDL),
+                roadPrimaryCasingHex = "#CBD6CD",
+                roadFill = Color(0xFFFAFBFAL),
+                roadFillHex = "#FAFBFA",
+                roadCasing = Color(0xFFD2DCD4L),
+                roadCasingHex = "#D2DCD4",
+                roadMinor = Color(0xFFF4F6F3L),
+                roadMinorHex = "#F4F6F3",
+                roadMinorCasing = Color(0xFFDCE3DBL),
+                roadMinorCasingHex = "#DCE3DB",
+                roadService = Color(0xBFEFF2EDL),
+                roadServiceHex = "#EFF2ED",
+                roadServiceAlpha = 0.749020f,
+                path = Color(0xFF7F9486L),
+                pathHex = "#7F9486",
+                cycleway = Color(0xE60B7553L),
+                cyclewayHex = "#0B7553",
+                cyclewayAlpha = 0.901961f,
+                rail = Color(0xFF96A59BL),
+                railHex = "#96A59B",
+                bridgeCasing = Color(0xFFA8B7ACL),
+                bridgeCasingHex = "#A8B7AC",
+                contour = Color(0x947B8E82L),
+                contourHexRgb = "#7B8E82",
+                contourAlpha = 0.580392f,
+                labelPrimary = Color(0xFF101C17L),
+                labelPrimaryHex = "#101C17",
+                labelSecondary = Color(0xFF3F534AL),
+                labelSecondaryHex = "#3F534A",
+                labelHalo = Color(0xEBEFF2EDL),
+                labelHaloHex = "#EFF2ED",
+                labelHaloAlpha = 0.921569f,
+                labelWater = Color(0xFF124D6EL),
+                labelWaterHex = "#124D6E",
+                labelPark = Color(0xFF0B6244L),
+                labelParkHex = "#0B6244",
+                labelTransit = Color(0xFF384C43L),
+                labelTransitHex = "#384C43",
+                frontierStroke = Color(0xEBC85A17L),
+                frontierStrokeHex = "#C85A17",
+                frontierStrokeAlpha = 0.921569f,
+                frontierHalo = Color(0x38D46522L),
+                frontierHaloHex = "#D4652238",
+                frontierHaloAlpha = 0.219608f,
+                reliefShadow = Color(0x2B45584CL),
+                reliefShadowHex = "#45584C",
+                reliefShadowAlpha = 0.168627f,
+                reliefHighlight = Color(0x47FAFCF8L),
+                reliefHighlightHex = "#FAFCF8",
+                reliefHighlightAlpha = 0.278431f,
+                reliefTintHigh = Color(0x24B8C7BCL),
+                reliefTintHighHex = "#B8C7BC",
+                reliefTintHighAlpha = 0.141176f,
+                track = Color(0xFF101C17L),
+                trackHex = "#101C17",
+                plannedRoute = Color(0xFF0B7553L),
+                plannedRouteHex = "#0B7553",
+                routeCasing = Color(0xF2FAFBF9L),
+                routeCasingHex = "#FAFBF9",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xBF5C7369L),
+                routeAltHex = "#5C7369",
+                routeAltAlpha = 0.749020f,
+                pinFill = Color(0xFF0B7553L),
+                pinFillHex = "#0B7553",
+                pinInk = Color(0xFFFFFFFFL),
+                pinInkHex = "#FFFFFF",
+                pinBorder = Color(0xFFFAFBF9L),
+                pinBorderHex = "#FAFBF9",
+                hexInteriorOpacity = 0.0f,
+                routeWidth = 5.5f,
+                routeCasingWidth = 10.0f,
+                routeSolid = true,
+            ),
+            preset = TvVisualPreset.ALPINE,
+            isDarkAppearance = false,
+        )
+
+        val AlpineDark = TvTheme(
+            mode = TvThemeMode.AtlasDark,
+            colors = TvColorTokens(
+                longArrayOf(
+                    Color(0xFF11151EL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFF090B10L).value.toLong(), // surfaceAtlasDock
+                    Color(0xFF090B10L).value.toLong(), // surfaceBase
+                    Color(0xFF090B10L).value.toLong(), // surfaceCanvas
+                    Color(0xFF11151EL).value.toLong(), // surfaceCard
+                    Color(0xFF11151EL).value.toLong(), // surfaceDock
+                    Color(0xFF181E2AL).value.toLong(), // surfaceElevated
+                    Color(0xC711151EL).value.toLong(), // surfaceGlass
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassBorder
+                    Color(0x2EFFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassStroke
+                    Color(0xFF090B10L).value.toLong(), // surfaceHudBase
+                    Color(0xFF11151EL).value.toLong(), // surfaceHudCard
+                    Color(0xFFF3F6FAL).value.toLong(), // surfaceInversePill
+                    Color(0xFF11151EL).value.toLong(), // surfacePrimary
+                    Color(0xA3020408L).value.toLong(), // surfaceScrim
+                    Color(0xFF0D1017L).value.toLong(), // surfaceSunken
+                    Color(0x12FFFFFFL).value.toLong(), // borderAtlasSubtle
+                    Color(0x29FFFFFFL).value.toLong(), // borderControl
+                    Color(0xFF4F95FFL).value.toLong(), // borderFocus
+                    Color(0x12FFFFFFL).value.toLong(), // borderSeparator
+                    Color(0x29FFFFFFL).value.toLong(), // borderStrong
+                    Color(0x12FFFFFFL).value.toLong(), // borderSubtle
+                    Color(0xFF4E586BL).value.toLong(), // inkDisabled
+                    Color(0xFF090B10L).value.toLong(), // inkInverse
+                    Color(0xFF8591A6L).value.toLong(), // inkMuted
+                    Color(0xFF061021L).value.toLong(), // inkOnAccent
+                    Color(0xFFF3F6FAL).value.toLong(), // inkPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // inkSecondary
+                    Color(0xFF8591A6L).value.toLong(), // inkTertiary
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmber
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmberBorder
+                    Color(0xFF090B10L).value.toLong(), // accentAmberInk
+                    Color(0xFF2D220DL).value.toLong(), // accentAmberTint
+                    Color(0xFF101E38L).value.toLong(), // accentCobaltTint
+                    Color(0xFF4F95FFL).value.toLong(), // accentCorridor
+                    Color(0xE62DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
+                    Color(0xFF4F95FFL).value.toLong(), // accentPrimary
+                    Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
+                    Color(0x264F95FFL).value.toLong(), // accentPrimarySoft
+                    Color(0x264F95FFL).value.toLong(), // accentPrimaryTint
+                    Color(0xFF34D399L).value.toLong(), // accentRecordGreen
+                    Color(0xFF0F2921L).value.toLong(), // accentRecordGreenTint
+                    Color(0xBF647896L).value.toLong(), // accentRouteAlt
+                    Color(0xF2090B10L).value.toLong(), // accentRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // accentRoutePrimary
+                    Color(0xFF2DD4BFL).value.toLong(), // accentSecondary
+                    Color(0x242DD4BFL).value.toLong(), // accentSecondarySoft
+                    Color(0xFFFB7185L).value.toLong(), // accentTimerRed
+                    Color(0xFF32151CL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFFB7185L).value.toLong(), // statusDanger
+                    Color(0x26FB7185L).value.toLong(), // statusDangerSoft
+                    Color(0xFF34D399L).value.toLong(), // statusOk
+                    Color(0x2434D399L).value.toLong(), // statusOkSoft
+                    Color(0xFFFBBF24L).value.toLong(), // statusWarn
+                    Color(0x26FBBF24L).value.toLong(), // statusWarnSoft
+                    Color(0xFFFB7185L).value.toLong(), // hudClimbHigh
+                    Color(0xFF4F95FFL).value.toLong(), // hudClimbLow
+                    Color(0xFFFBBF24L).value.toLong(), // hudClimbMed
+                    Color(0xFF061021L).value.toLong(), // hudManeuverArrow
+                    Color(0xFF4F95FFL).value.toLong(), // hudManeuverBg
+                    Color(0xFF061021L).value.toLong(), // hudManeuverInk
+                    Color(0xFF2DD4BFL).value.toLong(), // hudMetricAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerRed
+                    Color(0xFF34D399L).value.toLong(), // wearOk
+                    Color(0x2434D399L).value.toLong(), // wearOkTint
+                    Color(0xFFFB7185L).value.toLong(), // wearOverdue
+                    Color(0x26FB7185L).value.toLong(), // wearOverdueTint
+                    Color(0xFFFBBF24L).value.toLong(), // wearSoon
+                    Color(0x26FBBF24L).value.toLong(), // wearSoonTint
+                    Color(0xFF06080EL).value.toLong(), // mapBridgeCasing
+                    Color(0xFF161C27L).value.toLong(), // mapBuilding
+                    Color(0xA6263042L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
+                    Color(0xB32DD4BFL).value.toLong(), // mapCycleway
+                    Color(0xC204060AL).value.toLong(), // mapFog
+                    Color(0xC204060AL).value.toLong(), // mapFogFill
+                    Color(0xE62DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xFF0F1C18L).value.toLong(), // mapForest
+                    Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
+                    Color(0xE62DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xFF13241FL).value.toLong(), // mapGrass
+                    Color(0xFF0E121AL).value.toLong(), // mapGround
+                    Color(0xEB090B10L).value.toLong(), // mapLabelHalo
+                    Color(0xFF5ED4A8L).value.toLong(), // mapLabelPark
+                    Color(0xFFE6ECF5L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // mapLabelSecondary
+                    Color(0xFFA6B4C9L).value.toLong(), // mapLabelTransit
+                    Color(0xFF76BCEFL).value.toLong(), // mapLabelWater
+                    Color(0xFF0E121AL).value.toLong(), // mapLand
+                    Color(0xFF10141DL).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFF111620L).value.toLong(), // mapLanduseResidential
+                    Color(0xFF12211DL).value.toLong(), // mapPark
+                    Color(0xFF2C3A48L).value.toLong(), // mapPath
+                    Color(0xFF090B10L).value.toLong(), // mapPinBorder
+                    Color(0xFF4F95FFL).value.toLong(), // mapPinFill
+                    Color(0xFF061021L).value.toLong(), // mapPinInk
+                    Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
+                    Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
+                    Color(0xFF2B3548L).value.toLong(), // mapRail
+                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0x24475D85L).value.toLong(), // mapReliefHighlight
+                    Color(0x52020408L).value.toLong(), // mapReliefShadow
+                    Color(0x2423324DL).value.toLong(), // mapReliefTintHigh
+                    Color(0xFF090B10L).value.toLong(), // mapRoadCasing
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadFill
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadMajor
+                    Color(0xFF1A202DL).value.toLong(), // mapRoadMinor
+                    Color(0xFF0C1018L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFF2E384DL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF0B0F17L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFF2A3447L).value.toLong(), // mapRoadPrimary
+                    Color(0xFF090B10L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xB0151A26L).value.toLong(), // mapRoadService
+                    Color(0xF2090B10L).value.toLong(), // mapRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteHighlight
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteStroke
+                    Color(0xFF1A1E26L).value.toLong(), // mapSand
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrack
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrackActive
+                    Color(0xFF0D1C2EL).value.toLong(), // mapWater
+                    Color(0xFF1B3654L).value.toLong(), // mapWaterStroke
+                ),
+            ),
+            metrics = TvMetricTokens.Standard,
+            typography = TvTypographyTokens.Standard,
+            elevation = TvElevationTokens(
+                dock = TvElevationSpec(
+                    figmaStyle = "Elevation/Dock",
+                    elevation = 8.0.dp,
+                    shadowOpacity = 0.48f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                floatingControl = TvElevationSpec(
+                    figmaStyle = "Elevation/FloatingControl",
+                    elevation = 6.0.dp,
+                    shadowOpacity = 0.42f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                cardSubtle = TvElevationSpec(
+                    figmaStyle = "Elevation/CardSubtle",
+                    elevation = 2.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 1.0.dp,
+                ),
+            ),
+            mapFog = TvMapFogTokens(
+                fog = Color(0xC204060AL),
+                fogHex = "#04060AC2",
+                fogHexRgb = "#04060A",
+                fogAlpha = 0.760784f,
                 privacyZone = Color(0x2E2DD4BFL),
                 privacyZoneHex = "#2DD4BF2E",
                 privacyZoneAlpha = 0.180392f,
-                routeHighlight = Color(0xFFFF3B8BL),
-                corridorStroke = Color(0xFFD91B68L),
-                ground = Color(0xFF0F1522L),
-                groundHex = "#0F1522",
-                landuseResidential = Color(0xFF131B2BL),
-                landuseResidentialHex = "#131B2B",
-                landuseIndustrial = Color(0xFF111826L),
-                landuseIndustrialHex = "#111826",
-                forest = Color(0xFF112721L),
-                forestHex = "#112721",
-                park = Color(0xFF163029L),
-                parkHex = "#163029",
-                grass = Color(0xFF18352EL),
-                grassHex = "#18352E",
-                sand = Color(0xFF1E222BL),
-                sandHex = "#1E222B",
-                water = Color(0xFF0D2A4AL),
-                waterHex = "#0D2A4A",
-                waterStroke = Color(0xFF1E4C78L),
-                waterStrokeHex = "#1E4C78",
-                building = Color(0xFF1A2336L),
-                buildingHex = "#1A2336",
-                buildingOutline = Color(0xA627334DL),
-                buildingOutlineHex = "#27334D",
+                routeHighlight = Color(0xFF5CA0FFL),
+                corridorStroke = Color(0xFF4F95FFL),
+                ground = Color(0xFF0E121AL),
+                groundHex = "#0E121A",
+                landuseResidential = Color(0xFF111620L),
+                landuseResidentialHex = "#111620",
+                landuseIndustrial = Color(0xFF10141DL),
+                landuseIndustrialHex = "#10141D",
+                forest = Color(0xFF0F1C18L),
+                forestHex = "#0F1C18",
+                park = Color(0xFF12211DL),
+                parkHex = "#12211D",
+                grass = Color(0xFF13241FL),
+                grassHex = "#13241F",
+                sand = Color(0xFF1A1E26L),
+                sandHex = "#1A1E26",
+                water = Color(0xFF0D1C2EL),
+                waterHex = "#0D1C2E",
+                waterStroke = Color(0xFF1B3654L),
+                waterStrokeHex = "#1B3654",
+                building = Color(0xFF161C27L),
+                buildingHex = "#161C27",
+                buildingOutline = Color(0xA6263042L),
+                buildingOutlineHex = "#263042",
                 buildingOutlineAlpha = 0.650980f,
-                roadMotorway = Color(0xFF455676L),
-                roadMotorwayHex = "#455676",
-                roadMotorwayCasing = Color(0xFF0A0F1AL),
-                roadMotorwayCasingHex = "#0A0F1A",
-                roadPrimary = Color(0xFF374766L),
-                roadPrimaryHex = "#374766",
-                roadPrimaryCasing = Color(0xFF0C111DL),
-                roadPrimaryCasingHex = "#0C111D",
-                roadFill = Color(0xFF242F45L),
-                roadFillHex = "#242F45",
-                roadCasing = Color(0xFF0E1421L),
-                roadCasingHex = "#0E1421",
-                roadMinor = Color(0xFF1C2537L),
-                roadMinorHex = "#1C2537",
-                roadMinorCasing = Color(0xFF111826L),
-                roadMinorCasingHex = "#111826",
-                roadService = Color(0xB0161E2EL),
-                roadServiceHex = "#161E2E",
+                roadMotorway = Color(0xFF2E384DL),
+                roadMotorwayHex = "#2E384D",
+                roadMotorwayCasing = Color(0xFF0B0F17L),
+                roadMotorwayCasingHex = "#0B0F17",
+                roadPrimary = Color(0xFF2A3447L),
+                roadPrimaryHex = "#2A3447",
+                roadPrimaryCasing = Color(0xFF090B10L),
+                roadPrimaryCasingHex = "#090B10",
+                roadFill = Color(0xFF252D3DL),
+                roadFillHex = "#252D3D",
+                roadCasing = Color(0xFF090B10L),
+                roadCasingHex = "#090B10",
+                roadMinor = Color(0xFF1A202DL),
+                roadMinorHex = "#1A202D",
+                roadMinorCasing = Color(0xFF0C1018L),
+                roadMinorCasingHex = "#0C1018",
+                roadService = Color(0xB0151A26L),
+                roadServiceHex = "#151A26",
                 roadServiceAlpha = 0.690196f,
-                path = Color(0xFF2D404EL),
-                pathHex = "#2D404E",
-                cycleway = Color(0xFF2DD4BFL),
+                path = Color(0xFF2C3A48L),
+                pathHex = "#2C3A48",
+                cycleway = Color(0xB32DD4BFL),
                 cyclewayHex = "#2DD4BF",
-                rail = Color(0xFF2C364AL),
-                railHex = "#2C364A",
-                bridgeCasing = Color(0xFF070B13L),
-                bridgeCasingHex = "#070B13",
-                contour = Color(0x80283750L),
-                contourHexRgb = "#283750",
-                contourAlpha = 0.501961f,
-                labelPrimary = Color(0xFFDCE4F2L),
-                labelPrimaryHex = "#DCE4F2",
-                labelSecondary = Color(0xFF8E9CB5L),
-                labelSecondaryHex = "#8E9CB5",
-                labelHalo = Color(0xEB0B101BL),
-                labelHaloHex = "#0B101B",
+                cyclewayAlpha = 0.701961f,
+                rail = Color(0xFF2B3548L),
+                railHex = "#2B3548",
+                bridgeCasing = Color(0xFF06080EL),
+                bridgeCasingHex = "#06080E",
+                contour = Color(0x8C334563L),
+                contourHexRgb = "#334563",
+                contourAlpha = 0.549020f,
+                labelPrimary = Color(0xFFE6ECF5L),
+                labelPrimaryHex = "#E6ECF5",
+                labelSecondary = Color(0xFF9AA5B8L),
+                labelSecondaryHex = "#9AA5B8",
+                labelHalo = Color(0xEB090B10L),
+                labelHaloHex = "#090B10",
                 labelHaloAlpha = 0.921569f,
-                labelWater = Color(0xFF7AC2F5L),
-                labelWaterHex = "#7AC2F5",
-                labelPark = Color(0xFF66C296L),
-                labelParkHex = "#66C296",
-                labelTransit = Color(0xFFA4B3CCL),
-                labelTransitHex = "#A4B3CC",
-                frontierStroke = Color(0xFFF5A623L),
-                frontierStrokeHex = "#F5A623",
-                frontierHalo = Color(0x2EF5A623L),
-                frontierHaloHex = "#F5A6232E",
-                frontierHaloAlpha = 0.180392f,
-                track = Color(0xFF38BDF8L),
-                trackHex = "#38BDF8",
-                plannedRoute = Color(0xFFFF3B8BL),
-                plannedRouteHex = "#FF3B8B",
-                routeCasing = Color(0xFF0A0D14L),
-                routeCasingHex = "#0A0D14",
-                pinFill = Color(0xFFD91B68L),
-                pinFillHex = "#D91B68",
-                pinInk = Color(0xFFFFFFFFL),
-                pinInkHex = "#FFFFFF",
-                pinBorder = Color(0xFF0D111AL),
-                pinBorderHex = "#0D111A",
+                labelWater = Color(0xFF76BCEFL),
+                labelWaterHex = "#76BCEF",
+                labelPark = Color(0xFF5ED4A8L),
+                labelParkHex = "#5ED4A8",
+                labelTransit = Color(0xFFA6B4C9L),
+                labelTransitHex = "#A6B4C9",
+                frontierStroke = Color(0xE62DD4BFL),
+                frontierStrokeHex = "#2DD4BF",
+                frontierStrokeAlpha = 0.901961f,
+                frontierHalo = Color(0x3D2DD4BFL),
+                frontierHaloHex = "#2DD4BF3D",
+                frontierHaloAlpha = 0.239216f,
+                reliefShadow = Color(0x52020408L),
+                reliefShadowHex = "#020408",
+                reliefShadowAlpha = 0.321569f,
+                reliefHighlight = Color(0x24475D85L),
+                reliefHighlightHex = "#475D85",
+                reliefHighlightAlpha = 0.141176f,
+                reliefTintHigh = Color(0x2423324DL),
+                reliefTintHighHex = "#23324D",
+                reliefTintHighAlpha = 0.141176f,
+                track = Color(0xFFF3F6FAL),
+                trackHex = "#F3F6FA",
+                plannedRoute = Color(0xFF5CA0FFL),
+                plannedRouteHex = "#5CA0FF",
+                routeCasing = Color(0xF2090B10L),
+                routeCasingHex = "#090B10",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xBF647896L),
+                routeAltHex = "#647896",
+                routeAltAlpha = 0.749020f,
+                pinFill = Color(0xFF4F95FFL),
+                pinFillHex = "#4F95FF",
+                pinInk = Color(0xFF061021L),
+                pinInkHex = "#061021",
+                pinBorder = Color(0xFF090B10L),
+                pinBorderHex = "#090B10",
                 hexInteriorOpacity = 0.0f,
                 routeWidth = 5.5f,
-                routeCasingWidth = 9.0f,
+                routeCasingWidth = 10.0f,
                 routeSolid = true,
             ),
-            preset = TvVisualPreset.VICE,
+            preset = TvVisualPreset.ALPINE,
             isDarkAppearance = true,
         )
 
-        val Cube: TvTheme get() = CubeLight
-        val Horizon: TvTheme get() = HorizonLight
-        val Vice: TvTheme get() = ViceDark
+        val AlpineSunlightHud = TvTheme(
+            mode = TvThemeMode.SunlightHud,
+            colors = TvColorTokens(
+                longArrayOf(
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceDock
+                    Color(0xFFF2F4F8L).value.toLong(), // surfaceElevated
+                    Color(0xFAFFFFFFL).value.toLong(), // surfaceGlass
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassBorder
+                    Color(0x00FFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudCard
+                    Color(0xFF000000L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
+                    Color(0x8C000000L).value.toLong(), // surfaceScrim
+                    Color(0xFFEEF1F6L).value.toLong(), // surfaceSunken
+                    Color(0x2E000000L).value.toLong(), // borderAtlasSubtle
+                    Color(0xFF000000L).value.toLong(), // borderControl
+                    Color(0xFF002A80L).value.toLong(), // borderFocus
+                    Color(0x2E000000L).value.toLong(), // borderSeparator
+                    Color(0xFF000000L).value.toLong(), // borderStrong
+                    Color(0x2E000000L).value.toLong(), // borderSubtle
+                    Color(0xFF6B7280L).value.toLong(), // inkDisabled
+                    Color(0xFFFFFFFFL).value.toLong(), // inkInverse
+                    Color(0xFF2D3542L).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF000000L).value.toLong(), // inkPrimary
+                    Color(0xFF1E242EL).value.toLong(), // inkSecondary
+                    Color(0xFF2D3542L).value.toLong(), // inkTertiary
+                    Color(0xFF7C3F00L).value.toLong(), // accentAmber
+                    Color(0xFF000000L).value.toLong(), // accentAmberBorder
+                    Color(0xFF000000L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF002A80L).value.toLong(), // accentCorridor
+                    Color(0xFF002A80L).value.toLong(), // accentFogFrontier
+                    Color(0x2E002A80L).value.toLong(), // accentFogGlow
+                    Color(0xFF002A80L).value.toLong(), // accentPrimary
+                    Color(0xFF001C59L).value.toLong(), // accentPrimaryPressed
+                    Color(0x24002A80L).value.toLong(), // accentPrimarySoft
+                    Color(0x24002A80L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF004D33L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xE6374151L).value.toLong(), // accentRouteAlt
+                    Color(0xFFFFFFFFL).value.toLong(), // accentRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // accentRoutePrimary
+                    Color(0xFF9A3400L).value.toLong(), // accentSecondary
+                    Color(0x249A3400L).value.toLong(), // accentSecondarySoft
+                    Color(0xFF7A0012L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFF7A0012L).value.toLong(), // statusDanger
+                    Color(0x247A0012L).value.toLong(), // statusDangerSoft
+                    Color(0xFF004D33L).value.toLong(), // statusOk
+                    Color(0x24004D33L).value.toLong(), // statusOkSoft
+                    Color(0xFF7C3F00L).value.toLong(), // statusWarn
+                    Color(0x267C3F00L).value.toLong(), // statusWarnSoft
+                    Color(0xFF7A0012L).value.toLong(), // hudClimbHigh
+                    Color(0xFF002A80L).value.toLong(), // hudClimbLow
+                    Color(0xFF7C3F00L).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF002A80L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFF9A3400L).value.toLong(), // hudMetricAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerRed
+                    Color(0xFF004D33L).value.toLong(), // wearOk
+                    Color(0x24004D33L).value.toLong(), // wearOkTint
+                    Color(0xFF7A0012L).value.toLong(), // wearOverdue
+                    Color(0x247A0012L).value.toLong(), // wearOverdueTint
+                    Color(0xFF7C3F00L).value.toLong(), // wearSoon
+                    Color(0x267C3F00L).value.toLong(), // wearSoonTint
+                    Color(0xFF64748BL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFD8DFE8L).value.toLong(), // mapBuilding
+                    Color(0xFFAEB9C7L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C6B7280L).value.toLong(), // mapContour
+                    Color(0xFF002A80L).value.toLong(), // mapCorridorStroke
+                    Color(0xFF004D33L).value.toLong(), // mapCycleway
+                    Color(0x94D5DCE6L).value.toLong(), // mapFog
+                    Color(0x94D5DCE6L).value.toLong(), // mapFogFill
+                    Color(0xFF002A80L).value.toLong(), // mapFogFrontier
+                    Color(0xFFC8DFC9L).value.toLong(), // mapForest
+                    Color(0x2E002A80L).value.toLong(), // mapFrontierHalo
+                    Color(0xFF002A80L).value.toLong(), // mapFrontierStroke
+                    Color(0xFFE2F0E2L).value.toLong(), // mapGrass
+                    Color(0xFFF7F8FAL).value.toLong(), // mapGround
+                    Color(0xF5FFFFFFL).value.toLong(), // mapLabelHalo
+                    Color(0xFF004D33L).value.toLong(), // mapLabelPark
+                    Color(0xFF000000L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelTransit
+                    Color(0xFF003D73L).value.toLong(), // mapLabelWater
+                    Color(0xFFF7F8FAL).value.toLong(), // mapLand
+                    Color(0xFFE8ECF2L).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFEFF2F6L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFDCEBDCL).value.toLong(), // mapPark
+                    Color(0xFF6B7280L).value.toLong(), // mapPath
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
+                    Color(0xFF002A80L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF002A80L).value.toLong(), // mapPlannedRoute
+                    Color(0x29004D33L).value.toLong(), // mapPrivacyZone
+                    Color(0xFF7B8594L).value.toLong(), // mapRail
+                    Color(0x8C6B7280L).value.toLong(), // mapReliefContour
+                    Color(0x4DFFFFFFL).value.toLong(), // mapReliefHighlight
+                    Color(0x24374151L).value.toLong(), // mapReliefShadow
+                    Color(0x1ACBD5E1L).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFB4BFCDL).value.toLong(), // mapRoadCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMajor
+                    Color(0xFFE5E9F0L).value.toLong(), // mapRoadMinor
+                    Color(0xFFC2CBD6L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF94A3B8L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFA3B1C2L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFEEF1F6L).value.toLong(), // mapRoadService
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF002A80L).value.toLong(), // mapRouteStroke
+                    Color(0xFFF0EFE7L).value.toLong(), // mapSand
+                    Color(0xFF000000L).value.toLong(), // mapTrack
+                    Color(0xFF000000L).value.toLong(), // mapTrackActive
+                    Color(0xFFB3D4F0L).value.toLong(), // mapWater
+                    Color(0xFF79B4E2L).value.toLong(), // mapWaterStroke
+                ),
+            ),
+            metrics = TvMetricTokens.Standard,
+            typography = TvTypographyTokens.Standard,
+            elevation = TvElevationTokens(
+                dock = TvElevationSpec(
+                    figmaStyle = "Elevation/Dock",
+                    elevation = 8.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                floatingControl = TvElevationSpec(
+                    figmaStyle = "Elevation/FloatingControl",
+                    elevation = 6.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                cardSubtle = TvElevationSpec(
+                    figmaStyle = "Elevation/CardSubtle",
+                    elevation = 2.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 1.0.dp,
+                ),
+            ),
+            mapFog = TvMapFogTokens(
+                fog = Color(0x94D5DCE6L),
+                fogHex = "#D5DCE694",
+                fogHexRgb = "#D5DCE6",
+                fogAlpha = 0.580392f,
+                privacyZone = Color(0x29004D33L),
+                privacyZoneHex = "#004D3329",
+                privacyZoneAlpha = 0.160784f,
+                routeHighlight = Color(0xFF002A80L),
+                corridorStroke = Color(0xFF002A80L),
+                ground = Color(0xFFF7F8FAL),
+                groundHex = "#F7F8FA",
+                landuseResidential = Color(0xFFEFF2F6L),
+                landuseResidentialHex = "#EFF2F6",
+                landuseIndustrial = Color(0xFFE8ECF2L),
+                landuseIndustrialHex = "#E8ECF2",
+                forest = Color(0xFFC8DFC9L),
+                forestHex = "#C8DFC9",
+                park = Color(0xFFDCEBDCL),
+                parkHex = "#DCEBDC",
+                grass = Color(0xFFE2F0E2L),
+                grassHex = "#E2F0E2",
+                sand = Color(0xFFF0EFE7L),
+                sandHex = "#F0EFE7",
+                water = Color(0xFFB3D4F0L),
+                waterHex = "#B3D4F0",
+                waterStroke = Color(0xFF79B4E2L),
+                waterStrokeHex = "#79B4E2",
+                building = Color(0xFFD8DFE8L),
+                buildingHex = "#D8DFE8",
+                buildingOutline = Color(0xFFAEB9C7L),
+                buildingOutlineHex = "#AEB9C7",
+                buildingOutlineAlpha = 1.000000f,
+                roadMotorway = Color(0xFFFFFFFFL),
+                roadMotorwayHex = "#FFFFFF",
+                roadMotorwayCasing = Color(0xFF94A3B8L),
+                roadMotorwayCasingHex = "#94A3B8",
+                roadPrimary = Color(0xFFFFFFFFL),
+                roadPrimaryHex = "#FFFFFF",
+                roadPrimaryCasing = Color(0xFFA3B1C2L),
+                roadPrimaryCasingHex = "#A3B1C2",
+                roadFill = Color(0xFFFFFFFFL),
+                roadFillHex = "#FFFFFF",
+                roadCasing = Color(0xFFB4BFCDL),
+                roadCasingHex = "#B4BFCD",
+                roadMinor = Color(0xFFE5E9F0L),
+                roadMinorHex = "#E5E9F0",
+                roadMinorCasing = Color(0xFFC2CBD6L),
+                roadMinorCasingHex = "#C2CBD6",
+                roadService = Color(0xBFEEF1F6L),
+                roadServiceHex = "#EEF1F6",
+                roadServiceAlpha = 0.749020f,
+                path = Color(0xFF6B7280L),
+                pathHex = "#6B7280",
+                cycleway = Color(0xFF004D33L),
+                cyclewayHex = "#004D33",
+                cyclewayAlpha = 1.000000f,
+                rail = Color(0xFF7B8594L),
+                railHex = "#7B8594",
+                bridgeCasing = Color(0xFF64748BL),
+                bridgeCasingHex = "#64748B",
+                contour = Color(0x8C6B7280L),
+                contourHexRgb = "#6B7280",
+                contourAlpha = 0.549020f,
+                labelPrimary = Color(0xFF000000L),
+                labelPrimaryHex = "#000000",
+                labelSecondary = Color(0xFF1E242EL),
+                labelSecondaryHex = "#1E242E",
+                labelHalo = Color(0xF5FFFFFFL),
+                labelHaloHex = "#FFFFFF",
+                labelHaloAlpha = 0.960784f,
+                labelWater = Color(0xFF003D73L),
+                labelWaterHex = "#003D73",
+                labelPark = Color(0xFF004D33L),
+                labelParkHex = "#004D33",
+                labelTransit = Color(0xFF1E242EL),
+                labelTransitHex = "#1E242E",
+                frontierStroke = Color(0xFF002A80L),
+                frontierStrokeHex = "#002A80",
+                frontierStrokeAlpha = 1.000000f,
+                frontierHalo = Color(0x2E002A80L),
+                frontierHaloHex = "#002A802E",
+                frontierHaloAlpha = 0.180392f,
+                reliefShadow = Color(0x24374151L),
+                reliefShadowHex = "#374151",
+                reliefShadowAlpha = 0.141176f,
+                reliefHighlight = Color(0x4DFFFFFFL),
+                reliefHighlightHex = "#FFFFFF",
+                reliefHighlightAlpha = 0.301961f,
+                reliefTintHigh = Color(0x1ACBD5E1L),
+                reliefTintHighHex = "#CBD5E1",
+                reliefTintHighAlpha = 0.101961f,
+                track = Color(0xFF000000L),
+                trackHex = "#000000",
+                plannedRoute = Color(0xFF002A80L),
+                plannedRouteHex = "#002A80",
+                routeCasing = Color(0xFFFFFFFFL),
+                routeCasingHex = "#FFFFFF",
+                routeCasingAlpha = 1.000000f,
+                routeAlt = Color(0xE6374151L),
+                routeAltHex = "#374151",
+                routeAltAlpha = 0.901961f,
+                pinFill = Color(0xFF002A80L),
+                pinFillHex = "#002A80",
+                pinInk = Color(0xFFFFFFFFL),
+                pinInkHex = "#FFFFFF",
+                pinBorder = Color(0xFFFFFFFFL),
+                pinBorderHex = "#FFFFFF",
+                hexInteriorOpacity = 0.0f,
+                routeWidth = 5.5f,
+                routeCasingWidth = 10.0f,
+                routeSolid = true,
+            ),
+            preset = TvVisualPreset.ALPINE,
+            isDarkAppearance = false,
+        )
+
+        val ObsidianLight = TvTheme(
+            mode = TvThemeMode.AtlasLight,
+            colors = TvColorTokens(
+                longArrayOf(
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceBase
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceElevated
+                    Color(0xC7FFFFFFL).value.toLong(), // surfaceGlass
+                    Color(0x170D1117L).value.toLong(), // surfaceGlassBorder
+                    Color(0xEBFFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x170D1117L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFF5F7FAL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudCard
+                    Color(0xFF0D1117L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
+                    Color(0x5C0D1117L).value.toLong(), // surfaceScrim
+                    Color(0xFFEBF0F5L).value.toLong(), // surfaceSunken
+                    Color(0x120D1117L).value.toLong(), // borderAtlasSubtle
+                    Color(0x290D1117L).value.toLong(), // borderControl
+                    Color(0xFF0052E6L).value.toLong(), // borderFocus
+                    Color(0x120D1117L).value.toLong(), // borderSeparator
+                    Color(0x290D1117L).value.toLong(), // borderStrong
+                    Color(0x120D1117L).value.toLong(), // borderSubtle
+                    Color(0xFF98A2B3L).value.toLong(), // inkDisabled
+                    Color(0xFFFFFFFFL).value.toLong(), // inkInverse
+                    Color(0xFF636D7EL).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF0D1117L).value.toLong(), // inkPrimary
+                    Color(0xFF475467L).value.toLong(), // inkSecondary
+                    Color(0xFF636D7EL).value.toLong(), // inkTertiary
+                    Color(0xFFB25E09L).value.toLong(), // accentAmber
+                    Color(0xFFB25E09L).value.toLong(), // accentAmberBorder
+                    Color(0xFF0D1117L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF0052E6L).value.toLong(), // accentCorridor
+                    Color(0xEBD9531EL).value.toLong(), // accentFogFrontier
+                    Color(0x33E05A22L).value.toLong(), // accentFogGlow
+                    Color(0xFF0052E6L).value.toLong(), // accentPrimary
+                    Color(0xFF003DB8L).value.toLong(), // accentPrimaryPressed
+                    Color(0x1C0052E6L).value.toLong(), // accentPrimarySoft
+                    Color(0x1C0052E6L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF0E7A55L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xB864748BL).value.toLong(), // accentRouteAlt
+                    Color(0xF2FFFFFFL).value.toLong(), // accentRouteCasing
+                    Color(0xFF0052E6L).value.toLong(), // accentRoutePrimary
+                    Color(0xFFC94612L).value.toLong(), // accentSecondary
+                    Color(0x1FC94612L).value.toLong(), // accentSecondarySoft
+                    Color(0xFFC81E32L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFC81E32L).value.toLong(), // statusDanger
+                    Color(0x1FC81E32L).value.toLong(), // statusDangerSoft
+                    Color(0xFF0E7A55L).value.toLong(), // statusOk
+                    Color(0x1F0E7A55L).value.toLong(), // statusOkSoft
+                    Color(0xFFB25E09L).value.toLong(), // statusWarn
+                    Color(0x21B25E09L).value.toLong(), // statusWarnSoft
+                    Color(0xFFC81E32L).value.toLong(), // hudClimbHigh
+                    Color(0xFF0E7A55L).value.toLong(), // hudClimbLow
+                    Color(0xFFB25E09L).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF0052E6L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFFC94612L).value.toLong(), // hudMetricAccent
+                    Color(0xFFC81E32L).value.toLong(), // hudTimerAccent
+                    Color(0xFFC81E32L).value.toLong(), // hudTimerRed
+                    Color(0xFF0E7A55L).value.toLong(), // wearOk
+                    Color(0x1F0E7A55L).value.toLong(), // wearOkTint
+                    Color(0xFFC81E32L).value.toLong(), // wearOverdue
+                    Color(0x1FC81E32L).value.toLong(), // wearOverdueTint
+                    Color(0xFFB25E09L).value.toLong(), // wearSoon
+                    Color(0x21B25E09L).value.toLong(), // wearSoonTint
+                    Color(0xFFB4BFCEL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFE3E8EFL).value.toLong(), // mapBuilding
+                    Color(0xFFCDD5E0L).value.toLong(), // mapBuildingOutline
+                    Color(0x7A8D99AEL).value.toLong(), // mapContour
+                    Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
+                    Color(0xD90E7A55L).value.toLong(), // mapCycleway
+                    Color(0xA3CFD8E4L).value.toLong(), // mapFog
+                    Color(0xA3CFD8E4L).value.toLong(), // mapFogFill
+                    Color(0xEBD9531EL).value.toLong(), // mapFogFrontier
+                    Color(0xFFCBE2D1L).value.toLong(), // mapForest
+                    Color(0x33E05A22L).value.toLong(), // mapFrontierHalo
+                    Color(0xEBD9531EL).value.toLong(), // mapFrontierStroke
+                    Color(0xFFE3F0E5L).value.toLong(), // mapGrass
+                    Color(0xFFF2F4F7L).value.toLong(), // mapGround
+                    Color(0xEBF5F7FAL).value.toLong(), // mapLabelHalo
+                    Color(0xFF0E6647L).value.toLong(), // mapLabelPark
+                    Color(0xFF161E29L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF4B586BL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF3E4C60L).value.toLong(), // mapLabelTransit
+                    Color(0xFF164E7AL).value.toLong(), // mapLabelWater
+                    Color(0xFFF2F4F7L).value.toLong(), // mapLand
+                    Color(0xFFE5E9F0L).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFEAEEF3L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFDCECE0L).value.toLong(), // mapPark
+                    Color(0xFF9CA8B8L).value.toLong(), // mapPath
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
+                    Color(0xFF0052E6L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF0052E6L).value.toLong(), // mapPlannedRoute
+                    Color(0x290E7A55L).value.toLong(), // mapPrivacyZone
+                    Color(0xFFA8B3C2L).value.toLong(), // mapRail
+                    Color(0x7A8D99AEL).value.toLong(), // mapReliefContour
+                    Color(0x42FFFFFFL).value.toLong(), // mapReliefHighlight
+                    Color(0x1F5B6678L).value.toLong(), // mapReliefShadow
+                    Color(0x1FCBD5E1L).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFD8E0EAL).value.toLong(), // mapRoadCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMajor
+                    Color(0xFFFAFBFDL).value.toLong(), // mapRoadMinor
+                    Color(0xFFE2E7EEL).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMotorway
+                    Color(0xFFCBD5E1L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFD3DCE6L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFF5F7FAL).value.toLong(), // mapRoadService
+                    Color(0xF2FFFFFFL).value.toLong(), // mapRouteCasing
+                    Color(0xFF0052E6L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF0052E6L).value.toLong(), // mapRouteStroke
+                    Color(0xFFEFECE3L).value.toLong(), // mapSand
+                    Color(0xFF0D1117L).value.toLong(), // mapTrack
+                    Color(0xFF0D1117L).value.toLong(), // mapTrackActive
+                    Color(0xFFC9DFF2L).value.toLong(), // mapWater
+                    Color(0xFF8DB4D8L).value.toLong(), // mapWaterStroke
+                ),
+            ),
+            metrics = TvMetricTokens.Standard,
+            typography = TvTypographyTokens.Standard,
+            elevation = TvElevationTokens(
+                dock = TvElevationSpec(
+                    figmaStyle = "Elevation/Dock",
+                    elevation = 8.0.dp,
+                    shadowOpacity = 0.11f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                floatingControl = TvElevationSpec(
+                    figmaStyle = "Elevation/FloatingControl",
+                    elevation = 6.0.dp,
+                    shadowOpacity = 0.09f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                cardSubtle = TvElevationSpec(
+                    figmaStyle = "Elevation/CardSubtle",
+                    elevation = 2.0.dp,
+                    shadowOpacity = 0.05f,
+                    sunlightBorderWidth = 1.0.dp,
+                ),
+            ),
+            mapFog = TvMapFogTokens(
+                fog = Color(0xA3CFD8E4L),
+                fogHex = "#CFD8E4A3",
+                fogHexRgb = "#CFD8E4",
+                fogAlpha = 0.639216f,
+                privacyZone = Color(0x290E7A55L),
+                privacyZoneHex = "#0E7A5529",
+                privacyZoneAlpha = 0.160784f,
+                routeHighlight = Color(0xFF0052E6L),
+                corridorStroke = Color(0xFF0052E6L),
+                ground = Color(0xFFF2F4F7L),
+                groundHex = "#F2F4F7",
+                landuseResidential = Color(0xFFEAEEF3L),
+                landuseResidentialHex = "#EAEEF3",
+                landuseIndustrial = Color(0xFFE5E9F0L),
+                landuseIndustrialHex = "#E5E9F0",
+                forest = Color(0xFFCBE2D1L),
+                forestHex = "#CBE2D1",
+                park = Color(0xFFDCECE0L),
+                parkHex = "#DCECE0",
+                grass = Color(0xFFE3F0E5L),
+                grassHex = "#E3F0E5",
+                sand = Color(0xFFEFECE3L),
+                sandHex = "#EFECE3",
+                water = Color(0xFFC9DFF2L),
+                waterHex = "#C9DFF2",
+                waterStroke = Color(0xFF8DB4D8L),
+                waterStrokeHex = "#8DB4D8",
+                building = Color(0xFFE3E8EFL),
+                buildingHex = "#E3E8EF",
+                buildingOutline = Color(0xFFCDD5E0L),
+                buildingOutlineHex = "#CDD5E0",
+                buildingOutlineAlpha = 1.000000f,
+                roadMotorway = Color(0xFFFFFFFFL),
+                roadMotorwayHex = "#FFFFFF",
+                roadMotorwayCasing = Color(0xFFCBD5E1L),
+                roadMotorwayCasingHex = "#CBD5E1",
+                roadPrimary = Color(0xFFFFFFFFL),
+                roadPrimaryHex = "#FFFFFF",
+                roadPrimaryCasing = Color(0xFFD3DCE6L),
+                roadPrimaryCasingHex = "#D3DCE6",
+                roadFill = Color(0xFFFFFFFFL),
+                roadFillHex = "#FFFFFF",
+                roadCasing = Color(0xFFD8E0EAL),
+                roadCasingHex = "#D8E0EA",
+                roadMinor = Color(0xFFFAFBFDL),
+                roadMinorHex = "#FAFBFD",
+                roadMinorCasing = Color(0xFFE2E7EEL),
+                roadMinorCasingHex = "#E2E7EE",
+                roadService = Color(0xBFF5F7FAL),
+                roadServiceHex = "#F5F7FA",
+                roadServiceAlpha = 0.749020f,
+                path = Color(0xFF9CA8B8L),
+                pathHex = "#9CA8B8",
+                cycleway = Color(0xD90E7A55L),
+                cyclewayHex = "#0E7A55",
+                cyclewayAlpha = 0.850980f,
+                rail = Color(0xFFA8B3C2L),
+                railHex = "#A8B3C2",
+                bridgeCasing = Color(0xFFB4BFCEL),
+                bridgeCasingHex = "#B4BFCE",
+                contour = Color(0x7A8D99AEL),
+                contourHexRgb = "#8D99AE",
+                contourAlpha = 0.478431f,
+                labelPrimary = Color(0xFF161E29L),
+                labelPrimaryHex = "#161E29",
+                labelSecondary = Color(0xFF4B586BL),
+                labelSecondaryHex = "#4B586B",
+                labelHalo = Color(0xEBF5F7FAL),
+                labelHaloHex = "#F5F7FA",
+                labelHaloAlpha = 0.921569f,
+                labelWater = Color(0xFF164E7AL),
+                labelWaterHex = "#164E7A",
+                labelPark = Color(0xFF0E6647L),
+                labelParkHex = "#0E6647",
+                labelTransit = Color(0xFF3E4C60L),
+                labelTransitHex = "#3E4C60",
+                frontierStroke = Color(0xEBD9531EL),
+                frontierStrokeHex = "#D9531E",
+                frontierStrokeAlpha = 0.921569f,
+                frontierHalo = Color(0x33E05A22L),
+                frontierHaloHex = "#E05A2233",
+                frontierHaloAlpha = 0.200000f,
+                reliefShadow = Color(0x1F5B6678L),
+                reliefShadowHex = "#5B6678",
+                reliefShadowAlpha = 0.121569f,
+                reliefHighlight = Color(0x42FFFFFFL),
+                reliefHighlightHex = "#FFFFFF",
+                reliefHighlightAlpha = 0.258824f,
+                reliefTintHigh = Color(0x1FCBD5E1L),
+                reliefTintHighHex = "#CBD5E1",
+                reliefTintHighAlpha = 0.121569f,
+                track = Color(0xFF0D1117L),
+                trackHex = "#0D1117",
+                plannedRoute = Color(0xFF0052E6L),
+                plannedRouteHex = "#0052E6",
+                routeCasing = Color(0xF2FFFFFFL),
+                routeCasingHex = "#FFFFFF",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xB864748BL),
+                routeAltHex = "#64748B",
+                routeAltAlpha = 0.721569f,
+                pinFill = Color(0xFF0052E6L),
+                pinFillHex = "#0052E6",
+                pinInk = Color(0xFFFFFFFFL),
+                pinInkHex = "#FFFFFF",
+                pinBorder = Color(0xFFFFFFFFL),
+                pinBorderHex = "#FFFFFF",
+                hexInteriorOpacity = 0.0f,
+                routeWidth = 5.5f,
+                routeCasingWidth = 10.0f,
+                routeSolid = true,
+            ),
+            preset = TvVisualPreset.OBSIDIAN,
+            isDarkAppearance = false,
+        )
+
+        val ObsidianDark = TvTheme(
+            mode = TvThemeMode.AtlasDark,
+            colors = TvColorTokens(
+                longArrayOf(
+                    Color(0xFF11151EL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFF090B10L).value.toLong(), // surfaceAtlasDock
+                    Color(0xFF090B10L).value.toLong(), // surfaceBase
+                    Color(0xFF090B10L).value.toLong(), // surfaceCanvas
+                    Color(0xFF11151EL).value.toLong(), // surfaceCard
+                    Color(0xFF11151EL).value.toLong(), // surfaceDock
+                    Color(0xFF181E2AL).value.toLong(), // surfaceElevated
+                    Color(0xC711151EL).value.toLong(), // surfaceGlass
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassBorder
+                    Color(0x2EFFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x1CFFFFFFL).value.toLong(), // surfaceGlassStroke
+                    Color(0xFF090B10L).value.toLong(), // surfaceHudBase
+                    Color(0xFF11151EL).value.toLong(), // surfaceHudCard
+                    Color(0xFFF3F6FAL).value.toLong(), // surfaceInversePill
+                    Color(0xFF11151EL).value.toLong(), // surfacePrimary
+                    Color(0xA3020408L).value.toLong(), // surfaceScrim
+                    Color(0xFF0D1017L).value.toLong(), // surfaceSunken
+                    Color(0x12FFFFFFL).value.toLong(), // borderAtlasSubtle
+                    Color(0x29FFFFFFL).value.toLong(), // borderControl
+                    Color(0xFF4F95FFL).value.toLong(), // borderFocus
+                    Color(0x12FFFFFFL).value.toLong(), // borderSeparator
+                    Color(0x29FFFFFFL).value.toLong(), // borderStrong
+                    Color(0x12FFFFFFL).value.toLong(), // borderSubtle
+                    Color(0xFF4E586BL).value.toLong(), // inkDisabled
+                    Color(0xFF090B10L).value.toLong(), // inkInverse
+                    Color(0xFF8591A6L).value.toLong(), // inkMuted
+                    Color(0xFF061021L).value.toLong(), // inkOnAccent
+                    Color(0xFFF3F6FAL).value.toLong(), // inkPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // inkSecondary
+                    Color(0xFF8591A6L).value.toLong(), // inkTertiary
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmber
+                    Color(0xFFFBBF24L).value.toLong(), // accentAmberBorder
+                    Color(0xFF090B10L).value.toLong(), // accentAmberInk
+                    Color(0xFF2D220DL).value.toLong(), // accentAmberTint
+                    Color(0xFF101E38L).value.toLong(), // accentCobaltTint
+                    Color(0xFF4F95FFL).value.toLong(), // accentCorridor
+                    Color(0xE62DD4BFL).value.toLong(), // accentFogFrontier
+                    Color(0x3D2DD4BFL).value.toLong(), // accentFogGlow
+                    Color(0xFF4F95FFL).value.toLong(), // accentPrimary
+                    Color(0xFF3A80EBL).value.toLong(), // accentPrimaryPressed
+                    Color(0x264F95FFL).value.toLong(), // accentPrimarySoft
+                    Color(0x264F95FFL).value.toLong(), // accentPrimaryTint
+                    Color(0xFF34D399L).value.toLong(), // accentRecordGreen
+                    Color(0xFF0F2921L).value.toLong(), // accentRecordGreenTint
+                    Color(0xBF647896L).value.toLong(), // accentRouteAlt
+                    Color(0xF2090B10L).value.toLong(), // accentRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // accentRoutePrimary
+                    Color(0xFF2DD4BFL).value.toLong(), // accentSecondary
+                    Color(0x242DD4BFL).value.toLong(), // accentSecondarySoft
+                    Color(0xFFFB7185L).value.toLong(), // accentTimerRed
+                    Color(0xFF32151CL).value.toLong(), // accentTimerRedTint
+                    Color(0xFFFB7185L).value.toLong(), // statusDanger
+                    Color(0x26FB7185L).value.toLong(), // statusDangerSoft
+                    Color(0xFF34D399L).value.toLong(), // statusOk
+                    Color(0x2434D399L).value.toLong(), // statusOkSoft
+                    Color(0xFFFBBF24L).value.toLong(), // statusWarn
+                    Color(0x26FBBF24L).value.toLong(), // statusWarnSoft
+                    Color(0xFFFB7185L).value.toLong(), // hudClimbHigh
+                    Color(0xFF4F95FFL).value.toLong(), // hudClimbLow
+                    Color(0xFFFBBF24L).value.toLong(), // hudClimbMed
+                    Color(0xFF061021L).value.toLong(), // hudManeuverArrow
+                    Color(0xFF4F95FFL).value.toLong(), // hudManeuverBg
+                    Color(0xFF061021L).value.toLong(), // hudManeuverInk
+                    Color(0xFF2DD4BFL).value.toLong(), // hudMetricAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerAccent
+                    Color(0xFFFB7185L).value.toLong(), // hudTimerRed
+                    Color(0xFF34D399L).value.toLong(), // wearOk
+                    Color(0x2434D399L).value.toLong(), // wearOkTint
+                    Color(0xFFFB7185L).value.toLong(), // wearOverdue
+                    Color(0x26FB7185L).value.toLong(), // wearOverdueTint
+                    Color(0xFFFBBF24L).value.toLong(), // wearSoon
+                    Color(0x26FBBF24L).value.toLong(), // wearSoonTint
+                    Color(0xFF06080EL).value.toLong(), // mapBridgeCasing
+                    Color(0xFF161C27L).value.toLong(), // mapBuilding
+                    Color(0xA6263042L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
+                    Color(0xB32DD4BFL).value.toLong(), // mapCycleway
+                    Color(0xC204060AL).value.toLong(), // mapFog
+                    Color(0xC204060AL).value.toLong(), // mapFogFill
+                    Color(0xE62DD4BFL).value.toLong(), // mapFogFrontier
+                    Color(0xFF0F1C18L).value.toLong(), // mapForest
+                    Color(0x3D2DD4BFL).value.toLong(), // mapFrontierHalo
+                    Color(0xE62DD4BFL).value.toLong(), // mapFrontierStroke
+                    Color(0xFF13241FL).value.toLong(), // mapGrass
+                    Color(0xFF0E121AL).value.toLong(), // mapGround
+                    Color(0xEB090B10L).value.toLong(), // mapLabelHalo
+                    Color(0xFF5ED4A8L).value.toLong(), // mapLabelPark
+                    Color(0xFFE6ECF5L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF9AA5B8L).value.toLong(), // mapLabelSecondary
+                    Color(0xFFA6B4C9L).value.toLong(), // mapLabelTransit
+                    Color(0xFF76BCEFL).value.toLong(), // mapLabelWater
+                    Color(0xFF0E121AL).value.toLong(), // mapLand
+                    Color(0xFF10141DL).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFF111620L).value.toLong(), // mapLanduseResidential
+                    Color(0xFF12211DL).value.toLong(), // mapPark
+                    Color(0xFF2C3A48L).value.toLong(), // mapPath
+                    Color(0xFF090B10L).value.toLong(), // mapPinBorder
+                    Color(0xFF4F95FFL).value.toLong(), // mapPinFill
+                    Color(0xFF061021L).value.toLong(), // mapPinInk
+                    Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
+                    Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
+                    Color(0xFF2B3548L).value.toLong(), // mapRail
+                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0x24475D85L).value.toLong(), // mapReliefHighlight
+                    Color(0x52020408L).value.toLong(), // mapReliefShadow
+                    Color(0x2423324DL).value.toLong(), // mapReliefTintHigh
+                    Color(0xFF090B10L).value.toLong(), // mapRoadCasing
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadFill
+                    Color(0xFF252D3DL).value.toLong(), // mapRoadMajor
+                    Color(0xFF1A202DL).value.toLong(), // mapRoadMinor
+                    Color(0xFF0C1018L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFF2E384DL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF0B0F17L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFF2A3447L).value.toLong(), // mapRoadPrimary
+                    Color(0xFF090B10L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xB0151A26L).value.toLong(), // mapRoadService
+                    Color(0xF2090B10L).value.toLong(), // mapRouteCasing
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteHighlight
+                    Color(0xFF5CA0FFL).value.toLong(), // mapRouteStroke
+                    Color(0xFF1A1E26L).value.toLong(), // mapSand
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrack
+                    Color(0xFFF3F6FAL).value.toLong(), // mapTrackActive
+                    Color(0xFF0D1C2EL).value.toLong(), // mapWater
+                    Color(0xFF1B3654L).value.toLong(), // mapWaterStroke
+                ),
+            ),
+            metrics = TvMetricTokens.Standard,
+            typography = TvTypographyTokens.Standard,
+            elevation = TvElevationTokens(
+                dock = TvElevationSpec(
+                    figmaStyle = "Elevation/Dock",
+                    elevation = 8.0.dp,
+                    shadowOpacity = 0.48f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                floatingControl = TvElevationSpec(
+                    figmaStyle = "Elevation/FloatingControl",
+                    elevation = 6.0.dp,
+                    shadowOpacity = 0.42f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                cardSubtle = TvElevationSpec(
+                    figmaStyle = "Elevation/CardSubtle",
+                    elevation = 2.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 1.0.dp,
+                ),
+            ),
+            mapFog = TvMapFogTokens(
+                fog = Color(0xC204060AL),
+                fogHex = "#04060AC2",
+                fogHexRgb = "#04060A",
+                fogAlpha = 0.760784f,
+                privacyZone = Color(0x2E2DD4BFL),
+                privacyZoneHex = "#2DD4BF2E",
+                privacyZoneAlpha = 0.180392f,
+                routeHighlight = Color(0xFF5CA0FFL),
+                corridorStroke = Color(0xFF4F95FFL),
+                ground = Color(0xFF0E121AL),
+                groundHex = "#0E121A",
+                landuseResidential = Color(0xFF111620L),
+                landuseResidentialHex = "#111620",
+                landuseIndustrial = Color(0xFF10141DL),
+                landuseIndustrialHex = "#10141D",
+                forest = Color(0xFF0F1C18L),
+                forestHex = "#0F1C18",
+                park = Color(0xFF12211DL),
+                parkHex = "#12211D",
+                grass = Color(0xFF13241FL),
+                grassHex = "#13241F",
+                sand = Color(0xFF1A1E26L),
+                sandHex = "#1A1E26",
+                water = Color(0xFF0D1C2EL),
+                waterHex = "#0D1C2E",
+                waterStroke = Color(0xFF1B3654L),
+                waterStrokeHex = "#1B3654",
+                building = Color(0xFF161C27L),
+                buildingHex = "#161C27",
+                buildingOutline = Color(0xA6263042L),
+                buildingOutlineHex = "#263042",
+                buildingOutlineAlpha = 0.650980f,
+                roadMotorway = Color(0xFF2E384DL),
+                roadMotorwayHex = "#2E384D",
+                roadMotorwayCasing = Color(0xFF0B0F17L),
+                roadMotorwayCasingHex = "#0B0F17",
+                roadPrimary = Color(0xFF2A3447L),
+                roadPrimaryHex = "#2A3447",
+                roadPrimaryCasing = Color(0xFF090B10L),
+                roadPrimaryCasingHex = "#090B10",
+                roadFill = Color(0xFF252D3DL),
+                roadFillHex = "#252D3D",
+                roadCasing = Color(0xFF090B10L),
+                roadCasingHex = "#090B10",
+                roadMinor = Color(0xFF1A202DL),
+                roadMinorHex = "#1A202D",
+                roadMinorCasing = Color(0xFF0C1018L),
+                roadMinorCasingHex = "#0C1018",
+                roadService = Color(0xB0151A26L),
+                roadServiceHex = "#151A26",
+                roadServiceAlpha = 0.690196f,
+                path = Color(0xFF2C3A48L),
+                pathHex = "#2C3A48",
+                cycleway = Color(0xB32DD4BFL),
+                cyclewayHex = "#2DD4BF",
+                cyclewayAlpha = 0.701961f,
+                rail = Color(0xFF2B3548L),
+                railHex = "#2B3548",
+                bridgeCasing = Color(0xFF06080EL),
+                bridgeCasingHex = "#06080E",
+                contour = Color(0x8C334563L),
+                contourHexRgb = "#334563",
+                contourAlpha = 0.549020f,
+                labelPrimary = Color(0xFFE6ECF5L),
+                labelPrimaryHex = "#E6ECF5",
+                labelSecondary = Color(0xFF9AA5B8L),
+                labelSecondaryHex = "#9AA5B8",
+                labelHalo = Color(0xEB090B10L),
+                labelHaloHex = "#090B10",
+                labelHaloAlpha = 0.921569f,
+                labelWater = Color(0xFF76BCEFL),
+                labelWaterHex = "#76BCEF",
+                labelPark = Color(0xFF5ED4A8L),
+                labelParkHex = "#5ED4A8",
+                labelTransit = Color(0xFFA6B4C9L),
+                labelTransitHex = "#A6B4C9",
+                frontierStroke = Color(0xE62DD4BFL),
+                frontierStrokeHex = "#2DD4BF",
+                frontierStrokeAlpha = 0.901961f,
+                frontierHalo = Color(0x3D2DD4BFL),
+                frontierHaloHex = "#2DD4BF3D",
+                frontierHaloAlpha = 0.239216f,
+                reliefShadow = Color(0x52020408L),
+                reliefShadowHex = "#020408",
+                reliefShadowAlpha = 0.321569f,
+                reliefHighlight = Color(0x24475D85L),
+                reliefHighlightHex = "#475D85",
+                reliefHighlightAlpha = 0.141176f,
+                reliefTintHigh = Color(0x2423324DL),
+                reliefTintHighHex = "#23324D",
+                reliefTintHighAlpha = 0.141176f,
+                track = Color(0xFFF3F6FAL),
+                trackHex = "#F3F6FA",
+                plannedRoute = Color(0xFF5CA0FFL),
+                plannedRouteHex = "#5CA0FF",
+                routeCasing = Color(0xF2090B10L),
+                routeCasingHex = "#090B10",
+                routeCasingAlpha = 0.949020f,
+                routeAlt = Color(0xBF647896L),
+                routeAltHex = "#647896",
+                routeAltAlpha = 0.749020f,
+                pinFill = Color(0xFF4F95FFL),
+                pinFillHex = "#4F95FF",
+                pinInk = Color(0xFF061021L),
+                pinInkHex = "#061021",
+                pinBorder = Color(0xFF090B10L),
+                pinBorderHex = "#090B10",
+                hexInteriorOpacity = 0.0f,
+                routeWidth = 5.5f,
+                routeCasingWidth = 10.0f,
+                routeSolid = true,
+            ),
+            preset = TvVisualPreset.OBSIDIAN,
+            isDarkAppearance = true,
+        )
+
+        val ObsidianSunlightHud = TvTheme(
+            mode = TvThemeMode.SunlightHud,
+            colors = TvColorTokens(
+                longArrayOf(
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceAtlasDock
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCanvas
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceCard
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceDock
+                    Color(0xFFF2F4F8L).value.toLong(), // surfaceElevated
+                    Color(0xFAFFFFFFL).value.toLong(), // surfaceGlass
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassBorder
+                    Color(0x00FFFFFFL).value.toLong(), // surfaceGlassSpecular
+                    Color(0x3D000000L).value.toLong(), // surfaceGlassStroke
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudBase
+                    Color(0xFFFFFFFFL).value.toLong(), // surfaceHudCard
+                    Color(0xFF000000L).value.toLong(), // surfaceInversePill
+                    Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
+                    Color(0x8C000000L).value.toLong(), // surfaceScrim
+                    Color(0xFFEEF1F6L).value.toLong(), // surfaceSunken
+                    Color(0x2E000000L).value.toLong(), // borderAtlasSubtle
+                    Color(0xFF000000L).value.toLong(), // borderControl
+                    Color(0xFF002A80L).value.toLong(), // borderFocus
+                    Color(0x2E000000L).value.toLong(), // borderSeparator
+                    Color(0xFF000000L).value.toLong(), // borderStrong
+                    Color(0x2E000000L).value.toLong(), // borderSubtle
+                    Color(0xFF6B7280L).value.toLong(), // inkDisabled
+                    Color(0xFFFFFFFFL).value.toLong(), // inkInverse
+                    Color(0xFF2D3542L).value.toLong(), // inkMuted
+                    Color(0xFFFFFFFFL).value.toLong(), // inkOnAccent
+                    Color(0xFF000000L).value.toLong(), // inkPrimary
+                    Color(0xFF1E242EL).value.toLong(), // inkSecondary
+                    Color(0xFF2D3542L).value.toLong(), // inkTertiary
+                    Color(0xFF7C3F00L).value.toLong(), // accentAmber
+                    Color(0xFF000000L).value.toLong(), // accentAmberBorder
+                    Color(0xFF000000L).value.toLong(), // accentAmberInk
+                    Color(0xFFFCEEE7L).value.toLong(), // accentAmberTint
+                    Color(0xFFE6EFFCL).value.toLong(), // accentCobaltTint
+                    Color(0xFF002A80L).value.toLong(), // accentCorridor
+                    Color(0xFF002A80L).value.toLong(), // accentFogFrontier
+                    Color(0x2E002A80L).value.toLong(), // accentFogGlow
+                    Color(0xFF002A80L).value.toLong(), // accentPrimary
+                    Color(0xFF001C59L).value.toLong(), // accentPrimaryPressed
+                    Color(0x24002A80L).value.toLong(), // accentPrimarySoft
+                    Color(0x24002A80L).value.toLong(), // accentPrimaryTint
+                    Color(0xFF004D33L).value.toLong(), // accentRecordGreen
+                    Color(0xFFE5F3EEL).value.toLong(), // accentRecordGreenTint
+                    Color(0xE6374151L).value.toLong(), // accentRouteAlt
+                    Color(0xFFFFFFFFL).value.toLong(), // accentRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // accentRoutePrimary
+                    Color(0xFF9A3400L).value.toLong(), // accentSecondary
+                    Color(0x249A3400L).value.toLong(), // accentSecondarySoft
+                    Color(0xFF7A0012L).value.toLong(), // accentTimerRed
+                    Color(0xFFFBE8EBL).value.toLong(), // accentTimerRedTint
+                    Color(0xFF7A0012L).value.toLong(), // statusDanger
+                    Color(0x247A0012L).value.toLong(), // statusDangerSoft
+                    Color(0xFF004D33L).value.toLong(), // statusOk
+                    Color(0x24004D33L).value.toLong(), // statusOkSoft
+                    Color(0xFF7C3F00L).value.toLong(), // statusWarn
+                    Color(0x267C3F00L).value.toLong(), // statusWarnSoft
+                    Color(0xFF7A0012L).value.toLong(), // hudClimbHigh
+                    Color(0xFF002A80L).value.toLong(), // hudClimbLow
+                    Color(0xFF7C3F00L).value.toLong(), // hudClimbMed
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverArrow
+                    Color(0xFF002A80L).value.toLong(), // hudManeuverBg
+                    Color(0xFFFFFFFFL).value.toLong(), // hudManeuverInk
+                    Color(0xFF9A3400L).value.toLong(), // hudMetricAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerAccent
+                    Color(0xFF7A0012L).value.toLong(), // hudTimerRed
+                    Color(0xFF004D33L).value.toLong(), // wearOk
+                    Color(0x24004D33L).value.toLong(), // wearOkTint
+                    Color(0xFF7A0012L).value.toLong(), // wearOverdue
+                    Color(0x247A0012L).value.toLong(), // wearOverdueTint
+                    Color(0xFF7C3F00L).value.toLong(), // wearSoon
+                    Color(0x267C3F00L).value.toLong(), // wearSoonTint
+                    Color(0xFF64748BL).value.toLong(), // mapBridgeCasing
+                    Color(0xFFD8DFE8L).value.toLong(), // mapBuilding
+                    Color(0xFFAEB9C7L).value.toLong(), // mapBuildingOutline
+                    Color(0x8C6B7280L).value.toLong(), // mapContour
+                    Color(0xFF002A80L).value.toLong(), // mapCorridorStroke
+                    Color(0xFF004D33L).value.toLong(), // mapCycleway
+                    Color(0x94D5DCE6L).value.toLong(), // mapFog
+                    Color(0x94D5DCE6L).value.toLong(), // mapFogFill
+                    Color(0xFF002A80L).value.toLong(), // mapFogFrontier
+                    Color(0xFFC8DFC9L).value.toLong(), // mapForest
+                    Color(0x2E002A80L).value.toLong(), // mapFrontierHalo
+                    Color(0xFF002A80L).value.toLong(), // mapFrontierStroke
+                    Color(0xFFE2F0E2L).value.toLong(), // mapGrass
+                    Color(0xFFF7F8FAL).value.toLong(), // mapGround
+                    Color(0xF5FFFFFFL).value.toLong(), // mapLabelHalo
+                    Color(0xFF004D33L).value.toLong(), // mapLabelPark
+                    Color(0xFF000000L).value.toLong(), // mapLabelPrimary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelSecondary
+                    Color(0xFF1E242EL).value.toLong(), // mapLabelTransit
+                    Color(0xFF003D73L).value.toLong(), // mapLabelWater
+                    Color(0xFFF7F8FAL).value.toLong(), // mapLand
+                    Color(0xFFE8ECF2L).value.toLong(), // mapLanduseIndustrial
+                    Color(0xFFEFF2F6L).value.toLong(), // mapLanduseResidential
+                    Color(0xFFDCEBDCL).value.toLong(), // mapPark
+                    Color(0xFF6B7280L).value.toLong(), // mapPath
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
+                    Color(0xFF002A80L).value.toLong(), // mapPinFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapPinInk
+                    Color(0xFF002A80L).value.toLong(), // mapPlannedRoute
+                    Color(0x29004D33L).value.toLong(), // mapPrivacyZone
+                    Color(0xFF7B8594L).value.toLong(), // mapRail
+                    Color(0x8C6B7280L).value.toLong(), // mapReliefContour
+                    Color(0x4DFFFFFFL).value.toLong(), // mapReliefHighlight
+                    Color(0x24374151L).value.toLong(), // mapReliefShadow
+                    Color(0x1ACBD5E1L).value.toLong(), // mapReliefTintHigh
+                    Color(0xFFB4BFCDL).value.toLong(), // mapRoadCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadFill
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMajor
+                    Color(0xFFE5E9F0L).value.toLong(), // mapRoadMinor
+                    Color(0xFFC2CBD6L).value.toLong(), // mapRoadMinorCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadMotorway
+                    Color(0xFF94A3B8L).value.toLong(), // mapRoadMotorwayCasing
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRoadPrimary
+                    Color(0xFFA3B1C2L).value.toLong(), // mapRoadPrimaryCasing
+                    Color(0xBFEEF1F6L).value.toLong(), // mapRoadService
+                    Color(0xFFFFFFFFL).value.toLong(), // mapRouteCasing
+                    Color(0xFF002A80L).value.toLong(), // mapRouteHighlight
+                    Color(0xFF002A80L).value.toLong(), // mapRouteStroke
+                    Color(0xFFF0EFE7L).value.toLong(), // mapSand
+                    Color(0xFF000000L).value.toLong(), // mapTrack
+                    Color(0xFF000000L).value.toLong(), // mapTrackActive
+                    Color(0xFFB3D4F0L).value.toLong(), // mapWater
+                    Color(0xFF79B4E2L).value.toLong(), // mapWaterStroke
+                ),
+            ),
+            metrics = TvMetricTokens.Standard,
+            typography = TvTypographyTokens.Standard,
+            elevation = TvElevationTokens(
+                dock = TvElevationSpec(
+                    figmaStyle = "Elevation/Dock",
+                    elevation = 8.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                floatingControl = TvElevationSpec(
+                    figmaStyle = "Elevation/FloatingControl",
+                    elevation = 6.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 2.0.dp,
+                ),
+                cardSubtle = TvElevationSpec(
+                    figmaStyle = "Elevation/CardSubtle",
+                    elevation = 2.0.dp,
+                    shadowOpacity = 0.00f,
+                    sunlightBorderWidth = 1.0.dp,
+                ),
+            ),
+            mapFog = TvMapFogTokens(
+                fog = Color(0x94D5DCE6L),
+                fogHex = "#D5DCE694",
+                fogHexRgb = "#D5DCE6",
+                fogAlpha = 0.580392f,
+                privacyZone = Color(0x29004D33L),
+                privacyZoneHex = "#004D3329",
+                privacyZoneAlpha = 0.160784f,
+                routeHighlight = Color(0xFF002A80L),
+                corridorStroke = Color(0xFF002A80L),
+                ground = Color(0xFFF7F8FAL),
+                groundHex = "#F7F8FA",
+                landuseResidential = Color(0xFFEFF2F6L),
+                landuseResidentialHex = "#EFF2F6",
+                landuseIndustrial = Color(0xFFE8ECF2L),
+                landuseIndustrialHex = "#E8ECF2",
+                forest = Color(0xFFC8DFC9L),
+                forestHex = "#C8DFC9",
+                park = Color(0xFFDCEBDCL),
+                parkHex = "#DCEBDC",
+                grass = Color(0xFFE2F0E2L),
+                grassHex = "#E2F0E2",
+                sand = Color(0xFFF0EFE7L),
+                sandHex = "#F0EFE7",
+                water = Color(0xFFB3D4F0L),
+                waterHex = "#B3D4F0",
+                waterStroke = Color(0xFF79B4E2L),
+                waterStrokeHex = "#79B4E2",
+                building = Color(0xFFD8DFE8L),
+                buildingHex = "#D8DFE8",
+                buildingOutline = Color(0xFFAEB9C7L),
+                buildingOutlineHex = "#AEB9C7",
+                buildingOutlineAlpha = 1.000000f,
+                roadMotorway = Color(0xFFFFFFFFL),
+                roadMotorwayHex = "#FFFFFF",
+                roadMotorwayCasing = Color(0xFF94A3B8L),
+                roadMotorwayCasingHex = "#94A3B8",
+                roadPrimary = Color(0xFFFFFFFFL),
+                roadPrimaryHex = "#FFFFFF",
+                roadPrimaryCasing = Color(0xFFA3B1C2L),
+                roadPrimaryCasingHex = "#A3B1C2",
+                roadFill = Color(0xFFFFFFFFL),
+                roadFillHex = "#FFFFFF",
+                roadCasing = Color(0xFFB4BFCDL),
+                roadCasingHex = "#B4BFCD",
+                roadMinor = Color(0xFFE5E9F0L),
+                roadMinorHex = "#E5E9F0",
+                roadMinorCasing = Color(0xFFC2CBD6L),
+                roadMinorCasingHex = "#C2CBD6",
+                roadService = Color(0xBFEEF1F6L),
+                roadServiceHex = "#EEF1F6",
+                roadServiceAlpha = 0.749020f,
+                path = Color(0xFF6B7280L),
+                pathHex = "#6B7280",
+                cycleway = Color(0xFF004D33L),
+                cyclewayHex = "#004D33",
+                cyclewayAlpha = 1.000000f,
+                rail = Color(0xFF7B8594L),
+                railHex = "#7B8594",
+                bridgeCasing = Color(0xFF64748BL),
+                bridgeCasingHex = "#64748B",
+                contour = Color(0x8C6B7280L),
+                contourHexRgb = "#6B7280",
+                contourAlpha = 0.549020f,
+                labelPrimary = Color(0xFF000000L),
+                labelPrimaryHex = "#000000",
+                labelSecondary = Color(0xFF1E242EL),
+                labelSecondaryHex = "#1E242E",
+                labelHalo = Color(0xF5FFFFFFL),
+                labelHaloHex = "#FFFFFF",
+                labelHaloAlpha = 0.960784f,
+                labelWater = Color(0xFF003D73L),
+                labelWaterHex = "#003D73",
+                labelPark = Color(0xFF004D33L),
+                labelParkHex = "#004D33",
+                labelTransit = Color(0xFF1E242EL),
+                labelTransitHex = "#1E242E",
+                frontierStroke = Color(0xFF002A80L),
+                frontierStrokeHex = "#002A80",
+                frontierStrokeAlpha = 1.000000f,
+                frontierHalo = Color(0x2E002A80L),
+                frontierHaloHex = "#002A802E",
+                frontierHaloAlpha = 0.180392f,
+                reliefShadow = Color(0x24374151L),
+                reliefShadowHex = "#374151",
+                reliefShadowAlpha = 0.141176f,
+                reliefHighlight = Color(0x4DFFFFFFL),
+                reliefHighlightHex = "#FFFFFF",
+                reliefHighlightAlpha = 0.301961f,
+                reliefTintHigh = Color(0x1ACBD5E1L),
+                reliefTintHighHex = "#CBD5E1",
+                reliefTintHighAlpha = 0.101961f,
+                track = Color(0xFF000000L),
+                trackHex = "#000000",
+                plannedRoute = Color(0xFF002A80L),
+                plannedRouteHex = "#002A80",
+                routeCasing = Color(0xFFFFFFFFL),
+                routeCasingHex = "#FFFFFF",
+                routeCasingAlpha = 1.000000f,
+                routeAlt = Color(0xE6374151L),
+                routeAltHex = "#374151",
+                routeAltAlpha = 0.901961f,
+                pinFill = Color(0xFF002A80L),
+                pinFillHex = "#002A80",
+                pinInk = Color(0xFFFFFFFFL),
+                pinInkHex = "#FFFFFF",
+                pinBorder = Color(0xFFFFFFFFL),
+                pinBorderHex = "#FFFFFF",
+                hexInteriorOpacity = 0.0f,
+                routeWidth = 5.5f,
+                routeCasingWidth = 10.0f,
+                routeSolid = true,
+            ),
+            preset = TvVisualPreset.OBSIDIAN,
+            isDarkAppearance = false,
+        )
+
+        val Alabaster: TvTheme get() = AlabasterLight
+        val Alpine: TvTheme get() = AlpineLight
+        val Obsidian: TvTheme get() = ObsidianDark
+
+        // Backward-compatible TraVerse 2.0 preset aliases (Cube -> Alabaster, Horizon -> Alpine, Vice -> Obsidian)
+        val Cube: TvTheme get() = AlabasterLight
+        val CubeLight: TvTheme get() = AlabasterLight
+        val CubeDark: TvTheme get() = AlabasterDark
+        val CubeSunlightHud: TvTheme get() = AlabasterSunlightHud
+        val Horizon: TvTheme get() = AlpineLight
+        val HorizonLight: TvTheme get() = AlpineLight
+        val HorizonDark: TvTheme get() = AlpineDark
+        val HorizonSunlightHud: TvTheme get() = AlpineSunlightHud
+        val Vice: TvTheme get() = ObsidianDark
+        val ViceLight: TvTheme get() = ObsidianLight
+        val ViceDark: TvTheme get() = ObsidianDark
+        val ViceSunlightHud: TvTheme get() = ObsidianSunlightHud
 
         fun resolve(
             mode: TvThemeMode,
@@ -3483,20 +4211,20 @@ data class TvTheme(
             fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,
         ): TvTheme {
             val base = when (preset) {
-                TvVisualPreset.CUBE -> when (mode) {
-                    TvThemeMode.AtlasLight -> CubeLight
-                    TvThemeMode.AtlasDark -> CubeDark
-                    TvThemeMode.SunlightHud -> CubeSunlightHud
+                TvVisualPreset.ALABASTER -> when (mode) {
+                    TvThemeMode.AtlasLight -> AlabasterLight
+                    TvThemeMode.AtlasDark -> AlabasterDark
+                    TvThemeMode.SunlightHud -> AlabasterSunlightHud
                 }
-                TvVisualPreset.HORIZON -> when (mode) {
-                    TvThemeMode.AtlasLight -> HorizonLight
-                    TvThemeMode.AtlasDark -> HorizonDark
-                    TvThemeMode.SunlightHud -> HorizonSunlightHud
+                TvVisualPreset.ALPINE -> when (mode) {
+                    TvThemeMode.AtlasLight -> AlpineLight
+                    TvThemeMode.AtlasDark -> AlpineDark
+                    TvThemeMode.SunlightHud -> AlpineSunlightHud
                 }
-                TvVisualPreset.VICE -> when (mode) {
-                    TvThemeMode.AtlasLight -> ViceLight
-                    TvThemeMode.AtlasDark -> ViceDark
-                    TvThemeMode.SunlightHud -> ViceSunlightHud
+                TvVisualPreset.OBSIDIAN -> when (mode) {
+                    TvThemeMode.AtlasLight -> ObsidianLight
+                    TvThemeMode.AtlasDark -> ObsidianDark
+                    TvThemeMode.SunlightHud -> ObsidianSunlightHud
                 }
             }
             if (fontFamilies == TvFontFamilies.DeviceDefaults) return base
