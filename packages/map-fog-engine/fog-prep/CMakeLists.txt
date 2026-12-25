@@ -23,7 +23,9 @@ endif()
 
 add_library(traverse_fog_prep_obj OBJECT
     src/fog_core.cpp
+    src/fog_dem.cpp
     src/fog_log.cpp
+    src/fog_union.cpp
 )
 
         target_include_directories(traverse_fog_prep_obj
@@ -164,5 +166,21 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         target_compile_features(test_fog_log_macro PRIVATE cxx_std_20)
         tv_fog_apply_sanitizers(test_fog_log_macro)
         add_test(NAME test_fog_log_macro COMMAND test_fog_log_macro)
+
+        add_executable(fog_union_benchmark_test
+            tests/fog_union_benchmark_test.cpp
+        )
+        target_link_libraries(fog_union_benchmark_test PRIVATE traverse_fog_prep Threads::Threads)
+        target_compile_features(fog_union_benchmark_test PRIVATE cxx_std_20)
+        tv_fog_apply_sanitizers(fog_union_benchmark_test)
+        add_test(NAME fog_union_benchmark_test COMMAND fog_union_benchmark_test)
+
+        add_executable(fog_dem_relief_test
+            tests/fog_dem_relief_test.cpp
+        )
+        target_link_libraries(fog_dem_relief_test PRIVATE traverse_fog_prep Threads::Threads)
+        target_compile_features(fog_dem_relief_test PRIVATE cxx_std_20)
+        tv_fog_apply_sanitizers(fog_dem_relief_test)
+        add_test(NAME fog_dem_relief_test COMMAND fog_dem_relief_test)
     endif()
 endif()

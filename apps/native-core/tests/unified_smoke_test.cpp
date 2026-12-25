@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 int main() {
     if (tv_rec_abi_version() != TV_REC_CORE_ABI_VERSION) {
@@ -51,6 +52,8 @@ int main() {
     static_assert(sizeof(tv_rec_log_record_t) == 128u, "rec log record size");
     static_assert(sizeof(tv_route_log_record_t) == 128u, "route log record size");
     static_assert(sizeof(tv_fog_log_record_t) == 128u, "fog log record size");
+    static_assert(sizeof(tv_rec_fog_cell_resolved_t) == sizeof(tv_fog_union_cell_t),
+                  "Batch H3 resolved cell layout must match fog union cell input size");
     if (tv_rec_log_dict_version() != TV_REC_LOG_DICT_VERSION ||
         tv_route_log_dict_version() != TV_ROUTE_LOG_DICT_VERSION ||
         tv_fog_log_dict_version() != TV_FOG_LOG_DICT_VERSION) {
@@ -63,6 +66,67 @@ int main() {
         std::fprintf(stderr, "FAIL: L0 static log decoder returned NULL\n");
         return EXIT_FAILURE;
     }
+
+    // Verify v2.2.0 unified exports: tv_rec_cells_to_fog_inputs_batch -> tv_fog_union_* + tv_fog_dem_*.
+    uint64_t sample_cells[2]{};
+    if (tv_rec_lat_lng_to_cell(55.7539, 37.6208, 10, &sample_cells[0]) != TV_REC_OK ||
+        tv_rec_lat_lng_to_cell(55.7549, 37.6228, 10, &sample_cells[1]) != TV_REC_OK) {
+        std::fprintf(stderr, "FAIL: tv_rec_lat_lng_to_cell failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_rec_fog_cell_resolved_t resolved[2]{};
+    if (tv_rec_cells_to_fog_inputs_batch(sample_cells, 2u, resolved) != TV_REC_OK ||
+        resolved[0].res7_parent == 0u || resolved[0].res8_parent == 0u) {
+        std::fprintf(stderr, "FAIL: tv_rec_cells_to_fog_inputs_batch failed\n");
+        return EXIT_FAILURE;
+    }
+
+    tv_fog_union_cell_t fog_cells[2]{};
+    for (size_t i = 0u; i < 2u; ++i) {
+        fog_cells[i].cell_id = resolved[i].cell_id;
+        fog_cells[i].res7_parent = resolved[i].res7_parent;
+        fog_cells[i].res8_parent = resolved[i].res8_parent;
+        fog_cells[i].lat_deg = resolved[i].center_lat;
+        fog_cells[i].lon_deg = resolved[i].center_lon;
+    }
+    tv_fog_union_t* union_handle = nullptr;
+    if (tv_fog_union_create(&union_handle) != TV_FOG_OK || union_handle == nullptr) {
+        std::fprintf(stderr, "FAIL: tv_fog_union_create failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_fog_privacy_circle_t far_privacy{50.0, 30.0, 500.0};
+    if (tv_fog_union_set_cells(union_handle, fog_cells, 2u) != TV_FOG_OK ||
+        tv_fog_union_set_privacy_circles(union_handle, &far_privacy, 1u) != TV_FOG_OK) {
+        tv_fog_union_destroy(union_handle);
+        std::fprintf(stderr, "FAIL: tv_fog_union_set_* failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_fog_union_query_t query{55.74, 55.77, 37.60, 37.64, 13.0, TV_FOG_UNION_LOD_AUTO, 1u};
+    tv_fog_union_view_t view{};
+    if (tv_fog_union_build(union_handle, &query, &view) != TV_FOG_OK ||
+        view.ring_count == 0u || view.mask_geojson_utf8 == nullptr || view.frontier_geojson_utf8 == nullptr) {
+        tv_fog_union_destroy(union_handle);
+        std::fprintf(stderr, "FAIL: tv_fog_union_build failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_fog_union_destroy(union_handle);
+
+    tv_fog_dem_sample_t dem_samples[4] = {
+        {55.74, 37.60, 140, 0},
+        {55.74, 37.64, 140, 0},
+        {55.77, 37.60, 140, 0},
+        {55.77, 37.64, 140, 0},
+    };
+    tv_fog_dem_bbox_t dem_bbox{55.73, 55.78, 37.59, 37.65, 64u, 10u, 20u};
+    tv_fog_dem_output_t dem_out{};
+    if (tv_fog_dem_build_relief(dem_samples, 4u, &dem_bbox, &dem_out) != TV_FOG_OK ||
+        dem_out.rgba_pixels == nullptr || dem_out.contours_geojson_utf8 == nullptr ||
+        dem_out.width == 0u || dem_out.height == 0u) {
+        tv_fog_dem_output_free(&dem_out);
+        std::fprintf(stderr, "FAIL: tv_fog_dem_build_relief failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_fog_dem_output_free(&dem_out);
 
     std::printf("Unified TraVerseNativeCore smoke test: PASS (ABI rec=%u route=%u fog=%u, H3=%u)\n",
                 tv_rec_abi_version(), tv_route_abi_version(), tv_fog_abi_version(), tv_rec_h3_pin_major());

@@ -1,0 +1,592 @@
+#include "tv_fog_core.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#if defined(__has_feature)
+#  define TV_TEST_HAS_ASAN __has_feature(address_sanitizer)
+#  define TV_TEST_HAS_TSAN __has_feature(thread_sanitizer)
+#else
+#  define TV_TEST_HAS_ASAN 0
+#  define TV_TEST_HAS_TSAN 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || TV_TEST_HAS_ASAN || defined(__SANITIZE_THREAD__) || TV_TEST_HAS_TSAN
+#  define TV_TEST_SANITIZER 1
+#else
+#  define TV_TEST_SANITIZER 0
+#endif
+
+#define CHECK(expr)                                                               \
+    do {                                                                          \
+        if (!(expr)) {                                                            \
+            std::fprintf(stderr, "CHECK FAILED (%s:%d): %s\n", __FILE__, __LINE__, #expr); \
+            std::abort();                                                         \
+        }                                                                         \
+    } while (false)
+
+namespace {
+
+uint64_t synthetic_parent_key(double lat, double lon, double cell_deg, uint64_t salt) {
+    const auto gx = static_cast<uint32_t>(static_cast<int32_t>(std::floor((lon + 180.0) / cell_deg)) + 100000);
+    const auto gy = static_cast<uint32_t>(static_cast<int32_t>(std::floor((lat + 90.0) / cell_deg)) + 100000);
+    return (salt << 56u) | (static_cast<uint64_t>(gx) << 28u) | static_cast<uint64_t>(gy);
+}
+
+void verify_closed_rings(const tv_fog_union_view_t& view) {
+    uint32_t pair_sum = 0u;
+    for (uint32_t r = 0u; r < view.ring_count; ++r) {
+        const uint32_t start = view.ring_start_indices[r];
+        const uint32_t count = view.ring_point_counts[r];
+        CHECK(count >= 4u);
+        CHECK(start + count <= view.total_coord_pairs);
+        CHECK(view.ring_kinds[r] == TV_FOG_RING_REVEALED_HOLE ||
+              view.ring_kinds[r] == TV_FOG_RING_ENCLOSED_FOG_ISLAND);
+        const double lat0 = view.coords_lat_lon[static_cast<size_t>(start) * 2u];
+        const double lon0 = view.coords_lat_lon[static_cast<size_t>(start) * 2u + 1u];
+        const double latN = view.coords_lat_lon[static_cast<size_t>(start + count - 1u) * 2u];
+        const double lonN = view.coords_lat_lon[static_cast<size_t>(start + count - 1u) * 2u + 1u];
+        CHECK(lat0 == latN && lon0 == lonN);
+        for (uint32_t k = 0u; k < count; ++k) {
+            const double lat = view.coords_lat_lon[static_cast<size_t>(start + k) * 2u];
+            const double lon = view.coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+            CHECK(std::isfinite(lat) && lat >= -85.06 && lat <= 85.06);
+            CHECK(std::isfinite(lon) && lon >= -180.0 && lon <= 180.0);
+            if (k > 0u) {
+                const double prev_lon = view.coords_lat_lon[static_cast<size_t>(start + k - 1u) * 2u + 1u];
+                CHECK(std::abs(lon - prev_lon) < 180.0);
+            }
+        }
+        pair_sum += count;
+    }
+    CHECK(pair_sum == view.total_coord_pairs);
+}
+
+// Counts linear rings inside each GeoJSON Polygon feature in a FeatureCollection.
+std::vector<size_t> parse_polygon_ring_counts(std::string_view gj) {
+    std::vector<size_t> counts;
+    size_t pos = 0u;
+    constexpr std::string_view kNeedle = "\"Polygon\",\"coordinates\":";
+    while ((pos = gj.find(kNeedle, pos)) != std::string_view::npos) {
+        pos += kNeedle.size();
+        CHECK(pos < gj.size() && gj[pos] == '[');
+        int depth = 0;
+        size_t ring_count = 0u;
+        for (size_t i = pos; i < gj.size(); ++i) {
+            const char ch = gj[i];
+            if (ch == '[') {
+                ++depth;
+                if (depth == 2) {
+                    ++ring_count;
+                }
+            } else if (ch == ']') {
+                --depth;
+                if (depth == 0) {
+                    pos = i + 1u;
+                    break;
+                }
+            }
+        }
+        counts.push_back(ring_count);
+    }
+    return counts;
+}
+
+// Verifies no adjacent [lon, lat] pair in any LineString has a longitude jump >= max_dlon_deg.
+void verify_linestring_max_dlon(std::string_view gj, double max_dlon_deg) {
+    size_t pos = 0u;
+    constexpr std::string_view kNeedle = "\"LineString\",\"coordinates\":[";
+    size_t lines_checked = 0u;
+    while ((pos = gj.find(kNeedle, pos)) != std::string_view::npos) {
+        pos += kNeedle.size();
+        ++lines_checked;
+        bool has_prev = false;
+        double prev_lon = 0.0;
+        while (pos < gj.size() && gj[pos] != ']') {
+            if (gj[pos] == ',') {
+                ++pos;
+                continue;
+            }
+            CHECK(gj[pos] == '[');
+            ++pos;
+            char* end_ptr = nullptr;
+            const double lon = std::strtod(gj.data() + pos, &end_ptr);
+            CHECK(end_ptr != nullptr && *end_ptr == ',');
+            pos = static_cast<size_t>(end_ptr - gj.data()) + 1u;
+            (void)std::strtod(gj.data() + pos, &end_ptr);
+            CHECK(end_ptr != nullptr && *end_ptr == ']');
+            pos = static_cast<size_t>(end_ptr - gj.data()) + 1u;
+            if (has_prev) {
+                CHECK(std::abs(lon - prev_lon) < max_dlon_deg);
+            }
+            prev_lon = lon;
+            has_prev = true;
+        }
+    }
+    CHECK(lines_checked >= 1u);
+}
+
+void test_validation_and_empty() {
+    CHECK(tv_fog_union_create(nullptr) == TV_FOG_ERR_INVALID_ARG);
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK && handle != nullptr);
+
+    CHECK(tv_fog_union_set_cells(nullptr, nullptr, 0) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_set_cells(handle, nullptr, 1) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_set_privacy_circles(handle, nullptr, 1) == TV_FOG_ERR_INVALID_ARG);
+
+    tv_fog_union_query_t q{55.70, 55.80, 37.55, 37.70, 12.0, TV_FOG_UNION_LOD_AUTO, 1u};
+    tv_fog_union_view_t view{};
+    CHECK(tv_fog_union_build(nullptr, &q, &view) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_build(handle, nullptr, &view) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_build(handle, &q, nullptr) == TV_FOG_ERR_INVALID_ARG);
+
+    tv_fog_union_query_t bad_q = q;
+    bad_q.min_lat = 56.0;
+    bad_q.max_lat = 55.0;
+    CHECK(tv_fog_union_build(handle, &bad_q, &view) == TV_FOG_ERR_INVALID_ARG);
+
+    bad_q = q;
+    bad_q.lod_override = 99u;
+    CHECK(tv_fog_union_build(handle, &bad_q, &view) == TV_FOG_ERR_INVALID_ARG);
+
+    CHECK(tv_fog_union_build(handle, &q, &view) == TV_FOG_OK);
+    CHECK(view.ring_count == 0u);
+    CHECK(view.total_coord_pairs == 0u);
+    CHECK(view.resolved_lod == TV_FOG_UNION_LOD_RES10);
+    CHECK(view.mask_geojson_utf8 != nullptr && view.mask_geojson_len > 20u);
+    CHECK(std::string_view(view.mask_geojson_utf8, view.mask_geojson_len).find("\"Polygon\"") != std::string_view::npos);
+    CHECK(std::string_view(view.frontier_geojson_utf8, view.frontier_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+
+    tv_fog_union_destroy(handle);
+    tv_fog_union_destroy(nullptr);
+}
+
+void test_lod_hysteresis() {
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
+
+    tv_fog_union_cell_t c{1u, 10u, 100u, 55.75, 37.62};
+    CHECK(tv_fog_union_set_cells(handle, &c, 1u) == TV_FOG_OK);
+
+    tv_fog_union_query_t q{55.5, 56.0, 37.2, 38.0, 7.0, TV_FOG_UNION_LOD_AUTO, 0u};
+    tv_fog_union_view_t v{};
+
+    // Initial < 8.5 -> RES7
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES7);
+
+    // Stay in RES7 below 8.65 exit threshold
+    q.zoom = 8.60;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES7);
+
+    // Cross >= 8.65 -> RES8
+    q.zoom = 8.65;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES8);
+
+    // Stay in RES8 at 8.40 (>= 8.35) and 11.10 (< 11.15)
+    q.zoom = 8.40;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES8);
+    q.zoom = 11.10;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES8);
+
+    // Cross >= 11.15 -> RES10
+    q.zoom = 11.20;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES10);
+
+    // Stay in RES10 at 10.90 (>= 10.85)
+    q.zoom = 10.90;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES10);
+
+    // Drop < 10.85 -> RES8
+    q.zoom = 10.80;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES8);
+
+    // Drop < 8.35 -> RES7
+    q.zoom = 8.30;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES7);
+
+    // Explicit override
+    q.lod_override = TV_FOG_UNION_LOD_RES10;
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.resolved_lod == TV_FOG_UNION_LOD_RES10);
+
+    tv_fog_union_destroy(handle);
+}
+
+void test_courtyard_island_privacy_and_antimeridian() {
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
+
+    // Hollow 600 m x 600 m square loop around (55.75, 37.62) -> 1 revealed outer hole + 1 enclosed fog island.
+    std::vector<tv_fog_union_cell_t> loop_cells;
+    const double base_lat = 55.75;
+    const double base_lon = 37.62;
+    const double dlat = 80.0 / 111320.0;
+    const double dlon = 80.0 / (111320.0 * std::cos(base_lat * 3.14159265358979323846 / 180.0));
+    uint64_t cid = 1u;
+    for (int y = -4; y <= 4; ++y) {
+        for (int x = -4; x <= 4; ++x) {
+            if (std::abs(x) <= 2 && std::abs(y) <= 2) {
+                continue; // Unexplored courtyard interior (> 320 m wide)
+            }
+            const double lat = base_lat + static_cast<double>(y) * dlat;
+            const double lon = base_lon + static_cast<double>(x) * dlon;
+            loop_cells.push_back(tv_fog_union_cell_t{
+                cid++,
+                synthetic_parent_key(lat, lon, 0.014, 7u),
+                synthetic_parent_key(lat, lon, 0.005, 8u),
+                lat,
+                lon
+            });
+        }
+    }
+    CHECK(tv_fog_union_set_cells(handle, loop_cells.data(), loop_cells.size()) == TV_FOG_OK);
+
+    tv_fog_union_query_t q{55.73, 55.77, 37.58, 37.66, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+    tv_fog_union_view_t v{};
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+
+    uint32_t holes = 0u;
+    uint32_t islands = 0u;
+    for (uint32_t r = 0u; r < v.ring_count; ++r) {
+        if (v.ring_kinds[r] == TV_FOG_RING_REVEALED_HOLE) {
+            ++holes;
+        } else if (v.ring_kinds[r] == TV_FOG_RING_ENCLOSED_FOG_ISLAND) {
+            ++islands;
+        }
+    }
+    CHECK(holes == 1u);
+    CHECK(islands == 1u);
+
+    std::string_view mask_sv(v.mask_geojson_utf8, v.mask_geojson_len);
+    std::string_view frontier_sv(v.frontier_geojson_utf8, v.frontier_geojson_len);
+    size_t poly_count = 0u;
+    size_t pos = 0u;
+    while ((pos = mask_sv.find("\"Polygon\"", pos)) != std::string_view::npos) {
+        ++poly_count;
+        pos += 9u;
+    }
+    CHECK(poly_count == 2u); // world-with-hole + enclosed courtyard polygon
+    size_t line_count = 0u;
+    pos = 0u;
+    while ((pos = frontier_sv.find("\"LineString\"", pos)) != std::string_view::npos) {
+        ++line_count;
+        pos += 12u;
+    }
+    CHECK(line_count == 2u);
+
+    // Privacy circle covering the entire loop excludes every cell.
+    tv_fog_privacy_circle_t priv{base_lat, base_lon, 1000.0};
+    CHECK(tv_fog_union_set_privacy_circles(handle, &priv, 1u) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 0u);
+    CHECK(tv_fog_union_set_privacy_circles(handle, nullptr, 0u) == TV_FOG_OK);
+
+    // Antimeridian-crossing corridor straddling +/-180 deg.
+    std::vector<tv_fog_union_cell_t> am_cells;
+    for (int i = -4; i <= 4; ++i) {
+        double lon = 180.0 + static_cast<double>(i) * 0.0007;
+        if (lon > 180.0) {
+            lon -= 360.0;
+        }
+        am_cells.push_back(tv_fog_union_cell_t{
+            static_cast<uint64_t>(i + 100),
+            700u,
+            800u,
+            10.0,
+            lon
+        });
+    }
+    CHECK(tv_fog_union_set_cells(handle, am_cells.data(), am_cells.size()) == TV_FOG_OK);
+    tv_fog_union_query_t am_q{9.95, 10.05, 179.95, -179.95, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+    CHECK(tv_fog_union_build(handle, &am_q, &v) == TV_FOG_OK);
+    CHECK(v.ring_count >= 1u);
+    verify_closed_rings(v);
+
+    tv_fog_union_destroy(handle);
+}
+
+void test_round2_regressions_high_lat_antimeridian_and_nested_topology() {
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
+    tv_fog_union_view_t v{};
+
+    // P1-2A: high latitude (80 deg N) cells 155 m apart (< 184 m sum of radii) must merge into 1 ring.
+    const tv_fog_union_cell_t high_lat_cells[2] = {
+        {1u, 10u, 100u, 80.0, 0.00799},
+        {2u, 10u, 101u, 80.0, 0.01601}
+    };
+    CHECK(tv_fog_union_set_cells(handle, high_lat_cells, 2u) == TV_FOG_OK);
+    tv_fog_union_query_t q_hi{79.95, 80.05, -0.05, 0.05, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+    CHECK(tv_fog_union_build(handle, &q_hi, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 1u);
+    CHECK(v.ring_kinds[0] == TV_FOG_RING_REVEALED_HOLE);
+    verify_closed_rings(v);
+
+    // P1-2B + P1-3: exact lon == 180.0 & -179.9999 merge into one cluster and split cleanly at +/-180 deg.
+    const tv_fog_union_cell_t exact_180_cells[2] = {
+        {3u, 20u, 200u, 10.0, -179.9999},
+        {4u, 20u, 200u, 10.0, 180.0}
+    };
+    CHECK(tv_fog_union_set_cells(handle, exact_180_cells, 2u) == TV_FOG_OK);
+    tv_fog_union_query_t q_am{9.95, 10.05, 179.95, -179.95, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+    CHECK(tv_fog_union_build(handle, &q_am, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 2u); // East half touching +180 + West half touching -180
+    verify_closed_rings(v);
+    verify_linestring_max_dlon(std::string_view(v.frontier_geojson_utf8, v.frontier_geojson_len), 1.0);
+
+    // P1-3: Codex reproducer (10, 179.9998) + (10, -179.9998) -> zero ~360 deg jump in rings or GeoJSON.
+    const tv_fog_union_cell_t split_cells[2] = {
+        {5u, 30u, 300u, 10.0, 179.9998},
+        {6u, 30u, 300u, 10.0, -179.9998}
+    };
+    CHECK(tv_fog_union_set_cells(handle, split_cells, 2u) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q_am, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 2u);
+    verify_closed_rings(v);
+    for (uint32_t r = 0u; r < v.ring_count; ++r) {
+        const uint32_t start = v.ring_start_indices[r];
+        const uint32_t count = v.ring_point_counts[r];
+        for (uint32_t k = 1u; k < count; ++k) {
+            const double lon_a = v.coords_lat_lon[static_cast<size_t>(start + k - 1u) * 2u + 1u];
+            const double lon_b = v.coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+            CHECK(std::abs(lon_b - lon_a) < 1.0);
+        }
+    }
+    verify_linestring_max_dlon(std::string_view(v.frontier_geojson_utf8, v.frontier_geojson_len), 1.0);
+    std::string_view am_mask(v.mask_geojson_utf8, v.mask_geojson_len);
+    const auto am_poly_rings = parse_polygon_ring_counts(am_mask);
+    CHECK(am_poly_rings.size() == 1u && am_poly_rings[0] == 3u); // world outer + east hole + west hole
+
+    // P1-4 + P2-3: nested topology REVEALED_HOLE -> ENCLOSED_FOG_ISLAND -> REVEALED_HOLE
+    // plus +/-85.051129 world outer box.
+    std::vector<tv_fog_union_cell_t> nested_cells;
+    const double base_lat = 55.75;
+    const double base_lon = 37.62;
+    const double dlat = 80.0 / 111320.0;
+    const double dlon = 80.0 / (111320.0 * std::cos(base_lat * 3.14159265358979323846 / 180.0));
+    uint64_t cid = 100u;
+    for (int y = -7; y <= 7; ++y) {
+        for (int x = -7; x <= 7; ++x) {
+            const bool is_outer_frame = (std::abs(x) >= 6 || std::abs(y) >= 6);
+            const bool is_inner_dot = (std::abs(x) <= 1 && std::abs(y) <= 1);
+            if (!is_outer_frame && !is_inner_dot) {
+                continue; // Unexplored courtyard moat between inner island and outer frame
+            }
+            const double lat = base_lat + static_cast<double>(y) * dlat;
+            const double lon = base_lon + static_cast<double>(x) * dlon;
+            nested_cells.push_back(tv_fog_union_cell_t{
+                cid++,
+                synthetic_parent_key(lat, lon, 0.014, 7u),
+                synthetic_parent_key(lat, lon, 0.005, 8u),
+                lat,
+                lon
+            });
+        }
+    }
+    CHECK(tv_fog_union_set_cells(handle, nested_cells.data(), nested_cells.size()) == TV_FOG_OK);
+    tv_fog_union_query_t q_nested{55.72, 55.78, 37.57, 37.67, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+    CHECK(tv_fog_union_build(handle, &q_nested, &v) == TV_FOG_OK);
+    verify_closed_rings(v);
+    CHECK(v.ring_count == 3u);
+    uint32_t n_holes = 0u;
+    uint32_t n_islands = 0u;
+    for (uint32_t r = 0u; r < v.ring_count; ++r) {
+        if (v.ring_kinds[r] == TV_FOG_RING_REVEALED_HOLE) {
+            ++n_holes;
+        } else {
+            ++n_islands;
+        }
+    }
+    CHECK(n_holes == 2u && n_islands == 1u);
+
+    std::string_view nested_mask(v.mask_geojson_utf8, v.mask_geojson_len);
+    CHECK(nested_mask.find("[[-180,-85.051129],[180,-85.051129],[180,85.051129],[-180,85.051129],[-180,-85.051129]]") !=
+          std::string_view::npos);
+    const auto nested_poly_rings = parse_polygon_ring_counts(nested_mask);
+    // Feature 0 (World): outer + 1 top-level revealed hole = 2 rings (inner hole NOT on world!).
+    // Feature 1 (Enclosed Fog Island): courtyard outer + 1 nested revealed hole = 2 rings!
+    CHECK(nested_poly_rings.size() == 2u);
+    CHECK(nested_poly_rings[0] == 2u);
+    CHECK(nested_poly_rings[1] == 2u);
+
+    tv_fog_union_destroy(handle);
+}
+
+void test_25k_city_benchmark_and_guard_band() {
+    // Realistic 25,000 dense Res 10 city cells (Moscow-like ~25 km x 25 km grid + radial corridors).
+    constexpr size_t kTotalCells = 25000u;
+    std::vector<tv_fog_union_cell_t> cells;
+    cells.reserve(kTotalCells);
+
+    const double origin_lat = 55.62;
+    const double origin_lon = 37.40;
+    const double step_lat = 132.0 / 111320.0;
+    const double step_lon = 132.0 / (111320.0 * std::cos(55.75 * 3.14159265358979323846 / 180.0));
+
+    uint64_t cid = 1u;
+    // Dense city core + avenues (160 x 160 grid with parks/courtyards carved out -> 25,000 cells)
+    for (int gy = 0; gy < 175 && cells.size() < kTotalCells; ++gy) {
+        for (int gx = 0; gx < 175 && cells.size() < kTotalCells; ++gx) {
+            const bool is_park = ((gx % 18) >= 7 && (gx % 18) <= 10 &&
+                                  (gy % 18) >= 7 && (gy % 18) <= 10);
+            if (is_park) {
+                continue;
+            }
+            const double lat = origin_lat + static_cast<double>(gy) * step_lat;
+            const double lon = origin_lon + static_cast<double>(gx) * step_lon;
+            cells.push_back(tv_fog_union_cell_t{
+                cid++,
+                synthetic_parent_key(lat, lon, 0.018, 7u), // ~2 km Res 7 macro clusters
+                synthetic_parent_key(lat, lon, 0.007, 8u), // ~750 m Res 8 city clusters
+                lat,
+                lon
+            });
+        }
+    }
+    CHECK(cells.size() == kTotalCells);
+
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
+    CHECK(tv_fog_union_set_cells(handle, cells.data(), cells.size()) == TV_FOG_OK);
+
+    // Warm up internal arenas once.
+    tv_fog_union_query_t q_res7{55.55, 55.90, 37.30, 37.90, 7.5, TV_FOG_UNION_LOD_RES7, 1u};
+    tv_fog_union_query_t q_res8{55.62, 55.82, 37.40, 37.75, 9.5, TV_FOG_UNION_LOD_RES8, 1u};
+    // z13 viewport (~3.8 km x 4.5 km) inside the dense 25k city.
+    tv_fog_union_query_t q_res10{55.70, 55.735, 37.55, 37.62, 13.0, TV_FOG_UNION_LOD_RES10, 1u};
+    tv_fog_union_view_t v7{}, v8{}, v10{};
+
+    CHECK(tv_fog_union_build(handle, &q_res7, &v7) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q_res8, &v8) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(handle, &q_res10, &v10) == TV_FOG_OK);
+
+    // Timed steady-state builds.
+    const auto t7a = std::chrono::steady_clock::now();
+    CHECK(tv_fog_union_build(handle, &q_res7, &v7) == TV_FOG_OK);
+    const auto t7b = std::chrono::steady_clock::now();
+    const double res7_ms = std::chrono::duration<double, std::milli>(t7b - t7a).count();
+    CHECK(v7.ring_count >= 1u);
+    verify_closed_rings(v7);
+
+    const auto t8a = std::chrono::steady_clock::now();
+    CHECK(tv_fog_union_build(handle, &q_res8, &v8) == TV_FOG_OK);
+    const auto t8b = std::chrono::steady_clock::now();
+    const double res8_ms = std::chrono::duration<double, std::milli>(t8b - t8a).count();
+    CHECK(v8.ring_count >= 1u);
+    verify_closed_rings(v8);
+
+    const auto t10a = std::chrono::steady_clock::now();
+    CHECK(tv_fog_union_build(handle, &q_res10, &v10) == TV_FOG_OK);
+    const auto t10b = std::chrono::steady_clock::now();
+    const double res10_ms = std::chrono::duration<double, std::milli>(t10b - t10a).count();
+    CHECK(v10.ring_count >= 1u);
+    verify_closed_rings(v10);
+
+    // Guard band verification: outer revealed ring MUST extend outside the visible z13 bbox
+    // (>= 300 m beyond viewport edge) so clipping seams never appear on-screen.
+    double ring_min_lat = 90.0;
+    double ring_max_lat = -90.0;
+    double ring_min_lon = 180.0;
+    double ring_max_lon = -180.0;
+    for (uint32_t i = 0u; i < v10.total_coord_pairs; ++i) {
+        const double lat = v10.coords_lat_lon[static_cast<size_t>(i) * 2u];
+        const double lon = v10.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u];
+        ring_min_lat = std::min(ring_min_lat, lat);
+        ring_max_lat = std::max(ring_max_lat, lat);
+        ring_min_lon = std::min(ring_min_lon, lon);
+        ring_max_lon = std::max(ring_max_lon, lon);
+    }
+    CHECK(ring_min_lat < q_res10.min_lat - 0.0025);
+    CHECK(ring_max_lat > q_res10.max_lat + 0.0025);
+    CHECK(ring_min_lon < q_res10.min_lon - 0.004);
+    CHECK(ring_max_lon > q_res10.max_lon + 0.004);
+
+    std::printf(
+        "fog_union_benchmark_test (25k cells): RES7=%.3f ms (rings=%u, pts=%u), "
+        "RES8=%.3f ms (rings=%u, pts=%u), RES10_z13=%.3f ms (rings=%u, pts=%u)\n",
+        res7_ms, v7.ring_count, v7.total_coord_pairs,
+        res8_ms, v8.ring_count, v8.total_coord_pairs,
+        res10_ms, v10.ring_count, v10.total_coord_pairs
+    );
+
+#if defined(__OPTIMIZE__) && !TV_TEST_SANITIZER
+    CHECK(res7_ms < 5.0);
+    CHECK(res8_ms < 10.0);
+    CHECK(res10_ms < 15.0);
+#endif
+
+    tv_fog_union_destroy(handle);
+}
+
+void test_concurrent_handles_tsan() {
+    std::vector<tv_fog_union_cell_t> cells;
+    for (int y = 0; y < 20; ++y) {
+        for (int x = 0; x < 20; ++x) {
+            const double lat = 55.74 + static_cast<double>(y) * 0.0012;
+            const double lon = 37.60 + static_cast<double>(x) * 0.0020;
+            cells.push_back(tv_fog_union_cell_t{
+                static_cast<uint64_t>(y * 20 + x + 1),
+                synthetic_parent_key(lat, lon, 0.015, 7u),
+                synthetic_parent_key(lat, lon, 0.006, 8u),
+                lat,
+                lon
+            });
+        }
+    }
+
+    std::vector<std::thread> threads;
+    threads.reserve(4u);
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&cells, t]() {
+            tv_fog_union_t* h = nullptr;
+            CHECK(tv_fog_union_create(&h) == TV_FOG_OK);
+            CHECK(tv_fog_union_set_cells(h, cells.data(), cells.size()) == TV_FOG_OK);
+            tv_fog_union_query_t q{55.73, 55.78, 37.58, 37.66, 7.0 + t * 2.0, TV_FOG_UNION_LOD_AUTO, 1u};
+            tv_fog_union_view_t v{};
+            for (int iter = 0; iter < 5; ++iter) {
+                CHECK(tv_fog_union_build(h, &q, &v) == TV_FOG_OK);
+                CHECK(v.ring_count >= 1u);
+                verify_closed_rings(v);
+            }
+            tv_fog_union_destroy(h);
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+}
+
+} // namespace
+
+int main() {
+    try {
+        test_validation_and_empty();
+        test_lod_hysteresis();
+        test_courtyard_island_privacy_and_antimeridian();
+        test_round2_regressions_high_lat_antimeridian_and_nested_topology();
+        test_25k_city_benchmark_and_guard_band();
+        test_concurrent_handles_tsan();
+        std::printf("fog_union_benchmark_test: PASS\n");
+        return EXIT_SUCCESS;
+    } catch (...) {
+        std::fprintf(stderr, "Unexpected exception in fog_union_benchmark_test\n");
+        return EXIT_FAILURE;
+    }
+}

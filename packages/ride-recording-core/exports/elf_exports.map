@@ -6,6 +6,7 @@ TV_REC_CORE_1 {
     tv_rec_buffer_free;
     tv_rec_cell_to_lat_lng;
     tv_rec_cell_to_parent;
+    tv_rec_cells_to_fog_inputs_batch;
     tv_rec_cellset_decode;
     tv_rec_cellset_encode;
     tv_rec_cellset_free;

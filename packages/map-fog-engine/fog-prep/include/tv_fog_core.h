@@ -305,6 +305,126 @@ TV_FOG_API const char* tv_fog_log_channel_name(uint16_t channel_id);
 TV_FOG_API const char* tv_fog_log_key_name(uint16_t key_id);
 TV_FOG_API uint16_t tv_fog_log_dict_version(void);
 
+/* -------------------------------------------------------------------------- */
+/* 3-Tier Zoom-LOD Chaikin Fog Union Engine (v2.2.0, ADR-005 zero-H3 L0)      */
+/* -------------------------------------------------------------------------- */
+
+typedef enum tv_fog_union_lod_t {
+    TV_FOG_UNION_LOD_AUTO = 0,
+    TV_FOG_UNION_LOD_RES7 = 1,
+    TV_FOG_UNION_LOD_RES8 = 2,
+    TV_FOG_UNION_LOD_RES10 = 3
+} tv_fog_union_lod_t;
+
+typedef enum tv_fog_ring_kind_t {
+    TV_FOG_RING_REVEALED_HOLE = 0,       /* CCW in planar -> CW GeoJSON hole in world fog polygon */
+    TV_FOG_RING_ENCLOSED_FOG_ISLAND = 1  /* CW in planar -> CCW standalone fog courtyard polygon */
+} tv_fog_ring_kind_t;
+
+typedef struct tv_fog_union_cell_t {
+    uint64_t cell_id;
+    uint64_t res7_parent;
+    uint64_t res8_parent;
+    double lat_deg;
+    double lon_deg;
+} tv_fog_union_cell_t;
+
+typedef struct tv_fog_privacy_circle_t {
+    double effective_lat_deg;
+    double effective_lon_deg;
+    double effective_radius_m;
+} tv_fog_privacy_circle_t;
+
+typedef struct tv_fog_union_query_t {
+    double min_lat;
+    double max_lat;
+    double min_lon;
+    double max_lon;
+    double zoom;
+    uint32_t lod_override;    /* tv_fog_union_lod_t (0 = AUTO with +/-0.15 z hysteresis: 8.35/8.65, 10.85/11.15) */
+    uint32_t emit_geojson;    /* 1 = populate mask_geojson_utf8 & frontier_geojson_utf8 */
+} tv_fog_union_query_t;
+
+typedef struct tv_fog_union_view_t {
+    /* Packed [lat_deg, lon_deg] pairs matching 16-byte CLLocationCoordinate2D layout on arm64. */
+    const double* coords_lat_lon;
+    uint32_t total_coord_pairs;
+    const uint32_t* ring_start_indices; /* length = ring_count */
+    const uint32_t* ring_point_counts;  /* length = ring_count (closed rings, >= 4 pts) */
+    const uint8_t* ring_kinds;          /* length = ring_count (tv_fog_ring_kind_t) */
+    uint32_t ring_count;
+    uint32_t resolved_lod;              /* tv_fog_union_lod_t */
+    uint64_t build_time_us;
+    const char* mask_geojson_utf8;      /* NUL-terminated GeoJSON FeatureCollection if emit_geojson == 1 */
+    size_t mask_geojson_len;
+    const char* frontier_geojson_utf8;  /* NUL-terminated GeoJSON FeatureCollection if emit_geojson == 1 */
+    size_t frontier_geojson_len;
+} tv_fog_union_view_t;
+
+typedef struct tv_fog_union_t tv_fog_union_t;
+
+TV_FOG_API tv_fog_status_t tv_fog_union_create(tv_fog_union_t** out_handle);
+TV_FOG_API void tv_fog_union_destroy(tv_fog_union_t* handle);
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
+    tv_fog_union_t* handle,
+    const tv_fog_union_cell_t* cells,
+    size_t count
+);
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
+    tv_fog_union_t* handle,
+    const tv_fog_privacy_circle_t* circles,
+    size_t count
+);
+
+/* Builds contour rings into handle's internal reusable arena. Pointer fields in out_view remain
+ * valid until the next tv_fog_union_build() or tv_fog_union_destroy() on the same handle.
+ */
+TV_FOG_API tv_fog_status_t tv_fog_union_build(
+    tv_fog_union_t* handle,
+    const tv_fog_union_query_t* query,
+    tv_fog_union_view_t* out_view
+);
+
+/* -------------------------------------------------------------------------- */
+/* On-Device DEM Hillshade & Smoothed Vector Contours (v2.2.0)                */
+/* -------------------------------------------------------------------------- */
+
+typedef struct tv_fog_dem_sample_t {
+    double lat_deg;
+    double lon_deg;
+    int16_t elevation_m;
+    int16_t reserved;
+} tv_fog_dem_sample_t;
+
+typedef struct tv_fog_dem_bbox_t {
+    double min_lat;
+    double max_lat;
+    double min_lon;
+    double max_lon;
+    uint32_t max_dimension_px; /* clamped to [64, 1536] */
+    uint32_t minor_step_m;     /* e.g. 10 */
+    uint32_t major_step_m;     /* e.g. 20 or 50 */
+} tv_fog_dem_bbox_t;
+
+typedef struct tv_fog_dem_output_t {
+    uint8_t* rgba_pixels;      /* width * height * 4 straight RGBA bytes */
+    uint32_t width;
+    uint32_t height;
+    char* contours_geojson_utf8;
+    size_t contours_geojson_len;
+} tv_fog_dem_output_t;
+
+TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
+    const tv_fog_dem_sample_t* samples,
+    size_t sample_count,
+    const tv_fog_dem_bbox_t* bbox,
+    tv_fog_dem_output_t* out_relief
+);
+
+TV_FOG_API void tv_fog_dem_output_free(tv_fog_dem_output_t* relief);
+
 #ifdef __cplusplus
 }
 #endif
