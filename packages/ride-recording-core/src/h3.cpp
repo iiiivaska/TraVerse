@@ -131,10 +131,10 @@ tv_rec_status_t tv_rec_cells_to_fog_inputs_batch(
     std::atomic<bool> failed{false};
     const size_t chunk = (count + num_workers - 1u) / num_workers;
     std::vector<std::thread> workers;
-    workers.reserve(num_workers - 1u);
 
     size_t spawned_end = 0u;
     try {
+        workers.reserve(num_workers - 1u);
         for (size_t w = 0u; w + 1u < num_workers; ++w) {
             const size_t b = w * chunk;
             const size_t e = std::min<size_t>(count, b + chunk);
@@ -146,7 +146,7 @@ tv_rec_status_t tv_rec_cells_to_fog_inputs_batch(
             });
             spawned_end = e;
         }
-    } catch (const std::exception&) {
+    } catch (...) {
         for (auto& t : workers) {
             if (t.joinable()) {
                 t.join();
@@ -256,7 +256,7 @@ tv_rec_status_t traverse::rec::detail::classified_track_cells(const tv_rec_gps_f
         *output = owned;
         *size = cells.size();
         return TV_REC_OK;
-    } catch (const std::exception&) {
+    } catch (...) {
         return TV_REC_ERR_OUT_OF_MEMORY;
     }
 }

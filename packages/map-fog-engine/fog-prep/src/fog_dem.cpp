@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
@@ -393,18 +394,20 @@ void append_fixed6(std::string& out, double value) {
     out.append(frac_buf, static_cast<size_t>(frac_len));
 }
 
-void append_int32(std::string& out, int32_t value) {
-    int64_t v = value;
-    if (v < 0) {
+void append_int64(std::string& out, int64_t value) {
+    uint64_t mag = 0u;
+    if (value < 0) {
         out.push_back('-');
-        v = -v;
+        mag = static_cast<uint64_t>(-(value + 1)) + 1u;
+    } else {
+        mag = static_cast<uint64_t>(value);
     }
-    char buf[16];
+    char buf[24];
     int len = 0;
     do {
-        buf[len++] = static_cast<char>('0' + (v % 10));
-        v /= 10;
-    } while (v > 0);
+        buf[len++] = static_cast<char>('0' + (mag % 10u));
+        mag /= 10u;
+    } while (mag > 0u);
     for (int i = len - 1; i >= 0; --i) {
         out.push_back(buf[i]);
     }
@@ -644,10 +647,7 @@ struct ContourGraph {
         key_count = n_kcount;
     }
 
-    uint32_t find_or_insert_slot(uint64_t k) {
-        if ((key_count + 2u) * 2u >= capacity) {
-            rehash(capacity == 0u ? 1024u : capacity * 2u);
-        }
+    uint32_t find_or_insert_slot_no_rehash(uint64_t k) noexcept {
         uint32_t slot = static_cast<uint32_t>(mix_u64(k)) & mask;
         while (stamps[slot] == current_stamp) {
             if (keys[slot] == k) {
@@ -664,11 +664,14 @@ struct ContourGraph {
     }
 
     void add_edge(uint64_t sk, uint64_t ek, PxVec2 sp, PxVec2 ep) {
-        const uint32_t s_slot = find_or_insert_slot(sk);
+        while ((key_count + 2u) * 2u >= capacity) {
+            rehash(capacity == 0u ? 1024u : capacity * 2u);
+        }
+        const uint32_t s_slot = find_or_insert_slot_no_rehash(sk);
+        const uint32_t e_slot = find_or_insert_slot_no_rehash(ek);
         const auto idx = static_cast<int32_t>(edges.size());
         edges.push_back(ContourEdge{sk, ek, sp, ep, heads[s_slot], 0u});
         heads[s_slot] = idx;
-        const uint32_t e_slot = find_or_insert_slot(ek);
         ++in_degree[e_slot];
     }
 
@@ -715,6 +718,7 @@ void build_contours_geojson(
     uint32_t w,
     uint32_t h,
     const std::vector<float>& elev,
+    const std::vector<float>& conf,
     const std::vector<float>& cov_alpha,
     double mx_min,
     double span_mx,
@@ -731,7 +735,7 @@ void build_contours_geojson(
     float max_z = -std::numeric_limits<float>::infinity();
     const size_t total = static_cast<size_t>(w) * static_cast<size_t>(h);
     for (size_t i = 0u; i < total; ++i) {
-        if (cov_alpha[i] >= 0.5f) {
+        if (cov_alpha[i] >= 0.5f && conf[i] > 1e-4f) {
             const float z = elev[i];
             min_z = std::min(min_z, z);
             max_z = std::max(max_z, z);
@@ -744,20 +748,22 @@ void build_contours_geojson(
         return;
     }
 
-    const int32_t step = static_cast<int32_t>(minor_step_m > 0u ? minor_step_m : 10u);
-    const int32_t major_step = static_cast<int32_t>(major_step_m > 0u ? major_step_m : 20u);
+    const int64_t step = static_cast<int64_t>(minor_step_m);
+    const int64_t major_step = static_cast<int64_t>(major_step_m);
 
-    const auto first_level = static_cast<int32_t>(std::ceil(static_cast<double>(min_z) / static_cast<double>(step))) * step;
-    const auto last_level = static_cast<int32_t>(std::floor(static_cast<double>(max_z) / static_cast<double>(step))) * step;
+    const int64_t first_level =
+        static_cast<int64_t>(std::ceil(static_cast<double>(min_z) / static_cast<double>(step))) * step;
+    const int64_t last_level =
+        static_cast<int64_t>(std::floor(static_cast<double>(max_z) / static_cast<double>(step))) * step;
     if (first_level > last_level) {
         out_geojson.append("]}");
         return;
     }
 
     // Guard against extreme synthetic vertical spans producing thousands of levels.
-    constexpr int32_t kMaxLevels = 500;
-    const int32_t level_count = (last_level - first_level) / step + 1;
-    const int32_t eff_step = level_count > kMaxLevels
+    constexpr int64_t kMaxLevels = 500;
+    const int64_t level_count = (last_level - first_level) / step + 1;
+    const int64_t eff_step = level_count > kMaxLevels
         ? step * ((level_count + kMaxLevels - 1) / kMaxLevels)
         : step;
 
@@ -773,7 +779,7 @@ void build_contours_geojson(
     const double inv_w = 1.0 / static_cast<double>(w);
     const double inv_h = 1.0 / static_cast<double>(h);
 
-    auto emit_feature = [&](const std::vector<PxVec2>& line, int32_t ele_m, bool is_major) {
+    auto emit_feature = [&](const std::vector<PxVec2>& line, int64_t ele_m, bool is_major) {
         if (line.size() < 2u) {
             return;
         }
@@ -782,7 +788,7 @@ void build_contours_geojson(
         }
         first_feature = false;
         out_geojson.append("{\"type\":\"Feature\",\"properties\":{\"ele\":");
-        append_int32(out_geojson, ele_m);
+        append_int64(out_geojson, ele_m);
         out_geojson.append(",\"major\":");
         out_geojson.push_back(is_major ? '1' : '0');
         out_geojson.append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[");
@@ -803,7 +809,7 @@ void build_contours_geojson(
         out_geojson.append("]}}");
     };
 
-    for (int32_t level_m = first_level; level_m <= last_level; level_m += eff_step) {
+    for (int64_t level_m = first_level; level_m <= last_level; level_m += eff_step) {
         const auto level_f = static_cast<float>(level_m);
         const auto level_d = static_cast<double>(level_m);
         const bool is_major = (major_step > 0) && ((level_m % major_step) == 0);
@@ -819,7 +825,9 @@ void build_contours_geojson(
                 const size_t i_br = row1 + c + 1u;
                 const size_t i_bl = row1 + c;
                 if (cov_alpha[i_tl] < 0.5f || cov_alpha[i_tr] < 0.5f ||
-                    cov_alpha[i_br] < 0.5f || cov_alpha[i_bl] < 0.5f) {
+                    cov_alpha[i_br] < 0.5f || cov_alpha[i_bl] < 0.5f ||
+                    conf[i_tl] <= 1e-4f || conf[i_tr] <= 1e-4f ||
+                    conf[i_br] <= 1e-4f || conf[i_bl] <= 1e-4f) {
                     continue;
                 }
                 const float z_tl = elev[i_tl];
@@ -996,12 +1004,15 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
     if (bbox == nullptr || (sample_count > 0u && samples == nullptr)) {
         return TV_FOG_ERR_INVALID_ARG;
     }
+    constexpr uint32_t kMaxContourStepMeters = 10000u;
     if (!std::isfinite(bbox->min_lat) || !std::isfinite(bbox->max_lat) ||
         !std::isfinite(bbox->min_lon) || !std::isfinite(bbox->max_lon) ||
         bbox->min_lat < -90.0 || bbox->max_lat > 90.0 ||
         bbox->min_lat >= bbox->max_lat ||
         bbox->min_lon < -180.0 || bbox->max_lon > 180.0 ||
-        bbox->min_lon >= bbox->max_lon) {
+        bbox->min_lon >= bbox->max_lon ||
+        bbox->minor_step_m == 0u || bbox->minor_step_m > kMaxContourStepMeters ||
+        bbox->major_step_m == 0u || bbox->major_step_m > kMaxContourStepMeters) {
         return TV_FOG_ERR_INVALID_ARG;
     }
 
@@ -1042,9 +1053,13 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
               )
             : max_dim;
 
+        using FreeDeleter = decltype(&std::free);
         const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(height);
-        auto* rgba = static_cast<uint8_t*>(std::calloc(total_px * 4u, sizeof(uint8_t)));
-        if (rgba == nullptr) {
+        std::unique_ptr<uint8_t, FreeDeleter> rgba(
+            static_cast<uint8_t*>(std::calloc(total_px * 4u, sizeof(uint8_t))),
+            &std::free
+        );
+        if (!rgba) {
             return TV_FOG_ERR_OUT_OF_MEMORY;
         }
 
@@ -1105,16 +1120,18 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
         std::string geojson;
         if (valid_samples == 0u) {
             geojson = "{\"type\":\"FeatureCollection\",\"features\":[]}";
-            auto* gj_buf = static_cast<char*>(std::malloc(geojson.size() + 1u));
-            if (gj_buf == nullptr) {
-                std::free(rgba);
+            std::unique_ptr<char, FreeDeleter> gj_buf(
+                static_cast<char*>(std::malloc(geojson.size() + 1u)),
+                &std::free
+            );
+            if (!gj_buf) {
                 return TV_FOG_ERR_OUT_OF_MEMORY;
             }
-            std::memcpy(gj_buf, geojson.data(), geojson.size() + 1u);
-            out_relief->rgba_pixels = rgba;
+            std::memcpy(gj_buf.get(), geojson.data(), geojson.size() + 1u);
+            out_relief->rgba_pixels = rgba.release();
             out_relief->width = width;
             out_relief->height = height;
-            out_relief->contours_geojson_utf8 = gj_buf;
+            out_relief->contours_geojson_utf8 = gj_buf.release();
             out_relief->contours_geojson_len = geojson.size();
             return TV_FOG_OK;
         }
@@ -1255,7 +1272,7 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
                     continue; // Flat terrain remains 100% transparent RGBA=(0,0,0,0).
                 }
 
-                uint8_t* px = rgba + idx * 4u;
+                uint8_t* px = rgba.get() + idx * 4u;
                 if (diff < 0.0) {
                     const double a = std::clamp((-diff) * 0.42, 0.0, 0.24) * static_cast<double>(ca);
                     px[0] = 14u;
@@ -1277,6 +1294,7 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
             width,
             height,
             elev,
+            conf,
             cov_alpha,
             mx_min,
             span_mx,
@@ -1287,20 +1305,22 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
             geojson
         );
 
-        auto* gj_buf = static_cast<char*>(std::malloc(geojson.size() + 1u));
-        if (gj_buf == nullptr) {
-            std::free(rgba);
+        std::unique_ptr<char, FreeDeleter> gj_buf(
+            static_cast<char*>(std::malloc(geojson.size() + 1u)),
+            &std::free
+        );
+        if (!gj_buf) {
             return TV_FOG_ERR_OUT_OF_MEMORY;
         }
-        std::memcpy(gj_buf, geojson.data(), geojson.size() + 1u);
+        std::memcpy(gj_buf.get(), geojson.data(), geojson.size() + 1u);
 
-        out_relief->rgba_pixels = rgba;
+        out_relief->rgba_pixels = rgba.release();
         out_relief->width = width;
         out_relief->height = height;
-        out_relief->contours_geojson_utf8 = gj_buf;
+        out_relief->contours_geojson_utf8 = gj_buf.release();
         out_relief->contours_geojson_len = geojson.size();
         return TV_FOG_OK;
-    } catch (const std::bad_alloc&) {
+    } catch (...) {
         return TV_FOG_ERR_OUT_OF_MEMORY;
     }
 }

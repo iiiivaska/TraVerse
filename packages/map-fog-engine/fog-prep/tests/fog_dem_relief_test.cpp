@@ -30,6 +30,23 @@ void test_validation_and_empty() {
     bad_bbox.min_lat = 55.80;
     CHECK(tv_fog_dem_build_relief(nullptr, 0, &bad_bbox, &out) == TV_FOG_ERR_INVALID_ARG);
 
+    // P1-5: validate minor_step_m and major_step_m in [1, 10000] (guard against 0 / overflow DoS).
+    bad_bbox = bbox;
+    bad_bbox.minor_step_m = 0u;
+    CHECK(tv_fog_dem_build_relief(nullptr, 0, &bad_bbox, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad_bbox = bbox;
+    bad_bbox.major_step_m = 0u;
+    CHECK(tv_fog_dem_build_relief(nullptr, 0, &bad_bbox, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad_bbox = bbox;
+    bad_bbox.minor_step_m = 10001u;
+    CHECK(tv_fog_dem_build_relief(nullptr, 0, &bad_bbox, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad_bbox = bbox;
+    bad_bbox.major_step_m = 10001u;
+    CHECK(tv_fog_dem_build_relief(nullptr, 0, &bad_bbox, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad_bbox = bbox;
+    bad_bbox.minor_step_m = 0xFFFFFFF6u;
+    CHECK(tv_fog_dem_build_relief(nullptr, 0, &bad_bbox, &out) == TV_FOG_ERR_INVALID_ARG);
+
     // Empty samples -> valid transparent output + empty FeatureCollection.
     CHECK(tv_fog_dem_build_relief(nullptr, 0, &bbox, &out) == TV_FOG_OK);
     CHECK(out.width >= 64u && out.width <= 256u && out.height >= 16u && out.height <= 256u);
@@ -62,6 +79,32 @@ void test_flat_plane_transparent_zero_contours() {
     CHECK(tv_fog_dem_build_relief(samples.data(), samples.size(), &bbox, &out) == TV_FOG_OK);
     CHECK(out.rgba_pixels != nullptr && out.contours_geojson_utf8 != nullptr);
 
+    const size_t total_px = static_cast<size_t>(out.width) * static_cast<size_t>(out.height);
+    for (size_t i = 0u; i < total_px; ++i) {
+        CHECK(out.rgba_pixels[i * 4u + 3u] == 0u);
+    }
+    CHECK(std::string_view(out.contours_geojson_utf8, out.contours_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    tv_fog_dem_output_free(&out);
+}
+
+void test_sparse_flat_grid_1536px_zero_spurious_contours() {
+    // P1-1 regression: sparse 10x10 flat grid (all 150 m) at 1536 px leaves conf==0 gaps outside
+    // 4-level Push-Pull reach; must emit 0 spurious contours and 100% transparent flat hillshade.
+    tv_fog_dem_bbox_t bbox{0.0, 0.02, 0.0, 0.02, 1536u, 10u, 20u};
+    std::vector<tv_fog_dem_sample_t> samples;
+    samples.reserve(static_cast<size_t>(10u) * 10u);
+    for (int r = 0; r < 10; ++r) {
+        const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 10.0 * (bbox.max_lat - bbox.min_lat);
+        for (int c = 0; c < 10; ++c) {
+            const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 10.0 * (bbox.max_lon - bbox.min_lon);
+            samples.push_back(tv_fog_dem_sample_t{lat, lon, 150, 0});
+        }
+    }
+
+    tv_fog_dem_output_t out{};
+    CHECK(tv_fog_dem_build_relief(samples.data(), samples.size(), &bbox, &out) == TV_FOG_OK);
+    CHECK(out.width == 1536u || out.height == 1536u);
     const size_t total_px = static_cast<size_t>(out.width) * static_cast<size_t>(out.height);
     for (size_t i = 0u; i < total_px; ++i) {
         CHECK(out.rgba_pixels[i * 4u + 3u] == 0u);
@@ -211,6 +254,7 @@ int main() {
     try {
         test_validation_and_empty();
         test_flat_plane_transparent_zero_contours();
+        test_sparse_flat_grid_1536px_zero_spurious_contours();
         test_synthetic_hill_bluff_with_river_void();
         test_dimension_clamp_and_1024_perf();
         std::printf("fog_dem_relief_test: PASS\n");

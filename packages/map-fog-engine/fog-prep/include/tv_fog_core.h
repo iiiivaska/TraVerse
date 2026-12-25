@@ -341,7 +341,7 @@ typedef struct tv_fog_union_query_t {
     double min_lon;
     double max_lon;
     double zoom;
-    uint32_t lod_override;    /* tv_fog_union_lod_t (0 = AUTO with +/-0.25 z hysteresis) */
+    uint32_t lod_override;    /* tv_fog_union_lod_t (0 = AUTO with +/-0.15 z hysteresis: 8.35/8.65, 10.85/11.15) */
     uint32_t emit_geojson;    /* 1 = populate mask_geojson_utf8 & frontier_geojson_utf8 */
 } tv_fog_union_query_t;
 

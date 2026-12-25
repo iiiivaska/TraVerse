@@ -707,9 +707,19 @@ struct tv_fog_union_t {
     std::vector<Vec2> simp_b;
     std::vector<Vec2> simplified_ring;
     std::vector<Vec2> smoothed_ring;
+    std::vector<GeoPt> unwrapped_geo;
+    std::vector<GeoPt> clipped_geo;
     std::vector<uint8_t> dp_keep;
     std::vector<size_t> dp_stack_start;
     std::vector<size_t> dp_stack_end;
+
+    // Reusable containment-tree scratch for nested GeoJSON mask topology.
+    std::vector<double> ring_min_lat;
+    std::vector<double> ring_max_lat;
+    std::vector<double> ring_min_lon;
+    std::vector<double> ring_max_lon;
+    std::vector<double> ring_abs_area;
+    std::vector<int32_t> ring_parent;
 
     // Reusable output buffers referenced by tv_fog_union_view_t.
     std::vector<double> out_coords_lat_lon;
@@ -1128,33 +1138,113 @@ struct tv_fog_union_t {
             if (std::abs(area) < params.min_area_sq_m) {
                 continue;
             }
+            const uint8_t kind = area >= 0.0
+                ? static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)
+                : static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND);
 
-            const auto start_pair_idx = static_cast<uint32_t>(out_coords_lat_lon.size() / 2u);
-            const auto pt_count = static_cast<uint32_t>(smoothed_ring.size() + 1u);
-            out_coords_lat_lon.reserve(out_coords_lat_lon.size() + static_cast<size_t>(pt_count) * 2u);
-
-            double first_lat = 0.0;
-            double first_lon = 0.0;
-            for (size_t k = 0u; k < smoothed_ring.size(); ++k) {
-                const double lat = clamp_lat(mean_lat + smoothed_ring[k].y / kMetersPerDegLat);
-                const double lon = normalize_lon(mean_lon + smoothed_ring[k].x / meters_per_deg_lon);
-                if (k == 0u) {
-                    first_lat = lat;
-                    first_lon = lon;
-                }
-                out_coords_lat_lon.push_back(lat);
-                out_coords_lat_lon.push_back(lon);
+            unwrapped_geo.clear();
+            unwrapped_geo.reserve(smoothed_ring.size());
+            double min_unwrapped_lon = std::numeric_limits<double>::infinity();
+            double max_unwrapped_lon = -std::numeric_limits<double>::infinity();
+            for (const Vec2& pt : smoothed_ring) {
+                const double lat = clamp_lat(mean_lat + pt.y / kMetersPerDegLat);
+                const double lon = mean_lon + pt.x / meters_per_deg_lon;
+                min_unwrapped_lon = std::min(min_unwrapped_lon, lon);
+                max_unwrapped_lon = std::max(max_unwrapped_lon, lon);
+                unwrapped_geo.push_back(GeoPt{lat, lon});
             }
-            out_coords_lat_lon.push_back(first_lat);
-            out_coords_lat_lon.push_back(first_lon);
 
-            out_ring_starts.push_back(start_pair_idx);
-            out_ring_counts.push_back(pt_count);
-            out_ring_kinds.push_back(
-                area >= 0.0
-                    ? static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)
-                    : static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)
-            );
+            auto append_closed_geo_ring = [this, kind](const std::vector<GeoPt>& ring) {
+                if (ring.size() < 3u) {
+                    return;
+                }
+                double geo_area2 = 0.0;
+                const size_t m = ring.size();
+                for (size_t k = 0u; k < m; ++k) {
+                    const GeoPt& a = ring[k];
+                    const GeoPt& b = ring[(k + 1u) == m ? 0u : (k + 1u)];
+                    geo_area2 += a.lon * b.lat - b.lon * a.lat;
+                }
+                if (std::abs(geo_area2) < 1e-13) {
+                    return;
+                }
+                const auto start_pair_idx = static_cast<uint32_t>(out_coords_lat_lon.size() / 2u);
+                const auto pt_count = static_cast<uint32_t>(m + 1u);
+                out_coords_lat_lon.reserve(out_coords_lat_lon.size() + static_cast<size_t>(pt_count) * 2u);
+                for (const GeoPt& g : ring) {
+                    out_coords_lat_lon.push_back(g.lat);
+                    out_coords_lat_lon.push_back(std::clamp(g.lon, -180.0, 180.0));
+                }
+                out_coords_lat_lon.push_back(ring[0u].lat);
+                out_coords_lat_lon.push_back(std::clamp(ring[0u].lon, -180.0, 180.0));
+                out_ring_starts.push_back(start_pair_idx);
+                out_ring_counts.push_back(pt_count);
+                out_ring_kinds.push_back(kind);
+            };
+
+            auto clip_vertical = [](const std::vector<GeoPt>& in, double split_lon, bool keep_left,
+                                    double lon_shift, std::vector<GeoPt>& out) {
+                out.clear();
+                const size_t m = in.size();
+                if (m < 3u) {
+                    return;
+                }
+                out.reserve(m + 4u);
+                auto push_unique = [&out](GeoPt p) {
+                    if (!out.empty() &&
+                        std::abs(out.back().lat - p.lat) < 1e-11 &&
+                        std::abs(out.back().lon - p.lon) < 1e-11) {
+                        return;
+                    }
+                    out.push_back(p);
+                };
+                for (size_t k = 0u; k < m; ++k) {
+                    const GeoPt& a = in[k];
+                    const GeoPt& b = in[(k + 1u) == m ? 0u : (k + 1u)];
+                    const bool in_a = keep_left ? (a.lon <= split_lon) : (a.lon >= split_lon);
+                    const bool in_b = keep_left ? (b.lon <= split_lon) : (b.lon >= split_lon);
+                    auto intersect = [&]() noexcept -> GeoPt {
+                        const double denom = b.lon - a.lon;
+                        const double t = (std::abs(denom) > 1e-12)
+                            ? std::clamp((split_lon - a.lon) / denom, 0.0, 1.0)
+                            : 0.5;
+                        return GeoPt{a.lat + t * (b.lat - a.lat), split_lon + lon_shift};
+                    };
+                    if (in_a && in_b) {
+                        push_unique(GeoPt{b.lat, b.lon + lon_shift});
+                    } else if (in_a && !in_b) {
+                        push_unique(intersect());
+                    } else if (!in_a && in_b) {
+                        push_unique(intersect());
+                        push_unique(GeoPt{b.lat, b.lon + lon_shift});
+                    }
+                }
+                if (out.size() >= 2u &&
+                    std::abs(out.front().lat - out.back().lat) < 1e-11 &&
+                    std::abs(out.front().lon - out.back().lon) < 1e-11) {
+                    out.pop_back();
+                }
+            };
+
+            if (min_unwrapped_lon >= -180.0 && max_unwrapped_lon <= 180.0) {
+                append_closed_geo_ring(unwrapped_geo);
+            } else if (min_unwrapped_lon >= 180.0 || max_unwrapped_lon <= -180.0) {
+                for (auto& g : unwrapped_geo) {
+                    g.lon = normalize_lon(g.lon);
+                }
+                append_closed_geo_ring(unwrapped_geo);
+            } else {
+                // RFC 7946 §3.1.9: split rings straddling the antimeridian (+/-180 deg) cleanly.
+                if (min_unwrapped_lon < -180.0) {
+                    for (auto& g : unwrapped_geo) {
+                        g.lon += 360.0;
+                    }
+                }
+                clip_vertical(unwrapped_geo, 180.0, true, 0.0, clipped_geo);
+                append_closed_geo_ring(clipped_geo);
+                clip_vertical(unwrapped_geo, 180.0, false, -360.0, clipped_geo);
+                append_closed_geo_ring(clipped_geo);
+            }
         }
     }
 
@@ -1175,9 +1265,16 @@ struct tv_fog_union_t {
         const double inv_lat = 1.0 / params.cluster_bucket_lat;
         const double inv_lon = 1.0 / params.cluster_bucket_lon;
         const auto lon_bucket_wrap = static_cast<int32_t>(std::llround(360.0 * inv_lon));
+        const double metric_reach_m = 2.0 * (params.radius_m + params.step_m * 1.5);
 
         for (size_t i = 0u; i < n; ++i) {
-            const auto bx = static_cast<int32_t>(std::floor((active_points[i].lon + 180.0) * inv_lon));
+            int32_t bx = static_cast<int32_t>(std::floor((active_points[i].lon + 180.0) * inv_lon));
+            if (lon_bucket_wrap > 0) {
+                bx %= lon_bucket_wrap;
+                if (bx < 0) {
+                    bx += lon_bucket_wrap;
+                }
+            }
             const auto by = static_cast<int32_t>(std::floor(active_points[i].lat * inv_lat));
             pt_bx[i] = bx;
             pt_by[i] = by;
@@ -1202,14 +1299,22 @@ struct tv_fog_union_t {
                 cluster_pts.push_back(active_points[idx]);
                 const int32_t bx = pt_bx[idx];
                 const int32_t by = pt_by[idx];
+                const double cos_lat = std::max(0.05, std::cos(active_points[idx].lat * kDegToRad));
+                const double reach_lon_deg = metric_reach_m / (kMetersPerDegLat * cos_lat);
+                int32_t dx_radius = std::max<int32_t>(
+                    1,
+                    static_cast<int32_t>(std::ceil(reach_lon_deg * inv_lon))
+                );
+                if (lon_bucket_wrap > 0 && dx_radius > lon_bucket_wrap / 2) {
+                    dx_radius = lon_bucket_wrap / 2;
+                }
                 for (int32_t dy = -1; dy <= 1; ++dy) {
-                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                    for (int32_t dx = -dx_radius; dx <= dx_radius; ++dx) {
                         int32_t nbx = bx + dx;
                         if (lon_bucket_wrap > 0) {
+                            nbx %= lon_bucket_wrap;
                             if (nbx < 0) {
                                 nbx += lon_bucket_wrap;
-                            } else if (nbx >= lon_bucket_wrap) {
-                                nbx -= lon_bucket_wrap;
                             }
                         }
                         int32_t curr = cluster_table.find_head(pack_grid_key(nbx, by + dy));
@@ -1226,6 +1331,23 @@ struct tv_fog_union_t {
             }
             process_cluster(cluster_pts, params);
         }
+    }
+
+    bool point_in_ring(double px_lon, double py_lat, uint32_t start, uint32_t count) const noexcept {
+        bool inside = false;
+        for (uint32_t k = 0u; k + 1u < count; ++k) {
+            const double y1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u];
+            const double x1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+            const double y2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
+            const double x2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+            if ((y1 > py_lat) != (y2 > py_lat)) {
+                const double x_int = x1 + (py_lat - y1) * (x2 - x1) / (y2 - y1);
+                if (px_lon < x_int) {
+                    inside = !inside;
+                }
+            }
+        }
+        return inside;
     }
 
     void append_ring_geojson_coords(
@@ -1264,15 +1386,81 @@ struct tv_fog_union_t {
             frontier_geojson.reserve(approx_bytes);
         }
 
-        // Mask FeatureCollection: world CCW outer ring + CW revealed holes + standalone CCW fog islands.
+        const size_t ring_count = out_ring_starts.size();
+        ring_min_lat.resize(ring_count);
+        ring_max_lat.resize(ring_count);
+        ring_min_lon.resize(ring_count);
+        ring_max_lon.resize(ring_count);
+        ring_abs_area.resize(ring_count);
+        ring_parent.assign(ring_count, -1);
+
+        for (size_t r = 0u; r < ring_count; ++r) {
+            const uint32_t start = out_ring_starts[r];
+            const uint32_t count = out_ring_counts[r];
+            double min_la = 90.0;
+            double max_la = -90.0;
+            double min_lo = 180.0;
+            double max_lo = -180.0;
+            double area2 = 0.0;
+            for (uint32_t k = 0u; k + 1u < count; ++k) {
+                const double lat1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u];
+                const double lon1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                const double lat2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
+                const double lon2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+                min_la = std::min(min_la, lat1);
+                max_la = std::max(max_la, lat1);
+                min_lo = std::min(min_lo, lon1);
+                max_lo = std::max(max_lo, lon1);
+                area2 += lon1 * lat2 - lon2 * lat1;
+            }
+            ring_min_lat[r] = min_la;
+            ring_max_lat[r] = max_la;
+            ring_min_lon[r] = min_lo;
+            ring_max_lon[r] = max_lo;
+            ring_abs_area[r] = 0.5 * std::abs(area2);
+        }
+
+        // Containment tree: attach each revealed hole to its tightest enclosing fog island (or world = -1).
+        for (size_t h = 0u; h < ring_count; ++h) {
+            if (out_ring_kinds[h] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)) {
+                continue;
+            }
+            const uint32_t h_start = out_ring_starts[h];
+            const double sample_lat = out_coords_lat_lon[static_cast<size_t>(h_start) * 2u];
+            const double sample_lon = out_coords_lat_lon[static_cast<size_t>(h_start) * 2u + 1u];
+            int32_t tightest_parent = -1;
+            double tightest_area = std::numeric_limits<double>::infinity();
+            for (size_t p = 0u; p < ring_count; ++p) {
+                if (p == h || ring_abs_area[p] <= ring_abs_area[h] ||
+                    ring_abs_area[p] >= tightest_area) {
+                    continue;
+                }
+                if (sample_lat < ring_min_lat[p] || sample_lat > ring_max_lat[p] ||
+                    sample_lon < ring_min_lon[p] || sample_lon > ring_max_lon[p]) {
+                    continue;
+                }
+                if (point_in_ring(sample_lon, sample_lat, out_ring_starts[p], out_ring_counts[p])) {
+                    tightest_area = ring_abs_area[p];
+                    tightest_parent = static_cast<int32_t>(p);
+                }
+            }
+            if (tightest_parent >= 0 &&
+                out_ring_kinds[static_cast<size_t>(tightest_parent)] ==
+                    static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)) {
+                ring_parent[h] = tightest_parent;
+            }
+        }
+
+        // Mask FeatureCollection: world CCW outer ring (+/-85.051129 deg) + top-level CW holes
+        // + standalone CCW fog islands with their nested CW holes.
         mask_geojson.append(
             "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
             "\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":["
-            "[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]"
+            "[[-180,-85.051129],[180,-85.051129],[180,85.051129],[-180,85.051129],[-180,-85.051129]]"
         );
-        const size_t ring_count = out_ring_starts.size();
         for (size_t r = 0u; r < ring_count; ++r) {
-            if (out_ring_kinds[r] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)) {
+            if (out_ring_kinds[r] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE) ||
+                ring_parent[r] != -1) {
                 continue;
             }
             mask_geojson.push_back(',');
@@ -1290,21 +1478,96 @@ struct tv_fog_union_t {
             );
             // Planar CW courtyard island reversed -> CCW GeoJSON outer ring (RFC 7946).
             append_ring_geojson_coords(mask_geojson, out_ring_starts[r], out_ring_counts[r], true);
+            for (size_t h = 0u; h < ring_count; ++h) {
+                if (out_ring_kinds[h] == static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE) &&
+                    ring_parent[h] == static_cast<int32_t>(r)) {
+                    mask_geojson.push_back(',');
+                    append_ring_geojson_coords(mask_geojson, out_ring_starts[h], out_ring_counts[h], true);
+                }
+            }
             mask_geojson.append("]}}");
         }
         mask_geojson.append("]}");
 
-        // Frontier FeatureCollection: closed LineString for every contour ring.
+        // Frontier FeatureCollection: LineString features (suppressing artificial +/-180 deg clip seams).
         frontier_geojson.append("{\"type\":\"FeatureCollection\",\"features\":[");
+        bool first_frontier = true;
+        auto is_antimeridian_seam = [](double lon_a, double lon_b) noexcept -> bool {
+            return (std::abs(lon_a - 180.0) < 1e-9 && std::abs(lon_b - 180.0) < 1e-9) ||
+                   (std::abs(lon_a + 180.0) < 1e-9 && std::abs(lon_b + 180.0) < 1e-9);
+        };
         for (size_t r = 0u; r < ring_count; ++r) {
-            if (r > 0u) {
-                frontier_geojson.push_back(',');
+            const uint32_t start = out_ring_starts[r];
+            const uint32_t count = out_ring_counts[r];
+            bool has_seam = false;
+            for (uint32_t k = 0u; k + 1u < count; ++k) {
+                const double lon_a = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                const double lon_b = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+                if (is_antimeridian_seam(lon_a, lon_b)) {
+                    has_seam = true;
+                    break;
+                }
             }
-            frontier_geojson.append(
-                "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"LineString\",\"coordinates\":"
-            );
-            append_ring_geojson_coords(frontier_geojson, out_ring_starts[r], out_ring_counts[r], false);
-            frontier_geojson.append("}}");
+            if (!has_seam) {
+                if (!first_frontier) {
+                    frontier_geojson.push_back(',');
+                }
+                first_frontier = false;
+                frontier_geojson.append(
+                    "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"LineString\",\"coordinates\":"
+                );
+                append_ring_geojson_coords(frontier_geojson, start, count, false);
+                frontier_geojson.append("}}");
+            } else {
+                // Split ring at artificial +/-180 deg clip edges into continuous real frontier arcs.
+                const uint32_t edges_n = count - 1u;
+                uint32_t first_seam = 0u;
+                for (uint32_t k = 0u; k < edges_n; ++k) {
+                    const double lon_a = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                    const double lon_b = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+                    if (is_antimeridian_seam(lon_a, lon_b)) {
+                        first_seam = k;
+                        break;
+                    }
+                }
+                bool in_run = false;
+                for (uint32_t step_i = 0u; step_i < edges_n; ++step_i) {
+                    const uint32_t k = (first_seam + 1u + step_i) % edges_n;
+                    const double lat_a = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u];
+                    const double lon_a = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                    const double lat_b = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
+                    const double lon_b = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+                    if (is_antimeridian_seam(lon_a, lon_b)) {
+                        if (in_run) {
+                            frontier_geojson.append("]}}");
+                            in_run = false;
+                        }
+                        continue;
+                    }
+                    if (!in_run) {
+                        if (!first_frontier) {
+                            frontier_geojson.push_back(',');
+                        }
+                        first_frontier = false;
+                        frontier_geojson.append(
+                            "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[["
+                        );
+                        append_fixed6(frontier_geojson, lon_a);
+                        frontier_geojson.push_back(',');
+                        append_fixed6(frontier_geojson, lat_a);
+                        frontier_geojson.push_back(']');
+                        in_run = true;
+                    }
+                    frontier_geojson.append(",[");
+                    append_fixed6(frontier_geojson, lon_b);
+                    frontier_geojson.push_back(',');
+                    append_fixed6(frontier_geojson, lat_b);
+                    frontier_geojson.push_back(']');
+                }
+                if (in_run) {
+                    frontier_geojson.append("]}}");
+                }
+            }
         }
         frontier_geojson.append("]}");
     }
@@ -1317,12 +1580,16 @@ TV_FOG_API tv_fog_status_t tv_fog_union_create(tv_fog_union_t** out_handle) {
         return TV_FOG_ERR_INVALID_ARG;
     }
     *out_handle = nullptr;
-    auto* handle = new (std::nothrow) tv_fog_union_t();
-    if (handle == nullptr) {
+    try {
+        auto* handle = new (std::nothrow) tv_fog_union_t();
+        if (handle == nullptr) {
+            return TV_FOG_ERR_OUT_OF_MEMORY;
+        }
+        *out_handle = handle;
+        return TV_FOG_OK;
+    } catch (...) {
         return TV_FOG_ERR_OUT_OF_MEMORY;
     }
-    *out_handle = handle;
-    return TV_FOG_OK;
 }
 
 TV_FOG_API void tv_fog_union_destroy(tv_fog_union_t* handle) {
@@ -1384,7 +1651,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
             i = j;
         }
         return TV_FOG_OK;
-    } catch (const std::bad_alloc&) {
+    } catch (...) {
         handle->cells.clear();
         handle->buckets.clear();
         return TV_FOG_ERR_OUT_OF_MEMORY;
@@ -1421,7 +1688,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
             });
         }
         return TV_FOG_OK;
-    } catch (const std::bad_alloc&) {
+    } catch (...) {
         handle->privacy_circles.clear();
         return TV_FOG_ERR_OUT_OF_MEMORY;
     }
@@ -1627,7 +1894,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
         );
         return TV_FOG_OK;
-    } catch (const std::bad_alloc&) {
+    } catch (...) {
         return TV_FOG_ERR_OUT_OF_MEMORY;
     }
 }
