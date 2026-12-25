@@ -215,22 +215,30 @@ private struct AtlasPeekSheetContent: View {
             : "Петля в туман · \(store.atlasMap.smartLoopPreset.labelRu) · \(store.atlasMap.locationTitle)"
 
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-            Button(action: onExpandToHalf) {
-                HStack(spacing: theme.metrics.spacingSm) {
-                    Text(peekSummaryLine)
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            // Keep visual row at 20pt (24 + 20 + 12 + 48 = 104pt <= 116pt peek detent) while extending invisible 44pt hit-box upward into grab-handle area.
+            HStack(spacing: theme.metrics.spacingSm) {
+                Text(peekSummaryLine)
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    TvIconView(.chevronForward, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkTertiary, weight: .semibold)
-                }
-                .frame(minHeight: theme.metrics.touchMin)
-                .contentShape(Rectangle())
+                TvIconView(.chevronForward, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkTertiary, weight: .semibold)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Открыть подбор петли в туман")
+            .frame(minHeight: theme.metrics.spacingXl)
+            .accessibilityHidden(true)
+            .overlay(alignment: .bottom) {
+                Button(action: onExpandToHalf) {
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                        .frame(height: theme.metrics.touchMin)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Открыть подбор петли в туман")
+                .accessibilityValue(peekSummaryLine)
+            }
 
             HStack(spacing: theme.metrics.spacingSm + sizing.borderStrong) {
                 Button(action: onOpenRouteBuilder) {
@@ -552,7 +560,7 @@ private struct OfflineSearchSheetView: View {
                                         lineWidth: isSelected ? sizing.borderMedium : sizing.hairline
                                     )
                                 )
-                                .frame(minHeight: theme.metrics.touchMin)
+                                .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

@@ -889,6 +889,76 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertNil(provider.cachedCombinedLiveFogUnionSnapshot)
     }
 
+    func testHudDangerHoldFinishCancelsOnDragOutsideBoundsAndSystemCancellation() {
+        let buttonSize = CGSize(width: 180.0, height: 48.0)
+
+        // Finger inside bounds while enabled -> starts hold.
+        let insidePhase = TvHoldActionMath.resolveGesturePhase(
+            isGestureActive: true,
+            location: CGPoint(x: 90.0, y: 24.0),
+            boundsSize: buttonSize
+        )
+        XCTAssertEqual(insidePhase, .insideBounds)
+        XCTAssertEqual(
+            HudDangerHoldFinishPolicy.resolveTransition(
+                phase: insidePhase,
+                enabled: true,
+                hasConfirmedCurrentGesture: false
+            ),
+            .startHold
+        )
+
+        // Finger dragged outside button bounds without lifting -> cancels hold immediately.
+        let outsidePhase = TvHoldActionMath.resolveGesturePhase(
+            isGestureActive: true,
+            location: CGPoint(x: 220.0, y: -12.0),
+            boundsSize: buttonSize
+        )
+        XCTAssertEqual(outsidePhase, .outsideBounds)
+        XCTAssertEqual(
+            HudDangerHoldFinishPolicy.resolveTransition(
+                phase: outsidePhase,
+                enabled: true,
+                hasConfirmedCurrentGesture: false
+            ),
+            .cancelHold
+        )
+
+        // System gesture cancellation resets @GestureState to .idle -> resets confirmation flag and cancels hold.
+        let systemCancelledPhase = TvHoldActionMath.resolveGesturePhase(
+            isGestureActive: false,
+            location: CGPoint(x: 90.0, y: 24.0),
+            boundsSize: buttonSize
+        )
+        XCTAssertEqual(systemCancelledPhase, .idle)
+        XCTAssertEqual(
+            HudDangerHoldFinishPolicy.resolveTransition(
+                phase: systemCancelledPhase,
+                enabled: true,
+                hasConfirmedCurrentGesture: true
+            ),
+            .resetAndCancel
+        )
+
+        // Disabled button or already-confirmed gesture inside bounds -> never re-triggers hold.
+        XCTAssertEqual(
+            HudDangerHoldFinishPolicy.resolveTransition(
+                phase: .insideBounds,
+                enabled: false,
+                hasConfirmedCurrentGesture: false
+            ),
+            .cancelHold
+        )
+        XCTAssertEqual(
+            HudDangerHoldFinishPolicy.resolveTransition(
+                phase: .insideBounds,
+                enabled: true,
+                hasConfirmedCurrentGesture: true
+            ),
+            .cancelHold
+        )
+    }
+
     func testRussianHexPluralizationFollowsSlavicRulesIncludingTeens() {
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 0), "гексов")
         XCTAssertEqual(TraVerseUiStore.russianHexWord(for: 1), "гекс")

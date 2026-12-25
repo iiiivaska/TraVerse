@@ -3,7 +3,8 @@
 #include <stddef.h>
 
 /* WHY: SwiftPM forbids headerSearchPath outside the package root and rejects .unsafeFlags;
- * wrapping vendored H3 v4 in hidden visibility + H3_PREFIX avoids any symbol collision with TraVerseNativeCore. */
+ * wrapping vendored H3 v4 in hidden visibility + H3_PREFIX avoids any symbol collision with TraVerseNativeCore.
+ * Includes the complete H3 v4 closure needed by the 5 tv_h3_* entry points (zero undefined H3 symbols). */
 #pragma GCC visibility push(hidden)
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/algos.c"
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/baseCells.c"
@@ -16,12 +17,14 @@
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/iterators.c"
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/latLng.c"
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/linkedGeo.c"
-#include "../../../../packages/ride-recording-core/vendor/h3/lib/localij.c"
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/mathExtensions.c"
-#include "../../../../packages/ride-recording-core/vendor/h3/lib/polyfill.c"
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/polygon.c"
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/vec2d.c"
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/vec3d.c"
+/* WHY: vertex.c defines a file-scoped static DIRECTIONS array colliding with algos.c in a unity build. */
+#define DIRECTIONS tv_h3_vertex_DIRECTIONS
+#include "../../../../packages/ride-recording-core/vendor/h3/lib/vertex.c"
+#undef DIRECTIONS
 #include "../../../../packages/ride-recording-core/vendor/h3/lib/vertexGraph.c"
 #pragma GCC visibility pop
 

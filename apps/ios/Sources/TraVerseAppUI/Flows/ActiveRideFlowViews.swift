@@ -560,11 +560,39 @@ private struct HudCockpitTelemetryDeck: View {
     }
 }
 
+internal enum HudDangerHoldFinishPolicy {
+    enum Transition: Equatable, Sendable {
+        case startHold
+        case cancelHold
+        case resetAndCancel
+    }
+
+    static func resolveTransition(
+        phase: TvHoldGesturePhase,
+        enabled: Bool,
+        hasConfirmedCurrentGesture: Bool
+    ) -> Transition {
+        switch phase {
+        case .insideBounds:
+            return (enabled && !hasConfirmedCurrentGesture) ? .startHold : .cancelHold
+        case .outsideBounds:
+            return .cancelHold
+        case .idle:
+            return .resetAndCancel
+        }
+    }
+}
+
 private struct HudDangerHoldFinishButton: View {
     @Environment(\.tvTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var isHolding = false
+    // INVARIANT: @GestureState automatically resets to .idle on iOS system gesture cancellation
+    // (Notification Center, Control Center, incoming call), guaranteeing holdTask cancellation.
+    @GestureState private var gesturePhase: TvHoldGesturePhase = .idle
+    @State private var buttonSize: CGSize = .zero
     @State private var holdProgress: Double = 0
+    @State private var hasConfirmedCurrentGesture = false
+    @State private var holdGeneration = 0
     @State private var holdTask: Task<Void, Never>?
 
     let title: String
@@ -573,6 +601,10 @@ private struct HudDangerHoldFinishButton: View {
     let enabled: Bool
     let overrideReduceMotion: Bool
     let onComplete: () -> Void
+
+    private var isActivelyHolding: Bool {
+        gesturePhase == .insideBounds && enabled && !hasConfirmedCurrentGesture
+    }
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -589,18 +621,24 @@ private struct HudDangerHoldFinishButton: View {
         ZStack(alignment: .leading) {
             shape.fill(bgColor)
 
-            if isHolding && holdProgress > 0 {
-                GeometryReader { geo in
-                    Rectangle()
-                        .fill(theme.colors.statusDangerSoft)
-                        .frame(width: geo.size.width * CGFloat(min(max(holdProgress, 0), 1)))
-                }
-                .clipShape(shape)
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(theme.colors.statusDangerSoft)
+                    .frame(
+                        width: isActivelyHolding && holdProgress > 0
+                            ? geo.size.width * CGFloat(min(max(holdProgress, 0), 1))
+                            : 0
+                    )
+                    .onAppear { buttonSize = geo.size }
+                    .onChange(of: geo.size) { newSize in
+                        buttonSize = newSize
+                    }
             }
+            .clipShape(shape)
 
             HStack(spacing: theme.metrics.spacingSm) {
                 TvIconView(.finishFlag, size: theme.metrics.spacingLg, color: fgColor, weight: .semibold)
-                Text(isHolding ? holdingTitle : title)
+                Text(isActivelyHolding ? holdingTitle : title)
                     .tvTextStyle(theme.typography.buttonLabel)
                     .fontWeight(.bold)
                     .foregroundStyle(fgColor)
@@ -614,15 +652,43 @@ private struct HudDangerHoldFinishButton: View {
         .contentShape(shape)
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard enabled, !isHolding else { return }
-                    startHold(reduceMotion: reduceMotion)
+                .updating($gesturePhase) { value, state, _ in
+                    state = TvHoldActionMath.resolveGesturePhase(
+                        isGestureActive: true,
+                        location: value.location,
+                        boundsSize: buttonSize
+                    )
                 }
                 .onEnded { _ in
+                    hasConfirmedCurrentGesture = false
                     cancelHold()
                 }
         )
-        .onDisappear { cancelHold() }
+        .onChange(of: gesturePhase) { phase in
+            switch HudDangerHoldFinishPolicy.resolveTransition(
+                phase: phase,
+                enabled: enabled,
+                hasConfirmedCurrentGesture: hasConfirmedCurrentGesture
+            ) {
+            case .startHold:
+                startHold(reduceMotion: reduceMotion)
+            case .cancelHold:
+                cancelHold()
+            case .resetAndCancel:
+                hasConfirmedCurrentGesture = false
+                cancelHold()
+            }
+        }
+        .onChange(of: enabled) { isEnabled in
+            if !isEnabled {
+                hasConfirmedCurrentGesture = false
+                cancelHold()
+            }
+        }
+        .onDisappear {
+            hasConfirmedCurrentGesture = false
+            cancelHold()
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isButton)
@@ -634,7 +700,9 @@ private struct HudDangerHoldFinishButton: View {
     }
 
     private func startHold(reduceMotion: Bool) {
-        isHolding = true
+        guard holdTask == nil, enabled, !hasConfirmedCurrentGesture else { return }
+        holdGeneration &+= 1
+        let generation = holdGeneration
         holdProgress = 0
         TvHaptics.trigger(.lightImpact)
         let duration = max(0.35, holdDurationSeconds)
@@ -645,11 +713,19 @@ private struct HudDangerHoldFinishButton: View {
         } else {
             holdProgress = 1.0
         }
-        holdTask?.cancel()
         holdTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
-            guard !Task.isCancelled, isHolding else { return }
-            isHolding = false
+            do {
+                try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled,
+                  holdGeneration == generation,
+                  gesturePhase == .insideBounds,
+                  enabled,
+                  !hasConfirmedCurrentGesture else { return }
+            hasConfirmedCurrentGesture = true
+            holdTask = nil
             holdProgress = 0
             TvHaptics.trigger(.heavyImpact)
             onComplete()
@@ -657,9 +733,9 @@ private struct HudDangerHoldFinishButton: View {
     }
 
     private func cancelHold() {
+        holdGeneration &+= 1
         holdTask?.cancel()
         holdTask = nil
-        isHolding = false
         holdProgress = 0
     }
 }
