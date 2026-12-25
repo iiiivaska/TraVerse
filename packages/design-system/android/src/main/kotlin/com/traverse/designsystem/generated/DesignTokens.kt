@@ -955,12 +955,12 @@ data class TvTheme(
                     Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
                     Color(0x5C0D1117L).value.toLong(), // surfaceScrim
                     Color(0xFFEBF0F5L).value.toLong(), // surfaceSunken
-                    Color(0xFFD8E0EAL).value.toLong(), // borderAtlasSubtle
+                    Color(0x120D1117L).value.toLong(), // borderAtlasSubtle
                     Color(0x290D1117L).value.toLong(), // borderControl
                     Color(0xFF0052E6L).value.toLong(), // borderFocus
                     Color(0x120D1117L).value.toLong(), // borderSeparator
-                    Color(0xFF0D1117L).value.toLong(), // borderStrong
-                    Color(0xFFD8E0EAL).value.toLong(), // borderSubtle
+                    Color(0x290D1117L).value.toLong(), // borderStrong
+                    Color(0x120D1117L).value.toLong(), // borderSubtle
                     Color(0xFF98A2B3L).value.toLong(), // inkDisabled
                     Color(0xFFFFFFFFL).value.toLong(), // inkInverse
                     Color(0xFF636D7EL).value.toLong(), // inkMuted
@@ -1225,12 +1225,12 @@ data class TvTheme(
                     Color(0xFF11151EL).value.toLong(), // surfacePrimary
                     Color(0xA3020408L).value.toLong(), // surfaceScrim
                     Color(0xFF0D1017L).value.toLong(), // surfaceSunken
-                    Color(0xFF232B3AL).value.toLong(), // borderAtlasSubtle
+                    Color(0x12FFFFFFL).value.toLong(), // borderAtlasSubtle
                     Color(0x29FFFFFFL).value.toLong(), // borderControl
                     Color(0xFF4F95FFL).value.toLong(), // borderFocus
                     Color(0x12FFFFFFL).value.toLong(), // borderSeparator
-                    Color(0xFFF5F7FAL).value.toLong(), // borderStrong
-                    Color(0xFF232B3AL).value.toLong(), // borderSubtle
+                    Color(0x29FFFFFFL).value.toLong(), // borderStrong
+                    Color(0x12FFFFFFL).value.toLong(), // borderSubtle
                     Color(0xFF4E586BL).value.toLong(), // inkDisabled
                     Color(0xFF090B10L).value.toLong(), // inkInverse
                     Color(0xFF8591A6L).value.toLong(), // inkMuted
@@ -1495,12 +1495,12 @@ data class TvTheme(
                     Color(0xFFFFFFFFL).value.toLong(), // surfacePrimary
                     Color(0x8C000000L).value.toLong(), // surfaceScrim
                     Color(0xFFEEF1F6L).value.toLong(), // surfaceSunken
-                    Color(0xFF000000L).value.toLong(), // borderAtlasSubtle
+                    Color(0x2E000000L).value.toLong(), // borderAtlasSubtle
                     Color(0xFF000000L).value.toLong(), // borderControl
                     Color(0xFF002A80L).value.toLong(), // borderFocus
                     Color(0x2E000000L).value.toLong(), // borderSeparator
                     Color(0xFF000000L).value.toLong(), // borderStrong
-                    Color(0xFFB4BFCEL).value.toLong(), // borderSubtle
+                    Color(0x2E000000L).value.toLong(), // borderSubtle
                     Color(0xFF6B7280L).value.toLong(), // inkDisabled
                     Color(0xFFFFFFFFL).value.toLong(), // inkInverse
                     Color(0xFF2D3542L).value.toLong(), // inkMuted
@@ -4233,4 +4233,4 @@ data class TvTheme(
     }
 }
 
-val LocalTvTheme = staticCompositionLocalOf { TvTheme.AtlasLight }
+val LocalTvTheme = staticCompositionLocalOf { TvTheme.AlabasterLight }

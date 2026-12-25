@@ -691,12 +691,12 @@ fun TvSelectableTierCard(
     val isLargeFont = LocalDensity.current.fontScale >= TV_ACCESSIBILITY_FONT_SCALE_THRESHOLD
 
     val badgeBg = when (badgeTone) {
-        TvTierBadgeTone.Highlighted -> theme.colors.accentAmber
+        TvTierBadgeTone.Highlighted -> theme.colors.accentPrimary
         TvTierBadgeTone.Subtle -> theme.colors.surfaceElevated
         TvTierBadgeTone.Accent -> theme.colors.accentCobaltTint
     }
     val badgeFg = when (badgeTone) {
-        TvTierBadgeTone.Highlighted -> theme.colors.accentAmberInk
+        TvTierBadgeTone.Highlighted -> theme.colors.inkOnAccent
         TvTierBadgeTone.Subtle -> theme.colors.inkSecondary
         TvTierBadgeTone.Accent -> theme.colors.accentCorridor
     }

@@ -411,12 +411,42 @@ final class DesignSystemComponentTests: XCTestCase {
                     "Resting TvHoldActionButton contrast failed for \(preset.rawValue)/\(mode.rawValue)"
                 )
 
+                let onAccentMin = mode == .sunlightHud ? 12.0 : 4.8
+                let onAccentPressedMin = mode == .sunlightHud ? 12.0 : 4.5
                 let onAccentRatio = contrast(theme.rawColors.inkOnAccent, theme.rawColors.accentPrimary)
                 XCTAssertGreaterThanOrEqual(
                     onAccentRatio,
-                    4.8,
-                    "inkOnAccent contrast failed for \(preset.rawValue)/\(mode.rawValue)"
+                    onAccentMin,
+                    "TvPrimaryButton/TvRoundHudButton/TvTierBadge inkOnAccent on accentPrimary failed for \(preset.rawValue)/\(mode.rawValue)"
                 )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.rawColors.inkOnAccent, theme.rawColors.accentPrimaryPressed),
+                    onAccentPressedMin,
+                    "TvPrimaryButton pressed inkOnAccent on accentPrimaryPressed failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.rawColors.hudManeuverInk, theme.rawColors.hudManeuverBg),
+                    onAccentMin,
+                    "TvManeuverBanner hudManeuverInk on hudManeuverBg failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.rawColors.hudManeuverArrow, theme.rawColors.hudManeuverBg),
+                    onAccentMin,
+                    "TvManeuverBanner hudManeuverArrow on hudManeuverBg failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                if mode == .atlasDark {
+                    XCTAssertGreaterThanOrEqual(
+                        contrast(theme.rawColors.accentAmber, theme.rawColors.surfacePrimary),
+                        7.0,
+                        "Dark accentAmber on surfacePrimary failed for \(preset.rawValue)/\(mode.rawValue)"
+                    )
+                } else {
+                    XCTAssertGreaterThanOrEqual(
+                        contrast(theme.rawColors.accentAmberInk, theme.rawColors.accentAmberTint),
+                        12.0,
+                        "accentAmberInk on accentAmberTint failed for \(preset.rawValue)/\(mode.rawValue)"
+                    )
+                }
 
                 let secondaryMin = mode == .sunlightHud ? 12.0 : 7.0
                 XCTAssertGreaterThanOrEqual(

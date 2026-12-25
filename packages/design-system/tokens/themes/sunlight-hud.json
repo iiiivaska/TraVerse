@@ -46,9 +46,9 @@
   },
   "border": {
     "subtle": {
-      "$value": "{color.primitives.alabaster.400}",
+      "$value": "{color.primitives.border.sunlight-subtle}",
       "$type": "color",
-      "$description": "Strengthened hairline divider readable under direct sun"
+      "$description": "Strengthened hairline divider readable under direct sun (#000000 18%)"
     },
     "strong": {
       "$value": "{color.primitives.titanium.1000}",
@@ -61,9 +61,9 @@
       "$description": "High-contrast deep cobalt control focus ring"
     },
     "atlas-subtle": {
-      "$value": "{color.primitives.titanium.1000}",
+      "$value": "{color.primitives.border.sunlight-subtle}",
       "$type": "color",
-      "$description": "High-contrast bezel border for sunlight HUD"
+      "$description": "Sunlight HUD subtle hairline border (#000000 18%)"
     }
   },
   "ink": {

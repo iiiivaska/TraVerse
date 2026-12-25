@@ -44,20 +44,10 @@ public struct TvPrimaryButton: View {
     }
 
     private func content(sizing: TvComponentSizing) -> some View {
-        let isSunlight = theme.isOpaqueSurfaceRequired
         let isDisabled = state == .disabled
-        let titleColor: Color = {
-            if isDisabled { return theme.colors.inkMuted }
-            return isSunlight ? theme.colors.accentAmberInk : theme.colors.inkInverse
-        }()
-        let badgeBg: Color = {
-            if isDisabled { return theme.colors.surfaceCard }
-            return isSunlight ? theme.colors.surfaceInversePill : theme.colors.accentAmber
-        }()
-        let badgeInk: Color = {
-            if isDisabled { return theme.colors.inkMuted }
-            return isSunlight ? theme.colors.inkInverse : theme.colors.accentAmberInk
-        }()
+        let titleColor: Color = isDisabled ? theme.colors.inkMuted : theme.colors.inkOnAccent
+        let badgeBg: Color = isDisabled ? theme.colors.surfaceCard : theme.colors.inkOnAccent
+        let badgeInk: Color = isDisabled ? theme.colors.inkMuted : theme.colors.accentPrimary
 
         return HStack(spacing: theme.metrics.spacingMd) {
             Text(title)
@@ -98,7 +88,7 @@ private struct TvPrimaryButtonStyle: ButtonStyle {
 
         let bgColor: Color = {
             if isDisabled { return theme.colors.surfaceElevated }
-            return isSunlight ? theme.colors.accentAmber : theme.colors.surfaceInversePill
+            return isPressed ? theme.colors.accentPrimaryPressed : theme.colors.accentPrimary
         }()
         let borderColor: Color = (isSunlight && !isDisabled) ? theme.colors.borderStrong : Color.clear
         let borderWidth: TvDimension = (isSunlight && !isDisabled) ? sizing.borderMedium : 0
@@ -194,8 +184,8 @@ public struct TvRoundHudButton: View {
         let isSunlight = theme.isOpaqueSurfaceRequired
         let diameter = isPrimary ? theme.metrics.touchHudPrimary : theme.metrics.touchHudSecondary
         let iconSize = isPrimary ? sizing.iconXl : sizing.iconLg
-        let fillColor = isPrimary ? theme.colors.accentAmber : theme.colors.surfaceElevated
-        let inkColor = isPrimary ? theme.colors.accentAmberInk : theme.colors.inkPrimary
+        let fillColor = isPrimary ? theme.colors.accentPrimary : theme.colors.surfaceElevated
+        let inkColor = isPrimary ? theme.colors.inkOnAccent : theme.colors.inkPrimary
         let borderColor: Color = (isPrimary || isSunlight) ? theme.colors.borderStrong : theme.colors.borderSubtle
         let borderWidth: TvDimension = isSunlight ? (isPrimary ? sizing.borderStrong : sizing.borderMedium) : sizing.hairline
         let shadow = theme.elevation.floatingControl

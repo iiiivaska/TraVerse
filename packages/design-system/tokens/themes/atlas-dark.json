@@ -46,14 +46,14 @@
   },
   "border": {
     "subtle": {
-      "$value": "{color.primitives.atlas.night-border}",
+      "$value": "{color.primitives.border.obsidian-subtle}",
       "$type": "color",
-      "$description": "Obsidian crisp subtle hairline divider"
+      "$description": "Obsidian crisp subtle hairline divider (#FFFFFF 7%)"
     },
     "strong": {
-      "$value": "{color.primitives.alabaster.50}",
+      "$value": "{color.primitives.border.obsidian-strong}",
       "$type": "color",
-      "$description": "Obsidian high-contrast active outline"
+      "$description": "Obsidian tactile active outline (#FFFFFF 16%)"
     },
     "focus": {
       "$value": "{color.primitives.cobalt.400}",
@@ -61,9 +61,9 @@
       "$description": "Obsidian ice-cobalt focus ring"
     },
     "atlas-subtle": {
-      "$value": "{color.primitives.atlas.night-border}",
+      "$value": "{color.primitives.border.obsidian-subtle}",
       "$type": "color",
-      "$description": "Obsidian subtle map chrome hairline border"
+      "$description": "Obsidian subtle map chrome hairline border (#FFFFFF 7%)"
     }
   },
   "ink": {

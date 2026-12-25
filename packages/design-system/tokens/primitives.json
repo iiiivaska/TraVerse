@@ -18,25 +18,37 @@
           "$type": "color",
           "$description": "Sunlight elevated card surface"
         },
-        "150": {
-          "$value": "#EEF1F6",
-          "$type": "color",
-          "$description": "Sunlight sunken input and meter track surface"
-        },
         "200": {
           "$value": "#EBF0F5",
           "$type": "color",
           "$description": "Alabaster sunken input and meter track surface"
-        },
-        "300": {
-          "$value": "#D8E0EA",
+        }
+      },
+      "border": {
+        "alabaster-subtle": {
+          "$value": "#0D111712",
           "$type": "color",
-          "$description": "Alabaster crisp subtle border and road casing"
+          "$description": "Alabaster hairline subtle divider (7% titanium ink)"
         },
-        "400": {
-          "$value": "#B4BFCE",
+        "alabaster-strong": {
+          "$value": "#0D111729",
           "$type": "color",
-          "$description": "Sunlight strengthened subtle border"
+          "$description": "Alabaster active control border (16% titanium ink)"
+        },
+        "obsidian-subtle": {
+          "$value": "#FFFFFF12",
+          "$type": "color",
+          "$description": "Obsidian hairline subtle divider (7% pure white)"
+        },
+        "obsidian-strong": {
+          "$value": "#FFFFFF29",
+          "$type": "color",
+          "$description": "Obsidian active control border (16% pure white)"
+        },
+        "sunlight-subtle": {
+          "$value": "#0000002E",
+          "$type": "color",
+          "$description": "Sunlight HUD hairline subtle divider (18% pure black)"
         }
       },
       "titanium": {
@@ -143,11 +155,6 @@
           "$value": "#FBBF24",
           "$type": "color",
           "$description": "Obsidian high-contrast warning amber"
-        },
-        "500": {
-          "$value": "#D9531E",
-          "$type": "color",
-          "$description": "Alabaster living fog frontier stroke"
         },
         "600": {
           "$value": "#C94612",
@@ -393,11 +400,6 @@
           "$value": "#002A802E",
           "$type": "color",
           "$description": "Sunlight HUD directional fog frontier glow at 18% opacity"
-        },
-        "night-border": {
-          "$value": "#232B3A",
-          "$type": "color",
-          "$description": "Obsidian hairline subtle divider"
         },
         "track-dark": {
           "$value": "#F3F6FA",

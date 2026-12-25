@@ -282,7 +282,8 @@ enum OfflineAtlasStyle {
                     "text-max-width": 8,
                     "text-padding": 10,
                 ],
-                filter: placeFilter
+                filter: placeFilter,
+                maxZoom: 7.0
             ),
         ]
     }
@@ -451,7 +452,7 @@ enum OfflineAtlasStyle {
         buildingsVisible: Bool,
         floorMinZoom: Double?
     ) -> [[String: Any]] {
-        let visible = buildingsVisible || relief
+        let buildings3dVisible = buildingsVisible || relief
         let opacity2d: [Any] = ["interpolate", ["linear"], ["zoom"], 13.0, 0.0, 13.8, 0.88, 15.0, 0.65]
         let baseHeight: [Any] = ["coalesce", ["get", "render_min_height"], 0]
         let rawHeight: [Any] = ["coalesce", ["get", "render_height"], 6]
@@ -470,7 +471,7 @@ enum OfflineAtlasStyle {
                     "fill-opacity": opacity2d,
                 ],
                 minZoom: effectiveMinZoom(13.0, floor: floorMinZoom),
-                visible: visible
+                visible: true
             ),
             vectorLayer(
                 "buildings-3d",
@@ -486,7 +487,7 @@ enum OfflineAtlasStyle {
                 ],
                 filter: ["!=", ["get", "hide_3d"], true],
                 minZoom: effectiveMinZoom(14.5, floor: floorMinZoom),
-                visible: visible
+                visible: buildings3dVisible
             ),
         ]
     }
@@ -1037,8 +1038,9 @@ enum OfflineAtlasStyle {
 
     private static func makeAboveFogLabelLayers(m: TvMapFogTokens, floorMinZoom: Double?) -> [[String: Any]] {
         let halo = cssColor(m.labelHalo)
-        let neighbourhoodSize: [Any] = ["interpolate", ["linear"], ["zoom"], 11, 10.5, 14, 13.0]
-        let citySize: [Any] = ["interpolate", ["linear"], ["zoom"], 5, 12.0, 10, 15.5, 13, 17.5]
+        let neighbourhoodSize: [Any] = ["interpolate", ["linear"], ["zoom"], 13, 10.5, 15, 12.0]
+        let suburbSize: [Any] = ["interpolate", ["linear"], ["zoom"], 11, 11.0, 14, 13.5]
+        let citySize: [Any] = ["interpolate", ["linear"], ["zoom"], 7, 13.0, 10, 16.0, 13, 18.0]
 
         return [
             vectorLayer(
@@ -1048,7 +1050,31 @@ enum OfflineAtlasStyle {
                 sourceLayer: "place",
                 paint: [
                     "text-color": rgbHex(m.labelSecondary),
-                    "text-opacity": 0.85,
+                    "text-opacity": 0.82,
+                    "text-halo-color": halo,
+                    "text-halo-width": 1.6,
+                    "text-halo-blur": 0.4,
+                ],
+                layout: [
+                    "text-field": labelTextExpression(),
+                    "text-font": [fontRegular],
+                    "text-size": neighbourhoodSize,
+                    "text-letter-spacing": 0.06,
+                    "text-max-width": 8,
+                    "text-padding": 16,
+                ],
+                filter: ["==", ["get", "class"], "neighbourhood"],
+                minZoom: effectiveMinZoom(13.0, floor: floorMinZoom),
+                maxZoom: 16.0
+            ),
+            vectorLayer(
+                "place-suburb",
+                "symbol",
+                sourceId: "basemap",
+                sourceLayer: "place",
+                paint: [
+                    "text-color": rgbHex(m.labelSecondary),
+                    "text-opacity": 0.86,
                     "text-halo-color": halo,
                     "text-halo-width": 1.8,
                     "text-halo-blur": 0.4,
@@ -1057,12 +1083,12 @@ enum OfflineAtlasStyle {
                     "text-field": labelTextExpression(),
                     "text-font": [fontMedium],
                     "text-transform": "uppercase",
-                    "text-size": neighbourhoodSize,
+                    "text-size": suburbSize,
                     "text-letter-spacing": 0.10,
                     "text-max-width": 8,
                     "text-padding": 18,
                 ],
-                filter: ["match", ["get", "class"], ["suburb", "quarter", "neighbourhood"], true, false],
+                filter: ["match", ["get", "class"], ["suburb", "quarter"], true, false],
                 minZoom: effectiveMinZoom(11.0, floor: floorMinZoom),
                 maxZoom: 15.5
             ),
@@ -1086,7 +1112,7 @@ enum OfflineAtlasStyle {
                     "text-padding": 12,
                 ],
                 filter: ["match", ["get", "class"], ["city", "town", "village"], true, false],
-                minZoom: effectiveMinZoom(5.0, floor: floorMinZoom),
+                minZoom: effectiveMinZoom(7.0, floor: floorMinZoom),
                 maxZoom: 13.5
             ),
         ]

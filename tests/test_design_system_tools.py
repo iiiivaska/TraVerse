@@ -152,7 +152,18 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertGreaterEqual(sunlight.contrast_report["ink.secondary_on_surface.primary"], 15.0)
         self.assertGreaterEqual(sunlight.contrast_report["ink.tertiary_on_surface.primary"], 12.0)
         self.assertGreaterEqual(sunlight.contrast_report["ink.on-accent_on_accent.primary"], 12.0)
+        self.assertGreaterEqual(sunlight.contrast_report["ink.on-accent_on_accent.primary-pressed"], 12.0)
         self.assertGreaterEqual(sunlight.contrast_report["hud.maneuver-ink_on_hud.maneuver-bg"], 12.0)
+        self.assertGreaterEqual(sunlight.contrast_report["hud.maneuver-arrow_on_hud.maneuver-bg"], 12.0)
+        self.assertGreaterEqual(sunlight.contrast_report["accent.amber-ink_on_accent.amber-tint"], 12.0)
+
+        # Base themes synchronize translucent border.subtle / border.strong with TraVerse 3.0 spec
+        self.assertEqual(vt.themes["atlas-light"].tokens["border.subtle"].hex_canonical, "#0D111712")
+        self.assertEqual(vt.themes["atlas-light"].tokens["border.strong"].hex_canonical, "#0D111729")
+        self.assertEqual(vt.themes["atlas-dark"].tokens["border.subtle"].hex_canonical, "#FFFFFF12")
+        self.assertEqual(vt.themes["atlas-dark"].tokens["border.strong"].hex_canonical, "#FFFFFF29")
+        self.assertEqual(vt.themes["sunlight-hud"].tokens["border.subtle"].hex_canonical, "#0000002E")
+        self.assertEqual(vt.themes["sunlight-hud"].tokens["border.strong"].hex_canonical, "#000000")
 
         # Strict WCAG thresholds across all 9 preset x mode themes
         for (preset_id, mode_slug), rp in vt.presets.items():

@@ -46,14 +46,14 @@
   },
   "border": {
     "subtle": {
-      "$value": "{color.primitives.alabaster.300}",
+      "$value": "{color.primitives.border.alabaster-subtle}",
       "$type": "color",
-      "$description": "Alabaster hairline divider and quiet card outline"
+      "$description": "Alabaster hairline divider and quiet card outline (#0D1117 7%)"
     },
     "strong": {
-      "$value": "{color.primitives.titanium.900}",
+      "$value": "{color.primitives.border.alabaster-strong}",
       "$type": "color",
-      "$description": "High-contrast active outline and tactile bezel"
+      "$description": "Alabaster tactile active outline (#0D1117 16%)"
     },
     "focus": {
       "$value": "{color.primitives.cobalt.600}",
@@ -61,9 +61,9 @@
       "$description": "Keyboard and selected control cobalt focus ring"
     },
     "atlas-subtle": {
-      "$value": "{color.primitives.alabaster.300}",
+      "$value": "{color.primitives.border.alabaster-subtle}",
       "$type": "color",
-      "$description": "Alabaster subtle map chrome hairline border"
+      "$description": "Alabaster subtle map chrome hairline border (#0D1117 7%)"
     }
   },
   "ink": {

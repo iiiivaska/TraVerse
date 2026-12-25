@@ -3073,12 +3073,12 @@ public struct TvTheme: Sendable, Equatable {
             surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceScrim: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.360784, hex: "#0D11175C"),
             surfaceSunken: TvColorRGBA(red: 0.921569, green: 0.941176, blue: 0.960784, alpha: 1.000000, hex: "#EBF0F5"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.847059, green: 0.878431, blue: 0.917647, alpha: 1.000000, hex: "#D8E0EA"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
             borderControl: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.160784, hex: "#0D111729"),
             borderFocus: TvColorRGBA(red: 0.000000, green: 0.321569, blue: 0.901961, alpha: 1.000000, hex: "#0052E6"),
             borderSeparator: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
-            borderStrong: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0D1117"),
-            borderSubtle: TvColorRGBA(red: 0.847059, green: 0.878431, blue: 0.917647, alpha: 1.000000, hex: "#D8E0EA"),
+            borderStrong: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.160784, hex: "#0D111729"),
+            borderSubtle: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.090196, alpha: 0.070588, hex: "#0D111712"),
             inkDisabled: TvColorRGBA(red: 0.596078, green: 0.635294, blue: 0.701961, alpha: 1.000000, hex: "#98A2B3"),
             inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             inkMuted: TvColorRGBA(red: 0.388235, green: 0.427451, blue: 0.494118, alpha: 1.000000, hex: "#636D7E"),
@@ -3241,12 +3241,12 @@ public struct TvTheme: Sendable, Equatable {
             surfacePrimary: TvColorRGBA(red: 0.066667, green: 0.082353, blue: 0.117647, alpha: 1.000000, hex: "#11151E"),
             surfaceScrim: TvColorRGBA(red: 0.007843, green: 0.015686, blue: 0.031373, alpha: 0.639216, hex: "#020408A3"),
             surfaceSunken: TvColorRGBA(red: 0.050980, green: 0.062745, blue: 0.090196, alpha: 1.000000, hex: "#0D1017"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.137255, green: 0.168627, blue: 0.227451, alpha: 1.000000, hex: "#232B3A"),
+            borderAtlasSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
             borderControl: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
             borderFocus: TvColorRGBA(red: 0.309804, green: 0.584314, blue: 1.000000, alpha: 1.000000, hex: "#4F95FF"),
             borderSeparator: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
-            borderStrong: TvColorRGBA(red: 0.960784, green: 0.968627, blue: 0.980392, alpha: 1.000000, hex: "#F5F7FA"),
-            borderSubtle: TvColorRGBA(red: 0.137255, green: 0.168627, blue: 0.227451, alpha: 1.000000, hex: "#232B3A"),
+            borderStrong: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.160784, hex: "#FFFFFF29"),
+            borderSubtle: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.070588, hex: "#FFFFFF12"),
             inkDisabled: TvColorRGBA(red: 0.305882, green: 0.345098, blue: 0.419608, alpha: 1.000000, hex: "#4E586B"),
             inkInverse: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
             inkMuted: TvColorRGBA(red: 0.521569, green: 0.568627, blue: 0.650980, alpha: 1.000000, hex: "#8591A6"),
@@ -3409,12 +3409,12 @@ public struct TvTheme: Sendable, Equatable {
             surfacePrimary: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceScrim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.549020, hex: "#0000008C"),
             surfaceSunken: TvColorRGBA(red: 0.933333, green: 0.945098, blue: 0.964706, alpha: 1.000000, hex: "#EEF1F6"),
-            borderAtlasSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
             borderControl: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
             borderFocus: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
             borderSeparator: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
             borderStrong: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 1.000000, hex: "#000000"),
-            borderSubtle: TvColorRGBA(red: 0.705882, green: 0.749020, blue: 0.807843, alpha: 1.000000, hex: "#B4BFCE"),
+            borderSubtle: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.180392, hex: "#0000002E"),
             inkDisabled: TvColorRGBA(red: 0.419608, green: 0.447059, blue: 0.501961, alpha: 1.000000, hex: "#6B7280"),
             inkInverse: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             inkMuted: TvColorRGBA(red: 0.176471, green: 0.207843, blue: 0.258824, alpha: 1.000000, hex: "#2D3542"),
@@ -5111,7 +5111,7 @@ public struct TvTheme: Sendable, Equatable {
 
 #if canImport(SwiftUI)
 private struct TvThemeEnvironmentKey: EnvironmentKey {
-    static let defaultValue: TvTheme = .atlasLight
+    static let defaultValue: TvTheme = .alabasterLight
 }
 
 public extension EnvironmentValues {

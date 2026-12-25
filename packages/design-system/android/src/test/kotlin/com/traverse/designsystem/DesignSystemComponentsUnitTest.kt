@@ -112,6 +112,50 @@ class DesignSystemComponentsUnitTest {
             assertTrue("Amber leader row value contrast < 7:1 in $mode", contrast(leaderText, backing) >= 7.0)
             assertTrue("Amber downloading eyebrow contrast < 7:1 in $mode", contrast(mediaEyebrow, mediaBacking) >= 7.0)
         }
+
+        // Verify actual TraVerse 3.0 component foreground/background pairs across all 9 preset x mode themes
+        TvVisualPreset.entries.forEach { preset ->
+            TvThemeMode.entries.forEach { mode ->
+                val theme = TvTheme.resolve(preset, mode)
+                val minAccent = if (mode == TvThemeMode.SunlightHud) 12.0 else 4.8
+                val minPressed = if (mode == TvThemeMode.SunlightHud) 12.0 else 4.5
+                assertTrue(
+                    "TvPrimaryButton/TvRoundHudButton/TvTierBadge inkOnAccent on accentPrimary < $minAccent in $preset/$mode",
+                    contrast(theme.colors.inkOnAccent, theme.colors.accentPrimary) >= minAccent,
+                )
+                assertTrue(
+                    "TvPrimaryButton pressed inkOnAccent on accentPrimaryPressed < $minPressed in $preset/$mode",
+                    contrast(theme.colors.inkOnAccent, theme.colors.accentPrimaryPressed) >= minPressed,
+                )
+                assertTrue(
+                    "TvManeuverBanner hudManeuverInk on hudManeuverBg < $minAccent in $preset/$mode",
+                    contrast(theme.colors.hudManeuverInk, theme.colors.hudManeuverBg) >= minAccent,
+                )
+                assertTrue(
+                    "TvManeuverBanner hudManeuverArrow on hudManeuverBg < $minAccent in $preset/$mode",
+                    contrast(theme.colors.hudManeuverArrow, theme.colors.hudManeuverBg) >= minAccent,
+                )
+                if (mode == TvThemeMode.AtlasDark) {
+                    assertTrue(
+                        "Dark accentAmber on surfacePrimary < 7:1 in $preset/$mode",
+                        contrast(theme.colors.accentAmber, theme.colors.surfacePrimary) >= 7.0,
+                    )
+                } else {
+                    assertTrue(
+                        "accentAmberInk on accentAmberTint < 12:1 in $preset/$mode",
+                        contrast(theme.colors.accentAmberInk, theme.colors.accentAmberTint) >= 12.0,
+                    )
+                }
+            }
+        }
+
+        // Base themes border.subtle / border.strong match TraVerse 3.0 translucent border tokens
+        assertEquals(TvTheme.AlabasterLight.colors.borderSubtle, TvTheme.AtlasLight.colors.borderSubtle)
+        assertEquals(TvTheme.AlabasterLight.colors.borderStrong, TvTheme.AtlasLight.colors.borderStrong)
+        assertEquals(TvTheme.ObsidianDark.colors.borderSubtle, TvTheme.AtlasDark.colors.borderSubtle)
+        assertEquals(TvTheme.ObsidianDark.colors.borderStrong, TvTheme.AtlasDark.colors.borderStrong)
+        assertEquals(TvTheme.AlabasterSunlightHud.colors.borderSubtle, TvTheme.SunlightHud.colors.borderSubtle)
+        assertEquals(TvTheme.AlabasterSunlightHud.colors.borderStrong, TvTheme.SunlightHud.colors.borderStrong)
     }
 
     @Test

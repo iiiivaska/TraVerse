@@ -77,6 +77,7 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertTrue(symbolIds.contains("road-label-secondary"))
         XCTAssertTrue(symbolIds.contains("road-label-primary"))
         XCTAssertTrue(symbolIds.contains("place-neighbourhood"))
+        XCTAssertTrue(symbolIds.contains("place-suburb"))
         XCTAssertTrue(symbolIds.contains("place-city"))
 
         for layer in symbolLayers {
@@ -156,6 +157,7 @@ final class Cartography20IosTests: XCTestCase {
             "road-label-secondary",
             "road-label-primary",
             "place-neighbourhood",
+            "place-suburb",
             "place-city",
         ]
         var prevIndex = -1
@@ -265,6 +267,21 @@ final class Cartography20IosTests: XCTestCase {
             let light = try XCTUnwrap(style["light"] as? [String: Any])
             XCTAssertEqual(light["anchor"] as? String, "viewport")
             XCTAssertEqual(light["intensity"] as? Double, 0.34)
+
+            // Disabling 3D buildings (buildingsVisible=false, relief=false) keeps 2D footprints visible while hiding buildings-3d.
+            let flatJson = try OfflineAtlasStyle.json(
+                basemap: sampleBasemap,
+                theme: theme,
+                relief: false,
+                cyclewaysVisible: true,
+                buildingsVisible: false
+            )
+            let flatStyle = try parseStyle(flatJson)
+            let (_, flatMap) = try layersById(flatStyle)
+            let b2dLayout = flatMap["buildings-2d"]?["layout"] as? [String: Any]
+            XCTAssertNotEqual(b2dLayout?["visibility"] as? String, "none", "buildings-2d must remain visible when 3D buildings are toggled off")
+            let b3dLayout = try XCTUnwrap(flatMap["buildings-3d"]?["layout"] as? [String: Any])
+            XCTAssertEqual(b3dLayout["visibility"] as? String, "none", "buildings-3d must hide when buildingsVisible=false && relief=false")
         }
     }
 

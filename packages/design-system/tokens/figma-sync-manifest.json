@@ -80,24 +80,6 @@
       "collectionId": "VariableCollectionId:60:2",
       "figmaNodeId": "18:109",
       "mode": "Default",
-      "name": "alabaster/150",
-      "tokenPath": "color.primitives.alabaster.150",
-      "type": "COLOR",
-      "hiddenFromPublishing": true,
-      "scopes": [],
-      "value": "#EEF1F6",
-      "aliasOf": null,
-      "codeSyntax": {
-        "WEB": "--tv-primitive-alabaster-150",
-        "iOS": "/* private */ alabaster150",
-        "ANDROID": "/* private */ alabaster150"
-      }
-    },
-    {
-      "collection": "Color/Primitives",
-      "collectionId": "VariableCollectionId:60:2",
-      "figmaNodeId": "18:109",
-      "mode": "Default",
       "name": "alabaster/200",
       "tokenPath": "color.primitives.alabaster.200",
       "type": "COLOR",
@@ -116,17 +98,17 @@
       "collectionId": "VariableCollectionId:60:2",
       "figmaNodeId": "18:109",
       "mode": "Default",
-      "name": "alabaster/300",
-      "tokenPath": "color.primitives.alabaster.300",
+      "name": "border/alabaster-subtle",
+      "tokenPath": "color.primitives.border.alabaster-subtle",
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#D8E0EA",
+      "value": "#0D111712",
       "aliasOf": null,
       "codeSyntax": {
-        "WEB": "--tv-primitive-alabaster-300",
-        "iOS": "/* private */ alabaster300",
-        "ANDROID": "/* private */ alabaster300"
+        "WEB": "--tv-primitive-border-alabaster-subtle",
+        "iOS": "/* private */ borderAlabasterSubtle",
+        "ANDROID": "/* private */ borderAlabasterSubtle"
       }
     },
     {
@@ -134,17 +116,71 @@
       "collectionId": "VariableCollectionId:60:2",
       "figmaNodeId": "18:109",
       "mode": "Default",
-      "name": "alabaster/400",
-      "tokenPath": "color.primitives.alabaster.400",
+      "name": "border/alabaster-strong",
+      "tokenPath": "color.primitives.border.alabaster-strong",
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#B4BFCE",
+      "value": "#0D111729",
       "aliasOf": null,
       "codeSyntax": {
-        "WEB": "--tv-primitive-alabaster-400",
-        "iOS": "/* private */ alabaster400",
-        "ANDROID": "/* private */ alabaster400"
+        "WEB": "--tv-primitive-border-alabaster-strong",
+        "iOS": "/* private */ borderAlabasterStrong",
+        "ANDROID": "/* private */ borderAlabasterStrong"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/obsidian-subtle",
+      "tokenPath": "color.primitives.border.obsidian-subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FFFFFF12",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-border-obsidian-subtle",
+        "iOS": "/* private */ borderObsidianSubtle",
+        "ANDROID": "/* private */ borderObsidianSubtle"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/obsidian-strong",
+      "tokenPath": "color.primitives.border.obsidian-strong",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FFFFFF29",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-border-obsidian-strong",
+        "iOS": "/* private */ borderObsidianStrong",
+        "ANDROID": "/* private */ borderObsidianStrong"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/sunlight-subtle",
+      "tokenPath": "color.primitives.border.sunlight-subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#0000002E",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-border-sunlight-subtle",
+        "iOS": "/* private */ borderSunlightSubtle",
+        "ANDROID": "/* private */ borderSunlightSubtle"
       }
     },
     {
@@ -505,24 +541,6 @@
         "WEB": "--tv-primitive-mandarin-400",
         "iOS": "/* private */ mandarin400",
         "ANDROID": "/* private */ mandarin400"
-      }
-    },
-    {
-      "collection": "Color/Primitives",
-      "collectionId": "VariableCollectionId:60:2",
-      "figmaNodeId": "18:109",
-      "mode": "Default",
-      "name": "mandarin/500",
-      "tokenPath": "color.primitives.mandarin.500",
-      "type": "COLOR",
-      "hiddenFromPublishing": true,
-      "scopes": [],
-      "value": "#D9531E",
-      "aliasOf": null,
-      "codeSyntax": {
-        "WEB": "--tv-primitive-mandarin-500",
-        "iOS": "/* private */ mandarin500",
-        "ANDROID": "/* private */ mandarin500"
       }
     },
     {
@@ -1376,24 +1394,6 @@
       "collectionId": "VariableCollectionId:60:2",
       "figmaNodeId": "18:109",
       "mode": "Default",
-      "name": "atlas/night-border",
-      "tokenPath": "color.primitives.atlas.night-border",
-      "type": "COLOR",
-      "hiddenFromPublishing": true,
-      "scopes": [],
-      "value": "#232B3A",
-      "aliasOf": null,
-      "codeSyntax": {
-        "WEB": "--tv-primitive-atlas-night-border",
-        "iOS": "/* private */ atlasNightBorder",
-        "ANDROID": "/* private */ atlasNightBorder"
-      }
-    },
-    {
-      "collection": "Color/Primitives",
-      "collectionId": "VariableCollectionId:60:2",
-      "figmaNodeId": "18:109",
-      "mode": "Default",
       "name": "atlas/track-dark",
       "tokenPath": "color.primitives.atlas.track-dark",
       "type": "COLOR",
@@ -1567,7 +1567,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.alabaster.300",
+      "aliasOf": "color.primitives.border.alabaster-subtle",
       "codeSyntax": {
         "WEB": "var(--tv-light-border-subtle)",
         "iOS": "theme.colors.borderSubtle",
@@ -1587,7 +1587,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.titanium.900",
+      "aliasOf": "color.primitives.border.alabaster-strong",
       "codeSyntax": {
         "WEB": "var(--tv-light-border-strong)",
         "iOS": "theme.colors.borderStrong",
@@ -1627,7 +1627,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.alabaster.300",
+      "aliasOf": "color.primitives.border.alabaster-subtle",
       "codeSyntax": {
         "WEB": "var(--tv-light-border-atlas-subtle)",
         "iOS": "theme.colors.borderAtlasSubtle",
@@ -2544,7 +2544,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.atlas.night-border",
+      "aliasOf": "color.primitives.border.obsidian-subtle",
       "codeSyntax": {
         "WEB": "var(--tv-dark-border-subtle)",
         "iOS": "theme.colors.borderSubtle",
@@ -2564,7 +2564,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.alabaster.50",
+      "aliasOf": "color.primitives.border.obsidian-strong",
       "codeSyntax": {
         "WEB": "var(--tv-dark-border-strong)",
         "iOS": "theme.colors.borderStrong",
@@ -2604,7 +2604,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.atlas.night-border",
+      "aliasOf": "color.primitives.border.obsidian-subtle",
       "codeSyntax": {
         "WEB": "var(--tv-dark-border-atlas-subtle)",
         "iOS": "theme.colors.borderAtlasSubtle",
@@ -3521,7 +3521,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.alabaster.400",
+      "aliasOf": "color.primitives.border.sunlight-subtle",
       "codeSyntax": {
         "WEB": "var(--tv-sunlight-border-subtle)",
         "iOS": "theme.colors.borderSubtle",
@@ -3581,7 +3581,7 @@
         "STROKE_COLOR"
       ],
       "value": null,
-      "aliasOf": "color.primitives.titanium.1000",
+      "aliasOf": "color.primitives.border.sunlight-subtle",
       "codeSyntax": {
         "WEB": "var(--tv-sunlight-border-atlas-subtle)",
         "iOS": "theme.colors.borderAtlasSubtle",

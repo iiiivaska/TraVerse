@@ -83,24 +83,12 @@ fun TvPrimaryButton(
 
     val bgColor = when {
         isDisabled -> theme.colors.surfaceElevated
-        isSunlight -> theme.colors.accentAmber
-        else -> theme.colors.surfaceInversePill
+        isPressed -> theme.colors.accentPrimaryPressed
+        else -> theme.colors.accentPrimary
     }
-    val titleColor = when {
-        isDisabled -> theme.colors.inkMuted
-        isSunlight -> theme.colors.accentAmberInk
-        else -> theme.colors.inkInverse
-    }
-    val badgeBg = when {
-        isDisabled -> theme.colors.surfaceCard
-        isSunlight -> theme.colors.surfaceInversePill
-        else -> theme.colors.accentAmber
-    }
-    val badgeInk = when {
-        isDisabled -> theme.colors.inkMuted
-        isSunlight -> theme.colors.inkInverse
-        else -> theme.colors.accentAmberInk
-    }
+    val titleColor = if (isDisabled) theme.colors.inkMuted else theme.colors.inkOnAccent
+    val badgeBg = if (isDisabled) theme.colors.surfaceCard else theme.colors.inkOnAccent
+    val badgeInk = if (isDisabled) theme.colors.inkMuted else theme.colors.accentPrimary
     val border = if (isSunlight && !isDisabled) {
         BorderStroke(sizing.borderMedium, theme.colors.borderStrong)
     } else {
@@ -241,8 +229,8 @@ fun TvRoundHudButton(
 
     val diameter = if (isPrimary) theme.metrics.touchHudPrimary else theme.metrics.touchHudSecondary
     val iconSize = if (isPrimary) sizing.iconXl else sizing.iconLg
-    val fill = if (isPrimary) theme.colors.accentAmber else theme.colors.surfaceElevated
-    val tint = if (isPrimary) theme.colors.accentAmberInk else theme.colors.inkPrimary
+    val fill = if (isPrimary) theme.colors.accentPrimary else theme.colors.surfaceElevated
+    val tint = if (isPrimary) theme.colors.inkOnAccent else theme.colors.inkPrimary
     val borderColor = if (isPrimary || isSunlight) theme.colors.borderStrong else theme.colors.borderSubtle
     val borderWidth = if (isSunlight) {
         if (isPrimary) sizing.borderStrong else sizing.borderMedium

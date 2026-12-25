@@ -80,6 +80,7 @@ SUNLIGHT_REQUIRED_OPAQUE_KEYS = frozenset({
     "ink.primary",
     "ink.secondary",
     "ink.tertiary",
+    "ink.muted",
     "ink.disabled",
     "ink.on-accent",
     "ink.inverse",
@@ -89,6 +90,16 @@ SUNLIGHT_REQUIRED_OPAQUE_KEYS = frozenset({
     "accent.fog-frontier",
     "accent.route-primary",
     "accent.route-casing",
+    "accent.amber",
+    "accent.amber-ink",
+    "accent.amber-tint",
+    "accent.amber-border",
+    "accent.corridor",
+    "accent.cobalt-tint",
+    "accent.record-green",
+    "accent.record-green-tint",
+    "accent.timer-red",
+    "accent.timer-red-tint",
     "status.ok",
     "status.warn",
     "status.danger",
@@ -96,6 +107,8 @@ SUNLIGHT_REQUIRED_OPAQUE_KEYS = frozenset({
     "hud.maneuver-ink",
     "hud.maneuver-arrow",
     "hud.timer-accent",
+    "hud.timer-red",
+    "hud.metric-accent",
     "wear.ok",
     "wear.soon",
     "wear.overdue",
@@ -776,12 +789,19 @@ def _verify_preset_wcag(
         ("ink.tertiary", "surface.primary", 12.0 if is_sunlight else 4.5),
         ("ink.inverse", "surface.inverse-pill", 20.0 if is_sunlight else 15.0),
         ("ink.on-accent", "accent.primary", 12.0 if is_sunlight else 4.8),
+        ("ink.on-accent", "accent.primary-pressed", 12.0 if is_sunlight else 4.5),
         ("accent.primary", "surface.primary", 12.0 if is_sunlight else 4.5),
         ("accent.secondary", "surface.primary", 7.0 if is_sunlight else 4.5),
         ("status.ok", "surface.primary", 7.0 if is_sunlight else 4.5),
         ("status.warn", "surface.primary", 7.0 if is_sunlight else 4.5),
         ("status.danger", "surface.primary", 7.0 if is_sunlight else 4.5),
         ("hud.maneuver-ink", "hud.maneuver-bg", 12.0 if is_sunlight else 4.8),
+        ("hud.maneuver-arrow", "hud.maneuver-bg", 12.0 if is_sunlight else 4.8),
+        (
+            ("accent.amber", "surface.primary", 7.0)
+            if mode_slug == "atlas-dark"
+            else ("accent.amber-ink", "accent.amber-tint", 12.0)
+        ),
     ]
 
     report: dict[str, float] = {}
@@ -846,11 +866,10 @@ def _verify_theme_wcag(theme_slug: str, resolved: dict[str, RGBA]) -> dict[str, 
 
     if is_sunlight:
         for key, rgba in resolved.items():
-            group = key.split(".", 1)[0]
-            if group in SUNLIGHT_OPAQUE_GROUPS and rgba.a != 255:
+            if key in SUNLIGHT_REQUIRED_OPAQUE_KEYS and rgba.a != 255:
                 raise TokenValidationError(
                     f"SunlightHUD opacity violation: '{key}' has alpha={rgba.alpha:.3f} "
-                    f"({rgba.hex_canonical}); all SunlightHUD {group}/* tokens must be strictly opaque (alpha == 1.0)"
+                    f"({rgba.hex_canonical}); all SunlightHUD backing/solid tokens must be strictly opaque (alpha == 1.0)"
                 )
 
     # Ensure backing surfaces themselves are opaque before contrast verification
@@ -2820,7 +2839,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
         "#if canImport(SwiftUI)",
         "private struct TvThemeEnvironmentKey: EnvironmentKey {",
-        "    static let defaultValue: TvTheme = .atlasLight",
+        "    static let defaultValue: TvTheme = .alabasterLight",
         "}",
         "",
         "public extension EnvironmentValues {",
@@ -3536,7 +3555,7 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    }",
         "}",
         "",
-        "val LocalTvTheme = staticCompositionLocalOf { TvTheme.AtlasLight }",
+        "val LocalTvTheme = staticCompositionLocalOf { TvTheme.AlabasterLight }",
         "",
     ])
     return "\n".join(lines)
