@@ -109,6 +109,21 @@ int main() {
         std::fprintf(stderr, "FAIL: tv_fog_union_build failed\n");
         return EXIT_FAILURE;
     }
+    if (tv_fog_union_set_style(union_handle, TV_FOG_UNION_STYLE_SHARP_HEX) != TV_FOG_OK ||
+        tv_fog_union_set_max_facets(union_handle, 512u) != TV_FOG_OK ||
+        tv_fog_union_build(union_handle, &query, &view) != TV_FOG_OK ||
+        view.ring_count == 0u) {
+        tv_fog_union_destroy(union_handle);
+        std::fprintf(stderr, "FAIL: tv_fog_union sharp-hex build failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_fog_union_facets_view_t facets{};
+    if (tv_fog_union_get_facets(union_handle, &facets) != TV_FOG_OK ||
+        facets.facets_geojson_utf8 == nullptr) {
+        tv_fog_union_destroy(union_handle);
+        std::fprintf(stderr, "FAIL: tv_fog_union_get_facets failed\n");
+        return EXIT_FAILURE;
+    }
     tv_fog_union_destroy(union_handle);
 
     tv_fog_dem_sample_t dem_samples[4] = {
@@ -127,6 +142,23 @@ int main() {
         return EXIT_FAILURE;
     }
     tv_fog_dem_output_free(&dem_out);
+
+    tv_fog_dem_v2_options_t dem_v2_opts{dem_bbox, TV_FOG_DEM_PALETTE_ALABASTER, 6u, 128u, 1.6f, 8.0f};
+    tv_fog_dem_output_v2_t dem_v2_out{};
+    if (tv_fog_dem_build_relief_v2(dem_samples, 4u, &dem_v2_opts, &dem_v2_out) != TV_FOG_OK ||
+        dem_v2_out.rgba_pixels == nullptr || dem_v2_out.terraces_geojson_utf8 == nullptr) {
+        tv_fog_dem_output_v2_free(&dem_v2_out);
+        std::fprintf(stderr, "FAIL: tv_fog_dem_build_relief_v2 failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_fog_dem_output_v2_free(&dem_v2_out);
+
+    uint8_t tile_buf[64u * 64u * 4u]{};
+    if (tv_fog_build_cloud_tile_rgba(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, tile_buf, sizeof(tile_buf)) != TV_FOG_OK ||
+        tv_fog_build_stipple_tile_rgba(64u, 42u, TV_FOG_THEME_ALPINE, tile_buf, sizeof(tile_buf)) != TV_FOG_OK) {
+        std::fprintf(stderr, "FAIL: tv_fog_build_*_tile_rgba failed\n");
+        return EXIT_FAILURE;
+    }
 
     std::printf("Unified TraVerseNativeCore smoke test: PASS (ABI rec=%u route=%u fog=%u, H3=%u)\n",
                 tv_rec_abi_version(), tv_route_abi_version(), tv_fog_abi_version(), tv_rec_h3_pin_major());

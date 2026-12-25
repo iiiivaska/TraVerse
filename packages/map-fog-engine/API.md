@@ -59,3 +59,15 @@
 
 - iOS `MapLibreLogClamp` (`MLNLoggingConfiguration`) & Android `MapLibreLogClamp` (`Logger.setLoggerDefinition`): discard raw URLs, tile `z/x/y` coordinates, and free text; clamp Release to `ERROR`.
 - `tv_fog_gl_register_log_sink(tv_fog_gl_log_sink_fn fn, void* ctx)` & `tv_fog_gl_get_diag_stats(void* state_handle, tv_fog_gl_diag_stats_t* out_stats)`: one-time immutable numeric-only `40 B` POD diagnostics bridge (`0` C++ strings, `0` `const char*`, `0` heap allocations on 60fps GL thread).
+
+## 5. Cartography 3.5 Native Relief, Periodic Clouds & Sharp-Hex Union (`tv_fog_core.h`)
+
+| Symbol | Signature | Semantics |
+| --- | --- | --- |
+| `tv_fog_dem_build_relief_v2` | `tv_fog_status_t tv_fog_dem_build_relief_v2(const tv_fog_dem_sample_t* samples, size_t n, const tv_fog_dem_v2_options_t* opts, tv_fog_dem_output_v2_t* out)` | Builds NW Imhof hillshade + optional hypsometric tint, `10/20 m` contours, and sentinel-bordered RFC 7946 `MultiPolygon` 3D maquette terraces (`0..9.6 m`). |
+| `tv_fog_dem_output_v2_free` | `void tv_fog_dem_output_v2_free(tv_fog_dem_output_v2_t* relief)` | Frees all buffers in `tv_fog_dem_output_v2_t` and zeroes fields. |
+| `tv_fog_build_cloud_tile_rgba` | `tv_fog_status_t tv_fog_build_cloud_tile_rgba(uint32_t size_pot, uint32_t seed, tv_fog_cloud_preset_t preset, uint8_t* out_rgba, size_t len)` | Generates strictly periodic $\mathbb{T}^2$ POT `[16, 512]` straight-RGBA cloud macro/micro or botanical stipple tiles (`0` in `SUNLIGHT`). |
+| `tv_fog_build_stipple_tile_rgba` | `tv_fog_status_t tv_fog_build_stipple_tile_rgba(uint32_t size_pot, uint32_t seed, uint32_t palette, uint8_t* out_rgba, size_t len)` | Convenience wrapper for periodic $\mathbb{T}^2$ `64×64` botanical park stipple tiles (`alpha 4–6%`, `0` in `SUNLIGHT`). |
+| `tv_fog_union_set_style` | `tv_fog_status_t tv_fog_union_set_style(tv_fog_union_t* h, uint32_t style)` | Switches handle between `TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH` (default) and `TV_FOG_UNION_STYLE_SHARP_HEX` (`0` Chaikin, exact `120°` hex vertices, zero H3 dependency). |
+| `tv_fog_union_set_max_facets` | `tv_fog_status_t tv_fog_union_set_max_facets(tv_fog_union_t* h, uint32_t max_facets)` | Caps viewport-culled interior shared-edge hex facets emitted per build (`0` = default `4096`). |
+| `tv_fog_union_get_facets` | `tv_fog_status_t tv_fog_union_get_facets(const tv_fog_union_t* h, tv_fog_union_facets_view_t* out)` | Returns flat `[lat_a, lon_a, lat_b, lon_b]` quads and GeoJSON `LineString` FeatureCollection for interior shared hex edges. |
