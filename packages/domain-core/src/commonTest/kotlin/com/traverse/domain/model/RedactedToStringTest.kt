@@ -1,6 +1,14 @@
 package com.traverse.domain.model
 
 import com.traverse.domain.entitlements.QuotaState
+import com.traverse.domain.fog.FogViewportBounds
+import com.traverse.domain.garage.MaintenanceAlertBatch
+import com.traverse.domain.garage.MaintenanceAlertCandidate
+import com.traverse.domain.garage.MaintenanceAlertEvaluator
+import com.traverse.domain.garage.MaintenanceComponentPreset
+import com.traverse.domain.garage.MaintenanceHistoryEntry
+import com.traverse.domain.garage.MaintenanceRemainingCalculator
+import com.traverse.domain.garage.MaintenanceServiceUndoSnapshot
 import com.traverse.domain.navigation.CameraTrackingSnapshot
 import com.traverse.domain.navigation.ElevationProfileScrubber
 import com.traverse.domain.navigation.ElevationScrubSample
@@ -50,6 +58,10 @@ import com.traverse.domain.territory.TerritoryIslandStats
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.domain.territory.TimeLapseKeyframe
 import com.traverse.domain.territory.TimedHexUnlock
+import com.traverse.domain.timelapse.ProjectedPixel
+import com.traverse.domain.timelapse.TimeLapseVideoExportPlanResult
+import com.traverse.domain.timelapse.TimeLapseVideoExportPlanner
+import com.traverse.domain.timelapse.WebMercatorFrameProjector
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -325,6 +337,82 @@ class RedactedToStringTest {
             coordinate = coord,
         )
         val scrubber = ElevationProfileScrubber.build(listOf(coord, coord), listOf(100.0, 120.0))
+        val maintenanceSchedule = MaintenanceSchedule(
+            id = id(),
+            bikeId = bike.id,
+            componentName = "SecretChainWax",
+            intervalMeters = 500_000.0,
+            lastServicedAtMs = 1_000L,
+            lastServicedOdometerMeters = 123_456.0,
+        )
+        val maintenanceRemaining = MaintenanceRemainingCalculator.evaluate(
+            schedule = maintenanceSchedule,
+            effectiveDistanceSinceServiceMeters = 620_000.0,
+            nowEpochMs = 99_000L,
+        )
+        val maintenanceCandidate = MaintenanceAlertCandidate(
+            schedule = maintenanceSchedule,
+            preset = MaintenanceComponentPreset.CHAIN,
+            lastAlertedCycleToken = null,
+            effectiveDistanceSinceServiceMeters = 620_000.0,
+        )
+        val maintenanceBatch: MaintenanceAlertBatch = MaintenanceAlertEvaluator.evaluateBike(
+            bikeId = bike.id,
+            candidates = listOf(maintenanceCandidate),
+            nowEpochMs = 99_000L,
+            isActiveRideInProgress = false,
+        )
+        val maintenanceTrigger = maintenanceBatch.newlyOverdueSchedules.first()
+        val maintenanceHistory = MaintenanceHistoryEntry(
+            id = id(),
+            bikeId = bike.id,
+            scheduleId = maintenanceSchedule.id,
+            componentName = "SecretChainWax",
+            presetKind = MaintenanceComponentPreset.CHAIN,
+            actionLabel = "Смазал",
+            servicedAtMs = 99_000L,
+            odometerMeters = 743_456.0,
+            notes = "SecretMaintenanceShopNote-42",
+        )
+        val maintenanceUndo = MaintenanceServiceUndoSnapshot(
+            historyEntryId = maintenanceHistory.id,
+            scheduleId = maintenanceSchedule.id,
+            previousLastServicedAtMs = 1_000L,
+            previousLastServicedOdometerMeters = 123_456.0,
+            previousLastAlertedCycleToken = "1000:1234560",
+            createdAtMs = 99_000L,
+        )
+        val cameraFrame = WebMercatorFrameProjector.fitToGeoBounds(
+            minLat = 52.50,
+            maxLat = 52.55,
+            minLon = 13.35,
+            maxLon = 13.42,
+            viewportWidthPx = 1080,
+            viewportHeightPx = 1920,
+        )
+        val projectedPixel: ProjectedPixel = cameraFrame.project(coord)
+        val videoPlanResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes = listOf(Hex(hexId, 5_000L, Hex.PROVENANCE_NATIVE_GPS)),
+            rideSummaries = listOf(
+                RideSummary(
+                    id = id(),
+                    riderId = ride.riderId,
+                    startedAtMs = 4_000L,
+                    endedAtMs = 5_000L,
+                    distanceMeters = 12_345.0,
+                    unlockedHexCount = 1,
+                    provenance = RideProvenance(SourceProvider.NATIVE_GPS),
+                ),
+            ),
+            activePrivacyZones = emptyList(),
+            hexCenterResolver = { coord },
+            privacyTrimSeed = 7L,
+            cityNameRu = "SecretHomeCityName",
+            periodLabelRu = "SecretPeriod2026",
+        ) as TimeLapseVideoExportPlanResult.Ready
+        val videoPlan = videoPlanResult.plan
+        val videoFrameSpec = videoPlan.frames[24]
+        val fogViewportBounds = FogViewportBounds(52.50, 52.55, 13.35, 13.42)
 
         assertEquals("HexId(<redacted>)", hexId.toString())
         assertEquals("8a1f1d48a4b7fff", hexId.toHexString())
@@ -381,6 +469,18 @@ class RedactedToStringTest {
         assertEquals("GazetteerSearchResult(<redacted>)", gazetteerResult.toString())
         assertEquals("ElevationScrubSample(<redacted>)", scrubSample.toString())
         assertEquals("ElevationProfileScrubber(samples=2)", scrubber.toString())
+        assertEquals("MaintenanceRemainingStatus(<redacted>)", maintenanceRemaining.toString())
+        assertEquals("MaintenanceAlertCandidate(<redacted>)", maintenanceCandidate.toString())
+        assertEquals("MaintenanceAlertTrigger(<redacted>)", maintenanceTrigger.toString())
+        assertEquals("MaintenanceAlertBatch(count=1)", maintenanceBatch.toString())
+        assertEquals("MaintenanceHistoryEntry(<redacted>)", maintenanceHistory.toString())
+        assertEquals("MaintenanceServiceUndoSnapshot(<redacted>)", maintenanceUndo.toString())
+        assertEquals("WebMercatorCameraFrame(<redacted>)", cameraFrame.toString())
+        assertEquals("ProjectedPixel(<redacted>)", projectedPixel.toString())
+        assertEquals("TimeLapseVideoFrameSpec(<redacted>)", videoFrameSpec.toString())
+        assertEquals("TimeLapseVideoExportPlan(<redacted>)", videoPlan.toString())
+        assertEquals("TimeLapseVideoExportPlanResult.Ready(<redacted>)", videoPlanResult.toString())
+        assertEquals("FogViewportBounds(<redacted>)", fogViewportBounds.toString())
 
         val combined = listOf(
             hexId, hex, coord, point, segment, track, provenance, ride, rideSummary, route,
@@ -395,6 +495,10 @@ class RedactedToStringTest {
             odinManeuver, navManeuver, upcomingManeuver, routeProgress, triggerReroute,
             savedRoute, importedDraft, importedSuccess, gazetteerEntry, gazetteerResult,
             scrubSample, scrubber,
+            maintenanceRemaining, maintenanceCandidate, maintenanceTrigger, maintenanceBatch,
+            maintenanceHistory, maintenanceUndo,
+            cameraFrame, projectedPixel, videoFrameSpec, videoPlan, videoPlanResult,
+            fogViewportBounds,
         ).joinToString(" | ")
 
         val forbiddenTokens = listOf(
@@ -406,6 +510,8 @@ class RedactedToStringTest {
             "18.4 КМ", "26.5 КМ/Ч", "135.5", "Восточная петля", "12 ИЮН 2025",
             "SecretHomePin", "SecretHomeStreet", "SecretSavedRouteTitle",
             "SecretGpxDraftTitle", "СекретнаяУлицаДома", "SecretHomeAlley",
+            "SecretChainWax", "SecretMaintenanceShopNote-42", "743456", "123456",
+            "SecretHomeCityName", "SecretPeriod2026", "52.50", "13.35",
         )
         for (token in forbiddenTokens) {
             assertFalse(combined.contains(token), "Redacted toString() leaked '$token' in: $combined")
