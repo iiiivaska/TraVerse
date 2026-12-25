@@ -391,14 +391,13 @@ final class Cartography20IosTests: XCTestCase {
         let openCount = ring.count - 1
         XCTAssertGreaterThanOrEqual(openCount, 12)
 
-        // Every vertex in a sharp hexagonal union has an exact 60° exterior turn (120° or 240° geometric corner).
-        let anchorLat = 56.0
+        // Every vertex in a sharp real H3 v4 hexagonal union has a sharp ~60° exterior turn (~120°/240° geometric corner on gnomonic projection, never Chaikin-rounded ~10°).
         let metersPerDegLat = 111_320.0
-        let metersPerDegLon = metersPerDegLat * cos(anchorLat * .pi / 180.0)
         for i in 0..<openCount {
             let prev = ring[(i + openCount - 1) % openCount]
             let curr = ring[i]
             let next = ring[(i + 1) % openCount]
+            let metersPerDegLon = metersPerDegLat * cos(curr.latDeg * .pi / 180.0)
             let v1x = (curr.lonDeg - prev.lonDeg) * metersPerDegLon
             let v1y = (curr.latDeg - prev.latDeg) * metersPerDegLat
             let v2x = (next.lonDeg - curr.lonDeg) * metersPerDegLon
@@ -408,7 +407,7 @@ final class Cartography20IosTests: XCTestCase {
             guard n1 > 1e-6, n2 > 1e-6 else { continue }
             let cosAngle = min(1.0, max(-1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))
             let turnDeg = acos(cosAngle) * 180.0 / .pi
-            XCTAssertEqual(turnDeg, 60.0, accuracy: 0.5, "Every hex union corner must be an exact 120°/240° vertex (60° turn), got \(turnDeg)°")
+            XCTAssertEqual(turnDeg, 60.0, accuracy: 5.0, "Every H3 hex union corner must be a sharp ~120°/240° vertex (~60° turn), got \(turnDeg)°")
         }
 
         // Every input cell center must remain strictly inside the revealed hexagonal union.
@@ -417,6 +416,287 @@ final class Cartography20IosTests: XCTestCase {
                 FogUnionContourBuilder.contains(RedactedGeoPoint(latDeg: c.centerLat, lonDeg: c.centerLon), in: geo)
             )
         }
+    }
+
+    func testRealAdjacentMoscowH3Res10CellsRemainDistinctWithSharedInternalFacet() throws {
+        let cellA: UInt64 = 0x8a11aa7abc37fff
+        let cellB: UInt64 = 0x8a11aa7abc07fff
+        XCTAssertTrue(H3CellGeometry.isValidCell(cellA))
+        XCTAssertTrue(H3CellGeometry.isValidCell(cellB))
+        let centerA = try XCTUnwrap(H3CellGeometry.cellToLatLng(cellA))
+        let centerB = try XCTUnwrap(H3CellGeometry.cellToLatLng(cellB))
+
+        let inputA = FogCellInput(cellId: cellA, parentBucketId: 1, centerLat: centerA.latDeg, centerLon: centerA.lonDeg)
+        let inputB = FogCellInput(cellId: cellB, parentBucketId: 1, centerLat: centerB.latDeg, centerLon: centerB.lonDeg)
+
+        let singleGeo = FogUnionContourBuilder.build(cells: [inputA])
+        let mergedGeo = FogUnionContourBuilder.build(cells: [inputA, inputB])
+
+        // 1 cell -> 6 outer edges, 0 internal facets.
+        XCTAssertEqual(singleGeo.revealedHoles.count, 1)
+        XCTAssertEqual(try XCTUnwrap(singleGeo.revealedHoles.first).count - 1, 6)
+        XCTAssertEqual(singleGeo.internalFacetSegments.count, 0)
+
+        // 2 distinct adjacent H3 Res 10 cells MUST NOT collapse into 1 hex: 6 + 6 - 2 = 10 outer edges + 1 shared internal facet.
+        XCTAssertNotEqual(singleGeo, mergedGeo)
+        XCTAssertEqual(mergedGeo.revealedHoles.count, 1)
+        XCTAssertTrue(mergedGeo.enclosedFogIslands.isEmpty)
+        XCTAssertEqual(try XCTUnwrap(mergedGeo.revealedHoles.first).count - 1, 10)
+        XCTAssertEqual(mergedGeo.internalFacetSegments.count, 1)
+        XCTAssertTrue(FogUnionContourBuilder.contains(centerA, in: mergedGeo))
+        XCTAssertTrue(FogUnionContourBuilder.contains(centerB, in: mergedGeo))
+        XCTAssertFalse(FogUnionContourBuilder.contains(centerB, in: singleGeo))
+    }
+
+    func testRealH3UnionMonotonicityAcross55Point5LatitudeWithZeroShift() throws {
+        let southCell = try XCTUnwrap(H3CellGeometry.latLngToCell(lat: 55.4995, lon: 37.618, resolution: 10))
+        let northCell = try XCTUnwrap(H3CellGeometry.latLngToCell(lat: 55.5007, lon: 37.618, resolution: 10))
+        let southCenter = try XCTUnwrap(H3CellGeometry.cellToLatLng(southCell))
+        let northCenter = try XCTUnwrap(H3CellGeometry.cellToLatLng(northCell))
+
+        let southInput = FogCellInput(cellId: southCell, parentBucketId: 1, centerLat: southCenter.latDeg, centerLon: southCenter.lonDeg)
+        let northInput = FogCellInput(cellId: northCell, parentBucketId: 1, centerLat: northCenter.latDeg, centerLon: northCenter.lonDeg)
+
+        let beforeGeo = FogUnionContourBuilder.build(cells: [southInput])
+        let afterGeo = FogUnionContourBuilder.build(cells: [southInput, northInput])
+        let liveOnlyGeo = FogUnionContourBuilder.build(cells: [northInput])
+
+        // Previously revealed interior point near southern boundary MUST remain strictly revealed after adding cell across 55.5°N.
+        let southProbe = RedactedGeoPoint(latDeg: 55.4993, lonDeg: 37.6179)
+        XCTAssertTrue(FogUnionContourBuilder.contains(southProbe, in: beforeGeo))
+        XCTAssertTrue(FogUnionContourBuilder.contains(southProbe, in: afterGeo))
+        XCTAssertTrue(FogUnionContourBuilder.contains(southCenter, in: afterGeo))
+        XCTAssertTrue(FogUnionContourBuilder.contains(northCenter, in: afterGeo))
+
+        // Exact boundary coordinates of the south hex MUST NOT shift by even 0.001 mm when north hex is added.
+        let beforeBoundary = try XCTUnwrap(H3CellGeometry.cellToBoundary(southCell))
+        let afterAllVertices = afterGeo.revealedHoles.flatMap { $0 }
+        for vertex in beforeBoundary {
+            let minDistDeg = afterAllVertices
+                .map { max(abs($0.latDeg - vertex.latDeg), abs($0.lonDeg - vertex.lonDeg)) }
+                .min() ?? .infinity
+            XCTAssertLessThan(minDistDeg, 1e-10, "Previously unlocked H3 vertex shifted across 55.5°N boundary")
+        }
+
+        // Separate liveUnionGeo and unionGeo share exact H3 coordinates (zero anchor mismatch).
+        let liveBoundary = try XCTUnwrap(H3CellGeometry.cellToBoundary(northCell))
+        let liveRing = try XCTUnwrap(liveOnlyGeo.revealedHoles.first)
+        for vertex in liveBoundary {
+            let minDistDeg = liveRing
+                .map { max(abs($0.latDeg - vertex.latDeg), abs($0.lonDeg - vertex.lonDeg)) }
+                .min() ?? .infinity
+            XCTAssertLessThan(minDistDeg, 1e-10, "liveUnionGeo must align identically with unionGeo H3 vertices")
+        }
+    }
+
+    func testRealH3SixCellRingCreatesEnclosedFogIslandAndAntimeridianIsContinuous() throws {
+        // 1. Enclosed courtyard: 6 k=1 neighbors around a missing Moscow H3 Res 10 center cell.
+        let centerCell: UInt64 = 0x8a11aa7abc37fff
+        let centerCoord = try XCTUnwrap(H3CellGeometry.cellToLatLng(centerCell))
+        let ringCellIds = H3CellGeometry.gridDiskK1(centerCell).filter { $0 != centerCell }
+        XCTAssertEqual(ringCellIds.count, 6)
+
+        let ringInputs: [FogCellInput] = try ringCellIds.map { id in
+            let pt = try XCTUnwrap(H3CellGeometry.cellToLatLng(id))
+            return FogCellInput(cellId: id, parentBucketId: 1, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+        }
+        let courtyardGeo = FogUnionContourBuilder.build(cells: ringInputs)
+        XCTAssertEqual(courtyardGeo.revealedHoles.count, 1)
+        XCTAssertEqual(courtyardGeo.enclosedFogIslands.count, 1, "6 surrounding H3 neighbors must enclose 1 inner fog courtyard")
+        XCTAssertEqual(try XCTUnwrap(courtyardGeo.enclosedFogIslands.first).count - 1, 6)
+        XCTAssertFalse(FogUnionContourBuilder.contains(centerCoord, in: courtyardGeo))
+        for input in ringInputs {
+            XCTAssertTrue(FogUnionContourBuilder.contains(RedactedGeoPoint(latDeg: input.centerLat, lonDeg: input.centerLon), in: courtyardGeo))
+        }
+
+        // 2. Antimeridian ±180° continuity: two adjacent H3 Res 10 cells straddling 180° longitude.
+        let westSide = try XCTUnwrap(H3CellGeometry.latLngToCell(lat: 16.8, lon: 179.9999, resolution: 10))
+        let neighbors = H3CellGeometry.gridDiskK1(westSide)
+        let antiInputs: [FogCellInput] = try neighbors.map { id in
+            let pt = try XCTUnwrap(H3CellGeometry.cellToLatLng(id))
+            return FogCellInput(cellId: id, parentBucketId: 1, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+        }
+        let antiGeo = FogUnionContourBuilder.build(cells: antiInputs)
+        XCTAssertEqual(antiGeo.revealedHoles.count, 1)
+        let antiRing = try XCTUnwrap(antiGeo.revealedHoles.first)
+        for i in 0..<(antiRing.count - 1) {
+            XCTAssertLessThan(
+                abs(antiRing[i + 1].lonDeg - antiRing[i].lonDeg),
+                1.0,
+                "Antimeridian H3 ring must unwrap smoothly without a 360° tear"
+            )
+        }
+        for input in antiInputs {
+            XCTAssertTrue(FogUnionContourBuilder.contains(RedactedGeoPoint(latDeg: input.centerLat, lonDeg: input.centerLon), in: antiGeo))
+        }
+    }
+
+    @MainActor
+    func testActiveRideHudRainLockAndFreeRideControlsAvailableWithoutManeuver() {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        store.startQuestRide(questTitle: "Свободный заезд")
+        store.activeRide.hasActivePlannedRoute = false
+        store.activeRide.maneuverDistanceText = nil
+
+        let freeRideControls = ActiveRideHudControlPolicy.quickControls(
+            hasManeuver: store.activeRide.hasActivePlannedRoute,
+            isScreenLocked: store.activeRide.isScreenLocked
+        )
+        XCTAssertTrue(freeRideControls.showsRainLockButton)
+        XCTAssertTrue(freeRideControls.showsSunlightToggle)
+        XCTAssertTrue(freeRideControls.showsVoiceToggle)
+        XCTAssertTrue(freeRideControls.controlsEnabled)
+
+        store.setRideScreenLocked(true)
+        XCTAssertTrue(store.activeRide.isScreenLocked)
+        let lockedControls = ActiveRideHudControlPolicy.quickControls(
+            hasManeuver: false,
+            isScreenLocked: store.activeRide.isScreenLocked
+        )
+        XCTAssertFalse(lockedControls.controlsEnabled)
+
+        store.setRideScreenLocked(false)
+        XCTAssertFalse(store.activeRide.isScreenLocked)
+    }
+
+    @MainActor
+    func testPostRideCelebrationHeroMapMasksPrivacyZoneAndHidesUserLocation() {
+        let home = NativeCircle(lat: 55.7520, lon: 37.6180, radiusMeters: 1_200.0)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        store.atlasMap.locationAuthorization = .authorizedWhenInUse
+        store.atlasMap.privacyZoneMasked = true
+        store.postRide.activePrivacyZoneCount = 1
+        store.postRide.privacyZoneName = "Дом"
+        store.postRide.privacyZoneRadiusMeters = 1_200
+
+        let ctx = store.makeMapViewportContext(for: .postRideCelebration, bottomInsetOverride: 0)
+        XCTAssertTrue(ctx.privacyZoneMasked)
+        XCTAssertTrue(LiveMapLibreViewportProvider.shouldMaskPrivacyZones(style: ctx.style, privacyZoneMasked: ctx.privacyZoneMasked))
+        XCTAssertFalse(
+            LiveMapLibreViewportProvider.shouldShowUserLocation(
+                style: ctx.style,
+                isLocationAuthorized: ctx.isLocationAuthorized,
+                privacyZoneMasked: ctx.privacyZoneMasked
+            )
+        )
+
+        let badge = PostRidePrivacyBadgePolicy.resolve(
+            atlasPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
+            activePrivacyZoneCount: store.postRide.activePrivacyZoneCount,
+            postRideZoneName: store.postRide.privacyZoneName,
+            postRideRadiusMeters: store.postRide.privacyZoneRadiusMeters,
+            providerFirstZoneRadiusMeters: 1_200,
+            fallbackEditorRadiusMeters: 500
+        )
+        XCTAssertTrue(badge.isMaskedOnHeroMap)
+        XCTAssertEqual(badge.effectiveRadiusMeters, 1_200)
+        XCTAssertEqual(badge.shieldLabel, "Дом скрыт · 1,2 км")
+
+        // When no Privacy Zones are active, shield MUST NOT claim masking and map is unmasked.
+        let unmaskedBadge = PostRidePrivacyBadgePolicy.resolve(
+            atlasPrivacyZoneMasked: false,
+            activePrivacyZoneCount: 0,
+            postRideZoneName: "Дом",
+            postRideRadiusMeters: nil,
+            providerFirstZoneRadiusMeters: nil,
+            fallbackEditorRadiusMeters: 500
+        )
+        XCTAssertFalse(unmaskedBadge.isMaskedOnHeroMap)
+        XCTAssertNil(unmaskedBadge.shieldLabel)
+
+        // Verify home hexes and home track segments are genuinely filtered out by Privacy Zone radius.
+        let homeCell = FogCellInput(cellId: 0x8a11aa7abc37fff, parentBucketId: 1, centerLat: home.lat, centerLon: home.lon)
+        let farCell = FogCellInput(cellId: 0x8a11aa7abc07fff, parentBucketId: 1, centerLat: 55.7800, centerLon: 37.6500)
+        let filteredCells = LiveMapLibreViewportProvider.filterCells([homeCell, farCell], excluding: [home], extraTrimMeters: 100.0)
+        XCTAssertEqual(filteredCells.count, 1)
+        XCTAssertEqual(filteredCells.first?.cellId, farCell.cellId)
+
+        let track = [
+            RedactedGeoPoint(latDeg: home.lat, lonDeg: home.lon),
+            RedactedGeoPoint(latDeg: 55.7800, lonDeg: 37.6500),
+        ]
+        let clipped = LiveMapLibreViewportProvider.filterRouteSegments(track, excluding: [home], extraTrimMeters: 100.0)
+        XCTAssertEqual(clipped.count, 1)
+        for pt in clipped.flatMap({ $0 }) {
+            XCTAssertFalse(LiveMapLibreViewportProvider.isCoordinate(pt, insideAny: [home], extraRadiusMeters: 90.0))
+        }
+    }
+
+    @MainActor
+    func testToggleMap3DPitchPersistsAcrossSubsequentCameraTrackingUpdates() {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        XCTAssertEqual(store.atlasMap.cameraPitchDeg, 0.0, accuracy: 0.1)
+
+        // Toggle 2D -> 3D (50°)
+        store.toggleMap3DPitch()
+        XCTAssertEqual(store.atlasMap.cameraPitchDeg, 50.0, accuracy: 0.1)
+
+        // Subsequent 1Hz GPS and compass updates MUST NOT reset user-chosen 3D pitch.
+        store.handleLiveLocationTelemetryUpdate(
+            LiveLocationTelemetry(
+                point: RedactedGeoPoint(latDeg: 55.7520, lonDeg: 37.6180),
+                horizontalAccuracyMeters: 5.0,
+                speedMps: 4.5,
+                courseDeg: 45.0,
+                altitudeMeters: 150.0,
+                timestampMs: 1_000
+            )
+        )
+        XCTAssertEqual(store.atlasMap.cameraPitchDeg, 50.0, accuracy: 0.1)
+
+        store.handleLiveHeadingUpdate(LiveHeadingSample(headingDeg: 60.0, accuracyDeg: 10.0, timestampMs: 2_000))
+        XCTAssertEqual(store.atlasMap.cameraPitchDeg, 50.0, accuracy: 0.1)
+
+        // Toggle 3D -> 2D (0°) and verify it also sticks even in heading-up mode.
+        store.cycleMapCameraTrackingMode() // enters followHeadingUp (50°)
+        XCTAssertEqual(store.atlasMap.cameraPitchDeg, 50.0, accuracy: 0.1)
+        store.toggleMap3DPitch()
+        XCTAssertEqual(store.atlasMap.cameraPitchDeg, 0.0, accuracy: 0.1)
+        store.handleLiveLocationTelemetryUpdate(
+            LiveLocationTelemetry(
+                point: RedactedGeoPoint(latDeg: 55.7525, lonDeg: 37.6185),
+                horizontalAccuracyMeters: 5.0,
+                speedMps: 5.0,
+                courseDeg: 75.0,
+                altitudeMeters: 152.0,
+                timestampMs: 3_000
+            )
+        )
+        XCTAssertEqual(store.atlasMap.cameraPitchDeg, 0.0, accuracy: 0.1)
+    }
+
+    func testDirectionalBearingGuardAndElevationPeakBadgeFallback() {
+        XCTAssertEqual(
+            LiveMapLibreViewportProvider.resolvedActiveRideBearingDegrees(
+                liveTrack: [],
+                plannedRoute: [],
+                fallbackHeading: .nan
+            ),
+            0.0
+        )
+        XCTAssertEqual(
+            LiveMapLibreViewportProvider.resolvedActiveRideBearingDegrees(
+                liveTrack: [],
+                plannedRoute: [],
+                fallbackHeading: .infinity
+            ),
+            0.0
+        )
+        XCTAssertEqual(
+            LiveMapLibreViewportProvider.resolvedActiveRideBearingDegrees(
+                liveTrack: [],
+                plannedRoute: [],
+                fallbackHeading: -90.0
+            ),
+            270.0,
+            accuracy: 0.01
+        )
+
+        XCTAssertEqual(TraVerseElevationProfileChart.resolvePeakBadgeLabel(peakLabel: "—", elevationSamples: [110.0, 184.6]), "185 м")
+        XCTAssertEqual(TraVerseElevationProfileChart.resolvePeakBadgeLabel(peakLabel: "—", elevationSamples: [-42.0, -18.2]), "-18 м")
+        XCTAssertEqual(TraVerseElevationProfileChart.resolvePeakBadgeLabel(peakLabel: "-30 м", elevationSamples: [-42.0, -12.4]), "-12 м")
+        XCTAssertEqual(TraVerseElevationProfileChart.resolvePeakBadgeLabel(peakLabel: "-10 м", elevationSamples: [-42.0, -12.4]), "-10 м")
+        XCTAssertEqual(TraVerseElevationProfileChart.resolvePeakBadgeLabel(peakLabel: "—", elevationSamples: []), "—")
     }
 
     func testRussianHexPluralizationFollowsSlavicRulesIncludingTeens() {

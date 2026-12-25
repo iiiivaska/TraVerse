@@ -30,8 +30,17 @@ let package = Package(
     targets: [
         .systemLibrary(name: "RecABI"),
         .target(
+            name: "CH3Boundary",
+            path: "Sources/CH3Boundary",
+            publicHeadersPath: "include",
+            cSettings: [
+                .headerSearchPath("h3_inc"),
+                .define("H3_PREFIX", to: "tv_ios_h3_"),
+            ]
+        ),
+        .target(
             name: "TraVerseAppCore",
-            dependencies: ["RecABI"],
+            dependencies: ["RecABI", "CH3Boundary"],
             path: "Sources/TraVerseAppCore"
         ),
         .target(

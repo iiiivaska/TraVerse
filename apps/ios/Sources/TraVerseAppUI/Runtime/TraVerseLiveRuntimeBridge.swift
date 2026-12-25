@@ -956,6 +956,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
                     storeRef?.privacyZone.activeZoneCount = updatedZones.count
                     storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
+                    storeRef?.postRide.privacyZoneRadiusMeters = updatedZones.first.map { Int($0.radiusMeters.rounded()) }
+                    if let first = updatedZones.first {
+                        storeRef?.postRide.privacyZoneName = first.name
+                    }
                     storeRef?.refreshDatabaseSummary()
                 }
             } else {
@@ -963,6 +967,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
                     storeRef?.privacyZone.activeZoneCount = updatedZones.count
                     storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
+                    storeRef?.postRide.privacyZoneRadiusMeters = updatedZones.first.map { Int($0.radiusMeters.rounded()) }
+                    if let first = updatedZones.first {
+                        storeRef?.postRide.privacyZoneName = first.name
+                    }
                     storeRef?.refreshDatabaseSummary()
                 }
             }
@@ -1808,6 +1816,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
                 storeRef?.privacyZone.activeZoneCount = updatedZones.count
                 storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
+                storeRef?.postRide.privacyZoneRadiusMeters = updatedZones.first.map { Int($0.radiusMeters.rounded()) }
+                if let first = updatedZones.first {
+                    storeRef?.postRide.privacyZoneName = first.name
+                }
                 storeRef?.refreshDatabaseSummary()
             }
             return TraVersePrivacyZoneSaveResult(saved: true, zoneId: zone.id)

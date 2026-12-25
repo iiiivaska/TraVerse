@@ -158,6 +158,7 @@ public enum TraVerseMapBackdropStyle: Sendable, Equatable {
     case tunnelGpsLost
     case antiCheatQuarantine
     case privacyZoneEditor
+    case postRideCelebration
     case sharePostcard
 }
 
@@ -306,6 +307,18 @@ struct TraVerseMapViewportBackdrop: View {
                 drawQuarantineTrack(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
             case .privacyZoneEditor:
                 drawPrivacyZoneCircle(context: &graphics, size: size, radiusFraction: context.privacyRadiusFraction, strokeWidth: sizing.borderStrong)
+            case .postRideCelebration:
+                let center = CGPoint(x: w * 0.56, y: h * 0.44)
+                let revealR = min(w, h) * 0.36
+                if context.isFogOverlayVisible {
+                    drawFogLayer(context: &graphics, size: size, opacity: theme.mapFog.fog.alpha, revealCenter: center, revealRadius: revealR)
+                    drawFrontierOutline(context: &graphics, center: center, radius: revealR)
+                }
+                if context.privacyZoneMasked {
+                    drawSharePostcardTrackAndPrivacy(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                } else {
+                    drawCorridorAndQuestRoute(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.2)
+                }
             case .sharePostcard:
                 let center = CGPoint(x: w * 0.56, y: h * 0.44)
                 let revealR = min(w, h) * 0.36
@@ -645,16 +658,35 @@ struct TraVerseElevationProfileChart: View {
         return (pts, peakIdx)
     }
 
-    private var resolvedPeakBadgeLabel: String {
+    static func resolvePeakBadgeLabel(peakLabel: String, elevationSamples: [Double]) -> String {
         guard let maxSample = elevationSamples.filter(\.isFinite).max() else {
             return peakLabel
         }
         let maxRounded = Int(maxSample.rounded())
-        let digits = peakLabel.prefix { $0.isNumber }
-        if let parsed = Int(digits), parsed < maxRounded {
+        let trimmed = peakLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "—", trimmed != "-", trimmed != "−" else {
+            return "\(maxRounded) м"
+        }
+        let normalized = trimmed.replacingOccurrences(of: "−", with: "-")
+        var idx = normalized.startIndex
+        if idx < normalized.endIndex, normalized[idx] == "-" || normalized[idx] == "+" {
+            idx = normalized.index(after: idx)
+        }
+        let digitStart = idx
+        while idx < normalized.endIndex, normalized[idx].isASCII && normalized[idx].isNumber {
+            idx = normalized.index(after: idx)
+        }
+        guard digitStart < idx, let parsed = Int(normalized[..<idx]) else {
+            return "\(maxRounded) м"
+        }
+        if parsed < maxRounded {
             return "\(maxRounded) м"
         }
         return peakLabel
+    }
+
+    private var resolvedPeakBadgeLabel: String {
+        Self.resolvePeakBadgeLabel(peakLabel: peakLabel, elevationSamples: elevationSamples)
     }
 
     var body: some View {

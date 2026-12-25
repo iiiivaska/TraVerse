@@ -1574,6 +1574,7 @@ public final class MapCameraTrackingEngine: @unchecked Sendable {
     private var mode: MapCameraTrackingMode
     private var resumeMode: MapCameraTrackingMode
     private var manualCameraBearingDeg: Double = 0.0
+    private var manualPitchOverrideDeg: Double?
     private var smoothedHeadingDeg: Double?
     private var lastHeadingSource: HeadingSource = .none
     private var freePanStartedAtMs: Int64?
@@ -1592,6 +1593,28 @@ public final class MapCameraTrackingEngine: @unchecked Sendable {
 
     public func setReduceMotion(_ enabled: Bool, nowMs: Int64 = 0, isActiveRideRecording: Bool = false) -> CameraTrackingSnapshot {
         reduceMotionEnabled = enabled
+        if enabled {
+            manualPitchOverrideDeg = nil
+        }
+        return buildSnapshot(nowMs: nowMs, isActiveRideRecording: isActiveRideRecording)
+    }
+
+    public func toggle3DPitch(nowMs: Int64 = 0, isActiveRideRecording: Bool = false) -> CameraTrackingSnapshot {
+        let currentPitch = resolvedPitchDegInternal()
+        manualPitchOverrideDeg = currentPitch >= 20.0 ? 0.0 : Self.headingUpPitchDeg
+        return buildSnapshot(nowMs: nowMs, isActiveRideRecording: isActiveRideRecording)
+    }
+
+    public func setManualPitchOverride(
+        _ pitchDeg: Double?,
+        nowMs: Int64 = 0,
+        isActiveRideRecording: Bool = false
+    ) -> CameraTrackingSnapshot {
+        if let pitchDeg, pitchDeg.isFinite {
+            manualPitchOverrideDeg = min(max(pitchDeg, 0.0), Self.headingUpPitchDeg)
+        } else {
+            manualPitchOverrideDeg = nil
+        }
         return buildSnapshot(nowMs: nowMs, isActiveRideRecording: isActiveRideRecording)
     }
 
@@ -1626,6 +1649,7 @@ public final class MapCameraTrackingEngine: @unchecked Sendable {
 
     public func onCycleTrackingButtonTapped(nowMs: Int64 = 0, isActiveRideRecording: Bool = false) -> CameraTrackingSnapshot {
         // B8: Honest 3-state 2D/3D camera cycle: 2D follow -> 3D 50° heading-up -> 2D overview.
+        manualPitchOverrideDeg = nil
         let next: MapCameraTrackingMode
         switch mode {
         case .freePan:
@@ -1753,9 +1777,16 @@ public final class MapCameraTrackingEngine: @unchecked Sendable {
         }
     }
 
+    private func resolvedPitchDegInternal() -> Double {
+        if let override = manualPitchOverrideDeg {
+            return override
+        }
+        return (mode == .followHeadingUp && !reduceMotionEnabled) ? Self.headingUpPitchDeg : 0.0
+    }
+
     private func buildSnapshot(nowMs: Int64, isActiveRideRecording: Bool) -> CameraTrackingSnapshot {
         let bearing = currentCameraBearingDegInternal()
-        let pitch = (mode == .followHeadingUp && !reduceMotionEnabled) ? Self.headingUpPitchDeg : 0.0
+        let pitch = resolvedPitchDegInternal()
         let remainingSec: Int? = {
             guard mode == .freePan, isActiveRideRecording, let started = freePanStartedAtMs else { return nil }
             let remMs = max(0, Self.hudAutoRecenterMs - (nowMs - started))

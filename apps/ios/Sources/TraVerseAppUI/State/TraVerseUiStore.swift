@@ -1017,6 +1017,9 @@ public final class TraVerseUiStore: ObservableObject {
     ) -> TraVerseMapViewportContext {
         let isLocationAuthorized = atlasMap.locationAuthorization == .authorizedWhenInUse
             || atlasMap.locationAuthorization == .authorizedAlways
+        let effectivePrivacyZoneMasked: Bool = (style == .postRideCelebration)
+            ? (atlasMap.privacyZoneMasked && postRide.activePrivacyZoneCount > 0)
+            : atlasMap.privacyZoneMasked
         return TraVerseMapViewportContext(
             style: style,
             regionPackName: atlasMap.activePackName,
@@ -1025,7 +1028,7 @@ public final class TraVerseUiStore: ObservableObject {
             isFogOverlayVisible: atlasMap.isFogOverlayVisible,
             isOffline: atlasMap.isOffline,
             isReliefMode: atlasMap.isReliefMode,
-            privacyZoneMasked: atlasMap.privacyZoneMasked,
+            privacyZoneMasked: effectivePrivacyZoneMasked,
             privacyRadiusMeters: privacyZone.radiusMeters,
             privacyRadiusFraction: privacyZone.normalizedRadius,
             isPrivacyZoneCenterLocked: privacyZone.isExistingZoneCenterLocked,
@@ -1858,9 +1861,12 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func toggleMap3DPitch() {
-        let nextPitch: Double = atlasMap.cameraPitchDeg >= 20.0 ? 0.0 : 50.0
-        atlasMap.cameraPitchDeg = nextPitch
-        if nextPitch > 0.0 {
+        let snap = cameraTrackingEngine.toggle3DPitch(
+            nowMs: voiceClockEpochMs(),
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+        if snap.cameraPitchDeg > 0.0 {
             atlasMap.isBuildings3DLayerVisible = true
         }
         (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestCameraTrackingSync()

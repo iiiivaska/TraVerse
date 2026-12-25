@@ -9,13 +9,139 @@ import ImageIO
 
 // MARK: - TraVerse 2.0 0.4s 100% Opaque Active Ride HUD Subviews (Compact Stack Frames)
 
+internal enum ActiveRideHudControlPolicy {
+    struct QuickControlSet: Equatable, Sendable {
+        let showsRainLockButton: Bool
+        let showsSunlightToggle: Bool
+        let showsVoiceToggle: Bool
+        let controlsEnabled: Bool
+    }
+
+    static func quickControls(hasManeuver: Bool, isScreenLocked: Bool) -> QuickControlSet {
+        _ = hasManeuver
+        return QuickControlSet(
+            showsRainLockButton: true,
+            showsSunlightToggle: true,
+            showsVoiceToggle: true,
+            controlsEnabled: !isScreenLocked
+        )
+    }
+}
+
+internal enum PostRidePrivacyBadgePolicy {
+    struct ResolvedState: Equatable, Sendable {
+        let isMaskedOnHeroMap: Bool
+        let effectiveRadiusMeters: Int?
+        let shieldLabel: String?
+    }
+
+    static func resolve(
+        atlasPrivacyZoneMasked: Bool,
+        activePrivacyZoneCount: Int,
+        postRideZoneName: String,
+        postRideRadiusMeters: Int?,
+        providerFirstZoneRadiusMeters: Int?,
+        fallbackEditorRadiusMeters: Int?
+    ) -> ResolvedState {
+        let hasActiveZone = atlasPrivacyZoneMasked && activePrivacyZoneCount > 0
+        let isMaskedOnMap = LiveMapLibreViewportProvider.shouldMaskPrivacyZones(
+            style: .postRideCelebration,
+            privacyZoneMasked: hasActiveZone
+        )
+        guard isMaskedOnMap else {
+            return ResolvedState(isMaskedOnHeroMap: false, effectiveRadiusMeters: nil, shieldLabel: nil)
+        }
+        let radius = postRideRadiusMeters ?? providerFirstZoneRadiusMeters ?? fallbackEditorRadiusMeters
+        let label = PostRideShareCardView.compactPrivacyFooterText(
+            isPrivacyZoneMasked: true,
+            privacyZoneName: postRideZoneName,
+            privacyZoneRadiusMeters: radius
+        )
+        return ResolvedState(isMaskedOnHeroMap: true, effectiveRadiusMeters: radius, shieldLabel: label)
+    }
+}
+
+private struct HudUtilityQuickControls: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject var store: TraVerseUiStore
+    let hasManeuver: Bool
+
+    var body: some View {
+        let isSunlight = theme.isOpaqueSurfaceRequired
+        let controls = ActiveRideHudControlPolicy.quickControls(
+            hasManeuver: hasManeuver,
+            isScreenLocked: store.activeRide.isScreenLocked
+        )
+        let controlShape = Capsule()
+        let borderColor = isSunlight ? theme.colors.borderStrong : theme.colors.borderSubtle
+        let borderWidth: TvDimension = isSunlight ? 1.5 : 1.0
+
+        HStack(spacing: theme.metrics.spacingSm) {
+            if controls.showsRainLockButton {
+                Button {
+                    store.setRideScreenLocked(true)
+                } label: {
+                    TvIconView(
+                        .rainDrop,
+                        size: theme.metrics.spacingLg,
+                        color: store.activeRide.isScreenLocked ? theme.colors.inkMuted : theme.colors.inkPrimary,
+                        weight: .semibold
+                    )
+                    .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                    .background(theme.colors.surfaceHudCard, in: controlShape)
+                    .overlay(controlShape.strokeBorder(borderColor, lineWidth: borderWidth))
+                }
+                .buttonStyle(.plain)
+                .disabled(!controls.controlsEnabled)
+                .accessibilityLabel("Включить защиту от дождя")
+            }
+
+            if controls.showsSunlightToggle {
+                Button {
+                    TvHaptics.trigger(.selection)
+                    let nextRoute: TraVerseScreenRoute = store.currentRoute == .rideHudActiveSunlight
+                        ? .rideHudActiveNight
+                        : .rideHudActiveSunlight
+                    store.navigate(to: nextRoute)
+                } label: {
+                    Image(systemName: isSunlight ? "sun.max.fill" : "moon.fill")
+                        .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .semibold))
+                        .foregroundStyle(isSunlight ? theme.colors.inkInverse : theme.colors.inkPrimary)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                        .background(isSunlight ? theme.colors.inkPrimary : theme.colors.surfaceHudCard, in: controlShape)
+                        .overlay(controlShape.strokeBorder(borderColor, lineWidth: borderWidth))
+                }
+                .buttonStyle(.plain)
+                .disabled(!controls.controlsEnabled)
+                .accessibilityLabel(isSunlight ? "Режим яркого солнца включён" : "Включить режим яркого солнца")
+            }
+
+            if controls.showsVoiceToggle {
+                Button {
+                    TvHaptics.trigger(.selection)
+                    store.toggleRideVoiceGuidance()
+                } label: {
+                    Image(systemName: store.activeRide.isVoiceGuidanceEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .semibold))
+                        .foregroundStyle(store.activeRide.isVoiceGuidanceEnabled ? theme.colors.inkPrimary : theme.colors.inkSecondary)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                        .background(theme.colors.surfaceHudCard, in: controlShape)
+                        .overlay(controlShape.strokeBorder(borderColor, lineWidth: borderWidth))
+                }
+                .buttonStyle(.plain)
+                .disabled(!controls.controlsEnabled)
+                .accessibilityLabel(store.activeRide.isVoiceGuidanceEnabled ? "Выключить озвучку" : "Включить озвучку")
+            }
+        }
+    }
+}
+
 private struct HudManeuverOrFreeRideTopBar: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject var store: TraVerseUiStore
 
     var body: some View {
         let bannerShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let hasManeuver = store.activeRide.hasActivePlannedRoute
             || (store.activeRide.maneuverDistanceText?.isEmpty == false)
 
@@ -29,7 +155,6 @@ private struct HudManeuverOrFreeRideTopBar: View {
             let streetText = Self.formatInstructionSentenceCase(rawStreet)
             let roundaboutExit = store.activeRide.roundaboutExitCount
             let isSunlight = theme.isOpaqueSurfaceRequired
-            let thenShape = Capsule()
 
             VStack(alignment: .leading, spacing: theme.metrics.spacingXs + theme.metrics.spacingXs * 0.5) {
                 HStack(spacing: theme.metrics.spacingMd) {
@@ -82,85 +207,37 @@ private struct HudManeuverOrFreeRideTopBar: View {
 
                     Spacer(minLength: theme.metrics.spacingXs)
 
-                    // Sunlight HUD (>= 12:1) toggle + Voice toggle (44x44pt hit targets)
-                    Button {
-                        TvHaptics.trigger(.selection)
-                        let nextRoute: TraVerseScreenRoute = store.currentRoute == .rideHudActiveSunlight
-                            ? .rideHudActiveNight
-                            : .rideHudActiveSunlight
-                        store.navigate(to: nextRoute)
-                    } label: {
-                        Image(systemName: isSunlight ? "sun.max.fill" : "moon.fill")
-                            .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .semibold))
-                            .foregroundStyle(isSunlight ? theme.colors.inkInverse : theme.colors.inkPrimary)
-                            .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-                            .background(isSunlight ? theme.colors.inkPrimary : theme.colors.surfaceHudCard, in: thenShape)
-                            .overlay(thenShape.strokeBorder(isSunlight ? theme.colors.borderStrong : theme.colors.borderSubtle, lineWidth: 1.5))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.activeRide.isScreenLocked)
-                    .accessibilityLabel(isSunlight ? "Режим яркого солнца включён" : "Включить режим яркого солнца")
-
-                    Button {
-                        TvHaptics.trigger(.selection)
-                        store.toggleRideVoiceGuidance()
-                    } label: {
-                        Image(systemName: store.activeRide.isVoiceGuidanceEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .semibold))
-                            .foregroundStyle(store.activeRide.isVoiceGuidanceEnabled ? theme.colors.inkPrimary : theme.colors.inkSecondary)
-                            .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
-                            .background(theme.colors.surfaceHudCard, in: thenShape)
-                            .overlay(thenShape.strokeBorder(isSunlight ? theme.colors.borderStrong : theme.colors.borderSubtle, lineWidth: 1.5))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.activeRide.isScreenLocked)
-                    .accessibilityLabel(store.activeRide.isVoiceGuidanceEnabled ? "Выключить озвучку" : "Включить озвучку")
+                    HudUtilityQuickControls(store: store, hasManeuver: true)
                 }
             }
         } else {
+            let isSunlight = theme.isOpaqueSurfaceRequired
             let isPaused = store.activeRide.phase == .paused || store.activeRide.isAutoPaused
             let statusTitle: String = store.activeRide.isAutoPaused
                 ? "Автопауза"
                 : (store.activeRide.phase == .paused ? "Пауза" : "Запись идёт")
+            let statusShape = Capsule()
             HStack(spacing: theme.metrics.spacingSm) {
-                Circle()
-                    .fill(isPaused ? theme.colors.wearSoon : theme.colors.wearOk)
-                    .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
-                    .accessibilityHidden(true)
+                HStack(spacing: theme.metrics.spacingSm) {
+                    Circle()
+                        .fill(isPaused ? theme.colors.wearSoon : theme.colors.wearOk)
+                        .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
+                        .accessibilityHidden(true)
 
-                Text(statusTitle)
-                    .tvTextStyle(theme.typography.bodyPrimary)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(theme.colors.inkPrimary)
-
-                Spacer()
-
-                Button {
-                    store.toggleHudMiniMap()
-                } label: {
-                    HStack(spacing: theme.metrics.spacingXs) {
-                        TvIconView(
-                            .map,
-                            size: theme.metrics.spacingLg,
-                            color: store.activeRide.isMiniMapVisible ? theme.colors.inkOnAccent : theme.colors.inkPrimary,
-                            weight: .medium,
-                            filled: store.activeRide.isMiniMapVisible
-                        )
-                        Text("Карта")
-                            .tvTextStyle(theme.typography.bodySecondary)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(store.activeRide.isMiniMapVisible ? theme.colors.inkOnAccent : theme.colors.inkPrimary)
-                    }
-                    .padding(.horizontal, theme.metrics.spacingMd)
-                    .frame(minHeight: theme.metrics.touchMin)
-                    .background(
-                        store.activeRide.isMiniMapVisible ? theme.colors.accentPrimary : theme.colors.surfaceHudCard,
-                        in: pillShape
-                    )
+                    Text(statusTitle)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .disabled(store.activeRide.isScreenLocked)
-                .accessibilityLabel("Переключить мини-карту")
+                .padding(.horizontal, theme.metrics.spacingMd)
+                .frame(minHeight: theme.metrics.touchMin)
+                .background(theme.colors.surfaceHudCard, in: statusShape)
+                .overlay(statusShape.strokeBorder(isSunlight ? theme.colors.borderStrong : theme.colors.borderSubtle, lineWidth: isSunlight ? 1.5 : 1.0))
+
+                Spacer(minLength: theme.metrics.spacingXs)
+
+                HudUtilityQuickControls(store: store, hasManeuver: false)
             }
             .frame(minHeight: theme.metrics.touchMin)
         }
@@ -292,166 +369,6 @@ private struct HudGpsWeakBar: View {
     }
 }
 
-private struct HudSpeedHeroCard: View {
-    @Environment(\.tvTheme) private var theme
-    let speedText: String
-    let elapsedText: String
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
-        let localizedSpeed = speedText.replacingOccurrences(of: ".", with: ",")
-        let heroSize = theme.metrics.touchHudPrimary + theme.metrics.spacingSm
-
-        VStack(spacing: theme.metrics.spacingSm) {
-            Text("Скорость, км/ч")
-                .tvTextStyle(theme.typography.captionMetric)
-                .foregroundStyle(theme.colors.inkSecondary)
-
-            Text(localizedSpeed)
-                .font(theme.typography.symbolFont(size: heroSize, weight: .heavy))
-                .fontWidth(.condensed)
-                .monospacedDigit()
-                .foregroundStyle(theme.colors.inkPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-
-            Text(elapsedText)
-                .tvTextStyle(theme.typography.metricInline)
-                .monospacedDigit()
-                .foregroundStyle(theme.colors.hudTimerRed)
-                .lineLimit(1)
-        }
-        .padding(.vertical, theme.metrics.spacingXl)
-        .padding(.horizontal, theme.metrics.spacingLg)
-        .frame(maxWidth: .infinity)
-        .background(theme.colors.surfaceHudCard, in: shape)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct HudClimbCard: View {
-    @Environment(\.tvTheme) private var theme
-    let gradePercent: Double
-    let remainingMeters: Int?
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let climbColor: Color = {
-            if gradePercent >= 8.0 { return theme.colors.hudClimbHigh }
-            if gradePercent >= 4.0 { return theme.colors.hudClimbMed }
-            return theme.colors.hudClimbLow
-        }()
-        let gradeText = String(format: "+%.1f%%", gradePercent).replacingOccurrences(of: ".", with: ",")
-        let remPart = remainingMeters.map { " · осталось \($0) м" } ?? ""
-        let fraction = min(max(gradePercent / 12.0, 0.2), 1.0)
-
-        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            HStack(spacing: theme.metrics.spacingSm) {
-                TvIconView(.elevation, size: theme.metrics.spacingLg, color: climbColor, weight: .semibold)
-                Text("Подъём · \(gradeText)\(remPart)")
-                    .tvTextStyle(theme.typography.metricInline)
-                    .foregroundStyle(theme.colors.inkPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(theme.colors.surfaceElevated)
-                    Capsule()
-                        .fill(climbColor)
-                        .frame(width: proxy.size.width * fraction)
-                }
-            }
-            .frame(height: theme.metrics.spacingSm)
-        }
-        .padding(theme.metrics.spacingMd)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceHudCard, in: shape)
-    }
-}
-
-private struct HudMetricsRow: View {
-    @Environment(\.tvTheme) private var theme
-    let distanceKmText: String
-    let remainingGoalKmText: String
-    let avgSpeedKmhText: String
-    let elevationGainMeters: Double
-    let secondaryMetric: HudDistanceSecondaryMetric
-    let hasPlannedRoute: Bool
-    let newHexesText: String
-    let onTapDistanceCard: () -> Void
-
-    var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let localizedDist = distanceKmText.replacingOccurrences(of: ".", with: ",")
-        let localizedRem = remainingGoalKmText.replacingOccurrences(of: ".", with: ",")
-        let localizedAvg = avgSpeedKmhText.replacingOccurrences(of: ".", with: ",")
-        let gainInt = Int(max(0.0, elevationGainMeters).rounded())
-        let cleanHexes = String(Int(newHexesText) ?? 0)
-
-        let secondarySubtitle: String = {
-            switch secondaryMetric {
-            case .remainingOrDone:
-                return hasPlannedRoute && remainingGoalKmText != "--" ? "Осталось \(localizedRem) км" : "Ср. \(localizedAvg) км/ч"
-            case .avgSpeed:
-                return "Ср. скорость · \(localizedAvg) км/ч"
-            case .elevationGain:
-                return "Набор · +\(gainInt) м"
-            }
-        }()
-
-        HStack(spacing: theme.metrics.spacingMd) {
-            Button(action: onTapDistanceCard) {
-                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text("Дистанция")
-                        .tvTextStyle(theme.typography.captionMetric)
-                        .foregroundStyle(theme.colors.inkSecondary)
-
-                    Text("\(localizedDist) км")
-                        .tvTextStyle(theme.typography.metricLarge)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-
-                    Text(secondarySubtitle)
-                        .tvTextStyle(theme.typography.captionMetric)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                .padding(theme.metrics.spacingLg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.colors.surfaceHudCard, in: cardShape)
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("Нажмите, чтобы переключить среднюю скорость и набор высоты")
-
-            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                Text("Новые участки")
-                    .tvTextStyle(theme.typography.captionMetric)
-                    .foregroundStyle(theme.colors.inkSecondary)
-
-                Text("+\(cleanHexes)")
-                    .tvTextStyle(theme.typography.metricLarge)
-                    .foregroundStyle(theme.colors.accentPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-
-                Text("Открыто за поездку")
-                    .tvTextStyle(theme.typography.captionMetric)
-                    .foregroundStyle(theme.colors.inkSecondary)
-                    .lineLimit(1)
-            }
-            .padding(theme.metrics.spacingLg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.colors.surfaceHudCard, in: cardShape)
-            .accessibilityElement(children: .combine)
-        }
-    }
-}
-
 private struct HudFinishUndoBanner: View {
     @Environment(\.tvTheme) private var theme
     let secondsRemaining: Int
@@ -489,126 +406,6 @@ private struct HudFinishUndoBanner: View {
         }
         .padding(theme.metrics.spacingMd)
         .background(theme.colors.surfaceHudCard, in: shape)
-    }
-}
-
-private struct HudGloveControlsPanel: View {
-    @Environment(\.tvTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject var store: TraVerseUiStore
-
-    var body: some View {
-        let isPaused = store.activeRide.phase == .paused
-        let isLocked = store.activeRide.isScreenLocked
-        let isFinalizing = store.activeRide.phase == .finalizing
-        let buttonShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let secondaryShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-
-        VStack(spacing: theme.metrics.spacingMd) {
-            if store.activeRide.isPendingFinishUndoActive {
-                HudFinishUndoBanner(
-                    secondsRemaining: store.activeRide.pendingFinishUndoSecondsRemaining,
-                    onUndo: { store.cancelPendingRideFinishUndo() },
-                    onConfirmNow: { store.finishActiveRide() }
-                )
-            }
-
-            if isLocked {
-                TvHoldActionButton(
-                    title: "Защита от дождя · удерживайте 1 с",
-                    holdingTitle: "Разблокировка…",
-                    icon: .lock,
-                    holdDurationSeconds: 1.0,
-                    enabled: true,
-                    overrideReduceMotion: reduceMotion
-                ) {
-                    store.setRideScreenLocked(false)
-                }
-                .frame(height: theme.metrics.touchHudPrimary)
-            } else {
-                HStack(spacing: theme.metrics.spacingMd) {
-                    Button {
-                        store.setRideScreenLocked(true)
-                    } label: {
-                        HStack(spacing: theme.metrics.spacingXs) {
-                            TvIconView(.rainDrop, size: theme.metrics.spacingLg, color: theme.colors.inkPrimary, weight: .medium)
-                            Text("Защита от дождя")
-                                .tvTextStyle(theme.typography.bodySecondary)
-                                .foregroundStyle(theme.colors.inkPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                        .background(theme.colors.surfaceHudCard, in: secondaryShape)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Включить защиту от дождя")
-
-                    Button {
-                        TvHaptics.trigger(.selection)
-                        store.toggleRideVoiceGuidance()
-                    } label: {
-                        HStack(spacing: theme.metrics.spacingXs) {
-                            TvIconView(
-                                store.activeRide.isVoiceGuidanceEnabled ? .voice : .voiceMuted,
-                                size: theme.metrics.spacingLg,
-                                color: store.activeRide.isVoiceGuidanceEnabled ? theme.colors.inkPrimary : theme.colors.inkSecondary,
-                                weight: .medium
-                            )
-                            Text(store.activeRide.isVoiceGuidanceEnabled ? "Голос" : "Без звука")
-                                .tvTextStyle(theme.typography.bodySecondary)
-                                .foregroundStyle(store.activeRide.isVoiceGuidanceEnabled ? theme.colors.inkPrimary : theme.colors.inkSecondary)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                        .background(theme.colors.surfaceHudCard, in: secondaryShape)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(store.activeRide.isVoiceGuidanceEnabled ? "Выключить голос" : "Включить голос")
-                }
-
-                let pauseBackground = theme.isDarkAppearance ? theme.colors.surfaceElevated : theme.colors.inkPrimary
-                let pauseForeground = theme.isDarkAppearance ? theme.colors.inkPrimary : theme.colors.inkInverse
-
-                HStack(spacing: theme.metrics.spacingMd) {
-                    Button {
-                        TvHaptics.trigger(.mediumImpact)
-                        store.toggleRidePause()
-                    } label: {
-                        HStack(spacing: theme.metrics.spacingSm) {
-                            TvIconView(
-                                isPaused ? .play : .pause,
-                                size: theme.metrics.spacingXl,
-                                color: pauseForeground,
-                                weight: .semibold
-                            )
-                            Text(isPaused ? "Продолжить" : "Пауза")
-                                .tvTextStyle(theme.typography.buttonLabel)
-                                .foregroundStyle(pauseForeground)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: theme.metrics.touchHudPrimary)
-                        .background(pauseBackground, in: buttonShape)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isFinalizing)
-                    .accessibilityLabel(isPaused ? "Продолжить поездку" : "Пауза поездки")
-
-                    TvHoldActionButton(
-                        title: "Финиш · 1,5с",
-                        holdingTitle: "Завершаем…",
-                        icon: .finishFlag,
-                        holdDurationSeconds: TvMotion.holdConfirm.durationSeconds,
-                        enabled: !isFinalizing && !store.activeRide.isPendingFinishUndoActive,
-                        overrideReduceMotion: reduceMotion
-                    ) {
-                        store.finishActiveRideWithUndoWindow()
-                    }
-                    .frame(height: theme.metrics.touchHudPrimary)
-                }
-            }
-        }
     }
 }
 
@@ -1167,29 +964,36 @@ private struct PostRideCelebrationView: View {
         let localizedDist = store.postRide.acceptedDistanceKm.replacingOccurrences(of: ".", with: ",")
         let hexWord = PostRideShareCardView.russianHexWordLowercase(for: store.postRide.acceptedHexCount)
         let gainInt = Int(max(0.0, store.postRide.elevationGainMeters).rounded())
-        let hasActivePrivacyZone = store.atlasMap.privacyZoneMasked && store.postRide.activePrivacyZoneCount > 0
-        let activeRadius = hasActivePrivacyZone ? (store.postRide.privacyZoneRadiusMeters ?? store.privacyZone.radiusMeters) : nil
-        let privacyLabel = PostRideShareCardView.compactPrivacyFooterText(
-            isPrivacyZoneMasked: hasActivePrivacyZone,
-            privacyZoneName: store.postRide.privacyZoneName,
-            privacyZoneRadiusMeters: activeRadius
+        let providerRadius = (store.mapViewportProvider as? LiveMapLibreViewportProvider)?
+            .maskedPrivacyZones
+            .first
+            .map { Int($0.radiusMeters.rounded()) }
+        let privacyBadge = PostRidePrivacyBadgePolicy.resolve(
+            atlasPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
+            activePrivacyZoneCount: store.postRide.activePrivacyZoneCount,
+            postRideZoneName: store.postRide.privacyZoneName,
+            postRideRadiusMeters: store.postRide.privacyZoneRadiusMeters,
+            providerFirstZoneRadiusMeters: providerRadius,
+            fallbackEditorRadiusMeters: store.privacyZone.radiusMeters
         )
         let heroDistSize: TvDimension = theme.metrics.spacing2xl + theme.metrics.spacingMd
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
-                // Full-bleed top map hero with sharp hexagonal cutouts + Privacy Zone Shield Badge
+                // Full-bleed top map hero with sharp hexagonal cutouts + honest Privacy Zone masking & Shield Badge
                 ZStack(alignment: .bottomTrailing) {
                     TraVerseMapViewportBackdrop(
-                        context: store.makeMapViewportContext(for: .atlasCorridor, bottomInsetOverride: 0),
+                        context: store.makeMapViewportContext(for: .postRideCelebration, bottomInsetOverride: 0),
                         provider: store.mapViewportProvider
                     )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight, maxHeight: sizing.mapShortHeroHeight)
                     .scaleEffect(didRevealCorridor ? 1.0 : 0.99)
                     .opacity(didRevealCorridor ? 1.0 : 0.80)
 
-                    PostRidePrivacyShieldPill(text: privacyLabel, isMasked: hasActivePrivacyZone)
-                        .padding(theme.metrics.spacingMd)
+                    if privacyBadge.isMaskedOnHeroMap, let shieldLabel = privacyBadge.shieldLabel {
+                        PostRidePrivacyShieldPill(text: shieldLabel, isMasked: true)
+                            .padding(theme.metrics.spacingMd)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
