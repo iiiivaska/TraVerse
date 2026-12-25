@@ -417,6 +417,28 @@ TV_FOG_API tv_fog_status_t tv_fog_union_get_facets(
     tv_fog_union_facets_view_t* out_facets
 );
 
+typedef struct tv_fog_viewport_bbox_t {
+    double min_lat;
+    double max_lat;
+    double min_lon;
+    double max_lon;
+} tv_fog_viewport_bbox_t;
+
+/* Exact zero-H3 polygon union for caller-supplied cell boundaries (e.g. 6-vertex H3 hexagons
+ * or 5-vertex pentagons). Cancels shared opposite edges into deduplicated interior facets,
+ * stitches exact 120-deg outer/courtyard rings (0 Chaikin, 0.0 m phase drift, +/-180 deg safe),
+ * and populates out_view + handle facets arena.
+ */
+TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
+    tv_fog_union_t* handle,
+    const double* vertex_lats_deg,
+    const double* vertex_lons_deg,
+    const uint32_t* cell_vertex_offsets,
+    uint32_t cell_count,
+    const tv_fog_viewport_bbox_t* viewport_opt,
+    tv_fog_union_view_t* out_view
+);
+
 /* -------------------------------------------------------------------------- */
 /* On-Device DEM Hillshade, Contours & 3D Maquette Relief Terraces (v2.2/3.5) */
 /* -------------------------------------------------------------------------- */

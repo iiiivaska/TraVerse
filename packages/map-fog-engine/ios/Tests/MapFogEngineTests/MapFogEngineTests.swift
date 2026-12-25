@@ -454,15 +454,15 @@ final class MapFogEngineTests: XCTestCase {
         XCTAssertEqual(sunlightStatus, TV_FOG_OK)
         XCTAssertTrue(tile.allSatisfy { $0 == 0 })
 
-        // 2. Sharp-hex union mode
+        // 2. Sharp-hex union mode (equatorial lattice center -> 1 exact hex = 7 closed vertices, 0 facets)
         var handle: OpaquePointer?
         XCTAssertEqual(tv_fog_union_create(&handle), TV_FOG_OK)
         defer { tv_fog_union_destroy(handle) }
         XCTAssertEqual(tv_fog_union_set_style(handle, UInt32(TV_FOG_UNION_STYLE_SHARP_HEX.rawValue)), TV_FOG_OK)
-        var cell = tv_fog_union_cell_t(cell_id: 1, res7_parent: 10, res8_parent: 100, lat_deg: 56.0, lon_deg: 38.0)
+        var cell = tv_fog_union_cell_t(cell_id: 1, res7_parent: 10, res8_parent: 100, lat_deg: 0.0, lon_deg: 0.0)
         XCTAssertEqual(tv_fog_union_set_cells(handle, &cell, 1), TV_FOG_OK)
         var query = tv_fog_union_query_t(
-            min_lat: 55.98, max_lat: 56.02, min_lon: 37.97, max_lon: 38.03,
+            min_lat: -0.02, max_lat: 0.02, min_lon: -0.02, max_lon: 0.02,
             zoom: 14.0, lod_override: UInt32(TV_FOG_UNION_LOD_RES10.rawValue), emit_geojson: 1
         )
         var view = tv_fog_union_view_t()
@@ -473,6 +473,30 @@ final class MapFogEngineTests: XCTestCase {
         var facets = tv_fog_union_facets_view_t()
         XCTAssertEqual(tv_fog_union_get_facets(handle, &facets), TV_FOG_OK)
         XCTAssertEqual(facets.facet_segment_count, 0)
+
+        // 2b. Zero-H3 exact polygon union
+        let polyLats: [Double] = [55.750, 55.751, 55.751, 55.750, 55.749, 55.749]
+        let polyLons: [Double] = [37.621, 37.620, 37.619, 37.618, 37.619, 37.620]
+        let polyOffsets: [UInt32] = [0, 6]
+        var exactView = tv_fog_union_view_t()
+        let exactStatus = polyLats.withUnsafeBufferPointer { latsPtr in
+            polyLons.withUnsafeBufferPointer { lonsPtr in
+                polyOffsets.withUnsafeBufferPointer { offsPtr in
+                    tv_fog_union_build_exact_polygons(
+                        handle,
+                        latsPtr.baseAddress,
+                        lonsPtr.baseAddress,
+                        offsPtr.baseAddress,
+                        1,
+                        nil,
+                        &exactView
+                    )
+                }
+            }
+        }
+        XCTAssertEqual(exactStatus, TV_FOG_OK)
+        XCTAssertEqual(exactView.ring_count, 1)
+        XCTAssertEqual(exactView.ring_point_counts[0], 7)
 
         // 3. DEM v2 maquette relief
         let bbox = tv_fog_dem_bbox_t(
