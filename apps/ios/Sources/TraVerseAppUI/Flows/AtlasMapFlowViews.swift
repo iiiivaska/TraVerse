@@ -1793,6 +1793,9 @@ private struct AtlasHomeShellView: View {
             if args.contains("--qa-open-layers") {
                 isLayersSheetPresented = true
             }
+            if args.contains("--qa-relief") && !store.atlasMap.isReliefMode {
+                store.setReliefModeEnabled(true)
+            }
             if args.contains("--qa-3d") && store.atlasMap.cameraPitchDeg < 20.0 {
                 store.toggleMap3DPitch()
             }

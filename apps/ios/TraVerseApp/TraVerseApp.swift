@@ -235,6 +235,7 @@ private final class TraVerseAppController: ObservableObject {
             provider = LiveMapLibreViewportProvider(regionPacksRoot: paths.regionPacksDirectoryURL)
         }
         self.mapProvider = provider
+        provider.attachDemProvider(demProvider)
 
         let riderID = Self.loadOrCreateLocalRiderID()
         let bridge = TraVerseLiveRuntimeBridge(
@@ -943,6 +944,12 @@ private final class TraVerseAppController: ObservableObject {
             default:
                 break
             }
+        }
+        if args.contains("--qa-relief") {
+            store.setReliefModeEnabled(true)
+        }
+        if args.contains("--qa-3d") && store.atlasMap.cameraPitchDeg < 20.0 {
+            store.toggleMap3DPitch()
         }
         if args.contains("--qa-manual-builder") {
             mapProvider?.debugInitialZoomLevel = 13.4

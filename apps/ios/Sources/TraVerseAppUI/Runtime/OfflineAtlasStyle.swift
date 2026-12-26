@@ -52,10 +52,12 @@ enum OfflineAtlasStyle {
         cyclewaysVisible: Bool = true,
         contoursVisible: Bool = true,
         buildingsVisible: Bool = true,
-        glyphsTemplate: String? = nil
+        glyphsTemplate: String? = nil,
+        demRelief: Cartography35DemReliefDescriptor? = nil,
+        is3DMode: Bool = false
     ) throws -> String {
-        _ = contoursVisible
         let m = theme.mapFog
+        let isSunlight = theme.mode == .sunlightHud
         let resolvedGlyphs = glyphsTemplate ?? bundledGlyphsURLTemplate()
 
         var sources: [String: Any] = [:]
@@ -95,12 +97,27 @@ enum OfflineAtlasStyle {
             ]
             let floorMinZoom: Double? = overviewBasemap != nil ? 7.0 : nil
 
-            layers.append(contentsOf: makeLandscapeAndWaterLayers(m: m, floorMinZoom: floorMinZoom))
-            layers.append(contentsOf: makeBuildingLayers(m: m, relief: relief, buildingsVisible: buildingsVisible, floorMinZoom: floorMinZoom))
+            layers.append(contentsOf: makeLandscapeLayers(m: m, isSunlight: isSunlight, floorMinZoom: floorMinZoom))
+            if relief, !isSunlight, let demRelief {
+                let demSources = makeDemReliefSources(demRelief: demRelief)
+                for (key, value) in demSources {
+                    sources[key] = value
+                }
+                layers.append(contentsOf: makeDemReliefLayers(m: m, contoursVisible: contoursVisible))
+            }
+            layers.append(contentsOf: makeWaterLayers(m: m, isSunlight: isSunlight, floorMinZoom: floorMinZoom))
+            layers.append(contentsOf: makeBuildingLayers(
+                m: m,
+                relief: relief,
+                isSunlight: isSunlight,
+                buildingsVisible: buildingsVisible,
+                floorMinZoom: floorMinZoom
+            ))
             layers.append(contentsOf: makeTunnelRailAndPathLayers(m: m, floorMinZoom: floorMinZoom))
             layers.append(contentsOf: makeSurfaceRoadLayers(m: m, floorMinZoom: floorMinZoom))
             layers.append(contentsOf: makeCyclewayAndBridgeLayers(
                 m: m,
+                isSunlight: isSunlight,
                 cyclewaysVisible: cyclewaysVisible,
                 floorMinZoom: floorMinZoom
             ))
@@ -108,15 +125,15 @@ enum OfflineAtlasStyle {
             layers.append(contentsOf: makeAboveFogLabelLayers(m: m, floorMinZoom: floorMinZoom))
         }
 
-        let lightColor = theme.isDarkAppearance ? rgbHex(m.labelPrimary) : rgbHex(m.roadMajor)
+        let lightIntensity: Double = isSunlight ? 0.0 : ((relief || is3DMode) ? 0.54 : 0.38)
         let style: [String: Any] = [
             "version": 8,
             "glyphs": resolvedGlyphs,
             "light": [
-                "anchor": "viewport",
-                "color": lightColor,
-                "intensity": relief ? 0.42 : 0.34,
-                "position": [1.2, 210, 45] as [Any],
+                "anchor": "map",
+                "color": rgbHex(m.lightSun),
+                "intensity": lightIntensity,
+                "position": [1.35, 315, 38] as [Any],
             ],
             "sources": sources,
             "layers": layers,
@@ -287,9 +304,13 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 2. Cartography 3.0 Mineral Landscape & Shoreline-Cased Water
+    // MARK: - 2. Cartography 3.5 Botanical Landscape, 3D Maquette DEM Relief & Sunken Shoreline Water
 
-    private static func makeLandscapeAndWaterLayers(m: TvMapFogTokens, floorMinZoom: Double?) -> [[String: Any]] {
+    private static func makeLandscapeLayers(
+        m: TvMapFogTokens,
+        isSunlight: Bool,
+        floorMinZoom: Double?
+    ) -> [[String: Any]] {
         let residentialFilter: [Any] = [
             "match", ["get", "class"],
             ["residential", "suburb", "quarter", "neighbourhood"], true,
@@ -315,6 +336,12 @@ enum OfflineAtlasStyle {
             ["==", ["get", "class"], "sand"],
             ["match", ["get", "subclass"], ["sand", "beach"], true, false],
         ]
+        let parkPolygonFilter: [Any] = [
+            "all",
+            ["==", ["geometry-type"], "Polygon"],
+            ["!=", ["get", "class"], "protected_area"],
+            ["!=", ["get", "class"], "historic"],
+        ]
         let woodFilter: [Any] = [
             "any",
             ["==", ["get", "class"], "wood"],
@@ -322,13 +349,6 @@ enum OfflineAtlasStyle {
         ]
         let residentialOpacity: [Any] = ["interpolate", ["linear"], ["zoom"], 10.5, 0.0, 12.0, 0.78]
         let industrialOpacity: [Any] = ["interpolate", ["linear"], ["zoom"], 11.0, 0.0, 12.5, 0.74]
-        let waterwayWidth: [Any] = [
-            "interpolate", ["exponential", 1.5], ["zoom"],
-            9, ["match", ["get", "class"], "river", 1.2, "canal", 0.9, 0.5],
-            14, ["match", ["get", "class"], "river", 3.4, "canal", 2.3, 1.1],
-            17, ["match", ["get", "class"], "river", 6.0, "canal", 4.0, 1.9],
-        ]
-        let waterStrokeWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 8, 0.9, 14, 1.1, 17, 1.35]
 
         return [
             vectorLayer(
@@ -382,12 +402,7 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "park",
                 paint: ["fill-color": rgbHex(m.park), "fill-opacity": 0.90],
-                filter: [
-                    "all",
-                    ["==", ["geometry-type"], "Polygon"],
-                    ["!=", ["get", "class"], "protected_area"],
-                    ["!=", ["get", "class"], "historic"],
-                ],
+                filter: parkPolygonFilter,
                 minZoom: effectiveMinZoom(7.0, floor: floorMinZoom)
             ),
             vectorLayer(
@@ -399,6 +414,160 @@ enum OfflineAtlasStyle {
                 filter: woodFilter,
                 minZoom: effectiveMinZoom(8.0, floor: floorMinZoom)
             ),
+            vectorLayer(
+                "forest-outline",
+                "line",
+                sourceId: "basemap",
+                sourceLayer: "landcover",
+                paint: [
+                    "line-color": rgbHex(m.forestOutline),
+                    "line-opacity": isSunlight ? 0.0 : m.forestOutline.alpha,
+                    "line-width": 0.85,
+                ],
+                filter: woodFilter,
+                minZoom: effectiveMinZoom(10.0, floor: floorMinZoom),
+                visible: !isSunlight && m.forestOutline.alpha > 0.0
+            ),
+            vectorLayer(
+                "park-stipple",
+                "fill",
+                sourceId: "basemap",
+                sourceLayer: "park",
+                paint: [
+                    "fill-pattern": Cartography35PatternAtlas.botanicalStippleImageId,
+                    "fill-opacity": isSunlight ? 0.0 : 0.85,
+                ],
+                filter: parkPolygonFilter,
+                minZoom: effectiveMinZoom(12.0, floor: floorMinZoom),
+                visible: !isSunlight
+            ),
+        ]
+    }
+
+    private static func makeDemReliefSources(demRelief: Cartography35DemReliefDescriptor) -> [String: Any] {
+        let b = demRelief.bbox
+        return [
+            Cartography35DemReliefCache.hillshadeSourceId: [
+                "type": "image",
+                "url": demRelief.hillshadeImageURL.absoluteString,
+                "coordinates": [
+                    [b.minLon, b.maxLat],
+                    [b.maxLon, b.maxLat],
+                    [b.maxLon, b.minLat],
+                    [b.minLon, b.minLat],
+                ],
+            ],
+            Cartography35DemReliefCache.terracesSourceId: [
+                "type": "geojson",
+                "data": demRelief.terracesGeoJsonURL.absoluteString,
+            ],
+            Cartography35DemReliefCache.contoursSourceId: [
+                "type": "geojson",
+                "data": demRelief.contoursGeoJsonURL.absoluteString,
+            ],
+        ]
+    }
+
+    private static func makeDemReliefLayers(
+        m: TvMapFogTokens,
+        contoursVisible: Bool
+    ) -> [[String: Any]] {
+        let terraceOpacity: [Any] = [
+            "interpolate", ["linear"], ["zoom"],
+            10.5, 0.0,
+            11.5, 0.34,
+            14.5, 0.24,
+            15.5, 0.0,
+        ]
+        let contourWidth: [Any] = ["case", ["==", ["get", "major"], 1], 1.15, 0.65]
+        let contourOpacity: [Any] = ["case", ["==", ["get", "major"], 1], 0.52, 0.28]
+        let contourLabelText: [Any] = ["concat", ["to-string", ["get", "ele"]], " м"]
+
+        var contoursLineLayout: [String: Any] = ["line-cap": "round", "line-join": "round"]
+        var contoursLabelLayout: [String: Any] = [
+            "symbol-placement": "line",
+            "symbol-spacing": 320,
+            "text-field": contourLabelText,
+            "text-font": [fontRegular],
+            "text-size": 10.0,
+            "text-max-angle": 30,
+        ]
+        if !contoursVisible {
+            contoursLineLayout["visibility"] = "none"
+            contoursLabelLayout["visibility"] = "none"
+        }
+
+        return [
+            [
+                "id": Cartography35DemReliefCache.hillshadeLayerId,
+                "type": "raster",
+                "source": Cartography35DemReliefCache.hillshadeSourceId,
+                "paint": [
+                    "raster-opacity": 0.88,
+                    "raster-resampling": "linear",
+                ],
+            ],
+            [
+                "id": Cartography35DemReliefCache.terracesLayerId,
+                "type": "fill-extrusion",
+                "source": Cartography35DemReliefCache.terracesSourceId,
+                "minzoom": 10.5,
+                "maxzoom": 15.6,
+                "paint": [
+                    "fill-extrusion-color": rgbHex(m.reliefTerrace),
+                    "fill-extrusion-base": ["get", "base_m"] as [Any],
+                    "fill-extrusion-height": ["get", "height_m"] as [Any],
+                    "fill-extrusion-vertical-gradient": true,
+                    "fill-extrusion-opacity": terraceOpacity,
+                ],
+            ],
+            [
+                "id": Cartography35DemReliefCache.contoursLineLayerId,
+                "type": "line",
+                "source": Cartography35DemReliefCache.contoursSourceId,
+                "minzoom": 11.0,
+                "layout": contoursLineLayout,
+                "paint": [
+                    "line-color": rgbHex(m.contour),
+                    "line-width": contourWidth,
+                    "line-opacity": contourOpacity,
+                ],
+            ],
+            [
+                "id": Cartography35DemReliefCache.contoursLabelLayerId,
+                "type": "symbol",
+                "source": Cartography35DemReliefCache.contoursSourceId,
+                "minzoom": 12.5,
+                "filter": ["==", ["get", "major"], 1] as [Any],
+                "layout": contoursLabelLayout,
+                "paint": [
+                    "text-color": rgbHex(m.contour),
+                    "text-opacity": 0.82,
+                    "text-halo-color": cssColor(m.labelHalo),
+                    "text-halo-width": 1.4,
+                    "text-halo-blur": 0.3,
+                ],
+            ],
+        ]
+    }
+
+    private static func makeWaterLayers(
+        m: TvMapFogTokens,
+        isSunlight: Bool,
+        floorMinZoom: Double?
+    ) -> [[String: Any]] {
+        let waterwayWidth: [Any] = [
+            "interpolate", ["exponential", 1.5], ["zoom"],
+            9, ["match", ["get", "class"], "river", 1.2, "canal", 0.9, 0.5],
+            14, ["match", ["get", "class"], "river", 3.4, "canal", 2.3, 1.1],
+            17, ["match", ["get", "class"], "river", 6.0, "canal", 4.0, 1.9],
+        ]
+        let shallowRimWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 12, 2.5, 16, 5.5]
+        let innerGlowWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 10, 3.0, 16, 7.5]
+        let innerGlowBlur: [Any] = ["interpolate", ["linear"], ["zoom"], 10, 2.2, 16, 5.0]
+        let waterStrokeWidth: [Any] = ["interpolate", ["linear"], ["zoom"], 8, 0.9, 14, 1.0, 17, 1.25]
+
+        return [
             vectorLayer(
                 "waterways",
                 "line",
@@ -433,21 +602,50 @@ enum OfflineAtlasStyle {
                 minZoom: effectiveMinZoom(7.0, floor: floorMinZoom)
             ),
             vectorLayer(
+                "water-shallow-rim",
+                "line",
+                sourceId: "basemap",
+                sourceLayer: "water",
+                paint: [
+                    "line-color": rgbHex(m.waterShallowRim),
+                    "line-opacity": isSunlight ? 0.0 : m.waterShallowRim.alpha,
+                    "line-width": shallowRimWidth,
+                    "line-blur": 1.5,
+                ],
+                minZoom: effectiveMinZoom(10.0, floor: floorMinZoom),
+                visible: !isSunlight && m.waterShallowRim.alpha > 0.0
+            ),
+            vectorLayer(
+                "water-inner-glow",
+                "line",
+                sourceId: "basemap",
+                sourceLayer: "water",
+                paint: [
+                    "line-color": rgbHex(m.waterDepthShadow),
+                    "line-opacity": isSunlight ? 0.0 : m.waterDepthShadow.alpha,
+                    "line-width": innerGlowWidth,
+                    "line-blur": innerGlowBlur,
+                ],
+                minZoom: effectiveMinZoom(10.0, floor: floorMinZoom),
+                visible: !isSunlight && m.waterDepthShadow.alpha > 0.0
+            ),
+            vectorLayer(
                 "water-stroke",
                 "line",
                 sourceId: "basemap",
                 sourceLayer: "water",
-                paint: ["line-color": rgbHex(m.waterStroke), "line-width": waterStrokeWidth, "line-opacity": 0.92],
+                paint: ["line-color": rgbHex(m.waterStroke), "line-width": waterStrokeWidth, "line-opacity": 0.90],
                 minZoom: effectiveMinZoom(8.0, floor: floorMinZoom)
             ),
         ]
     }
 
-    // MARK: - 3. Architectural 2D + Clamped 3D Extruded Buildings
+    // MARK: - 3. Sculpted 3-Tier 3D Buildings + Ground Shadows
 
     private static func makeBuildingLayers(
         m: TvMapFogTokens,
         relief: Bool,
+        isSunlight: Bool,
         buildingsVisible: Bool,
         floorMinZoom: Double?
     ) -> [[String: Any]] {
@@ -457,15 +655,38 @@ enum OfflineAtlasStyle {
         let rawHeight: [Any] = ["coalesce", ["get", "render_height"], 6]
         let scaledHeight: [Any] = relief ? ["*", rawHeight, 1.25] : rawHeight
         let clampedHeight: [Any] = ["min", scaledHeight, 180]
-        let opacity3d: [Any] = ["interpolate", ["linear"], ["zoom"], 14.5, 0.0, 15.2, relief ? 0.90 : 0.84]
+        let buildingTierColor: [Any] = [
+            "step",
+            rawHeight,
+            rgbHex(m.buildingLow),
+            10.01, rgbHex(m.buildingMid),
+            26.0, rgbHex(m.buildingHigh),
+        ]
+        let max3dOpacity: Double = isSunlight ? 0.72 : (relief ? 0.88 : 0.86)
+        let opacity3d: [Any] = ["interpolate", ["linear"], ["zoom"], 13.8, 0.0, 14.8, max3dOpacity]
         return [
+            vectorLayer(
+                "building-shadow",
+                "fill",
+                sourceId: "basemap",
+                sourceLayer: "building",
+                paint: [
+                    "fill-color": rgbHex(m.buildingShadow),
+                    "fill-opacity": isSunlight ? 0.0 : m.buildingShadow.alpha,
+                    "fill-translate": [2.2, 2.2] as [Any],
+                    "fill-translate-anchor": "map",
+                ],
+                filter: ["!=", ["get", "hide_3d"], true],
+                minZoom: effectiveMinZoom(14.0, floor: floorMinZoom),
+                visible: buildings3dVisible && !isSunlight && m.buildingShadow.alpha > 0.0
+            ),
             vectorLayer(
                 "buildings-2d",
                 "fill",
                 sourceId: "basemap",
                 sourceLayer: "building",
                 paint: [
-                    "fill-color": rgbHex(m.building),
+                    "fill-color": rgbHex(m.buildingMid),
                     "fill-outline-color": cssColor(m.buildingOutline),
                     "fill-opacity": opacity2d,
                 ],
@@ -478,14 +699,14 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "building",
                 paint: [
-                    "fill-extrusion-color": rgbHex(m.building),
+                    "fill-extrusion-color": buildingTierColor,
                     "fill-extrusion-vertical-gradient": true,
                     "fill-extrusion-base": baseHeight,
                     "fill-extrusion-height": clampedHeight,
                     "fill-extrusion-opacity": opacity3d,
                 ],
                 filter: ["!=", ["get", "hide_3d"], true],
-                minZoom: effectiveMinZoom(14.5, floor: floorMinZoom),
+                minZoom: effectiveMinZoom(13.8, floor: floorMinZoom),
                 visible: buildings3dVisible
             ),
         ]
@@ -755,6 +976,7 @@ enum OfflineAtlasStyle {
 
     private static func makeCyclewayAndBridgeLayers(
         m: TvMapFogTokens,
+        isSunlight: Bool,
         cyclewaysVisible: Bool,
         floorMinZoom: Double?
     ) -> [[String: Any]] {
@@ -774,6 +996,14 @@ enum OfflineAtlasStyle {
             ["!=", ["get", "subclass"], "subway"],
             ["!=", ["get", "indoor"], 1],
             ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "residential", "service"], true, false],
+        ]
+        let bridgeShadowWidth: [Any] = [
+            "interpolate", ["exponential", 1.5], ["zoom"],
+            10, ["match", ["get", "class"], ["motorway", "trunk"], 5.5, "primary", 4.4, ["secondary", "tertiary"], 3.2, 2.1],
+            12, ["match", ["get", "class"], ["motorway", "trunk"], 7.4, "primary", 6.0, ["secondary", "tertiary"], 4.6, 3.0],
+            14, ["match", ["get", "class"], ["motorway", "trunk"], 10.8, "primary", 8.8, ["secondary", "tertiary"], 6.9, 4.6],
+            16, ["match", ["get", "class"], ["motorway", "trunk"], 17.2, "primary", 14.0, ["secondary", "tertiary"], 11.0, 7.8],
+            18, ["match", ["get", "class"], ["motorway", "trunk"], 25.0, "primary", 20.2, ["secondary", "tertiary"], 16.1, 11.8],
         ]
         let bridgeCasingWidth: [Any] = [
             "interpolate", ["exponential", 1.5], ["zoom"],
@@ -829,6 +1059,24 @@ enum OfflineAtlasStyle {
                 filter: cyclewayFilter,
                 minZoom: effectiveMinZoom(11.5, floor: floorMinZoom),
                 visible: cyclewaysVisible
+            ),
+            vectorLayer(
+                "bridge-drop-shadow",
+                "line",
+                sourceId: "basemap",
+                sourceLayer: "transportation",
+                paint: [
+                    "line-color": rgbHex(m.bridgeShadow),
+                    "line-opacity": isSunlight ? 0.0 : m.bridgeShadow.alpha,
+                    "line-width": bridgeShadowWidth,
+                    "line-blur": 2.8,
+                    "line-translate": [0.0, 2.2] as [Any],
+                    "line-translate-anchor": "viewport",
+                ],
+                layout: ["line-cap": "butt", "line-join": "round"],
+                filter: bridgeFilter,
+                minZoom: effectiveMinZoom(10.0, floor: floorMinZoom),
+                visible: !isSunlight && m.bridgeShadow.alpha > 0.0
             ),
             vectorLayer(
                 "bridge-casing",
