@@ -162,7 +162,7 @@ struct VolumetricMetrics {
     double max_cloud_luma;       // max luminance among dense cloud pixels (alpha >= 140)
 };
 
-VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba) {
+VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba, double min_safe_luma) {
     const size_t n = rgba.size() / 4u;
     size_t troughs = 0u;
     size_t crowns = 0u;
@@ -186,10 +186,10 @@ VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba) {
         if (a >= 175u) {
             ++crowns;
         }
-        if (a >= 140u) {
+        if (a >= 130u) {
             min_luma = std::min(min_luma, luma);
             max_luma = std::max(max_luma, luma);
-            if (luma < 10.0) {
+            if (luma < min_safe_luma) {
                 ++dark_pinholes;
             }
         }
@@ -265,10 +265,10 @@ void test_volumetric_morphology_contrast_seams_and_perf() {
     CHECK(tv_fog_build_cloud_tile_rgba(kLegacyMicroSize, 2026u, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER,
                                        micro_256.data(), micro_256.size()) == TV_FOG_OK);
 
-    // Volumetric sea-of-clouds morphology & silky 3D shading contrast assertions
-    const VolumetricMetrics m_ala = analyze_macro_tile(macro_ala);
-    const VolumetricMetrics m_alp = analyze_macro_tile(macro_alp);
-    const VolumetricMetrics m_obs = analyze_macro_tile(macro_obs);
+    // Volumetric sea-of-clouds morphology & crease-free low-pass 3D shading contrast assertions
+    const VolumetricMetrics m_ala = analyze_macro_tile(macro_ala, 175.0);
+    const VolumetricMetrics m_alp = analyze_macro_tile(macro_alp, 165.0);
+    const VolumetricMetrics m_obs = analyze_macro_tile(macro_obs, 10.0);
 
     std::printf(
         "alabaster 704: trough(<=105)=%.1f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
@@ -284,23 +284,24 @@ void test_volumetric_morphology_contrast_seams_and_perf() {
         m_obs.min_a, m_obs.max_a, m_obs.min_cloud_luma, m_obs.max_cloud_luma);
 
     // Airy translucent misty troughs (>= 18% with alpha <= 105), bright billowing crowns (>= 22% with alpha >= 175),
-    // 0 hard dark pinhole outliers, and rich sunlit/moonlit crest-vs-underbelly luminance dynamic range.
+    // 0 dark tie-dye creases or pinhole outliers, and rich sunlit/moonlit crest-vs-underbelly luminance dynamic range.
     CHECK(m_ala.trough_ratio >= 0.18 && m_ala.luminous_crown_ratio >= 0.22);
     CHECK(m_ala.dark_pinhole_count == 0u);
-    CHECK(m_ala.min_a >= 30u && m_ala.min_a <= 60u && m_ala.max_a >= 220u && m_ala.max_a <= 245u);
+    CHECK(m_ala.min_a >= 28u && m_ala.min_a <= 55u && m_ala.max_a >= 220u && m_ala.max_a <= 245u);
     CHECK(m_ala.max_cloud_luma - m_ala.min_cloud_luma >= 35.0);
 
     CHECK(m_alp.trough_ratio >= 0.18 && m_alp.luminous_crown_ratio >= 0.22);
     CHECK(m_alp.dark_pinhole_count == 0u);
-    CHECK(m_alp.min_a >= 30u && m_alp.min_a <= 60u && m_alp.max_a >= 218u && m_alp.max_a <= 242u);
+    CHECK(m_alp.min_a >= 28u && m_alp.min_a <= 55u && m_alp.max_a >= 218u && m_alp.max_a <= 242u);
     CHECK(m_alp.max_cloud_luma - m_alp.min_cloud_luma >= 40.0);
 
+    // Calm moonlit Obsidian clouds: restrained alpha [24..195] & lunar crest luma <= 92 so explored city stays hero.
     CHECK(m_obs.trough_ratio >= 0.18 && m_obs.luminous_crown_ratio >= 0.22);
     CHECK(m_obs.dark_pinhole_count == 0u);
-    CHECK(m_obs.min_a >= 32u && m_obs.min_a <= 65u && m_obs.max_a >= 210u && m_obs.max_a <= 240u);
-    CHECK(m_obs.max_cloud_luma - m_obs.min_cloud_luma >= 45.0);
+    CHECK(m_obs.min_a >= 24u && m_obs.min_a <= 52u && m_obs.max_a >= 165u && m_obs.max_a <= 198u);
+    CHECK(m_obs.max_cloud_luma <= 92.0 && (m_obs.max_cloud_luma - m_obs.min_cloud_luma) >= 35.0);
 
-    // Micro cloud alpha bounds & sweeping high-altitude wisp coverage (zero ground cast shadow)
+    // Micro cloud alpha bounds & delicate scattered high-altitude wisp coverage (zero ground cast shadow)
     auto alpha_stats = [](const std::vector<uint8_t>& buf) {
         uint8_t mn = 255u;
         uint8_t mx = 0u;
@@ -310,7 +311,7 @@ void test_volumetric_morphology_contrast_seams_and_perf() {
             const uint8_t a = buf[i * 4u + 3u];
             mn = std::min(mn, a);
             mx = std::max(mx, a);
-            if (a >= 10u) {
+            if (a >= 8u) {
                 ++active;
             }
         }
@@ -321,8 +322,8 @@ void test_volumetric_morphology_contrast_seams_and_perf() {
     std::printf("micro 448: alabaster=[%u..%u cov=%.1f%%], obsidian=[%u..%u cov=%.1f%%]\n",
                 micro_ala_min, micro_ala_max, micro_ala_cov * 100.0,
                 micro_obs_min, micro_obs_max, micro_obs_cov * 100.0);
-    CHECK(micro_ala_min == 0u && micro_ala_max >= 95u && micro_ala_max <= 122u && micro_ala_cov >= 0.30);
-    CHECK(micro_obs_min == 0u && micro_obs_max >= 75u && micro_obs_max <= 102u && micro_obs_cov >= 0.30);
+    CHECK(micro_ala_min == 0u && micro_ala_max >= 70u && micro_ala_max <= 92u && micro_ala_cov >= 0.30);
+    CHECK(micro_obs_min == 0u && micro_obs_max >= 48u && micro_obs_max <= 66u && micro_obs_cov >= 0.30);
 
     // Botanical stipple 64x64 unchanged: alpha 4..6% (~10..15 / 255)
     CHECK(tv_fog_build_stipple_tile_rgba(kStippleSize, 2026u, TV_FOG_THEME_ALPINE,
