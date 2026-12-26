@@ -1315,15 +1315,49 @@ final class Cartography20IosTests: XCTestCase {
             120, 200, 50, 255,
         ])
 
-        // Verify C++20 periodic cloud & stipple tile generation across all 4 themes
+        // Verify coprime 704 / 448 cloud atlas dimensions (11:7 ratio -> LCM = 4928 px) and size validator parity with C++20
+        func gcd(_ a: Int, _ b: Int) -> Int {
+            var x = abs(a)
+            var y = abs(b)
+            while y != 0 {
+                let r = x % y
+                x = y
+                y = r
+            }
+            return x
+        }
+        XCTAssertEqual(Cartography35PatternAtlas.cloudMacroSizePx, 704)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudMicroSizePx, 448)
+        XCTAssertEqual(Cartography35PatternAtlas.botanicalStippleSizePx, 64)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudMacroSizePx % 64, 0)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudMicroSizePx % 64, 0)
+        let macroUnits = Cartography35PatternAtlas.cloudMacroSizePx / 64
+        let microUnits = Cartography35PatternAtlas.cloudMicroSizePx / 64
+        XCTAssertEqual(gcd(macroUnits, microUnits), 1, "Cloud macro/micro tile units must be coprime to prevent harmonic tiling lock")
+        let superPeriodPx = (Cartography35PatternAtlas.cloudMacroSizePx / gcd(Cartography35PatternAtlas.cloudMacroSizePx, Cartography35PatternAtlas.cloudMicroSizePx)) * Cartography35PatternAtlas.cloudMicroSizePx
+        XCTAssertEqual(superPeriodPx, 4_928)
+
+        for validSize in [16, 64, 192, 256, 448, 512, 704, 1024] {
+            XCTAssertTrue(Cartography35PatternAtlas.isValidCloudTileSize(validSize), "Expected valid cloud size \(validSize)")
+        }
+        for invalidSize in [0, 15, 17, 100, 128 + 32, 300, 513, 1088, 2048] {
+            XCTAssertFalse(Cartography35PatternAtlas.isValidCloudTileSize(invalidSize), "Expected invalid cloud size \(invalidSize)")
+            XCTAssertNil(Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                sizePx: invalidSize,
+                seed: Cartography35PatternAtlas.cloudMacroSeed,
+                preset: TV_FOG_CLOUD_PRESET_MACRO_ALABASTER
+            ))
+        }
+
+        // Verify C++20 periodic volumetric cloud (704 / 448) & stipple (64) tile generation and premultiplied invariants across all 4 themes
         for theme in [TvTheme.alabaster, .alpine, .obsidian, .sunlightHud] {
             let macro = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
-                sizePx: 512,
+                sizePx: Cartography35PatternAtlas.cloudMacroSizePx,
                 seed: Cartography35PatternAtlas.cloudMacroSeed,
                 preset: Cartography35PatternAtlas.cloudMacroPreset(for: theme)
             ))
             let micro = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
-                sizePx: 256,
+                sizePx: Cartography35PatternAtlas.cloudMicroSizePx,
                 seed: Cartography35PatternAtlas.cloudMicroSeed,
                 preset: Cartography35PatternAtlas.cloudMicroPreset(for: theme)
             ))
@@ -1332,9 +1366,27 @@ final class Cartography20IosTests: XCTestCase {
                 seed: Cartography35PatternAtlas.botanicalStippleSeed,
                 palette: Cartography35PatternAtlas.themePalette(for: theme)
             ))
-            XCTAssertEqual(macro.count, 512 * 512 * 4)
-            XCTAssertEqual(micro.count, 256 * 256 * 4)
+            XCTAssertEqual(macro.count, 704 * 704 * 4)
+            XCTAssertEqual(micro.count, 448 * 448 * 4)
             XCTAssertEqual(stipple.count, 64 * 64 * 4)
+
+            let premulMacro = Cartography35RgbaConverter.premultiplyStraightRgba(macro)
+            XCTAssertEqual(premulMacro.count, 704 * 704 * 4)
+            for idx in stride(from: 0, to: premulMacro.count, by: 4) {
+                let a = premulMacro[idx + 3]
+                XCTAssertLessThanOrEqual(premulMacro[idx], a, "Premultiplied macro R exceeded A at pixel \(idx / 4)")
+                XCTAssertLessThanOrEqual(premulMacro[idx + 1], a, "Premultiplied macro G exceeded A at pixel \(idx / 4)")
+                XCTAssertLessThanOrEqual(premulMacro[idx + 2], a, "Premultiplied macro B exceeded A at pixel \(idx / 4)")
+            }
+
+            let premulMicro = Cartography35RgbaConverter.premultiplyStraightRgba(micro)
+            XCTAssertEqual(premulMicro.count, 448 * 448 * 4)
+            for idx in stride(from: 0, to: premulMicro.count, by: 4) {
+                let a = premulMicro[idx + 3]
+                XCTAssertLessThanOrEqual(premulMicro[idx], a, "Premultiplied micro R exceeded A at pixel \(idx / 4)")
+                XCTAssertLessThanOrEqual(premulMicro[idx + 1], a, "Premultiplied micro G exceeded A at pixel \(idx / 4)")
+                XCTAssertLessThanOrEqual(premulMicro[idx + 2], a, "Premultiplied micro B exceeded A at pixel \(idx / 4)")
+            }
 
             let maxMacroAlpha = stride(from: 3, to: macro.count, by: 4).map { macro[$0] }.max() ?? 0
             let maxStippleAlpha = stride(from: 3, to: stipple.count, by: 4).map { stipple[$0] }.max() ?? 0
@@ -1345,6 +1397,8 @@ final class Cartography20IosTests: XCTestCase {
                 XCTAssertGreaterThan(maxMacroAlpha, 20, "Cloud macro tile must contain visible mist crests")
                 XCTAssertGreaterThan(maxStippleAlpha, 4, "Botanical stipple tile must contain subtle felt grain")
             }
+            XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(macro, width: 704, height: 704))
+            XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(micro, width: 448, height: 448))
             XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(stipple, width: 64, height: 64))
         }
     }
@@ -1363,10 +1417,30 @@ final class Cartography20IosTests: XCTestCase {
 
         XCTAssertEqual(VectorFogLayerPolicy.hexFacetOpacity(for: .alabaster), 0.075, accuracy: 0.001)
         XCTAssertEqual(VectorFogLayerPolicy.hexFacetOpacity(for: .sunlightHud), 0.0)
-        XCTAssertEqual(VectorFogLayerPolicy.cloudMacroOpacity(for: .alabaster), 0.92, accuracy: 0.001)
-        XCTAssertEqual(VectorFogLayerPolicy.cloudMacroOpacity(for: .sunlightHud), 0.0)
-        XCTAssertEqual(VectorFogLayerPolicy.cloudMicroMaxOpacity(for: .obsidian), 0.78, accuracy: 0.001)
-        XCTAssertEqual(VectorFogLayerPolicy.cloudMicroMaxOpacity(for: .sunlightHud), 0.0)
+        for theme in [
+            TvTheme.alabaster, .alpine, .obsidian,
+            .alabasterLight, .alpineLight, .obsidianLight,
+            .alabasterDark, .alpineDark, .obsidianDark,
+        ] {
+            XCTAssertEqual(
+                VectorFogLayerPolicy.cloudMacroOpacity(for: theme),
+                theme.mapFog.fogCloudMacro.alpha,
+                accuracy: 0.0001,
+                "cloudMacroOpacity must derive directly from map.fog-cloud-macro token alpha"
+            )
+            XCTAssertEqual(
+                VectorFogLayerPolicy.cloudMicroMaxOpacity(for: theme),
+                theme.mapFog.fogCloudWisp.alpha,
+                accuracy: 0.0001,
+                "cloudMicroMaxOpacity must derive directly from map.fog-cloud-wisp token alpha"
+            )
+            XCTAssertGreaterThan(VectorFogLayerPolicy.cloudMacroOpacity(for: theme), 0.85)
+            XCTAssertGreaterThan(VectorFogLayerPolicy.cloudMicroMaxOpacity(for: theme), 0.60)
+        }
+        for sunTheme in [TvTheme.sunlightHud, .alabasterSunlightHud, .alpineSunlightHud, .obsidianSunlightHud] {
+            XCTAssertEqual(VectorFogLayerPolicy.cloudMacroOpacity(for: sunTheme), 0.0)
+            XCTAssertEqual(VectorFogLayerPolicy.cloudMicroMaxOpacity(for: sunTheme), 0.0)
+        }
         XCTAssertGreaterThan(VectorFogLayerPolicy.frontierMistOuterOpacity(for: .alabaster), 0.15)
         XCTAssertEqual(VectorFogLayerPolicy.frontierMistOuterOpacity(for: .sunlightHud), 0.0)
 

@@ -228,8 +228,6 @@ public enum VectorFogLayerPolicy {
     public static let frontierHaloWidthPt: Double = 3.6
     public static let frontierHaloBlurPt: Double = 3.0
     public static let frontierHaloMaxOpacity: Double = 0.24
-    public static let cloudMacroBaseOpacity: Double = 0.92
-    public static let cloudMicroMaxOpacity: Double = 0.78
     // INVARIANT: Keep fill-translate strictly [0, 0]; MapLibre fillTranslation shifts polygon mask geometry (revealedHoles), while C++20 fog_cloud_pattern.cpp already phase-decorrelates micro wisps on T^2.
     public static let cloudMicroTranslateX: Double = 0.0
     public static let cloudMicroTranslateY: Double = 0.0
@@ -289,11 +287,13 @@ public enum VectorFogLayerPolicy {
     }
 
     public static func cloudMacroOpacity(for theme: TvTheme) -> Double {
-        theme.mode == .sunlightHud ? 0.0 : cloudMacroBaseOpacity
+        guard theme.mode != .sunlightHud else { return 0.0 }
+        return min(max(theme.mapFog.fogCloudMacro.alpha, 0.0), 1.0)
     }
 
     public static func cloudMicroMaxOpacity(for theme: TvTheme) -> Double {
-        theme.mode == .sunlightHud ? 0.0 : cloudMicroMaxOpacity
+        guard theme.mode != .sunlightHud else { return 0.0 }
+        return min(max(theme.mapFog.fogCloudWisp.alpha, 0.0), 1.0)
     }
 
     public static func frontierMistOuterOpacity(for theme: TvTheme) -> Double {
@@ -1875,7 +1875,7 @@ private enum Cartography35FogStyleApplier {
             }
         }
 
-        // 2. Fog Layer 2: fog-cloud-macro (512x512 @2x periodic T^2 billow cloud pattern, hidden in Sunlight HUD)
+        // 2. Fog Layer 2: fog-cloud-macro (704x704 coprime 11x64 volumetric cumulus pattern, hidden in Sunlight HUD)
         if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? MLNFillStyleLayer {
             macroLayer.isVisible = !isSunlight
             macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
@@ -1894,7 +1894,7 @@ private enum Cartography35FogStyleApplier {
             }
         }
 
-        // 3. Fog Layer 3: fog-cloud-micro (256x256 @2x T^2 phase-decorrelated wisp pattern; 0 fill-translate so revealedHoles never shift)
+        // 3. Fog Layer 3: fog-cloud-micro (448x448 coprime 7x64 wisp pattern; 0 fill-translate so revealedHoles never shift)
         let microOpacityExpr = NSExpression(
             forMLNInterpolating: .zoomLevelVariable,
             curveType: .linear,
