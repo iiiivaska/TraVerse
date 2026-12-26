@@ -542,7 +542,9 @@ typedef enum tv_fog_theme_palette_t {
 } tv_fog_theme_palette_t;
 
 /* Generates a strictly periodic T^2 straight-RGBA tile into caller-owned out_rgba.
- * size_pot MUST be a power of two in [16, 512]; out_rgba_len >= size_pot * size_pot * 4.
+ * Cloud presets accept power-of-two sizes in [16, 1024] OR 64-px multiples in [192, 1024]
+ * (e.g. coprime 704x704 macro / 448x448 micro); out_rgba_len >= size_pot * size_pot * 4.
+ * tv_fog_build_stipple_tile_rgba remains strictly power-of-two in [16, 512].
  */
 TV_FOG_API tv_fog_status_t tv_fog_build_cloud_tile_rgba(
     uint32_t size_pot,

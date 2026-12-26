@@ -20,8 +20,18 @@ class Cartography35JniJvmTest {
         for (valid in listOf(16, 32, 64, 128, 256, 512)) {
             assertTrue(JvmJniNativeBridge.isValidTileSizePot(valid), "$valid should be valid")
         }
-        for (invalid in listOf(-16, 0, 1, 8, 15, 48, 100, 300, 1024)) {
+        for (invalid in listOf(-16, 0, 1, 8, 15, 48, 100, 300, 448, 704, 1024)) {
             assertFalse(JvmJniNativeBridge.isValidTileSizePot(invalid), "$invalid should be invalid")
+        }
+    }
+
+    @Test
+    fun cloudTileSizeValidationAcceptsPotUpTo1024And64PxMultiples() {
+        for (valid in listOf(16, 32, 64, 128, 192, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024)) {
+            assertTrue(JvmJniNativeBridge.isValidCloudTileSize(valid), "$valid should be valid for cloud tile")
+        }
+        for (invalid in listOf(-16, 0, 1, 8, 15, 17, 48, 100, 127, 255, 300, 513, 1088, 2048)) {
+            assertFalse(JvmJniNativeBridge.isValidCloudTileSize(invalid), "$invalid should be invalid for cloud tile")
         }
     }
 

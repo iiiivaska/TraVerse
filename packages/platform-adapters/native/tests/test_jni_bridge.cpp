@@ -1114,18 +1114,21 @@ int run_jni_tests() {
 
     // 14. Cartography 3.5 JNI round-trip: cloud/stipple periodic tiles + DEM v2 relief/terraces/contours
     {
-        // Invalid non-POT size must throw IAE
-        jbyteArray bad_cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
-            env, nullptr, 100, 42, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER));
-        CHECK(bad_cloud == nullptr && jni.exception_pending, "non-POT cloud tile size throws IAE");
-        jni.clear_exception();
+        // Invalid cloud tile sizes must throw IAE
+        for (const jint bad_sz : {100, 300, 513, 1088}) {
+            jbyteArray bad_cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+                env, nullptr, bad_sz, 42, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER));
+            CHECK(bad_cloud == nullptr && jni.exception_pending, "invalid cloud tile size throws IAE");
+            jni.clear_exception();
+        }
 
-        // Valid 64x64 cloud macro Alabaster tile
+        // Valid 64x64 and coprime 704x704 / 448x448 / 1024x1024 cloud tiles
         jbyteArray cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
             env, nullptr, 64, 1337, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER));
         CHECK(cloud != nullptr && !jni.exception_pending, "valid cloud tile succeeds");
         const auto& cloud_bytes = reinterpret_cast<MockObj*>(cloud)->bytes;
-        CHECK(cloud_bytes.size() == static_cast<size_t>(64u) * 64u * 4u, "cloud tile byte length == 64*64*4");
+        CHECK(cloud_bytes.size() == static_cast<size_t>(64u) * static_cast<size_t>(64u) * 4u,
+              "cloud tile byte length == 64*64*4");
         bool any_alpha = false;
         for (size_t i = 3u; i < cloud_bytes.size(); i += 4u) {
             if (static_cast<uint8_t>(cloud_bytes[i]) > 0u) {
@@ -1135,6 +1138,35 @@ int run_jni_tests() {
         }
         CHECK(any_alpha, "Alabaster cloud tile has non-zero alpha");
         jni.release_ref(cloud);
+
+        jbyteArray cloud_704 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+            env, nullptr, 704, 2026, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER));
+        CHECK(cloud_704 != nullptr && !jni.exception_pending, "704x704 macro cloud tile succeeds");
+        CHECK(
+            reinterpret_cast<MockObj*>(cloud_704)->bytes.size() ==
+                static_cast<size_t>(704u) * static_cast<size_t>(704u) * 4u,
+            "704x704 cloud tile byte length == 704*704*4"
+        );
+        jni.release_ref(cloud_704);
+
+        jbyteArray cloud_448 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+            env, nullptr, 448, 2026, static_cast<jint>(TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN));
+        CHECK(cloud_448 != nullptr && !jni.exception_pending, "448x448 micro cloud tile succeeds");
+        CHECK(
+            reinterpret_cast<MockObj*>(cloud_448)->bytes.size() ==
+                static_cast<size_t>(448u) * static_cast<size_t>(448u) * 4u,
+            "448x448 cloud tile byte length == 448*448*4"
+        );
+        jni.release_ref(cloud_448);
+
+        // Stipple remains strictly POT in [16..512] (704 and 1024 rejected)
+        for (const jint bad_stipple_sz : {704, 1024}) {
+            jbyteArray bad_stipple =
+                Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRgbaNative(
+                    env, nullptr, bad_stipple_sz, 77, static_cast<jint>(TV_FOG_THEME_ALPINE));
+            CHECK(bad_stipple == nullptr && jni.exception_pending, "non-POT/oversized stipple tile throws IAE");
+            jni.clear_exception();
+        }
 
         // Sunlight HUD cloud tile must be all-zero transparent
         jbyteArray sun_cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
