@@ -149,7 +149,7 @@
     "fog": {
       "$value": "{color.primitives.fog.obsidian}",
       "$type": "color",
-      "$description": "Obsidian translucent carbon Frontier Veil overlay at 76% opacity"
+      "$description": "Obsidian nocturnal airy cloud-veil Frontier base overlay at 54% opacity"
     },
     "route-highlight": {
       "$value": "{color.primitives.cobalt.450}",
@@ -199,7 +199,7 @@
     "cycleway": {
       "$value": "{color.primitives.atlas.cycleway-dark}",
       "$type": "color",
-      "$description": "Obsidian lunar teal cycleway stroke at 70% opacity"
+      "$description": "Obsidian lunar teal cycleway stroke at 78% opacity"
     },
     "contour": {
       "$value": "{color.primitives.atlas.contour-dark}",
@@ -209,7 +209,7 @@
     "frontier-stroke": {
       "$value": "{color.primitives.atlas.frontier-dark}",
       "$type": "color",
-      "$description": "Obsidian lunar teal living fog frontier stroke"
+      "$description": "Obsidian lunar teal 120-degree H3 fog frontier stroke at 88% opacity"
     },
     "frontier-halo": {
       "$value": "{color.primitives.atlas.frontier-glow-dark}",

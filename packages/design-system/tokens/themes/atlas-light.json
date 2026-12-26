@@ -149,7 +149,7 @@
     "fog": {
       "$value": "{color.primitives.fog.alabaster}",
       "$type": "color",
-      "$description": "Alabaster translucent mineral Frontier Veil overlay at 64% opacity"
+      "$description": "Alabaster airy cloud-veil Frontier base overlay at 48% opacity"
     },
     "route-highlight": {
       "$value": "{color.primitives.cobalt.600}",
@@ -199,7 +199,7 @@
     "cycleway": {
       "$value": "{color.primitives.atlas.cycleway-light}",
       "$type": "color",
-      "$description": "Alabaster dedicated emerald cycleway stroke at 85% opacity"
+      "$description": "Alabaster dedicated emerald cycleway stroke at 90% opacity"
     },
     "contour": {
       "$value": "{color.primitives.atlas.contour-light}",
@@ -209,7 +209,7 @@
     "frontier-stroke": {
       "$value": "{color.primitives.atlas.frontier-light}",
       "$type": "color",
-      "$description": "Alabaster living fog frontier boundary stroke"
+      "$description": "Alabaster 120-degree H3 fog frontier boundary stroke at 86% opacity"
     },
     "frontier-halo": {
       "$value": "{color.primitives.atlas.frontier-glow-light}",

@@ -11,13 +11,13 @@
     "typography": "18:110",
     "metrics": "18:111"
   },
-  "expectedVariableCount": 264,
+  "expectedVariableCount": 277,
   "collectionCounts": {
-    "Color/Primitives": 77,
+    "Color/Primitives": 78,
     "Theme/Alabaster": 47,
     "Theme/Obsidian": 47,
     "Theme/SunlightHUD": 47,
-    "Metrics": 34,
+    "Metrics": 46,
     "Typography": 12
   },
   "variables": [
@@ -841,7 +841,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#CFD8E4A3",
+      "value": "#DDE6F27A",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-fog-alabaster",
@@ -859,7 +859,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#04060AC2",
+      "value": "#0509148A",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-fog-obsidian",
@@ -931,7 +931,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#F2F4F7",
+      "value": "#F5F3EE",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-land-light",
@@ -949,7 +949,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#0E121A",
+      "value": "#0D121D",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-land-dark",
@@ -967,7 +967,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#F7F8FA",
+      "value": "#FFFFFF",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-land-sunlight",
@@ -985,7 +985,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#DCECE0",
+      "value": "#D1E8D3",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-park-light",
@@ -1003,7 +1003,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#12211D",
+      "value": "#122721",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-park-dark",
@@ -1039,7 +1039,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#C9DFF2",
+      "value": "#B2D5F0",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-water-light",
@@ -1057,7 +1057,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#0D1C2E",
+      "value": "#0C2038",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-water-dark",
@@ -1093,7 +1093,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#8DB4D8",
+      "value": "#7BA8CE",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-water-stroke-light",
@@ -1111,7 +1111,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#1B3654",
+      "value": "#245180",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-water-stroke-dark",
@@ -1147,7 +1147,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#252D3D",
+      "value": "#212C40",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-road-major-dark",
@@ -1165,7 +1165,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#D8E0EA",
+      "value": "#D5D2C9",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-road-casing-light",
@@ -1183,7 +1183,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#090B10",
+      "value": "#0C111C",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-road-casing-dark",
@@ -1219,7 +1219,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#0E7A55D9",
+      "value": "#0E7A55E6",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-cycleway-light",
@@ -1237,12 +1237,30 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#2DD4BFB3",
+      "value": "#2DD4BFC7",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-cycleway-dark",
         "iOS": "/* private */ atlasCyclewayDark",
         "ANDROID": "/* private */ atlasCyclewayDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "atlas/cycleway-sunlight",
+      "tokenPath": "color.primitives.atlas.cycleway-sunlight",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#0B6B46",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-cycleway-sunlight",
+        "iOS": "/* private */ atlasCyclewaySunlight",
+        "ANDROID": "/* private */ atlasCyclewaySunlight"
       }
     },
     {
@@ -1309,7 +1327,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#D9531EEB",
+      "value": "#D9531EDB",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-frontier-light",
@@ -1327,7 +1345,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#2DD4BFE6",
+      "value": "#2DD4BFE0",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-frontier-dark",
@@ -4122,7 +4140,7 @@
         "SHAPE_FILL"
       ],
       "value": null,
-      "aliasOf": "color.primitives.emerald.800",
+      "aliasOf": "color.primitives.atlas.cycleway-sunlight",
       "codeSyntax": {
         "WEB": "var(--tv-sunlight-map-cycleway)",
         "iOS": "theme.colors.mapCycleway",
@@ -5016,6 +5034,246 @@
         "WEB": "var(--tv-metric-safe-area-side)",
         "iOS": "theme.metrics.safeAreaSide",
         "ANDROID": "LocalTvTheme.current.metrics.safeAreaSide"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-width-z10",
+      "tokenPath": "metrics.cartography.frontier-width-z10",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 0.7,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-width-z10",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierWidthZ10",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierWidthZ10"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-width-z12",
+      "tokenPath": "metrics.cartography.frontier-width-z12",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 0.9,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-width-z12",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierWidthZ12",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierWidthZ12"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-width-z14",
+      "tokenPath": "metrics.cartography.frontier-width-z14",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 1.1,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-width-z14",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierWidthZ14",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierWidthZ14"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-width-z15",
+      "tokenPath": "metrics.cartography.frontier-width-z15",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 1.25,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-width-z15",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierWidthZ15",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierWidthZ15"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-width-z17",
+      "tokenPath": "metrics.cartography.frontier-width-z17",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 1.4,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-width-z17",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierWidthZ17",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierWidthZ17"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-width-sunlight-z10",
+      "tokenPath": "metrics.cartography.frontier-width-sunlight-z10",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 1.35,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-width-sunlight-z10",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierWidthSunlightZ10",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierWidthSunlightZ10"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-width-sunlight-z17",
+      "tokenPath": "metrics.cartography.frontier-width-sunlight-z17",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 1.75,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-width-sunlight-z17",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierWidthSunlightZ17",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierWidthSunlightZ17"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/hex-facet-width-min",
+      "tokenPath": "metrics.cartography.hex-facet-width-min",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 0.38,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-hex-facet-width-min",
+        "iOS": "TvMetricTokens.standard.cartographyHexFacetWidthMin",
+        "ANDROID": "TvMetricTokens.Standard.cartographyHexFacetWidthMin"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/hex-facet-width-max",
+      "tokenPath": "metrics.cartography.hex-facet-width-max",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 0.5,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-hex-facet-width-max",
+        "iOS": "TvMetricTokens.standard.cartographyHexFacetWidthMax",
+        "ANDROID": "TvMetricTokens.Standard.cartographyHexFacetWidthMax"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/hex-facet-min-zoom",
+      "tokenPath": "metrics.cartography.hex-facet-min-zoom",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 13.5,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-hex-facet-min-zoom",
+        "iOS": "TvMetricTokens.standard.cartographyHexFacetMinZoom",
+        "ANDROID": "TvMetricTokens.Standard.cartographyHexFacetMinZoom"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/hex-facet-opacity",
+      "tokenPath": "metrics.cartography.hex-facet-opacity",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.075,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-hex-facet-opacity",
+        "iOS": "TvMetricTokens.standard.cartographyHexFacetOpacity",
+        "ANDROID": "TvMetricTokens.Standard.cartographyHexFacetOpacity"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/frontier-miter-limit",
+      "tokenPath": "metrics.cartography.frontier-miter-limit",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_FLOAT"
+      ],
+      "value": 2.05,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-frontier-miter-limit",
+        "iOS": "TvMetricTokens.standard.cartographyFrontierMiterLimit",
+        "ANDROID": "TvMetricTokens.Standard.cartographyFrontierMiterLimit"
       }
     },
     {

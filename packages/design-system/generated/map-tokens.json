@@ -6,17 +6,77 @@
     "atlas-light": {
       "fog": {
         "token": "map/fog",
-        "hex": "#CFD8E4A3",
-        "hexRgb": "#CFD8E4",
-        "r": 0.811765,
-        "g": 0.847059,
-        "b": 0.894118,
-        "alpha": 0.639216,
+        "hex": "#DDE6F27A",
+        "hexRgb": "#DDE6F2",
+        "r": 0.866667,
+        "g": 0.901961,
+        "b": 0.94902,
+        "alpha": 0.478431,
         "rgbaArray": [
-          0.811765,
-          0.847059,
-          0.894118,
-          0.639216
+          0.866667,
+          0.901961,
+          0.94902,
+          0.478431
+        ]
+      },
+      "fogCloudMacro": {
+        "token": "map/fog-cloud-macro",
+        "hex": "#FFFFFF4D",
+        "hexRgb": "#FFFFFF",
+        "r": 1.0,
+        "g": 1.0,
+        "b": 1.0,
+        "alpha": 0.301961,
+        "rgbaArray": [
+          1.0,
+          1.0,
+          1.0,
+          0.301961
+        ]
+      },
+      "fogCloudWisp": {
+        "token": "map/fog-cloud-wisp",
+        "hex": "#F4F8FD2E",
+        "hexRgb": "#F4F8FD",
+        "r": 0.956863,
+        "g": 0.972549,
+        "b": 0.992157,
+        "alpha": 0.180392,
+        "rgbaArray": [
+          0.956863,
+          0.972549,
+          0.992157,
+          0.180392
+        ]
+      },
+      "fogCloudRim": {
+        "token": "map/fog-cloud-rim",
+        "hex": "#FFFFFF38",
+        "hexRgb": "#FFFFFF",
+        "r": 1.0,
+        "g": 1.0,
+        "b": 1.0,
+        "alpha": 0.219608,
+        "rgbaArray": [
+          1.0,
+          1.0,
+          1.0,
+          0.219608
+        ]
+      },
+      "fogFrontierBloom": {
+        "token": "map/fog-frontier-bloom",
+        "hex": "#E05A2224",
+        "hexRgb": "#E05A22",
+        "r": 0.878431,
+        "g": 0.352941,
+        "b": 0.133333,
+        "alpha": 0.141176,
+        "rgbaArray": [
+          0.878431,
+          0.352941,
+          0.133333,
+          0.141176
         ]
       },
       "privacyZone": {
@@ -66,91 +126,106 @@
       },
       "ground": {
         "token": "map/ground",
-        "hex": "#F2F4F7",
-        "hexRgb": "#F2F4F7",
-        "r": 0.94902,
-        "g": 0.956863,
-        "b": 0.968627,
+        "hex": "#F5F3EE",
+        "hexRgb": "#F5F3EE",
+        "r": 0.960784,
+        "g": 0.952941,
+        "b": 0.933333,
         "alpha": 1.0,
         "rgbaArray": [
-          0.94902,
-          0.956863,
-          0.968627,
+          0.960784,
+          0.952941,
+          0.933333,
           1.0
         ]
       },
       "landuseResidential": {
         "token": "map/landuse-residential",
-        "hex": "#EAEEF3",
-        "hexRgb": "#EAEEF3",
-        "r": 0.917647,
-        "g": 0.933333,
-        "b": 0.952941,
+        "hex": "#EEEBE4",
+        "hexRgb": "#EEEBE4",
+        "r": 0.933333,
+        "g": 0.921569,
+        "b": 0.894118,
         "alpha": 1.0,
         "rgbaArray": [
-          0.917647,
           0.933333,
-          0.952941,
+          0.921569,
+          0.894118,
           1.0
         ]
       },
       "landuseIndustrial": {
         "token": "map/landuse-industrial",
-        "hex": "#E5E9F0",
-        "hexRgb": "#E5E9F0",
-        "r": 0.898039,
-        "g": 0.913725,
-        "b": 0.941176,
+        "hex": "#E7E5DF",
+        "hexRgb": "#E7E5DF",
+        "r": 0.905882,
+        "g": 0.898039,
+        "b": 0.87451,
         "alpha": 1.0,
         "rgbaArray": [
+          0.905882,
           0.898039,
-          0.913725,
-          0.941176,
+          0.87451,
           1.0
         ]
       },
       "forest": {
         "token": "map/forest",
-        "hex": "#CBE2D1",
-        "hexRgb": "#CBE2D1",
-        "r": 0.796078,
-        "g": 0.886275,
-        "b": 0.819608,
+        "hex": "#B8D8BD",
+        "hexRgb": "#B8D8BD",
+        "r": 0.721569,
+        "g": 0.847059,
+        "b": 0.741176,
         "alpha": 1.0,
         "rgbaArray": [
-          0.796078,
-          0.886275,
-          0.819608,
+          0.721569,
+          0.847059,
+          0.741176,
           1.0
+        ]
+      },
+      "forestOutline": {
+        "token": "map/forest-outline",
+        "hex": "#9EC4A638",
+        "hexRgb": "#9EC4A6",
+        "r": 0.619608,
+        "g": 0.768627,
+        "b": 0.65098,
+        "alpha": 0.219608,
+        "rgbaArray": [
+          0.619608,
+          0.768627,
+          0.65098,
+          0.219608
         ]
       },
       "park": {
         "token": "map/park",
-        "hex": "#DCECE0",
-        "hexRgb": "#DCECE0",
-        "r": 0.862745,
-        "g": 0.92549,
-        "b": 0.878431,
+        "hex": "#D1E8D3",
+        "hexRgb": "#D1E8D3",
+        "r": 0.819608,
+        "g": 0.909804,
+        "b": 0.827451,
         "alpha": 1.0,
         "rgbaArray": [
-          0.862745,
-          0.92549,
-          0.878431,
+          0.819608,
+          0.909804,
+          0.827451,
           1.0
         ]
       },
       "grass": {
         "token": "map/grass",
-        "hex": "#E3F0E5",
-        "hexRgb": "#E3F0E5",
-        "r": 0.890196,
+        "hex": "#E2F0DC",
+        "hexRgb": "#E2F0DC",
+        "r": 0.886275,
         "g": 0.941176,
-        "b": 0.898039,
+        "b": 0.862745,
         "alpha": 1.0,
         "rgbaArray": [
-          0.890196,
+          0.886275,
           0.941176,
-          0.898039,
+          0.862745,
           1.0
         ]
       },
@@ -171,121 +246,211 @@
       },
       "water": {
         "token": "map/water",
-        "hex": "#C9DFF2",
-        "hexRgb": "#C9DFF2",
-        "r": 0.788235,
-        "g": 0.87451,
-        "b": 0.94902,
+        "hex": "#B2D5F0",
+        "hexRgb": "#B2D5F0",
+        "r": 0.698039,
+        "g": 0.835294,
+        "b": 0.941176,
         "alpha": 1.0,
         "rgbaArray": [
-          0.788235,
-          0.87451,
-          0.94902,
+          0.698039,
+          0.835294,
+          0.941176,
           1.0
         ]
       },
       "waterStroke": {
         "token": "map/water-stroke",
-        "hex": "#8DB4D8",
-        "hexRgb": "#8DB4D8",
-        "r": 0.552941,
-        "g": 0.705882,
-        "b": 0.847059,
+        "hex": "#7BA8CE",
+        "hexRgb": "#7BA8CE",
+        "r": 0.482353,
+        "g": 0.658824,
+        "b": 0.807843,
         "alpha": 1.0,
         "rgbaArray": [
-          0.552941,
-          0.705882,
-          0.847059,
+          0.482353,
+          0.658824,
+          0.807843,
           1.0
+        ]
+      },
+      "waterShallowRim": {
+        "token": "map/water-shallow-rim",
+        "hex": "#D4EAFB7A",
+        "hexRgb": "#D4EAFB",
+        "r": 0.831373,
+        "g": 0.917647,
+        "b": 0.984314,
+        "alpha": 0.478431,
+        "rgbaArray": [
+          0.831373,
+          0.917647,
+          0.984314,
+          0.478431
+        ]
+      },
+      "waterDepthShadow": {
+        "token": "map/water-depth-shadow",
+        "hex": "#6D9AC23D",
+        "hexRgb": "#6D9AC2",
+        "r": 0.427451,
+        "g": 0.603922,
+        "b": 0.760784,
+        "alpha": 0.239216,
+        "rgbaArray": [
+          0.427451,
+          0.603922,
+          0.760784,
+          0.239216
         ]
       },
       "building": {
         "token": "map/building",
-        "hex": "#E3E8EF",
-        "hexRgb": "#E3E8EF",
-        "r": 0.890196,
-        "g": 0.909804,
-        "b": 0.937255,
+        "hex": "#E2DDD3",
+        "hexRgb": "#E2DDD3",
+        "r": 0.886275,
+        "g": 0.866667,
+        "b": 0.827451,
         "alpha": 1.0,
         "rgbaArray": [
-          0.890196,
-          0.909804,
-          0.937255,
+          0.886275,
+          0.866667,
+          0.827451,
           1.0
+        ]
+      },
+      "buildingLow": {
+        "token": "map/building-low",
+        "hex": "#EAE5DA",
+        "hexRgb": "#EAE5DA",
+        "r": 0.917647,
+        "g": 0.898039,
+        "b": 0.854902,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.917647,
+          0.898039,
+          0.854902,
+          1.0
+        ]
+      },
+      "buildingMid": {
+        "token": "map/building-mid",
+        "hex": "#E2DDD3",
+        "hexRgb": "#E2DDD3",
+        "r": 0.886275,
+        "g": 0.866667,
+        "b": 0.827451,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.886275,
+          0.866667,
+          0.827451,
+          1.0
+        ]
+      },
+      "buildingHigh": {
+        "token": "map/building-high",
+        "hex": "#F1EEE8",
+        "hexRgb": "#F1EEE8",
+        "r": 0.945098,
+        "g": 0.933333,
+        "b": 0.909804,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.945098,
+          0.933333,
+          0.909804,
+          1.0
+        ]
+      },
+      "buildingShadow": {
+        "token": "map/building-shadow",
+        "hex": "#1A223017",
+        "hexRgb": "#1A2230",
+        "r": 0.101961,
+        "g": 0.133333,
+        "b": 0.188235,
+        "alpha": 0.090196,
+        "rgbaArray": [
+          0.101961,
+          0.133333,
+          0.188235,
+          0.090196
         ]
       },
       "buildingOutline": {
         "token": "map/building-outline",
-        "hex": "#CDD5E0",
-        "hexRgb": "#CDD5E0",
-        "r": 0.803922,
-        "g": 0.835294,
-        "b": 0.878431,
+        "hex": "#CFC9BC",
+        "hexRgb": "#CFC9BC",
+        "r": 0.811765,
+        "g": 0.788235,
+        "b": 0.737255,
         "alpha": 1.0,
         "rgbaArray": [
-          0.803922,
-          0.835294,
-          0.878431,
+          0.811765,
+          0.788235,
+          0.737255,
           1.0
         ]
       },
       "roadMotorway": {
         "token": "map/road-motorway",
-        "hex": "#FFFFFF",
-        "hexRgb": "#FFFFFF",
-        "r": 1.0,
-        "g": 1.0,
-        "b": 1.0,
+        "hex": "#F9E5B7",
+        "hexRgb": "#F9E5B7",
+        "r": 0.976471,
+        "g": 0.898039,
+        "b": 0.717647,
         "alpha": 1.0,
         "rgbaArray": [
-          1.0,
-          1.0,
-          1.0,
+          0.976471,
+          0.898039,
+          0.717647,
           1.0
         ]
       },
       "roadMotorwayCasing": {
         "token": "map/road-motorway-casing",
-        "hex": "#CBD5E1",
-        "hexRgb": "#CBD5E1",
-        "r": 0.796078,
-        "g": 0.835294,
-        "b": 0.882353,
+        "hex": "#D6BC85",
+        "hexRgb": "#D6BC85",
+        "r": 0.839216,
+        "g": 0.737255,
+        "b": 0.521569,
         "alpha": 1.0,
         "rgbaArray": [
-          0.796078,
-          0.835294,
-          0.882353,
+          0.839216,
+          0.737255,
+          0.521569,
           1.0
         ]
       },
       "roadPrimary": {
         "token": "map/road-primary",
-        "hex": "#FFFFFF",
-        "hexRgb": "#FFFFFF",
-        "r": 1.0,
-        "g": 1.0,
-        "b": 1.0,
+        "hex": "#FDF6E3",
+        "hexRgb": "#FDF6E3",
+        "r": 0.992157,
+        "g": 0.964706,
+        "b": 0.890196,
         "alpha": 1.0,
         "rgbaArray": [
-          1.0,
-          1.0,
-          1.0,
+          0.992157,
+          0.964706,
+          0.890196,
           1.0
         ]
       },
       "roadPrimaryCasing": {
         "token": "map/road-primary-casing",
-        "hex": "#D3DCE6",
-        "hexRgb": "#D3DCE6",
-        "r": 0.827451,
-        "g": 0.862745,
-        "b": 0.901961,
+        "hex": "#DDD3BC",
+        "hexRgb": "#DDD3BC",
+        "r": 0.866667,
+        "g": 0.827451,
+        "b": 0.737255,
         "alpha": 1.0,
         "rgbaArray": [
+          0.866667,
           0.827451,
-          0.862745,
-          0.901961,
+          0.737255,
           1.0
         ]
       },
@@ -306,31 +471,31 @@
       },
       "roadCasing": {
         "token": "map/road-casing",
-        "hex": "#D8E0EA",
-        "hexRgb": "#D8E0EA",
-        "r": 0.847059,
-        "g": 0.878431,
-        "b": 0.917647,
+        "hex": "#D5D2C9",
+        "hexRgb": "#D5D2C9",
+        "r": 0.835294,
+        "g": 0.823529,
+        "b": 0.788235,
         "alpha": 1.0,
         "rgbaArray": [
-          0.847059,
-          0.878431,
-          0.917647,
+          0.835294,
+          0.823529,
+          0.788235,
           1.0
         ]
       },
       "roadMinor": {
         "token": "map/road-minor",
-        "hex": "#FAFBFD",
-        "hexRgb": "#FAFBFD",
+        "hex": "#FAF9F6",
+        "hexRgb": "#FAF9F6",
         "r": 0.980392,
-        "g": 0.984314,
-        "b": 0.992157,
+        "g": 0.976471,
+        "b": 0.964706,
         "alpha": 1.0,
         "rgbaArray": [
           0.980392,
-          0.984314,
-          0.992157,
+          0.976471,
+          0.964706,
           1.0
         ]
       },
@@ -351,47 +516,47 @@
       },
       "roadService": {
         "token": "map/road-service",
-        "hex": "#F5F7FABF",
-        "hexRgb": "#F5F7FA",
-        "r": 0.960784,
-        "g": 0.968627,
-        "b": 0.980392,
+        "hex": "#F3F1ECBF",
+        "hexRgb": "#F3F1EC",
+        "r": 0.952941,
+        "g": 0.945098,
+        "b": 0.92549,
         "alpha": 0.74902,
         "rgbaArray": [
-          0.960784,
-          0.968627,
-          0.980392,
+          0.952941,
+          0.945098,
+          0.92549,
           0.74902
         ]
       },
       "path": {
         "token": "map/path",
-        "hex": "#9CA8B8",
-        "hexRgb": "#9CA8B8",
-        "r": 0.611765,
-        "g": 0.658824,
-        "b": 0.721569,
+        "hex": "#B8AEA0",
+        "hexRgb": "#B8AEA0",
+        "r": 0.721569,
+        "g": 0.682353,
+        "b": 0.627451,
         "alpha": 1.0,
         "rgbaArray": [
-          0.611765,
-          0.658824,
           0.721569,
+          0.682353,
+          0.627451,
           1.0
         ]
       },
       "cycleway": {
         "token": "map/cycleway",
-        "hex": "#0E7A55D9",
+        "hex": "#0E7A55E6",
         "hexRgb": "#0E7A55",
         "r": 0.054902,
         "g": 0.478431,
         "b": 0.333333,
-        "alpha": 0.85098,
+        "alpha": 0.901961,
         "rgbaArray": [
           0.054902,
           0.478431,
           0.333333,
-          0.85098
+          0.901961
         ]
       },
       "rail": {
@@ -422,6 +587,66 @@
           0.74902,
           0.807843,
           1.0
+        ]
+      },
+      "bridgeShadow": {
+        "token": "map/bridge-shadow",
+        "hex": "#00000024",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.141176,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.141176
+        ]
+      },
+      "lightSun": {
+        "token": "map/light-sun",
+        "hex": "#FFF3DC",
+        "hexRgb": "#FFF3DC",
+        "r": 1.0,
+        "g": 0.952941,
+        "b": 0.862745,
+        "alpha": 1.0,
+        "rgbaArray": [
+          1.0,
+          0.952941,
+          0.862745,
+          1.0
+        ]
+      },
+      "reliefTerrace": {
+        "token": "map/relief-terrace",
+        "hex": "#E6E1D5",
+        "hexRgb": "#E6E1D5",
+        "r": 0.901961,
+        "g": 0.882353,
+        "b": 0.835294,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.901961,
+          0.882353,
+          0.835294,
+          1.0
+        ]
+      },
+      "skyHorizonTop": {
+        "token": "map/sky-horizon-top",
+        "hex": "#EAF0F8D9",
+        "hexRgb": "#EAF0F8",
+        "r": 0.917647,
+        "g": 0.941176,
+        "b": 0.972549,
+        "alpha": 0.85098,
+        "rgbaArray": [
+          0.917647,
+          0.941176,
+          0.972549,
+          0.85098
         ]
       },
       "contour": {
@@ -531,17 +756,17 @@
       },
       "frontierStroke": {
         "token": "map/frontier-stroke",
-        "hex": "#D9531EEB",
+        "hex": "#D9531EDB",
         "hexRgb": "#D9531E",
         "r": 0.85098,
         "g": 0.32549,
         "b": 0.117647,
-        "alpha": 0.921569,
+        "alpha": 0.858824,
         "rgbaArray": [
           0.85098,
           0.32549,
           0.117647,
-          0.921569
+          0.858824
         ]
       },
       "frontierHalo": {
@@ -727,22 +952,92 @@
       "hexInteriorOpacity": 0.0,
       "routeWidth": 5.5,
       "routeCasingWidth": 10.0,
-      "routeSolid": true
+      "routeSolid": true,
+      "frontierWidthZ10": 0.7,
+      "frontierWidthZ12": 0.9,
+      "frontierWidthZ14": 1.1,
+      "frontierWidthZ15": 1.25,
+      "frontierWidthZ17": 1.4,
+      "hexFacetWidthMin": 0.38,
+      "hexFacetWidthMax": 0.5,
+      "hexFacetMinZoom": 13.5,
+      "hexFacetOpacity": 0.075,
+      "frontierMiterLimit": 2.05
     },
     "atlas-dark": {
       "fog": {
         "token": "map/fog",
-        "hex": "#04060AC2",
-        "hexRgb": "#04060A",
-        "r": 0.015686,
-        "g": 0.023529,
-        "b": 0.039216,
-        "alpha": 0.760784,
+        "hex": "#0509148A",
+        "hexRgb": "#050914",
+        "r": 0.019608,
+        "g": 0.035294,
+        "b": 0.078431,
+        "alpha": 0.541176,
         "rgbaArray": [
-          0.015686,
-          0.023529,
-          0.039216,
-          0.760784
+          0.019608,
+          0.035294,
+          0.078431,
+          0.541176
+        ]
+      },
+      "fogCloudMacro": {
+        "token": "map/fog-cloud-macro",
+        "hex": "#1E2C4A3D",
+        "hexRgb": "#1E2C4A",
+        "r": 0.117647,
+        "g": 0.172549,
+        "b": 0.290196,
+        "alpha": 0.239216,
+        "rgbaArray": [
+          0.117647,
+          0.172549,
+          0.290196,
+          0.239216
+        ]
+      },
+      "fogCloudWisp": {
+        "token": "map/fog-cloud-wisp",
+        "hex": "#2E426B24",
+        "hexRgb": "#2E426B",
+        "r": 0.180392,
+        "g": 0.258824,
+        "b": 0.419608,
+        "alpha": 0.141176,
+        "rgbaArray": [
+          0.180392,
+          0.258824,
+          0.419608,
+          0.141176
+        ]
+      },
+      "fogCloudRim": {
+        "token": "map/fog-cloud-rim",
+        "hex": "#16233D42",
+        "hexRgb": "#16233D",
+        "r": 0.086275,
+        "g": 0.137255,
+        "b": 0.239216,
+        "alpha": 0.258824,
+        "rgbaArray": [
+          0.086275,
+          0.137255,
+          0.239216,
+          0.258824
+        ]
+      },
+      "fogFrontierBloom": {
+        "token": "map/fog-frontier-bloom",
+        "hex": "#2DD4BF33",
+        "hexRgb": "#2DD4BF",
+        "r": 0.176471,
+        "g": 0.831373,
+        "b": 0.74902,
+        "alpha": 0.2,
+        "rgbaArray": [
+          0.176471,
+          0.831373,
+          0.74902,
+          0.2
         ]
       },
       "privacyZone": {
@@ -792,91 +1087,106 @@
       },
       "ground": {
         "token": "map/ground",
-        "hex": "#0E121A",
-        "hexRgb": "#0E121A",
-        "r": 0.054902,
+        "hex": "#0D121D",
+        "hexRgb": "#0D121D",
+        "r": 0.05098,
         "g": 0.070588,
-        "b": 0.101961,
+        "b": 0.113725,
         "alpha": 1.0,
         "rgbaArray": [
-          0.054902,
+          0.05098,
           0.070588,
-          0.101961,
+          0.113725,
           1.0
         ]
       },
       "landuseResidential": {
         "token": "map/landuse-residential",
-        "hex": "#111620",
-        "hexRgb": "#111620",
+        "hex": "#111726",
+        "hexRgb": "#111726",
         "r": 0.066667,
-        "g": 0.086275,
-        "b": 0.12549,
+        "g": 0.090196,
+        "b": 0.14902,
         "alpha": 1.0,
         "rgbaArray": [
           0.066667,
-          0.086275,
-          0.12549,
+          0.090196,
+          0.14902,
           1.0
         ]
       },
       "landuseIndustrial": {
         "token": "map/landuse-industrial",
-        "hex": "#10141D",
-        "hexRgb": "#10141D",
-        "r": 0.062745,
+        "hex": "#0F1420",
+        "hexRgb": "#0F1420",
+        "r": 0.058824,
         "g": 0.078431,
-        "b": 0.113725,
+        "b": 0.12549,
         "alpha": 1.0,
         "rgbaArray": [
-          0.062745,
+          0.058824,
           0.078431,
-          0.113725,
+          0.12549,
           1.0
         ]
       },
       "forest": {
         "token": "map/forest",
-        "hex": "#0F1C18",
-        "hexRgb": "#0F1C18",
-        "r": 0.058824,
-        "g": 0.109804,
-        "b": 0.094118,
+        "hex": "#0D1F1A",
+        "hexRgb": "#0D1F1A",
+        "r": 0.05098,
+        "g": 0.121569,
+        "b": 0.101961,
         "alpha": 1.0,
         "rgbaArray": [
-          0.058824,
-          0.109804,
-          0.094118,
+          0.05098,
+          0.121569,
+          0.101961,
           1.0
+        ]
+      },
+      "forestOutline": {
+        "token": "map/forest-outline",
+        "hex": "#1D3B3247",
+        "hexRgb": "#1D3B32",
+        "r": 0.113725,
+        "g": 0.231373,
+        "b": 0.196078,
+        "alpha": 0.278431,
+        "rgbaArray": [
+          0.113725,
+          0.231373,
+          0.196078,
+          0.278431
         ]
       },
       "park": {
         "token": "map/park",
-        "hex": "#12211D",
-        "hexRgb": "#12211D",
+        "hex": "#122721",
+        "hexRgb": "#122721",
         "r": 0.070588,
-        "g": 0.129412,
-        "b": 0.113725,
+        "g": 0.152941,
+        "b": 0.129412,
         "alpha": 1.0,
         "rgbaArray": [
           0.070588,
+          0.152941,
           0.129412,
-          0.113725,
           1.0
         ]
       },
       "grass": {
         "token": "map/grass",
-        "hex": "#13241F",
-        "hexRgb": "#13241F",
-        "r": 0.07451,
-        "g": 0.141176,
-        "b": 0.121569,
+        "hex": "#142922",
+        "hexRgb": "#142922",
+        "r": 0.078431,
+        "g": 0.160784,
+        "b": 0.133333,
         "alpha": 1.0,
         "rgbaArray": [
-          0.07451,
-          0.141176,
-          0.121569,
+          0.078431,
+          0.160784,
+          0.133333,
           1.0
         ]
       },
@@ -897,166 +1207,256 @@
       },
       "water": {
         "token": "map/water",
-        "hex": "#0D1C2E",
-        "hexRgb": "#0D1C2E",
-        "r": 0.05098,
-        "g": 0.109804,
-        "b": 0.180392,
+        "hex": "#0C2038",
+        "hexRgb": "#0C2038",
+        "r": 0.047059,
+        "g": 0.12549,
+        "b": 0.219608,
         "alpha": 1.0,
         "rgbaArray": [
-          0.05098,
-          0.109804,
-          0.180392,
+          0.047059,
+          0.12549,
+          0.219608,
           1.0
         ]
       },
       "waterStroke": {
         "token": "map/water-stroke",
-        "hex": "#1B3654",
-        "hexRgb": "#1B3654",
-        "r": 0.105882,
-        "g": 0.211765,
-        "b": 0.329412,
+        "hex": "#245180",
+        "hexRgb": "#245180",
+        "r": 0.141176,
+        "g": 0.317647,
+        "b": 0.501961,
         "alpha": 1.0,
         "rgbaArray": [
-          0.105882,
-          0.211765,
-          0.329412,
+          0.141176,
+          0.317647,
+          0.501961,
           1.0
+        ]
+      },
+      "waterShallowRim": {
+        "token": "map/water-shallow-rim",
+        "hex": "#183B637A",
+        "hexRgb": "#183B63",
+        "r": 0.094118,
+        "g": 0.231373,
+        "b": 0.388235,
+        "alpha": 0.478431,
+        "rgbaArray": [
+          0.094118,
+          0.231373,
+          0.388235,
+          0.478431
+        ]
+      },
+      "waterDepthShadow": {
+        "token": "map/water-depth-shadow",
+        "hex": "#06132652",
+        "hexRgb": "#061326",
+        "r": 0.023529,
+        "g": 0.07451,
+        "b": 0.14902,
+        "alpha": 0.321569,
+        "rgbaArray": [
+          0.023529,
+          0.07451,
+          0.14902,
+          0.321569
         ]
       },
       "building": {
         "token": "map/building",
-        "hex": "#161C27",
-        "hexRgb": "#161C27",
+        "hex": "#1C263A",
+        "hexRgb": "#1C263A",
+        "r": 0.109804,
+        "g": 0.14902,
+        "b": 0.227451,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.109804,
+          0.14902,
+          0.227451,
+          1.0
+        ]
+      },
+      "buildingLow": {
+        "token": "map/building-low",
+        "hex": "#161E2E",
+        "hexRgb": "#161E2E",
         "r": 0.086275,
-        "g": 0.109804,
-        "b": 0.152941,
+        "g": 0.117647,
+        "b": 0.180392,
         "alpha": 1.0,
         "rgbaArray": [
           0.086275,
-          0.109804,
-          0.152941,
+          0.117647,
+          0.180392,
           1.0
+        ]
+      },
+      "buildingMid": {
+        "token": "map/building-mid",
+        "hex": "#1C263A",
+        "hexRgb": "#1C263A",
+        "r": 0.109804,
+        "g": 0.14902,
+        "b": 0.227451,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.109804,
+          0.14902,
+          0.227451,
+          1.0
+        ]
+      },
+      "buildingHigh": {
+        "token": "map/building-high",
+        "hex": "#25324B",
+        "hexRgb": "#25324B",
+        "r": 0.145098,
+        "g": 0.196078,
+        "b": 0.294118,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.145098,
+          0.196078,
+          0.294118,
+          1.0
+        ]
+      },
+      "buildingShadow": {
+        "token": "map/building-shadow",
+        "hex": "#02040961",
+        "hexRgb": "#020409",
+        "r": 0.007843,
+        "g": 0.015686,
+        "b": 0.035294,
+        "alpha": 0.380392,
+        "rgbaArray": [
+          0.007843,
+          0.015686,
+          0.035294,
+          0.380392
         ]
       },
       "buildingOutline": {
         "token": "map/building-outline",
-        "hex": "#263042A6",
-        "hexRgb": "#263042",
-        "r": 0.14902,
-        "g": 0.188235,
-        "b": 0.258824,
+        "hex": "#2E3D59A6",
+        "hexRgb": "#2E3D59",
+        "r": 0.180392,
+        "g": 0.239216,
+        "b": 0.34902,
         "alpha": 0.65098,
         "rgbaArray": [
-          0.14902,
-          0.188235,
-          0.258824,
+          0.180392,
+          0.239216,
+          0.34902,
           0.65098
         ]
       },
       "roadMotorway": {
         "token": "map/road-motorway",
-        "hex": "#2E384D",
-        "hexRgb": "#2E384D",
-        "r": 0.180392,
-        "g": 0.219608,
-        "b": 0.301961,
+        "hex": "#33415C",
+        "hexRgb": "#33415C",
+        "r": 0.2,
+        "g": 0.254902,
+        "b": 0.360784,
         "alpha": 1.0,
         "rgbaArray": [
-          0.180392,
-          0.219608,
-          0.301961,
+          0.2,
+          0.254902,
+          0.360784,
           1.0
         ]
       },
       "roadMotorwayCasing": {
         "token": "map/road-motorway-casing",
-        "hex": "#0B0F17",
-        "hexRgb": "#0B0F17",
-        "r": 0.043137,
-        "g": 0.058824,
-        "b": 0.090196,
+        "hex": "#080C15",
+        "hexRgb": "#080C15",
+        "r": 0.031373,
+        "g": 0.047059,
+        "b": 0.082353,
         "alpha": 1.0,
         "rgbaArray": [
-          0.043137,
-          0.058824,
-          0.090196,
+          0.031373,
+          0.047059,
+          0.082353,
           1.0
         ]
       },
       "roadPrimary": {
         "token": "map/road-primary",
-        "hex": "#2A3447",
-        "hexRgb": "#2A3447",
-        "r": 0.164706,
+        "hex": "#28344B",
+        "hexRgb": "#28344B",
+        "r": 0.156863,
         "g": 0.203922,
-        "b": 0.278431,
+        "b": 0.294118,
         "alpha": 1.0,
         "rgbaArray": [
-          0.164706,
+          0.156863,
           0.203922,
-          0.278431,
+          0.294118,
           1.0
         ]
       },
       "roadPrimaryCasing": {
         "token": "map/road-primary-casing",
-        "hex": "#090B10",
-        "hexRgb": "#090B10",
-        "r": 0.035294,
-        "g": 0.043137,
-        "b": 0.062745,
+        "hex": "#0A0E18",
+        "hexRgb": "#0A0E18",
+        "r": 0.039216,
+        "g": 0.054902,
+        "b": 0.094118,
         "alpha": 1.0,
         "rgbaArray": [
-          0.035294,
-          0.043137,
-          0.062745,
+          0.039216,
+          0.054902,
+          0.094118,
           1.0
         ]
       },
       "roadFill": {
         "token": "map/road-fill",
-        "hex": "#252D3D",
-        "hexRgb": "#252D3D",
-        "r": 0.145098,
-        "g": 0.176471,
-        "b": 0.239216,
+        "hex": "#212C40",
+        "hexRgb": "#212C40",
+        "r": 0.129412,
+        "g": 0.172549,
+        "b": 0.25098,
         "alpha": 1.0,
         "rgbaArray": [
-          0.145098,
-          0.176471,
-          0.239216,
+          0.129412,
+          0.172549,
+          0.25098,
           1.0
         ]
       },
       "roadCasing": {
         "token": "map/road-casing",
-        "hex": "#090B10",
-        "hexRgb": "#090B10",
-        "r": 0.035294,
-        "g": 0.043137,
-        "b": 0.062745,
+        "hex": "#0C111C",
+        "hexRgb": "#0C111C",
+        "r": 0.047059,
+        "g": 0.066667,
+        "b": 0.109804,
         "alpha": 1.0,
         "rgbaArray": [
-          0.035294,
-          0.043137,
-          0.062745,
+          0.047059,
+          0.066667,
+          0.109804,
           1.0
         ]
       },
       "roadMinor": {
         "token": "map/road-minor",
-        "hex": "#1A202D",
-        "hexRgb": "#1A202D",
-        "r": 0.101961,
+        "hex": "#182030",
+        "hexRgb": "#182030",
+        "r": 0.094118,
         "g": 0.12549,
-        "b": 0.176471,
+        "b": 0.188235,
         "alpha": 1.0,
         "rgbaArray": [
-          0.101961,
+          0.094118,
           0.12549,
-          0.176471,
+          0.188235,
           1.0
         ]
       },
@@ -1077,47 +1477,47 @@
       },
       "roadService": {
         "token": "map/road-service",
-        "hex": "#151A26B0",
-        "hexRgb": "#151A26",
-        "r": 0.082353,
+        "hex": "#131A28B0",
+        "hexRgb": "#131A28",
+        "r": 0.07451,
         "g": 0.101961,
-        "b": 0.14902,
+        "b": 0.156863,
         "alpha": 0.690196,
         "rgbaArray": [
-          0.082353,
+          0.07451,
           0.101961,
-          0.14902,
+          0.156863,
           0.690196
         ]
       },
       "path": {
         "token": "map/path",
-        "hex": "#2C3A48",
-        "hexRgb": "#2C3A48",
-        "r": 0.172549,
-        "g": 0.227451,
-        "b": 0.282353,
+        "hex": "#2E4152",
+        "hexRgb": "#2E4152",
+        "r": 0.180392,
+        "g": 0.254902,
+        "b": 0.321569,
         "alpha": 1.0,
         "rgbaArray": [
-          0.172549,
-          0.227451,
-          0.282353,
+          0.180392,
+          0.254902,
+          0.321569,
           1.0
         ]
       },
       "cycleway": {
         "token": "map/cycleway",
-        "hex": "#2DD4BFB3",
+        "hex": "#2DD4BFC7",
         "hexRgb": "#2DD4BF",
         "r": 0.176471,
         "g": 0.831373,
         "b": 0.74902,
-        "alpha": 0.701961,
+        "alpha": 0.780392,
         "rgbaArray": [
           0.176471,
           0.831373,
           0.74902,
-          0.701961
+          0.780392
         ]
       },
       "rail": {
@@ -1148,6 +1548,66 @@
           0.031373,
           0.054902,
           1.0
+        ]
+      },
+      "bridgeShadow": {
+        "token": "map/bridge-shadow",
+        "hex": "#00000052",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.321569,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.321569
+        ]
+      },
+      "lightSun": {
+        "token": "map/light-sun",
+        "hex": "#8AB4F8",
+        "hexRgb": "#8AB4F8",
+        "r": 0.541176,
+        "g": 0.705882,
+        "b": 0.972549,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.541176,
+          0.705882,
+          0.972549,
+          1.0
+        ]
+      },
+      "reliefTerrace": {
+        "token": "map/relief-terrace",
+        "hex": "#182336",
+        "hexRgb": "#182336",
+        "r": 0.094118,
+        "g": 0.137255,
+        "b": 0.211765,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.094118,
+          0.137255,
+          0.211765,
+          1.0
+        ]
+      },
+      "skyHorizonTop": {
+        "token": "map/sky-horizon-top",
+        "hex": "#0B1324EB",
+        "hexRgb": "#0B1324",
+        "r": 0.043137,
+        "g": 0.07451,
+        "b": 0.141176,
+        "alpha": 0.921569,
+        "rgbaArray": [
+          0.043137,
+          0.07451,
+          0.141176,
+          0.921569
         ]
       },
       "contour": {
@@ -1257,17 +1717,17 @@
       },
       "frontierStroke": {
         "token": "map/frontier-stroke",
-        "hex": "#2DD4BFE6",
+        "hex": "#2DD4BFE0",
         "hexRgb": "#2DD4BF",
         "r": 0.176471,
         "g": 0.831373,
         "b": 0.74902,
-        "alpha": 0.901961,
+        "alpha": 0.878431,
         "rgbaArray": [
           0.176471,
           0.831373,
           0.74902,
-          0.901961
+          0.878431
         ]
       },
       "frontierHalo": {
@@ -1453,7 +1913,17 @@
       "hexInteriorOpacity": 0.0,
       "routeWidth": 5.5,
       "routeCasingWidth": 10.0,
-      "routeSolid": true
+      "routeSolid": true,
+      "frontierWidthZ10": 0.7,
+      "frontierWidthZ12": 0.9,
+      "frontierWidthZ14": 1.1,
+      "frontierWidthZ15": 1.25,
+      "frontierWidthZ17": 1.4,
+      "hexFacetWidthMin": 0.38,
+      "hexFacetWidthMax": 0.5,
+      "hexFacetMinZoom": 13.5,
+      "hexFacetOpacity": 0.075,
+      "frontierMiterLimit": 2.05
     },
     "sunlight-hud": {
       "fog": {
@@ -1469,6 +1939,66 @@
           0.862745,
           0.901961,
           0.580392
+        ]
+      },
+      "fogCloudMacro": {
+        "token": "map/fog-cloud-macro",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "fogCloudWisp": {
+        "token": "map/fog-cloud-wisp",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "fogCloudRim": {
+        "token": "map/fog-cloud-rim",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "fogFrontierBloom": {
+        "token": "map/fog-frontier-bloom",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
         ]
       },
       "privacyZone": {
@@ -1518,62 +2048,77 @@
       },
       "ground": {
         "token": "map/ground",
-        "hex": "#F7F8FA",
-        "hexRgb": "#F7F8FA",
-        "r": 0.968627,
-        "g": 0.972549,
-        "b": 0.980392,
+        "hex": "#FFFFFF",
+        "hexRgb": "#FFFFFF",
+        "r": 1.0,
+        "g": 1.0,
+        "b": 1.0,
         "alpha": 1.0,
         "rgbaArray": [
-          0.968627,
-          0.972549,
-          0.980392,
+          1.0,
+          1.0,
+          1.0,
           1.0
         ]
       },
       "landuseResidential": {
         "token": "map/landuse-residential",
-        "hex": "#EFF2F6",
-        "hexRgb": "#EFF2F6",
-        "r": 0.937255,
-        "g": 0.94902,
-        "b": 0.964706,
+        "hex": "#F4F6F9",
+        "hexRgb": "#F4F6F9",
+        "r": 0.956863,
+        "g": 0.964706,
+        "b": 0.976471,
         "alpha": 1.0,
         "rgbaArray": [
-          0.937255,
-          0.94902,
+          0.956863,
           0.964706,
+          0.976471,
           1.0
         ]
       },
       "landuseIndustrial": {
         "token": "map/landuse-industrial",
-        "hex": "#E8ECF2",
-        "hexRgb": "#E8ECF2",
-        "r": 0.909804,
-        "g": 0.92549,
-        "b": 0.94902,
+        "hex": "#EDF0F5",
+        "hexRgb": "#EDF0F5",
+        "r": 0.929412,
+        "g": 0.941176,
+        "b": 0.960784,
         "alpha": 1.0,
         "rgbaArray": [
-          0.909804,
-          0.92549,
-          0.94902,
+          0.929412,
+          0.941176,
+          0.960784,
           1.0
         ]
       },
       "forest": {
         "token": "map/forest",
-        "hex": "#C8DFC9",
-        "hexRgb": "#C8DFC9",
-        "r": 0.784314,
-        "g": 0.87451,
-        "b": 0.788235,
+        "hex": "#CBE0CC",
+        "hexRgb": "#CBE0CC",
+        "r": 0.796078,
+        "g": 0.878431,
+        "b": 0.8,
         "alpha": 1.0,
         "rgbaArray": [
-          0.784314,
-          0.87451,
-          0.788235,
+          0.796078,
+          0.878431,
+          0.8,
           1.0
+        ]
+      },
+      "forestOutline": {
+        "token": "map/forest-outline",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
         ]
       },
       "park": {
@@ -1593,16 +2138,16 @@
       },
       "grass": {
         "token": "map/grass",
-        "hex": "#E2F0E2",
-        "hexRgb": "#E2F0E2",
-        "r": 0.886275,
-        "g": 0.941176,
-        "b": 0.886275,
+        "hex": "#E5F1E5",
+        "hexRgb": "#E5F1E5",
+        "r": 0.898039,
+        "g": 0.945098,
+        "b": 0.898039,
         "alpha": 1.0,
         "rgbaArray": [
-          0.886275,
-          0.941176,
-          0.886275,
+          0.898039,
+          0.945098,
+          0.898039,
           1.0
         ]
       },
@@ -1651,6 +2196,36 @@
           1.0
         ]
       },
+      "waterShallowRim": {
+        "token": "map/water-shallow-rim",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "waterDepthShadow": {
+        "token": "map/water-depth-shadow",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
       "building": {
         "token": "map/building",
         "hex": "#D8DFE8",
@@ -1664,6 +2239,66 @@
           0.87451,
           0.909804,
           1.0
+        ]
+      },
+      "buildingLow": {
+        "token": "map/building-low",
+        "hex": "#D8DFE8",
+        "hexRgb": "#D8DFE8",
+        "r": 0.847059,
+        "g": 0.87451,
+        "b": 0.909804,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.847059,
+          0.87451,
+          0.909804,
+          1.0
+        ]
+      },
+      "buildingMid": {
+        "token": "map/building-mid",
+        "hex": "#D8DFE8",
+        "hexRgb": "#D8DFE8",
+        "r": 0.847059,
+        "g": 0.87451,
+        "b": 0.909804,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.847059,
+          0.87451,
+          0.909804,
+          1.0
+        ]
+      },
+      "buildingHigh": {
+        "token": "map/building-high",
+        "hex": "#D8DFE8",
+        "hexRgb": "#D8DFE8",
+        "r": 0.847059,
+        "g": 0.87451,
+        "b": 0.909804,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.847059,
+          0.87451,
+          0.909804,
+          1.0
+        ]
+      },
+      "buildingShadow": {
+        "token": "map/building-shadow",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
         ]
       },
       "buildingOutline": {
@@ -1818,31 +2453,31 @@
       },
       "path": {
         "token": "map/path",
-        "hex": "#6B7280",
-        "hexRgb": "#6B7280",
-        "r": 0.419608,
-        "g": 0.447059,
-        "b": 0.501961,
+        "hex": "#7C8798",
+        "hexRgb": "#7C8798",
+        "r": 0.486275,
+        "g": 0.529412,
+        "b": 0.596078,
         "alpha": 1.0,
         "rgbaArray": [
-          0.419608,
-          0.447059,
-          0.501961,
+          0.486275,
+          0.529412,
+          0.596078,
           1.0
         ]
       },
       "cycleway": {
         "token": "map/cycleway",
-        "hex": "#004D33",
-        "hexRgb": "#004D33",
-        "r": 0.0,
-        "g": 0.301961,
-        "b": 0.2,
+        "hex": "#0B6B46",
+        "hexRgb": "#0B6B46",
+        "r": 0.043137,
+        "g": 0.419608,
+        "b": 0.27451,
         "alpha": 1.0,
         "rgbaArray": [
-          0.0,
-          0.301961,
-          0.2,
+          0.043137,
+          0.419608,
+          0.27451,
           1.0
         ]
       },
@@ -1874,6 +2509,66 @@
           0.454902,
           0.545098,
           1.0
+        ]
+      },
+      "bridgeShadow": {
+        "token": "map/bridge-shadow",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "lightSun": {
+        "token": "map/light-sun",
+        "hex": "#FFFFFF",
+        "hexRgb": "#FFFFFF",
+        "r": 1.0,
+        "g": 1.0,
+        "b": 1.0,
+        "alpha": 1.0,
+        "rgbaArray": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "reliefTerrace": {
+        "token": "map/relief-terrace",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "skyHorizonTop": {
+        "token": "map/sky-horizon-top",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
         ]
       },
       "contour": {
@@ -2179,7 +2874,17 @@
       "hexInteriorOpacity": 0.0,
       "routeWidth": 5.5,
       "routeCasingWidth": 10.0,
-      "routeSolid": true
+      "routeSolid": true,
+      "frontierWidthZ10": 1.35,
+      "frontierWidthZ12": 1.45,
+      "frontierWidthZ14": 1.55,
+      "frontierWidthZ15": 1.65,
+      "frontierWidthZ17": 1.75,
+      "hexFacetWidthMin": 0.38,
+      "hexFacetWidthMax": 0.5,
+      "hexFacetMinZoom": 13.5,
+      "hexFacetOpacity": 0.0,
+      "frontierMiterLimit": 2.05
     }
   },
   "presets": {
@@ -2187,17 +2892,77 @@
       "atlas-light": {
         "fog": {
           "token": "map/fog",
-          "hex": "#CFD8E4A3",
-          "hexRgb": "#CFD8E4",
-          "r": 0.811765,
-          "g": 0.847059,
-          "b": 0.894118,
-          "alpha": 0.639216,
+          "hex": "#DDE6F27A",
+          "hexRgb": "#DDE6F2",
+          "r": 0.866667,
+          "g": 0.901961,
+          "b": 0.94902,
+          "alpha": 0.478431,
           "rgbaArray": [
-            0.811765,
-            0.847059,
-            0.894118,
-            0.639216
+            0.866667,
+            0.901961,
+            0.94902,
+            0.478431
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#FFFFFF4D",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 0.301961,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            0.301961
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#F4F8FD2E",
+          "hexRgb": "#F4F8FD",
+          "r": 0.956863,
+          "g": 0.972549,
+          "b": 0.992157,
+          "alpha": 0.180392,
+          "rgbaArray": [
+            0.956863,
+            0.972549,
+            0.992157,
+            0.180392
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#FFFFFF38",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 0.219608,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            0.219608
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#E05A2224",
+          "hexRgb": "#E05A22",
+          "r": 0.878431,
+          "g": 0.352941,
+          "b": 0.133333,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.878431,
+            0.352941,
+            0.133333,
+            0.141176
           ]
         },
         "privacyZone": {
@@ -2247,91 +3012,106 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#F2F4F7",
-          "hexRgb": "#F2F4F7",
-          "r": 0.94902,
-          "g": 0.956863,
-          "b": 0.968627,
+          "hex": "#F5F3EE",
+          "hexRgb": "#F5F3EE",
+          "r": 0.960784,
+          "g": 0.952941,
+          "b": 0.933333,
           "alpha": 1.0,
           "rgbaArray": [
-            0.94902,
-            0.956863,
-            0.968627,
+            0.960784,
+            0.952941,
+            0.933333,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#EAEEF3",
-          "hexRgb": "#EAEEF3",
-          "r": 0.917647,
-          "g": 0.933333,
-          "b": 0.952941,
+          "hex": "#EEEBE4",
+          "hexRgb": "#EEEBE4",
+          "r": 0.933333,
+          "g": 0.921569,
+          "b": 0.894118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.917647,
             0.933333,
-            0.952941,
+            0.921569,
+            0.894118,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#E5E9F0",
-          "hexRgb": "#E5E9F0",
-          "r": 0.898039,
-          "g": 0.913725,
-          "b": 0.941176,
+          "hex": "#E7E5DF",
+          "hexRgb": "#E7E5DF",
+          "r": 0.905882,
+          "g": 0.898039,
+          "b": 0.87451,
           "alpha": 1.0,
           "rgbaArray": [
+            0.905882,
             0.898039,
-            0.913725,
-            0.941176,
+            0.87451,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#CBE2D1",
-          "hexRgb": "#CBE2D1",
-          "r": 0.796078,
-          "g": 0.886275,
-          "b": 0.819608,
+          "hex": "#B8D8BD",
+          "hexRgb": "#B8D8BD",
+          "r": 0.721569,
+          "g": 0.847059,
+          "b": 0.741176,
           "alpha": 1.0,
           "rgbaArray": [
-            0.796078,
-            0.886275,
-            0.819608,
+            0.721569,
+            0.847059,
+            0.741176,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#9EC4A638",
+          "hexRgb": "#9EC4A6",
+          "r": 0.619608,
+          "g": 0.768627,
+          "b": 0.65098,
+          "alpha": 0.219608,
+          "rgbaArray": [
+            0.619608,
+            0.768627,
+            0.65098,
+            0.219608
           ]
         },
         "park": {
           "token": "map/park",
-          "hex": "#DCECE0",
-          "hexRgb": "#DCECE0",
-          "r": 0.862745,
-          "g": 0.92549,
-          "b": 0.878431,
+          "hex": "#D1E8D3",
+          "hexRgb": "#D1E8D3",
+          "r": 0.819608,
+          "g": 0.909804,
+          "b": 0.827451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.862745,
-            0.92549,
-            0.878431,
+            0.819608,
+            0.909804,
+            0.827451,
             1.0
           ]
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#E3F0E5",
-          "hexRgb": "#E3F0E5",
-          "r": 0.890196,
+          "hex": "#E2F0DC",
+          "hexRgb": "#E2F0DC",
+          "r": 0.886275,
           "g": 0.941176,
-          "b": 0.898039,
+          "b": 0.862745,
           "alpha": 1.0,
           "rgbaArray": [
-            0.890196,
+            0.886275,
             0.941176,
-            0.898039,
+            0.862745,
             1.0
           ]
         },
@@ -2352,121 +3132,211 @@
         },
         "water": {
           "token": "map/water",
-          "hex": "#C9DFF2",
-          "hexRgb": "#C9DFF2",
-          "r": 0.788235,
-          "g": 0.87451,
-          "b": 0.94902,
+          "hex": "#B2D5F0",
+          "hexRgb": "#B2D5F0",
+          "r": 0.698039,
+          "g": 0.835294,
+          "b": 0.941176,
           "alpha": 1.0,
           "rgbaArray": [
-            0.788235,
-            0.87451,
-            0.94902,
+            0.698039,
+            0.835294,
+            0.941176,
             1.0
           ]
         },
         "waterStroke": {
           "token": "map/water-stroke",
-          "hex": "#8DB4D8",
-          "hexRgb": "#8DB4D8",
-          "r": 0.552941,
-          "g": 0.705882,
-          "b": 0.847059,
+          "hex": "#7BA8CE",
+          "hexRgb": "#7BA8CE",
+          "r": 0.482353,
+          "g": 0.658824,
+          "b": 0.807843,
           "alpha": 1.0,
           "rgbaArray": [
-            0.552941,
-            0.705882,
-            0.847059,
+            0.482353,
+            0.658824,
+            0.807843,
             1.0
+          ]
+        },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#D4EAFB7A",
+          "hexRgb": "#D4EAFB",
+          "r": 0.831373,
+          "g": 0.917647,
+          "b": 0.984314,
+          "alpha": 0.478431,
+          "rgbaArray": [
+            0.831373,
+            0.917647,
+            0.984314,
+            0.478431
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#6D9AC23D",
+          "hexRgb": "#6D9AC2",
+          "r": 0.427451,
+          "g": 0.603922,
+          "b": 0.760784,
+          "alpha": 0.239216,
+          "rgbaArray": [
+            0.427451,
+            0.603922,
+            0.760784,
+            0.239216
           ]
         },
         "building": {
           "token": "map/building",
-          "hex": "#E3E8EF",
-          "hexRgb": "#E3E8EF",
-          "r": 0.890196,
-          "g": 0.909804,
-          "b": 0.937255,
+          "hex": "#E2DDD3",
+          "hexRgb": "#E2DDD3",
+          "r": 0.886275,
+          "g": 0.866667,
+          "b": 0.827451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.890196,
-            0.909804,
-            0.937255,
+            0.886275,
+            0.866667,
+            0.827451,
             1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#EAE5DA",
+          "hexRgb": "#EAE5DA",
+          "r": 0.917647,
+          "g": 0.898039,
+          "b": 0.854902,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.917647,
+            0.898039,
+            0.854902,
+            1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#E2DDD3",
+          "hexRgb": "#E2DDD3",
+          "r": 0.886275,
+          "g": 0.866667,
+          "b": 0.827451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.886275,
+            0.866667,
+            0.827451,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#F1EEE8",
+          "hexRgb": "#F1EEE8",
+          "r": 0.945098,
+          "g": 0.933333,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.945098,
+            0.933333,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#1A223017",
+          "hexRgb": "#1A2230",
+          "r": 0.101961,
+          "g": 0.133333,
+          "b": 0.188235,
+          "alpha": 0.090196,
+          "rgbaArray": [
+            0.101961,
+            0.133333,
+            0.188235,
+            0.090196
           ]
         },
         "buildingOutline": {
           "token": "map/building-outline",
-          "hex": "#CDD5E0",
-          "hexRgb": "#CDD5E0",
-          "r": 0.803922,
-          "g": 0.835294,
-          "b": 0.878431,
+          "hex": "#CFC9BC",
+          "hexRgb": "#CFC9BC",
+          "r": 0.811765,
+          "g": 0.788235,
+          "b": 0.737255,
           "alpha": 1.0,
           "rgbaArray": [
-            0.803922,
-            0.835294,
-            0.878431,
+            0.811765,
+            0.788235,
+            0.737255,
             1.0
           ]
         },
         "roadMotorway": {
           "token": "map/road-motorway",
-          "hex": "#FFFFFF",
-          "hexRgb": "#FFFFFF",
-          "r": 1.0,
-          "g": 1.0,
-          "b": 1.0,
+          "hex": "#F9E5B7",
+          "hexRgb": "#F9E5B7",
+          "r": 0.976471,
+          "g": 0.898039,
+          "b": 0.717647,
           "alpha": 1.0,
           "rgbaArray": [
-            1.0,
-            1.0,
-            1.0,
+            0.976471,
+            0.898039,
+            0.717647,
             1.0
           ]
         },
         "roadMotorwayCasing": {
           "token": "map/road-motorway-casing",
-          "hex": "#CBD5E1",
-          "hexRgb": "#CBD5E1",
-          "r": 0.796078,
-          "g": 0.835294,
-          "b": 0.882353,
+          "hex": "#D6BC85",
+          "hexRgb": "#D6BC85",
+          "r": 0.839216,
+          "g": 0.737255,
+          "b": 0.521569,
           "alpha": 1.0,
           "rgbaArray": [
-            0.796078,
-            0.835294,
-            0.882353,
+            0.839216,
+            0.737255,
+            0.521569,
             1.0
           ]
         },
         "roadPrimary": {
           "token": "map/road-primary",
-          "hex": "#FFFFFF",
-          "hexRgb": "#FFFFFF",
-          "r": 1.0,
-          "g": 1.0,
-          "b": 1.0,
+          "hex": "#FDF6E3",
+          "hexRgb": "#FDF6E3",
+          "r": 0.992157,
+          "g": 0.964706,
+          "b": 0.890196,
           "alpha": 1.0,
           "rgbaArray": [
-            1.0,
-            1.0,
-            1.0,
+            0.992157,
+            0.964706,
+            0.890196,
             1.0
           ]
         },
         "roadPrimaryCasing": {
           "token": "map/road-primary-casing",
-          "hex": "#D3DCE6",
-          "hexRgb": "#D3DCE6",
-          "r": 0.827451,
-          "g": 0.862745,
-          "b": 0.901961,
+          "hex": "#DDD3BC",
+          "hexRgb": "#DDD3BC",
+          "r": 0.866667,
+          "g": 0.827451,
+          "b": 0.737255,
           "alpha": 1.0,
           "rgbaArray": [
+            0.866667,
             0.827451,
-            0.862745,
-            0.901961,
+            0.737255,
             1.0
           ]
         },
@@ -2487,31 +3357,31 @@
         },
         "roadCasing": {
           "token": "map/road-casing",
-          "hex": "#D8E0EA",
-          "hexRgb": "#D8E0EA",
-          "r": 0.847059,
-          "g": 0.878431,
-          "b": 0.917647,
+          "hex": "#D5D2C9",
+          "hexRgb": "#D5D2C9",
+          "r": 0.835294,
+          "g": 0.823529,
+          "b": 0.788235,
           "alpha": 1.0,
           "rgbaArray": [
-            0.847059,
-            0.878431,
-            0.917647,
+            0.835294,
+            0.823529,
+            0.788235,
             1.0
           ]
         },
         "roadMinor": {
           "token": "map/road-minor",
-          "hex": "#FAFBFD",
-          "hexRgb": "#FAFBFD",
+          "hex": "#FAF9F6",
+          "hexRgb": "#FAF9F6",
           "r": 0.980392,
-          "g": 0.984314,
-          "b": 0.992157,
+          "g": 0.976471,
+          "b": 0.964706,
           "alpha": 1.0,
           "rgbaArray": [
             0.980392,
-            0.984314,
-            0.992157,
+            0.976471,
+            0.964706,
             1.0
           ]
         },
@@ -2532,47 +3402,47 @@
         },
         "roadService": {
           "token": "map/road-service",
-          "hex": "#F5F7FABF",
-          "hexRgb": "#F5F7FA",
-          "r": 0.960784,
-          "g": 0.968627,
-          "b": 0.980392,
+          "hex": "#F3F1ECBF",
+          "hexRgb": "#F3F1EC",
+          "r": 0.952941,
+          "g": 0.945098,
+          "b": 0.92549,
           "alpha": 0.74902,
           "rgbaArray": [
-            0.960784,
-            0.968627,
-            0.980392,
+            0.952941,
+            0.945098,
+            0.92549,
             0.74902
           ]
         },
         "path": {
           "token": "map/path",
-          "hex": "#9CA8B8",
-          "hexRgb": "#9CA8B8",
-          "r": 0.611765,
-          "g": 0.658824,
-          "b": 0.721569,
+          "hex": "#B8AEA0",
+          "hexRgb": "#B8AEA0",
+          "r": 0.721569,
+          "g": 0.682353,
+          "b": 0.627451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.611765,
-            0.658824,
             0.721569,
+            0.682353,
+            0.627451,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#0E7A55D9",
+          "hex": "#0E7A55E6",
           "hexRgb": "#0E7A55",
           "r": 0.054902,
           "g": 0.478431,
           "b": 0.333333,
-          "alpha": 0.85098,
+          "alpha": 0.901961,
           "rgbaArray": [
             0.054902,
             0.478431,
             0.333333,
-            0.85098
+            0.901961
           ]
         },
         "rail": {
@@ -2603,6 +3473,66 @@
             0.74902,
             0.807843,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000024",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.141176
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#FFF3DC",
+          "hexRgb": "#FFF3DC",
+          "r": 1.0,
+          "g": 0.952941,
+          "b": 0.862745,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            0.952941,
+            0.862745,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#E6E1D5",
+          "hexRgb": "#E6E1D5",
+          "r": 0.901961,
+          "g": 0.882353,
+          "b": 0.835294,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.901961,
+            0.882353,
+            0.835294,
+            1.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#EAF0F8D9",
+          "hexRgb": "#EAF0F8",
+          "r": 0.917647,
+          "g": 0.941176,
+          "b": 0.972549,
+          "alpha": 0.85098,
+          "rgbaArray": [
+            0.917647,
+            0.941176,
+            0.972549,
+            0.85098
           ]
         },
         "contour": {
@@ -2712,17 +3642,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#D9531EEB",
+          "hex": "#D9531EDB",
           "hexRgb": "#D9531E",
           "r": 0.85098,
           "g": 0.32549,
           "b": 0.117647,
-          "alpha": 0.921569,
+          "alpha": 0.858824,
           "rgbaArray": [
             0.85098,
             0.32549,
             0.117647,
-            0.921569
+            0.858824
           ]
         },
         "frontierHalo": {
@@ -2908,22 +3838,92 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 0.7,
+        "frontierWidthZ12": 0.9,
+        "frontierWidthZ14": 1.1,
+        "frontierWidthZ15": 1.25,
+        "frontierWidthZ17": 1.4,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.075,
+        "frontierMiterLimit": 2.05
       },
       "atlas-dark": {
         "fog": {
           "token": "map/fog",
-          "hex": "#04060AC2",
-          "hexRgb": "#04060A",
-          "r": 0.015686,
-          "g": 0.023529,
-          "b": 0.039216,
-          "alpha": 0.760784,
+          "hex": "#0509148A",
+          "hexRgb": "#050914",
+          "r": 0.019608,
+          "g": 0.035294,
+          "b": 0.078431,
+          "alpha": 0.541176,
           "rgbaArray": [
-            0.015686,
-            0.023529,
-            0.039216,
-            0.760784
+            0.019608,
+            0.035294,
+            0.078431,
+            0.541176
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#1E2C4A3D",
+          "hexRgb": "#1E2C4A",
+          "r": 0.117647,
+          "g": 0.172549,
+          "b": 0.290196,
+          "alpha": 0.239216,
+          "rgbaArray": [
+            0.117647,
+            0.172549,
+            0.290196,
+            0.239216
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#2E426B24",
+          "hexRgb": "#2E426B",
+          "r": 0.180392,
+          "g": 0.258824,
+          "b": 0.419608,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.180392,
+            0.258824,
+            0.419608,
+            0.141176
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#16233D42",
+          "hexRgb": "#16233D",
+          "r": 0.086275,
+          "g": 0.137255,
+          "b": 0.239216,
+          "alpha": 0.258824,
+          "rgbaArray": [
+            0.086275,
+            0.137255,
+            0.239216,
+            0.258824
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#2DD4BF33",
+          "hexRgb": "#2DD4BF",
+          "r": 0.176471,
+          "g": 0.831373,
+          "b": 0.74902,
+          "alpha": 0.2,
+          "rgbaArray": [
+            0.176471,
+            0.831373,
+            0.74902,
+            0.2
           ]
         },
         "privacyZone": {
@@ -2973,91 +3973,106 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#0E121A",
-          "hexRgb": "#0E121A",
-          "r": 0.054902,
+          "hex": "#0D121D",
+          "hexRgb": "#0D121D",
+          "r": 0.05098,
           "g": 0.070588,
-          "b": 0.101961,
+          "b": 0.113725,
           "alpha": 1.0,
           "rgbaArray": [
-            0.054902,
+            0.05098,
             0.070588,
-            0.101961,
+            0.113725,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#111620",
-          "hexRgb": "#111620",
+          "hex": "#111726",
+          "hexRgb": "#111726",
           "r": 0.066667,
-          "g": 0.086275,
-          "b": 0.12549,
+          "g": 0.090196,
+          "b": 0.14902,
           "alpha": 1.0,
           "rgbaArray": [
             0.066667,
-            0.086275,
-            0.12549,
+            0.090196,
+            0.14902,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#10141D",
-          "hexRgb": "#10141D",
-          "r": 0.062745,
+          "hex": "#0F1420",
+          "hexRgb": "#0F1420",
+          "r": 0.058824,
           "g": 0.078431,
-          "b": 0.113725,
+          "b": 0.12549,
           "alpha": 1.0,
           "rgbaArray": [
-            0.062745,
+            0.058824,
             0.078431,
-            0.113725,
+            0.12549,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#0F1C18",
-          "hexRgb": "#0F1C18",
-          "r": 0.058824,
-          "g": 0.109804,
-          "b": 0.094118,
+          "hex": "#0D1F1A",
+          "hexRgb": "#0D1F1A",
+          "r": 0.05098,
+          "g": 0.121569,
+          "b": 0.101961,
           "alpha": 1.0,
           "rgbaArray": [
-            0.058824,
-            0.109804,
-            0.094118,
+            0.05098,
+            0.121569,
+            0.101961,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#1D3B3247",
+          "hexRgb": "#1D3B32",
+          "r": 0.113725,
+          "g": 0.231373,
+          "b": 0.196078,
+          "alpha": 0.278431,
+          "rgbaArray": [
+            0.113725,
+            0.231373,
+            0.196078,
+            0.278431
           ]
         },
         "park": {
           "token": "map/park",
-          "hex": "#12211D",
-          "hexRgb": "#12211D",
+          "hex": "#122721",
+          "hexRgb": "#122721",
           "r": 0.070588,
-          "g": 0.129412,
-          "b": 0.113725,
+          "g": 0.152941,
+          "b": 0.129412,
           "alpha": 1.0,
           "rgbaArray": [
             0.070588,
+            0.152941,
             0.129412,
-            0.113725,
             1.0
           ]
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#13241F",
-          "hexRgb": "#13241F",
-          "r": 0.07451,
-          "g": 0.141176,
-          "b": 0.121569,
+          "hex": "#142922",
+          "hexRgb": "#142922",
+          "r": 0.078431,
+          "g": 0.160784,
+          "b": 0.133333,
           "alpha": 1.0,
           "rgbaArray": [
-            0.07451,
-            0.141176,
-            0.121569,
+            0.078431,
+            0.160784,
+            0.133333,
             1.0
           ]
         },
@@ -3078,166 +4093,256 @@
         },
         "water": {
           "token": "map/water",
-          "hex": "#0D1C2E",
-          "hexRgb": "#0D1C2E",
-          "r": 0.05098,
-          "g": 0.109804,
-          "b": 0.180392,
+          "hex": "#0C2038",
+          "hexRgb": "#0C2038",
+          "r": 0.047059,
+          "g": 0.12549,
+          "b": 0.219608,
           "alpha": 1.0,
           "rgbaArray": [
-            0.05098,
-            0.109804,
-            0.180392,
+            0.047059,
+            0.12549,
+            0.219608,
             1.0
           ]
         },
         "waterStroke": {
           "token": "map/water-stroke",
-          "hex": "#1B3654",
-          "hexRgb": "#1B3654",
-          "r": 0.105882,
-          "g": 0.211765,
-          "b": 0.329412,
+          "hex": "#245180",
+          "hexRgb": "#245180",
+          "r": 0.141176,
+          "g": 0.317647,
+          "b": 0.501961,
           "alpha": 1.0,
           "rgbaArray": [
-            0.105882,
-            0.211765,
-            0.329412,
+            0.141176,
+            0.317647,
+            0.501961,
             1.0
+          ]
+        },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#183B637A",
+          "hexRgb": "#183B63",
+          "r": 0.094118,
+          "g": 0.231373,
+          "b": 0.388235,
+          "alpha": 0.478431,
+          "rgbaArray": [
+            0.094118,
+            0.231373,
+            0.388235,
+            0.478431
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#06132652",
+          "hexRgb": "#061326",
+          "r": 0.023529,
+          "g": 0.07451,
+          "b": 0.14902,
+          "alpha": 0.321569,
+          "rgbaArray": [
+            0.023529,
+            0.07451,
+            0.14902,
+            0.321569
           ]
         },
         "building": {
           "token": "map/building",
-          "hex": "#161C27",
-          "hexRgb": "#161C27",
+          "hex": "#1C263A",
+          "hexRgb": "#1C263A",
+          "r": 0.109804,
+          "g": 0.14902,
+          "b": 0.227451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.109804,
+            0.14902,
+            0.227451,
+            1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#161E2E",
+          "hexRgb": "#161E2E",
           "r": 0.086275,
-          "g": 0.109804,
-          "b": 0.152941,
+          "g": 0.117647,
+          "b": 0.180392,
           "alpha": 1.0,
           "rgbaArray": [
             0.086275,
-            0.109804,
-            0.152941,
+            0.117647,
+            0.180392,
             1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#1C263A",
+          "hexRgb": "#1C263A",
+          "r": 0.109804,
+          "g": 0.14902,
+          "b": 0.227451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.109804,
+            0.14902,
+            0.227451,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#25324B",
+          "hexRgb": "#25324B",
+          "r": 0.145098,
+          "g": 0.196078,
+          "b": 0.294118,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.145098,
+            0.196078,
+            0.294118,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#02040961",
+          "hexRgb": "#020409",
+          "r": 0.007843,
+          "g": 0.015686,
+          "b": 0.035294,
+          "alpha": 0.380392,
+          "rgbaArray": [
+            0.007843,
+            0.015686,
+            0.035294,
+            0.380392
           ]
         },
         "buildingOutline": {
           "token": "map/building-outline",
-          "hex": "#263042A6",
-          "hexRgb": "#263042",
-          "r": 0.14902,
-          "g": 0.188235,
-          "b": 0.258824,
+          "hex": "#2E3D59A6",
+          "hexRgb": "#2E3D59",
+          "r": 0.180392,
+          "g": 0.239216,
+          "b": 0.34902,
           "alpha": 0.65098,
           "rgbaArray": [
-            0.14902,
-            0.188235,
-            0.258824,
+            0.180392,
+            0.239216,
+            0.34902,
             0.65098
           ]
         },
         "roadMotorway": {
           "token": "map/road-motorway",
-          "hex": "#2E384D",
-          "hexRgb": "#2E384D",
-          "r": 0.180392,
-          "g": 0.219608,
-          "b": 0.301961,
+          "hex": "#33415C",
+          "hexRgb": "#33415C",
+          "r": 0.2,
+          "g": 0.254902,
+          "b": 0.360784,
           "alpha": 1.0,
           "rgbaArray": [
-            0.180392,
-            0.219608,
-            0.301961,
+            0.2,
+            0.254902,
+            0.360784,
             1.0
           ]
         },
         "roadMotorwayCasing": {
           "token": "map/road-motorway-casing",
-          "hex": "#0B0F17",
-          "hexRgb": "#0B0F17",
-          "r": 0.043137,
-          "g": 0.058824,
-          "b": 0.090196,
+          "hex": "#080C15",
+          "hexRgb": "#080C15",
+          "r": 0.031373,
+          "g": 0.047059,
+          "b": 0.082353,
           "alpha": 1.0,
           "rgbaArray": [
-            0.043137,
-            0.058824,
-            0.090196,
+            0.031373,
+            0.047059,
+            0.082353,
             1.0
           ]
         },
         "roadPrimary": {
           "token": "map/road-primary",
-          "hex": "#2A3447",
-          "hexRgb": "#2A3447",
-          "r": 0.164706,
+          "hex": "#28344B",
+          "hexRgb": "#28344B",
+          "r": 0.156863,
           "g": 0.203922,
-          "b": 0.278431,
+          "b": 0.294118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.164706,
+            0.156863,
             0.203922,
-            0.278431,
+            0.294118,
             1.0
           ]
         },
         "roadPrimaryCasing": {
           "token": "map/road-primary-casing",
-          "hex": "#090B10",
-          "hexRgb": "#090B10",
-          "r": 0.035294,
-          "g": 0.043137,
-          "b": 0.062745,
+          "hex": "#0A0E18",
+          "hexRgb": "#0A0E18",
+          "r": 0.039216,
+          "g": 0.054902,
+          "b": 0.094118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.035294,
-            0.043137,
-            0.062745,
+            0.039216,
+            0.054902,
+            0.094118,
             1.0
           ]
         },
         "roadFill": {
           "token": "map/road-fill",
-          "hex": "#252D3D",
-          "hexRgb": "#252D3D",
-          "r": 0.145098,
-          "g": 0.176471,
-          "b": 0.239216,
+          "hex": "#212C40",
+          "hexRgb": "#212C40",
+          "r": 0.129412,
+          "g": 0.172549,
+          "b": 0.25098,
           "alpha": 1.0,
           "rgbaArray": [
-            0.145098,
-            0.176471,
-            0.239216,
+            0.129412,
+            0.172549,
+            0.25098,
             1.0
           ]
         },
         "roadCasing": {
           "token": "map/road-casing",
-          "hex": "#090B10",
-          "hexRgb": "#090B10",
-          "r": 0.035294,
-          "g": 0.043137,
-          "b": 0.062745,
+          "hex": "#0C111C",
+          "hexRgb": "#0C111C",
+          "r": 0.047059,
+          "g": 0.066667,
+          "b": 0.109804,
           "alpha": 1.0,
           "rgbaArray": [
-            0.035294,
-            0.043137,
-            0.062745,
+            0.047059,
+            0.066667,
+            0.109804,
             1.0
           ]
         },
         "roadMinor": {
           "token": "map/road-minor",
-          "hex": "#1A202D",
-          "hexRgb": "#1A202D",
-          "r": 0.101961,
+          "hex": "#182030",
+          "hexRgb": "#182030",
+          "r": 0.094118,
           "g": 0.12549,
-          "b": 0.176471,
+          "b": 0.188235,
           "alpha": 1.0,
           "rgbaArray": [
-            0.101961,
+            0.094118,
             0.12549,
-            0.176471,
+            0.188235,
             1.0
           ]
         },
@@ -3258,47 +4363,47 @@
         },
         "roadService": {
           "token": "map/road-service",
-          "hex": "#151A26B0",
-          "hexRgb": "#151A26",
-          "r": 0.082353,
+          "hex": "#131A28B0",
+          "hexRgb": "#131A28",
+          "r": 0.07451,
           "g": 0.101961,
-          "b": 0.14902,
+          "b": 0.156863,
           "alpha": 0.690196,
           "rgbaArray": [
-            0.082353,
+            0.07451,
             0.101961,
-            0.14902,
+            0.156863,
             0.690196
           ]
         },
         "path": {
           "token": "map/path",
-          "hex": "#2C3A48",
-          "hexRgb": "#2C3A48",
-          "r": 0.172549,
-          "g": 0.227451,
-          "b": 0.282353,
+          "hex": "#2E4152",
+          "hexRgb": "#2E4152",
+          "r": 0.180392,
+          "g": 0.254902,
+          "b": 0.321569,
           "alpha": 1.0,
           "rgbaArray": [
-            0.172549,
-            0.227451,
-            0.282353,
+            0.180392,
+            0.254902,
+            0.321569,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#2DD4BFB3",
+          "hex": "#2DD4BFC7",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 0.701961,
+          "alpha": 0.780392,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            0.701961
+            0.780392
           ]
         },
         "rail": {
@@ -3329,6 +4434,66 @@
             0.031373,
             0.054902,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000052",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.321569,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.321569
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#8AB4F8",
+          "hexRgb": "#8AB4F8",
+          "r": 0.541176,
+          "g": 0.705882,
+          "b": 0.972549,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.541176,
+            0.705882,
+            0.972549,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#182336",
+          "hexRgb": "#182336",
+          "r": 0.094118,
+          "g": 0.137255,
+          "b": 0.211765,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.094118,
+            0.137255,
+            0.211765,
+            1.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#0B1324EB",
+          "hexRgb": "#0B1324",
+          "r": 0.043137,
+          "g": 0.07451,
+          "b": 0.141176,
+          "alpha": 0.921569,
+          "rgbaArray": [
+            0.043137,
+            0.07451,
+            0.141176,
+            0.921569
           ]
         },
         "contour": {
@@ -3438,17 +4603,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#2DD4BFE6",
+          "hex": "#2DD4BFE0",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 0.901961,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            0.901961
+            0.878431
           ]
         },
         "frontierHalo": {
@@ -3634,7 +4799,17 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 0.7,
+        "frontierWidthZ12": 0.9,
+        "frontierWidthZ14": 1.1,
+        "frontierWidthZ15": 1.25,
+        "frontierWidthZ17": 1.4,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.075,
+        "frontierMiterLimit": 2.05
       },
       "sunlight-hud": {
         "fog": {
@@ -3650,6 +4825,66 @@
             0.862745,
             0.901961,
             0.580392
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "privacyZone": {
@@ -3699,62 +4934,77 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#F7F8FA",
-          "hexRgb": "#F7F8FA",
-          "r": 0.968627,
-          "g": 0.972549,
-          "b": 0.980392,
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
           "alpha": 1.0,
           "rgbaArray": [
-            0.968627,
-            0.972549,
-            0.980392,
+            1.0,
+            1.0,
+            1.0,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#EFF2F6",
-          "hexRgb": "#EFF2F6",
-          "r": 0.937255,
-          "g": 0.94902,
-          "b": 0.964706,
+          "hex": "#F4F6F9",
+          "hexRgb": "#F4F6F9",
+          "r": 0.956863,
+          "g": 0.964706,
+          "b": 0.976471,
           "alpha": 1.0,
           "rgbaArray": [
-            0.937255,
-            0.94902,
+            0.956863,
             0.964706,
+            0.976471,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#E8ECF2",
-          "hexRgb": "#E8ECF2",
-          "r": 0.909804,
-          "g": 0.92549,
-          "b": 0.94902,
+          "hex": "#EDF0F5",
+          "hexRgb": "#EDF0F5",
+          "r": 0.929412,
+          "g": 0.941176,
+          "b": 0.960784,
           "alpha": 1.0,
           "rgbaArray": [
-            0.909804,
-            0.92549,
-            0.94902,
+            0.929412,
+            0.941176,
+            0.960784,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#C8DFC9",
-          "hexRgb": "#C8DFC9",
-          "r": 0.784314,
-          "g": 0.87451,
-          "b": 0.788235,
+          "hex": "#CBE0CC",
+          "hexRgb": "#CBE0CC",
+          "r": 0.796078,
+          "g": 0.878431,
+          "b": 0.8,
           "alpha": 1.0,
           "rgbaArray": [
-            0.784314,
-            0.87451,
-            0.788235,
+            0.796078,
+            0.878431,
+            0.8,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "park": {
@@ -3774,16 +5024,16 @@
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#E2F0E2",
-          "hexRgb": "#E2F0E2",
-          "r": 0.886275,
-          "g": 0.941176,
-          "b": 0.886275,
+          "hex": "#E5F1E5",
+          "hexRgb": "#E5F1E5",
+          "r": 0.898039,
+          "g": 0.945098,
+          "b": 0.898039,
           "alpha": 1.0,
           "rgbaArray": [
-            0.886275,
-            0.941176,
-            0.886275,
+            0.898039,
+            0.945098,
+            0.898039,
             1.0
           ]
         },
@@ -3832,6 +5082,36 @@
             1.0
           ]
         },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
         "building": {
           "token": "map/building",
           "hex": "#D8DFE8",
@@ -3845,6 +5125,66 @@
             0.87451,
             0.909804,
             1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "buildingOutline": {
@@ -3999,31 +5339,31 @@
         },
         "path": {
           "token": "map/path",
-          "hex": "#6B7280",
-          "hexRgb": "#6B7280",
-          "r": 0.419608,
-          "g": 0.447059,
-          "b": 0.501961,
+          "hex": "#7C8798",
+          "hexRgb": "#7C8798",
+          "r": 0.486275,
+          "g": 0.529412,
+          "b": 0.596078,
           "alpha": 1.0,
           "rgbaArray": [
-            0.419608,
-            0.447059,
-            0.501961,
+            0.486275,
+            0.529412,
+            0.596078,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#004D33",
-          "hexRgb": "#004D33",
-          "r": 0.0,
-          "g": 0.301961,
-          "b": 0.2,
+          "hex": "#0B6B46",
+          "hexRgb": "#0B6B46",
+          "r": 0.043137,
+          "g": 0.419608,
+          "b": 0.27451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.0,
-            0.301961,
-            0.2,
+            0.043137,
+            0.419608,
+            0.27451,
             1.0
           ]
         },
@@ -4055,6 +5395,66 @@
             0.454902,
             0.545098,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "contour": {
@@ -4360,24 +5760,94 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 1.35,
+        "frontierWidthZ12": 1.45,
+        "frontierWidthZ14": 1.55,
+        "frontierWidthZ15": 1.65,
+        "frontierWidthZ17": 1.75,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.0,
+        "frontierMiterLimit": 2.05
       }
     },
     "alpine": {
       "atlas-light": {
         "fog": {
           "token": "map/fog",
-          "hex": "#C5D0C9A8",
-          "hexRgb": "#C5D0C9",
-          "r": 0.772549,
-          "g": 0.815686,
-          "b": 0.788235,
-          "alpha": 0.658824,
+          "hex": "#DAE3DB75",
+          "hexRgb": "#DAE3DB",
+          "r": 0.854902,
+          "g": 0.890196,
+          "b": 0.858824,
+          "alpha": 0.458824,
           "rgbaArray": [
-            0.772549,
-            0.815686,
-            0.788235,
-            0.658824
+            0.854902,
+            0.890196,
+            0.858824,
+            0.458824
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#FCFDF847",
+          "hexRgb": "#FCFDF8",
+          "r": 0.988235,
+          "g": 0.992157,
+          "b": 0.972549,
+          "alpha": 0.278431,
+          "rgbaArray": [
+            0.988235,
+            0.992157,
+            0.972549,
+            0.278431
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#F0F5EE29",
+          "hexRgb": "#F0F5EE",
+          "r": 0.941176,
+          "g": 0.960784,
+          "b": 0.933333,
+          "alpha": 0.160784,
+          "rgbaArray": [
+            0.941176,
+            0.960784,
+            0.933333,
+            0.160784
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#F7FAF533",
+          "hexRgb": "#F7FAF5",
+          "r": 0.968627,
+          "g": 0.980392,
+          "b": 0.960784,
+          "alpha": 0.2,
+          "rgbaArray": [
+            0.968627,
+            0.980392,
+            0.960784,
+            0.2
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#D4652229",
+          "hexRgb": "#D46522",
+          "r": 0.831373,
+          "g": 0.396078,
+          "b": 0.133333,
+          "alpha": 0.160784,
+          "rgbaArray": [
+            0.831373,
+            0.396078,
+            0.133333,
+            0.160784
           ]
         },
         "privacyZone": {
@@ -4427,91 +5897,106 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#EFF2ED",
-          "hexRgb": "#EFF2ED",
-          "r": 0.937255,
-          "g": 0.94902,
-          "b": 0.929412,
+          "hex": "#F2EFE5",
+          "hexRgb": "#F2EFE5",
+          "r": 0.94902,
+          "g": 0.937255,
+          "b": 0.898039,
           "alpha": 1.0,
           "rgbaArray": [
-            0.937255,
             0.94902,
-            0.929412,
+            0.937255,
+            0.898039,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#E7ECE5",
-          "hexRgb": "#E7ECE5",
-          "r": 0.905882,
-          "g": 0.92549,
-          "b": 0.898039,
+          "hex": "#EAE5D8",
+          "hexRgb": "#EAE5D8",
+          "r": 0.917647,
+          "g": 0.898039,
+          "b": 0.847059,
           "alpha": 1.0,
           "rgbaArray": [
-            0.905882,
-            0.92549,
+            0.917647,
             0.898039,
+            0.847059,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#E1E7DF",
-          "hexRgb": "#E1E7DF",
-          "r": 0.882353,
-          "g": 0.905882,
-          "b": 0.87451,
+          "hex": "#E2DDD0",
+          "hexRgb": "#E2DDD0",
+          "r": 0.886275,
+          "g": 0.866667,
+          "b": 0.815686,
           "alpha": 1.0,
           "rgbaArray": [
-            0.882353,
-            0.905882,
-            0.87451,
+            0.886275,
+            0.866667,
+            0.815686,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#C2D9C4",
-          "hexRgb": "#C2D9C4",
-          "r": 0.760784,
-          "g": 0.85098,
-          "b": 0.768627,
+          "hex": "#A6CBA3",
+          "hexRgb": "#A6CBA3",
+          "r": 0.65098,
+          "g": 0.796078,
+          "b": 0.639216,
           "alpha": 1.0,
           "rgbaArray": [
-            0.760784,
-            0.85098,
-            0.768627,
+            0.65098,
+            0.796078,
+            0.639216,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#88B38547",
+          "hexRgb": "#88B385",
+          "r": 0.533333,
+          "g": 0.701961,
+          "b": 0.521569,
+          "alpha": 0.278431,
+          "rgbaArray": [
+            0.533333,
+            0.701961,
+            0.521569,
+            0.278431
           ]
         },
         "park": {
           "token": "map/park",
-          "hex": "#D6E6D7",
-          "hexRgb": "#D6E6D7",
-          "r": 0.839216,
-          "g": 0.901961,
-          "b": 0.843137,
+          "hex": "#C3DFBC",
+          "hexRgb": "#C3DFBC",
+          "r": 0.764706,
+          "g": 0.87451,
+          "b": 0.737255,
           "alpha": 1.0,
           "rgbaArray": [
-            0.839216,
-            0.901961,
-            0.843137,
+            0.764706,
+            0.87451,
+            0.737255,
             1.0
           ]
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#DDECD9",
-          "hexRgb": "#DDECD9",
-          "r": 0.866667,
+          "hex": "#D9ECCE",
+          "hexRgb": "#D9ECCE",
+          "r": 0.85098,
           "g": 0.92549,
-          "b": 0.85098,
+          "b": 0.807843,
           "alpha": 1.0,
           "rgbaArray": [
-            0.866667,
-            0.92549,
             0.85098,
+            0.92549,
+            0.807843,
             1.0
           ]
         },
@@ -4532,166 +6017,256 @@
         },
         "water": {
           "token": "map/water",
-          "hex": "#BDD7E6",
-          "hexRgb": "#BDD7E6",
-          "r": 0.741176,
-          "g": 0.843137,
-          "b": 0.901961,
+          "hex": "#98C9DF",
+          "hexRgb": "#98C9DF",
+          "r": 0.596078,
+          "g": 0.788235,
+          "b": 0.87451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.741176,
-            0.843137,
-            0.901961,
+            0.596078,
+            0.788235,
+            0.87451,
             1.0
           ]
         },
         "waterStroke": {
           "token": "map/water-stroke",
-          "hex": "#7BA8C4",
-          "hexRgb": "#7BA8C4",
-          "r": 0.482353,
-          "g": 0.658824,
-          "b": 0.768627,
+          "hex": "#6098B5",
+          "hexRgb": "#6098B5",
+          "r": 0.376471,
+          "g": 0.596078,
+          "b": 0.709804,
           "alpha": 1.0,
           "rgbaArray": [
-            0.482353,
-            0.658824,
-            0.768627,
+            0.376471,
+            0.596078,
+            0.709804,
             1.0
+          ]
+        },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#C0E2F07A",
+          "hexRgb": "#C0E2F0",
+          "r": 0.752941,
+          "g": 0.886275,
+          "b": 0.941176,
+          "alpha": 0.478431,
+          "rgbaArray": [
+            0.752941,
+            0.886275,
+            0.941176,
+            0.478431
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#5089A83D",
+          "hexRgb": "#5089A8",
+          "r": 0.313725,
+          "g": 0.537255,
+          "b": 0.658824,
+          "alpha": 0.239216,
+          "rgbaArray": [
+            0.313725,
+            0.537255,
+            0.658824,
+            0.239216
           ]
         },
         "building": {
           "token": "map/building",
-          "hex": "#DEE4DC",
-          "hexRgb": "#DEE4DC",
+          "hex": "#DED7C6",
+          "hexRgb": "#DED7C6",
           "r": 0.870588,
-          "g": 0.894118,
-          "b": 0.862745,
+          "g": 0.843137,
+          "b": 0.776471,
           "alpha": 1.0,
           "rgbaArray": [
             0.870588,
-            0.894118,
-            0.862745,
+            0.843137,
+            0.776471,
             1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#E8E1D0",
+          "hexRgb": "#E8E1D0",
+          "r": 0.909804,
+          "g": 0.882353,
+          "b": 0.815686,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.909804,
+            0.882353,
+            0.815686,
+            1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#DED7C6",
+          "hexRgb": "#DED7C6",
+          "r": 0.870588,
+          "g": 0.843137,
+          "b": 0.776471,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.870588,
+            0.843137,
+            0.776471,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#ECE7DB",
+          "hexRgb": "#ECE7DB",
+          "r": 0.92549,
+          "g": 0.905882,
+          "b": 0.858824,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.92549,
+            0.905882,
+            0.858824,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#1B291F1C",
+          "hexRgb": "#1B291F",
+          "r": 0.105882,
+          "g": 0.160784,
+          "b": 0.121569,
+          "alpha": 0.109804,
+          "rgbaArray": [
+            0.105882,
+            0.160784,
+            0.121569,
+            0.109804
           ]
         },
         "buildingOutline": {
           "token": "map/building-outline",
-          "hex": "#C5CFC2",
-          "hexRgb": "#C5CFC2",
-          "r": 0.772549,
-          "g": 0.811765,
-          "b": 0.760784,
+          "hex": "#C7BFA9",
+          "hexRgb": "#C7BFA9",
+          "r": 0.780392,
+          "g": 0.74902,
+          "b": 0.662745,
           "alpha": 1.0,
           "rgbaArray": [
-            0.772549,
-            0.811765,
-            0.760784,
+            0.780392,
+            0.74902,
+            0.662745,
             1.0
           ]
         },
         "roadMotorway": {
           "token": "map/road-motorway",
-          "hex": "#FAFBFA",
-          "hexRgb": "#FAFBFA",
-          "r": 0.980392,
-          "g": 0.984314,
-          "b": 0.980392,
+          "hex": "#F4D99A",
+          "hexRgb": "#F4D99A",
+          "r": 0.956863,
+          "g": 0.85098,
+          "b": 0.603922,
           "alpha": 1.0,
           "rgbaArray": [
-            0.980392,
-            0.984314,
-            0.980392,
+            0.956863,
+            0.85098,
+            0.603922,
             1.0
           ]
         },
         "roadMotorwayCasing": {
           "token": "map/road-motorway-casing",
-          "hex": "#C4D0C7",
-          "hexRgb": "#C4D0C7",
-          "r": 0.768627,
-          "g": 0.815686,
-          "b": 0.780392,
+          "hex": "#CEAF6B",
+          "hexRgb": "#CEAF6B",
+          "r": 0.807843,
+          "g": 0.686275,
+          "b": 0.419608,
           "alpha": 1.0,
           "rgbaArray": [
-            0.768627,
-            0.815686,
-            0.780392,
+            0.807843,
+            0.686275,
+            0.419608,
             1.0
           ]
         },
         "roadPrimary": {
           "token": "map/road-primary",
-          "hex": "#FAFBFA",
-          "hexRgb": "#FAFBFA",
+          "hex": "#FAF0CF",
+          "hexRgb": "#FAF0CF",
           "r": 0.980392,
-          "g": 0.984314,
-          "b": 0.980392,
+          "g": 0.941176,
+          "b": 0.811765,
           "alpha": 1.0,
           "rgbaArray": [
             0.980392,
-            0.984314,
-            0.980392,
+            0.941176,
+            0.811765,
             1.0
           ]
         },
         "roadPrimaryCasing": {
           "token": "map/road-primary-casing",
-          "hex": "#CBD6CD",
-          "hexRgb": "#CBD6CD",
-          "r": 0.796078,
-          "g": 0.839216,
-          "b": 0.803922,
+          "hex": "#D4C79E",
+          "hexRgb": "#D4C79E",
+          "r": 0.831373,
+          "g": 0.780392,
+          "b": 0.619608,
           "alpha": 1.0,
           "rgbaArray": [
-            0.796078,
-            0.839216,
-            0.803922,
+            0.831373,
+            0.780392,
+            0.619608,
             1.0
           ]
         },
         "roadFill": {
           "token": "map/road-fill",
-          "hex": "#FAFBFA",
-          "hexRgb": "#FAFBFA",
-          "r": 0.980392,
-          "g": 0.984314,
-          "b": 0.980392,
+          "hex": "#FFFDF7",
+          "hexRgb": "#FFFDF7",
+          "r": 1.0,
+          "g": 0.992157,
+          "b": 0.968627,
           "alpha": 1.0,
           "rgbaArray": [
-            0.980392,
-            0.984314,
-            0.980392,
+            1.0,
+            0.992157,
+            0.968627,
             1.0
           ]
         },
         "roadCasing": {
           "token": "map/road-casing",
-          "hex": "#D2DCD4",
-          "hexRgb": "#D2DCD4",
-          "r": 0.823529,
-          "g": 0.862745,
-          "b": 0.831373,
+          "hex": "#CEC7B6",
+          "hexRgb": "#CEC7B6",
+          "r": 0.807843,
+          "g": 0.780392,
+          "b": 0.713725,
           "alpha": 1.0,
           "rgbaArray": [
-            0.823529,
-            0.862745,
-            0.831373,
+            0.807843,
+            0.780392,
+            0.713725,
             1.0
           ]
         },
         "roadMinor": {
           "token": "map/road-minor",
-          "hex": "#F4F6F3",
-          "hexRgb": "#F4F6F3",
-          "r": 0.956863,
-          "g": 0.964706,
-          "b": 0.952941,
+          "hex": "#F7F4EC",
+          "hexRgb": "#F7F4EC",
+          "r": 0.968627,
+          "g": 0.956863,
+          "b": 0.92549,
           "alpha": 1.0,
           "rgbaArray": [
+            0.968627,
             0.956863,
-            0.964706,
-            0.952941,
+            0.92549,
             1.0
           ]
         },
@@ -4712,47 +6287,47 @@
         },
         "roadService": {
           "token": "map/road-service",
-          "hex": "#EFF2EDBF",
-          "hexRgb": "#EFF2ED",
+          "hex": "#EFEAE0B8",
+          "hexRgb": "#EFEAE0",
           "r": 0.937255,
-          "g": 0.94902,
-          "b": 0.929412,
-          "alpha": 0.74902,
+          "g": 0.917647,
+          "b": 0.878431,
+          "alpha": 0.721569,
           "rgbaArray": [
             0.937255,
-            0.94902,
-            0.929412,
-            0.74902
+            0.917647,
+            0.878431,
+            0.721569
           ]
         },
         "path": {
           "token": "map/path",
-          "hex": "#7F9486",
-          "hexRgb": "#7F9486",
-          "r": 0.498039,
-          "g": 0.580392,
-          "b": 0.52549,
+          "hex": "#A8845A",
+          "hexRgb": "#A8845A",
+          "r": 0.658824,
+          "g": 0.517647,
+          "b": 0.352941,
           "alpha": 1.0,
           "rgbaArray": [
-            0.498039,
-            0.580392,
-            0.52549,
+            0.658824,
+            0.517647,
+            0.352941,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#0B7553E6",
+          "hex": "#0B7553F2",
           "hexRgb": "#0B7553",
           "r": 0.043137,
           "g": 0.458824,
           "b": 0.32549,
-          "alpha": 0.901961,
+          "alpha": 0.94902,
           "rgbaArray": [
             0.043137,
             0.458824,
             0.32549,
-            0.901961
+            0.94902
           ]
         },
         "rail": {
@@ -4783,6 +6358,66 @@
             0.717647,
             0.67451,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000024",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.141176
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#FFF4DE",
+          "hexRgb": "#FFF4DE",
+          "r": 1.0,
+          "g": 0.956863,
+          "b": 0.870588,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            0.956863,
+            0.870588,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#DED8C5",
+          "hexRgb": "#DED8C5",
+          "r": 0.870588,
+          "g": 0.847059,
+          "b": 0.772549,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.870588,
+            0.847059,
+            0.772549,
+            1.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#E6EFE8E0",
+          "hexRgb": "#E6EFE8",
+          "r": 0.901961,
+          "g": 0.937255,
+          "b": 0.909804,
+          "alpha": 0.878431,
+          "rgbaArray": [
+            0.901961,
+            0.937255,
+            0.909804,
+            0.878431
           ]
         },
         "contour": {
@@ -4892,17 +6527,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#C85A17EB",
+          "hex": "#C85A17E0",
           "hexRgb": "#C85A17",
           "r": 0.784314,
           "g": 0.352941,
           "b": 0.090196,
-          "alpha": 0.921569,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.784314,
             0.352941,
             0.090196,
-            0.921569
+            0.878431
           ]
         },
         "frontierHalo": {
@@ -5088,22 +6723,92 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 0.7,
+        "frontierWidthZ12": 0.9,
+        "frontierWidthZ14": 1.1,
+        "frontierWidthZ15": 1.25,
+        "frontierWidthZ17": 1.4,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.075,
+        "frontierMiterLimit": 2.05
       },
       "atlas-dark": {
         "fog": {
           "token": "map/fog",
-          "hex": "#04060AC2",
-          "hexRgb": "#04060A",
-          "r": 0.015686,
-          "g": 0.023529,
-          "b": 0.039216,
-          "alpha": 0.760784,
+          "hex": "#0509148A",
+          "hexRgb": "#050914",
+          "r": 0.019608,
+          "g": 0.035294,
+          "b": 0.078431,
+          "alpha": 0.541176,
           "rgbaArray": [
-            0.015686,
-            0.023529,
-            0.039216,
-            0.760784
+            0.019608,
+            0.035294,
+            0.078431,
+            0.541176
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#1E2C4A3D",
+          "hexRgb": "#1E2C4A",
+          "r": 0.117647,
+          "g": 0.172549,
+          "b": 0.290196,
+          "alpha": 0.239216,
+          "rgbaArray": [
+            0.117647,
+            0.172549,
+            0.290196,
+            0.239216
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#2E426B24",
+          "hexRgb": "#2E426B",
+          "r": 0.180392,
+          "g": 0.258824,
+          "b": 0.419608,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.180392,
+            0.258824,
+            0.419608,
+            0.141176
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#16233D42",
+          "hexRgb": "#16233D",
+          "r": 0.086275,
+          "g": 0.137255,
+          "b": 0.239216,
+          "alpha": 0.258824,
+          "rgbaArray": [
+            0.086275,
+            0.137255,
+            0.239216,
+            0.258824
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#2DD4BF33",
+          "hexRgb": "#2DD4BF",
+          "r": 0.176471,
+          "g": 0.831373,
+          "b": 0.74902,
+          "alpha": 0.2,
+          "rgbaArray": [
+            0.176471,
+            0.831373,
+            0.74902,
+            0.2
           ]
         },
         "privacyZone": {
@@ -5153,91 +6858,106 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#0E121A",
-          "hexRgb": "#0E121A",
-          "r": 0.054902,
+          "hex": "#0D121D",
+          "hexRgb": "#0D121D",
+          "r": 0.05098,
           "g": 0.070588,
-          "b": 0.101961,
+          "b": 0.113725,
           "alpha": 1.0,
           "rgbaArray": [
-            0.054902,
+            0.05098,
             0.070588,
-            0.101961,
+            0.113725,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#111620",
-          "hexRgb": "#111620",
+          "hex": "#111726",
+          "hexRgb": "#111726",
           "r": 0.066667,
-          "g": 0.086275,
-          "b": 0.12549,
+          "g": 0.090196,
+          "b": 0.14902,
           "alpha": 1.0,
           "rgbaArray": [
             0.066667,
-            0.086275,
-            0.12549,
+            0.090196,
+            0.14902,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#10141D",
-          "hexRgb": "#10141D",
-          "r": 0.062745,
+          "hex": "#0F1420",
+          "hexRgb": "#0F1420",
+          "r": 0.058824,
           "g": 0.078431,
-          "b": 0.113725,
+          "b": 0.12549,
           "alpha": 1.0,
           "rgbaArray": [
-            0.062745,
+            0.058824,
             0.078431,
-            0.113725,
+            0.12549,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#0F1C18",
-          "hexRgb": "#0F1C18",
-          "r": 0.058824,
-          "g": 0.109804,
-          "b": 0.094118,
+          "hex": "#0D1F1A",
+          "hexRgb": "#0D1F1A",
+          "r": 0.05098,
+          "g": 0.121569,
+          "b": 0.101961,
           "alpha": 1.0,
           "rgbaArray": [
-            0.058824,
-            0.109804,
-            0.094118,
+            0.05098,
+            0.121569,
+            0.101961,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#1D3B3247",
+          "hexRgb": "#1D3B32",
+          "r": 0.113725,
+          "g": 0.231373,
+          "b": 0.196078,
+          "alpha": 0.278431,
+          "rgbaArray": [
+            0.113725,
+            0.231373,
+            0.196078,
+            0.278431
           ]
         },
         "park": {
           "token": "map/park",
-          "hex": "#12211D",
-          "hexRgb": "#12211D",
+          "hex": "#122721",
+          "hexRgb": "#122721",
           "r": 0.070588,
-          "g": 0.129412,
-          "b": 0.113725,
+          "g": 0.152941,
+          "b": 0.129412,
           "alpha": 1.0,
           "rgbaArray": [
             0.070588,
+            0.152941,
             0.129412,
-            0.113725,
             1.0
           ]
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#13241F",
-          "hexRgb": "#13241F",
-          "r": 0.07451,
-          "g": 0.141176,
-          "b": 0.121569,
+          "hex": "#142922",
+          "hexRgb": "#142922",
+          "r": 0.078431,
+          "g": 0.160784,
+          "b": 0.133333,
           "alpha": 1.0,
           "rgbaArray": [
-            0.07451,
-            0.141176,
-            0.121569,
+            0.078431,
+            0.160784,
+            0.133333,
             1.0
           ]
         },
@@ -5258,166 +6978,256 @@
         },
         "water": {
           "token": "map/water",
-          "hex": "#0D1C2E",
-          "hexRgb": "#0D1C2E",
-          "r": 0.05098,
-          "g": 0.109804,
-          "b": 0.180392,
+          "hex": "#0C2038",
+          "hexRgb": "#0C2038",
+          "r": 0.047059,
+          "g": 0.12549,
+          "b": 0.219608,
           "alpha": 1.0,
           "rgbaArray": [
-            0.05098,
-            0.109804,
-            0.180392,
+            0.047059,
+            0.12549,
+            0.219608,
             1.0
           ]
         },
         "waterStroke": {
           "token": "map/water-stroke",
-          "hex": "#1B3654",
-          "hexRgb": "#1B3654",
-          "r": 0.105882,
-          "g": 0.211765,
-          "b": 0.329412,
+          "hex": "#245180",
+          "hexRgb": "#245180",
+          "r": 0.141176,
+          "g": 0.317647,
+          "b": 0.501961,
           "alpha": 1.0,
           "rgbaArray": [
-            0.105882,
-            0.211765,
-            0.329412,
+            0.141176,
+            0.317647,
+            0.501961,
             1.0
+          ]
+        },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#183B637A",
+          "hexRgb": "#183B63",
+          "r": 0.094118,
+          "g": 0.231373,
+          "b": 0.388235,
+          "alpha": 0.478431,
+          "rgbaArray": [
+            0.094118,
+            0.231373,
+            0.388235,
+            0.478431
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#06132652",
+          "hexRgb": "#061326",
+          "r": 0.023529,
+          "g": 0.07451,
+          "b": 0.14902,
+          "alpha": 0.321569,
+          "rgbaArray": [
+            0.023529,
+            0.07451,
+            0.14902,
+            0.321569
           ]
         },
         "building": {
           "token": "map/building",
-          "hex": "#161C27",
-          "hexRgb": "#161C27",
+          "hex": "#1C263A",
+          "hexRgb": "#1C263A",
+          "r": 0.109804,
+          "g": 0.14902,
+          "b": 0.227451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.109804,
+            0.14902,
+            0.227451,
+            1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#161E2E",
+          "hexRgb": "#161E2E",
           "r": 0.086275,
-          "g": 0.109804,
-          "b": 0.152941,
+          "g": 0.117647,
+          "b": 0.180392,
           "alpha": 1.0,
           "rgbaArray": [
             0.086275,
-            0.109804,
-            0.152941,
+            0.117647,
+            0.180392,
             1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#1C263A",
+          "hexRgb": "#1C263A",
+          "r": 0.109804,
+          "g": 0.14902,
+          "b": 0.227451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.109804,
+            0.14902,
+            0.227451,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#25324B",
+          "hexRgb": "#25324B",
+          "r": 0.145098,
+          "g": 0.196078,
+          "b": 0.294118,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.145098,
+            0.196078,
+            0.294118,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#02040961",
+          "hexRgb": "#020409",
+          "r": 0.007843,
+          "g": 0.015686,
+          "b": 0.035294,
+          "alpha": 0.380392,
+          "rgbaArray": [
+            0.007843,
+            0.015686,
+            0.035294,
+            0.380392
           ]
         },
         "buildingOutline": {
           "token": "map/building-outline",
-          "hex": "#263042A6",
-          "hexRgb": "#263042",
-          "r": 0.14902,
-          "g": 0.188235,
-          "b": 0.258824,
+          "hex": "#2E3D59A6",
+          "hexRgb": "#2E3D59",
+          "r": 0.180392,
+          "g": 0.239216,
+          "b": 0.34902,
           "alpha": 0.65098,
           "rgbaArray": [
-            0.14902,
-            0.188235,
-            0.258824,
+            0.180392,
+            0.239216,
+            0.34902,
             0.65098
           ]
         },
         "roadMotorway": {
           "token": "map/road-motorway",
-          "hex": "#2E384D",
-          "hexRgb": "#2E384D",
-          "r": 0.180392,
-          "g": 0.219608,
-          "b": 0.301961,
+          "hex": "#33415C",
+          "hexRgb": "#33415C",
+          "r": 0.2,
+          "g": 0.254902,
+          "b": 0.360784,
           "alpha": 1.0,
           "rgbaArray": [
-            0.180392,
-            0.219608,
-            0.301961,
+            0.2,
+            0.254902,
+            0.360784,
             1.0
           ]
         },
         "roadMotorwayCasing": {
           "token": "map/road-motorway-casing",
-          "hex": "#0B0F17",
-          "hexRgb": "#0B0F17",
-          "r": 0.043137,
-          "g": 0.058824,
-          "b": 0.090196,
+          "hex": "#080C15",
+          "hexRgb": "#080C15",
+          "r": 0.031373,
+          "g": 0.047059,
+          "b": 0.082353,
           "alpha": 1.0,
           "rgbaArray": [
-            0.043137,
-            0.058824,
-            0.090196,
+            0.031373,
+            0.047059,
+            0.082353,
             1.0
           ]
         },
         "roadPrimary": {
           "token": "map/road-primary",
-          "hex": "#2A3447",
-          "hexRgb": "#2A3447",
-          "r": 0.164706,
+          "hex": "#28344B",
+          "hexRgb": "#28344B",
+          "r": 0.156863,
           "g": 0.203922,
-          "b": 0.278431,
+          "b": 0.294118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.164706,
+            0.156863,
             0.203922,
-            0.278431,
+            0.294118,
             1.0
           ]
         },
         "roadPrimaryCasing": {
           "token": "map/road-primary-casing",
-          "hex": "#090B10",
-          "hexRgb": "#090B10",
-          "r": 0.035294,
-          "g": 0.043137,
-          "b": 0.062745,
+          "hex": "#0A0E18",
+          "hexRgb": "#0A0E18",
+          "r": 0.039216,
+          "g": 0.054902,
+          "b": 0.094118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.035294,
-            0.043137,
-            0.062745,
+            0.039216,
+            0.054902,
+            0.094118,
             1.0
           ]
         },
         "roadFill": {
           "token": "map/road-fill",
-          "hex": "#252D3D",
-          "hexRgb": "#252D3D",
-          "r": 0.145098,
-          "g": 0.176471,
-          "b": 0.239216,
+          "hex": "#212C40",
+          "hexRgb": "#212C40",
+          "r": 0.129412,
+          "g": 0.172549,
+          "b": 0.25098,
           "alpha": 1.0,
           "rgbaArray": [
-            0.145098,
-            0.176471,
-            0.239216,
+            0.129412,
+            0.172549,
+            0.25098,
             1.0
           ]
         },
         "roadCasing": {
           "token": "map/road-casing",
-          "hex": "#090B10",
-          "hexRgb": "#090B10",
-          "r": 0.035294,
-          "g": 0.043137,
-          "b": 0.062745,
+          "hex": "#0C111C",
+          "hexRgb": "#0C111C",
+          "r": 0.047059,
+          "g": 0.066667,
+          "b": 0.109804,
           "alpha": 1.0,
           "rgbaArray": [
-            0.035294,
-            0.043137,
-            0.062745,
+            0.047059,
+            0.066667,
+            0.109804,
             1.0
           ]
         },
         "roadMinor": {
           "token": "map/road-minor",
-          "hex": "#1A202D",
-          "hexRgb": "#1A202D",
-          "r": 0.101961,
+          "hex": "#182030",
+          "hexRgb": "#182030",
+          "r": 0.094118,
           "g": 0.12549,
-          "b": 0.176471,
+          "b": 0.188235,
           "alpha": 1.0,
           "rgbaArray": [
-            0.101961,
+            0.094118,
             0.12549,
-            0.176471,
+            0.188235,
             1.0
           ]
         },
@@ -5438,47 +7248,47 @@
         },
         "roadService": {
           "token": "map/road-service",
-          "hex": "#151A26B0",
-          "hexRgb": "#151A26",
-          "r": 0.082353,
+          "hex": "#131A28B0",
+          "hexRgb": "#131A28",
+          "r": 0.07451,
           "g": 0.101961,
-          "b": 0.14902,
+          "b": 0.156863,
           "alpha": 0.690196,
           "rgbaArray": [
-            0.082353,
+            0.07451,
             0.101961,
-            0.14902,
+            0.156863,
             0.690196
           ]
         },
         "path": {
           "token": "map/path",
-          "hex": "#2C3A48",
-          "hexRgb": "#2C3A48",
-          "r": 0.172549,
-          "g": 0.227451,
-          "b": 0.282353,
+          "hex": "#2E4152",
+          "hexRgb": "#2E4152",
+          "r": 0.180392,
+          "g": 0.254902,
+          "b": 0.321569,
           "alpha": 1.0,
           "rgbaArray": [
-            0.172549,
-            0.227451,
-            0.282353,
+            0.180392,
+            0.254902,
+            0.321569,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#2DD4BFB3",
+          "hex": "#2DD4BFC7",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 0.701961,
+          "alpha": 0.780392,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            0.701961
+            0.780392
           ]
         },
         "rail": {
@@ -5509,6 +7319,66 @@
             0.031373,
             0.054902,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000052",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.321569,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.321569
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#8AB4F8",
+          "hexRgb": "#8AB4F8",
+          "r": 0.541176,
+          "g": 0.705882,
+          "b": 0.972549,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.541176,
+            0.705882,
+            0.972549,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#182336",
+          "hexRgb": "#182336",
+          "r": 0.094118,
+          "g": 0.137255,
+          "b": 0.211765,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.094118,
+            0.137255,
+            0.211765,
+            1.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#0B1324EB",
+          "hexRgb": "#0B1324",
+          "r": 0.043137,
+          "g": 0.07451,
+          "b": 0.141176,
+          "alpha": 0.921569,
+          "rgbaArray": [
+            0.043137,
+            0.07451,
+            0.141176,
+            0.921569
           ]
         },
         "contour": {
@@ -5618,17 +7488,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#2DD4BFE6",
+          "hex": "#2DD4BFE0",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 0.901961,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            0.901961
+            0.878431
           ]
         },
         "frontierHalo": {
@@ -5814,7 +7684,17 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 0.7,
+        "frontierWidthZ12": 0.9,
+        "frontierWidthZ14": 1.1,
+        "frontierWidthZ15": 1.25,
+        "frontierWidthZ17": 1.4,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.075,
+        "frontierMiterLimit": 2.05
       },
       "sunlight-hud": {
         "fog": {
@@ -5830,6 +7710,66 @@
             0.862745,
             0.901961,
             0.580392
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "privacyZone": {
@@ -5879,62 +7819,77 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#F7F8FA",
-          "hexRgb": "#F7F8FA",
-          "r": 0.968627,
-          "g": 0.972549,
-          "b": 0.980392,
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
           "alpha": 1.0,
           "rgbaArray": [
-            0.968627,
-            0.972549,
-            0.980392,
+            1.0,
+            1.0,
+            1.0,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#EFF2F6",
-          "hexRgb": "#EFF2F6",
-          "r": 0.937255,
-          "g": 0.94902,
-          "b": 0.964706,
+          "hex": "#F4F6F9",
+          "hexRgb": "#F4F6F9",
+          "r": 0.956863,
+          "g": 0.964706,
+          "b": 0.976471,
           "alpha": 1.0,
           "rgbaArray": [
-            0.937255,
-            0.94902,
+            0.956863,
             0.964706,
+            0.976471,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#E8ECF2",
-          "hexRgb": "#E8ECF2",
-          "r": 0.909804,
-          "g": 0.92549,
-          "b": 0.94902,
+          "hex": "#EDF0F5",
+          "hexRgb": "#EDF0F5",
+          "r": 0.929412,
+          "g": 0.941176,
+          "b": 0.960784,
           "alpha": 1.0,
           "rgbaArray": [
-            0.909804,
-            0.92549,
-            0.94902,
+            0.929412,
+            0.941176,
+            0.960784,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#C8DFC9",
-          "hexRgb": "#C8DFC9",
-          "r": 0.784314,
-          "g": 0.87451,
-          "b": 0.788235,
+          "hex": "#CBE0CC",
+          "hexRgb": "#CBE0CC",
+          "r": 0.796078,
+          "g": 0.878431,
+          "b": 0.8,
           "alpha": 1.0,
           "rgbaArray": [
-            0.784314,
-            0.87451,
-            0.788235,
+            0.796078,
+            0.878431,
+            0.8,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "park": {
@@ -5954,16 +7909,16 @@
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#E2F0E2",
-          "hexRgb": "#E2F0E2",
-          "r": 0.886275,
-          "g": 0.941176,
-          "b": 0.886275,
+          "hex": "#E5F1E5",
+          "hexRgb": "#E5F1E5",
+          "r": 0.898039,
+          "g": 0.945098,
+          "b": 0.898039,
           "alpha": 1.0,
           "rgbaArray": [
-            0.886275,
-            0.941176,
-            0.886275,
+            0.898039,
+            0.945098,
+            0.898039,
             1.0
           ]
         },
@@ -6012,6 +7967,36 @@
             1.0
           ]
         },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
         "building": {
           "token": "map/building",
           "hex": "#D8DFE8",
@@ -6025,6 +8010,66 @@
             0.87451,
             0.909804,
             1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "buildingOutline": {
@@ -6179,31 +8224,31 @@
         },
         "path": {
           "token": "map/path",
-          "hex": "#6B7280",
-          "hexRgb": "#6B7280",
-          "r": 0.419608,
-          "g": 0.447059,
-          "b": 0.501961,
+          "hex": "#7C8798",
+          "hexRgb": "#7C8798",
+          "r": 0.486275,
+          "g": 0.529412,
+          "b": 0.596078,
           "alpha": 1.0,
           "rgbaArray": [
-            0.419608,
-            0.447059,
-            0.501961,
+            0.486275,
+            0.529412,
+            0.596078,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#004D33",
-          "hexRgb": "#004D33",
-          "r": 0.0,
-          "g": 0.301961,
-          "b": 0.2,
+          "hex": "#0B6B46",
+          "hexRgb": "#0B6B46",
+          "r": 0.043137,
+          "g": 0.419608,
+          "b": 0.27451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.0,
-            0.301961,
-            0.2,
+            0.043137,
+            0.419608,
+            0.27451,
             1.0
           ]
         },
@@ -6235,6 +8280,66 @@
             0.454902,
             0.545098,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "contour": {
@@ -6540,24 +8645,94 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 1.35,
+        "frontierWidthZ12": 1.45,
+        "frontierWidthZ14": 1.55,
+        "frontierWidthZ15": 1.65,
+        "frontierWidthZ17": 1.75,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.0,
+        "frontierMiterLimit": 2.05
       }
     },
     "obsidian": {
       "atlas-light": {
         "fog": {
           "token": "map/fog",
-          "hex": "#CFD8E4A3",
-          "hexRgb": "#CFD8E4",
-          "r": 0.811765,
-          "g": 0.847059,
-          "b": 0.894118,
-          "alpha": 0.639216,
+          "hex": "#DDE6F27A",
+          "hexRgb": "#DDE6F2",
+          "r": 0.866667,
+          "g": 0.901961,
+          "b": 0.94902,
+          "alpha": 0.478431,
           "rgbaArray": [
-            0.811765,
-            0.847059,
-            0.894118,
-            0.639216
+            0.866667,
+            0.901961,
+            0.94902,
+            0.478431
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#FFFFFF4D",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 0.301961,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            0.301961
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#F4F8FD2E",
+          "hexRgb": "#F4F8FD",
+          "r": 0.956863,
+          "g": 0.972549,
+          "b": 0.992157,
+          "alpha": 0.180392,
+          "rgbaArray": [
+            0.956863,
+            0.972549,
+            0.992157,
+            0.180392
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#FFFFFF38",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 0.219608,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            0.219608
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#E05A2224",
+          "hexRgb": "#E05A22",
+          "r": 0.878431,
+          "g": 0.352941,
+          "b": 0.133333,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.878431,
+            0.352941,
+            0.133333,
+            0.141176
           ]
         },
         "privacyZone": {
@@ -6607,91 +8782,106 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#F2F4F7",
-          "hexRgb": "#F2F4F7",
-          "r": 0.94902,
-          "g": 0.956863,
-          "b": 0.968627,
+          "hex": "#F5F3EE",
+          "hexRgb": "#F5F3EE",
+          "r": 0.960784,
+          "g": 0.952941,
+          "b": 0.933333,
           "alpha": 1.0,
           "rgbaArray": [
-            0.94902,
-            0.956863,
-            0.968627,
+            0.960784,
+            0.952941,
+            0.933333,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#EAEEF3",
-          "hexRgb": "#EAEEF3",
-          "r": 0.917647,
-          "g": 0.933333,
-          "b": 0.952941,
+          "hex": "#EEEBE4",
+          "hexRgb": "#EEEBE4",
+          "r": 0.933333,
+          "g": 0.921569,
+          "b": 0.894118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.917647,
             0.933333,
-            0.952941,
+            0.921569,
+            0.894118,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#E5E9F0",
-          "hexRgb": "#E5E9F0",
-          "r": 0.898039,
-          "g": 0.913725,
-          "b": 0.941176,
+          "hex": "#E7E5DF",
+          "hexRgb": "#E7E5DF",
+          "r": 0.905882,
+          "g": 0.898039,
+          "b": 0.87451,
           "alpha": 1.0,
           "rgbaArray": [
+            0.905882,
             0.898039,
-            0.913725,
-            0.941176,
+            0.87451,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#CBE2D1",
-          "hexRgb": "#CBE2D1",
-          "r": 0.796078,
-          "g": 0.886275,
-          "b": 0.819608,
+          "hex": "#B8D8BD",
+          "hexRgb": "#B8D8BD",
+          "r": 0.721569,
+          "g": 0.847059,
+          "b": 0.741176,
           "alpha": 1.0,
           "rgbaArray": [
-            0.796078,
-            0.886275,
-            0.819608,
+            0.721569,
+            0.847059,
+            0.741176,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#9EC4A638",
+          "hexRgb": "#9EC4A6",
+          "r": 0.619608,
+          "g": 0.768627,
+          "b": 0.65098,
+          "alpha": 0.219608,
+          "rgbaArray": [
+            0.619608,
+            0.768627,
+            0.65098,
+            0.219608
           ]
         },
         "park": {
           "token": "map/park",
-          "hex": "#DCECE0",
-          "hexRgb": "#DCECE0",
-          "r": 0.862745,
-          "g": 0.92549,
-          "b": 0.878431,
+          "hex": "#D1E8D3",
+          "hexRgb": "#D1E8D3",
+          "r": 0.819608,
+          "g": 0.909804,
+          "b": 0.827451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.862745,
-            0.92549,
-            0.878431,
+            0.819608,
+            0.909804,
+            0.827451,
             1.0
           ]
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#E3F0E5",
-          "hexRgb": "#E3F0E5",
-          "r": 0.890196,
+          "hex": "#E2F0DC",
+          "hexRgb": "#E2F0DC",
+          "r": 0.886275,
           "g": 0.941176,
-          "b": 0.898039,
+          "b": 0.862745,
           "alpha": 1.0,
           "rgbaArray": [
-            0.890196,
+            0.886275,
             0.941176,
-            0.898039,
+            0.862745,
             1.0
           ]
         },
@@ -6712,121 +8902,211 @@
         },
         "water": {
           "token": "map/water",
-          "hex": "#C9DFF2",
-          "hexRgb": "#C9DFF2",
-          "r": 0.788235,
-          "g": 0.87451,
-          "b": 0.94902,
+          "hex": "#B2D5F0",
+          "hexRgb": "#B2D5F0",
+          "r": 0.698039,
+          "g": 0.835294,
+          "b": 0.941176,
           "alpha": 1.0,
           "rgbaArray": [
-            0.788235,
-            0.87451,
-            0.94902,
+            0.698039,
+            0.835294,
+            0.941176,
             1.0
           ]
         },
         "waterStroke": {
           "token": "map/water-stroke",
-          "hex": "#8DB4D8",
-          "hexRgb": "#8DB4D8",
-          "r": 0.552941,
-          "g": 0.705882,
-          "b": 0.847059,
+          "hex": "#7BA8CE",
+          "hexRgb": "#7BA8CE",
+          "r": 0.482353,
+          "g": 0.658824,
+          "b": 0.807843,
           "alpha": 1.0,
           "rgbaArray": [
-            0.552941,
-            0.705882,
-            0.847059,
+            0.482353,
+            0.658824,
+            0.807843,
             1.0
+          ]
+        },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#D4EAFB7A",
+          "hexRgb": "#D4EAFB",
+          "r": 0.831373,
+          "g": 0.917647,
+          "b": 0.984314,
+          "alpha": 0.478431,
+          "rgbaArray": [
+            0.831373,
+            0.917647,
+            0.984314,
+            0.478431
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#6D9AC23D",
+          "hexRgb": "#6D9AC2",
+          "r": 0.427451,
+          "g": 0.603922,
+          "b": 0.760784,
+          "alpha": 0.239216,
+          "rgbaArray": [
+            0.427451,
+            0.603922,
+            0.760784,
+            0.239216
           ]
         },
         "building": {
           "token": "map/building",
-          "hex": "#E3E8EF",
-          "hexRgb": "#E3E8EF",
-          "r": 0.890196,
-          "g": 0.909804,
-          "b": 0.937255,
+          "hex": "#E2DDD3",
+          "hexRgb": "#E2DDD3",
+          "r": 0.886275,
+          "g": 0.866667,
+          "b": 0.827451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.890196,
-            0.909804,
-            0.937255,
+            0.886275,
+            0.866667,
+            0.827451,
             1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#EAE5DA",
+          "hexRgb": "#EAE5DA",
+          "r": 0.917647,
+          "g": 0.898039,
+          "b": 0.854902,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.917647,
+            0.898039,
+            0.854902,
+            1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#E2DDD3",
+          "hexRgb": "#E2DDD3",
+          "r": 0.886275,
+          "g": 0.866667,
+          "b": 0.827451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.886275,
+            0.866667,
+            0.827451,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#F1EEE8",
+          "hexRgb": "#F1EEE8",
+          "r": 0.945098,
+          "g": 0.933333,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.945098,
+            0.933333,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#1A223017",
+          "hexRgb": "#1A2230",
+          "r": 0.101961,
+          "g": 0.133333,
+          "b": 0.188235,
+          "alpha": 0.090196,
+          "rgbaArray": [
+            0.101961,
+            0.133333,
+            0.188235,
+            0.090196
           ]
         },
         "buildingOutline": {
           "token": "map/building-outline",
-          "hex": "#CDD5E0",
-          "hexRgb": "#CDD5E0",
-          "r": 0.803922,
-          "g": 0.835294,
-          "b": 0.878431,
+          "hex": "#CFC9BC",
+          "hexRgb": "#CFC9BC",
+          "r": 0.811765,
+          "g": 0.788235,
+          "b": 0.737255,
           "alpha": 1.0,
           "rgbaArray": [
-            0.803922,
-            0.835294,
-            0.878431,
+            0.811765,
+            0.788235,
+            0.737255,
             1.0
           ]
         },
         "roadMotorway": {
           "token": "map/road-motorway",
-          "hex": "#FFFFFF",
-          "hexRgb": "#FFFFFF",
-          "r": 1.0,
-          "g": 1.0,
-          "b": 1.0,
+          "hex": "#F9E5B7",
+          "hexRgb": "#F9E5B7",
+          "r": 0.976471,
+          "g": 0.898039,
+          "b": 0.717647,
           "alpha": 1.0,
           "rgbaArray": [
-            1.0,
-            1.0,
-            1.0,
+            0.976471,
+            0.898039,
+            0.717647,
             1.0
           ]
         },
         "roadMotorwayCasing": {
           "token": "map/road-motorway-casing",
-          "hex": "#CBD5E1",
-          "hexRgb": "#CBD5E1",
-          "r": 0.796078,
-          "g": 0.835294,
-          "b": 0.882353,
+          "hex": "#D6BC85",
+          "hexRgb": "#D6BC85",
+          "r": 0.839216,
+          "g": 0.737255,
+          "b": 0.521569,
           "alpha": 1.0,
           "rgbaArray": [
-            0.796078,
-            0.835294,
-            0.882353,
+            0.839216,
+            0.737255,
+            0.521569,
             1.0
           ]
         },
         "roadPrimary": {
           "token": "map/road-primary",
-          "hex": "#FFFFFF",
-          "hexRgb": "#FFFFFF",
-          "r": 1.0,
-          "g": 1.0,
-          "b": 1.0,
+          "hex": "#FDF6E3",
+          "hexRgb": "#FDF6E3",
+          "r": 0.992157,
+          "g": 0.964706,
+          "b": 0.890196,
           "alpha": 1.0,
           "rgbaArray": [
-            1.0,
-            1.0,
-            1.0,
+            0.992157,
+            0.964706,
+            0.890196,
             1.0
           ]
         },
         "roadPrimaryCasing": {
           "token": "map/road-primary-casing",
-          "hex": "#D3DCE6",
-          "hexRgb": "#D3DCE6",
-          "r": 0.827451,
-          "g": 0.862745,
-          "b": 0.901961,
+          "hex": "#DDD3BC",
+          "hexRgb": "#DDD3BC",
+          "r": 0.866667,
+          "g": 0.827451,
+          "b": 0.737255,
           "alpha": 1.0,
           "rgbaArray": [
+            0.866667,
             0.827451,
-            0.862745,
-            0.901961,
+            0.737255,
             1.0
           ]
         },
@@ -6847,31 +9127,31 @@
         },
         "roadCasing": {
           "token": "map/road-casing",
-          "hex": "#D8E0EA",
-          "hexRgb": "#D8E0EA",
-          "r": 0.847059,
-          "g": 0.878431,
-          "b": 0.917647,
+          "hex": "#D5D2C9",
+          "hexRgb": "#D5D2C9",
+          "r": 0.835294,
+          "g": 0.823529,
+          "b": 0.788235,
           "alpha": 1.0,
           "rgbaArray": [
-            0.847059,
-            0.878431,
-            0.917647,
+            0.835294,
+            0.823529,
+            0.788235,
             1.0
           ]
         },
         "roadMinor": {
           "token": "map/road-minor",
-          "hex": "#FAFBFD",
-          "hexRgb": "#FAFBFD",
+          "hex": "#FAF9F6",
+          "hexRgb": "#FAF9F6",
           "r": 0.980392,
-          "g": 0.984314,
-          "b": 0.992157,
+          "g": 0.976471,
+          "b": 0.964706,
           "alpha": 1.0,
           "rgbaArray": [
             0.980392,
-            0.984314,
-            0.992157,
+            0.976471,
+            0.964706,
             1.0
           ]
         },
@@ -6892,47 +9172,47 @@
         },
         "roadService": {
           "token": "map/road-service",
-          "hex": "#F5F7FABF",
-          "hexRgb": "#F5F7FA",
-          "r": 0.960784,
-          "g": 0.968627,
-          "b": 0.980392,
+          "hex": "#F3F1ECBF",
+          "hexRgb": "#F3F1EC",
+          "r": 0.952941,
+          "g": 0.945098,
+          "b": 0.92549,
           "alpha": 0.74902,
           "rgbaArray": [
-            0.960784,
-            0.968627,
-            0.980392,
+            0.952941,
+            0.945098,
+            0.92549,
             0.74902
           ]
         },
         "path": {
           "token": "map/path",
-          "hex": "#9CA8B8",
-          "hexRgb": "#9CA8B8",
-          "r": 0.611765,
-          "g": 0.658824,
-          "b": 0.721569,
+          "hex": "#B8AEA0",
+          "hexRgb": "#B8AEA0",
+          "r": 0.721569,
+          "g": 0.682353,
+          "b": 0.627451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.611765,
-            0.658824,
             0.721569,
+            0.682353,
+            0.627451,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#0E7A55D9",
+          "hex": "#0E7A55E6",
           "hexRgb": "#0E7A55",
           "r": 0.054902,
           "g": 0.478431,
           "b": 0.333333,
-          "alpha": 0.85098,
+          "alpha": 0.901961,
           "rgbaArray": [
             0.054902,
             0.478431,
             0.333333,
-            0.85098
+            0.901961
           ]
         },
         "rail": {
@@ -6963,6 +9243,66 @@
             0.74902,
             0.807843,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000024",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.141176
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#FFF3DC",
+          "hexRgb": "#FFF3DC",
+          "r": 1.0,
+          "g": 0.952941,
+          "b": 0.862745,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            0.952941,
+            0.862745,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#E6E1D5",
+          "hexRgb": "#E6E1D5",
+          "r": 0.901961,
+          "g": 0.882353,
+          "b": 0.835294,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.901961,
+            0.882353,
+            0.835294,
+            1.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#EAF0F8D9",
+          "hexRgb": "#EAF0F8",
+          "r": 0.917647,
+          "g": 0.941176,
+          "b": 0.972549,
+          "alpha": 0.85098,
+          "rgbaArray": [
+            0.917647,
+            0.941176,
+            0.972549,
+            0.85098
           ]
         },
         "contour": {
@@ -7072,17 +9412,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#D9531EEB",
+          "hex": "#D9531EDB",
           "hexRgb": "#D9531E",
           "r": 0.85098,
           "g": 0.32549,
           "b": 0.117647,
-          "alpha": 0.921569,
+          "alpha": 0.858824,
           "rgbaArray": [
             0.85098,
             0.32549,
             0.117647,
-            0.921569
+            0.858824
           ]
         },
         "frontierHalo": {
@@ -7268,22 +9608,92 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 0.7,
+        "frontierWidthZ12": 0.9,
+        "frontierWidthZ14": 1.1,
+        "frontierWidthZ15": 1.25,
+        "frontierWidthZ17": 1.4,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.075,
+        "frontierMiterLimit": 2.05
       },
       "atlas-dark": {
         "fog": {
           "token": "map/fog",
-          "hex": "#04060AC2",
-          "hexRgb": "#04060A",
-          "r": 0.015686,
-          "g": 0.023529,
-          "b": 0.039216,
-          "alpha": 0.760784,
+          "hex": "#0509148A",
+          "hexRgb": "#050914",
+          "r": 0.019608,
+          "g": 0.035294,
+          "b": 0.078431,
+          "alpha": 0.541176,
           "rgbaArray": [
-            0.015686,
-            0.023529,
-            0.039216,
-            0.760784
+            0.019608,
+            0.035294,
+            0.078431,
+            0.541176
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#1E2C4A3D",
+          "hexRgb": "#1E2C4A",
+          "r": 0.117647,
+          "g": 0.172549,
+          "b": 0.290196,
+          "alpha": 0.239216,
+          "rgbaArray": [
+            0.117647,
+            0.172549,
+            0.290196,
+            0.239216
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#2E426B24",
+          "hexRgb": "#2E426B",
+          "r": 0.180392,
+          "g": 0.258824,
+          "b": 0.419608,
+          "alpha": 0.141176,
+          "rgbaArray": [
+            0.180392,
+            0.258824,
+            0.419608,
+            0.141176
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#16233D42",
+          "hexRgb": "#16233D",
+          "r": 0.086275,
+          "g": 0.137255,
+          "b": 0.239216,
+          "alpha": 0.258824,
+          "rgbaArray": [
+            0.086275,
+            0.137255,
+            0.239216,
+            0.258824
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#2DD4BF33",
+          "hexRgb": "#2DD4BF",
+          "r": 0.176471,
+          "g": 0.831373,
+          "b": 0.74902,
+          "alpha": 0.2,
+          "rgbaArray": [
+            0.176471,
+            0.831373,
+            0.74902,
+            0.2
           ]
         },
         "privacyZone": {
@@ -7333,91 +9743,106 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#0E121A",
-          "hexRgb": "#0E121A",
-          "r": 0.054902,
+          "hex": "#0D121D",
+          "hexRgb": "#0D121D",
+          "r": 0.05098,
           "g": 0.070588,
-          "b": 0.101961,
+          "b": 0.113725,
           "alpha": 1.0,
           "rgbaArray": [
-            0.054902,
+            0.05098,
             0.070588,
-            0.101961,
+            0.113725,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#111620",
-          "hexRgb": "#111620",
+          "hex": "#111726",
+          "hexRgb": "#111726",
           "r": 0.066667,
-          "g": 0.086275,
-          "b": 0.12549,
+          "g": 0.090196,
+          "b": 0.14902,
           "alpha": 1.0,
           "rgbaArray": [
             0.066667,
-            0.086275,
-            0.12549,
+            0.090196,
+            0.14902,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#10141D",
-          "hexRgb": "#10141D",
-          "r": 0.062745,
+          "hex": "#0F1420",
+          "hexRgb": "#0F1420",
+          "r": 0.058824,
           "g": 0.078431,
-          "b": 0.113725,
+          "b": 0.12549,
           "alpha": 1.0,
           "rgbaArray": [
-            0.062745,
+            0.058824,
             0.078431,
-            0.113725,
+            0.12549,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#0F1C18",
-          "hexRgb": "#0F1C18",
-          "r": 0.058824,
-          "g": 0.109804,
-          "b": 0.094118,
+          "hex": "#0D1F1A",
+          "hexRgb": "#0D1F1A",
+          "r": 0.05098,
+          "g": 0.121569,
+          "b": 0.101961,
           "alpha": 1.0,
           "rgbaArray": [
-            0.058824,
-            0.109804,
-            0.094118,
+            0.05098,
+            0.121569,
+            0.101961,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#1D3B3247",
+          "hexRgb": "#1D3B32",
+          "r": 0.113725,
+          "g": 0.231373,
+          "b": 0.196078,
+          "alpha": 0.278431,
+          "rgbaArray": [
+            0.113725,
+            0.231373,
+            0.196078,
+            0.278431
           ]
         },
         "park": {
           "token": "map/park",
-          "hex": "#12211D",
-          "hexRgb": "#12211D",
+          "hex": "#122721",
+          "hexRgb": "#122721",
           "r": 0.070588,
-          "g": 0.129412,
-          "b": 0.113725,
+          "g": 0.152941,
+          "b": 0.129412,
           "alpha": 1.0,
           "rgbaArray": [
             0.070588,
+            0.152941,
             0.129412,
-            0.113725,
             1.0
           ]
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#13241F",
-          "hexRgb": "#13241F",
-          "r": 0.07451,
-          "g": 0.141176,
-          "b": 0.121569,
+          "hex": "#142922",
+          "hexRgb": "#142922",
+          "r": 0.078431,
+          "g": 0.160784,
+          "b": 0.133333,
           "alpha": 1.0,
           "rgbaArray": [
-            0.07451,
-            0.141176,
-            0.121569,
+            0.078431,
+            0.160784,
+            0.133333,
             1.0
           ]
         },
@@ -7438,166 +9863,256 @@
         },
         "water": {
           "token": "map/water",
-          "hex": "#0D1C2E",
-          "hexRgb": "#0D1C2E",
-          "r": 0.05098,
-          "g": 0.109804,
-          "b": 0.180392,
+          "hex": "#0C2038",
+          "hexRgb": "#0C2038",
+          "r": 0.047059,
+          "g": 0.12549,
+          "b": 0.219608,
           "alpha": 1.0,
           "rgbaArray": [
-            0.05098,
-            0.109804,
-            0.180392,
+            0.047059,
+            0.12549,
+            0.219608,
             1.0
           ]
         },
         "waterStroke": {
           "token": "map/water-stroke",
-          "hex": "#1B3654",
-          "hexRgb": "#1B3654",
-          "r": 0.105882,
-          "g": 0.211765,
-          "b": 0.329412,
+          "hex": "#245180",
+          "hexRgb": "#245180",
+          "r": 0.141176,
+          "g": 0.317647,
+          "b": 0.501961,
           "alpha": 1.0,
           "rgbaArray": [
-            0.105882,
-            0.211765,
-            0.329412,
+            0.141176,
+            0.317647,
+            0.501961,
             1.0
+          ]
+        },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#183B637A",
+          "hexRgb": "#183B63",
+          "r": 0.094118,
+          "g": 0.231373,
+          "b": 0.388235,
+          "alpha": 0.478431,
+          "rgbaArray": [
+            0.094118,
+            0.231373,
+            0.388235,
+            0.478431
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#06132652",
+          "hexRgb": "#061326",
+          "r": 0.023529,
+          "g": 0.07451,
+          "b": 0.14902,
+          "alpha": 0.321569,
+          "rgbaArray": [
+            0.023529,
+            0.07451,
+            0.14902,
+            0.321569
           ]
         },
         "building": {
           "token": "map/building",
-          "hex": "#161C27",
-          "hexRgb": "#161C27",
+          "hex": "#1C263A",
+          "hexRgb": "#1C263A",
+          "r": 0.109804,
+          "g": 0.14902,
+          "b": 0.227451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.109804,
+            0.14902,
+            0.227451,
+            1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#161E2E",
+          "hexRgb": "#161E2E",
           "r": 0.086275,
-          "g": 0.109804,
-          "b": 0.152941,
+          "g": 0.117647,
+          "b": 0.180392,
           "alpha": 1.0,
           "rgbaArray": [
             0.086275,
-            0.109804,
-            0.152941,
+            0.117647,
+            0.180392,
             1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#1C263A",
+          "hexRgb": "#1C263A",
+          "r": 0.109804,
+          "g": 0.14902,
+          "b": 0.227451,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.109804,
+            0.14902,
+            0.227451,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#25324B",
+          "hexRgb": "#25324B",
+          "r": 0.145098,
+          "g": 0.196078,
+          "b": 0.294118,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.145098,
+            0.196078,
+            0.294118,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#02040961",
+          "hexRgb": "#020409",
+          "r": 0.007843,
+          "g": 0.015686,
+          "b": 0.035294,
+          "alpha": 0.380392,
+          "rgbaArray": [
+            0.007843,
+            0.015686,
+            0.035294,
+            0.380392
           ]
         },
         "buildingOutline": {
           "token": "map/building-outline",
-          "hex": "#263042A6",
-          "hexRgb": "#263042",
-          "r": 0.14902,
-          "g": 0.188235,
-          "b": 0.258824,
+          "hex": "#2E3D59A6",
+          "hexRgb": "#2E3D59",
+          "r": 0.180392,
+          "g": 0.239216,
+          "b": 0.34902,
           "alpha": 0.65098,
           "rgbaArray": [
-            0.14902,
-            0.188235,
-            0.258824,
+            0.180392,
+            0.239216,
+            0.34902,
             0.65098
           ]
         },
         "roadMotorway": {
           "token": "map/road-motorway",
-          "hex": "#2E384D",
-          "hexRgb": "#2E384D",
-          "r": 0.180392,
-          "g": 0.219608,
-          "b": 0.301961,
+          "hex": "#33415C",
+          "hexRgb": "#33415C",
+          "r": 0.2,
+          "g": 0.254902,
+          "b": 0.360784,
           "alpha": 1.0,
           "rgbaArray": [
-            0.180392,
-            0.219608,
-            0.301961,
+            0.2,
+            0.254902,
+            0.360784,
             1.0
           ]
         },
         "roadMotorwayCasing": {
           "token": "map/road-motorway-casing",
-          "hex": "#0B0F17",
-          "hexRgb": "#0B0F17",
-          "r": 0.043137,
-          "g": 0.058824,
-          "b": 0.090196,
+          "hex": "#080C15",
+          "hexRgb": "#080C15",
+          "r": 0.031373,
+          "g": 0.047059,
+          "b": 0.082353,
           "alpha": 1.0,
           "rgbaArray": [
-            0.043137,
-            0.058824,
-            0.090196,
+            0.031373,
+            0.047059,
+            0.082353,
             1.0
           ]
         },
         "roadPrimary": {
           "token": "map/road-primary",
-          "hex": "#2A3447",
-          "hexRgb": "#2A3447",
-          "r": 0.164706,
+          "hex": "#28344B",
+          "hexRgb": "#28344B",
+          "r": 0.156863,
           "g": 0.203922,
-          "b": 0.278431,
+          "b": 0.294118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.164706,
+            0.156863,
             0.203922,
-            0.278431,
+            0.294118,
             1.0
           ]
         },
         "roadPrimaryCasing": {
           "token": "map/road-primary-casing",
-          "hex": "#090B10",
-          "hexRgb": "#090B10",
-          "r": 0.035294,
-          "g": 0.043137,
-          "b": 0.062745,
+          "hex": "#0A0E18",
+          "hexRgb": "#0A0E18",
+          "r": 0.039216,
+          "g": 0.054902,
+          "b": 0.094118,
           "alpha": 1.0,
           "rgbaArray": [
-            0.035294,
-            0.043137,
-            0.062745,
+            0.039216,
+            0.054902,
+            0.094118,
             1.0
           ]
         },
         "roadFill": {
           "token": "map/road-fill",
-          "hex": "#252D3D",
-          "hexRgb": "#252D3D",
-          "r": 0.145098,
-          "g": 0.176471,
-          "b": 0.239216,
+          "hex": "#212C40",
+          "hexRgb": "#212C40",
+          "r": 0.129412,
+          "g": 0.172549,
+          "b": 0.25098,
           "alpha": 1.0,
           "rgbaArray": [
-            0.145098,
-            0.176471,
-            0.239216,
+            0.129412,
+            0.172549,
+            0.25098,
             1.0
           ]
         },
         "roadCasing": {
           "token": "map/road-casing",
-          "hex": "#090B10",
-          "hexRgb": "#090B10",
-          "r": 0.035294,
-          "g": 0.043137,
-          "b": 0.062745,
+          "hex": "#0C111C",
+          "hexRgb": "#0C111C",
+          "r": 0.047059,
+          "g": 0.066667,
+          "b": 0.109804,
           "alpha": 1.0,
           "rgbaArray": [
-            0.035294,
-            0.043137,
-            0.062745,
+            0.047059,
+            0.066667,
+            0.109804,
             1.0
           ]
         },
         "roadMinor": {
           "token": "map/road-minor",
-          "hex": "#1A202D",
-          "hexRgb": "#1A202D",
-          "r": 0.101961,
+          "hex": "#182030",
+          "hexRgb": "#182030",
+          "r": 0.094118,
           "g": 0.12549,
-          "b": 0.176471,
+          "b": 0.188235,
           "alpha": 1.0,
           "rgbaArray": [
-            0.101961,
+            0.094118,
             0.12549,
-            0.176471,
+            0.188235,
             1.0
           ]
         },
@@ -7618,47 +10133,47 @@
         },
         "roadService": {
           "token": "map/road-service",
-          "hex": "#151A26B0",
-          "hexRgb": "#151A26",
-          "r": 0.082353,
+          "hex": "#131A28B0",
+          "hexRgb": "#131A28",
+          "r": 0.07451,
           "g": 0.101961,
-          "b": 0.14902,
+          "b": 0.156863,
           "alpha": 0.690196,
           "rgbaArray": [
-            0.082353,
+            0.07451,
             0.101961,
-            0.14902,
+            0.156863,
             0.690196
           ]
         },
         "path": {
           "token": "map/path",
-          "hex": "#2C3A48",
-          "hexRgb": "#2C3A48",
-          "r": 0.172549,
-          "g": 0.227451,
-          "b": 0.282353,
+          "hex": "#2E4152",
+          "hexRgb": "#2E4152",
+          "r": 0.180392,
+          "g": 0.254902,
+          "b": 0.321569,
           "alpha": 1.0,
           "rgbaArray": [
-            0.172549,
-            0.227451,
-            0.282353,
+            0.180392,
+            0.254902,
+            0.321569,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#2DD4BFB3",
+          "hex": "#2DD4BFC7",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 0.701961,
+          "alpha": 0.780392,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            0.701961
+            0.780392
           ]
         },
         "rail": {
@@ -7689,6 +10204,66 @@
             0.031373,
             0.054902,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000052",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.321569,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.321569
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#8AB4F8",
+          "hexRgb": "#8AB4F8",
+          "r": 0.541176,
+          "g": 0.705882,
+          "b": 0.972549,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.541176,
+            0.705882,
+            0.972549,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#182336",
+          "hexRgb": "#182336",
+          "r": 0.094118,
+          "g": 0.137255,
+          "b": 0.211765,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.094118,
+            0.137255,
+            0.211765,
+            1.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#0B1324EB",
+          "hexRgb": "#0B1324",
+          "r": 0.043137,
+          "g": 0.07451,
+          "b": 0.141176,
+          "alpha": 0.921569,
+          "rgbaArray": [
+            0.043137,
+            0.07451,
+            0.141176,
+            0.921569
           ]
         },
         "contour": {
@@ -7798,17 +10373,17 @@
         },
         "frontierStroke": {
           "token": "map/frontier-stroke",
-          "hex": "#2DD4BFE6",
+          "hex": "#2DD4BFE0",
           "hexRgb": "#2DD4BF",
           "r": 0.176471,
           "g": 0.831373,
           "b": 0.74902,
-          "alpha": 0.901961,
+          "alpha": 0.878431,
           "rgbaArray": [
             0.176471,
             0.831373,
             0.74902,
-            0.901961
+            0.878431
           ]
         },
         "frontierHalo": {
@@ -7994,7 +10569,17 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 0.7,
+        "frontierWidthZ12": 0.9,
+        "frontierWidthZ14": 1.1,
+        "frontierWidthZ15": 1.25,
+        "frontierWidthZ17": 1.4,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.075,
+        "frontierMiterLimit": 2.05
       },
       "sunlight-hud": {
         "fog": {
@@ -8010,6 +10595,66 @@
             0.862745,
             0.901961,
             0.580392
+          ]
+        },
+        "fogCloudMacro": {
+          "token": "map/fog-cloud-macro",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudWisp": {
+          "token": "map/fog-cloud-wisp",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudRim": {
+          "token": "map/fog-cloud-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogFrontierBloom": {
+          "token": "map/fog-frontier-bloom",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "privacyZone": {
@@ -8059,62 +10704,77 @@
         },
         "ground": {
           "token": "map/ground",
-          "hex": "#F7F8FA",
-          "hexRgb": "#F7F8FA",
-          "r": 0.968627,
-          "g": 0.972549,
-          "b": 0.980392,
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
           "alpha": 1.0,
           "rgbaArray": [
-            0.968627,
-            0.972549,
-            0.980392,
+            1.0,
+            1.0,
+            1.0,
             1.0
           ]
         },
         "landuseResidential": {
           "token": "map/landuse-residential",
-          "hex": "#EFF2F6",
-          "hexRgb": "#EFF2F6",
-          "r": 0.937255,
-          "g": 0.94902,
-          "b": 0.964706,
+          "hex": "#F4F6F9",
+          "hexRgb": "#F4F6F9",
+          "r": 0.956863,
+          "g": 0.964706,
+          "b": 0.976471,
           "alpha": 1.0,
           "rgbaArray": [
-            0.937255,
-            0.94902,
+            0.956863,
             0.964706,
+            0.976471,
             1.0
           ]
         },
         "landuseIndustrial": {
           "token": "map/landuse-industrial",
-          "hex": "#E8ECF2",
-          "hexRgb": "#E8ECF2",
-          "r": 0.909804,
-          "g": 0.92549,
-          "b": 0.94902,
+          "hex": "#EDF0F5",
+          "hexRgb": "#EDF0F5",
+          "r": 0.929412,
+          "g": 0.941176,
+          "b": 0.960784,
           "alpha": 1.0,
           "rgbaArray": [
-            0.909804,
-            0.92549,
-            0.94902,
+            0.929412,
+            0.941176,
+            0.960784,
             1.0
           ]
         },
         "forest": {
           "token": "map/forest",
-          "hex": "#C8DFC9",
-          "hexRgb": "#C8DFC9",
-          "r": 0.784314,
-          "g": 0.87451,
-          "b": 0.788235,
+          "hex": "#CBE0CC",
+          "hexRgb": "#CBE0CC",
+          "r": 0.796078,
+          "g": 0.878431,
+          "b": 0.8,
           "alpha": 1.0,
           "rgbaArray": [
-            0.784314,
-            0.87451,
-            0.788235,
+            0.796078,
+            0.878431,
+            0.8,
             1.0
+          ]
+        },
+        "forestOutline": {
+          "token": "map/forest-outline",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "park": {
@@ -8134,16 +10794,16 @@
         },
         "grass": {
           "token": "map/grass",
-          "hex": "#E2F0E2",
-          "hexRgb": "#E2F0E2",
-          "r": 0.886275,
-          "g": 0.941176,
-          "b": 0.886275,
+          "hex": "#E5F1E5",
+          "hexRgb": "#E5F1E5",
+          "r": 0.898039,
+          "g": 0.945098,
+          "b": 0.898039,
           "alpha": 1.0,
           "rgbaArray": [
-            0.886275,
-            0.941176,
-            0.886275,
+            0.898039,
+            0.945098,
+            0.898039,
             1.0
           ]
         },
@@ -8192,6 +10852,36 @@
             1.0
           ]
         },
+        "waterShallowRim": {
+          "token": "map/water-shallow-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "waterDepthShadow": {
+          "token": "map/water-depth-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
         "building": {
           "token": "map/building",
           "hex": "#D8DFE8",
@@ -8205,6 +10895,66 @@
             0.87451,
             0.909804,
             1.0
+          ]
+        },
+        "buildingLow": {
+          "token": "map/building-low",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingMid": {
+          "token": "map/building-mid",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingHigh": {
+          "token": "map/building-high",
+          "hex": "#D8DFE8",
+          "hexRgb": "#D8DFE8",
+          "r": 0.847059,
+          "g": 0.87451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.847059,
+            0.87451,
+            0.909804,
+            1.0
+          ]
+        },
+        "buildingShadow": {
+          "token": "map/building-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "buildingOutline": {
@@ -8359,31 +11109,31 @@
         },
         "path": {
           "token": "map/path",
-          "hex": "#6B7280",
-          "hexRgb": "#6B7280",
-          "r": 0.419608,
-          "g": 0.447059,
-          "b": 0.501961,
+          "hex": "#7C8798",
+          "hexRgb": "#7C8798",
+          "r": 0.486275,
+          "g": 0.529412,
+          "b": 0.596078,
           "alpha": 1.0,
           "rgbaArray": [
-            0.419608,
-            0.447059,
-            0.501961,
+            0.486275,
+            0.529412,
+            0.596078,
             1.0
           ]
         },
         "cycleway": {
           "token": "map/cycleway",
-          "hex": "#004D33",
-          "hexRgb": "#004D33",
-          "r": 0.0,
-          "g": 0.301961,
-          "b": 0.2,
+          "hex": "#0B6B46",
+          "hexRgb": "#0B6B46",
+          "r": 0.043137,
+          "g": 0.419608,
+          "b": 0.27451,
           "alpha": 1.0,
           "rgbaArray": [
-            0.0,
-            0.301961,
-            0.2,
+            0.043137,
+            0.419608,
+            0.27451,
             1.0
           ]
         },
@@ -8415,6 +11165,66 @@
             0.454902,
             0.545098,
             1.0
+          ]
+        },
+        "bridgeShadow": {
+          "token": "map/bridge-shadow",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "lightSun": {
+          "token": "map/light-sun",
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "reliefTerrace": {
+          "token": "map/relief-terrace",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "skyHorizonTop": {
+          "token": "map/sky-horizon-top",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
           ]
         },
         "contour": {
@@ -8720,7 +11530,17 @@
         "hexInteriorOpacity": 0.0,
         "routeWidth": 5.5,
         "routeCasingWidth": 10.0,
-        "routeSolid": true
+        "routeSolid": true,
+        "frontierWidthZ10": 1.35,
+        "frontierWidthZ12": 1.45,
+        "frontierWidthZ14": 1.55,
+        "frontierWidthZ15": 1.65,
+        "frontierWidthZ17": 1.75,
+        "hexFacetWidthMin": 0.38,
+        "hexFacetWidthMax": 0.5,
+        "hexFacetMinZoom": 13.5,
+        "hexFacetOpacity": 0.0,
+        "frontierMiterLimit": 2.05
       }
     }
   }

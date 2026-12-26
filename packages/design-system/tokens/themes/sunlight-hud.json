@@ -197,9 +197,9 @@
       "$description": "Sunlight HUD high-contrast road casing"
     },
     "cycleway": {
-      "$value": "{color.primitives.emerald.800}",
+      "$value": "{color.primitives.atlas.cycleway-sunlight}",
       "$type": "color",
-      "$description": "Sunlight HUD opaque deep emerald cycleway stroke"
+      "$description": "Sunlight HUD opaque high-contrast emerald cycleway stroke"
     },
     "contour": {
       "$value": "{color.primitives.atlas.contour-sunlight}",

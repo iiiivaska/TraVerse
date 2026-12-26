@@ -9,7 +9,7 @@ final class DesignSystemTokenTests: XCTestCase {
     func testFigmaMetadataAndVariableCount() {
         XCTAssertEqual(TvTheme.figmaFileId, "qUk9Mi2T6aDBg2O11pd6We")
         XCTAssertEqual(TvTheme.figmaChangelogRev, "rev-009")
-        XCTAssertEqual(TvTheme.totalVariableCount, 264)
+        XCTAssertEqual(TvTheme.totalVariableCount, 277)
     }
 
     func testAllThreeThemePresetsMatchFigmaSpecHexValues() {
@@ -25,10 +25,20 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(light.rawColors.statusOk.hex, "#0E7A55")
         XCTAssertEqual(light.rawColors.statusWarn.hex, "#B25E09")
         XCTAssertEqual(light.rawColors.statusDanger.hex, "#C81E32")
-        XCTAssertEqual(light.mapFog.fog.hex, "#CFD8E4A3")
-        XCTAssertEqual(light.mapFog.land.hex, "#F2F4F7")
-        XCTAssertEqual(light.mapFog.fogFrontier.hex, "#D9531EEB")
+        XCTAssertEqual(light.mapFog.fog.hex, "#DDE6F27A")
+        XCTAssertEqual(light.mapFog.land.hex, "#F5F3EE")
+        XCTAssertEqual(light.mapFog.fogFrontier.hex, "#D9531EDB")
         XCTAssertEqual(light.mapFog.fogGlow.hex, "#E05A2233")
+        XCTAssertEqual(light.mapFog.fogCloudMacro.hex, "#FFFFFF4D")
+        XCTAssertEqual(light.mapFog.buildingLow.hex, "#EAE5DA")
+        XCTAssertEqual(light.mapFog.buildingMid.hex, "#E2DDD3")
+        XCTAssertEqual(light.mapFog.buildingHigh.hex, "#F1EEE8")
+        XCTAssertEqual(light.mapFog.lightSun.hex, "#FFF3DC")
+        XCTAssertEqual(light.mapFog.reliefTerrace.hex, "#E6E1D5")
+        XCTAssertEqual(light.mapFog.skyHorizonTop.hex, "#EAF0F8D9")
+        XCTAssertEqual(light.mapFog.frontierWidthZ10, 0.70, accuracy: 0.001)
+        XCTAssertEqual(light.mapFog.frontierWidthZ17, 1.40, accuracy: 0.001)
+        XCTAssertEqual(light.mapFog.hexFacetOpacity, 0.075, accuracy: 0.0001)
         XCTAssertEqual(light.mapFog.plannedRoute.hex, "#0052E6")
         XCTAssertEqual(light.mapFog.hexInteriorOpacity, 0.0)
 
@@ -41,10 +51,11 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(dark.rawColors.accentPrimary.hex, "#4F95FF")
         XCTAssertEqual(dark.rawColors.accentSecondary.hex, "#2DD4BF")
         XCTAssertEqual(dark.rawColors.statusDanger.hex, "#FB7185")
-        XCTAssertEqual(dark.mapFog.fog.hex, "#04060AC2")
-        XCTAssertEqual(dark.mapFog.land.hex, "#0E121A")
-        XCTAssertEqual(dark.mapFog.fogFrontier.hex, "#2DD4BFE6")
+        XCTAssertEqual(dark.mapFog.fog.hex, "#0509148A")
+        XCTAssertEqual(dark.mapFog.land.hex, "#0D121D")
+        XCTAssertEqual(dark.mapFog.fogFrontier.hex, "#2DD4BFE0")
         XCTAssertEqual(dark.mapFog.fogGlow.hex, "#2DD4BF3D")
+        XCTAssertEqual(dark.mapFog.lightSun.hex, "#8AB4F8")
         XCTAssertEqual(dark.mapFog.hexInteriorOpacity, 0.0)
 
         let sunlight = TvTheme.resolve(.sunlightHud)
@@ -58,6 +69,13 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(sunlight.rawColors.accentPrimary.hex, "#002A80")
         XCTAssertEqual(sunlight.mapFog.fog.hex, "#D5DCE694")
         XCTAssertEqual(sunlight.mapFog.fogFrontier.hex, "#002A80")
+        XCTAssertEqual(sunlight.mapFog.fogCloudMacro.alpha, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.buildingShadow.alpha, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.skyHorizonTop.alpha, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.reliefTerrace.alpha, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.frontierWidthZ10, 1.35, accuracy: 0.001)
+        XCTAssertEqual(sunlight.mapFog.frontierWidthZ17, 1.75, accuracy: 0.001)
+        XCTAssertEqual(sunlight.mapFog.hexFacetOpacity, 0.0, accuracy: 0.0001)
         XCTAssertEqual(sunlight.mapFog.hexInteriorOpacity, 0.0)
     }
 
@@ -267,7 +285,7 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(alpine.rawColors.inkPrimary.hex, "#101C17")
         XCTAssertEqual(alpine.mapFog.plannedRoute.hex, "#0B7553")
         XCTAssertEqual(alpine.mapFog.routeCasing.hex, "#FAFBF9F2")
-        XCTAssertEqual(alpine.mapFog.fogFrontier.hex, "#C85A17EB")
+        XCTAssertEqual(alpine.mapFog.fogFrontier.hex, "#C85A17E0")
 
         let obsidian = TvTheme.resolve(preset: .obsidian, mode: .atlasDark)
         XCTAssertTrue(obsidian.isDarkAppearance)
@@ -276,7 +294,7 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(obsidian.rawColors.inkOnAccent.hex, "#061021")
         XCTAssertEqual(obsidian.mapFog.plannedRoute.hex, "#5CA0FF")
         XCTAssertEqual(obsidian.mapFog.routeCasing.hex, "#090B10F2")
-        XCTAssertEqual(obsidian.mapFog.fogFrontier.hex, "#2DD4BFE6")
+        XCTAssertEqual(obsidian.mapFog.fogFrontier.hex, "#2DD4BFE0")
 
         for preset in TvVisualPreset.allCases {
             for mode in TvThemeMode.allCases {

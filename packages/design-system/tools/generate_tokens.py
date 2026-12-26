@@ -32,13 +32,13 @@ from typing import Any
 GENERATED_HEADER = "// DO NOT EDIT — GENERATED FROM tokens/"
 EXPECTED_FIGMA_FILE_ID = "qUk9Mi2T6aDBg2O11pd6We"
 EXPECTED_CHANGELOG_REV = "rev-009"
-EXPECTED_PRIMITIVE_COUNT = 77
+EXPECTED_PRIMITIVE_COUNT = 78
 EXPECTED_THEME_TOKEN_COUNT = 47
-EXPECTED_METRICS_COUNT = 34
+EXPECTED_METRICS_COUNT = 46
 EXPECTED_TYPOGRAPHY_VAR_COUNT = 12
 EXPECTED_TEXT_STYLE_COUNT = 12
 EXPECTED_TEXT_STYLE_V2_COUNT = 11
-EXPECTED_TOTAL_VARIABLES = 264
+EXPECTED_TOTAL_VARIABLES = 277
 
 THEME_FILES = (
     ("atlas-light", "Theme/Alabaster", "atlasLight", "AtlasLight", "themes/atlas-light.json"),
@@ -114,6 +114,20 @@ SUNLIGHT_REQUIRED_OPAQUE_KEYS = frozenset({
     "wear.overdue",
 })
 
+SUNLIGHT_ZERO_NOISE_KEYS = frozenset({
+    "map.fog-cloud-macro",
+    "map.fog-cloud-wisp",
+    "map.fog-cloud-rim",
+    "map.fog-frontier-bloom",
+    "map.building-shadow",
+    "map.water-shallow-rim",
+    "map.water-depth-shadow",
+    "map.forest-outline",
+    "map.bridge-shadow",
+    "map.relief-terrace",
+    "map.sky-horizon-top",
+})
+
 FORBIDDEN_LEGACY_HEXES = frozenset({
     "#D92D20",
     "#F5F4EF",
@@ -147,12 +161,19 @@ V2_EXTRA_COLOR_KEYS: tuple[str, ...] = (
     "wear.soon",
     "wear.soon-tint",
     "map.building",
+    "map.building-low",
+    "map.building-mid",
+    "map.building-high",
+    "map.building-shadow",
     "map.building-outline",
     "map.landuse-residential",
     "map.landuse-industrial",
     "map.forest",
+    "map.forest-outline",
     "map.grass",
     "map.sand",
+    "map.water-shallow-rim",
+    "map.water-depth-shadow",
     "map.road-motorway",
     "map.road-motorway-casing",
     "map.road-primary",
@@ -163,6 +184,14 @@ V2_EXTRA_COLOR_KEYS: tuple[str, ...] = (
     "map.path",
     "map.rail",
     "map.bridge-casing",
+    "map.bridge-shadow",
+    "map.fog-cloud-macro",
+    "map.fog-cloud-wisp",
+    "map.fog-cloud-rim",
+    "map.fog-frontier-bloom",
+    "map.light-sun",
+    "map.relief-terrace",
+    "map.sky-horizon-top",
     "map.label-primary",
     "map.label-secondary",
     "map.label-halo",
@@ -375,6 +404,7 @@ class ValidatedTokens:
     themes: dict[str, ResolvedTheme]
     presets: dict[tuple[str, str], ResolvedPresetTheme]
     metrics: dict[str, float]
+    metric_types: dict[str, str]
     font_families: dict[str, str]
     font_sizes: dict[str, float]
     text_styles: dict[str, dict[str, Any]]
@@ -528,62 +558,97 @@ def _augment_legacy_theme_colors(slug: str, base_tokens: dict[str, RGBA]) -> dic
     full["map.building"] = (
         RGBA(0xD8, 0xDF, 0xE8, 0xFF)
         if is_sunlight
-        else (RGBA(0x16, 0x1C, 0x27, 0xFF) if is_dark else RGBA(0xE3, 0xE8, 0xEF, 0xFF))
+        else (RGBA(0x1C, 0x26, 0x3A, 0xFF) if is_dark else RGBA(0xE2, 0xDD, 0xD3, 0xFF))
+    )
+    full["map.building-low"] = (
+        RGBA(0xD8, 0xDF, 0xE8, 0xFF)
+        if is_sunlight
+        else (RGBA(0x16, 0x1E, 0x2E, 0xFF) if is_dark else RGBA(0xEA, 0xE5, 0xDA, 0xFF))
+    )
+    full["map.building-mid"] = (
+        RGBA(0xD8, 0xDF, 0xE8, 0xFF)
+        if is_sunlight
+        else (RGBA(0x1C, 0x26, 0x3A, 0xFF) if is_dark else RGBA(0xE2, 0xDD, 0xD3, 0xFF))
+    )
+    full["map.building-high"] = (
+        RGBA(0xD8, 0xDF, 0xE8, 0xFF)
+        if is_sunlight
+        else (RGBA(0x25, 0x32, 0x4B, 0xFF) if is_dark else RGBA(0xF1, 0xEE, 0xE8, 0xFF))
+    )
+    full["map.building-shadow"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x02, 0x04, 0x09, 0x61) if is_dark else RGBA(0x1A, 0x22, 0x30, 0x17))
     )
     full["map.building-outline"] = (
         RGBA(0xAE, 0xB9, 0xC7, 0xFF)
         if is_sunlight
-        else (RGBA(0x26, 0x30, 0x42, 0xA6) if is_dark else RGBA(0xCD, 0xD5, 0xE0, 0xFF))
+        else (RGBA(0x2E, 0x3D, 0x59, 0xA6) if is_dark else RGBA(0xCF, 0xC9, 0xBC, 0xFF))
     )
     full["map.landuse-residential"] = (
-        RGBA(0xEF, 0xF2, 0xF6, 0xFF)
+        RGBA(0xF4, 0xF6, 0xF9, 0xFF)
         if is_sunlight
-        else (RGBA(0x11, 0x16, 0x20, 0xFF) if is_dark else RGBA(0xEA, 0xEE, 0xF3, 0xFF))
+        else (RGBA(0x11, 0x17, 0x26, 0xFF) if is_dark else RGBA(0xEE, 0xEB, 0xE4, 0xFF))
     )
     full["map.landuse-industrial"] = (
-        RGBA(0xE8, 0xEC, 0xF2, 0xFF)
+        RGBA(0xED, 0xF0, 0xF5, 0xFF)
         if is_sunlight
-        else (RGBA(0x10, 0x14, 0x1D, 0xFF) if is_dark else RGBA(0xE5, 0xE9, 0xF0, 0xFF))
+        else (RGBA(0x0F, 0x14, 0x20, 0xFF) if is_dark else RGBA(0xE7, 0xE5, 0xDF, 0xFF))
     )
     full["map.forest"] = (
-        RGBA(0xC8, 0xDF, 0xC9, 0xFF)
+        RGBA(0xCB, 0xE0, 0xCC, 0xFF)
         if is_sunlight
-        else (RGBA(0x0F, 0x1C, 0x18, 0xFF) if is_dark else RGBA(0xCB, 0xE2, 0xD1, 0xFF))
+        else (RGBA(0x0D, 0x1F, 0x1A, 0xFF) if is_dark else RGBA(0xB8, 0xD8, 0xBD, 0xFF))
+    )
+    full["map.forest-outline"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x1D, 0x3B, 0x32, 0x47) if is_dark else RGBA(0x9E, 0xC4, 0xA6, 0x38))
     )
     full["map.grass"] = (
-        RGBA(0xE2, 0xF0, 0xE2, 0xFF)
+        RGBA(0xE5, 0xF1, 0xE5, 0xFF)
         if is_sunlight
-        else (RGBA(0x13, 0x24, 0x1F, 0xFF) if is_dark else RGBA(0xE3, 0xF0, 0xE5, 0xFF))
+        else (RGBA(0x14, 0x29, 0x22, 0xFF) if is_dark else RGBA(0xE2, 0xF0, 0xDC, 0xFF))
     )
     full["map.sand"] = (
         RGBA(0xF0, 0xEF, 0xE7, 0xFF)
         if is_sunlight
         else (RGBA(0x1A, 0x1E, 0x26, 0xFF) if is_dark else RGBA(0xEF, 0xEC, 0xE3, 0xFF))
     )
+    full["map.water-shallow-rim"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x18, 0x3B, 0x63, 0x7A) if is_dark else RGBA(0xD4, 0xEA, 0xFB, 0x7A))
+    )
+    full["map.water-depth-shadow"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x06, 0x13, 0x26, 0x52) if is_dark else RGBA(0x6D, 0x9A, 0xC2, 0x3D))
+    )
     full["map.road-motorway"] = (
         RGBA(0xFF, 0xFF, 0xFF, 0xFF)
         if is_sunlight
-        else (RGBA(0x2E, 0x38, 0x4D, 0xFF) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0xFF))
+        else (RGBA(0x33, 0x41, 0x5C, 0xFF) if is_dark else RGBA(0xF9, 0xE5, 0xB7, 0xFF))
     )
     full["map.road-motorway-casing"] = (
         RGBA(0x94, 0xA3, 0xB8, 0xFF)
         if is_sunlight
-        else (RGBA(0x0B, 0x0F, 0x17, 0xFF) if is_dark else RGBA(0xCB, 0xD5, 0xE1, 0xFF))
+        else (RGBA(0x08, 0x0C, 0x15, 0xFF) if is_dark else RGBA(0xD6, 0xBC, 0x85, 0xFF))
     )
     full["map.road-primary"] = (
         RGBA(0xFF, 0xFF, 0xFF, 0xFF)
         if is_sunlight
-        else (RGBA(0x2A, 0x34, 0x47, 0xFF) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0xFF))
+        else (RGBA(0x28, 0x34, 0x4B, 0xFF) if is_dark else RGBA(0xFD, 0xF6, 0xE3, 0xFF))
     )
     full["map.road-primary-casing"] = (
         RGBA(0xA3, 0xB1, 0xC2, 0xFF)
         if is_sunlight
-        else (RGBA(0x09, 0x0B, 0x10, 0xFF) if is_dark else RGBA(0xD3, 0xDC, 0xE6, 0xFF))
+        else (RGBA(0x0A, 0x0E, 0x18, 0xFF) if is_dark else RGBA(0xDD, 0xD3, 0xBC, 0xFF))
     )
     full["map.road-minor"] = (
         RGBA(0xE5, 0xE9, 0xF0, 0xFF)
         if is_sunlight
-        else (RGBA(0x1A, 0x20, 0x2D, 0xFF) if is_dark else RGBA(0xFA, 0xFB, 0xFD, 0xFF))
+        else (RGBA(0x18, 0x20, 0x30, 0xFF) if is_dark else RGBA(0xFA, 0xF9, 0xF6, 0xFF))
     )
     full["map.road-minor-casing"] = (
         RGBA(0xC2, 0xCB, 0xD6, 0xFF)
@@ -593,12 +658,12 @@ def _augment_legacy_theme_colors(slug: str, base_tokens: dict[str, RGBA]) -> dic
     full["map.road-service"] = (
         RGBA(0xEE, 0xF1, 0xF6, 0xBF)
         if is_sunlight
-        else (RGBA(0x15, 0x1A, 0x26, 0xB0) if is_dark else RGBA(0xF5, 0xF7, 0xFA, 0xBF))
+        else (RGBA(0x13, 0x1A, 0x28, 0xB0) if is_dark else RGBA(0xF3, 0xF1, 0xEC, 0xBF))
     )
     full["map.path"] = (
-        RGBA(0x6B, 0x72, 0x80, 0xFF)
+        RGBA(0x7C, 0x87, 0x98, 0xFF)
         if is_sunlight
-        else (RGBA(0x2C, 0x3A, 0x48, 0xFF) if is_dark else RGBA(0x9C, 0xA8, 0xB8, 0xFF))
+        else (RGBA(0x2E, 0x41, 0x52, 0xFF) if is_dark else RGBA(0xB8, 0xAE, 0xA0, 0xFF))
     )
     full["map.rail"] = (
         RGBA(0x7B, 0x85, 0x94, 0xFF)
@@ -609,6 +674,46 @@ def _augment_legacy_theme_colors(slug: str, base_tokens: dict[str, RGBA]) -> dic
         RGBA(0x64, 0x74, 0x8B, 0xFF)
         if is_sunlight
         else (RGBA(0x06, 0x08, 0x0E, 0xFF) if is_dark else RGBA(0xB4, 0xBF, 0xCE, 0xFF))
+    )
+    full["map.bridge-shadow"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x00, 0x00, 0x00, 0x52) if is_dark else RGBA(0x00, 0x00, 0x00, 0x24))
+    )
+    full["map.fog-cloud-macro"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x1E, 0x2C, 0x4A, 0x3D) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0x4D))
+    )
+    full["map.fog-cloud-wisp"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x2E, 0x42, 0x6B, 0x24) if is_dark else RGBA(0xF4, 0xF8, 0xFD, 0x2E))
+    )
+    full["map.fog-cloud-rim"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x16, 0x23, 0x3D, 0x42) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0x38))
+    )
+    full["map.fog-frontier-bloom"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x2D, 0xD4, 0xBF, 0x33) if is_dark else RGBA(0xE0, 0x5A, 0x22, 0x24))
+    )
+    full["map.light-sun"] = (
+        RGBA(0xFF, 0xFF, 0xFF, 0xFF)
+        if is_sunlight
+        else (RGBA(0x8A, 0xB4, 0xF8, 0xFF) if is_dark else RGBA(0xFF, 0xF3, 0xDC, 0xFF))
+    )
+    full["map.relief-terrace"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x18, 0x23, 0x36, 0xFF) if is_dark else RGBA(0xE6, 0xE1, 0xD5, 0xFF))
+    )
+    full["map.sky-horizon-top"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x0B, 0x13, 0x24, 0xEB) if is_dark else RGBA(0xEA, 0xF0, 0xF8, 0xD9))
     )
     full["map.label-primary"] = (
         RGBA(0x00, 0x00, 0x00, 0xFF)
@@ -778,6 +883,17 @@ def _verify_preset_wcag(
                 f"SunlightHUD opacity violation in {label}: 'surface.glass' has alpha={glass.alpha:.3f}; "
                 "must be >= 0.98 (#FFFFFFFA)"
             )
+        for key in sorted(SUNLIGHT_ZERO_NOISE_KEYS):
+            rgba = raw.get(key)
+            if rgba is None:
+                raise TokenValidationError(
+                    f"SunlightHUD zero-noise violation in {label}: missing required token '{key}'"
+                )
+            if rgba.a != 0:
+                raise TokenValidationError(
+                    f"SunlightHUD zero-noise violation in {label}: '{key}' has alpha={rgba.alpha:.3f} "
+                    f"({rgba.hex_canonical}); cloud/shadow/sky/terrace tokens must have alpha == 0.0 in SunlightHUD"
+                )
 
     rules: list[tuple[str, str, float]] = [
         ("ink.primary", "surface.canvas", 20.0 if is_sunlight else 15.0),
@@ -1037,6 +1153,14 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
             )
 
         contrast_report = _verify_theme_wcag(slug, resolved_colors)
+        if slug == "sunlight-hud":
+            augmented_sunlight = _augment_legacy_theme_colors(slug, resolved_colors)
+            for zn_key in sorted(SUNLIGHT_ZERO_NOISE_KEYS):
+                zn_rgba = augmented_sunlight.get(zn_key)
+                if zn_rgba is None or zn_rgba.a != 0:
+                    raise TokenValidationError(
+                        f"SunlightHUD zero-noise violation in base theme '{slug}': '{zn_key}' must have alpha == 0.0"
+                    )
         _, _, _, opaque_req = theme_meta[slug]
         resolved_themes[slug] = ResolvedTheme(
             slug=slug,
@@ -1056,11 +1180,13 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
         raise TokenValidationError("tokens/metrics.json missing 'metrics'")
     metrics_flat = _flatten_two_level(metrics_section, "metrics", "tokens/metrics.json")
     metrics: dict[str, float] = {}
+    metric_types: dict[str, str] = {}
     for key, meta in metrics_flat.items():
         val = meta["$value"]
         if not isinstance(val, (int, float)) or isinstance(val, bool) or val <= 0:
             raise TokenValidationError(f"metrics.{key}: expected positive number, got {val!r}")
         metrics[key] = float(val)
+        metric_types[key] = str(meta.get("$type", "dimension"))
     if len(metrics) != EXPECTED_METRICS_COUNT:
         raise TokenValidationError(f"Expected {EXPECTED_METRICS_COUNT} Metrics tokens, found {len(metrics)}")
 
@@ -1077,6 +1203,25 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
         raise TokenValidationError("Concentric geometry violation: radius.sheet - space.4 must equal radius.inner-card")
     if metrics.get("metrics.radius.sheet", 0) - metrics.get("metrics.space.4", 0) != metrics.get("metrics.radius.button-lg", -1):
         raise TokenValidationError("Concentric geometry violation: radius.sheet - space.4 must equal radius.button-lg")
+
+    # Cartography 3.5 thin H3 stroke curve & interior hex facet invariants
+    fw_curve = [
+        metrics.get("metrics.cartography.frontier-width-z10", 0),
+        metrics.get("metrics.cartography.frontier-width-z12", 0),
+        metrics.get("metrics.cartography.frontier-width-z14", 0),
+        metrics.get("metrics.cartography.frontier-width-z15", 0),
+        metrics.get("metrics.cartography.frontier-width-z17", 0),
+    ]
+    if not all(fw_curve[i] < fw_curve[i + 1] for i in range(len(fw_curve) - 1)):
+        raise TokenValidationError(f"Cartography 3.5 frontier width curve must strictly increase with zoom: {fw_curve}")
+    if metrics.get("metrics.cartography.frontier-width-sunlight-z10", 0) >= metrics.get("metrics.cartography.frontier-width-sunlight-z17", 0):
+        raise TokenValidationError("Cartography 3.5 SunlightHUD frontier width curve must increase from z10 to z17")
+    if metrics.get("metrics.cartography.hex-facet-width-min", 0) >= metrics.get("metrics.cartography.hex-facet-width-max", 0):
+        raise TokenValidationError("Cartography 3.5 hex-facet-width-min must be less than hex-facet-width-max")
+    if not (0.0 < metrics.get("metrics.cartography.hex-facet-opacity", 0) <= 0.15):
+        raise TokenValidationError("Cartography 3.5 hex-facet-opacity must be in (0.0, 0.15]")
+    if metrics.get("metrics.cartography.frontier-miter-limit", 0) < 1.2:
+        raise TokenValidationError("Cartography 3.5 frontier-miter-limit must be >= 1.2 (> 1/sin(60deg))")
 
     # 4. Typography (11 variables + 11 textStyles)
     typo_section = typography_raw.get("typography")
@@ -1371,6 +1516,7 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
         themes=resolved_themes,
         presets=resolved_presets,
         metrics=metrics,
+        metric_types=metric_types,
         font_families=font_families,
         font_sizes=font_sizes,
         text_styles=resolved_text_styles,
@@ -1465,9 +1611,32 @@ def render_compiled_tokens_json(vt: ValidatedTokens) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
+def _cartography_geometry_scalars(metrics: dict[str, float], is_sunlight: bool) -> dict[str, float]:
+    """Resolve Cartography 3.5 H3 frontier width curve and interior hex facet scalars for a theme mode."""
+    sun_z10 = metrics["metrics.cartography.frontier-width-sunlight-z10"]
+    sun_z17 = metrics["metrics.cartography.frontier-width-sunlight-z17"]
+    sun_span = sun_z17 - sun_z10
+    return {
+        "frontierWidthZ10": sun_z10 if is_sunlight else metrics["metrics.cartography.frontier-width-z10"],
+        "frontierWidthZ12": round(sun_z10 + sun_span * 0.25, 3) if is_sunlight else metrics["metrics.cartography.frontier-width-z12"],
+        "frontierWidthZ14": round(sun_z10 + sun_span * 0.50, 3) if is_sunlight else metrics["metrics.cartography.frontier-width-z14"],
+        "frontierWidthZ15": round(sun_z10 + sun_span * 0.75, 3) if is_sunlight else metrics["metrics.cartography.frontier-width-z15"],
+        "frontierWidthZ17": sun_z17 if is_sunlight else metrics["metrics.cartography.frontier-width-z17"],
+        "hexFacetWidthMin": metrics["metrics.cartography.hex-facet-width-min"],
+        "hexFacetWidthMax": metrics["metrics.cartography.hex-facet-width-max"],
+        "hexFacetMinZoom": metrics["metrics.cartography.hex-facet-min-zoom"],
+        "hexFacetOpacity": 0.0 if is_sunlight else metrics["metrics.cartography.hex-facet-opacity"],
+        "frontierMiterLimit": metrics["metrics.cartography.frontier-miter-limit"],
+    }
+
+
 def render_map_tokens_json(vt: ValidatedTokens) -> str:
     map_keys = (
         ("fog", "map.fog"),
+        ("fogCloudMacro", "map.fog-cloud-macro"),
+        ("fogCloudWisp", "map.fog-cloud-wisp"),
+        ("fogCloudRim", "map.fog-cloud-rim"),
+        ("fogFrontierBloom", "map.fog-frontier-bloom"),
         ("privacyZone", "map.privacy-zone"),
         ("routeHighlight", "map.route-highlight"),
         ("corridorStroke", "map.corridor-stroke"),
@@ -1475,12 +1644,19 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         ("landuseResidential", "map.landuse-residential"),
         ("landuseIndustrial", "map.landuse-industrial"),
         ("forest", "map.forest"),
+        ("forestOutline", "map.forest-outline"),
         ("park", "map.park"),
         ("grass", "map.grass"),
         ("sand", "map.sand"),
         ("water", "map.water"),
         ("waterStroke", "map.water-stroke"),
+        ("waterShallowRim", "map.water-shallow-rim"),
+        ("waterDepthShadow", "map.water-depth-shadow"),
         ("building", "map.building"),
+        ("buildingLow", "map.building-low"),
+        ("buildingMid", "map.building-mid"),
+        ("buildingHigh", "map.building-high"),
+        ("buildingShadow", "map.building-shadow"),
         ("buildingOutline", "map.building-outline"),
         ("roadMotorway", "map.road-motorway"),
         ("roadMotorwayCasing", "map.road-motorway-casing"),
@@ -1495,6 +1671,10 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         ("cycleway", "map.cycleway"),
         ("rail", "map.rail"),
         ("bridgeCasing", "map.bridge-casing"),
+        ("bridgeShadow", "map.bridge-shadow"),
+        ("lightSun", "map.light-sun"),
+        ("reliefTerrace", "map.relief-terrace"),
+        ("skyHorizonTop", "map.sky-horizon-top"),
         ("contour", "map.contour"),
         ("labelPrimary", "map.label-primary"),
         ("labelSecondary", "map.label-secondary"),
@@ -1520,6 +1700,7 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
     def _serialize_map_dict(
         color_map: dict[str, RGBA],
         hex_interior_opacity: float,
+        is_sunlight: bool,
         route_width: float = 5.5,
         route_casing_width: float = 10.0,
         route_solid: bool = True,
@@ -1541,6 +1722,7 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         theme_map["routeWidth"] = route_width
         theme_map["routeCasingWidth"] = route_casing_width
         theme_map["routeSolid"] = route_solid
+        theme_map.update(_cartography_geometry_scalars(vt.metrics, is_sunlight=is_sunlight))
         return theme_map
 
     themes_out: dict[str, Any] = {}
@@ -1549,6 +1731,7 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         themes_out[slug] = _serialize_map_dict(
             full_colors,
             rt.scalars["map.hex-interior-opacity"],
+            is_sunlight=(slug == "sunlight-hud"),
         )
 
     presets_out: dict[str, Any] = {}
@@ -1559,6 +1742,7 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
             presets_out[preset_id][mode_slug] = _serialize_map_dict(
                 rp.tokens,
                 rp.scalars["map.hex-interior-opacity"],
+                is_sunlight=(mode_slug == "sunlight-hud"),
                 route_width=rp.scalars["map.route-width"],
                 route_casing_width=rp.scalars["map.route-casing-width"],
                 route_solid=rp.route_solid,
@@ -1814,6 +1998,8 @@ def render_swift(vt: ValidatedTokens) -> str:
     lines.append("    public static let standard = TvMetricTokens(")
     metric_inits = [
         f"        {_swift_prop_name(k)}: {vt.metrics[k]:.1f}"
+        if vt.metrics[k] == round(vt.metrics[k], 1)
+        else f"        {_swift_prop_name(k)}: {vt.metrics[k]:g}"
         for k in metric_keys
     ]
     lines.append(",\n".join(metric_inits))
@@ -2124,6 +2310,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "public struct TvMapFogTokens: Sendable, Equatable, Hashable {",
         "    private final class Storage: Sendable {",
         "        let fog: TvColorRGBA",
+        "        let fogCloudMacro: TvColorRGBA",
+        "        let fogCloudWisp: TvColorRGBA",
+        "        let fogCloudRim: TvColorRGBA",
+        "        let fogFrontierBloom: TvColorRGBA",
         "        let privacyZone: TvColorRGBA",
         "        let routeHighlight: TvColorRGBA",
         "        let corridorStroke: TvColorRGBA",
@@ -2131,12 +2321,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        let landuseResidential: TvColorRGBA",
         "        let landuseIndustrial: TvColorRGBA",
         "        let forest: TvColorRGBA",
+        "        let forestOutline: TvColorRGBA",
         "        let park: TvColorRGBA",
         "        let grass: TvColorRGBA",
         "        let sand: TvColorRGBA",
         "        let water: TvColorRGBA",
         "        let waterStroke: TvColorRGBA",
+        "        let waterShallowRim: TvColorRGBA",
+        "        let waterDepthShadow: TvColorRGBA",
         "        let building: TvColorRGBA",
+        "        let buildingLow: TvColorRGBA",
+        "        let buildingMid: TvColorRGBA",
+        "        let buildingHigh: TvColorRGBA",
+        "        let buildingShadow: TvColorRGBA",
         "        let buildingOutline: TvColorRGBA",
         "        let roadMotorway: TvColorRGBA",
         "        let roadMotorwayCasing: TvColorRGBA",
@@ -2151,6 +2348,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        let cycleway: TvColorRGBA",
         "        let rail: TvColorRGBA",
         "        let bridgeCasing: TvColorRGBA",
+        "        let bridgeShadow: TvColorRGBA",
+        "        let lightSun: TvColorRGBA",
+        "        let reliefTerrace: TvColorRGBA",
+        "        let skyHorizonTop: TvColorRGBA",
         "        let contour: TvColorRGBA",
         "        let labelPrimary: TvColorRGBA",
         "        let labelSecondary: TvColorRGBA",
@@ -2174,9 +2375,23 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        let routeWidth: Double",
         "        let routeCasingWidth: Double",
         "        let routeSolid: Bool",
+        "        let frontierWidthZ10: Double",
+        "        let frontierWidthZ12: Double",
+        "        let frontierWidthZ14: Double",
+        "        let frontierWidthZ15: Double",
+        "        let frontierWidthZ17: Double",
+        "        let hexFacetWidthMin: Double",
+        "        let hexFacetWidthMax: Double",
+        "        let hexFacetMinZoom: Double",
+        "        let hexFacetOpacity: Double",
+        "        let frontierMiterLimit: Double",
         "",
         "        init(",
         "            fog: TvColorRGBA,",
+        "            fogCloudMacro: TvColorRGBA,",
+        "            fogCloudWisp: TvColorRGBA,",
+        "            fogCloudRim: TvColorRGBA,",
+        "            fogFrontierBloom: TvColorRGBA,",
         "            privacyZone: TvColorRGBA,",
         "            routeHighlight: TvColorRGBA,",
         "            corridorStroke: TvColorRGBA,",
@@ -2184,12 +2399,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            landuseResidential: TvColorRGBA,",
         "            landuseIndustrial: TvColorRGBA,",
         "            forest: TvColorRGBA,",
+        "            forestOutline: TvColorRGBA,",
         "            park: TvColorRGBA,",
         "            grass: TvColorRGBA,",
         "            sand: TvColorRGBA,",
         "            water: TvColorRGBA,",
         "            waterStroke: TvColorRGBA,",
+        "            waterShallowRim: TvColorRGBA,",
+        "            waterDepthShadow: TvColorRGBA,",
         "            building: TvColorRGBA,",
+        "            buildingLow: TvColorRGBA,",
+        "            buildingMid: TvColorRGBA,",
+        "            buildingHigh: TvColorRGBA,",
+        "            buildingShadow: TvColorRGBA,",
         "            buildingOutline: TvColorRGBA,",
         "            roadMotorway: TvColorRGBA,",
         "            roadMotorwayCasing: TvColorRGBA,",
@@ -2204,6 +2426,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            cycleway: TvColorRGBA,",
         "            rail: TvColorRGBA,",
         "            bridgeCasing: TvColorRGBA,",
+        "            bridgeShadow: TvColorRGBA,",
+        "            lightSun: TvColorRGBA,",
+        "            reliefTerrace: TvColorRGBA,",
+        "            skyHorizonTop: TvColorRGBA,",
         "            contour: TvColorRGBA,",
         "            labelPrimary: TvColorRGBA,",
         "            labelSecondary: TvColorRGBA,",
@@ -2226,9 +2452,23 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            hexInteriorOpacity: Double,",
         "            routeWidth: Double,",
         "            routeCasingWidth: Double,",
-        "            routeSolid: Bool",
+        "            routeSolid: Bool,",
+        "            frontierWidthZ10: Double,",
+        "            frontierWidthZ12: Double,",
+        "            frontierWidthZ14: Double,",
+        "            frontierWidthZ15: Double,",
+        "            frontierWidthZ17: Double,",
+        "            hexFacetWidthMin: Double,",
+        "            hexFacetWidthMax: Double,",
+        "            hexFacetMinZoom: Double,",
+        "            hexFacetOpacity: Double,",
+        "            frontierMiterLimit: Double",
         "        ) {",
         "            self.fog = fog",
+        "            self.fogCloudMacro = fogCloudMacro",
+        "            self.fogCloudWisp = fogCloudWisp",
+        "            self.fogCloudRim = fogCloudRim",
+        "            self.fogFrontierBloom = fogFrontierBloom",
         "            self.privacyZone = privacyZone",
         "            self.routeHighlight = routeHighlight",
         "            self.corridorStroke = corridorStroke",
@@ -2236,12 +2476,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            self.landuseResidential = landuseResidential",
         "            self.landuseIndustrial = landuseIndustrial",
         "            self.forest = forest",
+        "            self.forestOutline = forestOutline",
         "            self.park = park",
         "            self.grass = grass",
         "            self.sand = sand",
         "            self.water = water",
         "            self.waterStroke = waterStroke",
+        "            self.waterShallowRim = waterShallowRim",
+        "            self.waterDepthShadow = waterDepthShadow",
         "            self.building = building",
+        "            self.buildingLow = buildingLow",
+        "            self.buildingMid = buildingMid",
+        "            self.buildingHigh = buildingHigh",
+        "            self.buildingShadow = buildingShadow",
         "            self.buildingOutline = buildingOutline",
         "            self.roadMotorway = roadMotorway",
         "            self.roadMotorwayCasing = roadMotorwayCasing",
@@ -2256,6 +2503,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            self.cycleway = cycleway",
         "            self.rail = rail",
         "            self.bridgeCasing = bridgeCasing",
+        "            self.bridgeShadow = bridgeShadow",
+        "            self.lightSun = lightSun",
+        "            self.reliefTerrace = reliefTerrace",
+        "            self.skyHorizonTop = skyHorizonTop",
         "            self.contour = contour",
         "            self.labelPrimary = labelPrimary",
         "            self.labelSecondary = labelSecondary",
@@ -2279,12 +2530,26 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            self.routeWidth = routeWidth",
         "            self.routeCasingWidth = routeCasingWidth",
         "            self.routeSolid = routeSolid",
+        "            self.frontierWidthZ10 = frontierWidthZ10",
+        "            self.frontierWidthZ12 = frontierWidthZ12",
+        "            self.frontierWidthZ14 = frontierWidthZ14",
+        "            self.frontierWidthZ15 = frontierWidthZ15",
+        "            self.frontierWidthZ17 = frontierWidthZ17",
+        "            self.hexFacetWidthMin = hexFacetWidthMin",
+        "            self.hexFacetWidthMax = hexFacetWidthMax",
+        "            self.hexFacetMinZoom = hexFacetMinZoom",
+        "            self.hexFacetOpacity = hexFacetOpacity",
+        "            self.frontierMiterLimit = frontierMiterLimit",
         "        }",
         "    }",
         "",
         "    private let storage: Storage",
         "",
         "    public var fog: TvColorRGBA { storage.fog }",
+        "    public var fogCloudMacro: TvColorRGBA { storage.fogCloudMacro }",
+        "    public var fogCloudWisp: TvColorRGBA { storage.fogCloudWisp }",
+        "    public var fogCloudRim: TvColorRGBA { storage.fogCloudRim }",
+        "    public var fogFrontierBloom: TvColorRGBA { storage.fogFrontierBloom }",
         "    public var privacyZone: TvColorRGBA { storage.privacyZone }",
         "    public var routeHighlight: TvColorRGBA { storage.routeHighlight }",
         "    public var corridorStroke: TvColorRGBA { storage.corridorStroke }",
@@ -2292,12 +2557,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    public var landuseResidential: TvColorRGBA { storage.landuseResidential }",
         "    public var landuseIndustrial: TvColorRGBA { storage.landuseIndustrial }",
         "    public var forest: TvColorRGBA { storage.forest }",
+        "    public var forestOutline: TvColorRGBA { storage.forestOutline }",
         "    public var park: TvColorRGBA { storage.park }",
         "    public var grass: TvColorRGBA { storage.grass }",
         "    public var sand: TvColorRGBA { storage.sand }",
         "    public var water: TvColorRGBA { storage.water }",
         "    public var waterStroke: TvColorRGBA { storage.waterStroke }",
+        "    public var waterShallowRim: TvColorRGBA { storage.waterShallowRim }",
+        "    public var waterDepthShadow: TvColorRGBA { storage.waterDepthShadow }",
         "    public var building: TvColorRGBA { storage.building }",
+        "    public var buildingLow: TvColorRGBA { storage.buildingLow }",
+        "    public var buildingMid: TvColorRGBA { storage.buildingMid }",
+        "    public var buildingHigh: TvColorRGBA { storage.buildingHigh }",
+        "    public var buildingShadow: TvColorRGBA { storage.buildingShadow }",
         "    public var buildingOutline: TvColorRGBA { storage.buildingOutline }",
         "    public var roadMotorway: TvColorRGBA { storage.roadMotorway }",
         "    public var roadMotorwayCasing: TvColorRGBA { storage.roadMotorwayCasing }",
@@ -2312,6 +2584,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    public var cycleway: TvColorRGBA { storage.cycleway }",
         "    public var rail: TvColorRGBA { storage.rail }",
         "    public var bridgeCasing: TvColorRGBA { storage.bridgeCasing }",
+        "    public var bridgeShadow: TvColorRGBA { storage.bridgeShadow }",
+        "    public var lightSun: TvColorRGBA { storage.lightSun }",
+        "    public var reliefTerrace: TvColorRGBA { storage.reliefTerrace }",
+        "    public var skyHorizonTop: TvColorRGBA { storage.skyHorizonTop }",
         "    public var contour: TvColorRGBA { storage.contour }",
         "    public var labelPrimary: TvColorRGBA { storage.labelPrimary }",
         "    public var labelSecondary: TvColorRGBA { storage.labelSecondary }",
@@ -2335,6 +2611,16 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    public var routeWidth: Double { storage.routeWidth }",
         "    public var routeCasingWidth: Double { storage.routeCasingWidth }",
         "    public var routeSolid: Bool { storage.routeSolid }",
+        "    public var frontierWidthZ10: Double { storage.frontierWidthZ10 }",
+        "    public var frontierWidthZ12: Double { storage.frontierWidthZ12 }",
+        "    public var frontierWidthZ14: Double { storage.frontierWidthZ14 }",
+        "    public var frontierWidthZ15: Double { storage.frontierWidthZ15 }",
+        "    public var frontierWidthZ17: Double { storage.frontierWidthZ17 }",
+        "    public var hexFacetWidthMin: Double { storage.hexFacetWidthMin }",
+        "    public var hexFacetWidthMax: Double { storage.hexFacetWidthMax }",
+        "    public var hexFacetMinZoom: Double { storage.hexFacetMinZoom }",
+        "    public var hexFacetOpacity: Double { storage.hexFacetOpacity }",
+        "    public var frontierMiterLimit: Double { storage.frontierMiterLimit }",
         "",
         "    // TraVerse 3.0 canonical Cartography 3.0 aliases",
         "    public var land: TvColorRGBA { storage.ground }",
@@ -2347,6 +2633,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
         "    public init(",
         "        fog: TvColorRGBA,",
+        "        fogCloudMacro: TvColorRGBA,",
+        "        fogCloudWisp: TvColorRGBA,",
+        "        fogCloudRim: TvColorRGBA,",
+        "        fogFrontierBloom: TvColorRGBA,",
         "        privacyZone: TvColorRGBA,",
         "        routeHighlight: TvColorRGBA,",
         "        corridorStroke: TvColorRGBA,",
@@ -2354,12 +2644,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        landuseResidential: TvColorRGBA,",
         "        landuseIndustrial: TvColorRGBA,",
         "        forest: TvColorRGBA,",
+        "        forestOutline: TvColorRGBA,",
         "        park: TvColorRGBA,",
         "        grass: TvColorRGBA,",
         "        sand: TvColorRGBA,",
         "        water: TvColorRGBA,",
         "        waterStroke: TvColorRGBA,",
+        "        waterShallowRim: TvColorRGBA,",
+        "        waterDepthShadow: TvColorRGBA,",
         "        building: TvColorRGBA,",
+        "        buildingLow: TvColorRGBA,",
+        "        buildingMid: TvColorRGBA,",
+        "        buildingHigh: TvColorRGBA,",
+        "        buildingShadow: TvColorRGBA,",
         "        buildingOutline: TvColorRGBA,",
         "        roadMotorway: TvColorRGBA,",
         "        roadMotorwayCasing: TvColorRGBA,",
@@ -2374,6 +2671,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        cycleway: TvColorRGBA,",
         "        rail: TvColorRGBA,",
         "        bridgeCasing: TvColorRGBA,",
+        "        bridgeShadow: TvColorRGBA,",
+        "        lightSun: TvColorRGBA,",
+        "        reliefTerrace: TvColorRGBA,",
+        "        skyHorizonTop: TvColorRGBA,",
         "        contour: TvColorRGBA,",
         "        labelPrimary: TvColorRGBA,",
         "        labelSecondary: TvColorRGBA,",
@@ -2396,10 +2697,24 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        hexInteriorOpacity: Double,",
         "        routeWidth: Double = 5.5,",
         "        routeCasingWidth: Double = 10.0,",
-        "        routeSolid: Bool = true",
+        "        routeSolid: Bool = true,",
+        "        frontierWidthZ10: Double = 0.70,",
+        "        frontierWidthZ12: Double = 0.90,",
+        "        frontierWidthZ14: Double = 1.10,",
+        "        frontierWidthZ15: Double = 1.25,",
+        "        frontierWidthZ17: Double = 1.40,",
+        "        hexFacetWidthMin: Double = 0.38,",
+        "        hexFacetWidthMax: Double = 0.50,",
+        "        hexFacetMinZoom: Double = 13.5,",
+        "        hexFacetOpacity: Double = 0.075,",
+        "        frontierMiterLimit: Double = 2.05",
         "    ) {",
         "        self.storage = Storage(",
         "            fog: fog,",
+        "            fogCloudMacro: fogCloudMacro,",
+        "            fogCloudWisp: fogCloudWisp,",
+        "            fogCloudRim: fogCloudRim,",
+        "            fogFrontierBloom: fogFrontierBloom,",
         "            privacyZone: privacyZone,",
         "            routeHighlight: routeHighlight,",
         "            corridorStroke: corridorStroke,",
@@ -2407,12 +2722,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            landuseResidential: landuseResidential,",
         "            landuseIndustrial: landuseIndustrial,",
         "            forest: forest,",
+        "            forestOutline: forestOutline,",
         "            park: park,",
         "            grass: grass,",
         "            sand: sand,",
         "            water: water,",
         "            waterStroke: waterStroke,",
+        "            waterShallowRim: waterShallowRim,",
+        "            waterDepthShadow: waterDepthShadow,",
         "            building: building,",
+        "            buildingLow: buildingLow,",
+        "            buildingMid: buildingMid,",
+        "            buildingHigh: buildingHigh,",
+        "            buildingShadow: buildingShadow,",
         "            buildingOutline: buildingOutline,",
         "            roadMotorway: roadMotorway,",
         "            roadMotorwayCasing: roadMotorwayCasing,",
@@ -2427,6 +2749,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            cycleway: cycleway,",
         "            rail: rail,",
         "            bridgeCasing: bridgeCasing,",
+        "            bridgeShadow: bridgeShadow,",
+        "            lightSun: lightSun,",
+        "            reliefTerrace: reliefTerrace,",
+        "            skyHorizonTop: skyHorizonTop,",
         "            contour: contour,",
         "            labelPrimary: labelPrimary,",
         "            labelSecondary: labelSecondary,",
@@ -2449,13 +2775,27 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            hexInteriorOpacity: hexInteriorOpacity,",
         "            routeWidth: routeWidth,",
         "            routeCasingWidth: routeCasingWidth,",
-        "            routeSolid: routeSolid",
+        "            routeSolid: routeSolid,",
+        "            frontierWidthZ10: frontierWidthZ10,",
+        "            frontierWidthZ12: frontierWidthZ12,",
+        "            frontierWidthZ14: frontierWidthZ14,",
+        "            frontierWidthZ15: frontierWidthZ15,",
+        "            frontierWidthZ17: frontierWidthZ17,",
+        "            hexFacetWidthMin: hexFacetWidthMin,",
+        "            hexFacetWidthMax: hexFacetWidthMax,",
+        "            hexFacetMinZoom: hexFacetMinZoom,",
+        "            hexFacetOpacity: hexFacetOpacity,",
+        "            frontierMiterLimit: frontierMiterLimit",
         "        )",
         "    }",
         "",
         "    public static func == (lhs: TvMapFogTokens, rhs: TvMapFogTokens) -> Bool {",
         "        if lhs.storage === rhs.storage { return true }",
         "        return lhs.storage.fog == rhs.storage.fog",
+        "            && lhs.storage.fogCloudMacro == rhs.storage.fogCloudMacro",
+        "            && lhs.storage.fogCloudWisp == rhs.storage.fogCloudWisp",
+        "            && lhs.storage.fogCloudRim == rhs.storage.fogCloudRim",
+        "            && lhs.storage.fogFrontierBloom == rhs.storage.fogFrontierBloom",
         "            && lhs.storage.privacyZone == rhs.storage.privacyZone",
         "            && lhs.storage.routeHighlight == rhs.storage.routeHighlight",
         "            && lhs.storage.corridorStroke == rhs.storage.corridorStroke",
@@ -2463,12 +2803,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            && lhs.storage.landuseResidential == rhs.storage.landuseResidential",
         "            && lhs.storage.landuseIndustrial == rhs.storage.landuseIndustrial",
         "            && lhs.storage.forest == rhs.storage.forest",
+        "            && lhs.storage.forestOutline == rhs.storage.forestOutline",
         "            && lhs.storage.park == rhs.storage.park",
         "            && lhs.storage.grass == rhs.storage.grass",
         "            && lhs.storage.sand == rhs.storage.sand",
         "            && lhs.storage.water == rhs.storage.water",
         "            && lhs.storage.waterStroke == rhs.storage.waterStroke",
+        "            && lhs.storage.waterShallowRim == rhs.storage.waterShallowRim",
+        "            && lhs.storage.waterDepthShadow == rhs.storage.waterDepthShadow",
         "            && lhs.storage.building == rhs.storage.building",
+        "            && lhs.storage.buildingLow == rhs.storage.buildingLow",
+        "            && lhs.storage.buildingMid == rhs.storage.buildingMid",
+        "            && lhs.storage.buildingHigh == rhs.storage.buildingHigh",
+        "            && lhs.storage.buildingShadow == rhs.storage.buildingShadow",
         "            && lhs.storage.buildingOutline == rhs.storage.buildingOutline",
         "            && lhs.storage.roadMotorway == rhs.storage.roadMotorway",
         "            && lhs.storage.roadMotorwayCasing == rhs.storage.roadMotorwayCasing",
@@ -2483,6 +2830,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            && lhs.storage.cycleway == rhs.storage.cycleway",
         "            && lhs.storage.rail == rhs.storage.rail",
         "            && lhs.storage.bridgeCasing == rhs.storage.bridgeCasing",
+        "            && lhs.storage.bridgeShadow == rhs.storage.bridgeShadow",
+        "            && lhs.storage.lightSun == rhs.storage.lightSun",
+        "            && lhs.storage.reliefTerrace == rhs.storage.reliefTerrace",
+        "            && lhs.storage.skyHorizonTop == rhs.storage.skyHorizonTop",
         "            && lhs.storage.contour == rhs.storage.contour",
         "            && lhs.storage.labelPrimary == rhs.storage.labelPrimary",
         "            && lhs.storage.labelSecondary == rhs.storage.labelSecondary",
@@ -2506,10 +2857,24 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            && lhs.storage.routeWidth == rhs.storage.routeWidth",
         "            && lhs.storage.routeCasingWidth == rhs.storage.routeCasingWidth",
         "            && lhs.storage.routeSolid == rhs.storage.routeSolid",
+        "            && lhs.storage.frontierWidthZ10 == rhs.storage.frontierWidthZ10",
+        "            && lhs.storage.frontierWidthZ12 == rhs.storage.frontierWidthZ12",
+        "            && lhs.storage.frontierWidthZ14 == rhs.storage.frontierWidthZ14",
+        "            && lhs.storage.frontierWidthZ15 == rhs.storage.frontierWidthZ15",
+        "            && lhs.storage.frontierWidthZ17 == rhs.storage.frontierWidthZ17",
+        "            && lhs.storage.hexFacetWidthMin == rhs.storage.hexFacetWidthMin",
+        "            && lhs.storage.hexFacetWidthMax == rhs.storage.hexFacetWidthMax",
+        "            && lhs.storage.hexFacetMinZoom == rhs.storage.hexFacetMinZoom",
+        "            && lhs.storage.hexFacetOpacity == rhs.storage.hexFacetOpacity",
+        "            && lhs.storage.frontierMiterLimit == rhs.storage.frontierMiterLimit",
         "    }",
         "",
         "    public func hash(into hasher: inout Hasher) {",
         "        hasher.combine(storage.fog)",
+        "        hasher.combine(storage.fogCloudMacro)",
+        "        hasher.combine(storage.fogCloudWisp)",
+        "        hasher.combine(storage.fogCloudRim)",
+        "        hasher.combine(storage.fogFrontierBloom)",
         "        hasher.combine(storage.privacyZone)",
         "        hasher.combine(storage.routeHighlight)",
         "        hasher.combine(storage.corridorStroke)",
@@ -2517,12 +2882,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        hasher.combine(storage.landuseResidential)",
         "        hasher.combine(storage.landuseIndustrial)",
         "        hasher.combine(storage.forest)",
+        "        hasher.combine(storage.forestOutline)",
         "        hasher.combine(storage.park)",
         "        hasher.combine(storage.grass)",
         "        hasher.combine(storage.sand)",
         "        hasher.combine(storage.water)",
         "        hasher.combine(storage.waterStroke)",
+        "        hasher.combine(storage.waterShallowRim)",
+        "        hasher.combine(storage.waterDepthShadow)",
         "        hasher.combine(storage.building)",
+        "        hasher.combine(storage.buildingLow)",
+        "        hasher.combine(storage.buildingMid)",
+        "        hasher.combine(storage.buildingHigh)",
+        "        hasher.combine(storage.buildingShadow)",
         "        hasher.combine(storage.buildingOutline)",
         "        hasher.combine(storage.roadMotorway)",
         "        hasher.combine(storage.roadMotorwayCasing)",
@@ -2537,6 +2909,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        hasher.combine(storage.cycleway)",
         "        hasher.combine(storage.rail)",
         "        hasher.combine(storage.bridgeCasing)",
+        "        hasher.combine(storage.bridgeShadow)",
+        "        hasher.combine(storage.lightSun)",
+        "        hasher.combine(storage.reliefTerrace)",
+        "        hasher.combine(storage.skyHorizonTop)",
         "        hasher.combine(storage.contour)",
         "        hasher.combine(storage.labelPrimary)",
         "        hasher.combine(storage.labelSecondary)",
@@ -2560,6 +2936,16 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        hasher.combine(storage.routeWidth)",
         "        hasher.combine(storage.routeCasingWidth)",
         "        hasher.combine(storage.routeSolid)",
+        "        hasher.combine(storage.frontierWidthZ10)",
+        "        hasher.combine(storage.frontierWidthZ12)",
+        "        hasher.combine(storage.frontierWidthZ14)",
+        "        hasher.combine(storage.frontierWidthZ15)",
+        "        hasher.combine(storage.frontierWidthZ17)",
+        "        hasher.combine(storage.hexFacetWidthMin)",
+        "        hasher.combine(storage.hexFacetWidthMax)",
+        "        hasher.combine(storage.hexFacetMinZoom)",
+        "        hasher.combine(storage.hexFacetOpacity)",
+        "        hasher.combine(storage.frontierMiterLimit)",
         "    }",
         "}",
         "",
@@ -2632,8 +3018,16 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    ) {",
         "        let resolvedPreset = preset ?? (mode == .atlasDark ? .obsidian : .alabaster)",
         "        let resolvedDark = isDarkAppearance ?? (mode == .atlasDark)",
+        "        let isSunlight = mode == .sunlightHud",
+        "        let sunZ10 = Double(metrics.cartographyFrontierWidthSunlightZ10)",
+        "        let sunZ17 = Double(metrics.cartographyFrontierWidthSunlightZ17)",
+        "        let sunSpan = sunZ17 - sunZ10",
         "        let mapFog = TvMapFogTokens(",
         "            fog: rawColors.mapFog,",
+        "            fogCloudMacro: rawColors.mapFogCloudMacro,",
+        "            fogCloudWisp: rawColors.mapFogCloudWisp,",
+        "            fogCloudRim: rawColors.mapFogCloudRim,",
+        "            fogFrontierBloom: rawColors.mapFogFrontierBloom,",
         "            privacyZone: rawColors.mapPrivacyZone,",
         "            routeHighlight: rawColors.mapRouteHighlight,",
         "            corridorStroke: rawColors.mapCorridorStroke,",
@@ -2641,12 +3035,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            landuseResidential: rawColors.mapLanduseResidential,",
         "            landuseIndustrial: rawColors.mapLanduseIndustrial,",
         "            forest: rawColors.mapForest,",
+        "            forestOutline: rawColors.mapForestOutline,",
         "            park: rawColors.mapPark,",
         "            grass: rawColors.mapGrass,",
         "            sand: rawColors.mapSand,",
         "            water: rawColors.mapWater,",
         "            waterStroke: rawColors.mapWaterStroke,",
+        "            waterShallowRim: rawColors.mapWaterShallowRim,",
+        "            waterDepthShadow: rawColors.mapWaterDepthShadow,",
         "            building: rawColors.mapBuilding,",
+        "            buildingLow: rawColors.mapBuildingLow,",
+        "            buildingMid: rawColors.mapBuildingMid,",
+        "            buildingHigh: rawColors.mapBuildingHigh,",
+        "            buildingShadow: rawColors.mapBuildingShadow,",
         "            buildingOutline: rawColors.mapBuildingOutline,",
         "            roadMotorway: rawColors.mapRoadMotorway,",
         "            roadMotorwayCasing: rawColors.mapRoadMotorwayCasing,",
@@ -2661,6 +3062,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            cycleway: rawColors.mapCycleway,",
         "            rail: rawColors.mapRail,",
         "            bridgeCasing: rawColors.mapBridgeCasing,",
+        "            bridgeShadow: rawColors.mapBridgeShadow,",
+        "            lightSun: rawColors.mapLightSun,",
+        "            reliefTerrace: rawColors.mapReliefTerrace,",
+        "            skyHorizonTop: rawColors.mapSkyHorizonTop,",
         "            contour: rawColors.mapContour,",
         "            labelPrimary: rawColors.mapLabelPrimary,",
         "            labelSecondary: rawColors.mapLabelSecondary,",
@@ -2683,7 +3088,17 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            hexInteriorOpacity: hexInteriorOpacity,",
         "            routeWidth: routeWidth,",
         "            routeCasingWidth: routeCasingWidth,",
-        "            routeSolid: routeSolid",
+        "            routeSolid: routeSolid,",
+        "            frontierWidthZ10: isSunlight ? sunZ10 : Double(metrics.cartographyFrontierWidthZ10),",
+        "            frontierWidthZ12: isSunlight ? (sunZ10 + sunSpan * 0.25) : Double(metrics.cartographyFrontierWidthZ12),",
+        "            frontierWidthZ14: isSunlight ? (sunZ10 + sunSpan * 0.50) : Double(metrics.cartographyFrontierWidthZ14),",
+        "            frontierWidthZ15: isSunlight ? (sunZ10 + sunSpan * 0.75) : Double(metrics.cartographyFrontierWidthZ15),",
+        "            frontierWidthZ17: isSunlight ? sunZ17 : Double(metrics.cartographyFrontierWidthZ17),",
+        "            hexFacetWidthMin: Double(metrics.cartographyHexFacetWidthMin),",
+        "            hexFacetWidthMax: Double(metrics.cartographyHexFacetWidthMax),",
+        "            hexFacetMinZoom: Double(metrics.cartographyHexFacetMinZoom),",
+        "            hexFacetOpacity: isSunlight ? 0.0 : Double(metrics.cartographyHexFacetOpacity),",
+        "            frontierMiterLimit: Double(metrics.cartographyFrontierMiterLimit)",
         "        )",
         "        self.storage = Storage(",
         "            preset: resolvedPreset,",
@@ -3009,12 +3424,15 @@ def render_kotlin(vt: ValidatedTokens) -> str:
     lines.append("@Immutable")
     lines.append("data class TvMetricTokens(")
     for k in metric_keys:
-        lines.append(f"    val {_swift_prop_name(k)}: Dp,")
+        kt_type = "Float" if vt.metric_types.get(k) == "number" else "Dp"
+        lines.append(f"    val {_swift_prop_name(k)}: {kt_type},")
     lines.append(") {")
     lines.append("    companion object {")
     lines.append("        val Standard = TvMetricTokens(")
     for k in metric_keys:
-        lines.append(f"            {_swift_prop_name(k)} = {vt.metrics[k]:.1f}.dp,")
+        val_str = f"{vt.metrics[k]:.1f}" if vt.metrics[k] == round(vt.metrics[k], 1) else f"{vt.metrics[k]:g}"
+        suffix = "f" if vt.metric_types.get(k) == "number" else ".dp"
+        lines.append(f"            {_swift_prop_name(k)} = {val_str}{suffix},")
     lines.append("        )")
     lines.append("    }")
     lines.append("}")
@@ -3121,120 +3539,122 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    val cardSubtle: TvElevationSpec,",
         ")",
         "",
+    ])
+
+    kotlin_map_fog_spec: tuple[tuple[str, str, str, bool], ...] = (
+        ("fog", "map.fog", "both", True),
+        ("fogCloudMacro", "map.fog-cloud-macro", "rgb", True),
+        ("fogCloudWisp", "map.fog-cloud-wisp", "rgb", True),
+        ("fogCloudRim", "map.fog-cloud-rim", "rgb", True),
+        ("fogFrontierBloom", "map.fog-frontier-bloom", "rgb", True),
+        ("privacyZone", "map.privacy-zone", "canonical", True),
+        ("routeHighlight", "map.route-highlight", "none", False),
+        ("corridorStroke", "map.corridor-stroke", "none", False),
+        ("ground", "map.ground", "rgb", False),
+        ("landuseResidential", "map.landuse-residential", "rgb", False),
+        ("landuseIndustrial", "map.landuse-industrial", "rgb", False),
+        ("forest", "map.forest", "rgb", False),
+        ("forestOutline", "map.forest-outline", "rgb", True),
+        ("park", "map.park", "rgb", False),
+        ("grass", "map.grass", "rgb", False),
+        ("sand", "map.sand", "rgb", False),
+        ("water", "map.water", "rgb", False),
+        ("waterStroke", "map.water-stroke", "rgb", False),
+        ("waterShallowRim", "map.water-shallow-rim", "rgb", True),
+        ("waterDepthShadow", "map.water-depth-shadow", "rgb", True),
+        ("building", "map.building", "rgb", False),
+        ("buildingLow", "map.building-low", "rgb", False),
+        ("buildingMid", "map.building-mid", "rgb", False),
+        ("buildingHigh", "map.building-high", "rgb", False),
+        ("buildingShadow", "map.building-shadow", "rgb", True),
+        ("buildingOutline", "map.building-outline", "rgb", True),
+        ("roadMotorway", "map.road-motorway", "rgb", False),
+        ("roadMotorwayCasing", "map.road-motorway-casing", "rgb", False),
+        ("roadPrimary", "map.road-primary", "rgb", False),
+        ("roadPrimaryCasing", "map.road-primary-casing", "rgb", False),
+        ("roadFill", "map.road-fill", "rgb", False),
+        ("roadCasing", "map.road-casing", "rgb", False),
+        ("roadMinor", "map.road-minor", "rgb", False),
+        ("roadMinorCasing", "map.road-minor-casing", "rgb", False),
+        ("roadService", "map.road-service", "rgb", True),
+        ("path", "map.path", "rgb", False),
+        ("cycleway", "map.cycleway", "rgb", True),
+        ("rail", "map.rail", "rgb", False),
+        ("bridgeCasing", "map.bridge-casing", "rgb", False),
+        ("bridgeShadow", "map.bridge-shadow", "rgb", True),
+        ("lightSun", "map.light-sun", "rgb", False),
+        ("reliefTerrace", "map.relief-terrace", "rgb", True),
+        ("skyHorizonTop", "map.sky-horizon-top", "rgb", True),
+        ("contour", "map.contour", "rgb_named", True),
+        ("labelPrimary", "map.label-primary", "rgb", False),
+        ("labelSecondary", "map.label-secondary", "rgb", False),
+        ("labelHalo", "map.label-halo", "rgb", True),
+        ("labelWater", "map.label-water", "rgb", False),
+        ("labelPark", "map.label-park", "rgb", False),
+        ("labelTransit", "map.label-transit", "rgb", False),
+        ("frontierStroke", "map.frontier-stroke", "rgb", True),
+        ("frontierHalo", "map.frontier-halo", "canonical", True),
+        ("reliefShadow", "map.relief-shadow", "rgb", True),
+        ("reliefHighlight", "map.relief-highlight", "rgb", True),
+        ("reliefTintHigh", "map.relief-tint-high", "rgb", True),
+        ("track", "map.track", "rgb", False),
+        ("plannedRoute", "map.planned-route", "rgb", False),
+        ("routeCasing", "map.route-casing", "rgb", True),
+        ("routeAlt", "accent.route-alt", "rgb", True),
+        ("pinFill", "map.pin-fill", "rgb", False),
+        ("pinInk", "map.pin-ink", "rgb", False),
+        ("pinBorder", "map.pin-border", "rgb", False),
+    )
+    kotlin_map_fog_scalars: tuple[str, ...] = (
+        "hexInteriorOpacity",
+        "routeWidth",
+        "routeCasingWidth",
+        "frontierWidthZ10",
+        "frontierWidthZ12",
+        "frontierWidthZ14",
+        "frontierWidthZ15",
+        "frontierWidthZ17",
+        "hexFacetWidthMin",
+        "hexFacetWidthMax",
+        "hexFacetMinZoom",
+        "hexFacetOpacity",
+        "frontierMiterLimit",
+    )
+
+    # WHY / INVARIANT: Backing TvMapFogTokens with primitive arrays keeps JVM constructor
+    # arity at 5 parameters (well below the 255-slot JVM method parameter limit).
+    lines.extend([
         "@Immutable",
-        "data class TvMapFogTokens(",
-        "    val fog: Color,",
-        "    val fogHex: String,",
-        "    val fogHexRgb: String,",
-        "    val fogAlpha: Float,",
-        "    val privacyZone: Color,",
-        "    val privacyZoneHex: String,",
-        "    val privacyZoneAlpha: Float,",
-        "    val routeHighlight: Color,",
-        "    val corridorStroke: Color,",
-        "    val ground: Color,",
-        "    val groundHex: String,",
-        "    val landuseResidential: Color,",
-        "    val landuseResidentialHex: String,",
-        "    val landuseIndustrial: Color,",
-        "    val landuseIndustrialHex: String,",
-        "    val forest: Color,",
-        "    val forestHex: String,",
-        "    val park: Color,",
-        "    val parkHex: String,",
-        "    val grass: Color,",
-        "    val grassHex: String,",
-        "    val sand: Color,",
-        "    val sandHex: String,",
-        "    val water: Color,",
-        "    val waterHex: String,",
-        "    val waterStroke: Color,",
-        "    val waterStrokeHex: String,",
-        "    val building: Color,",
-        "    val buildingHex: String,",
-        "    val buildingOutline: Color,",
-        "    val buildingOutlineHex: String,",
-        "    val buildingOutlineAlpha: Float,",
-        "    val roadMotorway: Color,",
-        "    val roadMotorwayHex: String,",
-        "    val roadMotorwayCasing: Color,",
-        "    val roadMotorwayCasingHex: String,",
-        "    val roadPrimary: Color,",
-        "    val roadPrimaryHex: String,",
-        "    val roadPrimaryCasing: Color,",
-        "    val roadPrimaryCasingHex: String,",
-        "    val roadFill: Color,",
-        "    val roadFillHex: String,",
-        "    val roadCasing: Color,",
-        "    val roadCasingHex: String,",
-        "    val roadMinor: Color,",
-        "    val roadMinorHex: String,",
-        "    val roadMinorCasing: Color,",
-        "    val roadMinorCasingHex: String,",
-        "    val roadService: Color,",
-        "    val roadServiceHex: String,",
-        "    val roadServiceAlpha: Float,",
-        "    val path: Color,",
-        "    val pathHex: String,",
-        "    val cycleway: Color,",
-        "    val cyclewayHex: String,",
-        "    val cyclewayAlpha: Float,",
-        "    val rail: Color,",
-        "    val railHex: String,",
-        "    val bridgeCasing: Color,",
-        "    val bridgeCasingHex: String,",
-        "    val contour: Color,",
-        "    val contourHexRgb: String,",
-        "    val contourAlpha: Float,",
-        "    val labelPrimary: Color,",
-        "    val labelPrimaryHex: String,",
-        "    val labelSecondary: Color,",
-        "    val labelSecondaryHex: String,",
-        "    val labelHalo: Color,",
-        "    val labelHaloHex: String,",
-        "    val labelHaloAlpha: Float,",
-        "    val labelWater: Color,",
-        "    val labelWaterHex: String,",
-        "    val labelPark: Color,",
-        "    val labelParkHex: String,",
-        "    val labelTransit: Color,",
-        "    val labelTransitHex: String,",
-        "    val frontierStroke: Color,",
-        "    val frontierStrokeHex: String,",
-        "    val frontierStrokeAlpha: Float,",
-        "    val frontierHalo: Color,",
-        "    val frontierHaloHex: String,",
-        "    val frontierHaloAlpha: Float,",
-        "    val reliefShadow: Color,",
-        "    val reliefShadowHex: String,",
-        "    val reliefShadowAlpha: Float,",
-        "    val reliefHighlight: Color,",
-        "    val reliefHighlightHex: String,",
-        "    val reliefHighlightAlpha: Float,",
-        "    val reliefTintHigh: Color,",
-        "    val reliefTintHighHex: String,",
-        "    val reliefTintHighAlpha: Float,",
-        "    val track: Color,",
-        "    val trackHex: String,",
-        "    val plannedRoute: Color,",
-        "    val plannedRouteHex: String,",
-        "    val routeCasing: Color,",
-        "    val routeCasingHex: String,",
-        "    val routeCasingAlpha: Float,",
-        "    val routeAlt: Color,",
-        "    val routeAltHex: String,",
-        "    val routeAltAlpha: Float,",
-        "    val pinFill: Color,",
-        "    val pinFillHex: String,",
-        "    val pinInk: Color,",
-        "    val pinInkHex: String,",
-        "    val pinBorder: Color,",
-        "    val pinBorderHex: String,",
-        "    val hexInteriorOpacity: Float,",
-        "    val routeWidth: Float = 5.5f,",
-        "    val routeCasingWidth: Float = 10.0f,",
+        "class TvMapFogTokens internal constructor(",
+        "    private val packedColors: LongArray,",
+        "    private val hexStrings: Array<String>,",
+        "    private val alphas: FloatArray,",
+        "    private val scalars: FloatArray,",
         "    val routeSolid: Boolean = true,",
         ") {",
+    ])
+    hex_idx = 0
+    alpha_idx = 0
+    for c_idx, (prop, _, hex_mode, has_alpha) in enumerate(kotlin_map_fog_spec):
+        lines.append(f"    val {prop}: Color get() = Color(packedColors[{c_idx}].toULong())")
+        if hex_mode == "both":
+            lines.append(f"    val {prop}Hex: String get() = hexStrings[{hex_idx}]")
+            hex_idx += 1
+            lines.append(f"    val {prop}HexRgb: String get() = hexStrings[{hex_idx}]")
+            hex_idx += 1
+        elif hex_mode == "rgb_named":
+            lines.append(f"    val {prop}HexRgb: String get() = hexStrings[{hex_idx}]")
+            hex_idx += 1
+        elif hex_mode in ("rgb", "canonical"):
+            lines.append(f"    val {prop}Hex: String get() = hexStrings[{hex_idx}]")
+            hex_idx += 1
+        if has_alpha:
+            lines.append(f"    val {prop}Alpha: Float get() = alphas[{alpha_idx}]")
+            alpha_idx += 1
+    for s_idx, s_name in enumerate(kotlin_map_fog_scalars):
+        lines.append(f"    val {s_name}: Float get() = scalars[{s_idx}]")
+    lines.extend([
+        "",
         "    // TraVerse 3.0 canonical Cartography 3.0 aliases",
         "    val land: Color get() = ground",
         "    val landHex: String get() = groundHex",
@@ -3245,6 +3665,25 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    val fogGlow: Color get() = frontierHalo",
         "    val reliefContour: Color get() = contour",
         "    val routePrimary: Color get() = plannedRoute",
+        "",
+        "    override fun equals(other: Any?): Boolean =",
+        "        this === other || (",
+        "            other is TvMapFogTokens &&",
+        "                packedColors.contentEquals(other.packedColors) &&",
+        "                hexStrings.contentEquals(other.hexStrings) &&",
+        "                alphas.contentEquals(other.alphas) &&",
+        "                scalars.contentEquals(other.scalars) &&",
+        "                routeSolid == other.routeSolid",
+        "        )",
+        "",
+        "    override fun hashCode(): Int {",
+        "        var result = packedColors.contentHashCode()",
+        "        result = 31 * result + hexStrings.contentHashCode()",
+        "        result = 31 * result + alphas.contentHashCode()",
+        "        result = 31 * result + scalars.contentHashCode()",
+        "        result = 31 * result + routeSolid.hashCode()",
+        "        return result",
+        "    }",
         "}",
         "",
         "@Immutable",
@@ -3279,53 +3718,7 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         route_casing_width: float = 10.0,
         route_solid: bool = True,
     ) -> None:
-        fog = colors_map["map.fog"]
-        priv = colors_map["map.privacy-zone"]
-        route = colors_map["map.route-highlight"]
-        corr = colors_map["map.corridor-stroke"]
-        ground = colors_map["map.ground"]
-        landuse_res = colors_map["map.landuse-residential"]
-        landuse_ind = colors_map["map.landuse-industrial"]
-        forest = colors_map["map.forest"]
-        park = colors_map["map.park"]
-        grass = colors_map["map.grass"]
-        sand = colors_map["map.sand"]
-        water = colors_map["map.water"]
-        water_stroke = colors_map["map.water-stroke"]
-        building = colors_map["map.building"]
-        building_outline = colors_map["map.building-outline"]
-        road_motorway = colors_map["map.road-motorway"]
-        road_motorway_casing = colors_map["map.road-motorway-casing"]
-        road_primary = colors_map["map.road-primary"]
-        road_primary_casing = colors_map["map.road-primary-casing"]
-        road_fill = colors_map["map.road-fill"]
-        road_casing = colors_map["map.road-casing"]
-        road_minor = colors_map["map.road-minor"]
-        road_minor_casing = colors_map["map.road-minor-casing"]
-        road_service = colors_map["map.road-service"]
-        path = colors_map["map.path"]
-        cycleway = colors_map["map.cycleway"]
-        rail = colors_map["map.rail"]
-        bridge_casing = colors_map["map.bridge-casing"]
-        contour = colors_map["map.contour"]
-        label_primary = colors_map["map.label-primary"]
-        label_secondary = colors_map["map.label-secondary"]
-        label_halo = colors_map["map.label-halo"]
-        label_water = colors_map["map.label-water"]
-        label_park = colors_map["map.label-park"]
-        label_transit = colors_map["map.label-transit"]
-        frontier_stroke = colors_map["map.frontier-stroke"]
-        frontier_halo = colors_map["map.frontier-halo"]
-        relief_shadow = colors_map["map.relief-shadow"]
-        relief_highlight = colors_map["map.relief-highlight"]
-        relief_tint_high = colors_map["map.relief-tint-high"]
-        track = colors_map["map.track"]
-        planned_route = colors_map["map.planned-route"]
-        route_casing = colors_map["map.route-casing"]
-        route_alt = colors_map["accent.route-alt"]
-        pin_fill = colors_map["map.pin-fill"]
-        pin_ink = colors_map["map.pin-ink"]
-        pin_border = colors_map["map.pin-border"]
+        geom = _cartography_geometry_scalars(vt.metrics, is_sunlight=(mode_kt == "SunlightHud"))
         lines.append(f"        val {const_name} = TvTheme(")
         lines.append(f"            mode = TvThemeMode.{mode_kt},")
         lines.append("            colors = TvColorTokens(")
@@ -3349,116 +3742,46 @@ def render_kotlin(vt: ValidatedTokens) -> str:
             )
         lines.append("            ),")
         lines.append("            mapFog = TvMapFogTokens(")
-        lines.append(f"                fog = Color({fog.android_argb_hex}),")
-        lines.append(f'                fogHex = "{fog.hex_canonical}",')
-        lines.append(f'                fogHexRgb = "{fog.hex_rgb}",')
-        lines.append(f"                fogAlpha = {fog.alpha:.6f}f,")
-        lines.append(f"                privacyZone = Color({priv.android_argb_hex}),")
-        lines.append(f'                privacyZoneHex = "{priv.hex_canonical}",')
-        lines.append(f"                privacyZoneAlpha = {priv.alpha:.6f}f,")
-        lines.append(f"                routeHighlight = Color({route.android_argb_hex}),")
-        lines.append(f"                corridorStroke = Color({corr.android_argb_hex}),")
-        lines.append(f"                ground = Color({ground.android_argb_hex}),")
-        lines.append(f'                groundHex = "{ground.hex_rgb}",')
-        lines.append(f"                landuseResidential = Color({landuse_res.android_argb_hex}),")
-        lines.append(f'                landuseResidentialHex = "{landuse_res.hex_rgb}",')
-        lines.append(f"                landuseIndustrial = Color({landuse_ind.android_argb_hex}),")
-        lines.append(f'                landuseIndustrialHex = "{landuse_ind.hex_rgb}",')
-        lines.append(f"                forest = Color({forest.android_argb_hex}),")
-        lines.append(f'                forestHex = "{forest.hex_rgb}",')
-        lines.append(f"                park = Color({park.android_argb_hex}),")
-        lines.append(f'                parkHex = "{park.hex_rgb}",')
-        lines.append(f"                grass = Color({grass.android_argb_hex}),")
-        lines.append(f'                grassHex = "{grass.hex_rgb}",')
-        lines.append(f"                sand = Color({sand.android_argb_hex}),")
-        lines.append(f'                sandHex = "{sand.hex_rgb}",')
-        lines.append(f"                water = Color({water.android_argb_hex}),")
-        lines.append(f'                waterHex = "{water.hex_rgb}",')
-        lines.append(f"                waterStroke = Color({water_stroke.android_argb_hex}),")
-        lines.append(f'                waterStrokeHex = "{water_stroke.hex_rgb}",')
-        lines.append(f"                building = Color({building.android_argb_hex}),")
-        lines.append(f'                buildingHex = "{building.hex_rgb}",')
-        lines.append(f"                buildingOutline = Color({building_outline.android_argb_hex}),")
-        lines.append(f'                buildingOutlineHex = "{building_outline.hex_rgb}",')
-        lines.append(f"                buildingOutlineAlpha = {building_outline.alpha:.6f}f,")
-        lines.append(f"                roadMotorway = Color({road_motorway.android_argb_hex}),")
-        lines.append(f'                roadMotorwayHex = "{road_motorway.hex_rgb}",')
-        lines.append(f"                roadMotorwayCasing = Color({road_motorway_casing.android_argb_hex}),")
-        lines.append(f'                roadMotorwayCasingHex = "{road_motorway_casing.hex_rgb}",')
-        lines.append(f"                roadPrimary = Color({road_primary.android_argb_hex}),")
-        lines.append(f'                roadPrimaryHex = "{road_primary.hex_rgb}",')
-        lines.append(f"                roadPrimaryCasing = Color({road_primary_casing.android_argb_hex}),")
-        lines.append(f'                roadPrimaryCasingHex = "{road_primary_casing.hex_rgb}",')
-        lines.append(f"                roadFill = Color({road_fill.android_argb_hex}),")
-        lines.append(f'                roadFillHex = "{road_fill.hex_rgb}",')
-        lines.append(f"                roadCasing = Color({road_casing.android_argb_hex}),")
-        lines.append(f'                roadCasingHex = "{road_casing.hex_rgb}",')
-        lines.append(f"                roadMinor = Color({road_minor.android_argb_hex}),")
-        lines.append(f'                roadMinorHex = "{road_minor.hex_rgb}",')
-        lines.append(f"                roadMinorCasing = Color({road_minor_casing.android_argb_hex}),")
-        lines.append(f'                roadMinorCasingHex = "{road_minor_casing.hex_rgb}",')
-        lines.append(f"                roadService = Color({road_service.android_argb_hex}),")
-        lines.append(f'                roadServiceHex = "{road_service.hex_rgb}",')
-        lines.append(f"                roadServiceAlpha = {road_service.alpha:.6f}f,")
-        lines.append(f"                path = Color({path.android_argb_hex}),")
-        lines.append(f'                pathHex = "{path.hex_rgb}",')
-        lines.append(f"                cycleway = Color({cycleway.android_argb_hex}),")
-        lines.append(f'                cyclewayHex = "{cycleway.hex_rgb}",')
-        lines.append(f"                cyclewayAlpha = {cycleway.alpha:.6f}f,")
-        lines.append(f"                rail = Color({rail.android_argb_hex}),")
-        lines.append(f'                railHex = "{rail.hex_rgb}",')
-        lines.append(f"                bridgeCasing = Color({bridge_casing.android_argb_hex}),")
-        lines.append(f'                bridgeCasingHex = "{bridge_casing.hex_rgb}",')
-        lines.append(f"                contour = Color({contour.android_argb_hex}),")
-        lines.append(f'                contourHexRgb = "{contour.hex_rgb}",')
-        lines.append(f"                contourAlpha = {contour.alpha:.6f}f,")
-        lines.append(f"                labelPrimary = Color({label_primary.android_argb_hex}),")
-        lines.append(f'                labelPrimaryHex = "{label_primary.hex_rgb}",')
-        lines.append(f"                labelSecondary = Color({label_secondary.android_argb_hex}),")
-        lines.append(f'                labelSecondaryHex = "{label_secondary.hex_rgb}",')
-        lines.append(f"                labelHalo = Color({label_halo.android_argb_hex}),")
-        lines.append(f'                labelHaloHex = "{label_halo.hex_rgb}",')
-        lines.append(f"                labelHaloAlpha = {label_halo.alpha:.6f}f,")
-        lines.append(f"                labelWater = Color({label_water.android_argb_hex}),")
-        lines.append(f'                labelWaterHex = "{label_water.hex_rgb}",')
-        lines.append(f"                labelPark = Color({label_park.android_argb_hex}),")
-        lines.append(f'                labelParkHex = "{label_park.hex_rgb}",')
-        lines.append(f"                labelTransit = Color({label_transit.android_argb_hex}),")
-        lines.append(f'                labelTransitHex = "{label_transit.hex_rgb}",')
-        lines.append(f"                frontierStroke = Color({frontier_stroke.android_argb_hex}),")
-        lines.append(f'                frontierStrokeHex = "{frontier_stroke.hex_rgb}",')
-        lines.append(f"                frontierStrokeAlpha = {frontier_stroke.alpha:.6f}f,")
-        lines.append(f"                frontierHalo = Color({frontier_halo.android_argb_hex}),")
-        lines.append(f'                frontierHaloHex = "{frontier_halo.hex_canonical}",')
-        lines.append(f"                frontierHaloAlpha = {frontier_halo.alpha:.6f}f,")
-        lines.append(f"                reliefShadow = Color({relief_shadow.android_argb_hex}),")
-        lines.append(f'                reliefShadowHex = "{relief_shadow.hex_rgb}",')
-        lines.append(f"                reliefShadowAlpha = {relief_shadow.alpha:.6f}f,")
-        lines.append(f"                reliefHighlight = Color({relief_highlight.android_argb_hex}),")
-        lines.append(f'                reliefHighlightHex = "{relief_highlight.hex_rgb}",')
-        lines.append(f"                reliefHighlightAlpha = {relief_highlight.alpha:.6f}f,")
-        lines.append(f"                reliefTintHigh = Color({relief_tint_high.android_argb_hex}),")
-        lines.append(f'                reliefTintHighHex = "{relief_tint_high.hex_rgb}",')
-        lines.append(f"                reliefTintHighAlpha = {relief_tint_high.alpha:.6f}f,")
-        lines.append(f"                track = Color({track.android_argb_hex}),")
-        lines.append(f'                trackHex = "{track.hex_rgb}",')
-        lines.append(f"                plannedRoute = Color({planned_route.android_argb_hex}),")
-        lines.append(f'                plannedRouteHex = "{planned_route.hex_rgb}",')
-        lines.append(f"                routeCasing = Color({route_casing.android_argb_hex}),")
-        lines.append(f'                routeCasingHex = "{route_casing.hex_rgb}",')
-        lines.append(f"                routeCasingAlpha = {route_casing.alpha:.6f}f,")
-        lines.append(f"                routeAlt = Color({route_alt.android_argb_hex}),")
-        lines.append(f'                routeAltHex = "{route_alt.hex_rgb}",')
-        lines.append(f"                routeAltAlpha = {route_alt.alpha:.6f}f,")
-        lines.append(f"                pinFill = Color({pin_fill.android_argb_hex}),")
-        lines.append(f'                pinFillHex = "{pin_fill.hex_rgb}",')
-        lines.append(f"                pinInk = Color({pin_ink.android_argb_hex}),")
-        lines.append(f'                pinInkHex = "{pin_ink.hex_rgb}",')
-        lines.append(f"                pinBorder = Color({pin_border.android_argb_hex}),")
-        lines.append(f'                pinBorderHex = "{pin_border.hex_rgb}",')
-        lines.append(f"                hexInteriorOpacity = {hex_interior_opacity:.1f}f,")
-        lines.append(f"                routeWidth = {route_width:.1f}f,")
-        lines.append(f"                routeCasingWidth = {route_casing_width:.1f}f,")
+        lines.append("                packedColors = longArrayOf(")
+        for prop, token_key, _, _ in kotlin_map_fog_spec:
+            lines.append(f"                    Color({colors_map[token_key].android_argb_hex}).value.toLong(), // {prop}")
+        lines.append("                ),")
+        lines.append("                hexStrings = arrayOf(")
+        for prop, token_key, hex_mode, _ in kotlin_map_fog_spec:
+            c = colors_map[token_key]
+            if hex_mode == "both":
+                lines.append(f'                    "{c.hex_canonical}", // {prop}Hex')
+                lines.append(f'                    "{c.hex_rgb}", // {prop}HexRgb')
+            elif hex_mode in ("rgb", "rgb_named"):
+                lines.append(f'                    "{c.hex_rgb}", // {prop}')
+            elif hex_mode == "canonical":
+                lines.append(f'                    "{c.hex_canonical}", // {prop}Hex')
+        lines.append("                ),")
+        lines.append("                alphas = floatArrayOf(")
+        for prop, token_key, _, has_alpha in kotlin_map_fog_spec:
+            if has_alpha:
+                lines.append(f"                    {colors_map[token_key].alpha:.6f}f, // {prop}Alpha")
+        lines.append("                ),")
+        scalar_values = [
+            ("hexInteriorOpacity", hex_interior_opacity),
+            ("routeWidth", route_width),
+            ("routeCasingWidth", route_casing_width),
+            ("frontierWidthZ10", geom["frontierWidthZ10"]),
+            ("frontierWidthZ12", geom["frontierWidthZ12"]),
+            ("frontierWidthZ14", geom["frontierWidthZ14"]),
+            ("frontierWidthZ15", geom["frontierWidthZ15"]),
+            ("frontierWidthZ17", geom["frontierWidthZ17"]),
+            ("hexFacetWidthMin", geom["hexFacetWidthMin"]),
+            ("hexFacetWidthMax", geom["hexFacetWidthMax"]),
+            ("hexFacetMinZoom", geom["hexFacetMinZoom"]),
+            ("hexFacetOpacity", geom["hexFacetOpacity"]),
+            ("frontierMiterLimit", geom["frontierMiterLimit"]),
+        ]
+        lines.append("                scalars = floatArrayOf(")
+        for s_name, s_val in scalar_values:
+            s_str = f"{s_val:.1f}" if s_val == round(s_val, 1) else f"{s_val:g}"
+            lines.append(f"                    {s_str}f, // {s_name}")
+        lines.append("                ),")
         lines.append(f"                routeSolid = {'true' if route_solid else 'false'},")
         lines.append("            ),")
         lines.append(f"            preset = TvVisualPreset.{preset_kt},")

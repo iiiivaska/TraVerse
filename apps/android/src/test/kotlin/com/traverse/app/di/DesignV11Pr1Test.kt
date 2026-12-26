@@ -303,24 +303,26 @@ class DesignV11Pr1Test {
     @Test
     fun offlineAtlasStyleUsesCartography30MineralTokensInLightAndDark() {
         val fakeTiles = File("/tmp/basemap.pmtiles")
+        val dayTheme = TvTheme.Alabaster.mapFog
         val dayJson = offlineStyle(fakeTiles, TvTheme.Alabaster, relief = false)
-        assertTrue(dayJson.contains("#F2F4F7"))
-        assertTrue(dayJson.contains("#DCECE0"))
-        assertTrue(dayJson.contains("#CBE2D1"))
-        assertTrue(dayJson.contains("#C9DFF2"))
-        assertTrue(dayJson.contains("#CBD5E1"))
-        assertTrue(dayJson.contains("#0E7A55"))
-        assertTrue(dayJson.contains("#0052E6"))
+        assertTrue(dayJson.contains(dayTheme.landHex))
+        assertTrue(dayJson.contains(dayTheme.parkHex))
+        assertTrue(dayJson.contains(dayTheme.forestHex))
+        assertTrue(dayJson.contains(dayTheme.waterHex))
+        assertTrue(dayJson.contains(dayTheme.roadMotorwayCasingHex))
+        assertTrue(dayJson.contains(dayTheme.cyclewayHex))
+        assertTrue(dayJson.contains(dayTheme.plannedRouteHex))
         assertTrue(dayJson.contains("© OpenStreetMap contributors"))
 
+        val nightTheme = TvTheme.Obsidian.mapFog
         val nightJson = offlineStyle(fakeTiles, TvTheme.Obsidian, relief = false)
-        assertTrue(nightJson.contains("#0E121A"))
-        assertTrue(nightJson.contains("#12211D"))
-        assertTrue(nightJson.contains("#0F1C18"))
-        assertTrue(nightJson.contains("#0D1C2E"))
-        assertTrue(nightJson.contains("#1B3654"))
-        assertTrue(nightJson.contains("#252D3D"))
-        assertTrue(nightJson.contains("#2DD4BF"))
+        assertTrue(nightJson.contains(nightTheme.landHex))
+        assertTrue(nightJson.contains(nightTheme.parkHex))
+        assertTrue(nightJson.contains(nightTheme.forestHex))
+        assertTrue(nightJson.contains(nightTheme.waterHex))
+        assertTrue(nightJson.contains(nightTheme.waterStrokeHex))
+        assertTrue(nightJson.contains(nightTheme.roadMajorHex))
+        assertTrue(nightJson.contains(nightTheme.frontierStrokeHex))
     }
 
     @Test
