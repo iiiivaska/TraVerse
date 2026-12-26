@@ -1425,6 +1425,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            Cartography35PatternAtlas.registerImages(on: style, theme: parent.theme)
             syncTrackOverlay(on: mapView, style: style)
             syncScrubMarker(on: style)
             needsCameraFit = true

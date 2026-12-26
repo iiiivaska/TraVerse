@@ -1379,5 +1379,87 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 50.0, theme: .obsidian), 1.0, accuracy: 0.001)
         XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 50.0, theme: .sunlightHud), 0.0)
         XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 50.0, theme: .alabaster, style: .sharePostcard), 0.0)
+
+        // Micro cloud layer MUST NOT shift revealedHoles polygon geometry via fill-translate.
+        XCTAssertEqual(VectorFogLayerPolicy.cloudMicroTranslateX, 0.0)
+        XCTAssertEqual(VectorFogLayerPolicy.cloudMicroTranslateY, 0.0)
+    }
+
+    func testCartography35PatternAtlasRespectsDarkLightAndSunlightModesAcrossAllThemeVariants() {
+        // Dark appearance overrides daylight presets (e.g. Night Ride HUD on Alabaster/Alpine uses Obsidian clouds & DEM).
+        for darkTheme in [TvTheme.alabasterDark, TvTheme.alpineDark, TvTheme.obsidianDark] {
+            XCTAssertEqual(Cartography35PatternAtlas.themeCacheKey(for: darkTheme), "obsidian")
+            XCTAssertEqual(Cartography35PatternAtlas.themePalette(for: darkTheme), TV_FOG_THEME_OBSIDIAN)
+            XCTAssertEqual(Cartography35PatternAtlas.demPalette(for: darkTheme), TV_FOG_DEM_PALETTE_OBSIDIAN)
+            XCTAssertEqual(Cartography35PatternAtlas.cloudMacroPreset(for: darkTheme), TV_FOG_CLOUD_PRESET_MACRO_OBSIDIAN)
+            XCTAssertEqual(Cartography35PatternAtlas.cloudMicroPreset(for: darkTheme), TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN)
+        }
+
+        // Light mode on Obsidian preset resolves light Alabaster atmosphere instead of dark clouds on a light map.
+        XCTAssertEqual(Cartography35PatternAtlas.themeCacheKey(for: .obsidianLight), "alabaster")
+        XCTAssertEqual(Cartography35PatternAtlas.themePalette(for: .obsidianLight), TV_FOG_THEME_ALABASTER)
+        XCTAssertEqual(Cartography35PatternAtlas.demPalette(for: .obsidianLight), TV_FOG_DEM_PALETTE_ALABASTER)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudMacroPreset(for: .obsidianLight), TV_FOG_CLOUD_PRESET_MACRO_ALABASTER)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudMicroPreset(for: .obsidianLight), TV_FOG_CLOUD_PRESET_MICRO_ALABASTER)
+
+        // Daylight Alabaster & Alpine preserve their distinct palettes.
+        XCTAssertEqual(Cartography35PatternAtlas.themeCacheKey(for: .alabasterLight), "alabaster")
+        XCTAssertEqual(Cartography35PatternAtlas.themeCacheKey(for: .alpineLight), "alpine")
+        XCTAssertEqual(Cartography35PatternAtlas.demPalette(for: .alpineLight), TV_FOG_DEM_PALETTE_ALPINE)
+
+        // Every Sunlight HUD variant resolves strictly to zero-noise Sunlight palette.
+        for sunTheme in [TvTheme.sunlightHud, .alabasterSunlightHud, .alpineSunlightHud, .obsidianSunlightHud] {
+            XCTAssertEqual(Cartography35PatternAtlas.themeCacheKey(for: sunTheme), "sunlight")
+            XCTAssertEqual(Cartography35PatternAtlas.themePalette(for: sunTheme), TV_FOG_THEME_SUNLIGHT)
+            XCTAssertEqual(Cartography35PatternAtlas.demPalette(for: sunTheme), TV_FOG_DEM_PALETTE_SUNLIGHT)
+            XCTAssertEqual(Cartography35PatternAtlas.cloudMacroPreset(for: sunTheme), TV_FOG_CLOUD_PRESET_MACRO_SUNLIGHT)
+            XCTAssertEqual(Cartography35PatternAtlas.cloudMicroPreset(for: sunTheme), TV_FOG_CLOUD_PRESET_MICRO_SUNLIGHT)
+        }
+    }
+
+    @MainActor
+    func testCartography35LiveCameraPitchHidesHorizonWhenUserTiltsBackTo2DAndValidatesDemCacheFiles() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c35-qa-fix-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        // 1. Live horizon pitch follows settings before first MapLibre callback, then respects live 2D return (0°).
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: tmpDir)
+        XCTAssertFalse(provider.hasObservedLiveCameraPitch)
+        XCTAssertEqual(provider.effectiveHorizonPitchDeg(settingsPitchDeg: 50.0), 50.0)
+        provider.updateLiveCameraPitch(50.0)
+        XCTAssertTrue(provider.hasObservedLiveCameraPitch)
+        XCTAssertEqual(provider.effectiveHorizonPitchDeg(settingsPitchDeg: 50.0), 50.0)
+        provider.updateLiveCameraPitch(0.0)
+        XCTAssertEqual(provider.effectiveHorizonPitchDeg(settingsPitchDeg: 50.0), 0.0)
+        XCTAssertEqual(
+            Cartography35HorizonPolicy.opacity(
+                pitchDeg: provider.effectiveHorizonPitchDeg(settingsPitchDeg: 50.0),
+                theme: .alabaster
+            ),
+            0.0
+        )
+
+        // 2. DEM disk cache rejects empty or non-PNG files and accepts valid 8-byte PNG header + non-empty GeoJSON.
+        let pngURL = tmpDir.appendingPathComponent("dem_relief_v2_alabaster.png")
+        let terrURL = tmpDir.appendingPathComponent("dem_terraces_v2.geojson")
+        let contURL = tmpDir.appendingPathComponent("dem_contours_v2.geojson")
+        try Data().write(to: pngURL)
+        try Data("{\"type\":\"FeatureCollection\",\"features\":[]}".utf8).write(to: terrURL)
+        try Data("{\"type\":\"FeatureCollection\",\"features\":[]}".utf8).write(to: contURL)
+        XCTAssertFalse(Cartography35DemReliefCache.isValidPngFile(at: pngURL))
+        XCTAssertFalse(Cartography35DemReliefCache.isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL))
+
+        try Data("NOT_A_PNG_HEADER".utf8).write(to: pngURL)
+        XCTAssertFalse(Cartography35DemReliefCache.isValidPngFile(at: pngURL))
+
+        let validPngBytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]
+        try Data(validPngBytes).write(to: pngURL)
+        XCTAssertTrue(Cartography35DemReliefCache.isValidPngFile(at: pngURL))
+        XCTAssertTrue(Cartography35DemReliefCache.isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL))
+
+        try Data().write(to: terrURL)
+        XCTAssertFalse(Cartography35DemReliefCache.isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL))
     }
 }

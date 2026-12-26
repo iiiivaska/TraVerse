@@ -118,44 +118,62 @@ public enum Cartography35PatternAtlas {
     public static let cloudMicroSeed: UInt32 = 0x5456_3336
     public static let botanicalStippleSeed: UInt32 = 0x5456_3337
 
+    private enum ResolvedAtmospherePalette {
+        case sunlight
+        case obsidian
+        case alpine
+        case alabaster
+    }
+
+    private static func resolvedAtmospherePalette(for theme: TvTheme) -> ResolvedAtmospherePalette {
+        if theme.mode == .sunlightHud { return .sunlight }
+        if theme.mode == .atlasDark || theme.isDarkAppearance { return .obsidian }
+        if theme.preset == .alpine { return .alpine }
+        return .alabaster
+    }
+
     public static func themeCacheKey(for theme: TvTheme) -> String {
-        if theme.mode == .sunlightHud { return "sunlight" }
-        return theme.preset.rawValue
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return "sunlight"
+        case .obsidian: return "obsidian"
+        case .alpine: return "alpine"
+        case .alabaster: return "alabaster"
+        }
     }
 
     public static func themePalette(for theme: TvTheme) -> tv_fog_theme_palette_t {
-        if theme.mode == .sunlightHud { return TV_FOG_THEME_SUNLIGHT }
-        switch theme.preset {
-        case .alabaster: return TV_FOG_THEME_ALABASTER
-        case .alpine: return TV_FOG_THEME_ALPINE
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return TV_FOG_THEME_SUNLIGHT
         case .obsidian: return TV_FOG_THEME_OBSIDIAN
+        case .alpine: return TV_FOG_THEME_ALPINE
+        case .alabaster: return TV_FOG_THEME_ALABASTER
         }
     }
 
     public static func demPalette(for theme: TvTheme) -> tv_fog_dem_palette_t {
-        if theme.mode == .sunlightHud { return TV_FOG_DEM_PALETTE_SUNLIGHT }
-        switch theme.preset {
-        case .alabaster: return TV_FOG_DEM_PALETTE_ALABASTER
-        case .alpine: return TV_FOG_DEM_PALETTE_ALPINE
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return TV_FOG_DEM_PALETTE_SUNLIGHT
         case .obsidian: return TV_FOG_DEM_PALETTE_OBSIDIAN
+        case .alpine: return TV_FOG_DEM_PALETTE_ALPINE
+        case .alabaster: return TV_FOG_DEM_PALETTE_ALABASTER
         }
     }
 
     public static func cloudMacroPreset(for theme: TvTheme) -> tv_fog_cloud_preset_t {
-        if theme.mode == .sunlightHud { return TV_FOG_CLOUD_PRESET_MACRO_SUNLIGHT }
-        switch theme.preset {
-        case .alabaster: return TV_FOG_CLOUD_PRESET_MACRO_ALABASTER
-        case .alpine: return TV_FOG_CLOUD_PRESET_MACRO_ALPINE
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return TV_FOG_CLOUD_PRESET_MACRO_SUNLIGHT
         case .obsidian: return TV_FOG_CLOUD_PRESET_MACRO_OBSIDIAN
+        case .alpine: return TV_FOG_CLOUD_PRESET_MACRO_ALPINE
+        case .alabaster: return TV_FOG_CLOUD_PRESET_MACRO_ALABASTER
         }
     }
 
     public static func cloudMicroPreset(for theme: TvTheme) -> tv_fog_cloud_preset_t {
-        if theme.mode == .sunlightHud { return TV_FOG_CLOUD_PRESET_MICRO_SUNLIGHT }
-        switch theme.preset {
-        case .alabaster: return TV_FOG_CLOUD_PRESET_MICRO_ALABASTER
-        case .alpine: return TV_FOG_CLOUD_PRESET_MICRO_ALPINE
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return TV_FOG_CLOUD_PRESET_MICRO_SUNLIGHT
         case .obsidian: return TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN
+        case .alpine: return TV_FOG_CLOUD_PRESET_MICRO_ALPINE
+        case .alabaster: return TV_FOG_CLOUD_PRESET_MICRO_ALABASTER
         }
     }
 
@@ -371,6 +389,37 @@ public enum Cartography35DemReliefCache {
         packDirectory.appendingPathComponent(".dem_relief_v2_\(presetKey).meta.json", isDirectory: false)
     }
 
+    private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+    private static func isNonEmptyFile(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.uint64Value else {
+            return false
+        }
+        return size > 0
+    }
+
+    public static func isValidPngFile(at url: URL) -> Bool {
+        guard isNonEmptyFile(at: url),
+              let handle = try? FileHandle(forReadingFrom: url) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: pngSignature.count),
+              header.count == pngSignature.count else {
+            return false
+        }
+        return Array(header) == pngSignature
+    }
+
+    public static func isValidCachedArtifactSet(
+        pngURL: URL,
+        terrURL: URL,
+        contURL: URL
+    ) -> Bool {
+        isValidPngFile(at: pngURL) && isNonEmptyFile(at: terrURL) && isNonEmptyFile(at: contURL)
+    }
+
     /// Loads cached 3D Maquette DEM relief artifacts from `<packDir>` or builds them off-MainActor via C++20 `tv_fog_dem_build_relief_v2`.
     /// Returns `nil` cleanly on Sunlight HUD, missing `hex_index.bin.zst`, or completely flat packs.
     public static func loadOrBuild(
@@ -396,9 +445,7 @@ public enum Cartography35DemReliefCache {
         let contURL = contoursURL(in: packDirectory)
         let metaFile = metaURL(in: packDirectory, presetKey: presetKey)
 
-        if fm.fileExists(atPath: pngURL.path),
-           fm.fileExists(atPath: terrURL.path),
-           fm.fileExists(atPath: contURL.path),
+        if isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL),
            let metaData = try? Data(contentsOf: metaFile),
            let meta = try? JSONDecoder().decode(CacheMeta.self, from: metaData),
            meta.version == cacheVersion,

@@ -230,8 +230,9 @@ public enum VectorFogLayerPolicy {
     public static let frontierHaloMaxOpacity: Double = 0.24
     public static let cloudMacroBaseOpacity: Double = 0.92
     public static let cloudMicroMaxOpacity: Double = 0.78
-    public static let cloudMicroTranslateX: Double = 64.0
-    public static let cloudMicroTranslateY: Double = 48.0
+    // INVARIANT: Keep fill-translate strictly [0, 0]; MapLibre fillTranslation shifts polygon mask geometry (revealedHoles), while C++20 fog_cloud_pattern.cpp already phase-decorrelates micro wisps on T^2.
+    public static let cloudMicroTranslateX: Double = 0.0
+    public static let cloudMicroTranslateY: Double = 0.0
     public static let frontierMistOuterWidthMinPt: Double = 8.0
     public static let frontierMistOuterWidthMaxPt: Double = 16.0
     public static let frontierMistOuterBlurMinPt: Double = 6.0
@@ -665,6 +666,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var activeDemRelief: Cartography35DemReliefDescriptor?
     @Published public private(set) var demReliefRevision: UInt64 = 0
     @Published public private(set) var liveCameraPitchDeg: Double = 0.0
+    @Published public private(set) var hasObservedLiveCameraPitch: Bool = false
     private var demProvider: RegionPackDemProvider?
     private var demReliefBuildTask: Task<Void, Never>?
     private var lastRequestedDemKey: String?
@@ -884,9 +886,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     }
 
     public func ensureDemReliefIfNeeded(theme: TvTheme, reliefEnabled: Bool) {
-        guard reliefEnabled,
-              theme.mode != .sunlightHud,
-              let basemap,
+        guard reliefEnabled, theme.mode != .sunlightHud else {
+            demReliefBuildTask?.cancel()
+            demReliefBuildTask = nil
+            lastRequestedDemKey = nil
+            return
+        }
+        guard let basemap,
               let packBBox,
               let demProvider else {
             return
@@ -926,8 +932,17 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     public func updateLiveCameraPitch(_ pitchDeg: Double) {
         let clamped = Cartography35HorizonPolicy.clampedPitch(pitchDeg)
-        guard abs(liveCameraPitchDeg - clamped) >= 1.0 else { return }
-        liveCameraPitchDeg = clamped
+        let snappedZero = clamped < 0.5 && liveCameraPitchDeg != 0.0
+        guard !hasObservedLiveCameraPitch || snappedZero || abs(liveCameraPitchDeg - clamped) >= 1.0 else { return }
+        hasObservedLiveCameraPitch = true
+        liveCameraPitchDeg = clamped < 0.5 ? 0.0 : clamped
+    }
+
+    public func effectiveHorizonPitchDeg(settingsPitchDeg: Double) -> Double {
+        if hasObservedLiveCameraPitch {
+            return liveCameraPitchDeg
+        }
+        return Cartography35HorizonPolicy.clampedPitch(settingsPitchDeg)
     }
 
     public func mountInstalledPack(
@@ -1573,8 +1588,12 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         options.scale = 2.0
         options.showsLogo = false
 
-        let fogGeo = cachedOrBuildFogUnionGeometry(maskPrivacyZones: privacyZoneMasked, includeLiveSessionCells: false)
-        let routeSegments: [[RedactedGeoPoint]] = privacyZoneMasked
+        let shouldMask = Self.shouldMaskPrivacyZones(
+            style: .sharePostcard,
+            privacyZoneMasked: privacyZoneMasked
+        )
+        let fogGeo = cachedOrBuildFogUnionGeometry(maskPrivacyZones: shouldMask, includeLiveSessionCells: false)
+        let routeSegments: [[RedactedGeoPoint]] = shouldMask
             ? Self.filterRouteSegments(route, excluding: maskedPrivacyZones)
             : (route.count >= 2 ? [route] : [])
 
@@ -1588,6 +1607,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
         return await withCheckedContinuation { continuation in
             snapshotter.start { snapshot, _ in
+                _ = snapshotter
                 _ = delegate
                 try? FileManager.default.removeItem(at: tempStyleURL)
                 continuation.resume(returning: snapshot?.image)
@@ -1874,7 +1894,7 @@ private enum Cartography35FogStyleApplier {
             }
         }
 
-        // 3. Fog Layer 3: fog-cloud-micro (256x256 @2x rotated wisp pattern, translated [64, 48], hidden in Sunlight HUD)
+        // 3. Fog Layer 3: fog-cloud-micro (256x256 @2x T^2 phase-decorrelated wisp pattern; 0 fill-translate so revealedHoles never shift)
         let microOpacityExpr = NSExpression(
             forMLNInterpolating: .zoomLevelVariable,
             curveType: .linear,
@@ -1884,20 +1904,14 @@ private enum Cartography35FogStyleApplier {
                 10.0: NSNumber(value: microMaxOpacity),
             ])
         )
-        let microTranslate = NSValue(cgVector: CGVector(
-            dx: VectorFogLayerPolicy.cloudMicroTranslateX,
-            dy: VectorFogLayerPolicy.cloudMicroTranslateY
-        ))
         if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) as? MLNFillStyleLayer {
             microLayer.isVisible = !isSunlight
             microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-            microLayer.fillTranslation = NSExpression(forConstantValue: microTranslate)
             microLayer.fillOpacity = microOpacityExpr
         } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
             let microLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMicroLayerId, source: fillSource)
             microLayer.isVisible = !isSunlight
             microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-            microLayer.fillTranslation = NSExpression(forConstantValue: microTranslate)
             microLayer.fillOpacity = microOpacityExpr
             if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
                 style.insertLayer(microLayer, above: macroLayer)
@@ -2083,7 +2097,7 @@ private struct LiveAtlasMapHost: View {
     let select: ((RedactedGeoPoint) -> Void)?
 
     var body: some View {
-        let effectivePitch = max(settings.cameraPitchDeg, provider.liveCameraPitchDeg)
+        let effectivePitch = provider.effectiveHorizonPitchDeg(settingsPitchDeg: settings.cameraPitchDeg)
         let horizonOpacity = Cartography35HorizonPolicy.opacity(
             pitchDeg: effectivePitch,
             theme: theme,
@@ -2123,6 +2137,7 @@ private struct LiveAtlasMapHost: View {
                 .frame(height: theme.metrics.spacing3xl * 3.0)
                 .opacity(horizonOpacity)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
                 .ignoresSafeArea(edges: .top)
             }
         }
