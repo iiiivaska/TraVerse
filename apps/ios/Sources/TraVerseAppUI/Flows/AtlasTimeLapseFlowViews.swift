@@ -1298,6 +1298,7 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            Cartography35PatternAtlas.registerImages(on: style, theme: parent.theme)
             syncOverlay(on: mapView, style: style)
             if !hasFittedInitialBounds {
                 fitBoundsIfPossible(on: mapView)
@@ -1359,7 +1360,7 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
             let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
             let strokeOpacity = parent.theme.mapFog.frontierStroke.alpha
 
-            let baseHaloColor: UIColor = .init(parent.theme.colors.mapFrontierHalo)
+            let baseHaloColor: UIColor = .init(parent.theme.colors.mapFogFrontierBloom)
             let haloRgbColor = baseHaloColor.withAlphaComponent(1.0)
             let haloOpacity = VectorFogLayerPolicy.frontierHaloOpacity(for: parent.theme)
 

@@ -119,9 +119,10 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         layersVisibilityChanged: Bool = false,
         exactWaypointsRevisionChanged: Bool = false,
         elevationScrubRevisionChanged: Bool = false,
-        liveOverlayRevisionChanged: Bool = false
+        liveOverlayRevisionChanged: Bool = false,
+        demReliefChanged: Bool = false
     ) -> MapOverlaySyncPlan {
-        let reloadStyle = themePresetChanged || themeModeChanged || reliefModeChanged || layersVisibilityChanged || providerChanged || basemapChanged
+        let reloadStyle = themePresetChanged || themeModeChanged || reliefModeChanged || layersVisibilityChanged || providerChanged || basemapChanged || demReliefChanged
         if reloadStyle {
             return MapOverlaySyncPlan(
                 reloadStyle: true,
@@ -196,27 +197,47 @@ public enum RouteLineLayerPolicy {
 
 public enum VectorFogLayerPolicy {
     public static let fogFillSourceId = "vector-fog-fill-source"
-    public static let fogFillLayerId = "vector-fog-fill"
+    public static let fogFillLayerId = "fog-veil-base"
+    public static let legacyFogFillLayerId = "vector-fog-fill"
+    public static let fogCloudMacroLayerId = "fog-cloud-macro"
+    public static let fogCloudMicroLayerId = "fog-cloud-micro"
+    public static let fogFrontierMistOuterLayerId = "fog-frontier-mist-outer"
     public static let fogHexFacetSourceId = "vector-fog-hex-facets-source"
-    public static let fogHexFacetLayerId = "vector-fog-hex-facets"
+    public static let fogHexFacetLayerId = "fog-union-hex-facets"
+    public static let legacyFogHexFacetLayerId = "vector-fog-hex-facets"
     public static let fogFrontierSourceId = "vector-fog-frontier-source"
-    public static let fogFrontierHaloLayerId = "vector-fog-frontier-halo"
-    public static let fogFrontierStrokeLayerId = "vector-fog-frontier-stroke"
+    public static let fogFrontierHaloLayerId = "fog-union-frontier-halo"
+    public static let legacyFogFrontierHaloLayerId = "vector-fog-frontier-halo"
+    public static let fogFrontierStrokeLayerId = "fog-union-frontier"
+    public static let legacyFogFrontierStrokeLayerId = "vector-fog-frontier-stroke"
     public static let frontierLineJoin: String = "miter"
     public static let frontierLineCap: String = "butt"
-    public static let frontierMiterLimit: Double = 2.0
+    public static let frontierMiterLimit: Double = 2.05
     public static let chaikinIterations: Int = 0
     public static let hexCircumradiusMeters: Double = 78.0
-    public static let hexFacetStrokeWidthPt: Double = 0.5
-    public static let hexFacetOpacity: Double = 0.12
-    public static let frontierStrokeWidthMinPt: Double = 1.4
-    public static let frontierStrokeWidthMaxPt: Double = 2.2
-    public static let frontierStrokeWidthPt: Double = 2.2
-    public static let frontierHaloWidthMinPt: Double = 4.0
-    public static let frontierHaloWidthMaxPt: Double = 7.0
-    public static let frontierHaloWidthPt: Double = 7.0
-    public static let frontierHaloBlurPt: Double = 4.0
+    public static let hexFacetStrokeWidthMinPt: Double = 0.38
+    public static let hexFacetStrokeWidthMaxPt: Double = 0.50
+    public static let hexFacetStrokeWidthPt: Double = 0.42
+    public static let hexFacetFadeStartZoom: Double = 12.2
+    public static let hexFacetOpacity: Double = 0.075
+    public static let frontierStrokeWidthMinPt: Double = 0.70
+    public static let frontierStrokeWidthMaxPt: Double = 1.40
+    public static let frontierStrokeWidthPt: Double = 1.10
+    public static let frontierHaloWidthMinPt: Double = 2.0
+    public static let frontierHaloWidthMaxPt: Double = 5.2
+    public static let frontierHaloWidthPt: Double = 3.6
+    public static let frontierHaloBlurPt: Double = 3.0
     public static let frontierHaloMaxOpacity: Double = 0.24
+    public static let cloudMacroBaseOpacity: Double = 0.92
+    public static let cloudMicroMaxOpacity: Double = 0.78
+    public static let cloudMicroTranslateX: Double = 64.0
+    public static let cloudMicroTranslateY: Double = 48.0
+    public static let frontierMistOuterWidthMinPt: Double = 8.0
+    public static let frontierMistOuterWidthMaxPt: Double = 16.0
+    public static let frontierMistOuterBlurMinPt: Double = 6.0
+    public static let frontierMistOuterBlurMaxPt: Double = 12.0
+    public static let frontierMistOuterOffsetMinPt: Double = 3.0
+    public static let frontierMistOuterOffsetMaxPt: Double = 6.0
     public static let revealUnionRadiusMeters: Double = 92.0
     public static let sparseGridStepMeters: Double = 42.0
     public static let simplifyToleranceMeters: Double = 2.5
@@ -226,11 +247,57 @@ public enum VectorFogLayerPolicy {
     }
 
     public static func frontierStrokeOpacity(for theme: TvTheme) -> Double {
-        min(max(theme.mapFog.fogFrontier.alpha, 0.0), 1.0)
+        min(max(theme.mapFog.frontierStroke.alpha, 0.0), 1.0)
     }
 
     public static func frontierHaloOpacity(for theme: TvTheme) -> Double {
-        min(max(theme.mapFog.fogGlow.alpha, 0.0), frontierHaloMaxOpacity)
+        guard theme.mode != .sunlightHud else { return 0.0 }
+        return min(max(theme.mapFog.fogFrontierBloom.alpha, 0.0), frontierHaloMaxOpacity)
+    }
+
+    public static func frontierMiterLimit(for theme: TvTheme) -> Double {
+        max(1.5, theme.mapFog.frontierMiterLimit)
+    }
+
+    public static func frontierWidthStops(for theme: TvTheme) -> [Int: Double] {
+        let m = theme.mapFog
+        return [
+            10: m.frontierWidthZ10,
+            12: m.frontierWidthZ12,
+            14: m.frontierWidthZ14,
+            15: m.frontierWidthZ15,
+            17: m.frontierWidthZ17,
+        ]
+    }
+
+    public static func hexFacetOpacity(for theme: TvTheme) -> Double {
+        guard theme.mode != .sunlightHud else { return 0.0 }
+        return min(max(theme.mapFog.hexFacetOpacity, 0.0), 0.25)
+    }
+
+    public static func hexFacetWidthMin(for theme: TvTheme) -> Double {
+        max(0.2, theme.mapFog.hexFacetWidthMin)
+    }
+
+    public static func hexFacetWidthMax(for theme: TvTheme) -> Double {
+        max(hexFacetWidthMin(for: theme), theme.mapFog.hexFacetWidthMax)
+    }
+
+    public static func hexFacetMinZoom(for theme: TvTheme) -> Double {
+        max(hexFacetFadeStartZoom + 0.1, theme.mapFog.hexFacetMinZoom)
+    }
+
+    public static func cloudMacroOpacity(for theme: TvTheme) -> Double {
+        theme.mode == .sunlightHud ? 0.0 : cloudMacroBaseOpacity
+    }
+
+    public static func cloudMicroMaxOpacity(for theme: TvTheme) -> Double {
+        theme.mode == .sunlightHud ? 0.0 : cloudMicroMaxOpacity
+    }
+
+    public static func frontierMistOuterOpacity(for theme: TvTheme) -> Double {
+        guard theme.mode != .sunlightHud else { return 0.0 }
+        return min(max(theme.mapFog.fogCloudRim.alpha, 0.0), 0.5)
     }
 }
 
@@ -595,6 +662,12 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var dynamicBottomInset: Double?
     @Published public private(set) var latestUserLocation: RedactedGeoPoint?
     @Published public private(set) var privacyZonePreviewCenter: RedactedGeoPoint?
+    @Published public private(set) var activeDemRelief: Cartography35DemReliefDescriptor?
+    @Published public private(set) var demReliefRevision: UInt64 = 0
+    @Published public private(set) var liveCameraPitchDeg: Double = 0.0
+    private var demProvider: RegionPackDemProvider?
+    private var demReliefBuildTask: Task<Void, Never>?
+    private var lastRequestedDemKey: String?
     public var onRouteBuilderTapWithHitRadius: (@MainActor (_ coordinate: RedactedGeoPoint, _ hitRadiusMeters: Double) -> Void)?
     public var onDragExactWaypoint: (@MainActor (_ waypointId: String, _ coordinate: RedactedGeoPoint, _ isEnded: Bool) -> Void)?
     public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
@@ -806,6 +879,57 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         self.center = center
     }
 
+    public func attachDemProvider(_ provider: RegionPackDemProvider?) {
+        demProvider = provider
+    }
+
+    public func ensureDemReliefIfNeeded(theme: TvTheme, reliefEnabled: Bool) {
+        guard reliefEnabled,
+              theme.mode != .sunlightHud,
+              let basemap,
+              let packBBox,
+              let demProvider else {
+            return
+        }
+        let packDirectory = basemap.deletingLastPathComponent()
+        let packId = packDirectory.lastPathComponent
+        let presetKey = Cartography35PatternAtlas.themeCacheKey(for: theme)
+        let requestKey = "\(packId)::\(presetKey)"
+        if activeDemRelief?.packId == packId && activeDemRelief?.presetKey == presetKey {
+            return
+        }
+        if lastRequestedDemKey == requestKey && demReliefBuildTask != nil {
+            return
+        }
+        lastRequestedDemKey = requestKey
+        demReliefBuildTask?.cancel()
+        demReliefBuildTask = Task { @MainActor [weak self] in
+            let descriptor = await Task.detached(priority: .userInitiated) {
+                Cartography35DemReliefCache.loadOrBuild(
+                    packDirectory: packDirectory,
+                    packBBox: packBBox,
+                    theme: theme,
+                    demProvider: demProvider
+                )
+            }.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.basemap == basemap,
+                  self.lastRequestedDemKey == requestKey else { return }
+            self.demReliefBuildTask = nil
+            if self.activeDemRelief != descriptor {
+                self.activeDemRelief = descriptor
+                self.demReliefRevision &+= 1
+            }
+        }
+    }
+
+    public func updateLiveCameraPitch(_ pitchDeg: Double) {
+        let clamped = Cartography35HorizonPolicy.clampedPitch(pitchDeg)
+        guard abs(liveCameraPitchDeg - clamped) >= 1.0 else { return }
+        liveCameraPitchDeg = clamped
+    }
+
     public func mountInstalledPack(
         _ installedPack: URL,
         center: RedactedGeoPoint? = nil,
@@ -815,6 +939,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         let validated = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: regionPacksRoot)
         self.basemap = validated
         self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
+        self.demReliefBuildTask?.cancel()
+        self.demReliefBuildTask = nil
+        self.lastRequestedDemKey = nil
+        self.activeDemRelief = nil
         if let center { self.center = center }
         if let route { self.route = route }
         revision &+= 1
@@ -824,6 +952,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         guard basemap != nil || packBBox != nil else { return }
         self.basemap = nil
         self.packBBox = nil
+        self.demReliefBuildTask?.cancel()
+        self.demReliefBuildTask = nil
+        self.lastRequestedDemKey = nil
+        self.activeDemRelief = nil
         self.route = []
         revision &+= 1
     }
@@ -1408,6 +1540,60 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             mapView.drawHierarchy(in: mapView.bounds, afterScreenUpdates: false)
         }
     }
+
+    public func capturePostcardSnapshotAsync(
+        theme: TvTheme,
+        size: CGSize = CGSize(width: 540, height: 960),
+        zoom: Double = 13.0,
+        privacyZoneMasked: Bool = true
+    ) async -> UIImage? {
+        guard let styleJson = try? OfflineAtlasStyle.json(
+            basemap: basemap,
+            packBBox: packBBox,
+            overviewBasemap: overviewBasemap,
+            theme: theme,
+            relief: false
+        ) else {
+            return nil
+        }
+        let tempStyleURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("traverse-postcard-style-\(UUID().uuidString).json")
+        guard (try? Data(styleJson.utf8).write(to: tempStyleURL, options: .atomic)) != nil else {
+            return nil
+        }
+
+        let camera = MLNMapCamera(
+            lookingAtCenter: CLLocationCoordinate2D(latitude: center.latDeg, longitude: center.lonDeg),
+            altitude: MLNAltitudeForZoomLevel(zoom, 0.0, center.latDeg, size),
+            pitch: 0.0,
+            heading: 0.0
+        )
+        let options = MLNMapSnapshotOptions(styleURL: tempStyleURL, camera: camera, size: size)
+        options.zoomLevel = zoom
+        options.scale = 2.0
+        options.showsLogo = false
+
+        let fogGeo = cachedOrBuildFogUnionGeometry(maskPrivacyZones: privacyZoneMasked, includeLiveSessionCells: false)
+        let routeSegments: [[RedactedGeoPoint]] = privacyZoneMasked
+            ? Self.filterRouteSegments(route, excluding: maskedPrivacyZones)
+            : (route.count >= 2 ? [route] : [])
+
+        let delegate = Cartography35SnapshotterDelegate(
+            theme: theme,
+            fogGeo: fogGeo,
+            routeSegments: routeSegments
+        )
+        let snapshotter = MLNMapSnapshotter(options: options)
+        snapshotter.delegate = delegate
+
+        return await withCheckedContinuation { continuation in
+            snapshotter.start { snapshot, _ in
+                _ = delegate
+                try? FileManager.default.removeItem(at: tempStyleURL)
+                continuation.resume(returning: snapshot?.image)
+            }
+        }
+    }
     #endif
 }
 
@@ -1475,33 +1661,471 @@ private enum DebugMapCameraOverride {
 }
 #endif
 
+@MainActor
+private final class Cartography35SnapshotterDelegate: NSObject, @preconcurrency MLNMapSnapshotterDelegate {
+    let theme: TvTheme
+    let fogGeo: FogUnionGeometry
+    let routeSegments: [[RedactedGeoPoint]]
+
+    init(theme: TvTheme, fogGeo: FogUnionGeometry, routeSegments: [[RedactedGeoPoint]]) {
+        self.theme = theme
+        self.fogGeo = fogGeo
+        self.routeSegments = routeSegments
+    }
+
+    func mapSnapshotter(_ snapshotter: MLNMapSnapshotter, didFinishLoading style: MLNStyle) {
+        Cartography35PatternAtlas.registerImages(on: style, theme: theme)
+        Cartography35FogStyleApplier.applyFogLayers(
+            on: style,
+            fogGeo: fogGeo,
+            theme: theme
+        )
+        Cartography35FogStyleApplier.applyPostcardRouteLayers(
+            on: style,
+            routeSegments: routeSegments,
+            theme: theme
+        )
+    }
+}
+
+@MainActor
+private enum Cartography35FogStyleApplier {
+    static func applyFogLayers(
+        on style: MLNStyle,
+        fogGeo: FogUnionGeometry,
+        theme: TvTheme
+    ) {
+        if style.image(forName: Cartography35PatternAtlas.cloudMacroImageId) == nil {
+            Cartography35PatternAtlas.registerImages(on: style, theme: theme)
+        }
+        for legacyId in [
+            VectorFogLayerPolicy.legacyFogFillLayerId,
+            VectorFogLayerPolicy.legacyFogHexFacetLayerId,
+            VectorFogLayerPolicy.legacyFogFrontierHaloLayerId,
+            VectorFogLayerPolicy.legacyFogFrontierStrokeLayerId,
+        ] {
+            if let legacy = style.layer(withIdentifier: legacyId) {
+                style.removeLayer(legacy)
+            }
+        }
+
+        var worldCoords = [
+            CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
+            CLLocationCoordinate2D(latitude: -85.0, longitude: 180.0),
+            CLLocationCoordinate2D(latitude: 85.0, longitude: 180.0),
+            CLLocationCoordinate2D(latitude: 85.0, longitude: -180.0),
+            CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
+        ]
+        let holePolygons: [MLNPolygon] = fogGeo.revealedHoles.compactMap { ring in
+            guard ring.count >= 4 else { return nil }
+            var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+            return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
+        }
+        let worldFogPolygon = MLNPolygon(
+            coordinates: &worldCoords,
+            count: UInt(worldCoords.count),
+            interiorPolygons: holePolygons.isEmpty ? nil : holePolygons
+        )
+        var fogPolygons: [MLNPolygon] = [worldFogPolygon]
+        for island in fogGeo.enclosedFogIslands where island.count >= 4 {
+            var coords = island.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+            fogPolygons.append(MLNPolygon(coordinates: &coords, count: UInt(coords.count)))
+        }
+        let fogFillShape: MLNShape = fogPolygons.count == 1
+            ? fogPolygons[0]
+            : MLNMultiPolygon(polygons: fogPolygons)
+
+        let frontierPolylines: [MLNPolyline] = fogGeo.frontierRings.compactMap { ring in
+            guard ring.count >= 4 else { return nil }
+            var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+            return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
+        }
+        let frontierShape: MLNShape = frontierPolylines.isEmpty
+            ? MLNShapeCollection(shapes: [])
+            : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
+
+        let facetPolylines: [MLNPolyline] = fogGeo.internalFacetSegments.compactMap { seg in
+            guard seg.count >= 2 else { return nil }
+            var coords = seg.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+            return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
+        }
+        let facetShape: MLNShape = facetPolylines.isEmpty
+            ? MLNShapeCollection(shapes: [])
+            : (facetPolylines.count == 1 ? facetPolylines[0] : MLNMultiPolyline(polylines: facetPolylines))
+
+        if let existingFillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) as? MLNShapeSource {
+            existingFillSource.shape = fogFillShape
+        } else {
+            style.addSource(MLNShapeSource(identifier: VectorFogLayerPolicy.fogFillSourceId, shape: fogFillShape, options: nil))
+        }
+        if let existingFacetSource = style.source(withIdentifier: VectorFogLayerPolicy.fogHexFacetSourceId) as? MLNShapeSource {
+            existingFacetSource.shape = facetShape
+        } else {
+            style.addSource(MLNShapeSource(identifier: VectorFogLayerPolicy.fogHexFacetSourceId, shape: facetShape, options: nil))
+        }
+        if let existingFrontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) as? MLNShapeSource {
+            existingFrontierSource.shape = frontierShape
+        } else {
+            style.addSource(MLNShapeSource(identifier: VectorFogLayerPolicy.fogFrontierSourceId, shape: frontierShape, options: nil))
+        }
+
+        let isSunlight = theme.mode == .sunlightHud
+        let anchorLayer: MLNStyleLayer? = {
+            let layerIds = style.layers.map(\.identifier)
+            guard let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds) else { return nil }
+            return style.layer(withIdentifier: anchorId)
+        }()
+
+        let baseFogColor: UIColor = .init(theme.colors.mapFogFill)
+        let fogRgbColor = baseFogColor.withAlphaComponent(1.0)
+        let fogOpacity = VectorFogLayerPolicy.fogFillOpacity(for: theme)
+
+        let baseStrokeColor: UIColor = .init(theme.colors.mapFrontierStroke)
+        let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
+        let strokeOpacity = VectorFogLayerPolicy.frontierStrokeOpacity(for: theme)
+
+        let baseBloomColor: UIColor = .init(theme.colors.mapFogFrontierBloom)
+        let bloomRgbColor = baseBloomColor.withAlphaComponent(1.0)
+        let bloomOpacity = VectorFogLayerPolicy.frontierHaloOpacity(for: theme)
+
+        let baseMistRimColor: UIColor = .init(theme.colors.mapFogCloudRim)
+        let mistRimRgbColor = baseMistRimColor.withAlphaComponent(1.0)
+        let mistRimOpacity = VectorFogLayerPolicy.frontierMistOuterOpacity(for: theme)
+
+        let miterLimit = VectorFogLayerPolicy.frontierMiterLimit(for: theme)
+        let macroOpacity = VectorFogLayerPolicy.cloudMacroOpacity(for: theme)
+        let microMaxOpacity = VectorFogLayerPolicy.cloudMicroMaxOpacity(for: theme)
+        let facetOpacity = VectorFogLayerPolicy.hexFacetOpacity(for: theme)
+
+        // 0. Interior H3 hex facets (delicate 0.38->0.50pt, hidden below z12.2 and in Sunlight HUD)
+        let facetWidthExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [
+                VectorFogLayerPolicy.hexFacetMinZoom(for: theme): NSNumber(value: VectorFogLayerPolicy.hexFacetWidthMin(for: theme)),
+                17.0: NSNumber(value: VectorFogLayerPolicy.hexFacetWidthMax(for: theme)),
+            ])
+        )
+        let facetOpacityExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [
+                VectorFogLayerPolicy.hexFacetFadeStartZoom: NSNumber(value: 0.0),
+                VectorFogLayerPolicy.hexFacetMinZoom(for: theme): NSNumber(value: facetOpacity),
+            ])
+        )
+        if let facetLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogHexFacetLayerId) as? MLNLineStyleLayer {
+            facetLayer.isVisible = !isSunlight && facetOpacity > 0.0
+            facetLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+            facetLayer.lineOpacity = facetOpacityExpr
+            facetLayer.lineWidth = facetWidthExpr
+            facetLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            facetLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+        } else if let facetSource = style.source(withIdentifier: VectorFogLayerPolicy.fogHexFacetSourceId) {
+            let facetLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogHexFacetLayerId, source: facetSource)
+            facetLayer.isVisible = !isSunlight && facetOpacity > 0.0
+            facetLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+            facetLayer.lineOpacity = facetOpacityExpr
+            facetLayer.lineWidth = facetWidthExpr
+            facetLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            facetLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+            if let waterLabelLayer = style.layer(withIdentifier: "water-name-line") {
+                style.insertLayer(facetLayer, below: waterLabelLayer)
+            } else if let anchorLayer {
+                style.insertLayer(facetLayer, below: anchorLayer)
+            } else {
+                style.addLayer(facetLayer)
+            }
+        }
+
+        // 1. Fog Layer 1: fog-veil-base (airy base tint sharing SOURCE_FOG_MASK_ID)
+        if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) as? MLNFillStyleLayer {
+            veilLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+            veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+        } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+            let veilLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogFillLayerId, source: fillSource)
+            veilLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+            veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            if let anchorLayer {
+                style.insertLayer(veilLayer, below: anchorLayer)
+            } else {
+                style.addLayer(veilLayer)
+            }
+        }
+
+        // 2. Fog Layer 2: fog-cloud-macro (512x512 @2x periodic T^2 billow cloud pattern, hidden in Sunlight HUD)
+        if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? MLNFillStyleLayer {
+            macroLayer.isVisible = !isSunlight
+            macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+            macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
+        } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+            let macroLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMacroLayerId, source: fillSource)
+            macroLayer.isVisible = !isSunlight
+            macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+            macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
+            if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                style.insertLayer(macroLayer, above: veilLayer)
+            } else if let anchorLayer {
+                style.insertLayer(macroLayer, below: anchorLayer)
+            } else {
+                style.addLayer(macroLayer)
+            }
+        }
+
+        // 3. Fog Layer 3: fog-cloud-micro (256x256 @2x rotated wisp pattern, translated [64, 48], hidden in Sunlight HUD)
+        let microOpacityExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [
+                8.5: NSNumber(value: 0.0),
+                10.0: NSNumber(value: microMaxOpacity),
+            ])
+        )
+        let microTranslate = NSValue(cgVector: CGVector(
+            dx: VectorFogLayerPolicy.cloudMicroTranslateX,
+            dy: VectorFogLayerPolicy.cloudMicroTranslateY
+        ))
+        if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) as? MLNFillStyleLayer {
+            microLayer.isVisible = !isSunlight
+            microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
+            microLayer.fillTranslation = NSExpression(forConstantValue: microTranslate)
+            microLayer.fillOpacity = microOpacityExpr
+        } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+            let microLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMicroLayerId, source: fillSource)
+            microLayer.isVisible = !isSunlight
+            microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
+            microLayer.fillTranslation = NSExpression(forConstantValue: microTranslate)
+            microLayer.fillOpacity = microOpacityExpr
+            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
+                style.insertLayer(microLayer, above: macroLayer)
+            } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                style.insertLayer(microLayer, above: veilLayer)
+            } else if let anchorLayer {
+                style.insertLayer(microLayer, below: anchorLayer)
+            } else {
+                style.addLayer(microLayer)
+            }
+        }
+
+        // 4. Outward cloud bank rim: fog-frontier-mist-outer (+3..+6 strictly outward into unexplored fog)
+        let mistWidthExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [
+                10: NSNumber(value: VectorFogLayerPolicy.frontierMistOuterWidthMinPt),
+                15: NSNumber(value: VectorFogLayerPolicy.frontierMistOuterWidthMaxPt),
+            ])
+        )
+        let mistBlurExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [
+                10: NSNumber(value: VectorFogLayerPolicy.frontierMistOuterBlurMinPt),
+                15: NSNumber(value: VectorFogLayerPolicy.frontierMistOuterBlurMaxPt),
+            ])
+        )
+        let mistOffsetExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [
+                10: NSNumber(value: VectorFogLayerPolicy.frontierMistOuterOffsetMinPt),
+                15: NSNumber(value: VectorFogLayerPolicy.frontierMistOuterOffsetMaxPt),
+            ])
+        )
+        if let mistLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierMistOuterLayerId) as? MLNLineStyleLayer {
+            mistLayer.isVisible = !isSunlight && mistRimOpacity > 0.0
+            mistLayer.lineColor = NSExpression(forConstantValue: mistRimRgbColor)
+            mistLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: mistRimOpacity))
+            mistLayer.lineWidth = mistWidthExpr
+            mistLayer.lineBlur = mistBlurExpr
+            mistLayer.lineOffset = mistOffsetExpr
+            mistLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            mistLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+            mistLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: miterLimit))
+        } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
+            let mistLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierMistOuterLayerId, source: frontierSource)
+            mistLayer.isVisible = !isSunlight && mistRimOpacity > 0.0
+            mistLayer.lineColor = NSExpression(forConstantValue: mistRimRgbColor)
+            mistLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: mistRimOpacity))
+            mistLayer.lineWidth = mistWidthExpr
+            mistLayer.lineBlur = mistBlurExpr
+            mistLayer.lineOffset = mistOffsetExpr
+            mistLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            mistLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+            mistLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: miterLimit))
+            if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) {
+                style.insertLayer(mistLayer, above: microLayer)
+            } else if let anchorLayer {
+                style.insertLayer(mistLayer, below: anchorLayer)
+            } else {
+                style.addLayer(mistLayer)
+            }
+        }
+
+        // 5. Gentle frontier bloom: fog-union-frontier-halo (2.0 -> 5.2pt, hidden in Sunlight HUD)
+        let haloWidthExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [
+                10: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthMinPt),
+                17: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthMaxPt),
+            ])
+        )
+        if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) as? MLNLineStyleLayer {
+            haloLayer.isVisible = !isSunlight && bloomOpacity > 0.0
+            haloLayer.lineColor = NSExpression(forConstantValue: bloomRgbColor)
+            haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: bloomOpacity))
+            haloLayer.lineWidth = haloWidthExpr
+            haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
+            haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+            haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: miterLimit))
+        } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
+            let haloLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierHaloLayerId, source: frontierSource)
+            haloLayer.isVisible = !isSunlight && bloomOpacity > 0.0
+            haloLayer.lineColor = NSExpression(forConstantValue: bloomRgbColor)
+            haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: bloomOpacity))
+            haloLayer.lineWidth = haloWidthExpr
+            haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
+            haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+            haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: miterLimit))
+            if let mistLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierMistOuterLayerId) {
+                style.insertLayer(haloLayer, above: mistLayer)
+            } else if let anchorLayer {
+                style.insertLayer(haloLayer, below: anchorLayer)
+            } else {
+                style.addLayer(haloLayer)
+            }
+        }
+
+        // 6. Jewel-cut 120-deg H3 core frontier: fog-union-frontier (0.70 -> 1.40pt; Sunlight 1.35 -> 1.75pt)
+        let widthStops = VectorFogLayerPolicy.frontierWidthStops(for: theme)
+        var nsStops: [NSNumber: NSNumber] = [:]
+        for (zoomKey, widthVal) in widthStops {
+            nsStops[NSNumber(value: zoomKey)] = NSNumber(value: widthVal)
+        }
+        let strokeWidthExpr = NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: nsStops)
+        )
+        if let strokeLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId) as? MLNLineStyleLayer {
+            strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+            strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+            strokeLayer.lineWidth = strokeWidthExpr
+            strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+            strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: miterLimit))
+        } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
+            let strokeLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId, source: frontierSource)
+            strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+            strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+            strokeLayer.lineWidth = strokeWidthExpr
+            strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
+            strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
+            strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: miterLimit))
+            if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) {
+                style.insertLayer(strokeLayer, above: haloLayer)
+            } else if let anchorLayer {
+                style.insertLayer(strokeLayer, below: anchorLayer)
+            } else {
+                style.addLayer(strokeLayer)
+            }
+        }
+    }
+
+    static func applyPostcardRouteLayers(
+        on style: MLNStyle,
+        routeSegments: [[RedactedGeoPoint]],
+        theme: TvTheme
+    ) {
+        guard !routeSegments.isEmpty else { return }
+        let polylines = routeSegments.map { segment -> MLNPolyline in
+            let coords = segment.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+            return MLNPolyline(coordinates: coords, count: UInt(coords.count))
+        }
+        let shape: MLNShape = polylines.count == 1 ? polylines[0] : MLNMultiPolyline(polylines: polylines)
+        let source = MLNShapeSource(identifier: "planned-route", shape: shape, options: nil)
+        style.addSource(source)
+
+        let casingColor: UIColor = .init(theme.colors.mapRouteCasing)
+        let strokeColor: UIColor = .init(theme.colors.mapTrack)
+        let casingLayer = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeCasingLayerId, source: source)
+        casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
+        casingLayer.lineWidth = NSExpression(forConstantValue: 7.5)
+        casingLayer.lineCap = NSExpression(forConstantValue: "round")
+        casingLayer.lineJoin = NSExpression(forConstantValue: "round")
+
+        let lineLayer = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeLayerId, source: source)
+        lineLayer.lineColor = NSExpression(forConstantValue: strokeColor)
+        lineLayer.lineWidth = NSExpression(forConstantValue: 4.5)
+        lineLayer.lineCap = NSExpression(forConstantValue: "round")
+        lineLayer.lineJoin = NSExpression(forConstantValue: "round")
+
+        style.addLayer(casingLayer)
+        style.addLayer(lineLayer)
+    }
+}
+
 private struct LiveAtlasMapHost: View {
+    @Environment(\.tvTheme) private var theme
     @ObservedObject var provider: LiveMapLibreViewportProvider
     let settings: TraVerseMapViewportContext
     let select: ((RedactedGeoPoint) -> Void)?
 
     var body: some View {
-        AtlasMapView(
-            provider: provider,
-            basemap: provider.basemap,
-            packBBox: provider.packBBox,
-            overviewBasemap: provider.overviewBasemap,
-            center: provider.center,
-            latestUserLocation: provider.latestUserLocation,
-            revision: provider.revision,
-            manualHexRevision: provider.manualHexRevision,
-            exactWaypointsRevision: provider.exactWaypointsRevision,
-            elevationScrubRevision: provider.elevationScrubRevision,
-            liveOverlayRevision: provider.liveOverlayRevision,
-            flyToRevision: provider.flyToRevision,
-            recenterRevision: provider.recenterRevision,
-            cameraTrackingRevision: provider.cameraTrackingRevision,
-            dynamicBottomInset: provider.dynamicBottomInset,
-            privacyPreviewCenter: provider.privacyZonePreviewCenter,
-            settings: settings,
-            select: select
+        let effectivePitch = max(settings.cameraPitchDeg, provider.liveCameraPitchDeg)
+        let horizonOpacity = Cartography35HorizonPolicy.opacity(
+            pitchDeg: effectivePitch,
+            theme: theme,
+            style: settings.style
         )
-        .id(ObjectIdentifier(provider))
+        ZStack(alignment: .top) {
+            AtlasMapView(
+                provider: provider,
+                basemap: provider.basemap,
+                packBBox: provider.packBBox,
+                overviewBasemap: provider.overviewBasemap,
+                activeDemRelief: provider.activeDemRelief,
+                demReliefRevision: provider.demReliefRevision,
+                center: provider.center,
+                latestUserLocation: provider.latestUserLocation,
+                revision: provider.revision,
+                manualHexRevision: provider.manualHexRevision,
+                exactWaypointsRevision: provider.exactWaypointsRevision,
+                elevationScrubRevision: provider.elevationScrubRevision,
+                liveOverlayRevision: provider.liveOverlayRevision,
+                flyToRevision: provider.flyToRevision,
+                recenterRevision: provider.recenterRevision,
+                cameraTrackingRevision: provider.cameraTrackingRevision,
+                dynamicBottomInset: provider.dynamicBottomInset,
+                privacyPreviewCenter: provider.privacyZonePreviewCenter,
+                settings: settings,
+                select: select
+            )
+            .id(ObjectIdentifier(provider))
+
+            if horizonOpacity > 0.001 {
+                LinearGradient(
+                    colors: [theme.mapFog.skyHorizonTop.color, Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: theme.metrics.spacing3xl * 3.0)
+                .opacity(horizonOpacity)
+                .allowsHitTesting(false)
+                .ignoresSafeArea(edges: .top)
+            }
+        }
     }
 }
 
@@ -1511,6 +2135,8 @@ private struct AtlasMapView: UIViewRepresentable {
     let basemap: URL?
     let packBBox: RegionPackCatalogBBox?
     let overviewBasemap: URL?
+    let activeDemRelief: Cartography35DemReliefDescriptor?
+    let demReliefRevision: UInt64
     let center: RedactedGeoPoint
     let latestUserLocation: RedactedGeoPoint?
     let revision: UInt64
@@ -1643,11 +2269,14 @@ private struct AtlasMapView: UIViewRepresentable {
         )
         #if DEBUG
         if let qaPitch = DebugMapCameraOverride.pitch {
+            let clamped = Cartography35HorizonPolicy.clampedPitch(qaPitch)
             let cam = map.camera
-            cam.pitch = CGFloat(qaPitch)
+            cam.pitch = CGFloat(clamped)
             map.camera = cam
+            provider.updateLiveCameraPitch(clamped)
         }
         #endif
+        provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
         provider.registerMapView(map, style: settings.style)
         if let style = map.style { context.coordinator.mapView(map, didFinishLoading: style) }
         map.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
@@ -1690,8 +2319,10 @@ private struct AtlasMapView: UIViewRepresentable {
             layersVisibilityChanged: layersChanged,
             exactWaypointsRevisionChanged: previous.exactWaypointsRevision != exactWaypointsRevision,
             elevationScrubRevisionChanged: previous.elevationScrubRevision != elevationScrubRevision,
-            liveOverlayRevisionChanged: previous.liveOverlayRevision != liveOverlayRevision
+            liveOverlayRevisionChanged: previous.liveOverlayRevision != liveOverlayRevision,
+            demReliefChanged: previous.demReliefRevision != demReliefRevision || previous.activeDemRelief != activeDemRelief
         )
+        provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
         let recenterRequested = previous.recenterRevision != recenterRevision
         let flyToRequested = previous.flyToRevision != flyToRevision
         let cameraTrackingRequested = previous.cameraTrackingRevision != cameraTrackingRevision
@@ -1733,7 +2364,14 @@ private struct AtlasMapView: UIViewRepresentable {
 
         if syncPlan.reloadStyle {
             map.styleJSON = delegate.style(self)
-            if basemapChanged, basemap != nil, settings.style != .privacyZoneEditor, !delegate.hasAutoCenteredOnUserLocation {
+            let hasDebugCameraOverride: Bool = {
+                #if DEBUG
+                return DebugMapCameraOverride.coordinate != nil || DebugMapCameraOverride.zoom != nil
+                #else
+                return false
+                #endif
+            }()
+            if basemapChanged, basemap != nil, settings.style != .privacyZoneEditor, !delegate.hasAutoCenteredOnUserLocation, !hasDebugCameraOverride {
                 let target = LiveMapLibreViewportProvider.resolveRecenterTarget(
                     mapUserLocation: Self.validCoordinate(from: map.userLocation?.location),
                     latestUserLocation: latestUserLocation,
@@ -1744,7 +2382,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 }
                 map.setCenter(
                     CLLocationCoordinate2D(latitude: target.coordinate.latDeg, longitude: target.coordinate.lonDeg),
-                    zoomLevel: 14,
+                    zoomLevel: max(map.zoomLevel, 14.0),
                     animated: false
                 )
             }
@@ -1808,7 +2446,9 @@ private struct AtlasMapView: UIViewRepresentable {
             let camera = map.camera
             camera.centerCoordinate = CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg)
             camera.heading = settings.cameraBearingDeg
-            camera.pitch = CGFloat(settings.cameraPitchDeg)
+            let clampedPitch = Cartography35HorizonPolicy.clampedPitch(settings.cameraPitchDeg)
+            camera.pitch = CGFloat(clampedPitch)
+            provider.updateLiveCameraPitch(clampedPitch)
             map.setCamera(camera, withDuration: settings.animateCamera ? 0.30 : 0.0, animationTimingFunction: nil)
         } else if cameraTrackingRequested && !isPostcard && settings.style != .privacyZoneEditor {
             let camera = map.camera
@@ -1817,15 +2457,18 @@ private struct AtlasMapView: UIViewRepresentable {
                 camera.centerCoordinate = CLLocationCoordinate2D(latitude: liveUser.latDeg, longitude: liveUser.lonDeg)
             }
             camera.heading = settings.cameraBearingDeg
+            let resolvedPitch: Double
             #if DEBUG
             if let qaPitch = DebugMapCameraOverride.pitch {
-                camera.pitch = CGFloat(qaPitch)
+                resolvedPitch = Cartography35HorizonPolicy.clampedPitch(qaPitch)
             } else {
-                camera.pitch = CGFloat(settings.cameraPitchDeg)
+                resolvedPitch = Cartography35HorizonPolicy.clampedPitch(settings.cameraPitchDeg)
             }
             #else
-            camera.pitch = CGFloat(settings.cameraPitchDeg)
+            resolvedPitch = Cartography35HorizonPolicy.clampedPitch(settings.cameraPitchDeg)
             #endif
+            camera.pitch = CGFloat(resolvedPitch)
+            provider.updateLiveCameraPitch(resolvedPitch)
             map.setCamera(camera, withDuration: settings.animateCamera ? 0.24 : 0.0, animationTimingFunction: nil)
         }
     }
@@ -1888,7 +2531,16 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func style(_ view: AtlasMapView) -> String {
-            (try? OfflineAtlasStyle.json(
+            let expectedPackId = view.basemap?.deletingLastPathComponent().lastPathComponent
+            let expectedPresetKey = Cartography35PatternAtlas.themeCacheKey(for: view.theme)
+            let matchedDemRelief: Cartography35DemReliefDescriptor? = {
+                guard let dem = view.activeDemRelief,
+                      dem.packId == expectedPackId,
+                      dem.presetKey == expectedPresetKey else { return nil }
+                return dem
+            }()
+            let is3D = view.settings.cameraPitchDeg >= 20.0 || view.provider.liveCameraPitchDeg >= 20.0
+            return (try? OfflineAtlasStyle.json(
                 basemap: view.basemap,
                 packBBox: view.packBBox,
                 overviewBasemap: view.overviewBasemap,
@@ -1896,7 +2548,9 @@ private struct AtlasMapView: UIViewRepresentable {
                 relief: view.settings.isReliefMode,
                 cyclewaysVisible: view.settings.isCyclewaysVisible,
                 contoursVisible: view.settings.isContoursVisible,
-                buildingsVisible: view.settings.isBuildings3DVisible
+                buildingsVisible: view.settings.isBuildings3DVisible,
+                demRelief: matchedDemRelief,
+                is3DMode: is3D
             )) ?? "{}"
         }
 
@@ -1975,7 +2629,20 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         }
 
+        func mapViewRegionIsChanging(_ map: MLNMapView) {
+            let currentPitch = Double(map.camera.pitch)
+            if currentPitch > Cartography35HorizonPolicy.maxCameraPitchDeg + 0.5 {
+                let clampedCam = map.camera
+                clampedCam.pitch = CGFloat(Cartography35HorizonPolicy.maxCameraPitchDeg)
+                map.camera = clampedCam
+                view.provider.updateLiveCameraPitch(Cartography35HorizonPolicy.maxCameraPitchDeg)
+            } else {
+                view.provider.updateLiveCameraPitch(currentPitch)
+            }
+        }
+
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
+            view.provider.updateLiveCameraPitch(Double(map.camera.pitch))
             if view.settings.style == .privacyZoneEditor,
                !view.settings.isPrivacyZoneCenterLocked,
                !isProgrammaticPrivacyCentering {
@@ -1989,17 +2656,22 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
+            // INVARIANT: Register Cartography 3.5 procedural cloud/stipple patterns synchronously in didFinishLoadingStyle.
+            Cartography35PatternAtlas.registerImages(on: style, theme: view.theme)
             let camera = map.camera
+            let resolvedPitch: Double
             #if DEBUG
             if let qaPitch = DebugMapCameraOverride.pitch {
-                camera.pitch = CGFloat(qaPitch)
+                resolvedPitch = Cartography35HorizonPolicy.clampedPitch(qaPitch)
             } else {
-                camera.pitch = CGFloat(view.settings.cameraPitchDeg)
+                resolvedPitch = Cartography35HorizonPolicy.clampedPitch(view.settings.cameraPitchDeg)
             }
             #else
-            camera.pitch = CGFloat(view.settings.cameraPitchDeg)
+            resolvedPitch = Cartography35HorizonPolicy.clampedPitch(view.settings.cameraPitchDeg)
             #endif
+            camera.pitch = CGFloat(resolvedPitch)
             map.camera = camera
+            view.provider.updateLiveCameraPitch(resolvedPitch)
             syncDynamicOverlays(on: map, style: style)
             if view.settings.isRouteBuilderActive {
                 fitCameraToRouteAndWaypoints(on: map, animated: false)
@@ -2414,8 +3086,15 @@ private struct AtlasMapView: UIViewRepresentable {
             let fogLayerIds = [
                 VectorFogLayerPolicy.fogFrontierStrokeLayerId,
                 VectorFogLayerPolicy.fogFrontierHaloLayerId,
+                VectorFogLayerPolicy.fogFrontierMistOuterLayerId,
+                VectorFogLayerPolicy.fogCloudMicroLayerId,
+                VectorFogLayerPolicy.fogCloudMacroLayerId,
                 VectorFogLayerPolicy.fogHexFacetLayerId,
                 VectorFogLayerPolicy.fogFillLayerId,
+                VectorFogLayerPolicy.legacyFogFillLayerId,
+                VectorFogLayerPolicy.legacyFogHexFacetLayerId,
+                VectorFogLayerPolicy.legacyFogFrontierHaloLayerId,
+                VectorFogLayerPolicy.legacyFogFrontierStrokeLayerId,
             ]
             let fogSourceIds = [
                 VectorFogLayerPolicy.fogFrontierSourceId,
@@ -2450,205 +3129,11 @@ private struct AtlasMapView: UIViewRepresentable {
                     maskPrivacyZones: shouldMaskPrivacy,
                     includeLiveSessionCells: !shouldMaskPrivacy
                 )
-            var worldCoords = [
-                CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
-                CLLocationCoordinate2D(latitude: -85.0, longitude: 180.0),
-                CLLocationCoordinate2D(latitude: 85.0, longitude: 180.0),
-                CLLocationCoordinate2D(latitude: 85.0, longitude: -180.0),
-                CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
-            ]
-            let holePolygons: [MLNPolygon] = fogGeo.revealedHoles.compactMap { ring in
-                guard ring.count >= 4 else { return nil }
-                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
-            }
-            let worldFogPolygon = MLNPolygon(
-                coordinates: &worldCoords,
-                count: UInt(worldCoords.count),
-                interiorPolygons: holePolygons.isEmpty ? nil : holePolygons
+            Cartography35FogStyleApplier.applyFogLayers(
+                on: style,
+                fogGeo: fogGeo,
+                theme: view.theme
             )
-            var fogPolygons: [MLNPolygon] = [worldFogPolygon]
-            for island in fogGeo.enclosedFogIslands where island.count >= 4 {
-                var coords = island.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                fogPolygons.append(MLNPolygon(coordinates: &coords, count: UInt(coords.count)))
-            }
-            let fogFillShape: MLNShape = fogPolygons.count == 1
-                ? fogPolygons[0]
-                : MLNMultiPolygon(polygons: fogPolygons)
-
-            let frontierPolylines: [MLNPolyline] = fogGeo.frontierRings.compactMap { ring in
-                guard ring.count >= 4 else { return nil }
-                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
-            }
-            let frontierShape: MLNShape = frontierPolylines.isEmpty
-                ? MLNShapeCollection(shapes: [])
-                : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
-
-            let facetPolylines: [MLNPolyline] = fogGeo.internalFacetSegments.compactMap { seg in
-                guard seg.count >= 2 else { return nil }
-                var coords = seg.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
-            }
-            let facetShape: MLNShape = facetPolylines.isEmpty
-                ? MLNShapeCollection(shapes: [])
-                : (facetPolylines.count == 1 ? facetPolylines[0] : MLNMultiPolyline(polylines: facetPolylines))
-
-            let baseFogColor: UIColor = .init(view.theme.colors.mapFog)
-            let fogRgbColor = baseFogColor.withAlphaComponent(1.0)
-            let fogOpacity = VectorFogLayerPolicy.fogFillOpacity(for: view.theme)
-
-            let baseStrokeColor: UIColor = .init(view.theme.colors.mapFrontierStroke)
-            let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
-            let strokeOpacity = VectorFogLayerPolicy.frontierStrokeOpacity(for: view.theme)
-
-            let baseHaloColor: UIColor = .init(view.theme.colors.mapFrontierHalo)
-            let haloRgbColor = baseHaloColor.withAlphaComponent(1.0)
-            let haloOpacity = VectorFogLayerPolicy.frontierHaloOpacity(for: view.theme)
-
-            if let existingFillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) as? MLNShapeSource {
-                existingFillSource.shape = fogFillShape
-            } else {
-                let fillSource = MLNShapeSource(
-                    identifier: VectorFogLayerPolicy.fogFillSourceId,
-                    shape: fogFillShape,
-                    options: nil
-                )
-                style.addSource(fillSource)
-            }
-
-            if let existingFacetSource = style.source(withIdentifier: VectorFogLayerPolicy.fogHexFacetSourceId) as? MLNShapeSource {
-                existingFacetSource.shape = facetShape
-            } else {
-                let facetSource = MLNShapeSource(
-                    identifier: VectorFogLayerPolicy.fogHexFacetSourceId,
-                    shape: facetShape,
-                    options: nil
-                )
-                style.addSource(facetSource)
-            }
-
-            if let existingFrontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) as? MLNShapeSource {
-                existingFrontierSource.shape = frontierShape
-            } else {
-                let frontierSource = MLNShapeSource(
-                    identifier: VectorFogLayerPolicy.fogFrontierSourceId,
-                    shape: frontierShape,
-                    options: nil
-                )
-                style.addSource(frontierSource)
-            }
-
-            let anchorLayer: MLNStyleLayer? = {
-                let layerIds = style.layers.map(\.identifier)
-                guard let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds) else { return nil }
-                return style.layer(withIdentifier: anchorId)
-            }()
-
-            if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) as? MLNFillStyleLayer {
-                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
-                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
-            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-                let fillLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogFillLayerId, source: fillSource)
-                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
-                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
-                if let anchorLayer {
-                    style.insertLayer(fillLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(fillLayer)
-                }
-            }
-
-            if let facetLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogHexFacetLayerId) as? MLNLineStyleLayer {
-                facetLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
-                facetLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetOpacity))
-                facetLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetStrokeWidthPt))
-            } else if let facetSource = style.source(withIdentifier: VectorFogLayerPolicy.fogHexFacetSourceId) {
-                let facetLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogHexFacetLayerId, source: facetSource)
-                facetLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
-                facetLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetOpacity))
-                facetLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.hexFacetStrokeWidthPt))
-                facetLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                facetLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                    style.insertLayer(facetLayer, above: fillLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(facetLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(facetLayer)
-                }
-            }
-
-            let haloWidthExpr = NSExpression(
-                forMLNInterpolating: .zoomLevelVariable,
-                curveType: .linear,
-                parameters: nil,
-                stops: NSExpression(forConstantValue: [
-                    10: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthMinPt),
-                    15: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthMaxPt),
-                ])
-            )
-            let strokeWidthExpr = NSExpression(
-                forMLNInterpolating: .zoomLevelVariable,
-                curveType: .linear,
-                parameters: nil,
-                stops: NSExpression(forConstantValue: [
-                    10: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthMinPt),
-                    15: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthMaxPt),
-                ])
-            )
-
-            if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) as? MLNLineStyleLayer {
-                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
-                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
-                haloLayer.lineWidth = haloWidthExpr
-                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
-                haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
-            } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
-                let haloLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierHaloLayerId, source: frontierSource)
-                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
-                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
-                haloLayer.lineWidth = haloWidthExpr
-                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
-                haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
-                if let facetLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogHexFacetLayerId) {
-                    style.insertLayer(haloLayer, above: facetLayer)
-                } else if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                    style.insertLayer(haloLayer, above: fillLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(haloLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(haloLayer)
-                }
-            }
-
-            if let strokeLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId) as? MLNLineStyleLayer {
-                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
-                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
-                strokeLayer.lineWidth = strokeWidthExpr
-                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
-            } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
-                let strokeLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId, source: frontierSource)
-                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
-                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
-                strokeLayer.lineWidth = strokeWidthExpr
-                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
-                if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) {
-                    style.insertLayer(strokeLayer, above: haloLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(strokeLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(strokeLayer)
-                }
-            }
         }
 
         private func syncLiveRideTrackOverlay(on style: MLNStyle) {

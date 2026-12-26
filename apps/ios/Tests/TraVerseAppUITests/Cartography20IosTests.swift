@@ -1,3 +1,4 @@
+import CFogPrep
 import Foundation
 import MapFogEngine
 import TraVerseAppCore
@@ -265,8 +266,9 @@ final class Cartography20IosTests: XCTestCase {
             XCTAssertTrue(b3dHeightJson.contains("180"))
 
             let light = try XCTUnwrap(style["light"] as? [String: Any])
-            XCTAssertEqual(light["anchor"] as? String, "viewport")
-            XCTAssertEqual(light["intensity"] as? Double, 0.34)
+            XCTAssertEqual(light["anchor"] as? String, "map")
+            XCTAssertEqual(light["intensity"] as? Double, theme.mode == .sunlightHud ? 0.0 : 0.38)
+            XCTAssertEqual(light["color"] as? String, theme.mapFog.lightSun.hex)
 
             // Disabling 3D buildings (buildingsVisible=false, relief=false) keeps 2D footprints visible while hiding buildings-3d.
             let flatJson = try OfflineAtlasStyle.json(
@@ -308,11 +310,12 @@ final class Cartography20IosTests: XCTestCase {
 
             let m = theme.mapFog
             let allowedHexes: Set<String> = Set([
-                m.ground, m.landuseResidential, m.landuseIndustrial, m.forest, m.park,
-                m.grass, m.sand, m.water, m.waterStroke, m.building, m.buildingOutline,
+                m.ground, m.landuseResidential, m.landuseIndustrial, m.forest, m.forestOutline, m.park,
+                m.grass, m.sand, m.water, m.waterShallowRim, m.waterDepthShadow, m.waterStroke,
+                m.building, m.buildingLow, m.buildingMid, m.buildingHigh, m.buildingShadow, m.buildingOutline,
                 m.roadMotorway, m.roadMotorwayCasing, m.roadPrimary, m.roadPrimaryCasing,
                 m.roadFill, m.roadCasing, m.roadMinor, m.roadMinorCasing, m.roadService,
-                m.path, m.cycleway, m.rail, m.bridgeCasing, m.contour,
+                m.path, m.cycleway, m.rail, m.bridgeCasing, m.bridgeShadow, m.lightSun, m.reliefTerrace, m.contour,
                 m.labelPrimary, m.labelSecondary, m.labelHalo, m.labelWater, m.labelPark, m.labelTransit,
             ].flatMap { color -> [String] in
                 let full = color.hex.uppercased()
@@ -334,11 +337,12 @@ final class Cartography20IosTests: XCTestCase {
     }
 
     func testHarmonizedVectorFogFrontierMetricsAndThemeOpacities() {
-        XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeWidthMinPt, 1.4)
-        XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeWidthMaxPt, 2.2)
-        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloWidthMinPt, 4.0)
-        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloWidthMaxPt, 7.0)
-        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloBlurPt, 4.0)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeWidthMinPt, 0.70)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeWidthMaxPt, 1.40)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloWidthMinPt, 2.0)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloWidthMaxPt, 5.2)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloBlurPt, 3.0)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierMiterLimit, 2.05)
         XCTAssertEqual(RouteLineLayerPolicy.routeWidthMinPt, 5.0)
         XCTAssertEqual(RouteLineLayerPolicy.routeWidthMaxPt, 6.5)
         XCTAssertEqual(RouteLineLayerPolicy.routeCasingWidthMinPt, 9.0)
@@ -367,10 +371,10 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeOpacity(for: obsidian), 0.88, accuracy: 0.01)
         XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeOpacity(for: sunlight), 1.00, accuracy: 0.01)
 
-        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: alabaster), 0.20, accuracy: 0.01)
-        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: alpine), 0.22, accuracy: 0.01)
-        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: obsidian), 0.24, accuracy: 0.01)
-        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: sunlight), 0.18, accuracy: 0.01)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: alabaster), 0.14, accuracy: 0.01)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: alpine), 0.16, accuracy: 0.01)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: obsidian), 0.20, accuracy: 0.01)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: sunlight), 0.0, accuracy: 0.001)
     }
 
     func testFogUnionContourProducesRazorSharpGeometricHexagonsWithZeroChaikinRounding() throws {
@@ -1096,5 +1100,284 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(TraVerseUiStore.russianNewHexPhrase(for: 3), "новых гекса")
         XCTAssertEqual(TraVerseUiStore.russianNewHexPhrase(for: 12), "новых гексов")
         XCTAssertEqual(TraVerseUiStore.russianNewHexPhrase(for: 52), "новых гекса")
+    }
+
+    // MARK: - Cartography 3.5 Tests
+
+    func testCartography35StyleZOrderDirectional315LightBuildingsWaterBridgeAndSunlightSuppression() throws {
+        // 1. Alabaster 3D/Relief style: NW 315° light @ 0.54, 3-tier buildings, sunken water, bridge shadow, botanical stipple.
+        let alabasterJson = try OfflineAtlasStyle.json(
+            basemap: sampleBasemap,
+            packBBox: moscowBBox,
+            overviewBasemap: sampleOverview,
+            theme: .alabaster,
+            relief: true,
+            is3DMode: true
+        )
+        let alabasterStyle = try parseStyle(alabasterJson)
+        let (orderedIds, map) = try layersById(alabasterStyle)
+
+        let light = try XCTUnwrap(alabasterStyle["light"] as? [String: Any])
+        XCTAssertEqual(light["anchor"] as? String, "map")
+        XCTAssertEqual(light["intensity"] as? Double, 0.54)
+        XCTAssertEqual(light["color"] as? String, TvTheme.alabaster.mapFog.lightSun.hex)
+        let position = try XCTUnwrap(light["position"] as? [Double])
+        XCTAssertEqual(position, [1.35, 315.0, 38.0])
+
+        let expectedSubsequence = [
+            "landcover-wood",
+            "forest-outline",
+            "park-stipple",
+            "water",
+            "water-shallow-rim",
+            "water-inner-glow",
+            "water-stroke",
+            "building-shadow",
+            "buildings-2d",
+            "buildings-3d",
+            "bridge-drop-shadow",
+            "bridge-casing",
+            "bridge-fill",
+        ]
+        var prevIdx = -1
+        for id in expectedSubsequence {
+            let idx = try XCTUnwrap(orderedIds.firstIndex(of: id), "Missing Cartography 3.5 layer \(id)")
+            XCTAssertGreaterThan(idx, prevIdx, "Cartography 3.5 layer \(id) out of Z-order")
+            prevIdx = idx
+        }
+
+        let parkStipple = try XCTUnwrap(map["park-stipple"])
+        let parkStipplePaint = try XCTUnwrap(parkStipple["paint"] as? [String: Any])
+        XCTAssertEqual(parkStipplePaint["fill-pattern"] as? String, Cartography35PatternAtlas.botanicalStippleImageId)
+        XCTAssertEqual(parkStipple["minzoom"] as? Double, 12.0)
+
+        let b3dPaint = try XCTUnwrap(map["buildings-3d"]?["paint"] as? [String: Any])
+        let b3dColorJson = String(
+            decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(b3dPaint["fill-extrusion-color"])),
+            as: UTF8.self
+        )
+        XCTAssertTrue(b3dColorJson.contains("\"step\""))
+        XCTAssertTrue(b3dColorJson.contains(TvTheme.alabaster.mapFog.buildingLow.hex))
+        XCTAssertTrue(b3dColorJson.contains(TvTheme.alabaster.mapFog.buildingMid.hex))
+        XCTAssertTrue(b3dColorJson.contains(TvTheme.alabaster.mapFog.buildingHigh.hex))
+        XCTAssertEqual(b3dPaint["fill-extrusion-vertical-gradient"] as? Bool, true)
+
+        let bridgeShadowPaint = try XCTUnwrap(map["bridge-drop-shadow"]?["paint"] as? [String: Any])
+        XCTAssertEqual(bridgeShadowPaint["line-blur"] as? Double, 2.8)
+        XCTAssertEqual(bridgeShadowPaint["line-translate"] as? [Double], [0.0, 2.2])
+
+        // 2. Sunlight HUD zero-noise suppression: light intensity 0.0, all decorative/shadow/stipple layers visibility == none.
+        let sunlightJson = try OfflineAtlasStyle.json(
+            basemap: sampleBasemap,
+            packBBox: moscowBBox,
+            overviewBasemap: sampleOverview,
+            theme: .sunlightHud,
+            relief: true,
+            is3DMode: true
+        )
+        let sunlightStyle = try parseStyle(sunlightJson)
+        let sunlightLight = try XCTUnwrap(sunlightStyle["light"] as? [String: Any])
+        XCTAssertEqual(sunlightLight["intensity"] as? Double, 0.0)
+        let (_, sunMap) = try layersById(sunlightStyle)
+        for suppressedId in [
+            "forest-outline",
+            "park-stipple",
+            "water-shallow-rim",
+            "water-inner-glow",
+            "building-shadow",
+            "bridge-drop-shadow",
+        ] {
+            let layout = try XCTUnwrap(sunMap[suppressedId]?["layout"] as? [String: Any], "Missing layout on \(suppressedId)")
+            XCTAssertEqual(layout["visibility"] as? String, "none", "Sunlight HUD must hide \(suppressedId)")
+        }
+    }
+
+    func testCartography35DemReliefBuildCacheZOrderAndFlatSunlightGracefulSkip() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c35-dem-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let bbox = RegionPackCatalogBBox(minLon: 37.50, minLat: 55.68, maxLon: 37.70, maxLat: 55.82)
+        // Build synthetic hilly terrain (Vorobyovy Gory style ~115m -> 225m)
+        var samples: [tv_fog_dem_sample_t] = []
+        for r in 0..<24 {
+            let lat = bbox.minLat + (bbox.maxLat - bbox.minLat) * (Double(r) / 23.0)
+            for c in 0..<24 {
+                let lon = bbox.minLon + (bbox.maxLon - bbox.minLon) * (Double(c) / 23.0)
+                let hill = sin(Double(r) / 23.0 * .pi) * sin(Double(c) / 23.0 * .pi)
+                let elev = Int16(115.0 + hill * 110.0)
+                samples.append(tv_fog_dem_sample_t(lat_deg: lat, lon_deg: lon, elevation_m: elev, reserved: 0))
+            }
+        }
+
+        let built = try XCTUnwrap(
+            Cartography35DemReliefCache.buildAndCacheFromSamples(
+                samples: samples,
+                packDirectory: tmpDir,
+                packBBox: bbox,
+                theme: .alpine
+            )
+        )
+        XCTAssertEqual(built.presetKey, "alpine")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: built.hillshadeImageURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: built.terracesGeoJsonURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: built.contoursGeoJsonURL.path))
+        XCTAssertGreaterThan(built.terraceBandCount, 0)
+
+        let pngHeader = try Data(contentsOf: built.hillshadeImageURL).prefix(8)
+        XCTAssertEqual(Array(pngHeader), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "DEM hillshade must be a valid PNG")
+        let terracesText = try String(contentsOf: built.terracesGeoJsonURL, encoding: .utf8)
+        XCTAssertTrue(terracesText.contains("base_m"))
+        XCTAssertTrue(terracesText.contains("height_m"))
+        let contoursText = try String(contentsOf: built.contoursGeoJsonURL, encoding: .utf8)
+        XCTAssertTrue(contoursText.contains("\"ele\""))
+        XCTAssertTrue(contoursText.contains("\"major\""))
+
+        // Verify DEM relief layers insert strictly ABOVE wood/parks and BELOW water/buildings/roads/fog.
+        let reliefJson = try OfflineAtlasStyle.json(
+            basemap: sampleBasemap,
+            packBBox: bbox,
+            overviewBasemap: sampleOverview,
+            theme: .alpine,
+            relief: true,
+            demRelief: built,
+            is3DMode: true
+        )
+        let reliefStyle = try parseStyle(reliefJson)
+        let (orderedIds, map) = try layersById(reliefStyle)
+        let demOrder = [
+            "landcover-wood",
+            "park-stipple",
+            Cartography35DemReliefCache.hillshadeLayerId,
+            Cartography35DemReliefCache.terracesLayerId,
+            Cartography35DemReliefCache.contoursLineLayerId,
+            Cartography35DemReliefCache.contoursLabelLayerId,
+            "waterways",
+            "water",
+            "buildings-3d",
+        ]
+        var prevIdx = -1
+        for id in demOrder {
+            let idx = try XCTUnwrap(orderedIds.firstIndex(of: id), "Missing DEM layer \(id)")
+            XCTAssertGreaterThan(idx, prevIdx, "DEM layer \(id) out of Z-order")
+            prevIdx = idx
+        }
+        let terracesLayer = try XCTUnwrap(map[Cartography35DemReliefCache.terracesLayerId])
+        XCTAssertEqual(terracesLayer["type"] as? String, "fill-extrusion")
+        XCTAssertEqual(terracesLayer["minzoom"] as? Double, 10.5)
+        XCTAssertEqual(terracesLayer["maxzoom"] as? Double, 15.6)
+        let terracesPaint = try XCTUnwrap(terracesLayer["paint"] as? [String: Any])
+        XCTAssertEqual(terracesPaint["fill-extrusion-color"] as? String, TvTheme.alpine.mapFog.reliefTerrace.hex)
+        XCTAssertEqual(terracesPaint["fill-extrusion-vertical-gradient"] as? Bool, true)
+
+        // Sunlight HUD MUST suppress DEM relief completely even when relief=true & demRelief != nil.
+        let sunReliefJson = try OfflineAtlasStyle.json(
+            basemap: sampleBasemap,
+            packBBox: bbox,
+            overviewBasemap: sampleOverview,
+            theme: .sunlightHud,
+            relief: true,
+            demRelief: built,
+            is3DMode: true
+        )
+        let (sunIds, _) = try layersById(try parseStyle(sunReliefJson))
+        XCTAssertFalse(sunIds.contains(Cartography35DemReliefCache.hillshadeLayerId))
+        XCTAssertFalse(sunIds.contains(Cartography35DemReliefCache.terracesLayerId))
+        XCTAssertFalse(sunIds.contains(Cartography35DemReliefCache.contoursLineLayerId))
+
+        // Empty samples & Sunlight HUD builder return nil gracefully with 0 crash.
+        XCTAssertNil(Cartography35DemReliefCache.buildAndCacheFromSamples(
+            samples: [],
+            packDirectory: tmpDir,
+            packBBox: bbox,
+            theme: .alabaster
+        ))
+        XCTAssertNil(Cartography35DemReliefCache.buildAndCacheFromSamples(
+            samples: samples,
+            packDirectory: tmpDir,
+            packBBox: bbox,
+            theme: .sunlightHud
+        ))
+    }
+
+    func testCartography35StraightToPremultipliedRgbaAndCloudStippleTileGeneration() throws {
+        // Straight RGBA -> Premultiplied RGBA exact rounding check
+        let straight: [UInt8] = [
+            255, 255, 255, 128, // half-alpha white cloud -> 128, 128, 128, 128
+            255, 100, 50, 0,    // transparent pixel -> 0, 0, 0, 0
+            120, 200, 50, 255,  // opaque pixel -> unchanged
+        ]
+        let premul = Cartography35RgbaConverter.premultiplyStraightRgba(straight)
+        XCTAssertEqual(premul, [
+            128, 128, 128, 128,
+            0, 0, 0, 0,
+            120, 200, 50, 255,
+        ])
+
+        // Verify C++20 periodic cloud & stipple tile generation across all 4 themes
+        for theme in [TvTheme.alabaster, .alpine, .obsidian, .sunlightHud] {
+            let macro = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                sizePx: 512,
+                seed: Cartography35PatternAtlas.cloudMacroSeed,
+                preset: Cartography35PatternAtlas.cloudMacroPreset(for: theme)
+            ))
+            let micro = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                sizePx: 256,
+                seed: Cartography35PatternAtlas.cloudMicroSeed,
+                preset: Cartography35PatternAtlas.cloudMicroPreset(for: theme)
+            ))
+            let stipple = try XCTUnwrap(Cartography35PatternAtlas.generateStippleTileStraightRgba(
+                sizePx: 64,
+                seed: Cartography35PatternAtlas.botanicalStippleSeed,
+                palette: Cartography35PatternAtlas.themePalette(for: theme)
+            ))
+            XCTAssertEqual(macro.count, 512 * 512 * 4)
+            XCTAssertEqual(micro.count, 256 * 256 * 4)
+            XCTAssertEqual(stipple.count, 64 * 64 * 4)
+
+            let maxMacroAlpha = stride(from: 3, to: macro.count, by: 4).map { macro[$0] }.max() ?? 0
+            let maxStippleAlpha = stride(from: 3, to: stipple.count, by: 4).map { stipple[$0] }.max() ?? 0
+            if theme.mode == .sunlightHud {
+                XCTAssertEqual(maxMacroAlpha, 0, "Sunlight HUD cloud tile must be fully transparent")
+                XCTAssertEqual(maxStippleAlpha, 0, "Sunlight HUD stipple tile must be fully transparent")
+            } else {
+                XCTAssertGreaterThan(maxMacroAlpha, 20, "Cloud macro tile must contain visible mist crests")
+                XCTAssertGreaterThan(maxStippleAlpha, 4, "Botanical stipple tile must contain subtle felt grain")
+            }
+            XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(stipple, width: 64, height: 64))
+        }
+    }
+
+    func testCartography35ThinH3FrontierCloudAnd3DHorizonPolicies() {
+        let alabasterStops = VectorFogLayerPolicy.frontierWidthStops(for: .alabaster)
+        XCTAssertEqual(alabasterStops[10], 0.70)
+        XCTAssertEqual(alabasterStops[12], 0.90)
+        XCTAssertEqual(alabasterStops[14], 1.10)
+        XCTAssertEqual(alabasterStops[15], 1.25)
+        XCTAssertEqual(alabasterStops[17], 1.40)
+
+        let sunlightStops = VectorFogLayerPolicy.frontierWidthStops(for: .sunlightHud)
+        XCTAssertEqual(sunlightStops[10], 1.35)
+        XCTAssertEqual(sunlightStops[17], 1.75)
+
+        XCTAssertEqual(VectorFogLayerPolicy.hexFacetOpacity(for: .alabaster), 0.075, accuracy: 0.001)
+        XCTAssertEqual(VectorFogLayerPolicy.hexFacetOpacity(for: .sunlightHud), 0.0)
+        XCTAssertEqual(VectorFogLayerPolicy.cloudMacroOpacity(for: .alabaster), 0.92, accuracy: 0.001)
+        XCTAssertEqual(VectorFogLayerPolicy.cloudMacroOpacity(for: .sunlightHud), 0.0)
+        XCTAssertEqual(VectorFogLayerPolicy.cloudMicroMaxOpacity(for: .obsidian), 0.78, accuracy: 0.001)
+        XCTAssertEqual(VectorFogLayerPolicy.cloudMicroMaxOpacity(for: .sunlightHud), 0.0)
+        XCTAssertGreaterThan(VectorFogLayerPolicy.frontierMistOuterOpacity(for: .alabaster), 0.15)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierMistOuterOpacity(for: .sunlightHud), 0.0)
+
+        // 3D Atmospheric Horizon Mist clamping and pitch curve
+        XCTAssertEqual(Cartography35HorizonPolicy.clampedPitch(72.0), 55.0)
+        XCTAssertEqual(Cartography35HorizonPolicy.clampedPitch(-5.0), 0.0)
+        XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 0.0, theme: .alabaster), 0.0)
+        XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 25.0, theme: .alabaster), 0.0)
+        XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 37.5, theme: .alabaster), 0.5, accuracy: 0.001)
+        XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 50.0, theme: .obsidian), 1.0, accuracy: 0.001)
+        XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 50.0, theme: .sunlightHud), 0.0)
+        XCTAssertEqual(Cartography35HorizonPolicy.opacity(pitchDeg: 50.0, theme: .alabaster, style: .sharePostcard), 0.0)
     }
 }
