@@ -29,7 +29,20 @@ constexpr jsize kMaxFogCells = 200000;
 constexpr jsize kMaxDemSamples = 500000;
 constexpr jint kMinTileSizePot = 16;
 constexpr jint kMaxTileSizePot = 512;
+constexpr jint kMinCloudMultipleTileSize = 192;
+constexpr jint kMaxCloudTileSize = 1024;
 constexpr size_t kMaxPolylineBytes = static_cast<size_t>(4u) * 1024u * 1024u;
+
+bool is_valid_stipple_tile_size(jint size_px) noexcept {
+    return size_px >= kMinTileSizePot && size_px <= kMaxTileSizePot && (size_px & (size_px - 1)) == 0;
+}
+
+bool is_valid_cloud_tile_size(jint size_px) noexcept {
+    const bool is_pot = size_px >= kMinTileSizePot && size_px <= kMaxCloudTileSize && (size_px & (size_px - 1)) == 0;
+    const bool is_mult64 =
+        size_px >= kMinCloudMultipleTileSize && size_px <= kMaxCloudTileSize && (size_px % 64) == 0;
+    return is_pot || is_mult64;
+}
 
 bool is_valid_lat_lon(double lat, double lon) noexcept {
     return std::isfinite(lat) && std::isfinite(lon) &&
@@ -2180,8 +2193,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgba
     jint preset_ordinal
 ) {
     try {
-        if (env == nullptr || size_pot < kMinTileSizePot || size_pot > kMaxTileSizePot ||
-            (size_pot & (size_pot - 1)) != 0 ||
+        if (env == nullptr || !is_valid_cloud_tile_size(size_pot) ||
             preset_ordinal < 0 ||
             preset_ordinal > static_cast<jint>(TV_FOG_CLOUD_PRESET_STIPPLE_SUNLIGHT)) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid cloud tile size or preset");
@@ -2232,8 +2244,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRg
     jint palette_ordinal
 ) {
     try {
-        if (env == nullptr || size_pot < kMinTileSizePot || size_pot > kMaxTileSizePot ||
-            (size_pot & (size_pot - 1)) != 0 ||
+        if (env == nullptr || !is_valid_stipple_tile_size(size_pot) ||
             palette_ordinal < 0 ||
             palette_ordinal > static_cast<jint>(TV_FOG_THEME_SUNLIGHT)) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid stipple tile size or palette");

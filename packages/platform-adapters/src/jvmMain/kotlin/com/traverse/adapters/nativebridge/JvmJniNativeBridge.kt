@@ -598,7 +598,7 @@ class JvmJniNativeBridge private constructor() {
         }
 
         override fun buildCloudTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? {
-            if (!isValidTileSizePot(sizePot) || presetOrdinal !in 0..TvFogCloudPreset.STIPPLE_SUNLIGHT.code) {
+            if (!isValidCloudTileSize(sizePot) || presetOrdinal !in 0..TvFogCloudPreset.STIPPLE_SUNLIGHT.code) {
                 return null
             }
             return try {
@@ -755,6 +755,8 @@ class JvmJniNativeBridge private constructor() {
         private const val MAX_DEM_SAMPLES: Int = 500_000
         private const val MIN_TILE_SIZE_POT: Int = 16
         private const val MAX_TILE_SIZE_POT: Int = 512
+        private const val MIN_CLOUD_MULTIPLE_TILE_SIZE: Int = 192
+        private const val MAX_CLOUD_TILE_SIZE: Int = 1024
         private const val ROUTE_V2_METRICS_LENGTH: Int = 14
         private const val ROUTE_V3_METRICS_LENGTH: Int = 6
         private const val MAX_MANEUVERS: Int = 4096
@@ -1047,6 +1049,12 @@ class JvmJniNativeBridge private constructor() {
 
         internal fun isValidTileSizePot(sizePot: Int): Boolean =
             sizePot in MIN_TILE_SIZE_POT..MAX_TILE_SIZE_POT && (sizePot and (sizePot - 1)) == 0
+
+        internal fun isValidCloudTileSize(sizePx: Int): Boolean {
+            val isPot = sizePx in MIN_TILE_SIZE_POT..MAX_CLOUD_TILE_SIZE && (sizePx and (sizePx - 1)) == 0
+            val isMult64 = sizePx in MIN_CLOUD_MULTIPLE_TILE_SIZE..MAX_CLOUD_TILE_SIZE && (sizePx % 64) == 0
+            return isPot || isMult64
+        }
 
         internal fun decodeDemReliefV2Payload(bytes: ByteArray): DecodedDemReliefPayload? {
             if (bytes.size < 12) return null
