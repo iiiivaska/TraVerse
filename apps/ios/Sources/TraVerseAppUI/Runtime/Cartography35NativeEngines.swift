@@ -89,7 +89,7 @@ public enum Cartography35RgbaConverter {
     }
 
     #if canImport(UIKit)
-    // INVARIANT: Pin scale to 2.0 so 512px=256pt, 256px=128pt, 64px=32pt identically on 2x and 3x iPhones.
+    // INVARIANT: Pin scale to 2.0 for deterministic MLNStyle image metadata; FillPattern divides raw PatternAtlas texels by viewport pixel_ratio.
     public static func makePinned2xUIImageFromStraightRgba(
         _ straightRgba: [UInt8],
         width: Int,
@@ -110,8 +110,9 @@ public enum Cartography35PatternAtlas {
     public static let cloudMicroImageId = "fog-cloud-micro-256"
     public static let botanicalStippleImageId = "botanical-stipple-64"
 
-    public static let cloudMacroSizePx = 512
-    public static let cloudMicroSizePx = 256
+    // INVARIANT: Coprime 11:7 multiples of 64 (704=11*64, 448=7*64, LCM=4928 px) prevent harmonic tiling lock while keeping 256-byte Metal row alignment.
+    public static let cloudMacroSizePx = 704
+    public static let cloudMicroSizePx = 448
     public static let botanicalStippleSizePx = 64
 
     public static let cloudMacroSeed: UInt32 = 0x5456_3335
@@ -177,12 +178,19 @@ public enum Cartography35PatternAtlas {
         }
     }
 
+    public static func isValidCloudTileSize(_ sizePx: Int) -> Bool {
+        guard sizePx >= 16, sizePx <= 1024 else { return false }
+        let isPowerOfTwo = (sizePx & (sizePx - 1)) == 0
+        let isMultipleOf64 = sizePx >= 192 && (sizePx % 64) == 0
+        return isPowerOfTwo || isMultipleOf64
+    }
+
     public static func generateCloudTileStraightRgba(
         sizePx: Int,
         seed: UInt32,
         preset: tv_fog_cloud_preset_t
     ) -> [UInt8]? {
-        guard sizePx >= 16, sizePx <= 512, (sizePx & (sizePx - 1)) == 0 else { return nil }
+        guard isValidCloudTileSize(sizePx) else { return nil }
         var buffer = [UInt8](repeating: 0, count: sizePx * sizePx * 4)
         let status = buffer.withUnsafeMutableBufferPointer { ptr in
             tv_fog_build_cloud_tile_rgba(
