@@ -77,8 +77,8 @@ internal object Cartography35Assets {
     const val LAYER_DEM_CONTOURS_LINE_ID: String = "dem-contours-line"
     const val LAYER_DEM_CONTOURS_LABEL_ID: String = "dem-contours-label"
 
-    const val CLOUD_MACRO_SIZE_PX: Int = 512
-    const val CLOUD_MICRO_SIZE_PX: Int = 256
+    const val CLOUD_MACRO_SIZE_PX: Int = 704
+    const val CLOUD_MICRO_SIZE_PX: Int = 448
     const val BOTANICAL_STIPPLE_SIZE_PX: Int = 64
 
     const val CLOUD_MACRO_SEED: Int = 0x54563335
@@ -173,7 +173,7 @@ internal object Cartography35Assets {
         return runCatching {
             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             if (pinDensityXhigh) {
-                // INVARIANT: Pin DENSITY_XHIGH (320 dpi = 2.0x) so 512px = 256dp, 256px = 128dp, 64px = 32dp identically across all screen densities.
+                // INVARIANT: Pin DENSITY_XHIGH (320 dpi = 2.0x) for deterministic Style.getImage metadata across densities (704/448 coprime clouds, 64px stipple).
                 bmp.density = PATTERN_PINNED_DENSITY_DPI
             }
             bmp.copyPixelsFromBuffer(ByteBuffer.wrap(premul))
