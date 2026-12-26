@@ -819,7 +819,7 @@ fun RideHudActiveSunlightScreen(
                         TvHaptics.perform(view, TvHapticCue.MediumImpact)
                         onTogglePauseResume()
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.47f),
                 )
                 if (hud.canFinishRide) {
                     HudDangerHoldFinishButton(
@@ -830,7 +830,7 @@ fun RideHudActiveSunlightScreen(
                         onConfirm = {
                             finishUndoRemainingSec = ActiveRideHudPolicy.FINISH_UNDO_WINDOW_SECONDS
                         },
-                        modifier = Modifier.weight(1.45f),
+                        modifier = Modifier.weight(0.53f),
                     )
                 }
             }
@@ -933,8 +933,8 @@ private fun HudUtilityButton(
                 .fillMaxWidth()
                 .heightIn(min = theme.metrics.touchMin)
                 .clickable(onClick = onClick)
-                .padding(horizontal = theme.metrics.spacingMd),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                .padding(horizontal = theme.metrics.spacingSm),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TvIconView(
@@ -995,8 +995,8 @@ private fun HudPauseResumeButton(
                     indication = null,
                     onClick = onClick,
                 )
-                .padding(horizontal = theme.metrics.spacingMd),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                .padding(horizontal = theme.metrics.spacingSm),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TvIconView(
