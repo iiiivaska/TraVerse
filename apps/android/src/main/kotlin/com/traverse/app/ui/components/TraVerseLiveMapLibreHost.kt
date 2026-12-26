@@ -1201,11 +1201,15 @@ internal fun offlineStyle(
     // Cartography 3.5 Airy 3-Layer Cloud/Mist Fog (0 duplicate Earcut triangulation) + Outward Mist Rim + Jewel-Cut 120° Miter H3 Frontier.
     val fogOpacity = formatJsonFloat(TraVerseFogStylePolicy.fogOpacity(theme))
     val frontierStrokeOpacity = formatJsonFloat(TraVerseFogStylePolicy.frontierStrokeOpacity(theme))
-    val cloudMacroOpacity = if (isSunlightHud || m.fogCloudMacroAlpha <= 0f) "0.0" else "0.92"
+    val cloudMacroOpacity = if (isSunlightHud || m.fogCloudMacroAlpha <= 0f) {
+        "0.0"
+    } else {
+        formatJsonFloat(m.fogCloudMacroAlpha)
+    }
     val cloudMicroOpacityExpr = if (isSunlightHud || m.fogCloudWispAlpha <= 0f) {
         "0.0"
     } else {
-        """["interpolate",["linear"],["zoom"],8.5,0.0,10.0,0.78]"""
+        """["interpolate",["linear"],["zoom"],8.5,0.0,10.0,${formatJsonFloat(m.fogCloudWispAlpha)}]"""
     }
     val mistOuterOpacity = if (isSunlightHud || m.fogCloudRimAlpha <= 0f) "0.0" else formatJsonFloat(m.fogCloudRimAlpha)
     val frontierBloomOpacity = if (isSunlightHud || m.fogFrontierBloomAlpha <= 0f) "0.0" else formatJsonFloat(m.fogFrontierBloomAlpha)

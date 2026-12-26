@@ -119,10 +119,23 @@ class Cartography35AndroidTest {
             assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, cloudMicro["source"]!!.jsonPrimitive.content)
             assertEquals(Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512, cloudMacro["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
             assertNull(cloudMacro["paint"]!!.jsonObject["fill-translate"], "fog-cloud-macro must never shift revealedHoles with fill-translate")
-            assertEquals(0.92, cloudMacro["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(
+                theme.mapFog.fogCloudMacroAlpha.toDouble(),
+                cloudMacro["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!,
+                0.001,
+            )
             assertEquals(Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256, cloudMicro["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
             assertNull(cloudMicro["paint"]!!.jsonObject["fill-translate"], "fog-cloud-micro must never shift revealedHoles with fill-translate")
-            assertTrue(cloudMicro["paint"]!!.jsonObject["fill-opacity"]!!.toString().contains("0.78"))
+            val microOpacityArr = cloudMicro["paint"]!!.jsonObject["fill-opacity"]!!.jsonArray
+            assertEquals("interpolate", microOpacityArr[0].jsonPrimitive.content)
+            assertEquals(8.5, microOpacityArr[3].jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(0.0, microOpacityArr[4].jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(10.0, microOpacityArr[5].jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(
+                theme.mapFog.fogCloudWispAlpha.toDouble(),
+                microOpacityArr[6].jsonPrimitive.doubleOrNull!!,
+                0.001,
+            )
 
             // Outward fog-frontier-mist-outer (positive line-offset strictly into unexplored fog)
             val mistOuter = assertNotNull(byId[Cartography35Assets.LAYER_FOG_FRONTIER_MIST_OUTER_ID])
@@ -175,6 +188,8 @@ class Cartography35AndroidTest {
         val byId = root["layers"]!!.jsonArray.map { it.jsonObject }.associateBy { it["id"]!!.jsonPrimitive.content }
 
         // Strictly zeroed decorative layers in Sunlight HUD
+        assertEquals(0.0f, TvTheme.SunlightHud.mapFog.fogCloudMacroAlpha, 0.0001f)
+        assertEquals(0.0f, TvTheme.SunlightHud.mapFog.fogCloudWispAlpha, 0.0001f)
         assertEquals(0.0, byId[Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID]!!["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
         assertEquals(0.0, byId[Cartography35Assets.LAYER_FOG_CLOUD_MICRO_ID]!!["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
         assertEquals(0.0, byId[Cartography35Assets.LAYER_FOG_FRONTIER_MIST_OUTER_ID]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
@@ -195,6 +210,70 @@ class Cartography35AndroidTest {
         assertEquals(1.0, frontierPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
         val fw = frontierPaint["line-width"]!!.toString()
         assertTrue(fw.contains("1.3500") && fw.contains("1.7500"), "Expected Sunlight HUD 1.35..1.75 width, got $fw")
+    }
+
+    @Test
+    fun coprimeCloudTileSizesAndPremultipliedNonHaloInvariantsHoldFor704And448() {
+        assertEquals(704, Cartography35Assets.CLOUD_MACRO_SIZE_PX)
+        assertEquals(448, Cartography35Assets.CLOUD_MICRO_SIZE_PX)
+        assertEquals(64, Cartography35Assets.BOTANICAL_STIPPLE_SIZE_PX)
+        assertEquals(0, Cartography35Assets.CLOUD_MACRO_SIZE_PX % 64)
+        assertEquals(0, Cartography35Assets.CLOUD_MICRO_SIZE_PX % 64)
+
+        fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
+        val macroUnits = Cartography35Assets.CLOUD_MACRO_SIZE_PX / 64
+        val microUnits = Cartography35Assets.CLOUD_MICRO_SIZE_PX / 64
+        assertEquals(1, gcd(macroUnits, microUnits), "Cloud tile sizes must be coprime multiples of 64px")
+
+        val libPath = System.getProperty("traverse.jni.lib.path")
+        assertNotNull(libPath, "traverse.jni.lib.path must be set by Gradle test task")
+        val bridge = JvmJniNativeBridge.loadFromAbsolutePath(libPath).fogPrep
+
+        fun assertPremultipliedNonHalo(sizePx: Int, seed: Int, preset: TvFogCloudPreset, expectNonEmpty: Boolean) {
+            val straight = assertNotNull(
+                bridge.buildCloudTileRgba(sizePx, seed, preset.code),
+                "Failed to build ${sizePx}x${sizePx} cloud tile for $preset",
+            )
+            assertEquals(sizePx * sizePx * 4, straight.size)
+            val premul = Cartography35Assets.premultiplyStraightRgba(straight)
+            assertEquals(straight.size, premul.size)
+
+            var nonZeroAlphaCount = 0
+            var minAlpha = 255
+            var maxAlpha = 0
+            var i = 0
+            while (i + 3 < premul.size) {
+                val r = premul[i].toInt() and 0xFF
+                val g = premul[i + 1].toInt() and 0xFF
+                val b = premul[i + 2].toInt() and 0xFF
+                val a = premul[i + 3].toInt() and 0xFF
+                assertTrue(r <= a && g <= a && b <= a, "Premultiplied RGB ($r,$g,$b) exceeded alpha $a at byte $i for $preset")
+                if (a == 0) {
+                    assertEquals(0, r or g or b, "Zero-alpha pixel must have zero premultiplied RGB for $preset")
+                } else {
+                    nonZeroAlphaCount++
+                }
+                if (a < minAlpha) minAlpha = a
+                if (a > maxAlpha) maxAlpha = a
+                i += 4
+            }
+            if (expectNonEmpty) {
+                assertTrue(nonZeroAlphaCount > 0, "Expected visible cloud pixels for $preset")
+                assertTrue(maxAlpha > minAlpha, "Expected volumetric alpha contrast (min=$minAlpha, max=$maxAlpha) for $preset")
+            } else {
+                assertEquals(0, nonZeroAlphaCount, "Sunlight HUD cloud tile must be 100% transparent for $preset")
+            }
+        }
+
+        for (preset in listOf(TvFogCloudPreset.MACRO_ALABASTER, TvFogCloudPreset.MACRO_ALPINE, TvFogCloudPreset.MACRO_OBSIDIAN)) {
+            assertPremultipliedNonHalo(Cartography35Assets.CLOUD_MACRO_SIZE_PX, Cartography35Assets.CLOUD_MACRO_SEED, preset, expectNonEmpty = true)
+        }
+        assertPremultipliedNonHalo(Cartography35Assets.CLOUD_MACRO_SIZE_PX, Cartography35Assets.CLOUD_MACRO_SEED, TvFogCloudPreset.MACRO_SUNLIGHT, expectNonEmpty = false)
+
+        for (preset in listOf(TvFogCloudPreset.MICRO_ALABASTER, TvFogCloudPreset.MICRO_ALPINE, TvFogCloudPreset.MICRO_OBSIDIAN)) {
+            assertPremultipliedNonHalo(Cartography35Assets.CLOUD_MICRO_SIZE_PX, Cartography35Assets.CLOUD_MICRO_SEED, preset, expectNonEmpty = true)
+        }
+        assertPremultipliedNonHalo(Cartography35Assets.CLOUD_MICRO_SIZE_PX, Cartography35Assets.CLOUD_MICRO_SEED, TvFogCloudPreset.MICRO_SUNLIGHT, expectNonEmpty = false)
     }
 
     @Test
