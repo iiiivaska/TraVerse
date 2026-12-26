@@ -149,7 +149,7 @@
     "fog": {
       "$value": "{color.primitives.fog.alabaster}",
       "$type": "color",
-      "$description": "Alabaster airy cloud-veil Frontier base overlay at 48% opacity"
+      "$description": "Alabaster airy Rayleigh sky mist Frontier Veil base overlay at 22% opacity"
     },
     "route-highlight": {
       "$value": "{color.primitives.cobalt.600}",

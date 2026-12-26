@@ -841,7 +841,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#DDE6F27A",
+      "value": "#D8E4F438",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-fog-alabaster",
@@ -859,7 +859,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#0509148A",
+      "value": "#0509145C",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-fog-obsidian",

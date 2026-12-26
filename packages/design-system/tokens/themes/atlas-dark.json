@@ -149,7 +149,7 @@
     "fog": {
       "$value": "{color.primitives.fog.obsidian}",
       "$type": "color",
-      "$description": "Obsidian nocturnal airy cloud-veil Frontier base overlay at 54% opacity"
+      "$description": "Obsidian nocturnal airy Frontier Veil base overlay at 36% opacity"
     },
     "route-highlight": {
       "$value": "{color.primitives.cobalt.450}",
