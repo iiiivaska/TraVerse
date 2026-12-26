@@ -2,6 +2,11 @@ package com.traverse.app.ui
 
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
 import com.traverse.adapters.nativebridge.NativeDemReliefV2Options
+import com.traverse.adapters.nativebridge.NativeFogCellInput
+import com.traverse.adapters.nativebridge.NativeFogCorridorPoint
+import com.traverse.adapters.nativebridge.NativeFogGeometry
+import com.traverse.adapters.nativebridge.NativeFogPrepBridge
+import com.traverse.adapters.nativebridge.NativeFogViewport
 import com.traverse.adapters.nativebridge.TvFogCloudPreset
 import com.traverse.adapters.nativebridge.TvFogDemPalette
 import com.traverse.adapters.nativebridge.TvFogStatus
@@ -11,13 +16,20 @@ import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.designsystem.generated.TvTheme
 import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -106,9 +118,10 @@ class Cartography35AndroidTest {
             assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, cloudMacro["source"]!!.jsonPrimitive.content)
             assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, cloudMicro["source"]!!.jsonPrimitive.content)
             assertEquals(Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512, cloudMacro["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
+            assertNull(cloudMacro["paint"]!!.jsonObject["fill-translate"], "fog-cloud-macro must never shift revealedHoles with fill-translate")
             assertEquals(0.92, cloudMacro["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256, cloudMicro["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
-            assertEquals(listOf(64.0, 48.0), cloudMicro["paint"]!!.jsonObject["fill-translate"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! })
+            assertNull(cloudMicro["paint"]!!.jsonObject["fill-translate"], "fog-cloud-micro must never shift revealedHoles with fill-translate")
             assertTrue(cloudMicro["paint"]!!.jsonObject["fill-opacity"]!!.toString().contains("0.78"))
 
             // Outward fog-frontier-mist-outer (positive line-offset strictly into unexplored fog)
@@ -248,5 +261,171 @@ class Cartography35AndroidTest {
         // ADR-006 redaction: toString must never leak geographic bounds
         assertFalse(dem.toString().contains("55.70"))
         assertFalse(dem.toString().contains("37.55"))
+    }
+
+    @Test
+    fun paletteResolutionPrioritizesSunlightAndDarkModeOverLightPreset() {
+        // Sunlight HUD always resolves to sunlight regardless of preset
+        for (sunTheme in listOf(TvTheme.AlabasterSunlightHud, TvTheme.AlpineSunlightHud, TvTheme.ObsidianSunlightHud)) {
+            assertEquals(3, Cartography35Assets.resolveThemePaletteOrdinal(sunTheme))
+            assertEquals("sunlight", Cartography35Assets.resolvePresetCacheKey(sunTheme))
+            assertEquals(TvFogDemPalette.SUNLIGHT, Cartography35Assets.resolveDemPalette(sunTheme))
+        }
+
+        // AtlasDark / isDarkAppearance always resolves to obsidian even for Alabaster or Alpine presets
+        for (darkTheme in listOf(TvTheme.AlabasterDark, TvTheme.AlpineDark, TvTheme.ObsidianDark, TvTheme.Obsidian)) {
+            assertEquals(2, Cartography35Assets.resolveThemePaletteOrdinal(darkTheme))
+            assertEquals("obsidian", Cartography35Assets.resolvePresetCacheKey(darkTheme))
+            assertEquals(TvFogDemPalette.OBSIDIAN, Cartography35Assets.resolveDemPalette(darkTheme))
+        }
+
+        // Light Alpine resolves to alpine
+        assertEquals(1, Cartography35Assets.resolveThemePaletteOrdinal(TvTheme.Alpine))
+        assertEquals("alpine", Cartography35Assets.resolvePresetCacheKey(TvTheme.Alpine))
+        assertEquals(TvFogDemPalette.ALPINE, Cartography35Assets.resolveDemPalette(TvTheme.Alpine))
+
+        // Light Alabaster & ObsidianLight resolve to alabaster
+        for (lightTheme in listOf(TvTheme.Alabaster, TvTheme.ObsidianLight)) {
+            assertEquals(0, Cartography35Assets.resolveThemePaletteOrdinal(lightTheme))
+            assertEquals("alabaster", Cartography35Assets.resolvePresetCacheKey(lightTheme))
+            assertEquals(TvFogDemPalette.ALABASTER, Cartography35Assets.resolveDemPalette(lightTheme))
+        }
+    }
+
+    @Test
+    fun patternCacheSingleFlightDeduplicatesConcurrentCallsOffCallerThread() = runBlocking {
+        Cartography35Assets.clearPatternCacheForTest()
+        val macroCalls = AtomicInteger(0)
+        val microCalls = AtomicInteger(0)
+        val stippleCalls = AtomicInteger(0)
+        val callerThreadName = Thread.currentThread().name
+        val workerThreads = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        val fakeBridge = object : NativeFogPrepBridge {
+            override fun abiVersion(): Int = 1
+            override fun h3PinMajor(): Int = 4
+            override fun create(): Long = 0L
+            override fun destroy(handle: Long) = Unit
+            override fun setExploredCells(handle: Long, cells: List<NativeFogCellInput>): TvFogStatus = TvFogStatus.OK
+            override fun setCorridors(handle: Long, points: List<NativeFogCorridorPoint>): TvFogStatus = TvFogStatus.OK
+            override fun submitViewport(handle: Long, viewport: NativeFogViewport): TvFogStatus = TvFogStatus.OK
+            override fun acquireLatest(handle: Long): NativeFogGeometry = error("unused")
+            override fun waitLatest(handle: Long, minGenerationId: Long, timeoutMs: Int): NativeFogGeometry = error("unused")
+            override fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry = error("unused")
+            override fun releaseBuffer(handle: Long, slotIndex: Int) = Unit
+
+            override fun buildCloudTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray {
+                workerThreads.add(Thread.currentThread().name)
+                Thread.sleep(25L)
+                if (presetOrdinal < 4) macroCalls.incrementAndGet() else microCalls.incrementAndGet()
+                return ByteArray(sizePot * sizePot * 4)
+            }
+
+            override fun buildStippleTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray {
+                workerThreads.add(Thread.currentThread().name)
+                stippleCalls.incrementAndGet()
+                return ByteArray(sizePot * sizePot * 4)
+            }
+        }
+
+        try {
+            val results = (1..8).map {
+                async(Dispatchers.Default) {
+                    Cartography35Assets.getOrBuildPatternSetAsync(fakeBridge, TvTheme.Alabaster)
+                }
+            }.awaitAll()
+
+            assertTrue(results.all { it.themeOrdinal == 0 })
+            assertEquals(1, macroCalls.get(), "Single-flight must build macro cloud tile exactly once")
+            assertEquals(1, microCalls.get(), "Single-flight must build micro cloud tile exactly once")
+            assertEquals(1, stippleCalls.get(), "Single-flight must build stipple tile exactly once")
+            assertTrue(workerThreads.none { it == callerThreadName }, "Pattern generation must run off caller thread")
+
+            // Warm cache hit invokes zero additional native builds
+            val warm = Cartography35Assets.getOrBuildPatternSetAsync(fakeBridge, TvTheme.Alabaster)
+            assertEquals(0, warm.themeOrdinal)
+            assertEquals(1, macroCalls.get())
+            assertEquals(1, microCalls.get())
+            assertEquals(1, stippleCalls.get())
+
+            // AlpineDark resolves to obsidian ordinal (2) and builds independently once
+            val dark = Cartography35Assets.getOrBuildPatternSetAsync(fakeBridge, TvTheme.AlpineDark)
+            assertEquals(2, dark.themeOrdinal)
+            assertEquals(2, macroCalls.get())
+            assertEquals(2, microCalls.get())
+            assertEquals(2, stippleCalls.get())
+        } finally {
+            Cartography35Assets.clearPatternCacheForTest()
+        }
+    }
+
+    @Test
+    fun demCacheValidatesPngSignatureNonZeroFilesAndAtomicWritesLeaveNoTempFiles() {
+        val tempDir = Files.createTempDirectory("traverse-dem-cache-test-").toFile()
+        try {
+            val pngFile = File(tempDir, "dem_relief_v2_alpine.png")
+            val terracesFile = File(tempDir, "dem_terraces_v2.geojson")
+            val contoursFile = File(tempDir, "dem_contours_v2.geojson")
+            val metaFile = File(tempDir, "dem_bounds_v2.meta")
+
+            val validPngHeader = byteArrayOf(
+                0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D,
+            )
+            pngFile.writeBytes(validPngHeader)
+            assertTrue(Cartography35Assets.writeAtomicUtf8(terracesFile, """{"type":"FeatureCollection","features":[]}"""))
+            assertTrue(Cartography35Assets.writeAtomicUtf8(contoursFile, """{"type":"FeatureCollection","features":[]}"""))
+            assertTrue(
+                Cartography35Assets.writeAtomicUtf8(
+                    metaFile,
+                    "55.70000000\n55.74000000\n37.55000000\n37.61000000\n12345\n987654321\n",
+                ),
+            )
+
+            // Zero leftover dem_*.tmp files after atomic writes
+            val leftovers = tempDir.listFiles { _, name -> name.startsWith("dem_") && name.endsWith(".tmp") }.orEmpty()
+            assertEquals(0, leftovers.size, "Atomic writes must leave zero temporary files behind")
+
+            // Valid complete cache passes
+            assertTrue(Cartography35Assets.hasValidPngSignature(pngFile))
+            val validMeta = Cartography35Assets.validateCachedDemFiles(
+                pngFile, terracesFile, contoursFile, metaFile, 12345L, 987654321L,
+            )
+            assertNotNull(validMeta)
+            assertEquals(55.70, validMeta.minLat, 1e-6)
+            assertEquals(37.61, validMeta.maxLon, 1e-6)
+
+            // Corrupted PNG signature rejected
+            pngFile.writeBytes(byteArrayOf(0x00, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01))
+            assertFalse(Cartography35Assets.hasValidPngSignature(pngFile))
+            assertNull(
+                Cartography35Assets.validateCachedDemFiles(
+                    pngFile, terracesFile, contoursFile, metaFile, 12345L, 987654321L,
+                ),
+            )
+
+            // Truncated <8 byte PNG rejected
+            pngFile.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E))
+            assertFalse(Cartography35Assets.hasValidPngSignature(pngFile))
+
+            // 0-byte terraces file rejected even with valid PNG header
+            pngFile.writeBytes(validPngHeader)
+            terracesFile.writeBytes(ByteArray(0))
+            assertNull(
+                Cartography35Assets.validateCachedDemFiles(
+                    pngFile, terracesFile, contoursFile, metaFile, 12345L, 987654321L,
+                ),
+            )
+
+            // Mismatched hex_index size rejected
+            assertTrue(Cartography35Assets.writeAtomicUtf8(terracesFile, """{"type":"FeatureCollection","features":[]}"""))
+            assertNull(
+                Cartography35Assets.validateCachedDemFiles(
+                    pngFile, terracesFile, contoursFile, metaFile, 99999L, 987654321L,
+                ),
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

@@ -1125,7 +1125,7 @@ int run_jni_tests() {
             env, nullptr, 64, 1337, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER));
         CHECK(cloud != nullptr && !jni.exception_pending, "valid cloud tile succeeds");
         const auto& cloud_bytes = reinterpret_cast<MockObj*>(cloud)->bytes;
-        CHECK(cloud_bytes.size() == 64u * 64u * 4u, "cloud tile byte length == 64*64*4");
+        CHECK(cloud_bytes.size() == static_cast<size_t>(64u) * 64u * 4u, "cloud tile byte length == 64*64*4");
         bool any_alpha = false;
         for (size_t i = 3u; i < cloud_bytes.size(); i += 4u) {
             if (static_cast<uint8_t>(cloud_bytes[i]) > 0u) {
@@ -1155,7 +1155,10 @@ int run_jni_tests() {
         jbyteArray stipple = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRgbaNative(
             env, nullptr, 64, 77, static_cast<jint>(TV_FOG_THEME_ALPINE));
         CHECK(stipple != nullptr && !jni.exception_pending, "valid stipple tile succeeds");
-        CHECK(reinterpret_cast<MockObj*>(stipple)->bytes.size() == 64u * 64u * 4u, "stipple size == 64*64*4");
+        CHECK(
+            reinterpret_cast<MockObj*>(stipple)->bytes.size() == static_cast<size_t>(64u) * 64u * 4u,
+            "stipple size == 64*64*4"
+        );
         jni.release_ref(stipple);
 
         // Injected exception during SetByteArrayRegion must clean up local ref cleanly
@@ -1209,11 +1212,25 @@ int run_jni_tests() {
         const uint32_t rgba_len = read_le_u32(u8);
         CHECK(rgba_len == static_cast<uint32_t>(dem_meta->ints[1]) * static_cast<uint32_t>(dem_meta->ints[2]) * 4u,
               "DEM v2 rgba length matches w*h*4");
-        const uint32_t contours_len = read_le_u32(u8 + 4u + rgba_len);
-        const uint32_t terraces_len = read_le_u32(u8 + 8u + rgba_len + contours_len);
-        CHECK(12u + rgba_len + contours_len + terraces_len == payload.size(), "DEM v2 exact byte length");
-        const std::string contours_str(reinterpret_cast<const char*>(u8 + 8u + rgba_len), contours_len);
-        const std::string terraces_str(reinterpret_cast<const char*>(u8 + 12u + rgba_len + contours_len), terraces_len);
+        const uint32_t contours_len = read_le_u32(u8 + static_cast<size_t>(4u) + static_cast<size_t>(rgba_len));
+        const uint32_t terraces_len =
+            read_le_u32(u8 + static_cast<size_t>(8u) + static_cast<size_t>(rgba_len) + static_cast<size_t>(contours_len));
+        CHECK(
+            static_cast<size_t>(12u) + static_cast<size_t>(rgba_len) + static_cast<size_t>(contours_len) +
+                    static_cast<size_t>(terraces_len) ==
+                payload.size(),
+            "DEM v2 exact byte length"
+        );
+        const std::string contours_str(
+            reinterpret_cast<const char*>(u8 + static_cast<size_t>(8u) + static_cast<size_t>(rgba_len)),
+            static_cast<size_t>(contours_len)
+        );
+        const std::string terraces_str(
+            reinterpret_cast<const char*>(
+                u8 + static_cast<size_t>(12u) + static_cast<size_t>(rgba_len) + static_cast<size_t>(contours_len)
+            ),
+            static_cast<size_t>(terraces_len)
+        );
         CHECK(contours_str.find("\"LineString\"") != std::string::npos, "DEM v2 contours contain LineString");
         CHECK(terraces_str.find("\"MultiPolygon\"") != std::string::npos, "DEM v2 terraces contain MultiPolygon");
         jni.release_ref(dem_out);

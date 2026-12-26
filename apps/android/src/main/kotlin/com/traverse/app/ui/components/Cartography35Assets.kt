@@ -13,10 +13,16 @@ import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.designsystem.generated.TvVisualPreset
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.maps.Style
@@ -31,6 +37,13 @@ internal data class Cartography35PatternSet(
     val macroBitmap: Bitmap?,
     val microBitmap: Bitmap?,
     val stippleBitmap: Bitmap?,
+)
+
+internal data class CachedDemMetadata(
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double,
 )
 
 internal data class DemReliefV2PackAssets(
@@ -89,19 +102,25 @@ internal object Cartography35Assets {
     private const val EMPTY_FEATURE_COLLECTION_JSON: String =
         """{"type":"FeatureCollection","features":[]}"""
 
+    private val PNG_SIGNATURE = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    )
+
     private val patternCache = ConcurrentHashMap<Int, Cartography35PatternSet>()
+    private val patternMutexes = ConcurrentHashMap<Int, Mutex>()
+    private val demPackMutexes = ConcurrentHashMap<String, Mutex>()
 
     fun resolveThemePaletteOrdinal(theme: TvTheme): Int = when {
         theme.mode == TvThemeMode.SunlightHud -> 3
+        theme.mode == TvThemeMode.AtlasDark || theme.isDarkAppearance -> 2
         theme.preset == TvVisualPreset.ALPINE -> 1
-        theme.preset == TvVisualPreset.OBSIDIAN || theme.isDarkAppearance -> 2
         else -> 0
     }
 
-    fun resolveDemPalette(theme: TvTheme): TvFogDemPalette = when {
-        theme.mode == TvThemeMode.SunlightHud -> TvFogDemPalette.SUNLIGHT
-        theme.preset == TvVisualPreset.ALPINE -> TvFogDemPalette.ALPINE
-        theme.preset == TvVisualPreset.OBSIDIAN || theme.isDarkAppearance -> TvFogDemPalette.OBSIDIAN
+    fun resolveDemPalette(theme: TvTheme): TvFogDemPalette = when (resolveThemePaletteOrdinal(theme)) {
+        1 -> TvFogDemPalette.ALPINE
+        2 -> TvFogDemPalette.OBSIDIAN
+        3 -> TvFogDemPalette.SUNLIGHT
         else -> TvFogDemPalette.ALABASTER
     }
 
@@ -162,17 +181,34 @@ internal object Cartography35Assets {
         }.getOrNull()
     }
 
-    fun getOrBuildPatternSet(
+    private fun getCachedPatternSetIfIntact(ordinal: Int): Cartography35PatternSet? {
+        val cached = patternCache[ordinal] ?: return null
+        val intact = (cached.macroBitmap == null || !cached.macroBitmap.isRecycled) &&
+            (cached.microBitmap == null || !cached.microBitmap.isRecycled) &&
+            (cached.stippleBitmap == null || !cached.stippleBitmap.isRecycled)
+        return cached.takeIf { intact }
+    }
+
+    suspend fun getOrBuildPatternSetAsync(
         fogBridge: NativeFogPrepBridge,
         theme: TvTheme,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
     ): Cartography35PatternSet {
         val ordinal = resolveThemePaletteOrdinal(theme)
-        patternCache[ordinal]?.let { cached ->
-            val intact = (cached.macroBitmap == null || !cached.macroBitmap.isRecycled) &&
-                (cached.microBitmap == null || !cached.microBitmap.isRecycled) &&
-                (cached.stippleBitmap == null || !cached.stippleBitmap.isRecycled)
-            if (intact) return cached
+        getCachedPatternSetIfIntact(ordinal)?.let { return it }
+        val mutex = patternMutexes.computeIfAbsent(ordinal) { Mutex() }
+        return mutex.withLock {
+            getCachedPatternSetIfIntact(ordinal)?.let { return@withLock it }
+            withContext(dispatcher) {
+                buildPatternSetBlocking(fogBridge, ordinal)
+            }
         }
+    }
+
+    private fun buildPatternSetBlocking(
+        fogBridge: NativeFogPrepBridge,
+        ordinal: Int,
+    ): Cartography35PatternSet {
         val macroRgba = runCatching {
             fogBridge.buildCloudTileRgba(CLOUD_MACRO_SIZE_PX, CLOUD_MACRO_SEED, ordinal)
         }.getOrNull()
@@ -199,22 +235,54 @@ internal object Cartography35Assets {
         return built
     }
 
-    fun registerPatternsSynchronously(
-        style: Style,
+    internal fun clearPatternCacheForTest() {
+        patternCache.clear()
+        patternMutexes.clear()
+    }
+
+    fun attachPatterns(
+        builder: Style.Builder,
         patterns: Cartography35PatternSet,
-    ) {
+    ): Style.Builder {
         patterns.macroBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
-            runCatching { style.addImage(IMAGE_FOG_CLOUD_MACRO_512, bmp) }
+            builder.withImage(IMAGE_FOG_CLOUD_MACRO_512, bmp)
         }
         patterns.microBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
-            runCatching { style.addImage(IMAGE_FOG_CLOUD_MICRO_256, bmp) }
+            builder.withImage(IMAGE_FOG_CLOUD_MICRO_256, bmp)
         }
         patterns.stippleBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
-            runCatching { style.addImage(IMAGE_BOTANICAL_STIPPLE_64, bmp) }
+            builder.withImage(IMAGE_BOTANICAL_STIPPLE_64, bmp)
+        }
+        return builder
+    }
+
+    suspend fun loadOrBuildDemReliefV2(
+        packDir: File,
+        packId: String,
+        theme: TvTheme,
+        demProvider: RegionPackDemProvider?,
+        recordingBridge: NativeRecordingBridge,
+        fogBridge: NativeFogPrepBridge,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): DemReliefV2PackAssets? {
+        if (theme.mode == TvThemeMode.SunlightHud) return null
+        val packKey = runCatching { packDir.canonicalPath }.getOrDefault(packDir.absolutePath)
+        val mutex = demPackMutexes.computeIfAbsent(packKey) { Mutex() }
+        return mutex.withLock {
+            withContext(dispatcher) {
+                loadOrBuildDemReliefV2Locked(
+                    packDir = packDir,
+                    packId = packId,
+                    theme = theme,
+                    demProvider = demProvider,
+                    recordingBridge = recordingBridge,
+                    fogBridge = fogBridge,
+                )
+            }
         }
     }
 
-    fun loadOrBuildDemReliefV2(
+    private fun loadOrBuildDemReliefV2Locked(
         packDir: File,
         packId: String,
         theme: TvTheme,
@@ -222,7 +290,6 @@ internal object Cartography35Assets {
         recordingBridge: NativeRecordingBridge,
         fogBridge: NativeFogPrepBridge,
     ): DemReliefV2PackAssets? {
-        if (theme.mode == TvThemeMode.SunlightHud) return null
         val hexIndexFile = File(packDir, RegionPackDemProvider.HEX_INDEX_FILENAME)
         if (!hexIndexFile.isFile || hexIndexFile.length() <= 0L) return null
 
@@ -271,20 +338,23 @@ internal object Cartography35Assets {
         ) ?: return null
 
         runCatching {
-            writeAtomicPng(pngFile, bitmap)
-            writeAtomicUtf8(terracesFile, built.terracesGeoJson)
-            writeAtomicUtf8(contoursFile, built.contoursGeoJson)
-            val metaText = String.format(
-                Locale.US,
-                "%.8f\n%.8f\n%.8f\n%.8f\n%d\n%d\n",
-                built.minLat,
-                built.maxLat,
-                built.minLon,
-                built.maxLon,
-                hexSize,
-                hexMtime,
-            )
-            writeAtomicUtf8(metaFile, metaText)
+            val pngOk = writeAtomicPng(pngFile, bitmap)
+            val terracesOk = pngOk && writeAtomicUtf8(terracesFile, built.terracesGeoJson)
+            val contoursOk = terracesOk && writeAtomicUtf8(contoursFile, built.contoursGeoJson)
+            // INVARIANT: Commit dem_bounds_v2.meta strictly last after atomic rename of PNG + both GeoJSON files.
+            if (contoursOk) {
+                val metaText = String.format(
+                    Locale.US,
+                    "%.8f\n%.8f\n%.8f\n%.8f\n%d\n%d\n",
+                    built.minLat,
+                    built.maxLat,
+                    built.minLon,
+                    built.maxLon,
+                    hexSize,
+                    hexMtime,
+                )
+                writeAtomicUtf8(metaFile, metaText)
+            }
         }
 
         return DemReliefV2PackAssets(
@@ -344,15 +414,37 @@ internal object Cartography35Assets {
         style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID)?.setProperties(visProp)
     }
 
-    private fun readCachedDemRelief(
+    internal fun hasValidPngSignature(file: File): Boolean {
+        if (!file.isFile || file.length() < PNG_SIGNATURE.size.toLong()) return false
+        val header = ByteArray(PNG_SIGNATURE.size)
+        return runCatching {
+            FileInputStream(file).use { input ->
+                var total = 0
+                while (total < header.size) {
+                    val read = input.read(header, total, header.size - total)
+                    if (read <= 0) return false
+                    total += read
+                }
+            }
+            header.contentEquals(PNG_SIGNATURE)
+        }.getOrDefault(false)
+    }
+
+    internal fun validateCachedDemFiles(
         pngFile: File,
         terracesFile: File,
         contoursFile: File,
         metaFile: File,
         expectedHexSize: Long,
         expectedHexMtime: Long,
-    ): DemReliefV2PackAssets? {
+    ): CachedDemMetadata? {
         if (!pngFile.isFile || !terracesFile.isFile || !contoursFile.isFile || !metaFile.isFile) {
+            return null
+        }
+        if (pngFile.length() <= 0L || terracesFile.length() <= 0L || contoursFile.length() <= 0L || metaFile.length() <= 0L) {
+            return null
+        }
+        if (!hasValidPngSignature(pngFile)) {
             return null
         }
         return runCatching {
@@ -370,13 +462,7 @@ internal object Cartography35Assets {
             ) {
                 return null
             }
-            val bitmap = BitmapFactory.decodeFile(pngFile.absolutePath) ?: return null
-            val terraces = terracesFile.readText(Charsets.UTF_8)
-            val contours = contoursFile.readText(Charsets.UTF_8)
-            DemReliefV2PackAssets(
-                hillshadeBitmap = bitmap,
-                terracesGeoJson = terraces,
-                contoursGeoJson = contours,
+            CachedDemMetadata(
                 minLat = minLat,
                 maxLat = maxLat,
                 minLon = minLon,
@@ -385,24 +471,76 @@ internal object Cartography35Assets {
         }.getOrNull()
     }
 
-    private fun writeAtomicPng(target: File, bitmap: Bitmap) {
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        FileOutputStream(tmp).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            out.flush()
-        }
-        if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
+    private fun readCachedDemRelief(
+        pngFile: File,
+        terracesFile: File,
+        contoursFile: File,
+        metaFile: File,
+        expectedHexSize: Long,
+        expectedHexMtime: Long,
+    ): DemReliefV2PackAssets? {
+        val meta = validateCachedDemFiles(
+            pngFile = pngFile,
+            terracesFile = terracesFile,
+            contoursFile = contoursFile,
+            metaFile = metaFile,
+            expectedHexSize = expectedHexSize,
+            expectedHexMtime = expectedHexMtime,
+        ) ?: return null
+        return runCatching {
+            val bitmap = BitmapFactory.decodeFile(pngFile.absolutePath) ?: return null
+            val terraces = terracesFile.readText(Charsets.UTF_8)
+            val contours = contoursFile.readText(Charsets.UTF_8)
+            if (terraces.isBlank() || contours.isBlank()) return null
+            DemReliefV2PackAssets(
+                hillshadeBitmap = bitmap,
+                terracesGeoJson = terraces,
+                contoursGeoJson = contours,
+                minLat = meta.minLat,
+                maxLat = meta.maxLat,
+                minLon = meta.minLon,
+                maxLon = meta.maxLon,
+            )
+        }.getOrNull()
+    }
+
+    private fun writeAtomicBytes(target: File, writer: (File) -> Boolean): Boolean {
+        val dir = target.parentFile ?: return false
+        val tmp = File.createTempFile("dem_", ".tmp", dir)
+        return try {
+            if (!writer(tmp) || tmp.length() <= 0L) {
+                tmp.delete()
+                return false
+            }
+            if (tmp.renameTo(target)) {
+                true
+            } else if (target.exists() && target.delete() && tmp.renameTo(target)) {
+                true
+            } else {
+                tmp.delete()
+                false
+            }
+        } catch (_: Throwable) {
             tmp.delete()
+            false
         }
     }
 
-    private fun writeAtomicUtf8(target: File, content: String) {
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeText(content, Charsets.UTF_8)
-        if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
+    internal fun writeAtomicPng(target: File, bitmap: Bitmap): Boolean = writeAtomicBytes(target) { tmp ->
+        FileOutputStream(tmp).use { out ->
+            val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.flush()
+            runCatching { out.fd.sync() }
+            ok
+        }
+    }
+
+    internal fun writeAtomicUtf8(target: File, content: String): Boolean = writeAtomicBytes(target) { tmp ->
+        FileOutputStream(tmp).use { out ->
+            out.write(content.toByteArray(Charsets.UTF_8))
+            out.flush()
+            runCatching { out.fd.sync() }
+            true
         }
     }
 }

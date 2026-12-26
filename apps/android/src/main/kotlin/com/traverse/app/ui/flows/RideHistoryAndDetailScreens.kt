@@ -77,7 +77,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.ui.components.Cartography35Assets
-import com.traverse.app.ui.components.Cartography35PatternSet
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.OSM_ATTRIBUTION
@@ -121,7 +120,9 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -2221,13 +2222,6 @@ internal fun RideDetailLiveMapLibreView(
     }
     var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
     var style by remember(view) { mutableStateOf<Style?>(null) }
-    var cachedPatterns by remember(theme) { mutableStateOf<Cartography35PatternSet?>(null) }
-
-    LaunchedEffect(host, theme) {
-        cachedPatterns = withContext(Dispatchers.Default) {
-            Cartography35Assets.getOrBuildPatternSet(host.graph.nativeFogPrepBridge, theme)
-        }
-    }
 
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
 
@@ -2283,102 +2277,104 @@ internal fun RideDetailLiveMapLibreView(
         RideDetailTrackGeoJsonBuilder.computeBounds(displaySegments)
     }
 
-    DisposableEffect(map, theme, regionalTiles, overviewTilesFile, packBBox) {
-        val active = map
-        var valid = true
+    LaunchedEffect(map, theme, regionalTiles, overviewTilesFile, packBBox) {
+        val active = map ?: return@LaunchedEffect
         style = null
-        if (active != null) {
-            active.uiSettings.isLogoEnabled = false
-            active.uiSettings.isAttributionEnabled = true
-            val styleJson = offlineStyle(
-                overviewTiles = overviewTilesFile,
-                regionalTiles = regionalTiles,
-                regionalPackBBox = packBBox,
-                theme = theme,
-                relief = false,
-            )
-            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
-                if (!valid) return@setStyle
-                val patterns = cachedPatterns
-                    ?: Cartography35Assets.getOrBuildPatternSet(host.graph.nativeFogPrepBridge, theme)
-                Cartography35Assets.registerPatternsSynchronously(loaded, patterns)
-                // INVARIANT (R2-01): Keep solid fog mask + cloud layers visible with 0 holes until off-main-thread union is ready;
-                // hide only facet/frontier/mist accent layers until computed.
-                loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
-                    ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
-                    ?.setProperties(PropertyFactory.visibility("visible"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
-                    ?.setProperties(PropertyFactory.visibility("visible"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
-                    ?.setProperties(PropertyFactory.visibility("visible"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
-                val source = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SOURCE_ID, trackGeoJson)
-                loaded.addSource(source)
-                // INVARIANT: Anti-Slop Law #7 — solid 2-layer cased route track (zero dashes on clean track).
-                val casingLayer = LineLayer(
-                    RideDetailTrackGeoJsonBuilder.CASING_LAYER_ID,
-                    RideDetailTrackGeoJsonBuilder.SOURCE_ID,
-                ).withProperties(
-                    PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
-                    PropertyFactory.lineWidth(9.0f),
-                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                )
-                val cleanTrackLayer = LineLayer(
-                    RideDetailTrackGeoJsonBuilder.LINE_LAYER_ID,
-                    RideDetailTrackGeoJsonBuilder.SOURCE_ID,
-                ).withFilter(
-                    Expression.neq(
-                        Expression.get(RideDetailTrackGeoJsonBuilder.PROP_MOTORIZED),
-                        Expression.literal(true),
-                    ),
-                ).withProperties(
-                    PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
-                    PropertyFactory.lineWidth(5.5f),
-                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                )
-                val motorizedTrackLayer = LineLayer(
-                    RideDetailTrackGeoJsonBuilder.MOTORIZED_LAYER_ID,
-                    RideDetailTrackGeoJsonBuilder.SOURCE_ID,
-                ).withFilter(
-                    Expression.eq(
-                        Expression.get(RideDetailTrackGeoJsonBuilder.PROP_MOTORIZED),
-                        Expression.literal(true),
-                    ),
-                ).withProperties(
-                    PropertyFactory.lineColor(theme.colors.accentTimerRed.toArgb()),
-                    PropertyFactory.lineWidth(4.5f),
-                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                )
-                val scrubSource = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SCRUB_SOURCE_ID, scrubGeoJson)
-                loaded.addSource(scrubSource)
-                val scrubLayer = CircleLayer(
-                    RideDetailTrackGeoJsonBuilder.SCRUB_LAYER_ID,
-                    RideDetailTrackGeoJsonBuilder.SCRUB_SOURCE_ID,
-                ).withProperties(
-                    PropertyFactory.circleColor(theme.mapFog.pinFill.toArgb()),
-                    PropertyFactory.circleRadius(7.0f),
-                    PropertyFactory.circleStrokeColor(theme.mapFog.pinBorder.toArgb()),
-                    PropertyFactory.circleStrokeWidth(2.5f),
-                )
-                loaded.addLayer(casingLayer)
-                loaded.addLayer(cleanTrackLayer)
-                loaded.addLayer(motorizedTrackLayer)
-                loaded.addLayer(scrubLayer)
-                style = loaded
+        active.uiSettings.isLogoEnabled = false
+        active.uiSettings.isAttributionEnabled = true
+        val patterns = Cartography35Assets.getOrBuildPatternSetAsync(host.graph.nativeFogPrepBridge, theme)
+        val styleJson = offlineStyle(
+            overviewTiles = overviewTilesFile,
+            regionalTiles = regionalTiles,
+            regionalPackBBox = packBBox,
+            theme = theme,
+            relief = false,
+        )
+        val styleBuilder = Cartography35Assets.attachPatterns(
+            Style.Builder().fromJson(styleJson),
+            patterns,
+        )
+        val loaded = suspendCancellableCoroutine<Style> { cont ->
+            active.setStyle(styleBuilder) { loadedStyle ->
+                if (cont.isActive) {
+                    cont.resume(loadedStyle)
+                }
             }
         }
-        onDispose { valid = false }
+        // INVARIANT (R2-01): Keep solid fog mask + cloud layers visible with 0 holes until off-main-thread union is ready;
+        // hide only facet/frontier/mist accent layers until computed.
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+            ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        val source = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SOURCE_ID, trackGeoJson)
+        loaded.addSource(source)
+        // INVARIANT: Anti-Slop Law #7 — solid 2-layer cased route track (zero dashes on clean track).
+        val casingLayer = LineLayer(
+            RideDetailTrackGeoJsonBuilder.CASING_LAYER_ID,
+            RideDetailTrackGeoJsonBuilder.SOURCE_ID,
+        ).withProperties(
+            PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
+            PropertyFactory.lineWidth(9.0f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        val cleanTrackLayer = LineLayer(
+            RideDetailTrackGeoJsonBuilder.LINE_LAYER_ID,
+            RideDetailTrackGeoJsonBuilder.SOURCE_ID,
+        ).withFilter(
+            Expression.neq(
+                Expression.get(RideDetailTrackGeoJsonBuilder.PROP_MOTORIZED),
+                Expression.literal(true),
+            ),
+        ).withProperties(
+            PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
+            PropertyFactory.lineWidth(5.5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        val motorizedTrackLayer = LineLayer(
+            RideDetailTrackGeoJsonBuilder.MOTORIZED_LAYER_ID,
+            RideDetailTrackGeoJsonBuilder.SOURCE_ID,
+        ).withFilter(
+            Expression.eq(
+                Expression.get(RideDetailTrackGeoJsonBuilder.PROP_MOTORIZED),
+                Expression.literal(true),
+            ),
+        ).withProperties(
+            PropertyFactory.lineColor(theme.colors.accentTimerRed.toArgb()),
+            PropertyFactory.lineWidth(4.5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        val scrubSource = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SCRUB_SOURCE_ID, scrubGeoJson)
+        loaded.addSource(scrubSource)
+        val scrubLayer = CircleLayer(
+            RideDetailTrackGeoJsonBuilder.SCRUB_LAYER_ID,
+            RideDetailTrackGeoJsonBuilder.SCRUB_SOURCE_ID,
+        ).withProperties(
+            PropertyFactory.circleColor(theme.mapFog.pinFill.toArgb()),
+            PropertyFactory.circleRadius(7.0f),
+            PropertyFactory.circleStrokeColor(theme.mapFog.pinBorder.toArgb()),
+            PropertyFactory.circleStrokeWidth(2.5f),
+        )
+        loaded.addLayer(casingLayer)
+        loaded.addLayer(cleanTrackLayer)
+        loaded.addLayer(motorizedTrackLayer)
+        loaded.addLayer(scrubLayer)
+        style = loaded
     }
 
     LaunchedEffect(style, displaySegments, unlockedHexIds, maskedPrivacyZones, allowSegmentFallback) {

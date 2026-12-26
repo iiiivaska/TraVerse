@@ -86,6 +86,7 @@ import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.FogDisplayMode
 import java.io.File
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -93,6 +94,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1217,7 +1219,7 @@ internal fun offlineStyle(
     }
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-color":"${m.fogHexRgb}","fill-opacity":$fogOpacity}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512}","fill-opacity":$cloudMacroOpacity}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256}","fill-translate":[64,48],"fill-opacity":$cloudMicroOpacityExpr}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256}","fill-opacity":$cloudMicroOpacityExpr}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.fogCloudRimHex}","line-width":["interpolate",["linear"],["zoom"],10,8.0,15,16.0],"line-blur":["interpolate",["linear"],["zoom"],10,6.0,15,12.0],"line-offset":["interpolate",["linear"],["zoom"],10,3.0,15,6.0],"line-opacity":$mistOuterOpacity}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.fogFrontierBloomHex}","line-width":["interpolate",["linear"],["zoom"],10,2.0,12,2.8,14,3.6,15,4.4,17,5.2],"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierBloomOpacity}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":["interpolate",["linear"],["zoom"],10,${formatJsonFloat(m.frontierWidthZ10)},12,${formatJsonFloat(m.frontierWidthZ12)},14,${formatJsonFloat(m.frontierWidthZ14)},15,${formatJsonFloat(m.frontierWidthZ15)},17,${formatJsonFloat(m.frontierWidthZ17)}]}}"""
@@ -1456,13 +1458,6 @@ internal fun TraVerseLiveMapLibreHost(
     val atlas by graph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
     val activeRide by graph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val lastLiveCoordinate by graph.lastLiveCoordinate.collectAsStateWithLifecycle()
-    var cachedPatterns by remember(theme) { mutableStateOf<Cartography35PatternSet?>(null) }
-
-    LaunchedEffect(graph, theme) {
-        cachedPatterns = withContext(Dispatchers.Default) {
-            Cartography35Assets.getOrBuildPatternSet(graph.nativeFogPrepBridge, theme)
-        }
-    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
@@ -1539,35 +1534,35 @@ internal fun TraVerseLiveMapLibreHost(
     val latestIsActiveRideBackdrop by rememberUpdatedState(isActiveRideBackdrop)
     val latestBackdropForCamera by rememberUpdatedState(backdrop)
     val latestIsPrivacyCenterLocked by rememberUpdatedState(isPrivacyCenterLocked)
-    val latestCachedPatterns by rememberUpdatedState(cachedPatterns)
-    DisposableEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
-        val active = map
-        var valid = true
-        style = null
-        val idle = MapLibreMap.OnCameraIdleListener {
-            active?.let {
-                val b = it.projection.visibleRegion.latLngBounds
-                val target = it.cameraPosition.target
-                currentTiltDeg = it.cameraPosition.tilt.toFloat()
-                val shouldUpdateCenter = latestBackdropForCamera != AtlasBackdropStyle.PRIVACY_ZONE_EDIT ||
-                    LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
-                        backdrop = latestBackdropForCamera,
-                        isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
-                    )
-                if (shouldUpdateCenter && target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
-                    host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
-                }
-                viewport = NativeFogViewport(
-                    b.latitudeSouth,
-                    b.latitudeNorth,
-                    b.longitudeWest,
-                    b.longitudeEast,
-                    it.cameraPosition.zoom,
-                    it.cameraPosition.tilt.toFloat(),
-                    0.15f,
-                    System.nanoTime(),
+    val emitViewportSnapshot = remember(host) {
+        { activeMap: MapLibreMap ->
+            val b = activeMap.projection.visibleRegion.latLngBounds
+            val target = activeMap.cameraPosition.target
+            currentTiltDeg = activeMap.cameraPosition.tilt.toFloat()
+            val shouldUpdateCenter = latestBackdropForCamera != AtlasBackdropStyle.PRIVACY_ZONE_EDIT ||
+                LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
+                    backdrop = latestBackdropForCamera,
+                    isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
                 )
+            if (shouldUpdateCenter && target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
+                host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
             }
+            viewport = NativeFogViewport(
+                b.latitudeSouth,
+                b.latitudeNorth,
+                b.longitudeWest,
+                b.longitudeEast,
+                activeMap.cameraPosition.zoom,
+                activeMap.cameraPosition.tilt.toFloat(),
+                0.15f,
+                System.nanoTime(),
+            )
+        }
+    }
+    DisposableEffect(map, theme, tilesFile, packBBox) {
+        val active = map
+        val idle = MapLibreMap.OnCameraIdleListener {
+            active?.let { emitViewportSnapshot(it) }
         }
         val moveListener = MapLibreMap.OnCameraMoveListener {
             active?.cameraPosition?.tilt?.toFloat()?.let { tilt ->
@@ -1642,59 +1637,68 @@ internal fun TraVerseLiveMapLibreHost(
                 )
                 .build()
             currentTiltDeg = resolvedTilt.toFloat()
-            val styleJson = offlineStyle(
-                overviewTiles = overviewTilesFile,
-                regionalTiles = tilesFile,
-                regionalPackBBox = packBBox,
-                theme = theme,
-                relief = relief,
-            )
-            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
-                if (valid) {
-                    val patterns = latestCachedPatterns
-                        ?: Cartography35Assets.getOrBuildPatternSet(graph.nativeFogPrepBridge, theme)
-                    Cartography35Assets.registerPatternsSynchronously(loaded, patterns)
-                    val amberFillArgb = theme.colors.accentAmber.toArgb()
-                    val dockBorderArgb = theme.colors.surfaceDock.toArgb()
-                    val maneuverInkArgb = theme.colors.hudManeuverInk.toArgb()
-                    for (pinNumber in 1..ManualHexRoutePlanner.MAX_SELECTED_HEXES) {
-                        loaded.addImage(
-                            manualHexMarkerPinId(pinNumber),
-                            renderNumberedPinBitmap(
-                                number = pinNumber,
-                                fillArgb = amberFillArgb,
-                                borderArgb = dockBorderArgb,
-                                textArgb = maneuverInkArgb,
-                                sizePx = 72,
-                            ),
-                        )
-                    }
-                    val pinFillArgb = theme.mapFog.pinFill.toArgb()
-                    val pinBorderArgb = theme.mapFog.pinBorder.toArgb()
-                    val pinInkArgb = theme.mapFog.pinInk.toArgb()
-                    for (pinNumber in 1..ExactWaypointRoutePlanner.MAX_WAYPOINTS) {
-                        loaded.addImage(
-                            exactWaypointMarkerPinId(pinNumber),
-                            renderNumberedPinBitmap(
-                                number = pinNumber,
-                                fillArgb = pinFillArgb,
-                                borderArgb = pinBorderArgb,
-                                textArgb = pinInkArgb,
-                                sizePx = 84,
-                            ),
-                        )
-                    }
-                    style = loaded
-                    idle.onCameraIdle()
-                }
-            }
         }
         onDispose {
-            valid = false
             active?.removeOnCameraIdleListener(idle)
             active?.removeOnCameraMoveListener(moveListener)
             active?.removeOnCameraMoveStartedListener(moveStarted)
         }
+    }
+
+    LaunchedEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
+        val active = map ?: return@LaunchedEffect
+        style = null
+        val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
+        val styleJson = offlineStyle(
+            overviewTiles = overviewTilesFile,
+            regionalTiles = tilesFile,
+            regionalPackBBox = packBBox,
+            theme = theme,
+            relief = relief,
+        )
+        val styleBuilder = Cartography35Assets.attachPatterns(
+            Style.Builder().fromJson(styleJson),
+            patterns,
+        )
+        val loaded = suspendCancellableCoroutine<Style> { cont ->
+            active.setStyle(styleBuilder) { loadedStyle ->
+                if (cont.isActive) {
+                    cont.resume(loadedStyle)
+                }
+            }
+        }
+        val amberFillArgb = theme.colors.accentAmber.toArgb()
+        val dockBorderArgb = theme.colors.surfaceDock.toArgb()
+        val maneuverInkArgb = theme.colors.hudManeuverInk.toArgb()
+        for (pinNumber in 1..ManualHexRoutePlanner.MAX_SELECTED_HEXES) {
+            loaded.addImage(
+                manualHexMarkerPinId(pinNumber),
+                renderNumberedPinBitmap(
+                    number = pinNumber,
+                    fillArgb = amberFillArgb,
+                    borderArgb = dockBorderArgb,
+                    textArgb = maneuverInkArgb,
+                    sizePx = 72,
+                ),
+            )
+        }
+        val pinFillArgb = theme.mapFog.pinFill.toArgb()
+        val pinBorderArgb = theme.mapFog.pinBorder.toArgb()
+        val pinInkArgb = theme.mapFog.pinInk.toArgb()
+        for (pinNumber in 1..ExactWaypointRoutePlanner.MAX_WAYPOINTS) {
+            loaded.addImage(
+                exactWaypointMarkerPinId(pinNumber),
+                renderNumberedPinBitmap(
+                    number = pinNumber,
+                    fillArgb = pinFillArgb,
+                    borderArgb = pinBorderArgb,
+                    textArgb = pinInkArgb,
+                    sizePx = 84,
+                ),
+            )
+        }
+        style = loaded
+        emitViewportSnapshot(active)
     }
 
     LaunchedEffect(style, relief, installedPackDir, theme) {
@@ -1710,16 +1714,14 @@ internal fun TraVerseLiveMapLibreHost(
             return@LaunchedEffect
         }
         val packId = installedPackDir.name
-        val assets = withContext(Dispatchers.Default) {
-            Cartography35Assets.loadOrBuildDemReliefV2(
-                packDir = installedPackDir,
-                packId = packId,
-                theme = theme,
-                demProvider = graph.demElevationProvider as? RegionPackDemProvider,
-                recordingBridge = graph.nativeRecording,
-                fogBridge = graph.nativeFogPrepBridge,
-            )
-        }
+        val assets = Cartography35Assets.loadOrBuildDemReliefV2(
+            packDir = installedPackDir,
+            packId = packId,
+            theme = theme,
+            demProvider = graph.demElevationProvider as? RegionPackDemProvider,
+            recordingBridge = graph.nativeRecording,
+            fogBridge = graph.nativeFogPrepBridge,
+        )
         Cartography35Assets.applyDemReliefToStyle(
             style = loaded,
             assets = assets,
