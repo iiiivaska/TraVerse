@@ -208,6 +208,7 @@ fun TraVerseAppRoot(
     hudActiveTimer: RideHudActiveTimer = TraVerseRideRecordingService.sharedRideHudActiveTimer,
     debugInitialSavedRoutesSheet: Boolean = false,
     debugInitialLayersSheet: Boolean = false,
+    debugInitialShowRelief: Boolean = false,
     debugInitialScrubFraction: Float? = null,
     debugInitialHudMapOverlay: Boolean = false,
     debugInitialSearchQuery: String? = null,
@@ -385,8 +386,8 @@ fun TraVerseAppRoot(
         }
     }
     var showMapLayersSheet by remember(debugInitialLayersSheet) { mutableStateOf(debugInitialLayersSheet) }
-    LaunchedEffect(debugInitialLayersSheet, mapHost) {
-        if (debugInitialLayersSheet) {
+    LaunchedEffect(debugInitialLayersSheet, debugInitialShowRelief, mapHost) {
+        if (debugInitialLayersSheet || debugInitialShowRelief) {
             mapHost?.updateLayerVisibility { it.copy(showRelief = true) }
         }
     }

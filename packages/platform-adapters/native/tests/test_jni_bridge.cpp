@@ -68,11 +68,17 @@ JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNati
     JNIEnv*, jclass, jlong, jlong, jint, jlongArray, jdoubleArray);
 JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
     JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jfloat, jfloat, jlong, jlongArray, jdoubleArray);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+    JNIEnv*, jclass, jint, jint, jint);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRgbaNative(
+    JNIEnv*, jclass, jint, jint, jint);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildDemReliefV2Native(
+    JNIEnv*, jclass, jdoubleArray, jshortArray, jdoubleArray, jintArray, jfloatArray, jintArray);
 }
 
 namespace {
 
-enum class MockObjKind { Class, String, ByteArray, LongArray, DoubleArray, FloatArray, IntArray };
+enum class MockObjKind { Class, String, ByteArray, LongArray, DoubleArray, FloatArray, IntArray, ShortArray };
 
 struct MockObj {
     MockObjKind kind;
@@ -82,6 +88,7 @@ struct MockObj {
     std::vector<jdouble> doubles;
     std::vector<jfloat> floats;
     std::vector<jint> ints;
+    std::vector<jshort> shorts;
 };
 
 struct MockJniState {
@@ -184,6 +191,7 @@ jsize mock_GetArrayLength(JNIEnv* /*env*/, jarray arr) {
         case MockObjKind::DoubleArray: return static_cast<jsize>(o->doubles.size());
         case MockObjKind::FloatArray: return static_cast<jsize>(o->floats.size());
         case MockObjKind::IntArray: return static_cast<jsize>(o->ints.size());
+        case MockObjKind::ShortArray: return static_cast<jsize>(o->shorts.size());
         default: return 0;
     }
 }
@@ -243,6 +251,11 @@ void mock_GetFloatArrayRegion(JNIEnv* /*env*/, jfloatArray arr, jsize start, jsi
 void mock_GetIntArrayRegion(JNIEnv* /*env*/, jintArray arr, jsize start, jsize len, jint* buf) {
     auto* o = reinterpret_cast<MockObj*>(arr);
     std::memcpy(buf, o->ints.data() + start, static_cast<size_t>(len) * sizeof(jint));
+}
+
+void mock_GetShortArrayRegion(JNIEnv* /*env*/, jshortArray arr, jsize start, jsize len, jshort* buf) {
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(buf, o->shorts.data() + start, static_cast<size_t>(len) * sizeof(jshort));
 }
 
 void mock_SetDoubleArrayRegion(JNIEnv* env, jdoubleArray arr, jsize start, jsize len, const jdouble* buf) {
@@ -314,6 +327,7 @@ void init_mock(MockJniState& state) {
     state.table.GetDoubleArrayRegion = mock_GetDoubleArrayRegion;
     state.table.GetFloatArrayRegion = mock_GetFloatArrayRegion;
     state.table.GetIntArrayRegion = mock_GetIntArrayRegion;
+    state.table.GetShortArrayRegion = mock_GetShortArrayRegion;
     state.table.SetDoubleArrayRegion = mock_SetDoubleArrayRegion;
     state.table.SetFloatArrayRegion = mock_SetFloatArrayRegion;
     state.table.SetLongArrayRegion = mock_SetLongArrayRegion;
@@ -1098,7 +1112,152 @@ int run_jni_tests() {
         ::unlink(bin_path.c_str());
     }
 
-    // 14. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
+    // 14. Cartography 3.5 JNI round-trip: cloud/stipple periodic tiles + DEM v2 relief/terraces/contours
+    {
+        // Invalid non-POT size must throw IAE
+        jbyteArray bad_cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+            env, nullptr, 100, 42, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER));
+        CHECK(bad_cloud == nullptr && jni.exception_pending, "non-POT cloud tile size throws IAE");
+        jni.clear_exception();
+
+        // Valid 64x64 cloud macro Alabaster tile
+        jbyteArray cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+            env, nullptr, 64, 1337, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER));
+        CHECK(cloud != nullptr && !jni.exception_pending, "valid cloud tile succeeds");
+        const auto& cloud_bytes = reinterpret_cast<MockObj*>(cloud)->bytes;
+        CHECK(cloud_bytes.size() == static_cast<size_t>(64u) * 64u * 4u, "cloud tile byte length == 64*64*4");
+        bool any_alpha = false;
+        for (size_t i = 3u; i < cloud_bytes.size(); i += 4u) {
+            if (static_cast<uint8_t>(cloud_bytes[i]) > 0u) {
+                any_alpha = true;
+                break;
+            }
+        }
+        CHECK(any_alpha, "Alabaster cloud tile has non-zero alpha");
+        jni.release_ref(cloud);
+
+        // Sunlight HUD cloud tile must be all-zero transparent
+        jbyteArray sun_cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+            env, nullptr, 32, 1337, static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_SUNLIGHT));
+        CHECK(sun_cloud != nullptr && !jni.exception_pending, "sunlight cloud tile succeeds");
+        const auto& sun_bytes = reinterpret_cast<MockObj*>(sun_cloud)->bytes;
+        bool sun_all_zero = true;
+        for (jbyte b : sun_bytes) {
+            if (b != 0) {
+                sun_all_zero = false;
+                break;
+            }
+        }
+        CHECK(sun_all_zero, "Sunlight cloud tile must be strictly zero");
+        jni.release_ref(sun_cloud);
+
+        // Valid 64x64 botanical stipple tile
+        jbyteArray stipple = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRgbaNative(
+            env, nullptr, 64, 77, static_cast<jint>(TV_FOG_THEME_ALPINE));
+        CHECK(stipple != nullptr && !jni.exception_pending, "valid stipple tile succeeds");
+        CHECK(
+            reinterpret_cast<MockObj*>(stipple)->bytes.size() == static_cast<size_t>(64u) * 64u * 4u,
+            "stipple size == 64*64*4"
+        );
+        jni.release_ref(stipple);
+
+        // Injected exception during SetByteArrayRegion must clean up local ref cleanly
+        jni.inject_exception_on_set_region = true;
+        jbyteArray exc_cloud = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+            env, nullptr, 32, 7, static_cast<jint>(TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN));
+        CHECK(exc_cloud == nullptr && jni.exception_pending, "cloud tile SetByteArrayRegion exception handled");
+        jni.inject_exception_on_set_region = false;
+        jni.clear_exception();
+
+        // DEM relief v2 round-trip on synthetic hill
+        MockObj* dem_coords = jni.alloc(MockObjKind::DoubleArray);
+        MockObj* dem_elevs = jni.alloc(MockObjKind::ShortArray);
+        for (int iy = 0; iy < 16; ++iy) {
+            for (int ix = 0; ix < 16; ++ix) {
+                const double lat = 55.70 + (static_cast<double>(iy) / 15.0) * 0.04;
+                const double lon = 37.55 + (static_cast<double>(ix) / 15.0) * 0.06;
+                const double dx = (static_cast<double>(ix) - 7.5) / 7.5;
+                const double dy = (static_cast<double>(iy) - 7.5) / 7.5;
+                const double elev = 120.0 + 110.0 * std::exp(-(dx * dx + dy * dy) * 2.2);
+                dem_coords->doubles.push_back(lat);
+                dem_coords->doubles.push_back(lon);
+                dem_elevs->shorts.push_back(static_cast<jshort>(std::lround(elev)));
+            }
+        }
+        MockObj* dem_bbox = jni.alloc(MockObjKind::DoubleArray);
+        dem_bbox->doubles = {55.70, 55.74, 37.55, 37.61};
+        MockObj* dem_iopts = jni.alloc(MockObjKind::IntArray);
+        dem_iopts->ints = {128, 10, 20, static_cast<jint>(TV_FOG_DEM_PALETTE_ALPINE), 6, 128};
+        MockObj* dem_fopts = jni.alloc(MockObjKind::FloatArray);
+        dem_fopts->floats = {1.6f, 8.0f};
+        MockObj* dem_meta = jni.alloc(MockObjKind::IntArray);
+        dem_meta->ints.assign(4, 0);
+
+        jbyteArray dem_out = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildDemReliefV2Native(
+            env, nullptr,
+            reinterpret_cast<jdoubleArray>(dem_coords),
+            reinterpret_cast<jshortArray>(dem_elevs),
+            reinterpret_cast<jdoubleArray>(dem_bbox),
+            reinterpret_cast<jintArray>(dem_iopts),
+            reinterpret_cast<jfloatArray>(dem_fopts),
+            reinterpret_cast<jintArray>(dem_meta));
+        CHECK(dem_out != nullptr && !jni.exception_pending, "fogBuildDemReliefV2Native succeeds on hill");
+        CHECK(dem_meta->ints[0] == TV_FOG_OK, "DEM v2 status OK");
+        CHECK(dem_meta->ints[1] > 0 && dem_meta->ints[2] > 0, "DEM v2 dimensions positive");
+        CHECK(dem_meta->ints[3] >= 3, "DEM v2 emits >= 3 terrace bands");
+
+        const auto& payload = reinterpret_cast<MockObj*>(dem_out)->bytes;
+        const auto* u8 = reinterpret_cast<const uint8_t*>(payload.data());
+        CHECK(payload.size() >= 12u, "DEM v2 packed header");
+        const uint32_t rgba_len = read_le_u32(u8);
+        CHECK(rgba_len == static_cast<uint32_t>(dem_meta->ints[1]) * static_cast<uint32_t>(dem_meta->ints[2]) * 4u,
+              "DEM v2 rgba length matches w*h*4");
+        const uint32_t contours_len = read_le_u32(u8 + static_cast<size_t>(4u) + static_cast<size_t>(rgba_len));
+        const uint32_t terraces_len =
+            read_le_u32(u8 + static_cast<size_t>(8u) + static_cast<size_t>(rgba_len) + static_cast<size_t>(contours_len));
+        CHECK(
+            static_cast<size_t>(12u) + static_cast<size_t>(rgba_len) + static_cast<size_t>(contours_len) +
+                    static_cast<size_t>(terraces_len) ==
+                payload.size(),
+            "DEM v2 exact byte length"
+        );
+        const std::string contours_str(
+            reinterpret_cast<const char*>(u8 + static_cast<size_t>(8u) + static_cast<size_t>(rgba_len)),
+            static_cast<size_t>(contours_len)
+        );
+        const std::string terraces_str(
+            reinterpret_cast<const char*>(
+                u8 + static_cast<size_t>(12u) + static_cast<size_t>(rgba_len) + static_cast<size_t>(contours_len)
+            ),
+            static_cast<size_t>(terraces_len)
+        );
+        CHECK(contours_str.find("\"LineString\"") != std::string::npos, "DEM v2 contours contain LineString");
+        CHECK(terraces_str.find("\"MultiPolygon\"") != std::string::npos, "DEM v2 terraces contain MultiPolygon");
+        jni.release_ref(dem_out);
+
+        // Injected exception on DEM SetByteArrayRegion must free ScopedDemOutputV2 and local refs
+        jni.inject_exception_on_set_region = true;
+        jbyteArray dem_exc = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildDemReliefV2Native(
+            env, nullptr,
+            reinterpret_cast<jdoubleArray>(dem_coords),
+            reinterpret_cast<jshortArray>(dem_elevs),
+            reinterpret_cast<jdoubleArray>(dem_bbox),
+            reinterpret_cast<jintArray>(dem_iopts),
+            reinterpret_cast<jfloatArray>(dem_fopts),
+            reinterpret_cast<jintArray>(dem_meta));
+        CHECK(dem_exc == nullptr && jni.exception_pending, "DEM v2 exception handled cleanly");
+        jni.inject_exception_on_set_region = false;
+        jni.clear_exception();
+
+        jni.release_ref(reinterpret_cast<jobject>(dem_coords));
+        jni.release_ref(reinterpret_cast<jobject>(dem_elevs));
+        jni.release_ref(reinterpret_cast<jobject>(dem_bbox));
+        jni.release_ref(reinterpret_cast<jobject>(dem_iopts));
+        jni.release_ref(reinterpret_cast<jobject>(dem_fopts));
+        jni.release_ref(reinterpret_cast<jobject>(dem_meta));
+    }
+
+    // 15. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
     CHECK(jni.active_utf_pins == 0, "zero leaked UTF pins");
     CHECK(jni.live_refs.empty(), "zero leaked JNI local references");
 

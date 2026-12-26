@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private var requestedDebugSearchQuery by mutableStateOf<String?>(null)
     private var requestedDebugSavedRoutesSheet by mutableStateOf(false)
     private var requestedDebugLayersSheet by mutableStateOf(false)
+    private var requestedDebugShowRelief by mutableStateOf(false)
     private var requestedDebugGarageOverdue by mutableStateOf(false)
     private var requestedDebugRouteBuilderScrub by mutableStateOf(false)
     private var requestedDebugHudShowcase by mutableStateOf(false)
@@ -106,6 +107,7 @@ class MainActivity : ComponentActivity() {
                     openActiveHudRequestToken = openActiveHudRequestToken,
                     debugInitialSavedRoutesSheet = requestedDebugSavedRoutesSheet,
                     debugInitialLayersSheet = requestedDebugLayersSheet,
+                    debugInitialShowRelief = requestedDebugShowRelief,
                     debugInitialScrubFraction = if (requestedDebugRouteBuilderScrub) 0.45f else null,
                     debugInitialHudMapOverlay = requestedDebugHudShowcase,
                     debugInitialSearchQuery = requestedDebugSearchQuery,
@@ -167,6 +169,7 @@ class MainActivity : ComponentActivity() {
         requestedDebugSearchQuery = intent.getStringExtra(EXTRA_DEBUG_SEARCH_QUERY)?.trim()?.takeIf { it.isNotEmpty() }
         requestedDebugSavedRoutesSheet = intent.getBooleanExtra(EXTRA_DEBUG_SAVED_ROUTES_SHEET, false)
         requestedDebugLayersSheet = intent.getBooleanExtra(EXTRA_DEBUG_LAYERS_SHEET, false)
+        requestedDebugShowRelief = intent.getBooleanExtra(EXTRA_DEBUG_SHOW_RELIEF, false)
         requestedDebugGarageOverdue = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_OVERDUE, false)
         requestedDebugRouteBuilderScrub = intent.getBooleanExtra(EXTRA_DEBUG_ROUTE_BUILDER_SCRUB, false)
         requestedDebugHudShowcase = intent.getBooleanExtra(EXTRA_DEBUG_HUD_SHOWCASE, false)
@@ -729,6 +732,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEBUG_SEARCH_QUERY: String = "debug_search_query"
         const val EXTRA_DEBUG_SAVED_ROUTES_SHEET: String = "debug_saved_routes_sheet"
         const val EXTRA_DEBUG_LAYERS_SHEET: String = "debug_layers_sheet"
+        const val EXTRA_DEBUG_SHOW_RELIEF: String = "debug_show_relief"
         const val EXTRA_DEBUG_GARAGE_OVERDUE: String = "debug_garage_overdue"
         const val EXTRA_DEBUG_ROUTE_BUILDER_SCRUB: String = "debug_route_builder_scrub"
         const val EXTRA_DEBUG_HUD_SHOWCASE: String = "debug_hud_showcase"

@@ -597,6 +597,101 @@ class JvmJniNativeBridge private constructor() {
             // INVARIANT: JNI copies POD vertices and releases the native slot before returning to JVM.
         }
 
+        override fun buildCloudTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? {
+            if (!isValidTileSizePot(sizePot) || presetOrdinal !in 0..TvFogCloudPreset.STIPPLE_SUNLIGHT.code) {
+                return null
+            }
+            return try {
+                fogBuildCloudTileRgbaNative(sizePot, seed, presetOrdinal)
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+        }
+
+        override fun buildStippleTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? {
+            if (!isValidTileSizePot(sizePot) || presetOrdinal !in 0..3) {
+                return null
+            }
+            return try {
+                fogBuildStippleTileRgbaNative(sizePot, seed, presetOrdinal)
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+        }
+
+        override fun buildDemReliefV2(
+            sampleLatLons: DoubleArray,
+            sampleElevationsMeters: ShortArray,
+            options: NativeDemReliefV2Options,
+        ): NativeDemReliefV2Result? {
+            val count = sampleElevationsMeters.size
+            if (count > MAX_DEM_SAMPLES || sampleLatLons.size != count * 2) return null
+            if (!isValidLatLon(options.minLat, options.minLon) ||
+                !isValidLatLon(options.maxLat, options.maxLon) ||
+                options.minLat >= options.maxLat ||
+                options.minLon >= options.maxLon ||
+                options.maxDimensionPx !in 64..1536 ||
+                options.minorStepMeters <= 0 ||
+                options.majorStepMeters <= 0 ||
+                options.terraceBandCount < 0 ||
+                options.terraceMaxDimPx < 0 ||
+                !options.terraceStepHeightMeters.isFinite() ||
+                !options.minElevationStepMeters.isFinite()
+            ) {
+                return null
+            }
+            val bboxParams = doubleArrayOf(options.minLat, options.maxLat, options.minLon, options.maxLon)
+            val intOptions = intArrayOf(
+                options.maxDimensionPx,
+                options.minorStepMeters,
+                options.majorStepMeters,
+                options.palette.code,
+                options.terraceBandCount,
+                options.terraceMaxDimPx,
+            )
+            val floatOptions = floatArrayOf(
+                options.terraceStepHeightMeters,
+                options.minElevationStepMeters,
+            )
+            val outMeta = IntArray(4)
+            val payload = try {
+                fogBuildDemReliefV2Native(
+                    sampleLatLons = sampleLatLons,
+                    sampleElevations = sampleElevationsMeters,
+                    bboxParams = bboxParams,
+                    intOptions = intOptions,
+                    floatOptions = floatOptions,
+                    outMeta = outMeta,
+                )
+            } catch (_: UnsatisfiedLinkError) {
+                return null
+            }
+            val status = TvFogStatus.fromCode(outMeta[0])
+            if (status != TvFogStatus.OK || payload == null) {
+                return NativeDemReliefV2Result(status = status)
+            }
+            val decoded = decodeDemReliefV2Payload(payload)
+                ?: return NativeDemReliefV2Result(status = TvFogStatus.ERR_INVALID_ARG)
+            val width = outMeta[1].coerceAtLeast(0)
+            val height = outMeta[2].coerceAtLeast(0)
+            if (decoded.rgba.size != width * height * 4) {
+                return NativeDemReliefV2Result(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            return NativeDemReliefV2Result(
+                status = TvFogStatus.OK,
+                width = width,
+                height = height,
+                rgbaPixels = decoded.rgba,
+                contoursGeoJson = decoded.contoursGeoJson,
+                terracesGeoJson = decoded.terracesGeoJson,
+                terraceBandCount = outMeta[3].coerceAtLeast(0),
+                minLat = options.minLat,
+                maxLat = options.maxLat,
+                minLon = options.minLon,
+                maxLon = options.maxLon,
+            )
+        }
+
         private fun unpackFogGeometry(
             handle: Long,
             minGenerationId: Long,
@@ -657,6 +752,9 @@ class JvmJniNativeBridge private constructor() {
         private const val MAX_CIRCLES: Int = 32
         private const val MAX_WAYPOINTS: Int = 64
         private const val MAX_FOG_CELLS: Int = 200_000
+        private const val MAX_DEM_SAMPLES: Int = 500_000
+        private const val MIN_TILE_SIZE_POT: Int = 16
+        private const val MAX_TILE_SIZE_POT: Int = 512
         private const val ROUTE_V2_METRICS_LENGTH: Int = 14
         private const val ROUTE_V3_METRICS_LENGTH: Int = 6
         private const val MAX_MANEUVERS: Int = 4096
@@ -941,6 +1039,52 @@ class JvmJniNativeBridge private constructor() {
             outAnchors: DoubleArray,
         ): FloatArray?
 
+        internal class DecodedDemReliefPayload(
+            val rgba: ByteArray,
+            val contoursGeoJson: String,
+            val terracesGeoJson: String,
+        )
+
+        internal fun isValidTileSizePot(sizePot: Int): Boolean =
+            sizePot in MIN_TILE_SIZE_POT..MAX_TILE_SIZE_POT && (sizePot and (sizePot - 1)) == 0
+
+        internal fun decodeDemReliefV2Payload(bytes: ByteArray): DecodedDemReliefPayload? {
+            if (bytes.size < 12) return null
+            var offset = 0
+            fun readU32Le(): Long {
+                val v = (bytes[offset].toLong() and 0xFFL) or
+                    ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+                    ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+                    ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+                offset += 4
+                return v
+            }
+            val rgbaLen = readU32Le()
+            if (rgbaLen < 0L || rgbaLen > (bytes.size - offset - 8).toLong()) return null
+            val rgbaLenInt = rgbaLen.toInt()
+            val rgba = bytes.copyOfRange(offset, offset + rgbaLenInt)
+            offset += rgbaLenInt
+
+            val contoursLen = readU32Le()
+            if (contoursLen < 0L || contoursLen > (bytes.size - offset - 4).toLong()) return null
+            val contoursLenInt = contoursLen.toInt()
+            val contours = bytes.decodeToString(offset, offset + contoursLenInt)
+            offset += contoursLenInt
+
+            val terracesLen = readU32Le()
+            if (terracesLen < 0L || terracesLen > (bytes.size - offset).toLong()) return null
+            val terracesLenInt = terracesLen.toInt()
+            val terraces = bytes.decodeToString(offset, offset + terracesLenInt)
+            offset += terracesLenInt
+            if (offset != bytes.size) return null
+
+            return DecodedDemReliefPayload(
+                rgba = rgba,
+                contoursGeoJson = contours,
+                terracesGeoJson = terraces,
+            )
+        }
+
         @JvmStatic
         private external fun fogPrepareSyncNative(
             handle: Long,
@@ -955,5 +1099,29 @@ class JvmJniNativeBridge private constructor() {
             outMeta: LongArray,
             outAnchors: DoubleArray,
         ): FloatArray?
+
+        @JvmStatic
+        private external fun fogBuildCloudTileRgbaNative(
+            sizePot: Int,
+            seed: Int,
+            presetOrdinal: Int,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun fogBuildStippleTileRgbaNative(
+            sizePot: Int,
+            seed: Int,
+            paletteOrdinal: Int,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun fogBuildDemReliefV2Native(
+            sampleLatLons: DoubleArray,
+            sampleElevations: ShortArray,
+            bboxParams: DoubleArray,
+            intOptions: IntArray,
+            floatOptions: FloatArray,
+            outMeta: IntArray,
+        ): ByteArray?
     }
 }

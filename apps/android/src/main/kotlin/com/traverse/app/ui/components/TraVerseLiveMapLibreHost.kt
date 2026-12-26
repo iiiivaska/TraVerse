@@ -20,11 +20,16 @@ import android.view.SurfaceView
 import android.view.ViewConfiguration
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +37,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +53,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.traverse.adapters.nativebridge.FogFrameOutcome
 import com.traverse.adapters.nativebridge.NativeFogCellInput
 import com.traverse.adapters.nativebridge.NativeFogViewport
+import com.traverse.adapters.nativebridge.RegionPackDemProvider
 import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
@@ -56,6 +64,7 @@ import com.traverse.designsystem.components.TvHapticCue
 import com.traverse.designsystem.components.TvHaptics
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.designsystem.generated.TvVisualPreset
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
@@ -77,6 +86,7 @@ import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.FogDisplayMode
 import java.io.File
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -84,6 +94,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -571,11 +582,18 @@ internal fun offlineStyle(
     relief: Boolean,
 ): String {
     val m = theme.mapFog
+    val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+    val reliefActive = relief && !isSunlightHud
     val labelHaloRgba = m.labelHalo.cssRgba()
     val cyclewayOpacity = formatJsonFloat(m.cyclewayAlpha)
     val routeCasingOpacity = formatJsonFloat(m.routeCasingAlpha)
-    val lightColorHex = if (theme.isDarkAppearance) m.labelPrimaryHex else m.roadMajorHex
-    val lightIntensity = if (relief) "0.42" else "0.34"
+    val lightColorHex = m.lightSunHex
+    val lightIntensity = when {
+        isSunlightHud -> "0.0"
+        relief -> "0.54"
+        else -> "0.38"
+    }
+    val miterLimitStr = formatJsonFloat(m.frontierMiterLimit)
 
     fun layer(
         id: String,
@@ -608,6 +626,8 @@ internal fun offlineStyle(
         val maxLat = regionalPackBBox.maxLat
         sources += """"regional-mask":{"type":"geojson","data":{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[$minLon,$minLat],[$maxLon,$minLat],[$maxLon,$maxLat],[$minLon,$maxLat],[$minLon,$minLat]]]}}}"""
     }
+    sources += """"${Cartography35Assets.SOURCE_DEM_TERRACES_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"manual-hex-polygons":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"manual-hex-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"exact-waypoint-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
@@ -675,7 +695,7 @@ internal fun offlineStyle(
     fun rZoom(target: Double): Double? = maxOf(regionalBaseZoom, target).takeIf { it > 0.0 }
 
     if (regionalTiles != null) {
-        // Cartography 3.0 mineral landscape & shoreline-cased water
+        // Cartography 3.5 Tactile Adventure Atlas: warm land, botanical parks & stipple
         layers += layer(
             "landuse-residential",
             "fill",
@@ -721,25 +741,70 @@ internal fun offlineStyle(
             filter = """"filter":["any",["==",["get","class"],"sand"],["in",["get","subclass"],["literal",["sand","beach"]]]],""",
             minZoom = rZoom(11.0),
         )
+        val parkPolyFilter =
+            """"filter":["all",["==",["geometry-type"],"Polygon"],["!=",["get","class"],"protected_area"],["!=",["get","class"],"historic"]],"""
         layers += layer(
             "parks",
             "fill",
             "regional",
             "park",
             """"fill-color":"${m.parkHex}","fill-opacity":0.90""",
-            filter = """"filter":["all",["==",["geometry-type"],"Polygon"],["!=",["get","class"],"protected_area"],["!=",["get","class"],"historic"]],""",
+            filter = parkPolyFilter,
             minZoom = rZoom(7.0),
         )
+        val woodFilter =
+            """"filter":["any",["==",["get","class"],"wood"],["in",["get","subclass"],["literal",["wood","forest"]]]],"""
         layers += layer(
             "landcover-wood",
             "fill",
             "regional",
             "landcover",
             """"fill-color":"${m.forestHex}","fill-opacity":0.92""",
-            filter = """"filter":["any",["==",["get","class"],"wood"],["in",["get","subclass"],["literal",["wood","forest"]]]],""",
+            filter = woodFilter,
             minZoom = rZoom(8.0),
         )
-        // Waterways sit beneath water polygons so narrow streams render on land while wide river polygons mask centerlines.
+        val forestOutlineOpacity = if (isSunlightHud) "0.0" else formatJsonFloat(m.forestOutlineAlpha)
+        layers += layer(
+            "forest-outline",
+            "line",
+            "regional",
+            "landcover",
+            """"line-color":"${m.forestOutlineHex}","line-width":1.0,"line-opacity":$forestOutlineOpacity""",
+            filter = woodFilter,
+            minZoom = rZoom(11.0),
+        )
+        val stippleOpacity = if (isSunlightHud) "0.0" else "0.85"
+        layers += layer(
+            "park-stipple",
+            "fill",
+            "regional",
+            "park",
+            """"fill-pattern":"${Cartography35Assets.IMAGE_BOTANICAL_STIPPLE_64}","fill-opacity":$stippleOpacity""",
+            filter = parkPolyFilter,
+            minZoom = rZoom(12.0),
+        )
+    }
+
+    // Cartography 3.5 Tactile 3D Maquette Relief: strictly ABOVE parks/forest and strictly BELOW water/buildings/roads/fog.
+    // dem-hillshade-raster is inserted dynamically immediately below dem-terraces-3d once async pack DEM PNG is ready.
+    val reliefVisibility = if (reliefActive) "visible" else "none"
+    val terraceOpacityExpr = if (isSunlightHud) {
+        "0.0"
+    } else {
+        """["interpolate",["linear"],["zoom"],10.5,0.0,11.5,0.28,14.5,0.18,15.5,0.0]"""
+    }
+    val contourOpacityExpr = if (isSunlightHud) {
+        "0.0"
+    } else {
+        """["case",["==",["get","major"],1],0.52,0.28]"""
+    }
+    val contourLabelOpacity = if (isSunlightHud) "0.0" else "0.82"
+    layers += """{"id":"${Cartography35Assets.LAYER_DEM_TERRACES_ID}","type":"fill-extrusion","source":"${Cartography35Assets.SOURCE_DEM_TERRACES_ID}","minzoom":10.5,"maxzoom":15.6,"layout":{"visibility":"$reliefVisibility"},"paint":{"fill-extrusion-color":"${m.reliefTerraceHex}","fill-extrusion-base":["get","base_m"],"fill-extrusion-height":["get","height_m"],"fill-extrusion-vertical-gradient":true,"fill-extrusion-opacity":$terraceOpacityExpr}}"""
+    layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID}","type":"line","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":11,"layout":{"visibility":"$reliefVisibility","line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.contourHexRgb}","line-width":["case",["==",["get","major"],1],1.15,0.65],"line-opacity":$contourOpacityExpr}}"""
+    layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID}","type":"symbol","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":12.5,"filter":["==",["get","major"],1],"layout":{"visibility":"$reliefVisibility","symbol-placement":"line","symbol-spacing":340,"text-field":["concat",["to-string",["get","ele"]]," м"],"text-font":["Noto Sans Regular"],"text-size":10,"text-max-angle":25},"paint":{"text-color":"${m.contourHexRgb}","text-opacity":$contourLabelOpacity,"text-halo-color":"$labelHaloRgba","text-halo-width":1.4,"text-halo-blur":0.3}}"""
+
+    if (regionalTiles != null) {
+        // 3-Layer Sunken Shoreline Water (water-fill -> water-shallow-rim -> water-inner-glow -> water-stroke)
         layers += layer(
             "waterways",
             "line",
@@ -767,37 +832,71 @@ internal fun offlineStyle(
             """"fill-color":"${m.waterHex}"""",
             minZoom = rZoom(7.0),
         )
+        val shallowRimOpacity = if (isSunlightHud) "0.0" else formatJsonFloat(m.waterShallowRimAlpha)
+        layers += layer(
+            "water-shallow-rim",
+            "line",
+            "regional",
+            "water",
+            """"line-color":"${m.waterShallowRimHex}","line-width":["interpolate",["linear"],["zoom"],12,2.5,16,5.5],"line-blur":1.5,"line-opacity":$shallowRimOpacity""",
+            minZoom = rZoom(10.0),
+        )
+        val waterDepthOpacity = if (isSunlightHud) "0.0" else formatJsonFloat(m.waterDepthShadowAlpha)
+        layers += layer(
+            "water-inner-glow",
+            "line",
+            "regional",
+            "water",
+            """"line-color":"${m.waterDepthShadowHex}","line-width":["interpolate",["linear"],["zoom"],10,3.0,16,7.5],"line-blur":["interpolate",["linear"],["zoom"],10,2.2,16,5.0],"line-opacity":$waterDepthOpacity""",
+            minZoom = rZoom(10.0),
+        )
         layers += layer(
             "water-stroke",
             "line",
             "regional",
             "water",
-            """"line-color":"${m.waterStrokeHex}","line-width":["interpolate",["linear"],["zoom"],8,0.9,14,1.1,17,1.35],"line-opacity":0.92""",
+            """"line-color":"${m.waterStrokeHex}","line-width":["interpolate",["linear"],["zoom"],8,0.9,14,1.0,17,1.25],"line-opacity":0.90""",
             minZoom = rZoom(8.0),
         )
 
-        // Architectural 2D + clamped 3D extruded buildings (hide_3d filter eliminates multi-part Z-fighting)
+        // Sculpted 3-Tier 3D Buildings + Soft Base Ground Shadow (hidden in Sunlight HUD)
+        val buildingShadowOpacityExpr = if (isSunlightHud) {
+            "0.0"
+        } else {
+            """["interpolate",["linear"],["zoom"],14.5,0.0,15.2,${formatJsonFloat(m.buildingShadowAlpha)}]"""
+        }
+        layers += layer(
+            "building-shadow",
+            "fill",
+            "regional",
+            "building",
+            """"fill-color":"${m.buildingShadowHex}","fill-opacity":$buildingShadowOpacityExpr,"fill-translate":[2.2,2.2],"fill-translate-anchor":"map"""",
+            minZoom = rZoom(14.5),
+        )
         layers += layer(
             "buildings-2d",
             "fill",
             "regional",
             "building",
-            """"fill-color":"${m.buildingHex}","fill-outline-color":"${m.buildingOutline.cssRgba()}","fill-opacity":["interpolate",["linear"],["zoom"],13.0,0.0,13.8,0.88,15.0,0.65]""",
+            """"fill-color":"${m.buildingMidHex}","fill-outline-color":"${m.buildingOutline.cssRgba()}","fill-opacity":["interpolate",["linear"],["zoom"],13.0,0.0,13.8,0.88,15.0,0.65]""",
             minZoom = rZoom(13.0),
         )
-        val extrusionHeightExpr = if (relief) {
-            """["min",["*",["coalesce",["get","render_height"],6],1.25],180]"""
-        } else {
-            """["min",["coalesce",["get","render_height"],6],180]"""
+        val building3dColorExpr =
+            """["step",["coalesce",["get","render_height"],6],"${m.buildingLowHex}",10,"${m.buildingMidHex}",26,"${m.buildingHighHex}"]"""
+        val building3dOpacityMax = when {
+            isSunlightHud -> "0.72"
+            relief -> "0.88"
+            else -> "0.86"
         }
+        val roundedCornerExpr = if (isSunlightHud) "0.0" else """["step",["zoom"],0.0,15.2,0.6]"""
         layers += layer(
             "buildings-3d",
             "fill-extrusion",
             "regional",
             "building",
-            """"fill-extrusion-color":"${m.buildingHex}","fill-extrusion-base":["coalesce",["get","render_min_height"],0],"fill-extrusion-height":$extrusionHeightExpr,"fill-extrusion-vertical-gradient":true,"fill-extrusion-opacity":["interpolate",["linear"],["zoom"],14.5,0.0,15.2,${if (relief) "0.90" else "0.84"}]""",
+            """"fill-extrusion-color":$building3dColorExpr,"fill-extrusion-base":["coalesce",["get","render_min_height"],0],"fill-extrusion-height":["min",["coalesce",["get","render_height"],6],180],"fill-extrusion-vertical-gradient":true,"fill-extrusion-rounded-corner-distance":$roundedCornerExpr,"fill-extrusion-opacity":["interpolate",["linear"],["zoom"],14.2,0.0,15.2,$building3dOpacityMax]""",
             filter = """"filter":["!=",["get","hide_3d"],true],""",
-            minZoom = rZoom(14.5),
+            minZoom = rZoom(14.2),
         )
 
         // Tunnels beneath surface roads (excluding rail/transit/subway/indoor)
@@ -983,9 +1082,20 @@ internal fun offlineStyle(
             minZoom = rZoom(11.5),
         )
 
-        // Bridges strictly ABOVE water and surface roads (+1.2dp shadow casing)
+        // Bridges strictly ABOVE water and surface roads with soft drop-shadow (hidden in Sunlight HUD)
         val bridgeFilter =
             """"filter":["all",["==",["get","brunnel"],"bridge"],["in",["get","class"],["literal",["motorway","trunk","primary","secondary","tertiary","minor","residential","service"]]],["!=",["get","subclass"],"subway"],["!=",["get","indoor"],1],["==",["geometry-type"],"LineString"]],"""
+        val bridgeShadowOpacity = if (isSunlightHud) "0.0" else formatJsonFloat(m.bridgeShadowAlpha)
+        layers += layer(
+            "bridge-drop-shadow",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.bridgeShadowHex}","line-opacity":$bridgeShadowOpacity,"line-blur":2.8,"line-translate":[0,2.2],"line-translate-anchor":"viewport","line-width":["interpolate",["exponential",1.5],["zoom"],10,["match",["get","class"],["motorway","trunk"],5.5,"primary",4.4,["secondary","tertiary"],3.2,2.1],14,["match",["get","class"],["motorway","trunk"],10.8,"primary",8.7,["secondary","tertiary"],6.9,4.6],16,["match",["get","class"],["motorway","trunk"],17.2,"primary",14.0,["secondary","tertiary"],11.0,7.8],18,["match",["get","class"],["motorway","trunk"],25.0,"primary",20.2,["secondary","tertiary"],16.1,11.7]]""",
+            filter = bridgeFilter,
+            layout = """"line-cap":"butt","line-join":"round"""",
+            minZoom = rZoom(10.0),
+        )
         layers += layer(
             "bridge-casing",
             "line",
@@ -1006,6 +1116,14 @@ internal fun offlineStyle(
             layout = """"line-cap":"round","line-join":"round"""",
             minZoom = rZoom(10.0),
         )
+
+        // Delicate internal H3 hex facets inside explored zone (strictly below local street/river labels; hidden < z12.2 & in Sunlight HUD)
+        val facetOpacityExpr = if (isSunlightHud || m.hexFacetOpacity <= 0f) {
+            "0.0"
+        } else {
+            """["interpolate",["linear"],["zoom"],12.2,0.0,${formatJsonFloat(m.hexFacetMinZoom)},${formatJsonFloat(m.hexFacetOpacity)}]"""
+        }
+        layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-width":["interpolate",["linear"],["zoom"],12.2,${formatJsonFloat(m.hexFacetWidthMin)},16,${formatJsonFloat(m.hexFacetWidthMax)}],"line-opacity":$facetOpacityExpr}}"""
 
         // Anti-Slop 100% offline Cyrillic labels BELOW fog (water-matched halo on rivers, disciplined transit POIs)
         layers += layer(
@@ -1080,14 +1198,31 @@ internal fun offlineStyle(
         )
     }
 
-    // TraVerse 3.0 Frontier Veil: crisp geometric H3 hexagonal cutouts + delicate internal hex facet hairlines + razor miter-joined dual-pass frontier.
+    // Cartography 3.5 Airy 3-Layer Cloud/Mist Fog (0 duplicate Earcut triangulation) + Outward Mist Rim + Jewel-Cut 120° Miter H3 Frontier.
     val fogOpacity = formatJsonFloat(TraVerseFogStylePolicy.fogOpacity(theme))
-    val frontierHaloOpacity = formatJsonFloat(TraVerseFogStylePolicy.frontierHaloOpacity(theme))
     val frontierStrokeOpacity = formatJsonFloat(TraVerseFogStylePolicy.frontierStrokeOpacity(theme))
+    val cloudMacroOpacity = if (isSunlightHud || m.fogCloudMacroAlpha <= 0f) "0.0" else "0.92"
+    val cloudMicroOpacityExpr = if (isSunlightHud || m.fogCloudWispAlpha <= 0f) {
+        "0.0"
+    } else {
+        """["interpolate",["linear"],["zoom"],8.5,0.0,10.0,0.78]"""
+    }
+    val mistOuterOpacity = if (isSunlightHud || m.fogCloudRimAlpha <= 0f) "0.0" else formatJsonFloat(m.fogCloudRimAlpha)
+    val frontierBloomOpacity = if (isSunlightHud || m.fogFrontierBloomAlpha <= 0f) "0.0" else formatJsonFloat(m.fogFrontierBloomAlpha)
+    if (regionalTiles == null) {
+        val facetOpacityExpr = if (isSunlightHud || m.hexFacetOpacity <= 0f) {
+            "0.0"
+        } else {
+            """["interpolate",["linear"],["zoom"],12.2,0.0,${formatJsonFloat(m.hexFacetMinZoom)},${formatJsonFloat(m.hexFacetOpacity)}]"""
+        }
+        layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-width":["interpolate",["linear"],["zoom"],12.2,${formatJsonFloat(m.hexFacetWidthMin)},16,${formatJsonFloat(m.hexFacetWidthMax)}],"line-opacity":$facetOpacityExpr}}"""
+    }
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-color":"${m.fogHexRgb}","fill-opacity":$fogOpacity}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}","layout":{"line-cap":"butt","line-join":"miter"},"paint":{"line-color":"${m.frontierStrokeHex}","line-width":${SparseFogUnionBuilder.HEX_FACET_STROKE_WIDTH_DP},"line-opacity":${SparseFogUnionBuilder.HEX_FACET_OPACITY}}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":2.0},"paint":{"line-color":"${m.frontierHaloHex.rgbHex()}","line-width":["interpolate",["linear"],["zoom"],10,${SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MIN_DP},15,${SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_MAX_DP}],"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierHaloOpacity}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":2.0},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":["interpolate",["linear"],["zoom"],10,${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MIN_DP},15,${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_MAX_DP}]}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512}","fill-opacity":$cloudMacroOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256}","fill-opacity":$cloudMicroOpacityExpr}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.fogCloudRimHex}","line-width":["interpolate",["linear"],["zoom"],10,8.0,15,16.0],"line-blur":["interpolate",["linear"],["zoom"],10,6.0,15,12.0],"line-offset":["interpolate",["linear"],["zoom"],10,3.0,15,6.0],"line-opacity":$mistOuterOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.fogFrontierBloomHex}","line-width":["interpolate",["linear"],["zoom"],10,2.0,12,2.8,14,3.6,15,4.4,17,5.2],"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierBloomOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":["interpolate",["linear"],["zoom"],10,${formatJsonFloat(m.frontierWidthZ10)},12,${formatJsonFloat(m.frontierWidthZ12)},14,${formatJsonFloat(m.frontierWidthZ14)},15,${formatJsonFloat(m.frontierWidthZ15)},17,${formatJsonFloat(m.frontierWidthZ17)}]}}"""
 
     if (regionalTiles != null) {
         // Macro orientation labels ABOVE fog so riders can plan routes into unexplored districts & cities.
@@ -1137,7 +1272,7 @@ internal fun offlineStyle(
     layers += """{"id":"elevation-scrub-marker","type":"circle","source":"${LiveMapHost.SOURCE_ELEVATION_SCRUB_CURSOR_ID}","paint":{"circle-color":"${m.pinFillHex}","circle-radius":7.0,"circle-stroke-color":"${m.pinBorderHex}","circle-stroke-width":2.5}}"""
     layers += """{"id":"manual-hex-pins","type":"symbol","source":"manual-hex-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
     layers += """{"id":"exact-waypoint-pins","type":"symbol","source":"exact-waypoint-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
-    return """{"version":8,"glyphs":"$OFFLINE_GLYPHS_URL","light":{"anchor":"viewport","color":"$lightColorHex","intensity":$lightIntensity,"position":[1.2,210,45]},"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
+    return """{"version":8,"glyphs":"$OFFLINE_GLYPHS_URL","light":{"anchor":"map","color":"$lightColorHex","intensity":$lightIntensity,"position":[1.35,315,38]},"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
 }
 
 internal fun manualHexMarkerPinId(number: Int): String = "manual-hex-pin-$number"
@@ -1309,6 +1444,13 @@ internal fun TraVerseLiveMapLibreHost(
     var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
     var style by remember(view) { mutableStateOf<Style?>(null) }
     var viewport by remember(view) { mutableStateOf<NativeFogViewport?>(null) }
+    var currentTiltDeg by remember(view) {
+        mutableFloatStateOf(
+            (host.debugCameraOverride?.tilt ?: 0.0)
+                .coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
+                .toFloat(),
+        )
+    }
     var draggingWaypointOverride by remember(view) { mutableStateOf<Pair<UuidV7, GeoCoordinate>?>(null) }
     val relief = backdrop == AtlasBackdropStyle.RELIEF_HILLSHADE || layerVisibility.showRelief
     val isActiveRideBackdrop = backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION
@@ -1317,7 +1459,26 @@ internal fun TraVerseLiveMapLibreHost(
     val activeRide by graph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val lastLiveCoordinate by graph.lastLiveCoordinate.collectAsStateWithLifecycle()
 
-    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        val horizonMistAlpha = Cartography35Assets.computeHorizonMistAlpha(
+            tiltDeg = currentTiltDeg,
+            isSunlightHud = theme.mode == TvThemeMode.SunlightHud,
+        )
+        if (horizonMistAlpha > 0.001f && theme.mapFog.skyHorizonTopAlpha > 0.001f) {
+            val topColor = theme.mapFog.skyHorizonTop.copy(
+                alpha = (theme.mapFog.skyHorizonTopAlpha * horizonMistAlpha).coerceIn(0f, 1f),
+            )
+            // Zero-cost native 3D atmospheric horizon mist (height = 96dp via spacing3xl * 3, non-clickable).
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(theme.metrics.spacing3xl * 3)
+                    .background(Brush.verticalGradient(listOf(topColor, Color.Transparent))),
+            )
+        }
+    }
 
     DisposableEffect(view) {
         var alive = true
@@ -1373,35 +1534,42 @@ internal fun TraVerseLiveMapLibreHost(
     val latestIsActiveRideBackdrop by rememberUpdatedState(isActiveRideBackdrop)
     val latestBackdropForCamera by rememberUpdatedState(backdrop)
     val latestIsPrivacyCenterLocked by rememberUpdatedState(isPrivacyCenterLocked)
-    DisposableEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
-        val active = map
-        var valid = true
-        style = null
-        val idle = MapLibreMap.OnCameraIdleListener {
-            active?.let {
-                val b = it.projection.visibleRegion.latLngBounds
-                val target = it.cameraPosition.target
-                val shouldUpdateCenter = latestBackdropForCamera != AtlasBackdropStyle.PRIVACY_ZONE_EDIT ||
-                    LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
-                        backdrop = latestBackdropForCamera,
-                        isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
-                    )
-                if (shouldUpdateCenter && target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
-                    host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
-                }
-                viewport = NativeFogViewport(
-                    b.latitudeSouth,
-                    b.latitudeNorth,
-                    b.longitudeWest,
-                    b.longitudeEast,
-                    it.cameraPosition.zoom,
-                    it.cameraPosition.tilt.toFloat(),
-                    0.15f,
-                    System.nanoTime(),
+    val emitViewportSnapshot = remember(host) {
+        { activeMap: MapLibreMap ->
+            val b = activeMap.projection.visibleRegion.latLngBounds
+            val target = activeMap.cameraPosition.target
+            currentTiltDeg = activeMap.cameraPosition.tilt.toFloat()
+            val shouldUpdateCenter = latestBackdropForCamera != AtlasBackdropStyle.PRIVACY_ZONE_EDIT ||
+                LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
+                    backdrop = latestBackdropForCamera,
+                    isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
                 )
+            if (shouldUpdateCenter && target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
+                host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
             }
+            viewport = NativeFogViewport(
+                b.latitudeSouth,
+                b.latitudeNorth,
+                b.longitudeWest,
+                b.longitudeEast,
+                activeMap.cameraPosition.zoom,
+                activeMap.cameraPosition.tilt.toFloat(),
+                0.15f,
+                System.nanoTime(),
+            )
+        }
+    }
+    DisposableEffect(map, theme, tilesFile, packBBox) {
+        val active = map
+        val idle = MapLibreMap.OnCameraIdleListener {
+            active?.let { emitViewportSnapshot(it) }
         }
         val moveListener = MapLibreMap.OnCameraMoveListener {
+            active?.cameraPosition?.tilt?.toFloat()?.let { tilt ->
+                if (kotlin.math.abs(tilt - currentTiltDeg) >= 0.25f) {
+                    currentTiltDeg = tilt
+                }
+            }
             if (LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
                     backdrop = latestBackdropForCamera,
                     isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
@@ -1429,6 +1597,8 @@ internal fun TraVerseLiveMapLibreHost(
             active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
             active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
             active.uiSettings.isCompassEnabled = false
+            // Clamp 3D camera pitch <= 55 deg so MapLibre background void never intrudes above the horizon gradient.
+            active.setMaxPitchPreference(Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
             active.addOnCameraIdleListener(idle)
             active.addOnCameraMoveListener(moveListener)
             active.addOnCameraMoveStartedListener(moveStarted)
@@ -1440,6 +1610,12 @@ internal fun TraVerseLiveMapLibreHost(
                 installedPackBBox = packBBox,
             )
             val initialZoom = if (tilesFile != null) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else 4.5
+            // INVARIANT: Cartography 3.5 decouples Relief toggle from forced camera tilt so relief works cleanly in both 2D (0°) and 3D (50°).
+            val resolvedTilt = when {
+                debugCamera != null && debugCamera.tilt >= 0.0 ->
+                    debugCamera.tilt.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
+                else -> camera.tilt.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
+            }
             active.cameraPosition = CameraPosition.Builder(camera)
                 .target(
                     when {
@@ -1455,67 +1631,103 @@ internal fun TraVerseLiveMapLibreHost(
                         else -> camera.zoom
                     },
                 )
-                .tilt(
-                    when {
-                        debugCamera != null && debugCamera.tilt > 0.0 -> debugCamera.tilt
-                        relief -> 48.0
-                        else -> camera.tilt
-                    },
-                )
+                .tilt(resolvedTilt)
                 .bearing(
                     if (debugCamera != null && debugCamera.bearing != 0.0) debugCamera.bearing else camera.bearing,
                 )
                 .build()
-            val styleJson = offlineStyle(
-                overviewTiles = overviewTilesFile,
-                regionalTiles = tilesFile,
-                regionalPackBBox = packBBox,
-                theme = theme,
-                relief = relief,
-            )
-            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
-                if (valid) {
-                    val amberFillArgb = theme.colors.accentAmber.toArgb()
-                    val dockBorderArgb = theme.colors.surfaceDock.toArgb()
-                    val maneuverInkArgb = theme.colors.hudManeuverInk.toArgb()
-                    for (pinNumber in 1..ManualHexRoutePlanner.MAX_SELECTED_HEXES) {
-                        loaded.addImage(
-                            manualHexMarkerPinId(pinNumber),
-                            renderNumberedPinBitmap(
-                                number = pinNumber,
-                                fillArgb = amberFillArgb,
-                                borderArgb = dockBorderArgb,
-                                textArgb = maneuverInkArgb,
-                                sizePx = 72,
-                            ),
-                        )
-                    }
-                    val pinFillArgb = theme.mapFog.pinFill.toArgb()
-                    val pinBorderArgb = theme.mapFog.pinBorder.toArgb()
-                    val pinInkArgb = theme.mapFog.pinInk.toArgb()
-                    for (pinNumber in 1..ExactWaypointRoutePlanner.MAX_WAYPOINTS) {
-                        loaded.addImage(
-                            exactWaypointMarkerPinId(pinNumber),
-                            renderNumberedPinBitmap(
-                                number = pinNumber,
-                                fillArgb = pinFillArgb,
-                                borderArgb = pinBorderArgb,
-                                textArgb = pinInkArgb,
-                                sizePx = 84,
-                            ),
-                        )
-                    }
-                    style = loaded
-                    idle.onCameraIdle()
-                }
-            }
+            currentTiltDeg = resolvedTilt.toFloat()
         }
         onDispose {
-            valid = false
             active?.removeOnCameraIdleListener(idle)
             active?.removeOnCameraMoveListener(moveListener)
             active?.removeOnCameraMoveStartedListener(moveStarted)
         }
+    }
+
+    LaunchedEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
+        val active = map ?: return@LaunchedEffect
+        style = null
+        val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
+        val styleJson = offlineStyle(
+            overviewTiles = overviewTilesFile,
+            regionalTiles = tilesFile,
+            regionalPackBBox = packBBox,
+            theme = theme,
+            relief = relief,
+        )
+        val styleBuilder = Cartography35Assets.attachPatterns(
+            Style.Builder().fromJson(styleJson),
+            patterns,
+        )
+        val loaded = suspendCancellableCoroutine<Style> { cont ->
+            active.setStyle(styleBuilder) { loadedStyle ->
+                if (cont.isActive) {
+                    cont.resume(loadedStyle)
+                }
+            }
+        }
+        val amberFillArgb = theme.colors.accentAmber.toArgb()
+        val dockBorderArgb = theme.colors.surfaceDock.toArgb()
+        val maneuverInkArgb = theme.colors.hudManeuverInk.toArgb()
+        for (pinNumber in 1..ManualHexRoutePlanner.MAX_SELECTED_HEXES) {
+            loaded.addImage(
+                manualHexMarkerPinId(pinNumber),
+                renderNumberedPinBitmap(
+                    number = pinNumber,
+                    fillArgb = amberFillArgb,
+                    borderArgb = dockBorderArgb,
+                    textArgb = maneuverInkArgb,
+                    sizePx = 72,
+                ),
+            )
+        }
+        val pinFillArgb = theme.mapFog.pinFill.toArgb()
+        val pinBorderArgb = theme.mapFog.pinBorder.toArgb()
+        val pinInkArgb = theme.mapFog.pinInk.toArgb()
+        for (pinNumber in 1..ExactWaypointRoutePlanner.MAX_WAYPOINTS) {
+            loaded.addImage(
+                exactWaypointMarkerPinId(pinNumber),
+                renderNumberedPinBitmap(
+                    number = pinNumber,
+                    fillArgb = pinFillArgb,
+                    borderArgb = pinBorderArgb,
+                    textArgb = pinInkArgb,
+                    sizePx = 84,
+                ),
+            )
+        }
+        style = loaded
+        emitViewportSnapshot(active)
+    }
+
+    LaunchedEffect(style, relief, installedPackDir, theme) {
+        val loaded = style ?: return@LaunchedEffect
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+        if (!relief || isSunlightHud || installedPackDir == null) {
+            Cartography35Assets.applyDemReliefToStyle(
+                style = loaded,
+                assets = null,
+                showRelief = false,
+                isSunlightHud = isSunlightHud,
+            )
+            return@LaunchedEffect
+        }
+        val packId = installedPackDir.name
+        val assets = Cartography35Assets.loadOrBuildDemReliefV2(
+            packDir = installedPackDir,
+            packId = packId,
+            theme = theme,
+            demProvider = graph.demElevationProvider as? RegionPackDemProvider,
+            recordingBridge = graph.nativeRecording,
+            fogBridge = graph.nativeFogPrepBridge,
+        )
+        Cartography35Assets.applyDemReliefToStyle(
+            style = loaded,
+            assets = assets,
+            showRelief = true,
+            isSunlightHud = false,
+        )
     }
 
     LaunchedEffect(map, bottomMapPaddingPx, atlas.isExactRouteBuilderActive, theme) {
@@ -1575,11 +1787,10 @@ internal fun TraVerseLiveMapLibreHost(
             MapCameraCycleStage.CENTER_2D -> maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
         }
         val targetTilt = when {
-            relief -> 48.0
             cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ->
                 if (snap.animateCamera) LiveMapHost.COURSE_3D_PITCH_DEG else 0.0
             else -> snap.cameraPitchDeg
-        }
+        }.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
         val nextCamera = CameraPosition.Builder(active.cameraPosition)
             .target(LatLng(target.latDeg, target.lonDeg))
             .zoom(targetZoom)
@@ -1613,7 +1824,7 @@ internal fun TraVerseLiveMapLibreHost(
             if (snap.cameraBearingDeg == 0.0 && active.cameraPosition.bearing != 0.0) {
                 val resetNorth = CameraPosition.Builder(active.cameraPosition)
                     .bearing(0.0)
-                    .tilt(if (relief) 48.0 else 0.0)
+                    .tilt(active.cameraPosition.tilt.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG))
                     .build()
                 val update = CameraUpdateFactory.newCameraPosition(resetNorth)
                 if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
@@ -1627,7 +1838,7 @@ internal fun TraVerseLiveMapLibreHost(
         }
         val builder = CameraPosition.Builder(active.cameraPosition)
             .bearing(snap.cameraBearingDeg)
-            .tilt(if (relief) 48.0 else snap.cameraPitchDeg)
+            .tilt(snap.cameraPitchDeg.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG))
         if (followTarget != null) {
             builder.target(LatLng(followTarget.latDeg, followTarget.lonDeg))
         }
@@ -1642,14 +1853,18 @@ internal fun TraVerseLiveMapLibreHost(
             atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
         val fogVisProp = PropertyFactory.visibility(if (fogVisible) "visible" else "none")
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(fogVisProp)
         val cyclewayVisProp = PropertyFactory.visibility(if (layerVisibility.showCycleways) "visible" else "none")
         loaded.getLayer("cycleway-casing")?.setProperties(cyclewayVisProp)
         loaded.getLayer("cycleways")?.setProperties(cyclewayVisProp)
-        loaded.getLayer("buildings-3d")
-            ?.setProperties(PropertyFactory.visibility(if (layerVisibility.showBuildings3d) "visible" else "none"))
+        val buildingsVisProp = PropertyFactory.visibility(if (layerVisibility.showBuildings3d) "visible" else "none")
+        loaded.getLayer("building-shadow")?.setProperties(buildingsVisProp)
+        loaded.getLayer("buildings-3d")?.setProperties(buildingsVisProp)
     }
 
     LaunchedEffect(style, elevationScrubCoordinate) {

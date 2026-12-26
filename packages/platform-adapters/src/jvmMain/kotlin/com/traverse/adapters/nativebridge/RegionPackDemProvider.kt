@@ -19,6 +19,23 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
+class PackDemSamples(
+    val sampleLatLons: DoubleArray,
+    val sampleElevationsMeters: ShortArray,
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double,
+    val hexIndexSizeBytes: Long,
+    val hexIndexModifiedMs: Long,
+) {
+    val sampleCount: Int
+        get() = sampleElevationsMeters.size
+
+    // INVARIANT: ADR-006 — redact coordinates/bounds from logs.
+    override fun toString(): String = "PackDemSamples(count=$sampleCount)"
+}
+
 class RegionPackDemProvider(
     private val regionPacksRoot: File,
     private val bridge: NativeRecordingBridge,
@@ -183,6 +200,90 @@ class RegionPackDemProvider(
     fun rideableHexSnapshot(packId: String): RideableHexSnapshot? {
         if (!isSafePackLookupId(packId)) return null
         return loadSnapshotIfNeeded().tablesByPackId[packId]?.snapshot
+    }
+
+    fun extractDemSamplesForPack(packId: String, maxSamples: Int = 250_000): PackDemSamples? {
+        if (!isSafePackLookupId(packId) || maxSamples <= 0) return null
+        val snapshot = loadSnapshotIfNeeded()
+        val table = snapshot.tablesByPackId[packId] ?: return null
+        val fp = snapshot.fingerprints.firstOrNull { File(it.path).parentFile?.name == packId }
+        return extractDemSamplesFromTable(
+            table = table,
+            maxSamples = maxSamples,
+            hexIndexSizeBytes = fp?.byteLength ?: 0L,
+            hexIndexModifiedMs = fp?.lastModifiedMs ?: 0L,
+        )
+    }
+
+    fun extractDemSamplesFromPackDir(packDir: File, maxSamples: Int = 250_000): PackDemSamples? {
+        if (maxSamples <= 0) return null
+        val hexFile = File(packDir, HEX_INDEX_FILENAME)
+        if (!hexFile.isFile) return null
+        val parsed = readAndParseWithRetry(hexFile) ?: return null
+        return extractDemSamplesFromTable(
+            table = parsed.first,
+            maxSamples = maxSamples,
+            hexIndexSizeBytes = parsed.second.byteLength,
+            hexIndexModifiedMs = parsed.second.lastModifiedMs,
+        )
+    }
+
+    private fun extractDemSamplesFromTable(
+        table: HexDemTable,
+        maxSamples: Int,
+        hexIndexSizeBytes: Long,
+        hexIndexModifiedMs: Long,
+    ): PackDemSamples? {
+        val total = table.h3Ids.size
+        if (total == 0) return null
+        val stride = ((total + maxSamples - 1) / maxSamples).coerceAtLeast(1)
+        val estimatedCap = ((total + stride - 1) / stride).coerceAtMost(maxSamples)
+        val latLons = DoubleArray(estimatedCap * 2)
+        val elevs = ShortArray(estimatedCap)
+        var count = 0
+        var minLat = Double.POSITIVE_INFINITY
+        var maxLat = Double.NEGATIVE_INFINITY
+        var minLon = Double.POSITIVE_INFINITY
+        var maxLon = Double.NEGATIVE_INFINITY
+
+        var i = 0
+        while (i < total && count < estimatedCap) {
+            val rawElev = table.elevations[i].toInt()
+            if (isValidElevationMeters(rawElev)) {
+                val center = try {
+                    bridge.cellToLatLng(table.h3Ids[i])
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                if (center != null &&
+                    center.latDeg.isFinite() &&
+                    center.lonDeg.isFinite() &&
+                    center.latDeg in -90.0..90.0 &&
+                    center.lonDeg in -180.0..180.0
+                ) {
+                    latLons[count * 2] = center.latDeg
+                    latLons[count * 2 + 1] = center.lonDeg
+                    elevs[count] = rawElev.toShort()
+                    if (center.latDeg < minLat) minLat = center.latDeg
+                    if (center.latDeg > maxLat) maxLat = center.latDeg
+                    if (center.lonDeg < minLon) minLon = center.lonDeg
+                    if (center.lonDeg > maxLon) maxLon = center.lonDeg
+                    count++
+                }
+            }
+            i += stride
+        }
+        if (count < 4 || minLat >= maxLat || minLon >= maxLon) return null
+        return PackDemSamples(
+            sampleLatLons = if (count == estimatedCap) latLons else latLons.copyOf(count * 2),
+            sampleElevationsMeters = if (count == estimatedCap) elevs else elevs.copyOf(count),
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            hexIndexSizeBytes = hexIndexSizeBytes,
+            hexIndexModifiedMs = hexIndexModifiedMs,
+        )
     }
 
     private fun isSafePackLookupId(packId: String): Boolean =

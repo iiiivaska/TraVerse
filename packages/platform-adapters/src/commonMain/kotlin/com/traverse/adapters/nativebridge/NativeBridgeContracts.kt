@@ -198,6 +198,105 @@ enum class TvFogLodMode(val code: Int) {
     }
 }
 
+enum class TvFogCloudPreset(val code: Int) {
+    MACRO_ALABASTER(0),
+    MACRO_ALPINE(1),
+    MACRO_OBSIDIAN(2),
+    MACRO_SUNLIGHT(3),
+    MICRO_ALABASTER(4),
+    MICRO_ALPINE(5),
+    MICRO_OBSIDIAN(6),
+    MICRO_SUNLIGHT(7),
+    STIPPLE_ALABASTER(8),
+    STIPPLE_ALPINE(9),
+    STIPPLE_OBSIDIAN(10),
+    STIPPLE_SUNLIGHT(11),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvFogCloudPreset? =
+            entries.firstOrNull { it.code == code }
+    }
+}
+
+enum class TvFogDemPalette(val code: Int) {
+    NEUTRAL(0),
+    ALABASTER(1),
+    ALPINE(2),
+    OBSIDIAN(3),
+    SUNLIGHT(4),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvFogDemPalette =
+            entries.firstOrNull { it.code == code } ?: NEUTRAL
+    }
+}
+
+data class NativeDemReliefV2Options(
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double,
+    val maxDimensionPx: Int = 768,
+    val minorStepMeters: Int = 10,
+    val majorStepMeters: Int = 20,
+    val palette: TvFogDemPalette = TvFogDemPalette.ALABASTER,
+    val terraceBandCount: Int = 6,
+    val terraceMaxDimPx: Int = 512,
+    val terraceStepHeightMeters: Float = 1.6f,
+    val minElevationStepMeters: Float = 8.0f,
+) {
+    // INVARIANT: ADR-006 — redact geographic bbox coordinates from logs.
+    override fun toString(): String =
+        "NativeDemReliefV2Options(palette=$palette, maxDim=$maxDimensionPx, bands=$terraceBandCount)"
+}
+
+data class NativeDemReliefV2Result(
+    val status: TvFogStatus,
+    val width: Int = 0,
+    val height: Int = 0,
+    val rgbaPixels: ByteArray = ByteArray(0),
+    val contoursGeoJson: String = "",
+    val terracesGeoJson: String = "",
+    val terraceBandCount: Int = 0,
+    val minLat: Double = 0.0,
+    val maxLat: Double = 0.0,
+    val minLon: Double = 0.0,
+    val maxLon: Double = 0.0,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeDemReliefV2Result &&
+                status == other.status &&
+                width == other.width &&
+                height == other.height &&
+                rgbaPixels.contentEquals(other.rgbaPixels) &&
+                contoursGeoJson == other.contoursGeoJson &&
+                terracesGeoJson == other.terracesGeoJson &&
+                terraceBandCount == other.terraceBandCount &&
+                minLat == other.minLat &&
+                maxLat == other.maxLat &&
+                minLon == other.minLon &&
+                maxLon == other.maxLon
+        )
+
+    override fun hashCode(): Int {
+        var result = status.hashCode()
+        result = 31 * result + width
+        result = 31 * result + height
+        result = 31 * result + rgbaPixels.contentHashCode()
+        result = 31 * result + contoursGeoJson.hashCode()
+        result = 31 * result + terracesGeoJson.hashCode()
+        result = 31 * result + terraceBandCount
+        return result
+    }
+
+    // INVARIANT: ADR-006 — redact geographic bounds from logs.
+    override fun toString(): String =
+        "NativeDemReliefV2Result(status=$status, width=$width, height=$height, bands=$terraceBandCount)"
+}
+
 data class NativeGpsFix(
     val timestampMs: Long,
     val latDeg: Double,
@@ -474,4 +573,14 @@ interface NativeFogPrepBridge {
     fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry
 
     fun releaseBuffer(handle: Long, slotIndex: Int)
+
+    fun buildCloudTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? = null
+
+    fun buildStippleTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? = null
+
+    fun buildDemReliefV2(
+        sampleLatLons: DoubleArray,
+        sampleElevationsMeters: ShortArray,
+        options: NativeDemReliefV2Options,
+    ): NativeDemReliefV2Result? = null
 }

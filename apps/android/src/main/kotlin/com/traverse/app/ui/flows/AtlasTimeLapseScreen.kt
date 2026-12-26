@@ -73,6 +73,7 @@ import com.traverse.app.ui.components.OSM_ATTRIBUTION
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseFogStylePolicy
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.app.ui.components.rememberAndroidReduceMotion
 import com.traverse.app.ui.components.strongBorder
@@ -107,7 +108,9 @@ import com.traverse.presentation.timelapse.TimeLapsePeriodFilter
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
@@ -830,49 +833,51 @@ private fun AtlasTimeLapseLiveMapView(
         }
     }
 
-    DisposableEffect(map, theme, tilesFile, overviewTilesFile, packBBox, reduceMotion) {
-        val active = map
-        var valid = true
+    LaunchedEffect(map, theme, tilesFile, overviewTilesFile, packBBox, reduceMotion) {
+        val active = map ?: return@LaunchedEffect
         style = null
-        if (active != null) {
-            active.uiSettings.isLogoEnabled = false
-            active.uiSettings.isAttributionEnabled = true
-            active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
-            active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
-            active.uiSettings.isCompassEnabled = false
+        active.uiSettings.isLogoEnabled = false
+        active.uiSettings.isAttributionEnabled = true
+        active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
+        active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
+        active.uiSettings.isCompassEnabled = false
 
-            val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
-                hasLocationPermission = false,
-                lastKnownUserLocation = null,
-                installedPackBBox = packBBox,
+        val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
+            hasLocationPermission = false,
+            lastKnownUserLocation = null,
+            installedPackBBox = packBBox,
+        )
+        if (active.cameraPosition.zoom < 1.0) {
+            active.moveCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(defaultTarget.latDeg, defaultTarget.lonDeg))
+                        .zoom(if (tilesFile != null) 12.6 else 4.5)
+                        .tilt(if (reduceMotion) 0.0 else 32.0)
+                        .build(),
+                ),
             )
-            if (active.cameraPosition.zoom < 1.0) {
-                active.moveCamera(
-                    CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder()
-                            .target(LatLng(defaultTarget.latDeg, defaultTarget.lonDeg))
-                            .zoom(if (tilesFile != null) 12.6 else 4.5)
-                            .tilt(if (reduceMotion) 0.0 else 32.0)
-                            .build(),
-                    ),
-                )
-            }
-            val styleJson = offlineStyle(
-                overviewTiles = overviewTilesFile,
-                regionalTiles = tilesFile,
-                regionalPackBBox = packBBox,
-                theme = theme,
-                relief = false,
-            )
-            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
-                if (valid) {
-                    style = loaded
+        }
+        val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
+        val styleJson = offlineStyle(
+            overviewTiles = overviewTilesFile,
+            regionalTiles = tilesFile,
+            regionalPackBBox = packBBox,
+            theme = theme,
+            relief = false,
+        )
+        val styleBuilder = Cartography35Assets.attachPatterns(
+            Style.Builder().fromJson(styleJson),
+            patterns,
+        )
+        val loaded = suspendCancellableCoroutine<Style> { cont ->
+            active.setStyle(styleBuilder) { loadedStyle ->
+                if (cont.isActive) {
+                    cont.resume(loadedStyle)
                 }
             }
         }
-        onDispose {
-            valid = false
-        }
+        style = loaded
     }
 
     LaunchedEffect(map, theme) {

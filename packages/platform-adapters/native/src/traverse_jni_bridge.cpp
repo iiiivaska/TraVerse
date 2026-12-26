@@ -26,6 +26,9 @@ constexpr jsize kMaxTrackPoints = 250000;
 constexpr jsize kMaxCircles = 32;
 constexpr jsize kMaxWaypoints = 64;
 constexpr jsize kMaxFogCells = 200000;
+constexpr jsize kMaxDemSamples = 500000;
+constexpr jint kMinTileSizePot = 16;
+constexpr jint kMaxTileSizePot = 512;
 constexpr size_t kMaxPolylineBytes = static_cast<size_t>(4u) * 1024u * 1024u;
 
 bool is_valid_lat_lon(double lat, double lon) noexcept {
@@ -105,6 +108,11 @@ struct ScopedAnticheatResult {
 struct ScopedRecBuffer {
     tv_rec_buffer_t value{};
     ~ScopedRecBuffer() noexcept { tv_rec_buffer_free(&value); }
+};
+
+struct ScopedDemOutputV2 {
+    tv_fog_dem_output_v2_t value{};
+    ~ScopedDemOutputV2() noexcept { tv_fog_dem_output_v2_free(&value); }
 };
 
 struct CoordKey {
@@ -2159,6 +2167,286 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
         return verts;
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Native fog prepare sync failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jint size_pot,
+    jint seed,
+    jint preset_ordinal
+) {
+    try {
+        if (env == nullptr || size_pot < kMinTileSizePot || size_pot > kMaxTileSizePot ||
+            (size_pot & (size_pot - 1)) != 0 ||
+            preset_ordinal < 0 ||
+            preset_ordinal > static_cast<jint>(TV_FOG_CLOUD_PRESET_STIPPLE_SUNLIGHT)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid cloud tile size or preset");
+            return nullptr;
+        }
+        const size_t byte_len = static_cast<size_t>(size_pot) * static_cast<size_t>(size_pot) * 4u;
+        std::vector<uint8_t> rgba(byte_len, 0u);
+        const tv_fog_status_t st = tv_fog_build_cloud_tile_rgba(
+            static_cast<uint32_t>(size_pot),
+            static_cast<uint32_t>(seed),
+            static_cast<tv_fog_cloud_preset_t>(preset_ordinal),
+            rgba.data(),
+            rgba.size()
+        );
+        if (st != TV_FOG_OK) {
+            return nullptr;
+        }
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(byte_len));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        env->SetByteArrayRegion(
+            out,
+            0,
+            static_cast<jsize>(byte_len),
+            reinterpret_cast<const jbyte*>(rgba.data())
+        );
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(out);
+            return nullptr;
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native cloud tile allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native cloud tile build failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRgbaNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jint size_pot,
+    jint seed,
+    jint palette_ordinal
+) {
+    try {
+        if (env == nullptr || size_pot < kMinTileSizePot || size_pot > kMaxTileSizePot ||
+            (size_pot & (size_pot - 1)) != 0 ||
+            palette_ordinal < 0 ||
+            palette_ordinal > static_cast<jint>(TV_FOG_THEME_SUNLIGHT)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid stipple tile size or palette");
+            return nullptr;
+        }
+        const size_t byte_len = static_cast<size_t>(size_pot) * static_cast<size_t>(size_pot) * 4u;
+        std::vector<uint8_t> rgba(byte_len, 0u);
+        const tv_fog_status_t st = tv_fog_build_stipple_tile_rgba(
+            static_cast<uint32_t>(size_pot),
+            static_cast<uint32_t>(seed),
+            static_cast<uint32_t>(palette_ordinal),
+            rgba.data(),
+            rgba.size()
+        );
+        if (st != TV_FOG_OK) {
+            return nullptr;
+        }
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(byte_len));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        env->SetByteArrayRegion(
+            out,
+            0,
+            static_cast<jsize>(byte_len),
+            reinterpret_cast<const jbyte*>(rgba.data())
+        );
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(out);
+            return nullptr;
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native stipple tile allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native stipple tile build failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildDemReliefV2Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jdoubleArray sample_lat_lons,
+    jshortArray sample_elevations,
+    jdoubleArray bbox_params,
+    jintArray int_options,
+    jfloatArray float_options,
+    jintArray out_meta
+) {
+    try {
+        if (env == nullptr || sample_lat_lons == nullptr || sample_elevations == nullptr ||
+            bbox_params == nullptr || int_options == nullptr || float_options == nullptr || out_meta == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "DEM relief arrays must not be null");
+            return nullptr;
+        }
+
+        const jsize sample_count = env->GetArrayLength(sample_elevations);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize lat_lon_len = env->GetArrayLength(sample_lat_lons);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize bbox_len = env->GetArrayLength(bbox_params);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize int_opt_len = env->GetArrayLength(int_options);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize float_opt_len = env->GetArrayLength(float_options);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize meta_len = env->GetArrayLength(out_meta);
+        if (env->ExceptionCheck()) return nullptr;
+
+        if (sample_count < 0 || sample_count > kMaxDemSamples ||
+            lat_lon_len != sample_count * 2 ||
+            bbox_len < 4 || int_opt_len < 6 || float_opt_len < 2 || meta_len < 4) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "DEM relief array lengths out of bounds");
+            return nullptr;
+        }
+
+        jdouble bbox_buf[4]{};
+        jint int_buf[6]{};
+        jfloat float_buf[2]{};
+        env->GetDoubleArrayRegion(bbox_params, 0, 4, bbox_buf);
+        if (env->ExceptionCheck()) return nullptr;
+        env->GetIntArrayRegion(int_options, 0, 6, int_buf);
+        if (env->ExceptionCheck()) return nullptr;
+        env->GetFloatArrayRegion(float_options, 0, 2, float_buf);
+        if (env->ExceptionCheck()) return nullptr;
+
+        if (!is_valid_lat_lon(bbox_buf[0], bbox_buf[2]) || !is_valid_lat_lon(bbox_buf[1], bbox_buf[3]) ||
+            bbox_buf[0] >= bbox_buf[1] || bbox_buf[2] >= bbox_buf[3] ||
+            int_buf[0] < 64 || int_buf[0] > 1536 ||
+            int_buf[1] <= 0 || int_buf[2] <= 0 ||
+            int_buf[3] < 0 || int_buf[3] > static_cast<jint>(TV_FOG_DEM_PALETTE_SUNLIGHT) ||
+            int_buf[4] < 0 || int_buf[5] < 0 ||
+            !std::isfinite(float_buf[0]) || !std::isfinite(float_buf[1])) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid DEM relief options or bbox");
+            return nullptr;
+        }
+
+        std::vector<tv_fog_dem_sample_t> native_samples(static_cast<size_t>(sample_count));
+        if (sample_count > 0) {
+            std::vector<jdouble> coords(static_cast<size_t>(lat_lon_len));
+            std::vector<jshort> elevs(static_cast<size_t>(sample_count));
+            env->GetDoubleArrayRegion(sample_lat_lons, 0, lat_lon_len, coords.data());
+            if (env->ExceptionCheck()) return nullptr;
+            env->GetShortArrayRegion(sample_elevations, 0, sample_count, elevs.data());
+            if (env->ExceptionCheck()) return nullptr;
+
+            for (jsize i = 0; i < sample_count; ++i) {
+                const double lat = coords[static_cast<size_t>(i) * 2u];
+                const double lon = coords[static_cast<size_t>(i) * 2u + 1u];
+                if (!is_valid_lat_lon(lat, lon)) {
+                    throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid DEM sample coordinate");
+                    return nullptr;
+                }
+                tv_fog_dem_sample_t s{};
+                s.lat_deg = lat;
+                s.lon_deg = lon;
+                s.elevation_m = static_cast<int16_t>(elevs[static_cast<size_t>(i)]);
+                s.reserved = 0;
+                native_samples[static_cast<size_t>(i)] = s;
+            }
+        }
+
+        tv_fog_dem_v2_options_t opts{};
+        opts.bbox.min_lat = bbox_buf[0];
+        opts.bbox.max_lat = bbox_buf[1];
+        opts.bbox.min_lon = bbox_buf[2];
+        opts.bbox.max_lon = bbox_buf[3];
+        opts.bbox.max_dimension_px = static_cast<uint32_t>(int_buf[0]);
+        opts.bbox.minor_step_m = static_cast<uint32_t>(int_buf[1]);
+        opts.bbox.major_step_m = static_cast<uint32_t>(int_buf[2]);
+        opts.palette = static_cast<uint32_t>(int_buf[3]);
+        opts.terrace_band_count = static_cast<uint32_t>(int_buf[4]);
+        opts.terrace_max_dim_px = static_cast<uint32_t>(int_buf[5]);
+        opts.terrace_step_height_m = float_buf[0];
+        opts.min_elevation_step_m = float_buf[1];
+
+        ScopedDemOutputV2 relief;
+        const tv_fog_status_t st = tv_fog_dem_build_relief_v2(
+            native_samples.empty() ? nullptr : native_samples.data(),
+            native_samples.size(),
+            &opts,
+            &relief.value
+        );
+
+        jint meta[4] = {
+            static_cast<jint>(st),
+            static_cast<jint>(relief.value.width),
+            static_cast<jint>(relief.value.height),
+            static_cast<jint>(relief.value.terrace_band_count),
+        };
+        env->SetIntArrayRegion(out_meta, 0, 4, meta);
+        if (env->ExceptionCheck() || st != TV_FOG_OK) {
+            return nullptr;
+        }
+
+        const size_t rgba_len =
+            static_cast<size_t>(relief.value.width) * static_cast<size_t>(relief.value.height) * 4u;
+        const size_t contours_len =
+            (relief.value.contours_geojson_utf8 != nullptr) ? relief.value.contours_geojson_len : 0u;
+        const size_t terraces_len =
+            (relief.value.terraces_geojson_utf8 != nullptr) ? relief.value.terraces_geojson_len : 0u;
+        constexpr size_t kHeaderBytes = 12u;
+        if (rgba_len > static_cast<size_t>(std::numeric_limits<jsize>::max()) - kHeaderBytes ||
+            contours_len > static_cast<size_t>(std::numeric_limits<jsize>::max()) - kHeaderBytes - rgba_len ||
+            terraces_len > static_cast<size_t>(std::numeric_limits<jsize>::max()) - kHeaderBytes - rgba_len - contours_len) {
+            throw_java_exception(env, "java/lang/IllegalStateException", "DEM relief payload size overflow");
+            return nullptr;
+        }
+
+        // Pack [u32 rgbaLen][rgba][u32 contoursLen][contours UTF-8][u32 terracesLen][terraces UTF-8]
+        // into a single LE jbyteArray so UTF-8 GeoJSON never hits NewStringUTF MUTF-8 aborts.
+        std::vector<uint8_t> payload;
+        payload.reserve(kHeaderBytes + rgba_len + contours_len + terraces_len);
+        append_le_u32(payload, static_cast<uint32_t>(rgba_len));
+        if (rgba_len > 0u && relief.value.rgba_pixels != nullptr) {
+            payload.insert(payload.end(), relief.value.rgba_pixels, relief.value.rgba_pixels + rgba_len);
+        }
+        append_le_u32(payload, static_cast<uint32_t>(contours_len));
+        if (contours_len > 0u) {
+            const auto* p = reinterpret_cast<const uint8_t*>(relief.value.contours_geojson_utf8);
+            payload.insert(payload.end(), p, p + contours_len);
+        }
+        append_le_u32(payload, static_cast<uint32_t>(terraces_len));
+        if (terraces_len > 0u) {
+            const auto* p = reinterpret_cast<const uint8_t*>(relief.value.terraces_geojson_utf8);
+            payload.insert(payload.end(), p, p + terraces_len);
+        }
+
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(payload.size()));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (!payload.empty()) {
+            env->SetByteArrayRegion(
+                out,
+                0,
+                static_cast<jsize>(payload.size()),
+                reinterpret_cast<const jbyte*>(payload.data())
+            );
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native DEM relief v2 allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native DEM relief v2 build failure");
         return nullptr;
     }
 }

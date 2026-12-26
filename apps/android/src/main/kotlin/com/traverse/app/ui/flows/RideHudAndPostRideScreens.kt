@@ -60,7 +60,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.stateDescription
+import kotlin.coroutines.resume
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,6 +98,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
+import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.FogUnionGeometry
@@ -817,7 +820,7 @@ fun RideHudActiveSunlightScreen(
                         TvHaptics.perform(view, TvHapticCue.MediumImpact)
                         onTogglePauseResume()
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.47f),
                 )
                 if (hud.canFinishRide) {
                     HudDangerHoldFinishButton(
@@ -828,7 +831,7 @@ fun RideHudActiveSunlightScreen(
                         onConfirm = {
                             finishUndoRemainingSec = ActiveRideHudPolicy.FINISH_UNDO_WINDOW_SECONDS
                         },
-                        modifier = Modifier.weight(1.45f),
+                        modifier = Modifier.weight(0.53f),
                     )
                 }
             }
@@ -931,8 +934,8 @@ private fun HudUtilityButton(
                 .fillMaxWidth()
                 .heightIn(min = theme.metrics.touchMin)
                 .clickable(onClick = onClick)
-                .padding(horizontal = theme.metrics.spacingMd),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                .padding(horizontal = theme.metrics.spacingSm),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TvIconView(
@@ -993,8 +996,8 @@ private fun HudPauseResumeButton(
                     indication = null,
                     onClick = onClick,
                 )
-                .padding(horizontal = theme.metrics.spacingMd),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                .padding(horizontal = theme.metrics.spacingSm),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TvIconView(
@@ -2076,58 +2079,69 @@ private fun PostcardLiveMapLibreSnapshot(
         }
     }
 
-    DisposableEffect(map, theme, regionalTiles, overviewTilesFile, packBBox, trackGeoJson) {
-        val active = map
-        var valid = true
+    LaunchedEffect(map, theme, regionalTiles, overviewTilesFile, packBBox, trackGeoJson) {
+        val active = map ?: return@LaunchedEffect
         style = null
         fogReady = false
-        if (active != null) {
-            active.uiSettings.isLogoEnabled = false
-            active.uiSettings.isAttributionEnabled = false
-            active.uiSettings.isCompassEnabled = false
-            active.uiSettings.setAllGesturesEnabled(false)
-            val styleJson = offlineStyle(
-                overviewTiles = overviewTilesFile,
-                regionalTiles = regionalTiles,
-                regionalPackBBox = packBBox,
-                theme = theme,
-                relief = false,
-            )
-            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
-                if (!valid) return@setStyle
-                // INVARIANT (R2-01): Keep solid fog mask visible with 0 holes until off-main-thread union is ready;
-                // hide only facet/frontier accent layers until computed strictly from snapshot.maskedHexIds.
-                loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
-                    ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
-                    ?.setProperties(PropertyFactory.visibility("visible"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
-                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
-                    ?.setProperties(PropertyFactory.visibility("none"))
-                loaded.addSource(GeoJsonSource("postcard-route-src", trackGeoJson))
-                loaded.addLayer(
-                    LineLayer("postcard-route-casing", "postcard-route-src").withProperties(
-                        PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
-                        PropertyFactory.lineWidth(9.0f),
-                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                    ),
-                )
-                loaded.addLayer(
-                    LineLayer("postcard-route-line", "postcard-route-src").withProperties(
-                        PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
-                        PropertyFactory.lineWidth(5.5f),
-                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                    ),
-                )
-                style = loaded
+        active.uiSettings.isLogoEnabled = false
+        active.uiSettings.isAttributionEnabled = false
+        active.uiSettings.isCompassEnabled = false
+        active.uiSettings.setAllGesturesEnabled(false)
+        val patterns = Cartography35Assets.getOrBuildPatternSetAsync(host.graph.nativeFogPrepBridge, theme)
+        val styleJson = offlineStyle(
+            overviewTiles = overviewTilesFile,
+            regionalTiles = regionalTiles,
+            regionalPackBBox = packBBox,
+            theme = theme,
+            relief = false,
+        )
+        val styleBuilder = Cartography35Assets.attachPatterns(
+            Style.Builder().fromJson(styleJson),
+            patterns,
+        )
+        val loaded = suspendCancellableCoroutine<Style> { cont ->
+            active.setStyle(styleBuilder) { loadedStyle ->
+                if (cont.isActive) {
+                    cont.resume(loadedStyle)
+                }
             }
         }
-        onDispose { valid = false }
+        // INVARIANT (R2-01): Keep solid fog mask + cloud layers visible with 0 holes until off-main-thread union is ready;
+        // hide only facet/frontier/mist accent layers until computed strictly from snapshot.maskedHexIds.
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
+            ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
+            ?.setProperties(PropertyFactory.visibility("none"))
+        loaded.addSource(GeoJsonSource("postcard-route-src", trackGeoJson))
+        loaded.addLayer(
+            LineLayer("postcard-route-casing", "postcard-route-src").withProperties(
+                PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
+                PropertyFactory.lineWidth(9.0f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            ),
+        )
+        loaded.addLayer(
+            LineLayer("postcard-route-line", "postcard-route-src").withProperties(
+                PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
+                PropertyFactory.lineWidth(5.5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            ),
+        )
+        style = loaded
     }
 
     LaunchedEffect(style, snapshot.maskedHexIds, maskedPrivacyZones) {
@@ -2164,6 +2178,9 @@ private fun PostcardLiveMapLibreSnapshot(
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
             ?.setGeoJson(fogResult?.third ?: emptyFc)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(accentVisProp)
