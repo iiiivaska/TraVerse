@@ -243,14 +243,14 @@
       },
       "fog": {
         "alabaster": {
-          "$value": "#DDE6F27A",
+          "$value": "#D8E4F438",
           "$type": "color",
-          "$description": "Alabaster airy cloud-veil Frontier base overlay at 48% opacity"
+          "$description": "Alabaster airy Rayleigh sky mist Frontier Veil base overlay at 22% opacity"
         },
         "obsidian": {
-          "$value": "#0509148A",
+          "$value": "#0509145C",
           "$type": "color",
-          "$description": "Obsidian nocturnal airy cloud-veil Frontier base overlay at 54% opacity"
+          "$description": "Obsidian nocturnal airy Frontier Veil base overlay at 36% opacity"
         },
         "sunlight": {
           "$value": "#D5DCE694",

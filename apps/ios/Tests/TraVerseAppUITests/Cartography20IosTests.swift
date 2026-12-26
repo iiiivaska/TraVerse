@@ -357,9 +357,9 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: alpine), alpine.mapFog.fog.alpha, accuracy: 0.001)
         XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: obsidian), obsidian.mapFog.fog.alpha, accuracy: 0.001)
         XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: sunlight), sunlight.mapFog.fog.alpha, accuracy: 0.001)
-        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: alabaster), 0.478, accuracy: 0.01)
-        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: alpine), 0.459, accuracy: 0.01)
-        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: obsidian), 0.541, accuracy: 0.01)
+        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: alabaster), 0.220, accuracy: 0.01)
+        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: alpine), 0.212, accuracy: 0.01)
+        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: obsidian), 0.361, accuracy: 0.01)
         XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: sunlight), 0.58, accuracy: 0.01)
 
         XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeOpacity(for: alabaster), alabaster.mapFog.frontierStroke.alpha, accuracy: 0.001)

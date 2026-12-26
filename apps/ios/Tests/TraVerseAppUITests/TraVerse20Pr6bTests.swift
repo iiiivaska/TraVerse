@@ -645,7 +645,7 @@ final class TraVerse20Pr6bTests: XCTestCase {
         let disjoint = FogUnionContourBuilder.build(cells: twoClusters)
         XCTAssertEqual(disjoint.revealedHoles.count, 2)
 
-        // 4. Cartography 3.5 airy Frontier Veil fog opacities (Alabaster 48%, Alpine 46%, Obsidian 54%, Sunlight 58%)
+        // 4. Cartography 3.5+ airy Rayleigh Frontier Veil fog opacities (Alabaster 22%, Alpine 21%, Obsidian 36%, Sunlight 58%)
         let alabasterTheme = TvTheme.resolve(preset: .alabaster, mode: .atlasLight)
         let alpineTheme = TvTheme.resolve(preset: .alpine, mode: .atlasLight)
         let obsidianTheme = TvTheme.resolve(preset: .obsidian, mode: .atlasDark)
@@ -658,9 +658,9 @@ final class TraVerse20Pr6bTests: XCTestCase {
         XCTAssertEqual(alpineAlpha, alpineTheme.mapFog.fog.alpha, accuracy: 0.001)
         XCTAssertEqual(obsidianAlpha, obsidianTheme.mapFog.fog.alpha, accuracy: 0.001)
         XCTAssertEqual(sunlightAlpha, sunlightTheme.mapFog.fog.alpha, accuracy: 0.001)
-        XCTAssertEqual(alabasterAlpha, 0.478, accuracy: 0.01)
-        XCTAssertEqual(alpineAlpha, 0.459, accuracy: 0.01)
-        XCTAssertEqual(obsidianAlpha, 0.541, accuracy: 0.01)
+        XCTAssertEqual(alabasterAlpha, 0.220, accuracy: 0.01)
+        XCTAssertEqual(alpineAlpha, 0.212, accuracy: 0.01)
+        XCTAssertEqual(obsidianAlpha, 0.361, accuracy: 0.01)
         XCTAssertEqual(sunlightAlpha, 0.58, accuracy: 0.01)
 
         // 5. Onboarding Step 1 (.coldStartFog) hides user location puck

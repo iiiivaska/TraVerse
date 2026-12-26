@@ -1135,11 +1135,11 @@ data class TvTheme(
                     Color(0x7A8D99AEL).value.toLong(), // mapContour
                     Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
-                    Color(0x7ADDE6F2L).value.toLong(), // mapFog
-                    Color(0x4DFFFFFFL).value.toLong(), // mapFogCloudMacro
-                    Color(0x38FFFFFFL).value.toLong(), // mapFogCloudRim
-                    Color(0x2EF4F8FDL).value.toLong(), // mapFogCloudWisp
-                    Color(0x7ADDE6F2L).value.toLong(), // mapFogFill
+                    Color(0x38D8E4F4L).value.toLong(), // mapFog
+                    Color(0xF5FFFFFFL).value.toLong(), // mapFogCloudMacro
+                    Color(0x57FFFFFFL).value.toLong(), // mapFogCloudRim
+                    Color(0xB8F4F8FDL).value.toLong(), // mapFogCloudWisp
+                    Color(0x38D8E4F4L).value.toLong(), // mapFogFill
                     Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
                     Color(0x24E05A22L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFB8D8BDL).value.toLong(), // mapForest
@@ -1218,10 +1218,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x7ADDE6F2L).value.toLong(), // fog
-                    Color(0x4DFFFFFFL).value.toLong(), // fogCloudMacro
-                    Color(0x2EF4F8FDL).value.toLong(), // fogCloudWisp
-                    Color(0x38FFFFFFL).value.toLong(), // fogCloudRim
+                    Color(0x38D8E4F4L).value.toLong(), // fog
+                    Color(0xF5FFFFFFL).value.toLong(), // fogCloudMacro
+                    Color(0xB8F4F8FDL).value.toLong(), // fogCloudWisp
+                    Color(0x57FFFFFFL).value.toLong(), // fogCloudRim
                     Color(0x24E05A22L).value.toLong(), // fogFrontierBloom
                     Color(0x290E7A55L).value.toLong(), // privacyZone
                     Color(0xFF0052E6L).value.toLong(), // routeHighlight
@@ -1282,8 +1282,8 @@ data class TvTheme(
                     Color(0xFFFFFFFFL).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#DDE6F27A", // fogHex
-                    "#DDE6F2", // fogHexRgb
+                    "#D8E4F438", // fogHex
+                    "#D8E4F4", // fogHexRgb
                     "#FFFFFF", // fogCloudMacro
                     "#F4F8FD", // fogCloudWisp
                     "#FFFFFF", // fogCloudRim
@@ -1345,10 +1345,10 @@ data class TvTheme(
                     "#FFFFFF", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.478431f, // fogAlpha
-                    0.301961f, // fogCloudMacroAlpha
-                    0.180392f, // fogCloudWispAlpha
-                    0.219608f, // fogCloudRimAlpha
+                    0.219608f, // fogAlpha
+                    0.960784f, // fogCloudMacroAlpha
+                    0.721569f, // fogCloudWispAlpha
+                    0.341176f, // fogCloudRimAlpha
                     0.141176f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.219608f, // forestOutlineAlpha
@@ -1479,11 +1479,11 @@ data class TvTheme(
                     Color(0x8C334563L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
-                    Color(0x8A050914L).value.toLong(), // mapFog
-                    Color(0x3D1E2C4AL).value.toLong(), // mapFogCloudMacro
-                    Color(0x4216233DL).value.toLong(), // mapFogCloudRim
-                    Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
-                    Color(0x8A050914L).value.toLong(), // mapFogFill
+                    Color(0x5C050914L).value.toLong(), // mapFog
+                    Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
+                    Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
@@ -1562,10 +1562,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x8A050914L).value.toLong(), // fog
-                    Color(0x3D1E2C4AL).value.toLong(), // fogCloudMacro
-                    Color(0x242E426BL).value.toLong(), // fogCloudWisp
-                    Color(0x4216233DL).value.toLong(), // fogCloudRim
+                    Color(0x5C050914L).value.toLong(), // fog
+                    Color(0xED7492C4L).value.toLong(), // fogCloudMacro
+                    Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
+                    Color(0x5246618FL).value.toLong(), // fogCloudRim
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -1626,11 +1626,11 @@ data class TvTheme(
                     Color(0xFF090B10L).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#0509148A", // fogHex
+                    "#0509145C", // fogHex
                     "#050914", // fogHexRgb
-                    "#1E2C4A", // fogCloudMacro
-                    "#2E426B", // fogCloudWisp
-                    "#16233D", // fogCloudRim
+                    "#7492C4", // fogCloudMacro
+                    "#5272A8", // fogCloudWisp
+                    "#46618F", // fogCloudRim
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -1689,10 +1689,10 @@ data class TvTheme(
                     "#090B10", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.541176f, // fogAlpha
-                    0.239216f, // fogCloudMacroAlpha
-                    0.141176f, // fogCloudWispAlpha
-                    0.258824f, // fogCloudRimAlpha
+                    0.360784f, // fogAlpha
+                    0.929412f, // fogCloudMacroAlpha
+                    0.678431f, // fogCloudWispAlpha
+                    0.321569f, // fogCloudRimAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -2167,11 +2167,11 @@ data class TvTheme(
                     Color(0x7A8D99AEL).value.toLong(), // mapContour
                     Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
-                    Color(0x7ADDE6F2L).value.toLong(), // mapFog
-                    Color(0x4DFFFFFFL).value.toLong(), // mapFogCloudMacro
-                    Color(0x38FFFFFFL).value.toLong(), // mapFogCloudRim
-                    Color(0x2EF4F8FDL).value.toLong(), // mapFogCloudWisp
-                    Color(0x7ADDE6F2L).value.toLong(), // mapFogFill
+                    Color(0x38D8E4F4L).value.toLong(), // mapFog
+                    Color(0xF5FFFFFFL).value.toLong(), // mapFogCloudMacro
+                    Color(0x57FFFFFFL).value.toLong(), // mapFogCloudRim
+                    Color(0xB8F4F8FDL).value.toLong(), // mapFogCloudWisp
+                    Color(0x38D8E4F4L).value.toLong(), // mapFogFill
                     Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
                     Color(0x24E05A22L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFB8D8BDL).value.toLong(), // mapForest
@@ -2250,10 +2250,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x7ADDE6F2L).value.toLong(), // fog
-                    Color(0x4DFFFFFFL).value.toLong(), // fogCloudMacro
-                    Color(0x2EF4F8FDL).value.toLong(), // fogCloudWisp
-                    Color(0x38FFFFFFL).value.toLong(), // fogCloudRim
+                    Color(0x38D8E4F4L).value.toLong(), // fog
+                    Color(0xF5FFFFFFL).value.toLong(), // fogCloudMacro
+                    Color(0xB8F4F8FDL).value.toLong(), // fogCloudWisp
+                    Color(0x57FFFFFFL).value.toLong(), // fogCloudRim
                     Color(0x24E05A22L).value.toLong(), // fogFrontierBloom
                     Color(0x290E7A55L).value.toLong(), // privacyZone
                     Color(0xFF0052E6L).value.toLong(), // routeHighlight
@@ -2314,8 +2314,8 @@ data class TvTheme(
                     Color(0xFFFFFFFFL).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#DDE6F27A", // fogHex
-                    "#DDE6F2", // fogHexRgb
+                    "#D8E4F438", // fogHex
+                    "#D8E4F4", // fogHexRgb
                     "#FFFFFF", // fogCloudMacro
                     "#F4F8FD", // fogCloudWisp
                     "#FFFFFF", // fogCloudRim
@@ -2377,10 +2377,10 @@ data class TvTheme(
                     "#FFFFFF", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.478431f, // fogAlpha
-                    0.301961f, // fogCloudMacroAlpha
-                    0.180392f, // fogCloudWispAlpha
-                    0.219608f, // fogCloudRimAlpha
+                    0.219608f, // fogAlpha
+                    0.960784f, // fogCloudMacroAlpha
+                    0.721569f, // fogCloudWispAlpha
+                    0.341176f, // fogCloudRimAlpha
                     0.141176f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.219608f, // forestOutlineAlpha
@@ -2511,11 +2511,11 @@ data class TvTheme(
                     Color(0x8C334563L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
-                    Color(0x8A050914L).value.toLong(), // mapFog
-                    Color(0x3D1E2C4AL).value.toLong(), // mapFogCloudMacro
-                    Color(0x4216233DL).value.toLong(), // mapFogCloudRim
-                    Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
-                    Color(0x8A050914L).value.toLong(), // mapFogFill
+                    Color(0x5C050914L).value.toLong(), // mapFog
+                    Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
+                    Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
@@ -2594,10 +2594,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x8A050914L).value.toLong(), // fog
-                    Color(0x3D1E2C4AL).value.toLong(), // fogCloudMacro
-                    Color(0x242E426BL).value.toLong(), // fogCloudWisp
-                    Color(0x4216233DL).value.toLong(), // fogCloudRim
+                    Color(0x5C050914L).value.toLong(), // fog
+                    Color(0xED7492C4L).value.toLong(), // fogCloudMacro
+                    Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
+                    Color(0x5246618FL).value.toLong(), // fogCloudRim
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -2658,11 +2658,11 @@ data class TvTheme(
                     Color(0xFF090B10L).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#0509148A", // fogHex
+                    "#0509145C", // fogHex
                     "#050914", // fogHexRgb
-                    "#1E2C4A", // fogCloudMacro
-                    "#2E426B", // fogCloudWisp
-                    "#16233D", // fogCloudRim
+                    "#7492C4", // fogCloudMacro
+                    "#5272A8", // fogCloudWisp
+                    "#46618F", // fogCloudRim
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -2721,10 +2721,10 @@ data class TvTheme(
                     "#090B10", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.541176f, // fogAlpha
-                    0.239216f, // fogCloudMacroAlpha
-                    0.141176f, // fogCloudWispAlpha
-                    0.258824f, // fogCloudRimAlpha
+                    0.360784f, // fogAlpha
+                    0.929412f, // fogCloudMacroAlpha
+                    0.678431f, // fogCloudWispAlpha
+                    0.321569f, // fogCloudRimAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -3199,11 +3199,11 @@ data class TvTheme(
                     Color(0x947B8E82L).value.toLong(), // mapContour
                     Color(0xFF0B7553L).value.toLong(), // mapCorridorStroke
                     Color(0xF20B7553L).value.toLong(), // mapCycleway
-                    Color(0x75DAE3DBL).value.toLong(), // mapFog
-                    Color(0x47FCFDF8L).value.toLong(), // mapFogCloudMacro
-                    Color(0x33F7FAF5L).value.toLong(), // mapFogCloudRim
-                    Color(0x29F0F5EEL).value.toLong(), // mapFogCloudWisp
-                    Color(0x75DAE3DBL).value.toLong(), // mapFogFill
+                    Color(0x36D6E2D9L).value.toLong(), // mapFog
+                    Color(0xF2FFFDF7L).value.toLong(), // mapFogCloudMacro
+                    Color(0x52F7FAF5L).value.toLong(), // mapFogCloudRim
+                    Color(0xB3F0F5EEL).value.toLong(), // mapFogCloudWisp
+                    Color(0x36D6E2D9L).value.toLong(), // mapFogFill
                     Color(0xE0C85A17L).value.toLong(), // mapFogFrontier
                     Color(0x29D46522L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFA6CBA3L).value.toLong(), // mapForest
@@ -3282,10 +3282,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x75DAE3DBL).value.toLong(), // fog
-                    Color(0x47FCFDF8L).value.toLong(), // fogCloudMacro
-                    Color(0x29F0F5EEL).value.toLong(), // fogCloudWisp
-                    Color(0x33F7FAF5L).value.toLong(), // fogCloudRim
+                    Color(0x36D6E2D9L).value.toLong(), // fog
+                    Color(0xF2FFFDF7L).value.toLong(), // fogCloudMacro
+                    Color(0xB3F0F5EEL).value.toLong(), // fogCloudWisp
+                    Color(0x52F7FAF5L).value.toLong(), // fogCloudRim
                     Color(0x29D46522L).value.toLong(), // fogFrontierBloom
                     Color(0x290B7553L).value.toLong(), // privacyZone
                     Color(0xFF0B7553L).value.toLong(), // routeHighlight
@@ -3346,9 +3346,9 @@ data class TvTheme(
                     Color(0xFFFAFBF9L).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#DAE3DB75", // fogHex
-                    "#DAE3DB", // fogHexRgb
-                    "#FCFDF8", // fogCloudMacro
+                    "#D6E2D936", // fogHex
+                    "#D6E2D9", // fogHexRgb
+                    "#FFFDF7", // fogCloudMacro
                     "#F0F5EE", // fogCloudWisp
                     "#F7FAF5", // fogCloudRim
                     "#D46522", // fogFrontierBloom
@@ -3409,10 +3409,10 @@ data class TvTheme(
                     "#FAFBF9", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.458824f, // fogAlpha
-                    0.278431f, // fogCloudMacroAlpha
-                    0.160784f, // fogCloudWispAlpha
-                    0.200000f, // fogCloudRimAlpha
+                    0.211765f, // fogAlpha
+                    0.949020f, // fogCloudMacroAlpha
+                    0.701961f, // fogCloudWispAlpha
+                    0.321569f, // fogCloudRimAlpha
                     0.160784f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -3543,11 +3543,11 @@ data class TvTheme(
                     Color(0x8C334563L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
-                    Color(0x8A050914L).value.toLong(), // mapFog
-                    Color(0x3D1E2C4AL).value.toLong(), // mapFogCloudMacro
-                    Color(0x4216233DL).value.toLong(), // mapFogCloudRim
-                    Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
-                    Color(0x8A050914L).value.toLong(), // mapFogFill
+                    Color(0x5C050914L).value.toLong(), // mapFog
+                    Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
+                    Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
@@ -3626,10 +3626,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x8A050914L).value.toLong(), // fog
-                    Color(0x3D1E2C4AL).value.toLong(), // fogCloudMacro
-                    Color(0x242E426BL).value.toLong(), // fogCloudWisp
-                    Color(0x4216233DL).value.toLong(), // fogCloudRim
+                    Color(0x5C050914L).value.toLong(), // fog
+                    Color(0xED7492C4L).value.toLong(), // fogCloudMacro
+                    Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
+                    Color(0x5246618FL).value.toLong(), // fogCloudRim
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -3690,11 +3690,11 @@ data class TvTheme(
                     Color(0xFF090B10L).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#0509148A", // fogHex
+                    "#0509145C", // fogHex
                     "#050914", // fogHexRgb
-                    "#1E2C4A", // fogCloudMacro
-                    "#2E426B", // fogCloudWisp
-                    "#16233D", // fogCloudRim
+                    "#7492C4", // fogCloudMacro
+                    "#5272A8", // fogCloudWisp
+                    "#46618F", // fogCloudRim
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -3753,10 +3753,10 @@ data class TvTheme(
                     "#090B10", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.541176f, // fogAlpha
-                    0.239216f, // fogCloudMacroAlpha
-                    0.141176f, // fogCloudWispAlpha
-                    0.258824f, // fogCloudRimAlpha
+                    0.360784f, // fogAlpha
+                    0.929412f, // fogCloudMacroAlpha
+                    0.678431f, // fogCloudWispAlpha
+                    0.321569f, // fogCloudRimAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -4231,11 +4231,11 @@ data class TvTheme(
                     Color(0x7A8D99AEL).value.toLong(), // mapContour
                     Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
-                    Color(0x7ADDE6F2L).value.toLong(), // mapFog
-                    Color(0x4DFFFFFFL).value.toLong(), // mapFogCloudMacro
-                    Color(0x38FFFFFFL).value.toLong(), // mapFogCloudRim
-                    Color(0x2EF4F8FDL).value.toLong(), // mapFogCloudWisp
-                    Color(0x7ADDE6F2L).value.toLong(), // mapFogFill
+                    Color(0x38D8E4F4L).value.toLong(), // mapFog
+                    Color(0xF5FFFFFFL).value.toLong(), // mapFogCloudMacro
+                    Color(0x57FFFFFFL).value.toLong(), // mapFogCloudRim
+                    Color(0xB8F4F8FDL).value.toLong(), // mapFogCloudWisp
+                    Color(0x38D8E4F4L).value.toLong(), // mapFogFill
                     Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
                     Color(0x24E05A22L).value.toLong(), // mapFogFrontierBloom
                     Color(0xFFB8D8BDL).value.toLong(), // mapForest
@@ -4314,10 +4314,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x7ADDE6F2L).value.toLong(), // fog
-                    Color(0x4DFFFFFFL).value.toLong(), // fogCloudMacro
-                    Color(0x2EF4F8FDL).value.toLong(), // fogCloudWisp
-                    Color(0x38FFFFFFL).value.toLong(), // fogCloudRim
+                    Color(0x38D8E4F4L).value.toLong(), // fog
+                    Color(0xF5FFFFFFL).value.toLong(), // fogCloudMacro
+                    Color(0xB8F4F8FDL).value.toLong(), // fogCloudWisp
+                    Color(0x57FFFFFFL).value.toLong(), // fogCloudRim
                     Color(0x24E05A22L).value.toLong(), // fogFrontierBloom
                     Color(0x290E7A55L).value.toLong(), // privacyZone
                     Color(0xFF0052E6L).value.toLong(), // routeHighlight
@@ -4378,8 +4378,8 @@ data class TvTheme(
                     Color(0xFFFFFFFFL).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#DDE6F27A", // fogHex
-                    "#DDE6F2", // fogHexRgb
+                    "#D8E4F438", // fogHex
+                    "#D8E4F4", // fogHexRgb
                     "#FFFFFF", // fogCloudMacro
                     "#F4F8FD", // fogCloudWisp
                     "#FFFFFF", // fogCloudRim
@@ -4441,10 +4441,10 @@ data class TvTheme(
                     "#FFFFFF", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.478431f, // fogAlpha
-                    0.301961f, // fogCloudMacroAlpha
-                    0.180392f, // fogCloudWispAlpha
-                    0.219608f, // fogCloudRimAlpha
+                    0.219608f, // fogAlpha
+                    0.960784f, // fogCloudMacroAlpha
+                    0.721569f, // fogCloudWispAlpha
+                    0.341176f, // fogCloudRimAlpha
                     0.141176f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.219608f, // forestOutlineAlpha
@@ -4575,11 +4575,11 @@ data class TvTheme(
                     Color(0x8C334563L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
-                    Color(0x8A050914L).value.toLong(), // mapFog
-                    Color(0x3D1E2C4AL).value.toLong(), // mapFogCloudMacro
-                    Color(0x4216233DL).value.toLong(), // mapFogCloudRim
-                    Color(0x242E426BL).value.toLong(), // mapFogCloudWisp
-                    Color(0x8A050914L).value.toLong(), // mapFogFill
+                    Color(0x5C050914L).value.toLong(), // mapFog
+                    Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
+                    Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
                     Color(0x332DD4BFL).value.toLong(), // mapFogFrontierBloom
                     Color(0xFF0D1F1AL).value.toLong(), // mapForest
@@ -4658,10 +4658,10 @@ data class TvTheme(
             ),
             mapFog = TvMapFogTokens(
                 packedColors = longArrayOf(
-                    Color(0x8A050914L).value.toLong(), // fog
-                    Color(0x3D1E2C4AL).value.toLong(), // fogCloudMacro
-                    Color(0x242E426BL).value.toLong(), // fogCloudWisp
-                    Color(0x4216233DL).value.toLong(), // fogCloudRim
+                    Color(0x5C050914L).value.toLong(), // fog
+                    Color(0xED7492C4L).value.toLong(), // fogCloudMacro
+                    Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
+                    Color(0x5246618FL).value.toLong(), // fogCloudRim
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -4722,11 +4722,11 @@ data class TvTheme(
                     Color(0xFF090B10L).value.toLong(), // pinBorder
                 ),
                 hexStrings = arrayOf(
-                    "#0509148A", // fogHex
+                    "#0509145C", // fogHex
                     "#050914", // fogHexRgb
-                    "#1E2C4A", // fogCloudMacro
-                    "#2E426B", // fogCloudWisp
-                    "#16233D", // fogCloudRim
+                    "#7492C4", // fogCloudMacro
+                    "#5272A8", // fogCloudWisp
+                    "#46618F", // fogCloudRim
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -4785,10 +4785,10 @@ data class TvTheme(
                     "#090B10", // pinBorder
                 ),
                 alphas = floatArrayOf(
-                    0.541176f, // fogAlpha
-                    0.239216f, // fogCloudMacroAlpha
-                    0.141176f, // fogCloudWispAlpha
-                    0.258824f, // fogCloudRimAlpha
+                    0.360784f, // fogAlpha
+                    0.929412f, // fogCloudMacroAlpha
+                    0.678431f, // fogCloudWispAlpha
+                    0.321569f, // fogCloudRimAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
