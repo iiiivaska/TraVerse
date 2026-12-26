@@ -96,6 +96,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
+import com.traverse.app.ui.components.Cartography35Assets
+import com.traverse.app.ui.components.Cartography35PatternSet
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.FogUnionGeometry
@@ -2029,6 +2031,13 @@ private fun PostcardLiveMapLibreSnapshot(
     var style by remember(view) { mutableStateOf<Style?>(null) }
     var fogReady by remember(view) { mutableStateOf(false) }
     var cameraPositioned by remember(view) { mutableStateOf(false) }
+    var cachedPatterns by remember(theme) { mutableStateOf<Cartography35PatternSet?>(null) }
+
+    LaunchedEffect(host, theme) {
+        cachedPatterns = withContext(Dispatchers.Default) {
+            Cartography35Assets.getOrBuildPatternSet(host.graph.nativeFogPrepBridge, theme)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
@@ -2095,12 +2104,21 @@ private fun PostcardLiveMapLibreSnapshot(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
-                // INVARIANT (R2-01): Keep solid fog mask visible with 0 holes until off-main-thread union is ready;
-                // hide only facet/frontier accent layers until computed strictly from snapshot.maskedHexIds.
+                val patterns = cachedPatterns
+                    ?: Cartography35Assets.getOrBuildPatternSet(host.graph.nativeFogPrepBridge, theme)
+                Cartography35Assets.registerPatternsSynchronously(loaded, patterns)
+                // INVARIANT (R2-01): Keep solid fog mask + cloud layers visible with 0 holes until off-main-thread union is ready;
+                // hide only facet/frontier/mist accent layers until computed strictly from snapshot.maskedHexIds.
                 loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
                     ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
                     ?.setProperties(PropertyFactory.visibility("visible"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
+                    ?.setProperties(PropertyFactory.visibility("visible"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
+                    ?.setProperties(PropertyFactory.visibility("visible"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
                     ?.setProperties(PropertyFactory.visibility("none"))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
@@ -2164,6 +2182,9 @@ private fun PostcardLiveMapLibreSnapshot(
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
             ?.setGeoJson(fogResult?.third ?: emptyFc)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(accentVisProp)

@@ -73,6 +73,7 @@ import com.traverse.app.ui.components.OSM_ATTRIBUTION
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseFogStylePolicy
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.app.ui.components.rememberAndroidReduceMotion
 import com.traverse.app.ui.components.strongBorder
@@ -866,6 +867,8 @@ private fun AtlasTimeLapseLiveMapView(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (valid) {
+                    val patterns = Cartography35Assets.getOrBuildPatternSet(graph.nativeFogPrepBridge, theme)
+                    Cartography35Assets.registerPatternsSynchronously(loaded, patterns)
                     style = loaded
                 }
             }

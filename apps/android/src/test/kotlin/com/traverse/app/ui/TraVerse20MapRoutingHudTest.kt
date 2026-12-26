@@ -143,7 +143,13 @@ class TraVerse20MapRoutingHudTest {
             assertEquals(theme.mapFog.routeCasingHex, casing["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
             assertEquals(theme.mapFog.plannedRouteHex, route["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
             assertEquals(theme.mapFog.landHex, byId["ground"]!!["paint"]!!.jsonObject["background-color"]!!.jsonPrimitive.content)
-            assertEquals(theme.mapFog.buildingHex, byId["buildings-3d"]!!["paint"]!!.jsonObject["fill-extrusion-color"]!!.jsonPrimitive.content)
+            val b3dColor = byId["buildings-3d"]!!["paint"]!!.jsonObject["fill-extrusion-color"]!!.toString()
+            assertTrue(
+                b3dColor.contains(theme.mapFog.buildingLowHex) &&
+                    b3dColor.contains(theme.mapFog.buildingMidHex) &&
+                    b3dColor.contains(theme.mapFog.buildingHighHex),
+                "buildings-3d must use 3-tier height-graded color tokens: $b3dColor",
+            )
 
             val casingIdx = ids.indexOf("planned-route-casing")
             val routeIdx = ids.indexOf("planned-route")
@@ -605,9 +611,11 @@ class TraVerse20MapRoutingHudTest {
             assertEquals("asset://glyphs/{fontstack}/{range}.pbf", root["glyphs"]!!.jsonPrimitive.content)
 
             val light = assertNotNull(root["light"]?.jsonObject, "Style must define directional light")
-            assertEquals("viewport", light["anchor"]!!.jsonPrimitive.content)
-            assertEquals(0.34, light["intensity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
-            assertEquals(listOf(1.2, 210.0, 45.0), light["position"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! })
+            assertEquals("map", light["anchor"]!!.jsonPrimitive.content)
+            val expectedLightIntensity = if (theme.mode == TvThemeMode.SunlightHud) 0.0 else 0.38
+            assertEquals(expectedLightIntensity, light["intensity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(listOf(1.35, 315.0, 38.0), light["position"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! })
+            assertEquals(theme.mapFog.lightSunHex, light["color"]!!.jsonPrimitive.content)
 
             val layers = root["layers"]!!.jsonArray.map { it.jsonObject }
             val byId = layers.associateBy { it["id"]!!.jsonPrimitive.content }
@@ -616,7 +624,7 @@ class TraVerse20MapRoutingHudTest {
             // ZERO muddy fog-hint-* overdraw layers
             assertTrue(ids.none { it.startsWith("fog-hint-") }, "All fog-hint-* layers must be removed")
 
-            // Required landscape, water, 2D/3D buildings, 6-tier roads, rail, cycleways, bridges, labels, fog
+            // Required Cartography 3.5 Z-order: landscape -> botanical -> DEM relief -> sunken water -> 3-tier buildings -> roads & bridge shadows -> facets -> local labels -> 3-layer cloud fog -> mist/bloom/frontier -> macro labels -> routes
             val expectedOrder = listOf(
                 "ground",
                 "overview-places",
@@ -628,10 +636,18 @@ class TraVerse20MapRoutingHudTest {
                 "landcover-sand",
                 "parks",
                 "landcover-wood",
+                "forest-outline",
+                "park-stipple",
+                "dem-terraces-3d",
+                "dem-contours-line",
+                "dem-contours-label",
                 "waterways",
                 "waterways-tunnel",
                 "water",
+                "water-shallow-rim",
+                "water-inner-glow",
                 "water-stroke",
+                "building-shadow",
                 "buildings-2d",
                 "buildings-3d",
                 "tunnel-casing",
@@ -650,8 +666,10 @@ class TraVerse20MapRoutingHudTest {
                 "road-motorway",
                 "cycleway-casing",
                 "cycleways",
+                "bridge-drop-shadow",
                 "bridge-casing",
                 "bridge-fill",
+                "fog-union-hex-facets",
                 "water-name-line",
                 "water-name-point",
                 "park-label",
@@ -660,7 +678,9 @@ class TraVerse20MapRoutingHudTest {
                 "road-label-secondary",
                 "road-label-primary",
                 "fog-union-mask",
-                "fog-union-hex-facets",
+                "fog-cloud-macro",
+                "fog-cloud-micro",
+                "fog-frontier-mist-outer",
                 "fog-union-frontier-halo",
                 "fog-union-frontier",
                 "place-neighbourhood",
@@ -711,18 +731,23 @@ class TraVerse20MapRoutingHudTest {
                 "path-line must exclude bicycle=designated (got $pathLineFilter)",
             )
 
-            // Every text symbol layer uses Russian-first coalesce and an explicitly bundled Noto Sans font stack
+            // Every OSM text symbol layer uses Russian-first coalesce and an explicitly bundled Noto Sans font stack
             val textSymbolLayers = layers.filter {
                 it["type"]?.jsonPrimitive?.content == "symbol" &&
                     it["layout"]?.jsonObject?.containsKey("text-field") == true
             }
-            assertEquals(11, textSymbolLayers.size, "Expected 11 offline Cyrillic text symbol layers")
+            assertEquals(12, textSymbolLayers.size, "Expected 11 OSM Cyrillic text symbol layers + 1 DEM contour label layer")
             for (sym in textSymbolLayers) {
+                val symId = sym["id"]!!.jsonPrimitive.content
                 val layout = sym["layout"]!!.jsonObject
                 val fonts = layout["text-font"]!!.jsonArray.map { it.jsonPrimitive.content }
-                assertTrue(fonts.isNotEmpty() && fonts.all { it in bundledFonts }, "Invalid text-font on ${sym["id"]}: $fonts")
+                assertTrue(fonts.isNotEmpty() && fonts.all { it in bundledFonts }, "Invalid text-font on $symId: $fonts")
                 val textFieldJson = layout["text-field"]!!.toString()
-                assertEquals("""["coalesce",["get","name:ru"],["get","name"],["get","name:en"]]""", textFieldJson)
+                if (symId == "dem-contours-label") {
+                    assertTrue(textFieldJson.contains(" м"), "dem-contours-label must format Cyrillic meters: $textFieldJson")
+                } else {
+                    assertEquals("""["coalesce",["get","name:ru"],["get","name"],["get","name:en"]]""", textFieldJson)
+                }
             }
 
             // Water labels use water-matched halo (1.8pt width + 0.4pt blur)
@@ -745,11 +770,15 @@ class TraVerse20MapRoutingHudTest {
             assertEquals(minOf(theme.mapFog.roadServiceAlpha, 0.72f).toDouble(), roadServiceOpacity, 0.001)
 
             val b3d = byId["buildings-3d"]!!
-            assertEquals(14.5, b3d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(14.2, b3d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             assertTrue(b3d["filter"]!!.toString().contains("hide_3d"), "buildings-3d must filter out hide_3d == true")
             assertEquals(true, b3d["paint"]!!.jsonObject["fill-extrusion-vertical-gradient"]!!.jsonPrimitive.booleanOrNull)
             assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-base"]!!.toString().contains("render_min_height"))
             assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-height"]!!.toString().contains("180"))
+            val b3dColorExpr = b3d["paint"]!!.jsonObject["fill-extrusion-color"]!!.toString()
+            assertTrue(b3dColorExpr.contains(theme.mapFog.buildingLowHex))
+            assertTrue(b3dColorExpr.contains(theme.mapFog.buildingMidHex))
+            assertTrue(b3dColorExpr.contains(theme.mapFog.buildingHighHex))
 
             // Underground subways & indoor corridors excluded from all road/bridge/tunnel/rail/cycleway layers
             val surfaceRoadIds = listOf(
@@ -787,29 +816,34 @@ class TraVerse20MapRoutingHudTest {
             assertNull(cycleways["paint"]!!.jsonObject["line-dasharray"])
             assertTrue(cycleways["paint"]!!.jsonObject["line-width"]!!.toString().contains("exponential"))
 
-            // TraVerse 3.0 Frontier Veil + dual-pass zoom-interpolated frontier glow & razor edge
+            // Cartography 3.5 Airy 3-Layer Cloud/Mist Fog + Jewel-Cut 120° Miter Frontier
             val fogMaskPaint = byId["fog-union-mask"]!!["paint"]!!.jsonObject
             assertEquals(theme.mapFog.fogHexRgb, fogMaskPaint["fill-color"]!!.jsonPrimitive.content)
             assertEquals(theme.mapFog.fogAlpha.toDouble(), fogMaskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
 
             val haloPaint = byId["fog-union-frontier-halo"]!!["paint"]!!.jsonObject
             assertTrue(haloPaint["line-width"]!!.toString().contains("interpolate"))
-            assertEquals(4.0, haloPaint["line-blur"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(3.5, haloPaint["line-blur"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             val haloOp = haloPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
-            assertTrue(haloOp in 0.18..0.24, "Frontier glow opacity must be in [0.18, 0.24], got $haloOp")
+            val expectedBloomOp = if (theme.mode == TvThemeMode.SunlightHud) 0.0 else theme.mapFog.fogFrontierBloomAlpha.toDouble()
+            assertEquals(expectedBloomOp, haloOp, 0.002)
 
             val frontierPaint = byId["fog-union-frontier"]!!["paint"]!!.jsonObject
             assertEquals(theme.mapFog.frontierStrokeHex, frontierPaint["line-color"]!!.jsonPrimitive.content)
             assertTrue(frontierPaint["line-width"]!!.toString().contains("interpolate"))
             assertEquals(theme.mapFog.frontierStrokeAlpha.toDouble(), frontierPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
 
-            // TraVerse 3.0 Founder Mandate: sharp geometric 120° miter corners + delicate internal hex facet hairlines!
+            // Cartography 3.5 sharp geometric 120° miter corners + zoom-faded internal hex facet hairlines!
             assertEquals("miter", byId["fog-union-frontier"]!!["layout"]!!.jsonObject["line-join"]!!.jsonPrimitive.content)
             assertEquals("miter", byId["fog-union-frontier-halo"]!!["layout"]!!.jsonObject["line-join"]!!.jsonPrimitive.content)
             val facetsLayer = assertNotNull(byId["fog-union-hex-facets"])
             assertEquals("miter", facetsLayer["layout"]!!.jsonObject["line-join"]!!.jsonPrimitive.content)
-            val facetsOp = facetsLayer["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
-            assertTrue(facetsOp in 0.10..0.14, "Internal hex facets opacity must be in [0.10, 0.14], got $facetsOp")
+            if (theme.mode == TvThemeMode.SunlightHud) {
+                assertEquals(0.0, facetsLayer["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            } else {
+                val facetsOpExpr = facetsLayer["paint"]!!.jsonObject["line-opacity"]!!.toString()
+                assertTrue(facetsOpExpr.contains("interpolate") && facetsOpExpr.contains("0.0750"), "Unexpected facet opacity: $facetsOpExpr")
+            }
         }
         assertEquals(4, renderedStyles.size, "All 4 TraVerse 3.0 modes must emit distinct Cartography 3.0 style JSONs")
     }

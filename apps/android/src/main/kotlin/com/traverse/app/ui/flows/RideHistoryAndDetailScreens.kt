@@ -76,6 +76,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.ui.components.Cartography35Assets
+import com.traverse.app.ui.components.Cartography35PatternSet
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.OSM_ATTRIBUTION
@@ -2219,6 +2221,13 @@ internal fun RideDetailLiveMapLibreView(
     }
     var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
     var style by remember(view) { mutableStateOf<Style?>(null) }
+    var cachedPatterns by remember(theme) { mutableStateOf<Cartography35PatternSet?>(null) }
+
+    LaunchedEffect(host, theme) {
+        cachedPatterns = withContext(Dispatchers.Default) {
+            Cartography35Assets.getOrBuildPatternSet(host.graph.nativeFogPrepBridge, theme)
+        }
+    }
 
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
 
@@ -2290,12 +2299,21 @@ internal fun RideDetailLiveMapLibreView(
             )
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (!valid) return@setStyle
-                // INVARIANT (R2-01): Keep solid fog mask visible with 0 holes until off-main-thread union is ready;
-                // hide only facet/frontier accent layers until computed.
+                val patterns = cachedPatterns
+                    ?: Cartography35Assets.getOrBuildPatternSet(host.graph.nativeFogPrepBridge, theme)
+                Cartography35Assets.registerPatternsSynchronously(loaded, patterns)
+                // INVARIANT (R2-01): Keep solid fog mask + cloud layers visible with 0 holes until off-main-thread union is ready;
+                // hide only facet/frontier/mist accent layers until computed.
                 loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
                     ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
                     ?.setProperties(PropertyFactory.visibility("visible"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
+                    ?.setProperties(PropertyFactory.visibility("visible"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
+                    ?.setProperties(PropertyFactory.visibility("visible"))
+                loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
+                    ?.setProperties(PropertyFactory.visibility("none"))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
                     ?.setProperties(PropertyFactory.visibility("none"))
                 loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
@@ -2401,6 +2419,9 @@ internal fun RideDetailLiveMapLibreView(
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
             ?.setGeoJson(fogResult?.third ?: emptyFc)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(accentVisProp)
