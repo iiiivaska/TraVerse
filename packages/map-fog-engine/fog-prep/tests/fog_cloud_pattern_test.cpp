@@ -153,22 +153,20 @@ void test_sunlight_zero_guard() {
 }
 
 struct VolumetricMetrics {
-    double low_alpha_ratio;   // pixels with alpha <= 12 (open sky / wispy edge clearings)
-    double zero_alpha_ratio;  // pixels with alpha == 0
-    double dense_crest_ratio; // pixels with alpha >= 180
-    double shadow_only_ratio; // pixels with 12 <= alpha <= 70 and dark cast-shadow luminance
+    double trough_ratio;         // airy translucent misty troughs (alpha <= 105)
+    double luminous_crown_ratio; // bright billowing cloud crowns (alpha >= 175)
+    size_t dark_pinhole_count;   // hard dark pinhole outliers inside cloud body (alpha >= 140 && luma < 10)
     uint8_t min_a;
     uint8_t max_a;
-    double min_cloud_luma;    // min luminance among dense cloud pixels (alpha >= 160)
-    double max_cloud_luma;    // max luminance among dense cloud pixels (alpha >= 160)
+    double min_cloud_luma;       // min luminance among dense cloud pixels (alpha >= 140)
+    double max_cloud_luma;       // max luminance among dense cloud pixels (alpha >= 140)
 };
 
-VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba, double shadow_luma_ceil) {
+VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba) {
     const size_t n = rgba.size() / 4u;
-    size_t low_a = 0u;
-    size_t zero_a = 0u;
-    size_t dense = 0u;
-    size_t shadow_only = 0u;
+    size_t troughs = 0u;
+    size_t crowns = 0u;
+    size_t dark_pinholes = 0u;
     uint8_t mn = 255u;
     uint8_t mx = 0u;
     double min_luma = 255.0;
@@ -182,30 +180,26 @@ VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba, double sh
         const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         mn = std::min(mn, a);
         mx = std::max(mx, a);
-        if (a == 0u) {
-            ++zero_a;
+        if (a <= 105u) {
+            ++troughs;
         }
-        if (a <= 24u) {
-            ++low_a;
+        if (a >= 175u) {
+            ++crowns;
         }
-        if (a >= 180u) {
-            ++dense;
-        }
-        if (a >= 160u) {
+        if (a >= 140u) {
             min_luma = std::min(min_luma, luma);
             max_luma = std::max(max_luma, luma);
-        }
-        if (a >= 10u && a <= 115u && luma <= shadow_luma_ceil) {
-            ++shadow_only;
+            if (luma < 10.0) {
+                ++dark_pinholes;
+            }
         }
     }
 
     const auto nf = static_cast<double>(n);
     return VolumetricMetrics{
-        static_cast<double>(low_a) / nf,
-        static_cast<double>(zero_a) / nf,
-        static_cast<double>(dense) / nf,
-        static_cast<double>(shadow_only) / nf,
+        static_cast<double>(troughs) / nf,
+        static_cast<double>(crowns) / nf,
+        dark_pinholes,
         mn,
         mx,
         min_luma,
@@ -271,69 +265,70 @@ void test_volumetric_morphology_contrast_seams_and_perf() {
     CHECK(tv_fog_build_cloud_tile_rgba(kLegacyMicroSize, 2026u, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER,
                                        micro_256.data(), micro_256.size()) == TV_FOG_OK);
 
-    // Volumetric morphology & 3D shading contrast assertions
-    const VolumetricMetrics m_ala = analyze_macro_tile(macro_ala, 130.0);
-    const VolumetricMetrics m_alp = analyze_macro_tile(macro_alp, 120.0);
-    const VolumetricMetrics m_obs = analyze_macro_tile(macro_obs, 20.0);
+    // Volumetric sea-of-clouds morphology & silky 3D shading contrast assertions
+    const VolumetricMetrics m_ala = analyze_macro_tile(macro_ala);
+    const VolumetricMetrics m_alp = analyze_macro_tile(macro_alp);
+    const VolumetricMetrics m_obs = analyze_macro_tile(macro_obs);
 
     std::printf(
-        "alabaster 704: lowA=%.1f%% zeroA=%.1f%% dense(>=180)=%.1f%% shadow=%.1f%% alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
-        m_ala.low_alpha_ratio * 100.0, m_ala.zero_alpha_ratio * 100.0,
-        m_ala.dense_crest_ratio * 100.0, m_ala.shadow_only_ratio * 100.0,
+        "alabaster 704: trough(<=105)=%.1f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
+        m_ala.trough_ratio * 100.0, m_ala.luminous_crown_ratio * 100.0, m_ala.dark_pinhole_count,
         m_ala.min_a, m_ala.max_a, m_ala.min_cloud_luma, m_ala.max_cloud_luma);
     std::printf(
-        "alpine    704: lowA=%.1f%% zeroA=%.1f%% dense(>=180)=%.1f%% shadow=%.1f%% alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
-        m_alp.low_alpha_ratio * 100.0, m_alp.zero_alpha_ratio * 100.0,
-        m_alp.dense_crest_ratio * 100.0, m_alp.shadow_only_ratio * 100.0,
+        "alpine    704: trough(<=105)=%.1f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
+        m_alp.trough_ratio * 100.0, m_alp.luminous_crown_ratio * 100.0, m_alp.dark_pinhole_count,
         m_alp.min_a, m_alp.max_a, m_alp.min_cloud_luma, m_alp.max_cloud_luma);
     std::printf(
-        "obsidian  704: lowA=%.1f%% zeroA=%.1f%% dense(>=180)=%.1f%% shadow=%.1f%% alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
-        m_obs.low_alpha_ratio * 100.0, m_obs.zero_alpha_ratio * 100.0,
-        m_obs.dense_crest_ratio * 100.0, m_obs.shadow_only_ratio * 100.0,
+        "obsidian  704: trough(<=105)=%.1f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
+        m_obs.trough_ratio * 100.0, m_obs.luminous_crown_ratio * 100.0, m_obs.dark_pinhole_count,
         m_obs.min_a, m_obs.max_a, m_obs.min_cloud_luma, m_obs.max_cloud_luma);
 
-    // Wide airy clearings (>= 28%), plump dense crests (>= 18%), visible 135-deg SE cast shadow in clearings,
-    // and strong sunlit-crest vs cool-underbelly luminance delta.
-    CHECK(m_ala.low_alpha_ratio >= 0.28);
-    CHECK(m_ala.dense_crest_ratio >= 0.18);
-    CHECK(m_ala.shadow_only_ratio >= 0.015);
-    CHECK(m_ala.min_a == 0u && m_ala.max_a >= 225u && m_ala.max_a <= 246u);
+    // Airy translucent misty troughs (>= 18% with alpha <= 105), bright billowing crowns (>= 22% with alpha >= 175),
+    // 0 hard dark pinhole outliers, and rich sunlit/moonlit crest-vs-underbelly luminance dynamic range.
+    CHECK(m_ala.trough_ratio >= 0.18 && m_ala.luminous_crown_ratio >= 0.22);
+    CHECK(m_ala.dark_pinhole_count == 0u);
+    CHECK(m_ala.min_a >= 30u && m_ala.min_a <= 60u && m_ala.max_a >= 220u && m_ala.max_a <= 245u);
     CHECK(m_ala.max_cloud_luma - m_ala.min_cloud_luma >= 35.0);
 
-    CHECK(m_alp.low_alpha_ratio >= 0.28);
-    CHECK(m_alp.dense_crest_ratio >= 0.18);
-    CHECK(m_alp.shadow_only_ratio >= 0.015);
-    CHECK(m_alp.min_a == 0u && m_alp.max_a >= 220u && m_alp.max_a <= 245u);
+    CHECK(m_alp.trough_ratio >= 0.18 && m_alp.luminous_crown_ratio >= 0.22);
+    CHECK(m_alp.dark_pinhole_count == 0u);
+    CHECK(m_alp.min_a >= 30u && m_alp.min_a <= 60u && m_alp.max_a >= 218u && m_alp.max_a <= 242u);
     CHECK(m_alp.max_cloud_luma - m_alp.min_cloud_luma >= 40.0);
 
-    CHECK(m_obs.low_alpha_ratio >= 0.28);
-    CHECK(m_obs.dense_crest_ratio >= 0.18);
-    CHECK(m_obs.shadow_only_ratio >= 0.015);
-    CHECK(m_obs.min_a == 0u && m_obs.max_a >= 210u && m_obs.max_a <= 242u);
+    CHECK(m_obs.trough_ratio >= 0.18 && m_obs.luminous_crown_ratio >= 0.22);
+    CHECK(m_obs.dark_pinhole_count == 0u);
+    CHECK(m_obs.min_a >= 32u && m_obs.min_a <= 65u && m_obs.max_a >= 210u && m_obs.max_a <= 240u);
     CHECK(m_obs.max_cloud_luma - m_obs.min_cloud_luma >= 45.0);
 
-    // Micro cloud alpha bounds & zero ground cast shadow
-    auto alpha_minmax = [](const std::vector<uint8_t>& buf) {
+    // Micro cloud alpha bounds & sweeping high-altitude wisp coverage (zero ground cast shadow)
+    auto alpha_stats = [](const std::vector<uint8_t>& buf) {
         uint8_t mn = 255u;
         uint8_t mx = 0u;
-        for (size_t i = 3u; i < buf.size(); i += 4u) {
-            mn = std::min(mn, buf[i]);
-            mx = std::max(mx, buf[i]);
+        size_t active = 0u;
+        const size_t n = buf.size() / 4u;
+        for (size_t i = 0u; i < n; ++i) {
+            const uint8_t a = buf[i * 4u + 3u];
+            mn = std::min(mn, a);
+            mx = std::max(mx, a);
+            if (a >= 10u) {
+                ++active;
+            }
         }
-        return std::pair<uint8_t, uint8_t>{mn, mx};
+        return std::tuple<uint8_t, uint8_t, double>{mn, mx, static_cast<double>(active) / static_cast<double>(n)};
     };
-    const auto [micro_ala_min, micro_ala_max] = alpha_minmax(micro_ala);
-    const auto [micro_obs_min, micro_obs_max] = alpha_minmax(micro_obs);
-    std::printf("micro 448 alpha: alabaster=[%u..%u], obsidian=[%u..%u]\n",
-                micro_ala_min, micro_ala_max, micro_obs_min, micro_obs_max);
-    CHECK(micro_ala_min == 0u && micro_ala_max >= 55u && micro_ala_max <= 94u);
-    CHECK(micro_obs_min == 0u && micro_obs_max >= 40u && micro_obs_max <= 74u);
+    const auto [micro_ala_min, micro_ala_max, micro_ala_cov] = alpha_stats(micro_ala);
+    const auto [micro_obs_min, micro_obs_max, micro_obs_cov] = alpha_stats(micro_obs);
+    std::printf("micro 448: alabaster=[%u..%u cov=%.1f%%], obsidian=[%u..%u cov=%.1f%%]\n",
+                micro_ala_min, micro_ala_max, micro_ala_cov * 100.0,
+                micro_obs_min, micro_obs_max, micro_obs_cov * 100.0);
+    CHECK(micro_ala_min == 0u && micro_ala_max >= 95u && micro_ala_max <= 122u && micro_ala_cov >= 0.30);
+    CHECK(micro_obs_min == 0u && micro_obs_max >= 75u && micro_obs_max <= 102u && micro_obs_cov >= 0.30);
 
     // Botanical stipple 64x64 unchanged: alpha 4..6% (~10..15 / 255)
     CHECK(tv_fog_build_stipple_tile_rgba(kStippleSize, 2026u, TV_FOG_THEME_ALPINE,
                                          stipple_alp.data(), stipple_alp.size()) == TV_FOG_OK);
-    const auto [stip_min_a, stip_max_a] = alpha_minmax(stipple_alp);
-    std::printf("stipple 64x64 alpha: [%u..%u]\n", stip_min_a, stip_max_a);
+    const auto [stip_min_a, stip_max_a, stip_cov] = alpha_stats(stipple_alp);
+    std::printf("stipple 64x64 alpha: [%u..%u, cov=%.1f%%]\n", stip_min_a, stip_max_a, stip_cov * 100.0);
     CHECK(stip_min_a >= 10u && stip_max_a <= 16u && stip_max_a > stip_min_a);
 
     // Exact Torus T^2 seam continuity verification across 704, 448, 512, 256, 64
