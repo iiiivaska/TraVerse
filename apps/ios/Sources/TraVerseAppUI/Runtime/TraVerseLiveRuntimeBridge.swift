@@ -1055,6 +1055,11 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     @MainActor
     public func attach(store: TraVerseUiStore) {
         lock.withLock { self.store = store }
+        if store.onLoadSmartGarageHealthKitInputs == nil {
+            store.onLoadSmartGarageHealthKitInputs = { [weak self] bikeId in
+                self?.loadSmartGarageHealthKitInputs(forBikeId: bikeId) ?? ([], [])
+            }
+        }
     }
 
     public func makeScreenBundle() -> PresentationScreenBundle {
@@ -2018,6 +2023,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let bikes = (try? persistence.listBikesWithMileageSync()) ?? lock.withLock { cachedBikes }
         let odometerMeters = bikes.first(where: { $0.id == bikeId })?.totalDistanceMeters ?? 0.0
         return (schedules, meta, history, odometerMeters)
+    }
+
+    public func loadSmartGarageHealthKitInputs(
+        forBikeId bikeId: String
+    ) -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+        (try? persistence.smartGarageHealthKitMileageInputsSync(bikeId: bikeId)) ?? ([], [])
     }
 
     @discardableResult

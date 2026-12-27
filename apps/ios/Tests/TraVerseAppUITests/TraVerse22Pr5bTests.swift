@@ -1286,4 +1286,336 @@ final class TraVerse22Pr5bTests: XCTestCase {
         XCTAssertEqual(advPx.g, basePx.g)
         XCTAssertEqual(advPx.b, basePx.b)
     }
+
+    // MARK: - Round 4 Final Surgical Regression Tests (HK In-Memory Wear, Antimeridian ±180°, Overlapping Pro Zones)
+
+    @MainActor
+    func testInMemoryHealthKitMileageAdvancesSmartGarageWearAndAlertWhileMainSqliteStaysBackupEligibleOnly() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv22-hk-garage-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let mainURL = tmpDir.appendingPathComponent("main.sqlite")
+        let storage = try SqliteAtlasMainStore(mainSqliteURL: mainURL)
+        defer { storage.close() }
+
+        let riderId = TraVerseUuidV7Generator.generate()
+        let bikeId = TraVerseUuidV7Generator.generate()
+        let t0: Int64 = 1_710_000_000_000
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Canyon HK Test",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: 0.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: 0.0,
+            padsKmLimit: 1500.0,
+            isDefault: true,
+            createdAtMs: t0
+        ))
+        let schedId = TraVerseUuidV7Generator.generate()
+        try storage.saveMaintenanceScheduleSync(PersistedMaintenanceSchedule(
+            id: schedId,
+            bikeId: bikeId,
+            componentName: "Цепь",
+            intervalMeters: 300_000.0,
+            intervalDays: nil,
+            lastServicedAtMs: t0,
+            lastServicedOdometerMeters: 0.0
+        ))
+        try storage.upsertMaintenanceScheduleMetaSync(PersistedMaintenanceScheduleMeta(
+            scheduleId: schedId,
+            presetKind: MaintenanceComponentPreset.chain.rawValue,
+            notes: nil,
+            lastAlertedCycleToken: nil,
+            createdAtMs: t0
+        ))
+
+        // Native GPS ride after service: 50 km -> persisted in main.sqlite (backup-eligible).
+        let nativeRide = AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: riderId,
+            bikeId: bikeId,
+            title: "Native Ride",
+            startedAtMs: t0 + 3_600_000,
+            endedAtMs: t0 + 7_200_000,
+            distanceMeters: 50_000.0,
+            startH3Res8: 0x8811aa6307fffff,
+            unlockedHexIds: [],
+            res7FilterHexIds: [],
+            sourceProvider: "NATIVE_GPS",
+            integrityFlag: .clean,
+            fixes: []
+        )
+        try storage.saveMainRideSync(record: nativeRide)
+
+        // Superseded native GPS ride: 30 km, same start time as a 30 km HK workout -> must NOT double-count!
+        let supersededMainRide = AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: riderId,
+            bikeId: bikeId,
+            title: "Superseded Ride",
+            startedAtMs: t0 + 10_000_000,
+            endedAtMs: t0 + 13_600_000,
+            distanceMeters: 30_000.0,
+            startH3Res8: 0x8811aa6307fffff,
+            unlockedHexIds: [],
+            res7FilterHexIds: [],
+            sourceProvider: "NATIVE_GPS",
+            integrityFlag: .clean,
+            fixes: []
+        )
+        try storage.saveMainRideSync(record: supersededMainRide)
+
+        // Pure in-memory HealthKit rides:
+        // 1) Pre-service 400 km (endedAtMs <= t0) -> MUST be ignored!
+        // 2) Post-service 190 km -> advances wear!
+        // 3) Post-service 30 km overlapping supersededMainRide within 5 min -> deduplicated to 0 net extra!
+        let hkPre = PersistedRideSummary(
+            id: TraVerseUuidV7Generator.generate(),
+            riderId: riderId,
+            bikeId: bikeId,
+            startedAtMs: t0 - 7_200_000,
+            endedAtMs: t0 - 3_600_000,
+            distanceMeters: 400_000.0,
+            unlockedHexCount: 0,
+            provenance: PersistedRideProvenance(sourceProvider: .appleHealthKit)
+        )
+        let hkPostUnique = PersistedRideSummary(
+            id: TraVerseUuidV7Generator.generate(),
+            riderId: riderId,
+            bikeId: bikeId,
+            startedAtMs: t0 + 20_000_000,
+            endedAtMs: t0 + 25_000_000,
+            distanceMeters: 190_000.0,
+            unlockedHexCount: 0,
+            provenance: PersistedRideProvenance(sourceProvider: .appleHealthKit)
+        )
+        let hkPostDuplicate = PersistedRideSummary(
+            id: TraVerseUuidV7Generator.generate(),
+            riderId: riderId,
+            bikeId: bikeId,
+            startedAtMs: t0 + 10_060_000, // +60s from supersededMainRide (within 5 min dedup window)
+            endedAtMs: t0 + 13_660_000,
+            distanceMeters: 30_000.0,
+            unlockedHexCount: 0,
+            provenance: PersistedRideProvenance(sourceProvider: .appleHealthKit)
+        )
+        let supersededSummary = PersistedRideSummary(
+            id: supersededMainRide.rideId,
+            riderId: riderId,
+            bikeId: bikeId,
+            startedAtMs: supersededMainRide.startedAtMs,
+            endedAtMs: supersededMainRide.endedAtMs,
+            distanceMeters: supersededMainRide.distanceMeters,
+            unlockedHexCount: 0,
+            provenance: PersistedRideProvenance(sourceProvider: .nativeGps)
+        )
+
+        let bikes = try storage.listBikesWithMileageSync()
+        let backupEligibleOdo = try XCTUnwrap(bikes.first(where: { $0.id == bikeId })).totalDistanceMeters
+        XCTAssertEqual(backupEligibleOdo, 80_000.0, accuracy: 0.1, "main.sqlite persisted odometer MUST remain strictly backup-eligible (80 km, 0 HK)")
+
+        let store = TraVerseUiStore(initialRoute: .garageBikeDetail, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.applyGarageBikes(bikes)
+        store.onLoadSmartGarageForBike = { id in
+            let s = (try? storage.listMaintenanceSchedulesSync(bikeId: id)) ?? []
+            let m = (try? storage.listMaintenanceScheduleMetaSync(bikeId: id)) ?? []
+            let h = (try? storage.listMaintenanceHistorySync(bikeId: id)) ?? []
+            return (s, m, h, backupEligibleOdo)
+        }
+        store.onLoadSmartGarageHealthKitInputs = { _ in
+            ([hkPre, hkPostUnique, hkPostDuplicate], [supersededSummary])
+        }
+
+        store.refreshSelectedBikeSmartGarage()
+        let chainStatus = try XCTUnwrap(store.bikeGarage.componentStatuses.first(where: { $0.schedule.id == schedId }))
+        // 80 km backup-eligible + 190 km net post-service HK (pre-service 400 km ignored, 30 km dup subtracted) = 270 km / 300 km -> 10% remaining!
+        XCTAssertEqual(chainStatus.effectiveDistanceSinceServiceMeters, 270_000.0, accuracy: 1.0)
+        XCTAssertEqual(chainStatus.remainingPercent, 10)
+
+        let alert = store.evaluateProactiveMaintenanceAlertIfAllowed(forBikeId: bikeId, stampTokens: false)
+        XCTAssertNotNil(alert, "In-memory HK mileage pushing wear to 10% (<= 15%) MUST trigger proactive maintenance alert")
+        XCTAssertTrue(alert?.contains("Цепь") == true)
+
+        // Verify main.sqlite & backup export remain 100% free of HealthKit mileage/rides (Apple 5.1.3)!
+        let backup = try storage.exportBackupEntriesSync(exportedAtMs: t0 + 30_000_000)
+        let manifest = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(backup["manifest.json"]).utf8)) as? [String: Any])
+        XCTAssertEqual(manifest["includesHealthKitData"] as? Bool, false)
+        XCTAssertFalse((backup["rides.json"] ?? "").contains("APPLE_HEALTHKIT"))
+        let freshOdo = try XCTUnwrap(try storage.listBikesWithMileageSync().first(where: { $0.id == bikeId })).totalDistanceMeters
+        XCTAssertEqual(freshOdo, 80_000.0, accuracy: 0.1)
+    }
+
+    func testAntimeridianCrossingViewportRetainsCellsStraddling180DegreesInSharpHexFogUnion() throws {
+        guard let dylibPath = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"],
+              !dylibPath.isEmpty else {
+            throw XCTSkip("TRAVERSE_NATIVE_CORE_DYLIB not set")
+        }
+        let nativeCore = try DlopenNativeCoreBridge(libraryPath: dylibPath)
+
+        // Antimeridian-crossing raw viewport: minLon = +179.92, maxLon = -179.92 (spans 0.16 deg across ±180°!)
+        let crossingRaw = NativeFogViewportBBox(minLat: 16.45, maxLat: 16.55, minLon: 179.92, maxLon: -179.92)
+        let expanded = FogViewportCoveragePolicy.expandedViewportBounds(
+            minLat: crossingRaw.minLat,
+            maxLat: crossingRaw.maxLat,
+            minLon: crossingRaw.minLon,
+            maxLon: crossingRaw.maxLon
+        )
+        XCTAssertGreaterThan(expanded.minLon, expanded.maxLon, "Expanded antimeridian bounds MUST preserve wrapped minLon > maxLon")
+        XCTAssertTrue(FogViewportCoveragePolicy.containsLongitude(179.999, minLon: expanded.minLon, maxLon: expanded.maxLon))
+        XCTAssertTrue(FogViewportCoveragePolicy.containsLongitude(-179.999, minLon: expanded.minLon, maxLon: expanded.maxLon))
+        XCTAssertFalse(FogViewportCoveragePolicy.containsLongitude(0.0, minLon: expanded.minLon, maxLon: expanded.maxLon))
+
+        // Near-dateline GeoBoundingBox whose expansion wraps past +180° MUST NOT silently invert to [-179.66, +179.44]!
+        let nearDatelineGeo = GeoBoundingBox(minLat: 16.45, maxLat: 16.55, minLon: 179.80, maxLon: 179.98)
+        let safeGeoExpanded = FogViewportCoveragePolicy.expandedBounds(for: nearDatelineGeo)
+        XCTAssertTrue(FogViewportCoveragePolicy.containsLongitude(179.999, minLon: safeGeoExpanded.minLon, maxLon: safeGeoExpanded.maxLon))
+        XCTAssertTrue(FogViewportCoveragePolicy.containsLongitude(-179.999, minLon: safeGeoExpanded.minLon, maxLon: safeGeoExpanded.maxLon))
+
+        let guarded = SharpHexNativeFogUnionRunner.expandedViewportWithGuardBand(rawViewport: crossingRaw)
+        XCTAssertGreaterThan(guarded.minLon, guarded.maxLon)
+        XCTAssertTrue(FogViewportCoveragePolicy.containsLongitude(179.999, minLon: guarded.minLon, maxLon: guarded.maxLon))
+        XCTAssertTrue(FogViewportCoveragePolicy.containsLongitude(-179.999, minLon: guarded.minLon, maxLon: guarded.maxLon))
+
+        // Real H3 cells straddling ±179.999°
+        let eastCell = try nativeCore.latLngToCell(lat: 16.50, lon: 179.999, resolution: 10)
+        let westCell = try nativeCore.latLngToCell(lat: 16.50, lon: -179.999, resolution: 10)
+        let resolved = try nativeCore.batchResolveFogCells([eastCell, westCell])
+        XCTAssertEqual(resolved.count, 2)
+
+        let runner = SharpHexNativeFogUnionRunner()
+        defer { runner.close() }
+        let built = try XCTUnwrap(runner.build(
+            nativeCore: nativeCore,
+            resolvedCells: resolved,
+            privacyCircles: [],
+            visibleBounds: nil,
+            rawViewportBounds: crossingRaw,
+            zoom: 13.0, // Path A (streetDetailMinZoom = 11.0)
+            cellsSignature: 77,
+            privacySignature: 1
+        ))
+        XCTAssertFalse(built.geometry.revealedHoles.isEmpty, "Antimeridian-crossing Path A query MUST retain cells straddling ±180° (0 dropped)")
+    }
+
+    func testOverlappingProPrivacyZonesExcludeFrontierAndActiveDotInOverlapLensWithoutEvenOddParityInversion() throws {
+        // Two overlapping Pro privacy zones 400 m apart, each 500 m radius -> overlap lens at midpoint!
+        let lat = 55.7558
+        let lonA = 37.6173
+        let lonB = 37.6237 // ~400 m east at lat 55.7558
+        let overlapLon = (lonA + lonB) * 0.5
+
+        let zoneA = PersistedPrivacyZone(
+            id: TraVerseUuidV7Generator.generate(),
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: lat,
+            centerLonDeg: lonA,
+            radiusMeters: 500.0,
+            jitterLatDeg: 0.0,
+            jitterLonDeg: 0.0,
+            createdAtMs: 1_700_000_000_000,
+            active: true
+        )
+        let zoneB = PersistedPrivacyZone(
+            id: TraVerseUuidV7Generator.generate(),
+            name: "Офис",
+            kind: "WORK",
+            centerLatDeg: lat,
+            centerLonDeg: lonB,
+            radiusMeters: 500.0,
+            jitterLatDeg: 0.0,
+            jitterLonDeg: 0.0,
+            createdAtMs: 1_700_000_000_000,
+            active: true
+        )
+
+        // Surviving hexes symmetrically north and south of both zones so cameraFrame centers dead-on (lat, overlapLon)!
+        let northHex = H3CellGeometry.latLngToCell(lat: lat + 0.02, lon: overlapLon, resolution: 10) ?? 0x8a11aa6306cffff
+        let southHex = H3CellGeometry.latLngToCell(lat: lat - 0.02, lon: overlapLon, resolution: 10) ?? 0x8a11aa6306dffff
+        let planResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes: [
+                PersistedTimedHexUnlock(hexId: northHex, unlockedAtMs: 1_710_000_000_000),
+                PersistedTimedHexUnlock(hexId: southHex, unlockedAtMs: 1_710_000_100_000),
+            ],
+            rideSummaries: [],
+            activePrivacyZones: [zoneA, zoneB],
+            periodFilter: .allTime,
+            hexCenterResolver: { H3CellGeometry.cellToLatLng($0) },
+            privacyTrimSeed: 1,
+            resolution: .hd720p,
+            totalRideableHexCount: 22_000,
+            cityNameRu: "Москва"
+        )
+        guard case .ready(let plan) = planResult else {
+            return XCTFail("Expected ready plan with 2 overlapping Pro privacy zones")
+        }
+        XCTAssertEqual(plan.effectivePrivacyMasks.count, 2)
+
+        let w = plan.resolution.widthPx
+        let h = plan.resolution.heightPx
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        let sentinelCtx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: bitmapInfo))
+        sentinelCtx.setFillColor(CGColor(colorSpace: cs, components: [0.95, 0.95, 0.95, 1.0])!)
+        sentinelCtx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let backdrop = try XCTUnwrap(sentinelCtx.makeImage())
+
+        // Craft a growth frame whose activeRideHighlightCoord (bright blue dot) sits DIRECTLY inside the overlap lens of zoneA ∩ zoneB!
+        let overlapCoord = RedactedGeoPoint(latDeg: lat, lonDeg: overlapLon)
+        let baseSpec = TimeLapseVideoFrameSpec(
+            frameIndex: 100,
+            presentationTimeNs: 3_333_333_333,
+            phase: .growth,
+            keyframeIndex: 0,
+            revealedHexCount: 1,
+            cumulativeDistanceMeters: 5_000.0,
+            cityPercentTenths: 1,
+            epochTimestampMs: 1_710_000_000_000,
+            activeRideHighlightCoord: nil,
+            contourDirty: false,
+            scaleFactor: 1.0,
+            openingPillAlpha: 0.0,
+            footerFadeAlpha: 0.0
+        )
+        let dotInOverlapSpec = TimeLapseVideoFrameSpec(
+            frameIndex: 100,
+            presentationTimeNs: 3_333_333_333,
+            phase: .growth,
+            keyframeIndex: 0,
+            revealedHexCount: 1,
+            cumulativeDistanceMeters: 5_000.0,
+            cityPercentTenths: 1,
+            epochTimestampMs: 1_710_000_000_000,
+            activeRideHighlightCoord: overlapCoord,
+            contourDirty: false,
+            scaleFactor: 1.0,
+            openingPillAlpha: 0.0,
+            footerFadeAlpha: 0.0
+        )
+
+        let baselineImg = try XCTUnwrap(TimeLapseMp4Exporter.renderFrameImageForTesting(
+            plan: plan, spec: baseSpec, fogGeo: .empty, backdropImage: backdrop, theme: .alabaster
+        ))
+        let overlapImg = try XCTUnwrap(TimeLapseMp4Exporter.renderFrameImageForTesting(
+            plan: plan, spec: dotInOverlapSpec, fogGeo: .empty, backdropImage: backdrop, theme: .alabaster
+        ))
+
+        func sampleRgba(_ img: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+            let pxCtx = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: img.width * 4, space: cs, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)!
+            pxCtx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            let ptr = pxCtx.data!.assumingMemoryBound(to: UInt8.self)
+            let off = (min(max(y, 0), img.height - 1) * img.width + min(max(x, 0), img.width - 1)) * 4
+            return (ptr[off], ptr[off + 1], ptr[off + 2])
+        }
+
+        let pt = plan.cameraFrame.project(latDeg: lat, lonDeg: overlapLon)
+        let basePx = sampleRgba(baselineImg, x: Int(pt.x.rounded()), y: Int(pt.y.rounded()))
+        let overlapPx = sampleRgba(overlapImg, x: Int(pt.x.rounded()), y: Int(pt.y.rounded()))
+        XCTAssertEqual(overlapPx.r, basePx.r, "Overlap lens of 2 Pro privacy zones MUST NOT invert evenOdd parity and leak active-ride dot")
+        XCTAssertEqual(overlapPx.g, basePx.g)
+        XCTAssertEqual(overlapPx.b, basePx.b)
+    }
 }

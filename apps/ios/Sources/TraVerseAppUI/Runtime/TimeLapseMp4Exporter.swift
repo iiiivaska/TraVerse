@@ -1165,13 +1165,11 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
 
         // INVARIANT: ADR-003 §2.5 — post-LOD geometric PrivacyZone mask guarantees pixels inside any active
         // PrivacyZone remain 100% covered by fog at every zoom (z3..z18), even when low-zoom RES7/RES8 stamps expand.
-        let privacyMaskPath: CGMutablePath?
         if !plan.effectivePrivacyMasks.isEmpty {
             let pPath = CGMutablePath()
             for mask in plan.effectivePrivacyMasks {
                 pPath.addEllipse(in: privacyCirclePixelRect(mask: mask, frame: plan.cameraFrame))
             }
-            privacyMaskPath = pPath
 
             ctx.saveGState()
             ctx.addPath(pPath)
@@ -1195,17 +1193,16 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
                 ctx.setAlpha(1.0)
             }
             ctx.restoreGState()
-        } else {
-            privacyMaskPath = nil
         }
 
-        // Clip interior hex facets, frontier strokes, and active-ride highlight OUT of all active PrivacyZones.
+        // Clip interior hex facets, frontier strokes, and active-ride highlight OUT of each active PrivacyZone
+        // individually so overlapping Pro zones intersect cleanly (`fullRect \ E1 ∩ fullRect \ E2`) without evenOdd parity inversion.
         ctx.saveGState()
-        if let privacyMaskPath {
-            let outsidePrivacy = CGMutablePath()
-            outsidePrivacy.addRect(fullRect.insetBy(dx: -80, dy: -80))
-            outsidePrivacy.addPath(privacyMaskPath)
-            ctx.addPath(outsidePrivacy)
+        for mask in plan.effectivePrivacyMasks {
+            let outsideMask = CGMutablePath()
+            outsideMask.addRect(fullRect.insetBy(dx: -80, dy: -80))
+            outsideMask.addEllipse(in: privacyCirclePixelRect(mask: mask, frame: plan.cameraFrame))
+            ctx.addPath(outsideMask)
             ctx.clip(using: .evenOdd)
         }
 

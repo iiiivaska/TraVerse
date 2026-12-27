@@ -953,6 +953,7 @@ public protocol AtlasRidePersistencePort: Sendable {
     func deleteSavedRouteSync(id: String) throws -> Bool
     func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]]
     func databaseSummarySync() throws -> AtlasDatabaseSummary
+    func smartGarageHealthKitMileageInputsSync(bikeId: String) throws -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary])
 }
 
 public extension AtlasRidePersistencePort {
@@ -978,6 +979,7 @@ public extension AtlasRidePersistencePort {
         try shareSafeHexUnlockTimelineSync()
     }
     func completedQuestsCountSync() throws -> Int { 0 }
+    func smartGarageHealthKitMileageInputsSync(bikeId: String) throws -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) { ([], []) }
     func listBikesSync() throws -> [PersistedBike] { [] }
     func saveBikeSync(_ bike: PersistedBike) throws {}
     func saveBikeSync(_ bike: PersistedBike, initialChainKm: Double?, initialPadsKm: Double?) throws {
@@ -1275,6 +1277,105 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 return lhs.id > rhs.id
             }
         }
+    }
+
+    // INVARIANT: Apple 5.1.3 — strictly read-only, in-memory HealthKit + superseded-main ride inputs for Smart Garage 2.2
+    // wear display & proactive alerts. Never mutates main.sqlite or backups.
+    public func smartGarageHealthKitMileageInputsSync(
+        bikeId: String
+    ) throws -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.selectSmartGarageHealthKitMileageInputsLocked(
+                mainDb: db,
+                hkDatabaseURL: hkDatabaseURL,
+                bikeId: bikeId
+            )
+        }
+    }
+
+    internal static func readSmartGarageHealthKitMileageInputs(
+        mainSqliteURL: URL,
+        healthKitSqliteURL: URL,
+        bikeId: String
+    ) throws -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+        guard FileManager.default.fileExists(atPath: healthKitSqliteURL.path) else {
+            return ([], [])
+        }
+        var mainDb: OpaquePointer?
+        guard sqlite3_open_v2(mainSqliteURL.path, &mainDb, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              let openedMain = mainDb else {
+            sqlite3_close(mainDb)
+            return ([], [])
+        }
+        defer { sqlite3_close(openedMain) }
+        return try selectSmartGarageHealthKitMileageInputsLocked(
+            mainDb: openedMain,
+            hkDatabaseURL: healthKitSqliteURL,
+            bikeId: bikeId
+        )
+    }
+
+    private static func selectSmartGarageHealthKitMileageInputsLocked(
+        mainDb: OpaquePointer,
+        hkDatabaseURL: URL?,
+        bikeId: String
+    ) throws -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+        guard let hkURL = hkDatabaseURL, FileManager.default.fileExists(atPath: hkURL.path) else {
+            return ([], [])
+        }
+        var supersededMainIds = Set<String>()
+        var allHkSummaries = [PersistedRideSummary]()
+        try withOptionalHealthKitDatabase(at: hkURL, readOnly: true) { hkDb in
+            if tableExists(db: hkDb, name: "hk_supersedes_main_ride") {
+                var supStmt: OpaquePointer?
+                defer { sqlite3_finalize(supStmt) }
+                if sqlite3_prepare_v2(hkDb, "SELECT DISTINCT main_ride_id FROM hk_supersedes_main_ride;", -1, &supStmt, nil) == SQLITE_OK {
+                    while sqlite3_step(supStmt) == SQLITE_ROW {
+                        supersededMainIds.insert(readTextStatic(supStmt, index: 0))
+                    }
+                }
+            }
+            if tableExists(db: hkDb, name: "hk_rides") {
+                allHkSummaries = try selectRideSummariesLocked(
+                    db: hkDb,
+                    ridesTable: "hk_rides",
+                    witnessTable: "hk_hex_witness",
+                    forceHealthKitPrivacy: true
+                )
+            }
+        }
+        guard !allHkSummaries.isEmpty else { return ([], []) }
+
+        let bikes = (try? listBikesRaw(from: mainDb)) ?? []
+        let defaultBikeId = bikes.first(where: \.isDefault)?.id ?? bikes.first?.id
+        let isTargetDefault = (defaultBikeId == bikeId)
+
+        let bikeHkRides = allHkSummaries.filter { ride in
+            if let assignedBikeId = ride.bikeId, !assignedBikeId.isEmpty {
+                return assignedBikeId == bikeId
+            }
+            return isTargetDefault
+        }
+        guard !bikeHkRides.isEmpty else { return ([], []) }
+
+        var supersededMainRides = [PersistedRideSummary]()
+        if !supersededMainIds.isEmpty, tableExists(db: mainDb, name: "rides") {
+            let mainSummaries = try selectRideSummariesLocked(
+                db: mainDb,
+                ridesTable: "rides",
+                witnessTable: "ride_hex_witness",
+                forceHealthKitPrivacy: false
+            )
+            supersededMainRides = mainSummaries.filter { ride in
+                guard supersededMainIds.contains(ride.id) else { return false }
+                if let assignedBikeId = ride.bikeId, !assignedBikeId.isEmpty {
+                    return assignedBikeId == bikeId
+                }
+                return isTargetDefault
+            }
+        }
+        return (bikeHkRides, supersededMainRides)
     }
 
     public func rideByIdSync(rideId: String) throws -> PersistedRideDetail? {
@@ -4390,6 +4491,19 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
             try openLocked().allRideSummariesJson()
         }
         return try JSONDecoder().decode([PersistedRideSummary].self, from: Data(raw.utf8))
+    }
+
+    public func smartGarageHealthKitMileageInputsSync(
+        bikeId: String
+    ) throws -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.readSmartGarageHealthKitMileageInputs(
+                mainSqliteURL: paths.mainSqliteURL,
+                healthKitSqliteURL: paths.healthKitSqliteURL,
+                bikeId: bikeId
+            )
+        }
     }
 
     public func rideByIdSync(rideId: String) throws -> PersistedRideDetail? {

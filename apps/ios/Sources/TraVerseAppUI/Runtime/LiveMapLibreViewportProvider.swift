@@ -10,16 +10,73 @@ public enum FogViewportCoveragePolicy {
     public static let lodZoomThreshold: Double = 10.0
     public static let zoomRefreshDelta: Double = 1.25
 
-    public static func expandedBounds(for visible: GeoBoundingBox) -> GeoBoundingBox {
-        let latSpan = max(0.002, visible.maxLat - visible.minLat)
-        let lonSpan = max(0.002, visible.maxLon - visible.minLon)
+    public static func normalizedLon(_ lon: Double) -> Double {
+        guard lon.isFinite else { return 0.0 }
+        if (-180.0...180.0).contains(lon) { return lon }
+        let wrapped = ((lon + 180.0).truncatingRemainder(dividingBy: 360.0) + 360.0)
+            .truncatingRemainder(dividingBy: 360.0) - 180.0
+        return (wrapped == -180.0 && lon > 0.0) ? 180.0 : wrapped
+    }
+
+    public static func wrappedLonSpan(minLon: Double, maxLon: Double) -> Double {
+        if minLon <= maxLon {
+            return max(0.0, maxLon - minLon)
+        }
+        return max(0.0, (180.0 - minLon) + (maxLon + 180.0))
+    }
+
+    // Matches C++20 fog_union.cpp antimeridian longitude test (minLon > maxLon splits into [minLon, 180] U [-180, maxLon]).
+    public static func containsLongitude(_ lon: Double, minLon: Double, maxLon: Double) -> Bool {
+        if minLon <= maxLon {
+            return lon >= minLon && lon <= maxLon
+        }
+        return lon >= minLon || lon <= maxLon
+    }
+
+    /// Expands a possibly antimeridian-crossing viewport (`minLon > maxLon`) into a `NativeFogViewportBBox`
+    /// without swapping `minLon`/`maxLon` (unlike `GeoBoundingBox.init` which clamps `minLon <= maxLon`).
+    public static func expandedViewportBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double
+    ) -> NativeFogViewportBBox {
+        let loLat = min(minLat, maxLat)
+        let hiLat = max(minLat, maxLat)
+        let latSpan = max(0.002, hiLat - loLat)
+        let lonSpan = max(0.002, wrappedLonSpan(minLon: minLon, maxLon: maxLon))
         let latPad = latSpan * overscanSpanMultiplier
         let lonPad = lonSpan * overscanSpanMultiplier
+        let outMinLat = max(-85.0, loLat - latPad)
+        let outMaxLat = min(85.0, hiLat + latPad)
+        if lonSpan + 2.0 * lonPad >= 360.0 {
+            return NativeFogViewportBBox(minLat: outMinLat, maxLat: outMaxLat, minLon: -180.0, maxLon: 180.0)
+        }
+        return NativeFogViewportBBox(
+            minLat: outMinLat,
+            maxLat: outMaxLat,
+            minLon: normalizedLon(minLon - lonPad),
+            maxLon: normalizedLon(maxLon + lonPad)
+        )
+    }
+
+    public static func expandedBounds(for visible: GeoBoundingBox) -> GeoBoundingBox {
+        let expanded = expandedViewportBounds(
+            minLat: visible.minLat,
+            maxLat: visible.maxLat,
+            minLon: visible.minLon,
+            maxLon: visible.maxLon
+        )
+        // GeoBoundingBox enforces minLon <= maxLon in init; when expansion wraps across ±180°,
+        // widen longitude to full [-180, 180] instead of letting GeoBoundingBox invert to the complement.
+        if expanded.minLon > expanded.maxLon {
+            return GeoBoundingBox(minLat: expanded.minLat, maxLat: expanded.maxLat, minLon: -180.0, maxLon: 180.0)
+        }
         return GeoBoundingBox(
-            minLat: max(-85.0, visible.minLat - latPad),
-            maxLat: min(85.0, visible.maxLat + latPad),
-            minLon: max(-180.0, visible.minLon - lonPad),
-            maxLon: min(180.0, visible.maxLon + lonPad)
+            minLat: expanded.minLat,
+            maxLat: expanded.maxLat,
+            minLon: expanded.minLon,
+            maxLon: expanded.maxLon
         )
     }
 
@@ -36,10 +93,11 @@ public enum FogViewportCoveragePolicy {
         if abs(zoom - lastZoom) >= zoomRefreshDelta {
             return true
         }
+        let lonUncovered = !containsLongitude(visible.minLon, minLon: coveredBounds.minLon, maxLon: coveredBounds.maxLon)
+            || !containsLongitude(visible.maxLon, minLon: coveredBounds.minLon, maxLon: coveredBounds.maxLon)
         return visible.minLat < coveredBounds.minLat
             || visible.maxLat > coveredBounds.maxLat
-            || visible.minLon < coveredBounds.minLon
-            || visible.maxLon > coveredBounds.maxLon
+            || lonUncovered
     }
 }
 
@@ -837,16 +895,46 @@ public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
         guard let visible else {
             return NativeFogViewportBBox(minLat: -85.0, maxLat: 85.0, minLon: -180.0, maxLon: 180.0)
         }
-        let overscanned = FogViewportCoveragePolicy.expandedBounds(for: visible)
+        return expandedViewportWithGuardBand(
+            rawViewport: NativeFogViewportBBox(
+                minLat: visible.minLat,
+                maxLat: visible.maxLat,
+                minLon: visible.minLon,
+                maxLon: visible.maxLon
+            )
+        )
+    }
+
+    public static func expandedViewportWithGuardBand(
+        rawViewport: NativeFogViewportBBox?
+    ) -> NativeFogViewportBBox {
+        guard let rawViewport else {
+            return NativeFogViewportBBox(minLat: -85.0, maxLat: 85.0, minLon: -180.0, maxLon: 180.0)
+        }
+        let overscanned = FogViewportCoveragePolicy.expandedViewportBounds(
+            minLat: rawViewport.minLat,
+            maxLat: rawViewport.maxLat,
+            minLon: rawViewport.minLon,
+            maxLon: rawViewport.maxLon
+        )
         let centerLat = (overscanned.minLat + overscanned.maxLat) * 0.5
         let cosLat = max(0.05, cos(centerLat * .pi / 180.0))
         let latGuard = guardBandMeters / 111_320.0
         let lonGuard = guardBandMeters / (111_320.0 * cosLat)
+        let minLat = max(-85.0, overscanned.minLat - latGuard)
+        let maxLat = min(85.0, overscanned.maxLat + latGuard)
+        let overscannedLonSpan = FogViewportCoveragePolicy.wrappedLonSpan(
+            minLon: overscanned.minLon,
+            maxLon: overscanned.maxLon
+        )
+        if overscannedLonSpan + 2.0 * lonGuard >= 360.0 {
+            return NativeFogViewportBBox(minLat: minLat, maxLat: maxLat, minLon: -180.0, maxLon: 180.0)
+        }
         return NativeFogViewportBBox(
-            minLat: max(-85.0, overscanned.minLat - latGuard),
-            maxLat: min(85.0, overscanned.maxLat + latGuard),
-            minLon: max(-180.0, overscanned.minLon - lonGuard),
-            maxLon: min(180.0, overscanned.maxLon + lonGuard)
+            minLat: minLat,
+            maxLat: maxLat,
+            minLon: FogViewportCoveragePolicy.normalizedLon(overscanned.minLon - lonGuard),
+            maxLon: FogViewportCoveragePolicy.normalizedLon(overscanned.maxLon + lonGuard)
         )
     }
 
@@ -857,6 +945,7 @@ public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
         resolvedCells: [FogCellResolved],
         privacyCircles: [NativeFogPrivacyCircle],
         visibleBounds: GeoBoundingBox?,
+        rawViewportBounds: NativeFogViewportBBox? = nil,
         zoom: Double,
         cellsSignature: UInt64,
         privacySignature: UInt64
@@ -882,7 +971,10 @@ public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
         }
         guard let activeSession = session else { return nil }
 
-        let viewport = Self.expandedViewportWithGuardBand(visibleBounds)
+        let hasViewportFilter = (rawViewportBounds != nil) || (visibleBounds != nil)
+        let viewport: NativeFogViewportBBox = rawViewportBounds != nil
+            ? Self.expandedViewportWithGuardBand(rawViewport: rawViewportBounds)
+            : Self.expandedViewportWithGuardBand(visibleBounds)
 
         // Path A: Street Detail (z >= 11) with manageable visible hexes & no active privacy circle cutouts ->
         // exact H3 v4 cellToBoundary sharp 120-deg polygons in C++20 (0 Chaikin, exact vertices!).
@@ -890,9 +982,9 @@ public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
             var visibleCellIds: [UInt64] = []
             visibleCellIds.reserveCapacity(min(resolvedCells.count, Self.streetExactPolygonThresholdCount + 1))
             for cell in resolvedCells {
-                if visibleBounds != nil {
+                if hasViewportFilter {
                     if cell.centerLat < viewport.minLat || cell.centerLat > viewport.maxLat
-                        || cell.centerLon < viewport.minLon || cell.centerLon > viewport.maxLon {
+                        || !FogViewportCoveragePolicy.containsLongitude(cell.centerLon, minLon: viewport.minLon, maxLon: viewport.maxLon) {
                         continue
                     }
                 }
@@ -915,7 +1007,7 @@ public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
                 if !boundaries.isEmpty,
                    let exactResult = try? activeSession.buildExactSharpHexPolygons(
                        cellBoundaries: boundaries,
-                       viewport: visibleBounds == nil ? nil : viewport,
+                       viewport: hasViewportFilter ? viewport : nil,
                        emitGeoJson: false
                    ) {
                     return (Self.convertNativeResult(exactResult), exactResult.resolvedLod, exactResult.buildTimeUs)
@@ -2049,6 +2141,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     /// with 0 per-frame H3 FFI calls.
     public func buildViewportSharpHexFogUnion(
         visibleBounds: GeoBoundingBox?,
+        rawViewportBounds: NativeFogViewportBBox? = nil,
         zoom: Double,
         maskPrivacyZones: Bool,
         includeLiveSessionCells: Bool
@@ -2079,6 +2172,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
                 resolvedCells: inputCells,
                 privacyCircles: circles,
                 visibleBounds: visibleBounds,
+                rawViewportBounds: rawViewportBounds,
                 zoom: zoom,
                 cellsSignature: sig,
                 privacySignature: pSig
@@ -3476,6 +3570,19 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         }
 
+        private func visibleNativeViewport(of map: MLNMapView) -> NativeFogViewportBBox {
+            let bounds = map.visibleCoordinateBounds
+            let minLat = max(-85.0, min(bounds.sw.latitude, bounds.ne.latitude))
+            let maxLat = min(85.0, max(bounds.sw.latitude, bounds.ne.latitude))
+            // Preserve sw.longitude -> ne.longitude ordering so antimeridian-crossing viewports keep minLon > maxLon.
+            return NativeFogViewportBBox(
+                minLat: minLat,
+                maxLat: maxLat,
+                minLon: FogViewportCoveragePolicy.normalizedLon(bounds.sw.longitude),
+                maxLon: FogViewportCoveragePolicy.normalizedLon(bounds.ne.longitude)
+            )
+        }
+
         private func visibleGeoBounds(of map: MLNMapView) -> GeoBoundingBox {
             let bounds = map.visibleCoordinateBounds
             let minLat = min(bounds.sw.latitude, bounds.ne.latitude)
@@ -4235,11 +4342,13 @@ private struct AtlasMapView: UIViewRepresentable {
             // INVARIANT: Build sharp 120-deg H3 fog mask, frontier rings, and facets via C++20 NativeFogUnionSession
             // (TV_FOG_UNION_STYLE_SHARP_HEX, CHAIKIN = 0, zoom-LOD + overscan window, 0 per-frame H3 FFI calls).
             let visible = visibleGeoBounds(of: map)
+            let rawViewport = visibleNativeViewport(of: map)
             let zoom = map.zoomLevel
             let fogGeo: FogUnionGeometry = isColdOnboarding
                 ? .empty
                 : view.provider.buildViewportSharpHexFogUnion(
                     visibleBounds: visible,
+                    rawViewportBounds: rawViewport,
                     zoom: zoom,
                     maskPrivacyZones: shouldMaskPrivacy,
                     includeLiveSessionCells: !shouldMaskPrivacy

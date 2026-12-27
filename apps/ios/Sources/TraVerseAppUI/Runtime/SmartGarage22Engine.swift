@@ -317,6 +317,51 @@ public enum SmartGarage22Evaluator {
     public static let millisPerDay: Int64 = 86_400_000
     public static let dueSoonMaxRemainingPercent: Int = 40
     public static let overdueMaxRemainingPercent: Int = 15
+    public static let healthKitDedupWindowMs: Int64 = 5 * 60_000
+
+    // INVARIANT: Apple 5.1.3 — strictly IN-MEMORY deduplicated post-service HealthKit mileage;
+    // NEVER written to main.sqlite or backups. Counts Apple Health rides for the bike ending strictly
+    // after `max(schedule.lastServicedAtMs, meta.createdAtMs)` and subtracts any HK-superseded main rides within 5 min.
+    public static func computeDeduplicatedHealthKitDistanceAfterServiceMeters(
+        schedule: PersistedMaintenanceSchedule,
+        meta: PersistedMaintenanceScheduleMeta?,
+        bikeHkRides: [PersistedRideSummary],
+        supersededMainRides: [PersistedRideSummary] = []
+    ) -> Double {
+        guard !bikeHkRides.isEmpty else { return 0.0 }
+        let hasV22Baseline = (meta?.createdAtMs ?? 0) > 0
+        let postServiceCutoffMs: Int64? = hasV22Baseline
+            ? max(schedule.lastServicedAtMs ?? 0, meta?.createdAtMs ?? 0)
+            : schedule.lastServicedAtMs
+
+        var remainingCredits = supersededMainRides.map { max(0.0, $0.distanceMeters.isFinite ? $0.distanceMeters : 0.0) }
+        var totalNetMeters = 0.0
+        for hkRide in bikeHkRides where hkRide.provenance.sourceProvider.isHealthKit {
+            var netHk = hkRide.distanceMeters.isFinite ? max(0.0, hkRide.distanceMeters) : 0.0
+            if !supersededMainRides.isEmpty && netHk > 0.0 {
+                let candidateIndices = supersededMainRides.indices
+                    .filter { idx in
+                        remainingCredits[idx] > 0.0
+                            && abs(supersededMainRides[idx].startedAtMs - hkRide.startedAtMs) <= healthKitDedupWindowMs
+                    }
+                    .sorted { lhs, rhs in
+                        abs(supersededMainRides[lhs].startedAtMs - hkRide.startedAtMs)
+                            < abs(supersededMainRides[rhs].startedAtMs - hkRide.startedAtMs)
+                    }
+                for idx in candidateIndices {
+                    if netHk <= 0.0 { break }
+                    let credit = min(netHk, remainingCredits[idx])
+                    netHk -= credit
+                    remainingCredits[idx] -= credit
+                }
+            }
+            if let cutoff = postServiceCutoffMs, hkRide.endedAtMs <= cutoff {
+                continue
+            }
+            totalNetMeters += max(0.0, netHk)
+        }
+        return totalNetMeters
+    }
 
     public static func cycleToken(
         lastServicedAtMs: Int64?,

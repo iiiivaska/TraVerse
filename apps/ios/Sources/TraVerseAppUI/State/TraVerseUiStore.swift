@@ -124,6 +124,7 @@ public final class TraVerseUiStore: ObservableObject {
     public var onSetAutoPauseEnabled: ((_ enabled: Bool) -> Void)?
     public var onSelectActiveGarageBike: ((_ bikeId: String?) -> Void)?
     public var onLoadSmartGarageForBike: ((_ bikeId: String) -> (schedules: [PersistedMaintenanceSchedule], meta: [PersistedMaintenanceScheduleMeta], history: [PersistedMaintenanceHistoryEntry], backupEligibleOdometerMeters: Double))?
+    public var onLoadSmartGarageHealthKitInputs: ((_ bikeId: String) -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]))?
     public var onAddCustomMaintenanceComponent: ((_ bikeId: String, _ preset: MaintenanceComponentPreset, _ title: String, _ intervalKm: Int?, _ intervalDays: Int?, _ alreadyUsedKm: Double, _ alreadyElapsedDays: Int, _ notes: String?) -> Bool)?
     public var onRecordComponentServiced: ((_ bikeId: String, _ scheduleId: String, _ notes: String?) -> MaintenanceServiceUndoState?)?
     public var onUndoMaintenanceService: ((_ undoState: MaintenanceServiceUndoState) -> Bool)?
@@ -4572,6 +4573,24 @@ public final class TraVerseUiStore: ObservableObject {
 
     // MARK: - Smart Garage 2.2 (7 Presets, Remaining-Life Scale 100% -> 0%, History, 5s Undo, Proactive Post-Ride Alert)
 
+    private func resolveInMemoryHealthKitInputs(
+        forBikeId bikeId: String
+    ) -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+        if let loader = onLoadSmartGarageHealthKitInputs {
+            return loader(bikeId)
+        }
+        let defaultBikeId = bikeGarage.bikes.first(where: { $0.bike.isDefault })?.id ?? bikeGarage.bikes.first?.id
+        let isDefault = (defaultBikeId == bikeId)
+        let hkRides = rideHistory.allSummaries.filter { ride in
+            guard ride.provenance.sourceProvider.isHealthKit else { return false }
+            if let assigned = ride.bikeId, !assigned.isEmpty {
+                return assigned == bikeId
+            }
+            return isDefault
+        }
+        return (hkRides, [])
+    }
+
     public func refreshSelectedBikeSmartGarage() {
         guard let selectedId = bikeGarage.selectedBikeId,
               let item = bikeGarage.bikes.first(where: { $0.id == selectedId }) else {
@@ -4579,15 +4598,24 @@ public final class TraVerseUiStore: ObservableObject {
             bikeGarage.maintenanceHistory = []
             return
         }
+        let hkInputs = resolveInMemoryHealthKitInputs(forBikeId: selectedId)
         if let loader = onLoadSmartGarageForBike {
             let data = loader(selectedId)
             let metaBySchedule = Dictionary(uniqueKeysWithValues: data.meta.map { ($0.scheduleId, $0) })
             let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
             let evaluated = data.schedules.map { sched in
-                SmartGarage22Evaluator.evaluateComponent(
+                let meta = metaBySchedule[sched.id]
+                let localHkMeters = SmartGarage22Evaluator.computeDeduplicatedHealthKitDistanceAfterServiceMeters(
                     schedule: sched,
-                    meta: metaBySchedule[sched.id],
+                    meta: meta,
+                    bikeHkRides: hkInputs.hkRides,
+                    supersededMainRides: hkInputs.supersededMainRides
+                )
+                return SmartGarage22Evaluator.evaluateComponent(
+                    schedule: sched,
+                    meta: meta,
                     backupEligibleBikeOdometerMeters: data.backupEligibleOdometerMeters,
+                    localHealthKitDistanceAfterLastServiceMeters: localHkMeters,
                     nowEpochMs: nowMs
                 )
             }
@@ -4847,13 +4875,22 @@ public final class TraVerseUiStore: ObservableObject {
         let statuses: [SmartGarageComponentStatus]
         if let loader = onLoadSmartGarageForBike {
             let data = loader(bikeId)
+            let hkInputs = resolveInMemoryHealthKitInputs(forBikeId: bikeId)
             let metaBySchedule = Dictionary(uniqueKeysWithValues: data.meta.map { ($0.scheduleId, $0) })
             let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
             statuses = data.schedules.map { sched in
-                SmartGarage22Evaluator.evaluateComponent(
+                let meta = metaBySchedule[sched.id]
+                let localHkMeters = SmartGarage22Evaluator.computeDeduplicatedHealthKitDistanceAfterServiceMeters(
                     schedule: sched,
-                    meta: metaBySchedule[sched.id],
+                    meta: meta,
+                    bikeHkRides: hkInputs.hkRides,
+                    supersededMainRides: hkInputs.supersededMainRides
+                )
+                return SmartGarage22Evaluator.evaluateComponent(
+                    schedule: sched,
+                    meta: meta,
                     backupEligibleBikeOdometerMeters: data.backupEligibleOdometerMeters,
+                    localHealthKitDistanceAfterLastServiceMeters: localHkMeters,
                     nowEpochMs: nowMs
                 )
             }
