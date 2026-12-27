@@ -846,7 +846,7 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         XCTAssertTrue(radiusDragPlan.syncPrivacyZone)
         XCTAssertFalse(radiusDragPlan.syncUserLocation)
 
-        // Fog layer insertion anchor keeps fog BELOW route, privacy zone, and user location blue dot.
+        // Fog layer insertion anchor keeps fog BELOW Pass-2 X-ray route, privacy zone, and user location blue dot.
         XCTAssertEqual(
             FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "privacy-zone-fill", "privacy-zone-stroke", "user-location-halo", "user-location-dot"]),
             "privacy-zone-fill"
@@ -856,8 +856,8 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
             "user-location-halo"
         )
         XCTAssertEqual(
-            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "route", "user-location-halo", "user-location-dot"]),
-            "route"
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "route-stroke-xray", "user-location-halo", "user-location-dot"]),
+            "route-stroke-xray"
         )
         XCTAssertNil(
             FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "water", "roads"])

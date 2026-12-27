@@ -106,13 +106,8 @@ enum OfflineAtlasStyle {
                 layers.append(contentsOf: makeDemReliefLayers(m: m, contoursVisible: contoursVisible))
             }
             layers.append(contentsOf: makeWaterLayers(m: m, isSunlight: isSunlight, floorMinZoom: floorMinZoom))
-            layers.append(contentsOf: makeBuildingLayers(
-                m: m,
-                relief: relief,
-                isSunlight: isSunlight,
-                buildingsVisible: buildingsVisible,
-                floorMinZoom: floorMinZoom
-            ))
+            // INVARIANT: Canonical 3D Z-order — buildings-2d, all ground roads, cycleways, bridges, and building-shadow MUST sit strictly below buildings-3d so 2D lines never slice across 3D building roofs at pitch 50°.
+            layers.append(makeGroundBuildingFootprintLayer(m: m, floorMinZoom: floorMinZoom))
             layers.append(contentsOf: makeTunnelRailAndPathLayers(m: m, floorMinZoom: floorMinZoom))
             layers.append(contentsOf: makeSurfaceRoadLayers(m: m, floorMinZoom: floorMinZoom))
             layers.append(contentsOf: makeCyclewayAndBridgeLayers(
@@ -121,11 +116,19 @@ enum OfflineAtlasStyle {
                 cyclewaysVisible: cyclewaysVisible,
                 floorMinZoom: floorMinZoom
             ))
+            layers.append(contentsOf: makeElevated3DBuildingLayers(
+                m: m,
+                relief: relief,
+                isSunlight: isSunlight,
+                buildingsVisible: buildingsVisible,
+                floorMinZoom: floorMinZoom
+            ))
             layers.append(contentsOf: makeUnderFogLabelLayers(m: m, floorMinZoom: floorMinZoom))
             layers.append(contentsOf: makeAboveFogLabelLayers(m: m, floorMinZoom: floorMinZoom))
         }
 
-        let lightIntensity: Double = isSunlight ? 0.0 : ((relief || is3DMode) ? 0.54 : 0.38)
+        // INVARIANT: Unified 0.54 NW light intensity across 2D & 3D modes prevents cloud brightness shift on 2D<->3D toggle.
+        let lightIntensity: Double = isSunlight ? 0.0 : 0.54
         let style: [String: Any] = [
             "version": 8,
             "glyphs": resolvedGlyphs,
@@ -640,9 +643,29 @@ enum OfflineAtlasStyle {
         ]
     }
 
-    // MARK: - 3. Sculpted 3-Tier 3D Buildings + Ground Shadows
+    // MARK: - 3. Sculpted 3-Tier 3D Buildings + Ground Shadows (Split Around Ground Roads)
 
-    private static func makeBuildingLayers(
+    private static func makeGroundBuildingFootprintLayer(
+        m: TvMapFogTokens,
+        floorMinZoom: Double?
+    ) -> [String: Any] {
+        let opacity2d: [Any] = ["interpolate", ["linear"], ["zoom"], 13.0, 0.0, 13.8, 0.88, 15.0, 0.65]
+        return vectorLayer(
+            "buildings-2d",
+            "fill",
+            sourceId: "basemap",
+            sourceLayer: "building",
+            paint: [
+                "fill-color": rgbHex(m.buildingMid),
+                "fill-outline-color": cssColor(m.buildingOutline),
+                "fill-opacity": opacity2d,
+            ],
+            minZoom: effectiveMinZoom(13.0, floor: floorMinZoom),
+            visible: true
+        )
+    }
+
+    private static func makeElevated3DBuildingLayers(
         m: TvMapFogTokens,
         relief: Bool,
         isSunlight: Bool,
@@ -650,7 +673,6 @@ enum OfflineAtlasStyle {
         floorMinZoom: Double?
     ) -> [[String: Any]] {
         let buildings3dVisible = buildingsVisible || relief
-        let opacity2d: [Any] = ["interpolate", ["linear"], ["zoom"], 13.0, 0.0, 13.8, 0.88, 15.0, 0.65]
         let baseHeight: [Any] = ["coalesce", ["get", "render_min_height"], 0]
         let rawHeight: [Any] = ["coalesce", ["get", "render_height"], 6]
         let scaledHeight: [Any] = relief ? ["*", rawHeight, 1.25] : rawHeight
@@ -679,19 +701,6 @@ enum OfflineAtlasStyle {
                 filter: ["!=", ["get", "hide_3d"], true],
                 minZoom: effectiveMinZoom(14.0, floor: floorMinZoom),
                 visible: buildings3dVisible && !isSunlight && m.buildingShadow.alpha > 0.0
-            ),
-            vectorLayer(
-                "buildings-2d",
-                "fill",
-                sourceId: "basemap",
-                sourceLayer: "building",
-                paint: [
-                    "fill-color": rgbHex(m.buildingMid),
-                    "fill-outline-color": cssColor(m.buildingOutline),
-                    "fill-opacity": opacity2d,
-                ],
-                minZoom: effectiveMinZoom(13.0, floor: floorMinZoom),
-                visible: true
             ),
             vectorLayer(
                 "buildings-3d",

@@ -79,10 +79,10 @@ final class DesignV11Pr2IosTests: XCTestCase {
         XCTAssertTrue(nightRecordingConfig.isRecordingActive)
         XCTAssertFalse(nightRecordingConfig.shimmerEnabled)
 
-        // Fog Z-order invariant preserved: fog stays strictly below route / privacy zone / user location.
+        // Fog Z-order invariant preserved: fog stays strictly below Pass-2 X-ray route / privacy zone / user location.
         XCTAssertEqual(
-            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "route", "user-location-dot"]),
-            "route"
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "route-stroke-xray", "user-location-dot"]),
+            "route-stroke-xray"
         )
     }
 

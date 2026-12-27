@@ -38,6 +38,9 @@ public enum RideDetailTrackGeometry {
     public static let casingLayerIdentifier = "ride-detail-casing"
     public static let cleanLineLayerIdentifier = "ride-detail-line"
     public static let motorizedLineLayerIdentifier = "ride-detail-motorized"
+    public static let casingHudTopLayerIdentifier = "ride-detail-casing-hud-top"
+    public static let cleanXrayLayerIdentifier = "ride-detail-line-xray"
+    public static let motorizedXrayLayerIdentifier = "ride-detail-motorized-xray"
     public static let scrubMarkerSourceIdentifier = "ride-detail-scrub-source"
     public static let scrubMarkerLayerIdentifier = "ride-detail-scrub-marker"
     private static let earthMetersPerDegreeLat: Double = 111_320.0
@@ -1466,7 +1469,10 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             let casingColor: UIColor = .init(parent.theme.colors.mapRouteCasing)
             let cleanTrackColor: UIColor = .init(parent.theme.colors.mapPlannedRoute)
             let motorizedColor: UIColor = .init(parent.theme.colors.accentTimerRed)
+            let xrayOpacity = RouteLineLayerPolicy.xrayOpacity(for: parent.theme)
+            let showsHudTopCasing = RouteLineLayerPolicy.showsHudTopCasing(for: parent.theme)
 
+            // Pass 1 (grounded strictly below buildings-3d): solid cased ride detail track
             let casingLayer = MLNLineStyleLayer(
                 identifier: RideDetailTrackGeometry.casingLayerIdentifier,
                 source: source
@@ -1475,7 +1481,6 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             casingLayer.lineWidth = NSExpression(forConstantValue: 9.0)
             casingLayer.lineCap = NSExpression(forConstantValue: "round")
             casingLayer.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(casingLayer)
 
             let cleanLayer = MLNLineStyleLayer(
                 identifier: RideDetailTrackGeometry.cleanLineLayerIdentifier,
@@ -1487,7 +1492,6 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             cleanLayer.lineCap = NSExpression(forConstantValue: "round")
             cleanLayer.lineJoin = NSExpression(forConstantValue: "round")
             cleanLayer.lineDashPattern = nil
-            style.addLayer(cleanLayer)
 
             let motorizedLayer = MLNLineStyleLayer(
                 identifier: RideDetailTrackGeometry.motorizedLineLayerIdentifier,
@@ -1498,7 +1502,56 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             motorizedLayer.lineWidth = NSExpression(forConstantValue: 5.0)
             motorizedLayer.lineCap = NSExpression(forConstantValue: "round")
             motorizedLayer.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(motorizedLayer)
+
+            Cartography35FogStyleApplier.insertGroundedLayer(
+                motorizedLayer,
+                in: style,
+                before: [FogLayerZOrderPolicy.buildings3DLayerId]
+            )
+            style.insertLayer(cleanLayer, below: motorizedLayer)
+            style.insertLayer(casingLayer, below: cleanLayer)
+
+            // Pass 2 (above place-city, strictly below scrub marker): translucent X-ray peek-through (100% + white casing in Sunlight HUD)
+            let hudTopCasing = MLNLineStyleLayer(
+                identifier: RideDetailTrackGeometry.casingHudTopLayerIdentifier,
+                source: source
+            )
+            hudTopCasing.isVisible = showsHudTopCasing
+            hudTopCasing.lineColor = NSExpression(forConstantValue: casingColor)
+            hudTopCasing.lineWidth = NSExpression(forConstantValue: 9.0)
+            hudTopCasing.lineCap = NSExpression(forConstantValue: "round")
+            hudTopCasing.lineJoin = NSExpression(forConstantValue: "round")
+
+            let cleanXrayLayer = MLNLineStyleLayer(
+                identifier: RideDetailTrackGeometry.cleanXrayLayerIdentifier,
+                source: source
+            )
+            cleanXrayLayer.predicate = NSPredicate(format: "motorized != YES")
+            cleanXrayLayer.lineColor = NSExpression(forConstantValue: cleanTrackColor)
+            cleanXrayLayer.lineWidth = NSExpression(forConstantValue: 5.5)
+            cleanXrayLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+            cleanXrayLayer.lineCap = NSExpression(forConstantValue: "round")
+            cleanXrayLayer.lineJoin = NSExpression(forConstantValue: "round")
+            cleanXrayLayer.lineDashPattern = nil
+
+            let motorizedXrayLayer = MLNLineStyleLayer(
+                identifier: RideDetailTrackGeometry.motorizedXrayLayerIdentifier,
+                source: source
+            )
+            motorizedXrayLayer.predicate = NSPredicate(format: "motorized == YES")
+            motorizedXrayLayer.lineColor = NSExpression(forConstantValue: motorizedColor)
+            motorizedXrayLayer.lineWidth = NSExpression(forConstantValue: 5.0)
+            motorizedXrayLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+            motorizedXrayLayer.lineCap = NSExpression(forConstantValue: "round")
+            motorizedXrayLayer.lineJoin = NSExpression(forConstantValue: "round")
+
+            Cartography35FogStyleApplier.insertXrayRouteLayer(
+                motorizedXrayLayer,
+                in: style,
+                before: [RideDetailTrackGeometry.scrubMarkerLayerIdentifier]
+            )
+            style.insertLayer(cleanXrayLayer, below: motorizedXrayLayer)
+            style.insertLayer(hudTopCasing, below: cleanXrayLayer)
         }
 
         func syncScrubMarker(on style: MLNStyle) {
