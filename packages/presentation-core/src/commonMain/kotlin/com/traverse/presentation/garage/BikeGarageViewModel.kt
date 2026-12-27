@@ -24,7 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 
 public interface MaintenanceScheduleStore {
@@ -177,14 +178,19 @@ public sealed interface BikeGarageIntent {
         val alreadyUsedKm: Double = 0.0,
         val alreadyElapsedDays: Int = 0,
         val notes: String? = null,
-    ) : BikeGarageIntent
+    ) : BikeGarageIntent {
+        // INVARIANT: ADR-006 §5.2 — redact user-authored title and notes from logs/breadcrumbs.
+        override fun toString(): String = "BikeGarageIntent.AddCustomMaintenanceComponent(<redacted>)"
+    }
 
     public data class MarkMaintenanceServiced(val scheduleId: UuidV7) : BikeGarageIntent
 
     public data class RecordComponentServiced(
         val scheduleId: UuidV7,
         val notes: String? = null,
-    ) : BikeGarageIntent
+    ) : BikeGarageIntent {
+        override fun toString(): String = "BikeGarageIntent.RecordComponentServiced(<redacted>)"
+    }
 
     public data object UndoLastMaintenanceService : BikeGarageIntent
 
@@ -195,7 +201,9 @@ public sealed interface BikeGarageIntent {
     public data class UpdateMaintenanceHistoryNote(
         val entryId: UuidV7,
         val notes: String?,
-    ) : BikeGarageIntent
+    ) : BikeGarageIntent {
+        override fun toString(): String = "BikeGarageIntent.UpdateMaintenanceHistoryNote(<redacted>)"
+    }
 
     public data class DeleteMaintenanceHistoryEntry(val entryId: UuidV7) : BikeGarageIntent
 
@@ -259,8 +267,10 @@ public class BikeGarageViewModel(
     )
 
     private val mutationGate = InFlightGate()
+    private val alertEvalMutex = Mutex()
     private var loadJob: Job? = null
     private var undoExpiryJob: Job? = null
+    private var undoPreviousMeta: Pair<UuidV7, MaintenanceScheduleMeta?>? = null
     private var loadGeneration: Long = 0L
     private val baseOdometerByBikeId: MutableMap<UuidV7, Double> = linkedMapOf()
 
@@ -570,7 +580,7 @@ public class BikeGarageViewModel(
                             presetKind = preset,
                             notes = null,
                             lastAlertedCycleToken = null,
-                            createdAtMs = nowMs,
+                            createdAtMs = nowMs.coerceAtLeast(1L),
                         ),
                     )
                     ScheduleOutcome.Saved(schedule.id, buildSnapshot(persistRecomputedDistance = false))
@@ -681,7 +691,7 @@ public class BikeGarageViewModel(
                             presetKind = intent.preset,
                             notes = intent.notes?.trim()?.takeIf { it.isNotEmpty() },
                             lastAlertedCycleToken = null,
-                            createdAtMs = nowMs,
+                            createdAtMs = nowMs.coerceAtLeast(1L),
                         ),
                     )
                     ScheduleOutcome.Saved(schedule.id, buildSnapshot(persistRecomputedDistance = false))
@@ -767,6 +777,17 @@ public class BikeGarageViewModel(
                         newAlertCycleToken = null,
                         scheduleStore = scheduleStore,
                     )
+                    if (existingMeta == null || existingMeta.createdAtMs == 0L) {
+                        smartGaragePort.upsertScheduleMeta(
+                            MaintenanceScheduleMeta(
+                                scheduleId = existing.id,
+                                presetKind = preset,
+                                notes = existingMeta?.notes,
+                                lastAlertedCycleToken = null,
+                                createdAtMs = nowMs.coerceAtLeast(1L),
+                            ),
+                        )
+                    }
                     val undoBanner = UndoBannerState(
                         snapshot = undoSnapshot,
                         bikeId = bike.id,
@@ -774,12 +795,14 @@ public class BikeGarageViewModel(
                     )
                     ServiceOutcome(
                         scheduleId = existing.id,
+                        previousMeta = existingMeta,
                         undoBanner = undoBanner,
                         snapshot = buildSnapshot(persistRecomputedDistance = false),
                     )
                 }
                 result.fold(
                     onSuccess = { outcome ->
+                        undoPreviousMeta = outcome.scheduleId to outcome.previousMeta
                         applySnapshot(outcome.snapshot)
                         installUndoBanner(outcome.undoBanner)
                         emitEffect(BikeGarageEffect.MaintenanceScheduleUpdated(outcome.scheduleId))
@@ -817,10 +840,22 @@ public class BikeGarageViewModel(
                         snapshot = activeUndo.snapshot,
                         scheduleStore = scheduleStore,
                     )
+                    if (rolledBack) {
+                        val savedPrev = undoPreviousMeta
+                        if (savedPrev != null && savedPrev.first == activeUndo.scheduleId) {
+                            val prevMeta = savedPrev.second
+                            if (prevMeta == null) {
+                                smartGaragePort.deleteScheduleMeta(activeUndo.scheduleId)
+                            } else if (prevMeta.createdAtMs == 0L) {
+                                smartGaragePort.upsertScheduleMeta(prevMeta)
+                            }
+                        }
+                    }
                     rolledBack to buildSnapshot(persistRecomputedDistance = false)
                 }
                 result.fold(
                     onSuccess = { (rolledBack, snapshot) ->
+                        undoPreviousMeta = null
                         clearUndoBannerInternal()
                         applySnapshot(snapshot)
                         if (rolledBack) {
@@ -930,10 +965,9 @@ public class BikeGarageViewModel(
 
     private fun evaluateProactiveMaintenanceAlerts(isActiveRideInProgress: Boolean) {
         if (isActiveRideInProgress) return
-        if (!mutationGate.tryAcquire()) return
 
         viewModelScope.launch {
-            try {
+            alertEvalMutex.withLock {
                 val result = runCancellableCatching {
                     val initialSnapshot = buildSnapshot(persistRecomputedDistance = false)
                     val nowMs = clock.nowEpochMs().coerceAtLeast(0L)
@@ -1003,8 +1037,6 @@ public class BikeGarageViewModel(
                         }
                     },
                 )
-            } finally {
-                mutationGate.release()
             }
         }
     }
@@ -1093,11 +1125,11 @@ public class BikeGarageViewModel(
         val items = bikes.map { bike ->
             val bikeAllRides = allRidesByBike[bike.id].orEmpty()
             val bikeMainRides = mainRidesByBike[bike.id].orEmpty()
-            val bikeHkRides = mergeDistinctHealthKitRides(
+            val hkContext = SmartGarageHealthKitMileageDeduplicator.buildBikeContext(
                 bikeAllRides = bikeAllRides,
+                bikeMainRides = bikeMainRides,
                 explicitHkRides = explicitHkByBike[bike.id].orEmpty(),
             )
-            val supersededMainRides = findSupersededMainRides(bikeAllRides, bikeMainRides)
             val distances = computeBikeDistances(bike, bikeAllRides, bikeMainRides)
             val syncedBike = if (persistRecomputedDistance && bike.cumulativeDistanceMeters != distances.backupEligibleDistanceMeters) {
                 val updated = bike.copy(cumulativeDistanceMeters = distances.backupEligibleDistanceMeters)
@@ -1111,8 +1143,8 @@ public class BikeGarageViewModel(
                     schedule = schedule,
                     meta = allMetaByScheduleId[schedule.id],
                     backupEligibleBikeOdometerMeters = distances.backupEligibleDistanceMeters,
-                    bikeHkRides = bikeHkRides,
-                    supersededMainRides = supersededMainRides,
+                    bikeHkRides = hkContext.bikeHkRides,
+                    supersededMainRides = hkContext.supersededMainRides,
                     nowMs = nowMs,
                 )
             }
@@ -1134,53 +1166,6 @@ public class BikeGarageViewModel(
             accessState = access,
             nowEpochMs = nowMs,
         )
-    }
-
-    private fun mergeDistinctHealthKitRides(
-        bikeAllRides: List<Ride>,
-        explicitHkRides: List<Ride>,
-    ): List<Ride> {
-        val byId = LinkedHashMap<UuidV7, Ride>()
-        for (ride in bikeAllRides) {
-            if (ride.provenance.sourceProvider.isHealthKit) {
-                byId[ride.id] = ride
-            }
-        }
-        for (ride in explicitHkRides) {
-            if (ride.provenance.sourceProvider.isHealthKit && ride.id !in byId) {
-                byId[ride.id] = ride
-            }
-        }
-        return byId.values.toList()
-    }
-
-    private fun findSupersededMainRides(
-        bikeAllRides: List<Ride>,
-        bikeMainRides: List<Ride>,
-    ): List<Ride> {
-        if (bikeMainRides.isEmpty()) return emptyList()
-        val visibleIds = bikeAllRides.mapTo(HashSet()) { it.id }
-        return bikeMainRides.filter { it.id !in visibleIds }
-    }
-
-    private fun computeLocalHealthKitDistanceAfterServiceMeters(
-        lastServicedAtMs: Long?,
-        bikeHkRides: List<Ride>,
-        supersededMainRides: List<Ride>,
-    ): Double {
-        if (bikeHkRides.isEmpty()) return 0.0
-        var totalHkMeters = 0.0
-        for (hkRide in bikeHkRides) {
-            if (lastServicedAtMs != null && hkRide.endedAtMs <= lastServicedAtMs) continue
-            val overlappingSupersededMainMeters = supersededMainRides
-                .filter { mainRide ->
-                    abs(mainRide.startedAtMs - hkRide.startedAtMs) <= DEDUP_WINDOW_MS &&
-                        (lastServicedAtMs == null || mainRide.endedAtMs > lastServicedAtMs)
-                }
-                .sumOf { it.distanceMeters.coerceAtLeast(0.0) }
-            totalHkMeters += (hkRide.distanceMeters - overlappingSupersededMainMeters).coerceAtLeast(0.0)
-        }
-        return totalHkMeters
     }
 
     private fun computeBikeDistances(
@@ -1213,15 +1198,12 @@ public class BikeGarageViewModel(
         supersededMainRides: List<Ride>,
         nowMs: Long,
     ): MaintenanceScheduleStatus {
-        val localHkAfterService = computeLocalHealthKitDistanceAfterServiceMeters(
-            lastServicedAtMs = schedule.lastServicedAtMs,
+        val effectiveDistanceSinceService = SmartGarageHealthKitMileageDeduplicator.computeEffectiveDistanceSinceServiceMeters(
+            schedule = schedule,
+            meta = meta,
+            backupEligibleBikeOdometerMeters = backupEligibleBikeOdometerMeters,
             bikeHkRides = bikeHkRides,
             supersededMainRides = supersededMainRides,
-        )
-        val effectiveDistanceSinceService = MaintenanceRemainingCalculator.computeEffectiveDistanceSinceService(
-            backupEligibleBikeOdometerMeters = backupEligibleBikeOdometerMeters,
-            lastServicedBackupEligibleOdometerMeters = schedule.lastServicedOdometerMeters,
-            localHealthKitDistanceAfterLastServiceMeters = localHkAfterService,
         )
         val remainingStatus = MaintenanceRemainingCalculator.evaluate(
             schedule = schedule,
@@ -1284,6 +1266,7 @@ public class BikeGarageViewModel(
 
     private data class ServiceOutcome(
         val scheduleId: UuidV7,
+        val previousMeta: MaintenanceScheduleMeta?,
         val undoBanner: UndoBannerState,
         val snapshot: GarageSnapshot,
     )
@@ -1309,6 +1292,5 @@ public class BikeGarageViewModel(
     private companion object {
         const val DUE_SOON_THRESHOLD: Double = 0.80
         const val OVERDUE_THRESHOLD: Double = 1.0
-        const val DEDUP_WINDOW_MS: Long = 5L * 60_000L
     }
 }

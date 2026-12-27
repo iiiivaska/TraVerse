@@ -84,6 +84,8 @@ public data class PostRideSummaryModel(
             nowMs: Long,
             localHealthKitRides: List<Ride>,
             presetByScheduleId: Map<UuidV7, MaintenanceComponentPreset> = emptyMap(),
+            supersededMainRides: List<Ride> = emptyList(),
+            metaByScheduleId: Map<UuidV7, com.traverse.presentation.garage.MaintenanceScheduleMeta> = emptyMap(),
         ): String? {
             if (schedules.isEmpty()) return null
             data class DueCandidate(
@@ -95,20 +97,25 @@ public data class PostRideSummaryModel(
 
             val dueCandidates = ArrayList<DueCandidate>()
             for ((index, schedule) in schedules.withIndex()) {
-                val localHkAfterService = localHealthKitRides
-                    .filter { hkRide ->
-                        hkRide.bikeId == schedule.bikeId &&
-                            (schedule.lastServicedAtMs == null || hkRide.endedAtMs > schedule.lastServicedAtMs!!)
-                    }
-                    .sumOf { it.distanceMeters.coerceAtLeast(0.0) }
+                val bikeHkRides = localHealthKitRides.filter { it.bikeId == schedule.bikeId }
+                val bikeSupersededMain = supersededMainRides.filter { it.bikeId == schedule.bikeId }
+                val meta = metaByScheduleId[schedule.id]
+                val effectiveDistanceSinceService =
+                    com.traverse.presentation.garage.SmartGarageHealthKitMileageDeduplicator.computeEffectiveDistanceSinceServiceMeters(
+                        schedule = schedule,
+                        meta = meta,
+                        backupEligibleBikeOdometerMeters = bikeOdometerMeters,
+                        bikeHkRides = bikeHkRides,
+                        supersededMainRides = bikeSupersededMain,
+                    )
                 val status = MaintenanceRemainingCalculator.evaluate(
                     schedule = schedule,
-                    backupEligibleBikeOdometerMeters = bikeOdometerMeters,
-                    localHealthKitDistanceAfterLastServiceMeters = localHkAfterService,
+                    effectiveDistanceSinceServiceMeters = effectiveDistanceSinceService,
                     nowEpochMs = nowMs,
                 )
                 if (status.remainingPercent <= MaintenanceRemainingCalculator.OVERDUE_MAX_REMAINING_PERCENT) {
-                    val preset = presetByScheduleId[schedule.id]
+                    val preset = meta?.presetKind
+                        ?: presetByScheduleId[schedule.id]
                         ?: MaintenanceComponentPreset.inferFromComponentName(schedule.componentName)
                     dueCandidates.add(
                         DueCandidate(
@@ -294,10 +301,34 @@ public class PostRideSummaryViewModel(
     private val regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
     private val elevationResolver: ((Double, Double) -> Double?)? = null,
     private val autoPauseEnabledProvider: () -> Boolean = { true },
+    private val smartGaragePort: com.traverse.presentation.garage.SmartGaragePort =
+        resolveDefaultSmartGaragePort(storagePort),
 ) : StateViewModel<PostRideSummaryUiState, PostRideSummaryEffect>(
     initialState = PostRideSummaryUiState(),
     scope = scope,
 ) {
+    public constructor(
+        storagePort: StoragePort,
+        circleClipper: CircleClipperPort,
+        redactor: RedactorPort,
+        scope: CoroutineScope,
+        trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
+        res7ParentResolver: ((HexId) -> HexId?)? = null,
+        regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+        elevationResolver: ((Double, Double) -> Double?)? = null,
+        autoPauseEnabledProvider: () -> Boolean = { true },
+    ) : this(
+        storagePort = storagePort,
+        circleClipper = circleClipper,
+        redactor = redactor,
+        scope = scope,
+        trackHexResolver = trackHexResolver,
+        res7ParentResolver = res7ParentResolver,
+        regionPackHexIndex = regionPackHexIndex,
+        elevationResolver = elevationResolver,
+        autoPauseEnabledProvider = autoPauseEnabledProvider,
+        smartGaragePort = resolveDefaultSmartGaragePort(storagePort),
+    )
     private val exportOrchestrator = UnifiedExportSnapshotOrchestrator(circleClipper)
     private val overrideGate = InFlightGate()
     private var loadJob: Job? = null
@@ -680,16 +711,21 @@ public class PostRideSummaryViewModel(
         val bike = storagePort.getBikeById(bikeId) ?: return null
         val schedules = storagePort.getMaintenanceSchedulesForBike(bikeId)
         if (schedules.isEmpty()) return null
-        val hkRides = storagePort.getHealthKitRidesOnly().filter { it.bikeId == bikeId }
-        val metaMap = resolveDefaultSmartGaragePort(storagePort)
-            .listScheduleMetaForBike(bikeId)
-            .associate { it.scheduleId to it.presetKind }
+        val hkContext = com.traverse.presentation.garage.SmartGarageHealthKitMileageDeduplicator.loadBikeContext(
+            storagePort = storagePort,
+            bikeId = bikeId,
+        )
+        val metaList = smartGaragePort.listScheduleMetaForBike(bikeId)
+        val metaById = metaList.associateBy { it.scheduleId }
+        val presetMap = metaList.associate { it.scheduleId to it.presetKind }
         return PostRideSummaryModel.findOverdueMaintenanceAlert(
             bikeOdometerMeters = bike.cumulativeDistanceMeters,
             schedules = schedules,
             nowMs = nowMs,
-            localHealthKitRides = hkRides,
-            presetByScheduleId = metaMap,
+            localHealthKitRides = hkContext.bikeHkRides,
+            presetByScheduleId = presetMap,
+            supersededMainRides = hkContext.supersededMainRides,
+            metaByScheduleId = metaById,
         )
     }
 

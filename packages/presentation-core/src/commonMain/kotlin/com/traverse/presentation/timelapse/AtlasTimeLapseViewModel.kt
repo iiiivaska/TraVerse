@@ -26,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -167,10 +168,6 @@ public sealed interface AtlasTimeLapseIntent {
 
 public sealed interface AtlasTimeLapseEffect {
     public data class ShareSnapshotReady(val snapshot: AtlasTimeLapseShareSnapshot) : AtlasTimeLapseEffect
-
-    public data class VideoExportReady(val outputPath: String) : AtlasTimeLapseEffect {
-        override fun toString(): String = "AtlasTimeLapseEffect.VideoExportReady(<redacted>)"
-    }
 
     public data object Disposed : AtlasTimeLapseEffect
 }
@@ -606,7 +603,8 @@ public class AtlasTimeLapseViewModel(
 
     private fun startVideoExport(resolutionPreset: TimeLapseVideoResolution) {
         stopPlayback()
-        videoExportJob?.cancel()
+        val previousJob = videoExportJob
+        previousJob?.cancel()
         val exportGen = ++videoExportGeneration
         val activeFilter = currentState.periodFilter
 
@@ -622,6 +620,11 @@ public class AtlasTimeLapseViewModel(
             var allocatedTempPath: String? = null
             var exportCompleted = false
             try {
+                // INVARIANT: Join any superseded export job BEFORE allocating or writing a new .mp4.tmp so its finally cleanup cannot delete the active job's temp file.
+                previousJob?.cancelAndJoin()
+                ensureActive()
+                if (exportGen != videoExportGeneration) return@launch
+
                 val resolver = hexCenterResolver
                 if (resolver == null) {
                     if (exportGen == videoExportGeneration) {
@@ -746,7 +749,6 @@ public class AtlasTimeLapseViewModel(
                                 videoExportState = TimeLapseVideoExportState.Ready(finalOutputPath),
                             )
                         }
-                        tryEmitEffect(AtlasTimeLapseEffect.VideoExportReady(finalOutputPath))
                     }
                 }
             } catch (cancelled: CancellationException) {

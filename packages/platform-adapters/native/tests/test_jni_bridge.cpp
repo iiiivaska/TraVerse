@@ -1478,6 +1478,22 @@ int run_jni_tests() {
         jni.clear_exception();
         jni.release_ref(reinterpret_cast<jobject>(bad_offs));
 
+        MockObj* nonzero_start_offs = jni.alloc(MockObjKind::IntArray);
+        nonzero_start_offs->ints = {2, 6, 12};
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPolygonsNative(
+                env, nullptr, union_h,
+                reinterpret_cast<jdoubleArray>(ex_lats),
+                reinterpret_cast<jdoubleArray>(ex_lons),
+                reinterpret_cast<jintArray>(nonzero_start_offs),
+                2, nullptr, JNI_TRUE,
+                reinterpret_cast<jlongArray>(u_meta)) == nullptr &&
+                jni.exception_pending,
+            "non-zero cell_vertex_offsets[0] throws IAE"
+        );
+        jni.clear_exception();
+        jni.release_ref(reinterpret_cast<jobject>(nonzero_start_offs));
+
         jbyteArray exact_payload = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPolygonsNative(
             env, nullptr, union_h,
             reinterpret_cast<jdoubleArray>(ex_lats),

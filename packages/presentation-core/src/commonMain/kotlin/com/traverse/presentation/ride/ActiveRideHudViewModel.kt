@@ -198,10 +198,44 @@ public class ActiveRideHudViewModel(
     private val elevationResolver: ((Double, Double) -> Double?)? = null,
     private val neighborResolver: HexNeighborResolver? = null,
     private val regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+    private val smartGaragePort: com.traverse.presentation.garage.SmartGaragePort =
+        resolveDefaultSmartGaragePort(storagePort),
 ) : StateViewModel<ActiveRideHudUiState, ActiveRideHudEffect>(
     initialState = ActiveRideHudUiState(autoPauseEnabled = autoPauseEnabledByDefault),
     scope = scope,
 ) {
+    public constructor(
+        recordingPort: RecordingPort,
+        storagePort: StoragePort,
+        entitlementEngine: EntitlementEngine,
+        clock: Clock,
+        idGenerator: UuidV7Generator,
+        redactor: RedactorPort,
+        scope: CoroutineScope,
+        startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
+        routingEngine: RoutingEnginePort? = null,
+        voiceLocale: VoiceLocale = VoiceLocale.RU,
+        autoPauseEnabledByDefault: Boolean = true,
+        elevationResolver: ((Double, Double) -> Double?)? = null,
+        neighborResolver: HexNeighborResolver? = null,
+        regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+    ) : this(
+        recordingPort = recordingPort,
+        storagePort = storagePort,
+        entitlementEngine = entitlementEngine,
+        clock = clock,
+        idGenerator = idGenerator,
+        redactor = redactor,
+        scope = scope,
+        startCellResolver = startCellResolver,
+        routingEngine = routingEngine,
+        voiceLocale = voiceLocale,
+        autoPauseEnabledByDefault = autoPauseEnabledByDefault,
+        elevationResolver = elevationResolver,
+        neighborResolver = neighborResolver,
+        regionPackHexIndex = regionPackHexIndex,
+        smartGaragePort = resolveDefaultSmartGaragePort(storagePort),
+    )
     private val transitionGate = InFlightGate()
     private val fixMutex = Mutex()
     private val rerouteEngine = OffRouteAutoRerouteEngine()
@@ -1285,16 +1319,21 @@ public class ActiveRideHudViewModel(
             val bike = storagePort.getBikeById(bikeId)
             val schedules = storagePort.getMaintenanceSchedulesForBike(bikeId)
             if (bike != null && schedules.isNotEmpty()) {
-                val hkRides = storagePort.getHealthKitRidesOnly().filter { it.bikeId == bikeId }
-                val metaMap = resolveDefaultSmartGaragePort(storagePort)
-                    .listScheduleMetaForBike(bikeId)
-                    .associate { it.scheduleId to it.presetKind }
+                val hkContext = com.traverse.presentation.garage.SmartGarageHealthKitMileageDeduplicator.loadBikeContext(
+                    storagePort = storagePort,
+                    bikeId = bikeId,
+                )
+                val metaList = smartGaragePort.listScheduleMetaForBike(bikeId)
+                val metaById = metaList.associateBy { it.scheduleId }
+                val presetMap = metaList.associate { it.scheduleId to it.presetKind }
                 PostRideSummaryModel.findOverdueMaintenanceAlert(
                     bikeOdometerMeters = bike.cumulativeDistanceMeters,
                     schedules = schedules,
                     nowMs = endedAtMs,
-                    localHealthKitRides = hkRides,
-                    presetByScheduleId = metaMap,
+                    localHealthKitRides = hkContext.bikeHkRides,
+                    presetByScheduleId = presetMap,
+                    supersededMainRides = hkContext.supersededMainRides,
+                    metaByScheduleId = metaById,
                 )
             } else {
                 null

@@ -897,15 +897,26 @@ class JvmJniNativeBridge private constructor() {
                 cellCount < 0 ||
                 cellCount > MAX_FOG_CELLS ||
                 vertexLatsDeg.size != vertexLonsDeg.size ||
-                vertexLatsDeg.size > MAX_FOG_CELLS * 16 ||
-                cellVertexOffsets.size < cellCount + 1
+                vertexLatsDeg.size > MAX_FOG_CELLS * 16
             ) {
                 return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             }
+            val normalizedOffsets: IntArray
+            if (cellCount == 0) {
+                if (cellVertexOffsets.isNotEmpty() && cellVertexOffsets[0] != 0) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                normalizedOffsets = if (cellVertexOffsets.isEmpty()) intArrayOf(0) else cellVertexOffsets
+            } else {
+                if (cellVertexOffsets.size < cellCount + 1 || cellVertexOffsets[0] != 0) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                normalizedOffsets = cellVertexOffsets
+            }
             val totalVerts = vertexLatsDeg.size
             for (c in 0 until cellCount) {
-                val off0 = cellVertexOffsets[c]
-                val off1 = cellVertexOffsets[c + 1]
+                val off0 = normalizedOffsets[c]
+                val off1 = normalizedOffsets[c + 1]
                 if (off0 < 0 || off1 < off0 || off1 > totalVerts || (off1 - off0) !in 3..16) {
                     return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
                 }
@@ -933,7 +944,7 @@ class JvmJniNativeBridge private constructor() {
                 handle = handle,
                 vertexLatsDeg = vertexLatsDeg,
                 vertexLonsDeg = vertexLonsDeg,
-                cellVertexOffsets = cellVertexOffsets,
+                cellVertexOffsets = normalizedOffsets,
                 cellCount = cellCount,
                 viewportOpt = vpArray,
                 includeRings = includeRings,

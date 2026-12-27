@@ -174,10 +174,21 @@ class NativeFogUnionEngine(
         if (h <= 0L) return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
         if (cellCount < 0 ||
             cellCount > MAX_FOG_CELLS ||
-            vertexLatsDeg.size != vertexLonsDeg.size ||
-            cellVertexOffsets.size < cellCount + 1
+            vertexLatsDeg.size != vertexLonsDeg.size
         ) {
             return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+        }
+        val normalizedOffsets: IntArray
+        if (cellCount == 0) {
+            if (cellVertexOffsets.isNotEmpty() && cellVertexOffsets[0] != 0) {
+                return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            normalizedOffsets = if (cellVertexOffsets.isEmpty()) intArrayOf(0) else cellVertexOffsets
+        } else {
+            if (cellVertexOffsets.size < cellCount + 1 || cellVertexOffsets[0] != 0) {
+                return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            normalizedOffsets = cellVertexOffsets
         }
         if (viewport != null && (
                 !isValidLatLon(viewport.minLat, viewport.minLon) ||
@@ -189,8 +200,8 @@ class NativeFogUnionEngine(
         }
         val totalVerts = vertexLatsDeg.size
         for (c in 0 until cellCount) {
-            val off0 = cellVertexOffsets[c]
-            val off1 = cellVertexOffsets[c + 1]
+            val off0 = normalizedOffsets[c]
+            val off1 = normalizedOffsets[c + 1]
             if (off0 < 0 || off1 < off0 || off1 > totalVerts) {
                 return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             }
@@ -210,7 +221,7 @@ class NativeFogUnionEngine(
             handle = h,
             vertexLatsDeg = vertexLatsDeg,
             vertexLonsDeg = vertexLonsDeg,
-            cellVertexOffsets = cellVertexOffsets,
+            cellVertexOffsets = normalizedOffsets,
             cellCount = cellCount,
             viewport = viewport,
             includeRings = includeRings,

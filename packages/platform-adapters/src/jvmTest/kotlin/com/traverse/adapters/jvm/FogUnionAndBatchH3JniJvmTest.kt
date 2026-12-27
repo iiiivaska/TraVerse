@@ -124,6 +124,34 @@ class FogUnionAndBatchH3JniJvmTest {
                 cellCount = 1,
             ).status,
         )
+        // DEF-006: Non-zero cellVertexOffsets[0] and empty/zero-cell edge cases must return ERR_INVALID_ARG / OK cleanly without throwing
+        assertEquals(
+            TvFogStatus.ERR_INVALID_ARG,
+            engine.buildExactPolygons(
+                vertexLatsDeg = doubleArrayOf(55.75, 55.75, 55.76, 55.77),
+                vertexLonsDeg = doubleArrayOf(37.60, 37.61, 37.62, 37.63),
+                cellVertexOffsets = intArrayOf(1, 4),
+                cellCount = 1,
+            ).status,
+        )
+        assertEquals(
+            TvFogStatus.ERR_INVALID_ARG,
+            engine.buildExactPolygons(
+                vertexLatsDeg = DoubleArray(0),
+                vertexLonsDeg = DoubleArray(0),
+                cellVertexOffsets = intArrayOf(3),
+                cellCount = 0,
+            ).status,
+        )
+        assertEquals(
+            TvFogStatus.OK,
+            engine.buildExactPolygons(
+                vertexLatsDeg = DoubleArray(0),
+                vertexLonsDeg = DoubleArray(0),
+                cellVertexOffsets = IntArray(0),
+                cellCount = 0,
+            ).status,
+        )
 
         // Valid operations
         val resolved = NativeBatchFogCellsResolved(
@@ -309,6 +337,31 @@ class FogUnionAndBatchH3JniJvmTest {
             assertTrue(exactRes.maskGeoJson.contains("\"Polygon\""))
             assertTrue(exactRes.frontierGeoJson.contains("\"LineString\""))
             assertTrue(exactRes.facetsGeoJson.contains("\"LineString\""))
+
+            // DEF-006 live JNI: cellCount == 0 with IntArray(0) or intArrayOf(0) returns OK; cellVertexOffsets[0] != 0 returns ERR_INVALID_ARG without throwing IAE
+            val emptyExact0 = engine.buildExactPolygons(
+                vertexLatsDeg = DoubleArray(0),
+                vertexLonsDeg = DoubleArray(0),
+                cellVertexOffsets = IntArray(0),
+                cellCount = 0,
+            )
+            assertEquals(TvFogStatus.OK, emptyExact0.status)
+            assertEquals(0, emptyExact0.ringCount)
+
+            val nonZeroStartExact = engine.buildExactPolygons(
+                vertexLatsDeg = doubleArrayOf(55.7500, 55.7500, 55.7510, 55.7520),
+                vertexLonsDeg = doubleArrayOf(37.6000, 37.6010, 37.6020, 37.6010),
+                cellVertexOffsets = intArrayOf(1, 4),
+                cellCount = 1,
+            )
+            assertEquals(TvFogStatus.ERR_INVALID_ARG, nonZeroStartExact.status)
+            val nonZeroEmptyExact = engine.buildExactPolygons(
+                vertexLatsDeg = DoubleArray(0),
+                vertexLonsDeg = DoubleArray(0),
+                cellVertexOffsets = intArrayOf(2),
+                cellCount = 0,
+            )
+            assertEquals(TvFogStatus.ERR_INVALID_ARG, nonZeroEmptyExact.status)
 
             // 3b. Session-based Zoom-LOD with SHARP_HEX default
             assertEquals(TvFogStatus.OK, engine.setCells(resolvedCluster))

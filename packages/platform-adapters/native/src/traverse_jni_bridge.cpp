@@ -3042,6 +3042,10 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPol
         std::vector<jint> raw_offsets(n_offsets, 0);
         env->GetIntArrayRegion(cell_vertex_offsets, 0, static_cast<jsize>(n_offsets), raw_offsets.data());
         if (env->ExceptionCheck()) return nullptr;
+        if (raw_offsets[0] != 0) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Cell vertex offsets must start at 0");
+            return nullptr;
+        }
 
         std::vector<uint32_t> u32_offsets(n_offsets, 0u);
         for (size_t i = 0u; i < n_offsets; ++i) {
