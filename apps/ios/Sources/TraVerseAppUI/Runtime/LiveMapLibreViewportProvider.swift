@@ -1999,6 +1999,52 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         revision &+= 1
     }
 
+    /// Resolves persisted and live-session fog cells with accurate res7 AND res8 parents (delta-cached via `batchResolveFogCells`)
+    /// so live cells in distinct res8 tiles inside the same res7 parent never collapse at zoom 8.5..11.
+    internal func resolvedFogCellsForViewport(
+        nativeCore: any NativeCoreBridging,
+        maskPrivacyZones: Bool,
+        includeLiveSessionCells: Bool
+    ) -> [FogCellResolved] {
+        var inputCells = resolvedCellsOrdered
+        guard !maskPrivacyZones && includeLiveSessionCells && !liveSessionCells.isEmpty else {
+            return inputCells
+        }
+        var seen = Set(inputCells.map(\.cellId))
+        var pendingLive: [FogCellInput] = []
+        pendingLive.reserveCapacity(liveSessionCells.count)
+        for live in liveSessionCells where seen.insert(live.cellId).inserted {
+            pendingLive.append(live)
+        }
+        guard !pendingLive.isEmpty else { return inputCells }
+
+        let missingIds = pendingLive.map(\.cellId).filter { resolvedCellsById[$0] == nil }
+        if !missingIds.isEmpty, let batchResolved = try? nativeCore.batchResolveFogCells(missingIds) {
+            for item in batchResolved {
+                resolvedCellsById[item.cellId] = item
+            }
+        }
+
+        for live in pendingLive {
+            if let cached = resolvedCellsById[live.cellId] {
+                inputCells.append(cached)
+            } else {
+                let res8Parent = (try? nativeCore.cellToParent(live.cellId, resolution: 8)) ?? live.parentBucketId
+                let res7Parent = (try? nativeCore.cellToParent(live.cellId, resolution: 7)) ?? live.parentBucketId
+                let resolved = FogCellResolved(
+                    cellId: live.cellId,
+                    res7Parent: res7Parent,
+                    res8Parent: res8Parent,
+                    centerLat: live.centerLat,
+                    centerLon: live.centerLon
+                )
+                resolvedCellsById[live.cellId] = resolved
+                inputCells.append(resolved)
+            }
+        }
+        return inputCells
+    }
+
     /// Viewport-windowed sharp-hex (`TV_FOG_UNION_STYLE_SHARP_HEX`, `CHAIKIN = 0`) union query for 10k-50k+ hexes
     /// with 0 per-frame H3 FFI calls.
     public func buildViewportSharpHexFogUnion(
@@ -2007,22 +2053,12 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         maskPrivacyZones: Bool,
         includeLiveSessionCells: Bool
     ) -> FogUnionGeometry {
-        if let nativeCore, !resolvedCellsOrdered.isEmpty {
-            var inputCells = resolvedCellsOrdered
-            if !maskPrivacyZones && includeLiveSessionCells && !liveSessionCells.isEmpty {
-                var seen = Set(inputCells.map(\.cellId))
-                for live in liveSessionCells where seen.insert(live.cellId).inserted {
-                    inputCells.append(
-                        FogCellResolved(
-                            cellId: live.cellId,
-                            res7Parent: live.parentBucketId,
-                            res8Parent: live.parentBucketId,
-                            centerLat: live.centerLat,
-                            centerLon: live.centerLon
-                        )
-                    )
-                }
-            }
+        if let nativeCore, (!resolvedCellsOrdered.isEmpty || (!maskPrivacyZones && includeLiveSessionCells && !liveSessionCells.isEmpty)) {
+            let inputCells = resolvedFogCellsForViewport(
+                nativeCore: nativeCore,
+                maskPrivacyZones: maskPrivacyZones,
+                includeLiveSessionCells: includeLiveSessionCells
+            )
             let circles: [NativeFogPrivacyCircle]
             if maskPrivacyZones && !maskedPrivacyZones.isEmpty {
                 let trim = Self.resolvePerExportTrimMeters()

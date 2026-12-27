@@ -557,15 +557,45 @@ public enum TimeLapseMp4ExportError: Error, Equatable, Sendable {
 
 public final class TimeLapseMp4Exporter: @unchecked Sendable {
     internal var atomicMoveFile: (URL, URL) throws -> Void
+    internal var onBeforeFrameAppend: ((Int, AVAssetWriter) -> Void)?
 
     public init() {
         self.atomicMoveFile = { src, dst in
             try FileManager.default.moveItem(at: src, to: dst)
         }
+        self.onBeforeFrameAppend = nil
     }
 
-    internal init(atomicMoveFile: @escaping (URL, URL) throws -> Void) {
+    internal init(
+        atomicMoveFile: @escaping (URL, URL) throws -> Void = { src, dst in
+            try FileManager.default.moveItem(at: src, to: dst)
+        },
+        onBeforeFrameAppend: ((Int, AVAssetWriter) -> Void)? = nil
+    ) {
         self.atomicMoveFile = atomicMoveFile
+        self.onBeforeFrameAppend = onBeforeFrameAppend
+    }
+
+    internal static func waitUntilWriterInputReady(
+        isReady: () -> Bool,
+        writerStatus: () -> AVAssetWriter.Status,
+        sleepNanoseconds: UInt64 = 4_000_000
+    ) async throws {
+        while !isReady() {
+            if Task.isCancelled {
+                throw TimeLapseMp4ExportError.cancelled
+            }
+            guard writerStatus() == .writing else {
+                throw TimeLapseMp4ExportError.encodingFailed
+            }
+            try await Task.sleep(nanoseconds: sleepNanoseconds)
+        }
+        if Task.isCancelled {
+            throw TimeLapseMp4ExportError.cancelled
+        }
+        guard writerStatus() == .writing else {
+            throw TimeLapseMp4ExportError.encodingFailed
+        }
     }
 
     /// Exports an animated 9:16 H.264 MP4 (`1080×1920`, `6.0 Mbps`, `BT.709`, `7.0s @ 30fps = 210` frames, `0` audio track,
@@ -730,12 +760,12 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
                     )
                 }
 
-                while !writerInput.isReadyForMoreMediaData {
-                    if Task.isCancelled {
-                        throw TimeLapseMp4ExportError.cancelled
-                    }
-                    try await Task.sleep(nanoseconds: 4_000_000)
-                }
+                onBeforeFrameAppend?(spec.frameIndex, writer)
+
+                try await Self.waitUntilWriterInputReady(
+                    isReady: { writerInput.isReadyForMoreMediaData },
+                    writerStatus: { writer.status }
+                )
 
                 let appended: Bool = autoreleasepool {
                     var pixelBufferOut: CVPixelBuffer?

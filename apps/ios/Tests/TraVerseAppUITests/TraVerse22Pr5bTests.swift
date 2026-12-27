@@ -1012,4 +1012,129 @@ final class TraVerse22Pr5bTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Round 2 Surgical P1 Regression Tests
+
+    @MainActor
+    func testLiveSessionCellsResolveDistinctRes8ParentNotRes7Bucket() throws {
+        guard let dylibPath = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"],
+              !dylibPath.isEmpty else {
+            throw XCTSkip("TRAVERSE_NATIVE_CORE_DYLIB not set")
+        }
+        let nativeCore = try DlopenNativeCoreBridge(libraryPath: dylibPath)
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        provider.attachNativeCore(nativeCore)
+
+        // Pick two Moscow res10 cells inside the SAME res7 parent but DIFFERENT res8 parents.
+        let cellA = try nativeCore.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10)
+        let res7A = try nativeCore.cellToParent(cellA, resolution: 7)
+        let res8A = try nativeCore.cellToParent(cellA, resolution: 8)
+        XCTAssertNotEqual(res7A, res8A)
+
+        var cellB: UInt64?
+        var res8B: UInt64 = 0
+        for dLat in stride(from: -0.015, through: 0.015, by: 0.002) {
+            for dLon in stride(from: -0.020, through: 0.020, by: 0.002) {
+                let candidate = try nativeCore.latLngToCell(lat: 55.7558 + dLat, lon: 37.6173 + dLon, resolution: 10)
+                let c7 = try nativeCore.cellToParent(candidate, resolution: 7)
+                let c8 = try nativeCore.cellToParent(candidate, resolution: 8)
+                if c7 == res7A && c8 != res8A {
+                    cellB = candidate
+                    res8B = c8
+                    break
+                }
+            }
+            if cellB != nil { break }
+        }
+        let resolvedCellB = try XCTUnwrap(cellB, "Expected sibling res10 cell in same res7 parent with distinct res8 parent")
+        let ptA = try nativeCore.cellToLatLng(cellA)
+        let ptB = try nativeCore.cellToLatLng(resolvedCellB)
+
+        // Live session inputs store res7 in parentBucketId; resolvedFogCellsForViewport MUST resolve true res8Parent != res7Parent!
+        provider.updateLiveRideOverlay(
+            sessionCells: [
+                FogCellInput(cellId: cellA, parentBucketId: res7A, centerLat: ptA.lat, centerLon: ptA.lon),
+                FogCellInput(cellId: resolvedCellB, parentBucketId: res7A, centerLat: ptB.lat, centerLon: ptB.lon),
+            ],
+            liveTrack: []
+        )
+
+        let resolved = provider.resolvedFogCellsForViewport(
+            nativeCore: nativeCore,
+            maskPrivacyZones: false,
+            includeLiveSessionCells: true
+        )
+        let resolvedA = try XCTUnwrap(resolved.first(where: { $0.cellId == cellA }))
+        let resolvedB = try XCTUnwrap(resolved.first(where: { $0.cellId == resolvedCellB }))
+        XCTAssertEqual(resolvedA.res7Parent, res7A)
+        XCTAssertEqual(resolvedB.res7Parent, res7A)
+        XCTAssertEqual(resolvedA.res8Parent, res8A)
+        XCTAssertEqual(resolvedB.res8Parent, res8B)
+        XCTAssertNotEqual(resolvedA.res8Parent, resolvedA.res7Parent, "Live cell res8Parent MUST NOT collapse to res7 parentBucketId")
+        XCTAssertNotEqual(resolvedA.res8Parent, resolvedB.res8Parent, "Distinct res8 live tiles inside same res7 MUST preserve distinct res8Parent")
+    }
+
+    func testTimeLapseMp4ExporterExitsImmediatelyWhenWriterLeavesWritingStatusAndCleansUpTemp() async throws {
+        // 1. Deterministic wait helper checks for both .failed and .cancelled transitions when isReadyForMoreMediaData stays false.
+        for terminalStatus in [AVAssetWriter.Status.failed, AVAssetWriter.Status.cancelled] {
+            var checks = 0
+            do {
+                try await TimeLapseMp4Exporter.waitUntilWriterInputReady(
+                    isReady: { false },
+                    writerStatus: {
+                        checks += 1
+                        return terminalStatus
+                    },
+                    sleepNanoseconds: 1_000_000
+                )
+                XCTFail("Expected encodingFailed when writer status is \(terminalStatus.rawValue)")
+            } catch let err as TimeLapseMp4ExportError {
+                XCTAssertEqual(err, .encodingFailed)
+                XCTAssertEqual(checks, 1, "Loop MUST exit immediately without spinning when writer status != .writing")
+            }
+        }
+
+        // 2. End-to-end AVAssetWriter test: force writer out of .writing mid-export and verify immediate failure + temp cleanup.
+        let centerHex = H3CellGeometry.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10) ?? 0x8a11aa6306cffff
+        let planResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes: [
+                PersistedTimedHexUnlock(hexId: centerHex, unlockedAtMs: 1_710_000_000_000),
+            ],
+            rideSummaries: [],
+            activePrivacyZones: [],
+            periodFilter: .allTime,
+            hexCenterResolver: { H3CellGeometry.cellToLatLng($0) },
+            resolution: .hd720p,
+            totalRideableHexCount: 22_000,
+            cityNameRu: "Москва"
+        )
+        guard case .ready(let plan) = planResult else {
+            return XCTFail("Expected ready plan")
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv22-mp4-writer-abort-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let exporter = TimeLapseMp4Exporter(onBeforeFrameAppend: { frameIndex, writer in
+            if frameIndex == 1 {
+                writer.cancelWriting()
+            }
+        })
+        do {
+            _ = try await exporter.exportMp4(
+                plan: plan,
+                theme: .alabaster,
+                baseMapImage: nil,
+                outputDirectory: tmpDir,
+                onProgressPercent: { _ in }
+            )
+            XCTFail("Expected encodingFailed when writer transitions out of .writing")
+        } catch let err as TimeLapseMp4ExportError {
+            XCTAssertEqual(err, .encodingFailed)
+        }
+        let leftover = try FileManager.default.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil)
+        XCTAssertTrue(leftover.isEmpty, "Non-.writing abort MUST clean up .mp4.tmp and .staging, found: \(leftover)")
+    }
 }
