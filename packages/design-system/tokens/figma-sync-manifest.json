@@ -11,13 +11,13 @@
     "typography": "18:110",
     "metrics": "18:111"
   },
-  "expectedVariableCount": 277,
+  "expectedVariableCount": 294,
   "collectionCounts": {
     "Color/Primitives": 78,
     "Theme/Alabaster": 47,
     "Theme/Obsidian": 47,
     "Theme/SunlightHUD": 47,
-    "Metrics": 46,
+    "Metrics": 63,
     "Typography": 12
   },
   "variables": [
@@ -5274,6 +5274,346 @@
         "WEB": "--tv-metrics-cartography-frontier-miter-limit",
         "iOS": "TvMetricTokens.standard.cartographyFrontierMiterLimit",
         "ANDROID": "TvMetricTokens.Standard.cartographyFrontierMiterLimit"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-parallax-layers",
+      "tokenPath": "metrics.cartography.cloud-parallax-layers",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 3,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-parallax-layers",
+        "iOS": "TvMetricTokens.standard.cartographyCloudParallaxLayers",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudParallaxLayers"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-clearing-threshold",
+      "tokenPath": "metrics.cartography.cloud-clearing-threshold",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.34,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-clearing-threshold",
+        "iOS": "TvMetricTokens.standard.cartographyCloudClearingThreshold",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudClearingThreshold"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-clearing-softness",
+      "tokenPath": "metrics.cartography.cloud-clearing-softness",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.3,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-clearing-softness",
+        "iOS": "TvMetricTokens.standard.cartographyCloudClearingSoftness",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudClearingSoftness"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-coverage-bias",
+      "tokenPath": "metrics.cartography.cloud-coverage-bias",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.022,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-coverage-bias",
+        "iOS": "TvMetricTokens.standard.cartographyCloudCoverageBias",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudCoverageBias"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-trough-alpha-floor",
+      "tokenPath": "metrics.cartography.cloud-trough-alpha-floor",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.22,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-trough-alpha-floor",
+        "iOS": "TvMetricTokens.standard.cartographyCloudTroughAlphaFloor",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudTroughAlphaFloor"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-puff-radius-scale",
+      "tokenPath": "metrics.cartography.cloud-puff-radius-scale",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 1.03,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-puff-radius-scale",
+        "iOS": "TvMetricTokens.standard.cartographyCloudPuffRadiusScale",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudPuffRadiusScale"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-canopy-saturation-h",
+      "tokenPath": "metrics.cartography.cloud-canopy-saturation-h",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.78,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-canopy-saturation-h",
+        "iOS": "TvMetricTokens.standard.cartographyCloudCanopySaturationH",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudCanopySaturationH"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-puff-contrast",
+      "tokenPath": "metrics.cartography.cloud-puff-contrast",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 1.08,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-puff-contrast",
+        "iOS": "TvMetricTokens.standard.cartographyCloudPuffContrast",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudPuffContrast"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-underbelly-strength",
+      "tokenPath": "metrics.cartography.cloud-underbelly-strength",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 1.12,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-underbelly-strength",
+        "iOS": "TvMetricTokens.standard.cartographyCloudUnderbellyStrength",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudUnderbellyStrength"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-lighting-gain",
+      "tokenPath": "metrics.cartography.cloud-lighting-gain",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 1.12,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-lighting-gain",
+        "iOS": "TvMetricTokens.standard.cartographyCloudLightingGain",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudLightingGain"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-shadow-opacity-scale",
+      "tokenPath": "metrics.cartography.cloud-shadow-opacity-scale",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 1.35,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-shadow-opacity-scale",
+        "iOS": "TvMetricTokens.standard.cartographyCloudShadowOpacityScale",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudShadowOpacityScale"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-shadow-offset-cells",
+      "tokenPath": "metrics.cartography.cloud-shadow-offset-cells",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 3.5,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-shadow-offset-cells",
+        "iOS": "TvMetricTokens.standard.cartographyCloudShadowOffsetCells",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudShadowOffsetCells"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-crown-height-threshold",
+      "tokenPath": "metrics.cartography.cloud-crown-height-threshold",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.74,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-crown-height-threshold",
+        "iOS": "TvMetricTokens.standard.cartographyCloudCrownHeightThreshold",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudCrownHeightThreshold"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-deck-base-height-m",
+      "tokenPath": "metrics.cartography.cloud-deck-base-height-m",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 30.0,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-deck-base-height-m",
+        "iOS": "TvMetricTokens.standard.cartographyCloudDeckBaseHeightM",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudDeckBaseHeightM"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-deck-thickness-m",
+      "tokenPath": "metrics.cartography.cloud-deck-thickness-m",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "EFFECT_FLOAT"
+      ],
+      "value": 34.0,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-deck-thickness-m",
+        "iOS": "TvMetricTokens.standard.cartographyCloudDeckThicknessM",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudDeckThicknessM"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/cloud-crown-opacity",
+      "tokenPath": "metrics.cartography.cloud-crown-opacity",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.9,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-cloud-crown-opacity",
+        "iOS": "TvMetricTokens.standard.cartographyCloudCrownOpacity",
+        "ANDROID": "TvMetricTokens.Standard.cartographyCloudCrownOpacity"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "cartography/route-xray-opacity",
+      "tokenPath": "metrics.cartography.route-xray-opacity",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.38,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-metrics-cartography-route-xray-opacity",
+        "iOS": "TvMetricTokens.standard.cartographyRouteXrayOpacity",
+        "ANDROID": "TvMetricTokens.Standard.cartographyRouteXrayOpacity"
       }
     },
     {

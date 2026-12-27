@@ -34,11 +34,35 @@ EXPECTED_FIGMA_FILE_ID = "qUk9Mi2T6aDBg2O11pd6We"
 EXPECTED_CHANGELOG_REV = "rev-009"
 EXPECTED_PRIMITIVE_COUNT = 78
 EXPECTED_THEME_TOKEN_COUNT = 47
-EXPECTED_METRICS_COUNT = 46
+EXPECTED_METRICS_COUNT = 63
 EXPECTED_TYPOGRAPHY_VAR_COUNT = 12
 EXPECTED_TEXT_STYLE_COUNT = 12
 EXPECTED_TEXT_STYLE_V2_COUNT = 11
-EXPECTED_TOTAL_VARIABLES = 277
+EXPECTED_TOTAL_VARIABLES = 294
+
+INT_METRIC_KEYS = frozenset({
+    "metrics.cartography.cloud-parallax-layers",
+})
+
+BOUNDED_CARTOGRAPHY_METRICS: dict[str, tuple[float, float]] = {
+    "metrics.cartography.cloud-parallax-layers": (0.0, 3.0),
+    "metrics.cartography.cloud-clearing-threshold": (0.15, 0.55),
+    "metrics.cartography.cloud-clearing-softness": (0.12, 0.50),
+    "metrics.cartography.cloud-coverage-bias": (-0.20, 0.20),
+    "metrics.cartography.cloud-trough-alpha-floor": (0.00, 0.55),
+    "metrics.cartography.cloud-puff-radius-scale": (0.80, 1.15),
+    "metrics.cartography.cloud-canopy-saturation-h": (0.45, 0.95),
+    "metrics.cartography.cloud-puff-contrast": (0.50, 1.60),
+    "metrics.cartography.cloud-underbelly-strength": (0.40, 1.60),
+    "metrics.cartography.cloud-lighting-gain": (0.50, 1.80),
+    "metrics.cartography.cloud-shadow-opacity-scale": (0.00, 2.50),
+    "metrics.cartography.cloud-shadow-offset-cells": (0.00, 8.00),
+    "metrics.cartography.cloud-crown-height-threshold": (0.35, 0.88),
+    "metrics.cartography.cloud-deck-base-height-m": (4.0, 120.0),
+    "metrics.cartography.cloud-deck-thickness-m": (4.0, 140.0),
+    "metrics.cartography.cloud-crown-opacity": (0.0, 1.0),
+    "metrics.cartography.route-xray-opacity": (0.0, 1.0),
+}
 
 THEME_FILES = (
     ("atlas-light", "Theme/Alabaster", "atlasLight", "AtlasLight", "themes/atlas-light.json"),
@@ -703,7 +727,7 @@ def _augment_legacy_theme_colors(slug: str, base_tokens: dict[str, RGBA]) -> dic
     full["map.light-sun"] = (
         RGBA(0xFF, 0xFF, 0xFF, 0xFF)
         if is_sunlight
-        else (RGBA(0x8A, 0xB4, 0xF8, 0xFF) if is_dark else RGBA(0xFF, 0xF3, 0xDC, 0xFF))
+        else (RGBA(0x8A, 0xB4, 0xF8, 0xFF) if is_dark else RGBA(0xFF, 0xF9, 0xEE, 0xFF))
     )
     full["map.relief-terrace"] = (
         RGBA(0x00, 0x00, 0x00, 0x00)
@@ -1174,7 +1198,7 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
             contrast_report=contrast_report,
         )
 
-    # 3. Metrics (34: spacing + space1..8 + concentric radii + touch + safe-area)
+    # 3. Metrics (63: spacing + space1..8 + concentric radii + touch + safe-area + cartography 3.5++)
     metrics_section = metrics_raw.get("metrics")
     if not isinstance(metrics_section, dict):
         raise TokenValidationError("tokens/metrics.json missing 'metrics'")
@@ -1183,12 +1207,29 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
     metric_types: dict[str, str] = {}
     for key, meta in metrics_flat.items():
         val = meta["$value"]
-        if not isinstance(val, (int, float)) or isinstance(val, bool) or val <= 0:
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            raise TokenValidationError(f"metrics.{key}: expected numeric value, got {val!r}")
+        if key in BOUNDED_CARTOGRAPHY_METRICS:
+            lo, hi = BOUNDED_CARTOGRAPHY_METRICS[key]
+            if not (lo <= float(val) <= hi):
+                raise TokenValidationError(
+                    f"{key}: value {val!r} outside allowed Cartography 3.5++ range [{lo}, {hi}]"
+                )
+            if key in INT_METRIC_KEYS and not float(val).is_integer():
+                raise TokenValidationError(f"{key}: expected integer layer count, got {val!r}")
+        elif val <= 0:
             raise TokenValidationError(f"metrics.{key}: expected positive number, got {val!r}")
         metrics[key] = float(val)
         metric_types[key] = str(meta.get("$type", "dimension"))
     if len(metrics) != EXPECTED_METRICS_COUNT:
         raise TokenValidationError(f"Expected {EXPECTED_METRICS_COUNT} Metrics tokens, found {len(metrics)}")
+    for req_key in sorted(BOUNDED_CARTOGRAPHY_METRICS):
+        if req_key not in metrics:
+            raise TokenValidationError(f"Missing required Cartography 3.5++ metric '{req_key}'")
+        if metric_types.get(req_key) != "number":
+            raise TokenValidationError(
+                f"Cartography 3.5++ metric '{req_key}' must use $type='number', got '{metric_types.get(req_key)}'"
+            )
 
     # Ergonomic minimums & TraVerse 3.0 concentric geometry invariants
     if metrics.get("metrics.touch.min", 0) < 44:
@@ -1500,6 +1541,17 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
                         f"figma-sync-manifest.json scalar drift at '{tpath}': "
                         f"manifest has {entry.get('value')!r}, theme has {expected_scalar}"
                     )
+        elif tpath.startswith("metrics.") and tpath in metrics:
+            manifest_val = entry.get("value")
+            if not isinstance(manifest_val, (int, float)) or isinstance(manifest_val, bool):
+                raise TokenValidationError(
+                    f"figma-sync-manifest.json invalid metric value at '{tpath}': {manifest_val!r}"
+                )
+            if abs(float(manifest_val) - metrics[tpath]) > 1e-9:
+                raise TokenValidationError(
+                    f"figma-sync-manifest.json metric drift at '{tpath}': "
+                    f"manifest has {manifest_val!r}, metrics.json has {metrics[tpath]!r}"
+                )
 
     missing_in_manifest = sorted(all_source_paths - manifest_paths)
     extra_in_manifest = sorted(manifest_paths - all_source_paths)
@@ -1598,7 +1650,10 @@ def render_compiled_tokens_json(vt: ValidatedTokens) -> str:
             for slug, rt in vt.themes.items()
         },
         "presets": presets_payload,
-        "metrics": {k: v for k, v in sorted(vt.metrics.items())},
+        "metrics": {
+            k: (int(v) if k in INT_METRIC_KEYS else v)
+            for k, v in sorted(vt.metrics.items())
+        },
         "typography": {
             "fontFamilies": {k: v for k, v in sorted(vt.font_families.items())},
             "fontSizes": {k: v for k, v in sorted(vt.font_sizes.items())},
@@ -1611,8 +1666,8 @@ def render_compiled_tokens_json(vt: ValidatedTokens) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
-def _cartography_geometry_scalars(metrics: dict[str, float], is_sunlight: bool) -> dict[str, float]:
-    """Resolve Cartography 3.5 H3 frontier width curve and interior hex facet scalars for a theme mode."""
+def _cartography_geometry_scalars(metrics: dict[str, float], is_sunlight: bool) -> dict[str, Any]:
+    """Resolve Cartography 3.5++ H3 frontier curve, interior hex facets, cloud tuning, and route X-ray scalars."""
     sun_z10 = metrics["metrics.cartography.frontier-width-sunlight-z10"]
     sun_z17 = metrics["metrics.cartography.frontier-width-sunlight-z17"]
     sun_span = sun_z17 - sun_z10
@@ -1627,6 +1682,23 @@ def _cartography_geometry_scalars(metrics: dict[str, float], is_sunlight: bool) 
         "hexFacetMinZoom": metrics["metrics.cartography.hex-facet-min-zoom"],
         "hexFacetOpacity": 0.0 if is_sunlight else metrics["metrics.cartography.hex-facet-opacity"],
         "frontierMiterLimit": metrics["metrics.cartography.frontier-miter-limit"],
+        "cloudParallaxLayers": 0 if is_sunlight else int(metrics["metrics.cartography.cloud-parallax-layers"]),
+        "cloudClearingThreshold": metrics["metrics.cartography.cloud-clearing-threshold"],
+        "cloudClearingSoftness": metrics["metrics.cartography.cloud-clearing-softness"],
+        "cloudCoverageBias": metrics["metrics.cartography.cloud-coverage-bias"],
+        "cloudTroughAlphaFloor": metrics["metrics.cartography.cloud-trough-alpha-floor"],
+        "cloudPuffRadiusScale": metrics["metrics.cartography.cloud-puff-radius-scale"],
+        "cloudCanopySaturationH": metrics["metrics.cartography.cloud-canopy-saturation-h"],
+        "cloudPuffContrast": metrics["metrics.cartography.cloud-puff-contrast"],
+        "cloudUnderbellyStrength": metrics["metrics.cartography.cloud-underbelly-strength"],
+        "cloudLightingGain": metrics["metrics.cartography.cloud-lighting-gain"],
+        "cloudShadowOpacityScale": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-shadow-opacity-scale"],
+        "cloudShadowOffsetCells": metrics["metrics.cartography.cloud-shadow-offset-cells"],
+        "cloudCrownHeightThreshold": metrics["metrics.cartography.cloud-crown-height-threshold"],
+        "cloudDeckBaseHeightM": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-deck-base-height-m"],
+        "cloudDeckThicknessM": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-deck-thickness-m"],
+        "cloudCrownOpacity": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-crown-opacity"],
+        "routeXrayOpacity": 1.0 if is_sunlight else metrics["metrics.cartography.route-xray-opacity"],
     }
 
 
@@ -1892,43 +1964,36 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    #endif",
         "}",
         "",
-        "// WHY / INVARIANT: Large token aggregates use immutable reference storage so TvTheme and",
-        "// @Environment(\\.tvTheme) stay 8-byte pointers and never overflow iOS's 1 MB Debug stack.",
+        "// WHY / INVARIANT: Large token aggregates use immutable reference + array storage so TvTheme,",
+        "// @Environment(\\.tvTheme), ==, and hash stay 8-byte pointers with < 16 KB Debug stack frames.",
         "public struct TvColorRGBATokens: Sendable, Equatable, Hashable {",
         "    private final class Storage: Sendable {",
+        "        let values: [TvColorRGBA]",
+        "",
+        "        init(values: [TvColorRGBA]) {",
+        "            self.values = values",
+        "        }",
+        "    }",
+        "",
+        "    private let storage: Storage",
+        "",
     ]
-    for k in color_keys:
-        lines.append(f"        let {_swift_prop_name(k)}: TvColorRGBA")
+    for idx, k in enumerate(color_keys):
+        prop = _swift_prop_name(k)
+        lines.append(f"    public var {prop}: TvColorRGBA {{ storage.values[{idx}] }}")
     lines.append("")
     init_params = ",\n        ".join(f"{_swift_prop_name(k)}: TvColorRGBA" for k in color_keys)
-    storage_init_params = ",\n            ".join(f"{_swift_prop_name(k)}: TvColorRGBA" for k in color_keys)
-    lines.append(f"        init(\n            {storage_init_params}\n        ) {{")
-    for k in color_keys:
-        prop = _swift_prop_name(k)
-        lines.append(f"            self.{prop} = {prop}")
-    lines.append("        }")
-    lines.append("    }")
-    lines.append("")
-    lines.append("    private let storage: Storage")
-    lines.append("")
-    for k in color_keys:
-        prop = _swift_prop_name(k)
-        lines.append(f"    public var {prop}: TvColorRGBA {{ storage.{prop} }}")
-    lines.append("")
     lines.append(f"    public init(\n        {init_params}\n    ) {{")
-    storage_init_args = ",\n            ".join(f"{_swift_prop_name(k)}: {_swift_prop_name(k)}" for k in color_keys)
-    lines.append(f"        self.storage = Storage(\n            {storage_init_args}\n        )")
+    array_elems = ",\n            ".join(_swift_prop_name(k) for k in color_keys)
+    lines.append(f"        self.storage = Storage(values: [\n            {array_elems}\n        ])")
     lines.append("    }")
     lines.append("")
     lines.append("    public static func == (lhs: TvColorRGBATokens, rhs: TvColorRGBATokens) -> Bool {")
-    lines.append("        if lhs.storage === rhs.storage { return true }")
-    eq_clauses = [f"lhs.storage.{_swift_prop_name(k)} == rhs.storage.{_swift_prop_name(k)}" for k in color_keys]
-    lines.append("        return " + "\n            && ".join(eq_clauses))
+    lines.append("        lhs.storage === rhs.storage || lhs.storage.values == rhs.storage.values")
     lines.append("    }")
     lines.append("")
     lines.append("    public func hash(into hasher: inout Hasher) {")
-    for k in color_keys:
-        lines.append(f"        hasher.combine(storage.{_swift_prop_name(k)})")
+    lines.append("        hasher.combine(storage.values)")
     lines.append("    }")
     lines.append("")
     lines.append("    public var canvas: TvColorRGBA { surfaceCanvas }")
@@ -1959,12 +2024,29 @@ def render_swift(vt: ValidatedTokens) -> str:
     lines.append("")
 
     # Metrics
+    def _swift_metric_type(key: str) -> str:
+        if key in INT_METRIC_KEYS:
+            return "Int"
+        if vt.metric_types.get(key) == "number":
+            return "Double"
+        return "TvDimension"
+
+    def _swift_metric_literal(key: str) -> str:
+        val = vt.metrics[key]
+        if key in INT_METRIC_KEYS:
+            return f"{int(val)}"
+        if val == round(val, 1):
+            return f"{val:.1f}"
+        return f"{val:g}"
+
     lines.append("public struct TvMetricTokens: Sendable, Equatable, Hashable {")
     lines.append("    private final class Storage: Sendable {")
     for k in metric_keys:
-        lines.append(f"        let {_swift_prop_name(k)}: TvDimension")
+        lines.append(f"        let {_swift_prop_name(k)}: {_swift_metric_type(k)}")
     lines.append("")
-    metric_storage_params = ",\n            ".join(f"{_swift_prop_name(k)}: TvDimension" for k in metric_keys)
+    metric_storage_params = ",\n            ".join(
+        f"{_swift_prop_name(k)}: {_swift_metric_type(k)}" for k in metric_keys
+    )
     lines.append(f"        init(\n            {metric_storage_params}\n        ) {{")
     for k in metric_keys:
         prop = _swift_prop_name(k)
@@ -1976,9 +2058,11 @@ def render_swift(vt: ValidatedTokens) -> str:
     lines.append("")
     for k in metric_keys:
         prop = _swift_prop_name(k)
-        lines.append(f"    public var {prop}: TvDimension {{ storage.{prop} }}")
+        lines.append(f"    public var {prop}: {_swift_metric_type(k)} {{ storage.{prop} }}")
     lines.append("")
-    metric_init_params = ",\n        ".join(f"{_swift_prop_name(k)}: TvDimension" for k in metric_keys)
+    metric_init_params = ",\n        ".join(
+        f"{_swift_prop_name(k)}: {_swift_metric_type(k)}" for k in metric_keys
+    )
     metric_init_args = ",\n            ".join(f"{_swift_prop_name(k)}: {_swift_prop_name(k)}" for k in metric_keys)
     lines.append(f"    public init(\n        {metric_init_params}\n    ) {{")
     lines.append(f"        self.storage = Storage(\n            {metric_init_args}\n        )")
@@ -1986,8 +2070,10 @@ def render_swift(vt: ValidatedTokens) -> str:
     lines.append("")
     lines.append("    public static func == (lhs: TvMetricTokens, rhs: TvMetricTokens) -> Bool {")
     lines.append("        if lhs.storage === rhs.storage { return true }")
-    metric_eq_clauses = [f"lhs.storage.{_swift_prop_name(k)} == rhs.storage.{_swift_prop_name(k)}" for k in metric_keys]
-    lines.append("        return " + "\n            && ".join(metric_eq_clauses))
+    for k in metric_keys:
+        prop = _swift_prop_name(k)
+        lines.append(f"        if lhs.storage.{prop} != rhs.storage.{prop} {{ return false }}")
+    lines.append("        return true")
     lines.append("    }")
     lines.append("")
     lines.append("    public func hash(into hasher: inout Hasher) {")
@@ -1996,12 +2082,7 @@ def render_swift(vt: ValidatedTokens) -> str:
     lines.append("    }")
     lines.append("")
     lines.append("    public static let standard = TvMetricTokens(")
-    metric_inits = [
-        f"        {_swift_prop_name(k)}: {vt.metrics[k]:.1f}"
-        if vt.metrics[k] == round(vt.metrics[k], 1)
-        else f"        {_swift_prop_name(k)}: {vt.metrics[k]:g}"
-        for k in metric_keys
-    ]
+    metric_inits = [f"        {_swift_prop_name(k)}: {_swift_metric_literal(k)}" for k in metric_keys]
     lines.append(",\n".join(metric_inits))
     lines.append("    )")
     lines.append("}")
@@ -2143,8 +2224,9 @@ def render_swift(vt: ValidatedTokens) -> str:
     lines.append("")
     lines.append("    public static func == (lhs: TvTypographyTokens, rhs: TvTypographyTokens) -> Bool {")
     lines.append("        if lhs.storage === rhs.storage { return true }")
-    typo_eq_clauses = [f"lhs.storage.{prop} == rhs.storage.{prop}" for prop, _ in typo_fields]
-    lines.append("        return " + "\n            && ".join(typo_eq_clauses))
+    for prop, _ in typo_fields:
+        lines.append(f"        if lhs.storage.{prop} != rhs.storage.{prop} {{ return false }}")
+    lines.append("        return true")
     lines.append("    }")
     lines.append("")
     lines.append("    public func hash(into hasher: inout Hasher) {")
@@ -2307,645 +2389,209 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    }",
         "}",
         "",
+    ])
+
+    swift_map_fog_colors: tuple[str, ...] = (
+        "fog",
+        "fogCloudMacro",
+        "fogCloudWisp",
+        "fogCloudRim",
+        "fogFrontierBloom",
+        "privacyZone",
+        "routeHighlight",
+        "corridorStroke",
+        "ground",
+        "landuseResidential",
+        "landuseIndustrial",
+        "forest",
+        "forestOutline",
+        "park",
+        "grass",
+        "sand",
+        "water",
+        "waterStroke",
+        "waterShallowRim",
+        "waterDepthShadow",
+        "building",
+        "buildingLow",
+        "buildingMid",
+        "buildingHigh",
+        "buildingShadow",
+        "buildingOutline",
+        "roadMotorway",
+        "roadMotorwayCasing",
+        "roadPrimary",
+        "roadPrimaryCasing",
+        "roadFill",
+        "roadCasing",
+        "roadMinor",
+        "roadMinorCasing",
+        "roadService",
+        "path",
+        "cycleway",
+        "rail",
+        "bridgeCasing",
+        "bridgeShadow",
+        "lightSun",
+        "reliefTerrace",
+        "skyHorizonTop",
+        "contour",
+        "labelPrimary",
+        "labelSecondary",
+        "labelHalo",
+        "labelWater",
+        "labelPark",
+        "labelTransit",
+        "frontierStroke",
+        "frontierHalo",
+        "reliefShadow",
+        "reliefHighlight",
+        "reliefTintHigh",
+        "track",
+        "plannedRoute",
+        "routeCasing",
+        "routeAlt",
+        "pinFill",
+        "pinInk",
+        "pinBorder",
+    )
+    swift_map_fog_doubles: tuple[tuple[str, str | None], ...] = (
+        ("hexInteriorOpacity", None),
+        ("routeWidth", "5.5"),
+        ("routeCasingWidth", "10.0"),
+        ("frontierWidthZ10", "0.70"),
+        ("frontierWidthZ12", "0.90"),
+        ("frontierWidthZ14", "1.10"),
+        ("frontierWidthZ15", "1.25"),
+        ("frontierWidthZ17", "1.40"),
+        ("hexFacetWidthMin", "0.38"),
+        ("hexFacetWidthMax", "0.50"),
+        ("hexFacetMinZoom", "13.5"),
+        ("hexFacetOpacity", "0.075"),
+        ("frontierMiterLimit", "2.05"),
+        ("cloudClearingThreshold", "0.34"),
+        ("cloudClearingSoftness", "0.30"),
+        ("cloudCoverageBias", "0.022"),
+        ("cloudTroughAlphaFloor", "0.22"),
+        ("cloudPuffRadiusScale", "1.03"),
+        ("cloudCanopySaturationH", "0.78"),
+        ("cloudPuffContrast", "1.08"),
+        ("cloudUnderbellyStrength", "1.12"),
+        ("cloudLightingGain", "1.12"),
+        ("cloudShadowOpacityScale", "1.35"),
+        ("cloudShadowOffsetCells", "3.5"),
+        ("cloudCrownHeightThreshold", "0.74"),
+        ("cloudDeckBaseHeightM", "30.0"),
+        ("cloudDeckThicknessM", "34.0"),
+        ("cloudCrownOpacity", "0.90"),
+        ("routeXrayOpacity", "0.38"),
+    )
+
+    lines.extend([
         "public struct TvMapFogTokens: Sendable, Equatable, Hashable {",
         "    private final class Storage: Sendable {",
-        "        let fog: TvColorRGBA",
-        "        let fogCloudMacro: TvColorRGBA",
-        "        let fogCloudWisp: TvColorRGBA",
-        "        let fogCloudRim: TvColorRGBA",
-        "        let fogFrontierBloom: TvColorRGBA",
-        "        let privacyZone: TvColorRGBA",
-        "        let routeHighlight: TvColorRGBA",
-        "        let corridorStroke: TvColorRGBA",
-        "        let ground: TvColorRGBA",
-        "        let landuseResidential: TvColorRGBA",
-        "        let landuseIndustrial: TvColorRGBA",
-        "        let forest: TvColorRGBA",
-        "        let forestOutline: TvColorRGBA",
-        "        let park: TvColorRGBA",
-        "        let grass: TvColorRGBA",
-        "        let sand: TvColorRGBA",
-        "        let water: TvColorRGBA",
-        "        let waterStroke: TvColorRGBA",
-        "        let waterShallowRim: TvColorRGBA",
-        "        let waterDepthShadow: TvColorRGBA",
-        "        let building: TvColorRGBA",
-        "        let buildingLow: TvColorRGBA",
-        "        let buildingMid: TvColorRGBA",
-        "        let buildingHigh: TvColorRGBA",
-        "        let buildingShadow: TvColorRGBA",
-        "        let buildingOutline: TvColorRGBA",
-        "        let roadMotorway: TvColorRGBA",
-        "        let roadMotorwayCasing: TvColorRGBA",
-        "        let roadPrimary: TvColorRGBA",
-        "        let roadPrimaryCasing: TvColorRGBA",
-        "        let roadFill: TvColorRGBA",
-        "        let roadCasing: TvColorRGBA",
-        "        let roadMinor: TvColorRGBA",
-        "        let roadMinorCasing: TvColorRGBA",
-        "        let roadService: TvColorRGBA",
-        "        let path: TvColorRGBA",
-        "        let cycleway: TvColorRGBA",
-        "        let rail: TvColorRGBA",
-        "        let bridgeCasing: TvColorRGBA",
-        "        let bridgeShadow: TvColorRGBA",
-        "        let lightSun: TvColorRGBA",
-        "        let reliefTerrace: TvColorRGBA",
-        "        let skyHorizonTop: TvColorRGBA",
-        "        let contour: TvColorRGBA",
-        "        let labelPrimary: TvColorRGBA",
-        "        let labelSecondary: TvColorRGBA",
-        "        let labelHalo: TvColorRGBA",
-        "        let labelWater: TvColorRGBA",
-        "        let labelPark: TvColorRGBA",
-        "        let labelTransit: TvColorRGBA",
-        "        let frontierStroke: TvColorRGBA",
-        "        let frontierHalo: TvColorRGBA",
-        "        let reliefShadow: TvColorRGBA",
-        "        let reliefHighlight: TvColorRGBA",
-        "        let reliefTintHigh: TvColorRGBA",
-        "        let track: TvColorRGBA",
-        "        let plannedRoute: TvColorRGBA",
-        "        let routeCasing: TvColorRGBA",
-        "        let routeAlt: TvColorRGBA",
-        "        let pinFill: TvColorRGBA",
-        "        let pinInk: TvColorRGBA",
-        "        let pinBorder: TvColorRGBA",
-        "        let hexInteriorOpacity: Double",
-        "        let routeWidth: Double",
-        "        let routeCasingWidth: Double",
+        "        let colors: [TvColorRGBA]",
+        "        let scalars: [Double]",
         "        let routeSolid: Bool",
-        "        let frontierWidthZ10: Double",
-        "        let frontierWidthZ12: Double",
-        "        let frontierWidthZ14: Double",
-        "        let frontierWidthZ15: Double",
-        "        let frontierWidthZ17: Double",
-        "        let hexFacetWidthMin: Double",
-        "        let hexFacetWidthMax: Double",
-        "        let hexFacetMinZoom: Double",
-        "        let hexFacetOpacity: Double",
-        "        let frontierMiterLimit: Double",
+        "        let cloudParallaxLayers: Int",
         "",
         "        init(",
-        "            fog: TvColorRGBA,",
-        "            fogCloudMacro: TvColorRGBA,",
-        "            fogCloudWisp: TvColorRGBA,",
-        "            fogCloudRim: TvColorRGBA,",
-        "            fogFrontierBloom: TvColorRGBA,",
-        "            privacyZone: TvColorRGBA,",
-        "            routeHighlight: TvColorRGBA,",
-        "            corridorStroke: TvColorRGBA,",
-        "            ground: TvColorRGBA,",
-        "            landuseResidential: TvColorRGBA,",
-        "            landuseIndustrial: TvColorRGBA,",
-        "            forest: TvColorRGBA,",
-        "            forestOutline: TvColorRGBA,",
-        "            park: TvColorRGBA,",
-        "            grass: TvColorRGBA,",
-        "            sand: TvColorRGBA,",
-        "            water: TvColorRGBA,",
-        "            waterStroke: TvColorRGBA,",
-        "            waterShallowRim: TvColorRGBA,",
-        "            waterDepthShadow: TvColorRGBA,",
-        "            building: TvColorRGBA,",
-        "            buildingLow: TvColorRGBA,",
-        "            buildingMid: TvColorRGBA,",
-        "            buildingHigh: TvColorRGBA,",
-        "            buildingShadow: TvColorRGBA,",
-        "            buildingOutline: TvColorRGBA,",
-        "            roadMotorway: TvColorRGBA,",
-        "            roadMotorwayCasing: TvColorRGBA,",
-        "            roadPrimary: TvColorRGBA,",
-        "            roadPrimaryCasing: TvColorRGBA,",
-        "            roadFill: TvColorRGBA,",
-        "            roadCasing: TvColorRGBA,",
-        "            roadMinor: TvColorRGBA,",
-        "            roadMinorCasing: TvColorRGBA,",
-        "            roadService: TvColorRGBA,",
-        "            path: TvColorRGBA,",
-        "            cycleway: TvColorRGBA,",
-        "            rail: TvColorRGBA,",
-        "            bridgeCasing: TvColorRGBA,",
-        "            bridgeShadow: TvColorRGBA,",
-        "            lightSun: TvColorRGBA,",
-        "            reliefTerrace: TvColorRGBA,",
-        "            skyHorizonTop: TvColorRGBA,",
-        "            contour: TvColorRGBA,",
-        "            labelPrimary: TvColorRGBA,",
-        "            labelSecondary: TvColorRGBA,",
-        "            labelHalo: TvColorRGBA,",
-        "            labelWater: TvColorRGBA,",
-        "            labelPark: TvColorRGBA,",
-        "            labelTransit: TvColorRGBA,",
-        "            frontierStroke: TvColorRGBA,",
-        "            frontierHalo: TvColorRGBA,",
-        "            reliefShadow: TvColorRGBA,",
-        "            reliefHighlight: TvColorRGBA,",
-        "            reliefTintHigh: TvColorRGBA,",
-        "            track: TvColorRGBA,",
-        "            plannedRoute: TvColorRGBA,",
-        "            routeCasing: TvColorRGBA,",
-        "            routeAlt: TvColorRGBA,",
-        "            pinFill: TvColorRGBA,",
-        "            pinInk: TvColorRGBA,",
-        "            pinBorder: TvColorRGBA,",
-        "            hexInteriorOpacity: Double,",
-        "            routeWidth: Double,",
-        "            routeCasingWidth: Double,",
+        "            colors: [TvColorRGBA],",
+        "            scalars: [Double],",
         "            routeSolid: Bool,",
-        "            frontierWidthZ10: Double,",
-        "            frontierWidthZ12: Double,",
-        "            frontierWidthZ14: Double,",
-        "            frontierWidthZ15: Double,",
-        "            frontierWidthZ17: Double,",
-        "            hexFacetWidthMin: Double,",
-        "            hexFacetWidthMax: Double,",
-        "            hexFacetMinZoom: Double,",
-        "            hexFacetOpacity: Double,",
-        "            frontierMiterLimit: Double",
+        "            cloudParallaxLayers: Int",
         "        ) {",
-        "            self.fog = fog",
-        "            self.fogCloudMacro = fogCloudMacro",
-        "            self.fogCloudWisp = fogCloudWisp",
-        "            self.fogCloudRim = fogCloudRim",
-        "            self.fogFrontierBloom = fogFrontierBloom",
-        "            self.privacyZone = privacyZone",
-        "            self.routeHighlight = routeHighlight",
-        "            self.corridorStroke = corridorStroke",
-        "            self.ground = ground",
-        "            self.landuseResidential = landuseResidential",
-        "            self.landuseIndustrial = landuseIndustrial",
-        "            self.forest = forest",
-        "            self.forestOutline = forestOutline",
-        "            self.park = park",
-        "            self.grass = grass",
-        "            self.sand = sand",
-        "            self.water = water",
-        "            self.waterStroke = waterStroke",
-        "            self.waterShallowRim = waterShallowRim",
-        "            self.waterDepthShadow = waterDepthShadow",
-        "            self.building = building",
-        "            self.buildingLow = buildingLow",
-        "            self.buildingMid = buildingMid",
-        "            self.buildingHigh = buildingHigh",
-        "            self.buildingShadow = buildingShadow",
-        "            self.buildingOutline = buildingOutline",
-        "            self.roadMotorway = roadMotorway",
-        "            self.roadMotorwayCasing = roadMotorwayCasing",
-        "            self.roadPrimary = roadPrimary",
-        "            self.roadPrimaryCasing = roadPrimaryCasing",
-        "            self.roadFill = roadFill",
-        "            self.roadCasing = roadCasing",
-        "            self.roadMinor = roadMinor",
-        "            self.roadMinorCasing = roadMinorCasing",
-        "            self.roadService = roadService",
-        "            self.path = path",
-        "            self.cycleway = cycleway",
-        "            self.rail = rail",
-        "            self.bridgeCasing = bridgeCasing",
-        "            self.bridgeShadow = bridgeShadow",
-        "            self.lightSun = lightSun",
-        "            self.reliefTerrace = reliefTerrace",
-        "            self.skyHorizonTop = skyHorizonTop",
-        "            self.contour = contour",
-        "            self.labelPrimary = labelPrimary",
-        "            self.labelSecondary = labelSecondary",
-        "            self.labelHalo = labelHalo",
-        "            self.labelWater = labelWater",
-        "            self.labelPark = labelPark",
-        "            self.labelTransit = labelTransit",
-        "            self.frontierStroke = frontierStroke",
-        "            self.frontierHalo = frontierHalo",
-        "            self.reliefShadow = reliefShadow",
-        "            self.reliefHighlight = reliefHighlight",
-        "            self.reliefTintHigh = reliefTintHigh",
-        "            self.track = track",
-        "            self.plannedRoute = plannedRoute",
-        "            self.routeCasing = routeCasing",
-        "            self.routeAlt = routeAlt",
-        "            self.pinFill = pinFill",
-        "            self.pinInk = pinInk",
-        "            self.pinBorder = pinBorder",
-        "            self.hexInteriorOpacity = hexInteriorOpacity",
-        "            self.routeWidth = routeWidth",
-        "            self.routeCasingWidth = routeCasingWidth",
+        "            self.colors = colors",
+        "            self.scalars = scalars",
         "            self.routeSolid = routeSolid",
-        "            self.frontierWidthZ10 = frontierWidthZ10",
-        "            self.frontierWidthZ12 = frontierWidthZ12",
-        "            self.frontierWidthZ14 = frontierWidthZ14",
-        "            self.frontierWidthZ15 = frontierWidthZ15",
-        "            self.frontierWidthZ17 = frontierWidthZ17",
-        "            self.hexFacetWidthMin = hexFacetWidthMin",
-        "            self.hexFacetWidthMax = hexFacetWidthMax",
-        "            self.hexFacetMinZoom = hexFacetMinZoom",
-        "            self.hexFacetOpacity = hexFacetOpacity",
-        "            self.frontierMiterLimit = frontierMiterLimit",
+        "            self.cloudParallaxLayers = cloudParallaxLayers",
         "        }",
         "    }",
         "",
         "    private let storage: Storage",
         "",
-        "    public var fog: TvColorRGBA { storage.fog }",
-        "    public var fogCloudMacro: TvColorRGBA { storage.fogCloudMacro }",
-        "    public var fogCloudWisp: TvColorRGBA { storage.fogCloudWisp }",
-        "    public var fogCloudRim: TvColorRGBA { storage.fogCloudRim }",
-        "    public var fogFrontierBloom: TvColorRGBA { storage.fogFrontierBloom }",
-        "    public var privacyZone: TvColorRGBA { storage.privacyZone }",
-        "    public var routeHighlight: TvColorRGBA { storage.routeHighlight }",
-        "    public var corridorStroke: TvColorRGBA { storage.corridorStroke }",
-        "    public var ground: TvColorRGBA { storage.ground }",
-        "    public var landuseResidential: TvColorRGBA { storage.landuseResidential }",
-        "    public var landuseIndustrial: TvColorRGBA { storage.landuseIndustrial }",
-        "    public var forest: TvColorRGBA { storage.forest }",
-        "    public var forestOutline: TvColorRGBA { storage.forestOutline }",
-        "    public var park: TvColorRGBA { storage.park }",
-        "    public var grass: TvColorRGBA { storage.grass }",
-        "    public var sand: TvColorRGBA { storage.sand }",
-        "    public var water: TvColorRGBA { storage.water }",
-        "    public var waterStroke: TvColorRGBA { storage.waterStroke }",
-        "    public var waterShallowRim: TvColorRGBA { storage.waterShallowRim }",
-        "    public var waterDepthShadow: TvColorRGBA { storage.waterDepthShadow }",
-        "    public var building: TvColorRGBA { storage.building }",
-        "    public var buildingLow: TvColorRGBA { storage.buildingLow }",
-        "    public var buildingMid: TvColorRGBA { storage.buildingMid }",
-        "    public var buildingHigh: TvColorRGBA { storage.buildingHigh }",
-        "    public var buildingShadow: TvColorRGBA { storage.buildingShadow }",
-        "    public var buildingOutline: TvColorRGBA { storage.buildingOutline }",
-        "    public var roadMotorway: TvColorRGBA { storage.roadMotorway }",
-        "    public var roadMotorwayCasing: TvColorRGBA { storage.roadMotorwayCasing }",
-        "    public var roadPrimary: TvColorRGBA { storage.roadPrimary }",
-        "    public var roadPrimaryCasing: TvColorRGBA { storage.roadPrimaryCasing }",
-        "    public var roadFill: TvColorRGBA { storage.roadFill }",
-        "    public var roadCasing: TvColorRGBA { storage.roadCasing }",
-        "    public var roadMinor: TvColorRGBA { storage.roadMinor }",
-        "    public var roadMinorCasing: TvColorRGBA { storage.roadMinorCasing }",
-        "    public var roadService: TvColorRGBA { storage.roadService }",
-        "    public var path: TvColorRGBA { storage.path }",
-        "    public var cycleway: TvColorRGBA { storage.cycleway }",
-        "    public var rail: TvColorRGBA { storage.rail }",
-        "    public var bridgeCasing: TvColorRGBA { storage.bridgeCasing }",
-        "    public var bridgeShadow: TvColorRGBA { storage.bridgeShadow }",
-        "    public var lightSun: TvColorRGBA { storage.lightSun }",
-        "    public var reliefTerrace: TvColorRGBA { storage.reliefTerrace }",
-        "    public var skyHorizonTop: TvColorRGBA { storage.skyHorizonTop }",
-        "    public var contour: TvColorRGBA { storage.contour }",
-        "    public var labelPrimary: TvColorRGBA { storage.labelPrimary }",
-        "    public var labelSecondary: TvColorRGBA { storage.labelSecondary }",
-        "    public var labelHalo: TvColorRGBA { storage.labelHalo }",
-        "    public var labelWater: TvColorRGBA { storage.labelWater }",
-        "    public var labelPark: TvColorRGBA { storage.labelPark }",
-        "    public var labelTransit: TvColorRGBA { storage.labelTransit }",
-        "    public var frontierStroke: TvColorRGBA { storage.frontierStroke }",
-        "    public var frontierHalo: TvColorRGBA { storage.frontierHalo }",
-        "    public var reliefShadow: TvColorRGBA { storage.reliefShadow }",
-        "    public var reliefHighlight: TvColorRGBA { storage.reliefHighlight }",
-        "    public var reliefTintHigh: TvColorRGBA { storage.reliefTintHigh }",
-        "    public var track: TvColorRGBA { storage.track }",
-        "    public var plannedRoute: TvColorRGBA { storage.plannedRoute }",
-        "    public var routeCasing: TvColorRGBA { storage.routeCasing }",
-        "    public var routeAlt: TvColorRGBA { storage.routeAlt }",
-        "    public var pinFill: TvColorRGBA { storage.pinFill }",
-        "    public var pinInk: TvColorRGBA { storage.pinInk }",
-        "    public var pinBorder: TvColorRGBA { storage.pinBorder }",
-        "    public var hexInteriorOpacity: Double { storage.hexInteriorOpacity }",
-        "    public var routeWidth: Double { storage.routeWidth }",
-        "    public var routeCasingWidth: Double { storage.routeCasingWidth }",
+    ])
+    for idx, prop in enumerate(swift_map_fog_colors):
+        lines.append(f"    public var {prop}: TvColorRGBA {{ storage.colors[{idx}] }}")
+    for idx, (prop, _) in enumerate(swift_map_fog_doubles):
+        lines.append(f"    public var {prop}: Double {{ storage.scalars[{idx}] }}")
+    lines.extend([
         "    public var routeSolid: Bool { storage.routeSolid }",
-        "    public var frontierWidthZ10: Double { storage.frontierWidthZ10 }",
-        "    public var frontierWidthZ12: Double { storage.frontierWidthZ12 }",
-        "    public var frontierWidthZ14: Double { storage.frontierWidthZ14 }",
-        "    public var frontierWidthZ15: Double { storage.frontierWidthZ15 }",
-        "    public var frontierWidthZ17: Double { storage.frontierWidthZ17 }",
-        "    public var hexFacetWidthMin: Double { storage.hexFacetWidthMin }",
-        "    public var hexFacetWidthMax: Double { storage.hexFacetWidthMax }",
-        "    public var hexFacetMinZoom: Double { storage.hexFacetMinZoom }",
-        "    public var hexFacetOpacity: Double { storage.hexFacetOpacity }",
-        "    public var frontierMiterLimit: Double { storage.frontierMiterLimit }",
+        "    public var cloudParallaxLayers: Int { storage.cloudParallaxLayers }",
         "",
         "    // TraVerse 3.0 canonical Cartography 3.0 aliases",
-        "    public var land: TvColorRGBA { storage.ground }",
-        "    public var roadMajor: TvColorRGBA { storage.roadFill }",
-        "    public var fogFill: TvColorRGBA { storage.fog }",
-        "    public var fogFrontier: TvColorRGBA { storage.frontierStroke }",
-        "    public var fogGlow: TvColorRGBA { storage.frontierHalo }",
-        "    public var reliefContour: TvColorRGBA { storage.contour }",
-        "    public var routePrimary: TvColorRGBA { storage.plannedRoute }",
+        "    public var land: TvColorRGBA { ground }",
+        "    public var roadMajor: TvColorRGBA { roadFill }",
+        "    public var fogFill: TvColorRGBA { fog }",
+        "    public var fogFrontier: TvColorRGBA { frontierStroke }",
+        "    public var fogGlow: TvColorRGBA { frontierHalo }",
+        "    public var reliefContour: TvColorRGBA { contour }",
+        "    public var routePrimary: TvColorRGBA { plannedRoute }",
         "",
         "    public init(",
-        "        fog: TvColorRGBA,",
-        "        fogCloudMacro: TvColorRGBA,",
-        "        fogCloudWisp: TvColorRGBA,",
-        "        fogCloudRim: TvColorRGBA,",
-        "        fogFrontierBloom: TvColorRGBA,",
-        "        privacyZone: TvColorRGBA,",
-        "        routeHighlight: TvColorRGBA,",
-        "        corridorStroke: TvColorRGBA,",
-        "        ground: TvColorRGBA,",
-        "        landuseResidential: TvColorRGBA,",
-        "        landuseIndustrial: TvColorRGBA,",
-        "        forest: TvColorRGBA,",
-        "        forestOutline: TvColorRGBA,",
-        "        park: TvColorRGBA,",
-        "        grass: TvColorRGBA,",
-        "        sand: TvColorRGBA,",
-        "        water: TvColorRGBA,",
-        "        waterStroke: TvColorRGBA,",
-        "        waterShallowRim: TvColorRGBA,",
-        "        waterDepthShadow: TvColorRGBA,",
-        "        building: TvColorRGBA,",
-        "        buildingLow: TvColorRGBA,",
-        "        buildingMid: TvColorRGBA,",
-        "        buildingHigh: TvColorRGBA,",
-        "        buildingShadow: TvColorRGBA,",
-        "        buildingOutline: TvColorRGBA,",
-        "        roadMotorway: TvColorRGBA,",
-        "        roadMotorwayCasing: TvColorRGBA,",
-        "        roadPrimary: TvColorRGBA,",
-        "        roadPrimaryCasing: TvColorRGBA,",
-        "        roadFill: TvColorRGBA,",
-        "        roadCasing: TvColorRGBA,",
-        "        roadMinor: TvColorRGBA,",
-        "        roadMinorCasing: TvColorRGBA,",
-        "        roadService: TvColorRGBA,",
-        "        path: TvColorRGBA,",
-        "        cycleway: TvColorRGBA,",
-        "        rail: TvColorRGBA,",
-        "        bridgeCasing: TvColorRGBA,",
-        "        bridgeShadow: TvColorRGBA,",
-        "        lightSun: TvColorRGBA,",
-        "        reliefTerrace: TvColorRGBA,",
-        "        skyHorizonTop: TvColorRGBA,",
-        "        contour: TvColorRGBA,",
-        "        labelPrimary: TvColorRGBA,",
-        "        labelSecondary: TvColorRGBA,",
-        "        labelHalo: TvColorRGBA,",
-        "        labelWater: TvColorRGBA,",
-        "        labelPark: TvColorRGBA,",
-        "        labelTransit: TvColorRGBA,",
-        "        frontierStroke: TvColorRGBA,",
-        "        frontierHalo: TvColorRGBA,",
-        "        reliefShadow: TvColorRGBA,",
-        "        reliefHighlight: TvColorRGBA,",
-        "        reliefTintHigh: TvColorRGBA,",
-        "        track: TvColorRGBA,",
-        "        plannedRoute: TvColorRGBA,",
-        "        routeCasing: TvColorRGBA,",
-        "        routeAlt: TvColorRGBA,",
-        "        pinFill: TvColorRGBA,",
-        "        pinInk: TvColorRGBA,",
-        "        pinBorder: TvColorRGBA,",
-        "        hexInteriorOpacity: Double,",
-        "        routeWidth: Double = 5.5,",
-        "        routeCasingWidth: Double = 10.0,",
-        "        routeSolid: Bool = true,",
-        "        frontierWidthZ10: Double = 0.70,",
-        "        frontierWidthZ12: Double = 0.90,",
-        "        frontierWidthZ14: Double = 1.10,",
-        "        frontierWidthZ15: Double = 1.25,",
-        "        frontierWidthZ17: Double = 1.40,",
-        "        hexFacetWidthMin: Double = 0.38,",
-        "        hexFacetWidthMax: Double = 0.50,",
-        "        hexFacetMinZoom: Double = 13.5,",
-        "        hexFacetOpacity: Double = 0.075,",
+    ])
+    map_fog_init_params: list[str] = [f"        {prop}: TvColorRGBA" for prop in swift_map_fog_colors]
+    map_fog_init_params.extend([
+        "        hexInteriorOpacity: Double",
+        "        routeWidth: Double = 5.5",
+        "        routeCasingWidth: Double = 10.0",
+        "        routeSolid: Bool = true",
+        "        frontierWidthZ10: Double = 0.70",
+        "        frontierWidthZ12: Double = 0.90",
+        "        frontierWidthZ14: Double = 1.10",
+        "        frontierWidthZ15: Double = 1.25",
+        "        frontierWidthZ17: Double = 1.40",
+        "        hexFacetWidthMin: Double = 0.38",
+        "        hexFacetWidthMax: Double = 0.50",
+        "        hexFacetMinZoom: Double = 13.5",
+        "        hexFacetOpacity: Double = 0.075",
         "        frontierMiterLimit: Double = 2.05",
-        "    ) {",
-        "        self.storage = Storage(",
-        "            fog: fog,",
-        "            fogCloudMacro: fogCloudMacro,",
-        "            fogCloudWisp: fogCloudWisp,",
-        "            fogCloudRim: fogCloudRim,",
-        "            fogFrontierBloom: fogFrontierBloom,",
-        "            privacyZone: privacyZone,",
-        "            routeHighlight: routeHighlight,",
-        "            corridorStroke: corridorStroke,",
-        "            ground: ground,",
-        "            landuseResidential: landuseResidential,",
-        "            landuseIndustrial: landuseIndustrial,",
-        "            forest: forest,",
-        "            forestOutline: forestOutline,",
-        "            park: park,",
-        "            grass: grass,",
-        "            sand: sand,",
-        "            water: water,",
-        "            waterStroke: waterStroke,",
-        "            waterShallowRim: waterShallowRim,",
-        "            waterDepthShadow: waterDepthShadow,",
-        "            building: building,",
-        "            buildingLow: buildingLow,",
-        "            buildingMid: buildingMid,",
-        "            buildingHigh: buildingHigh,",
-        "            buildingShadow: buildingShadow,",
-        "            buildingOutline: buildingOutline,",
-        "            roadMotorway: roadMotorway,",
-        "            roadMotorwayCasing: roadMotorwayCasing,",
-        "            roadPrimary: roadPrimary,",
-        "            roadPrimaryCasing: roadPrimaryCasing,",
-        "            roadFill: roadFill,",
-        "            roadCasing: roadCasing,",
-        "            roadMinor: roadMinor,",
-        "            roadMinorCasing: roadMinorCasing,",
-        "            roadService: roadService,",
-        "            path: path,",
-        "            cycleway: cycleway,",
-        "            rail: rail,",
-        "            bridgeCasing: bridgeCasing,",
-        "            bridgeShadow: bridgeShadow,",
-        "            lightSun: lightSun,",
-        "            reliefTerrace: reliefTerrace,",
-        "            skyHorizonTop: skyHorizonTop,",
-        "            contour: contour,",
-        "            labelPrimary: labelPrimary,",
-        "            labelSecondary: labelSecondary,",
-        "            labelHalo: labelHalo,",
-        "            labelWater: labelWater,",
-        "            labelPark: labelPark,",
-        "            labelTransit: labelTransit,",
-        "            frontierStroke: frontierStroke,",
-        "            frontierHalo: frontierHalo,",
-        "            reliefShadow: reliefShadow,",
-        "            reliefHighlight: reliefHighlight,",
-        "            reliefTintHigh: reliefTintHigh,",
-        "            track: track,",
-        "            plannedRoute: plannedRoute,",
-        "            routeCasing: routeCasing,",
-        "            routeAlt: routeAlt,",
-        "            pinFill: pinFill,",
-        "            pinInk: pinInk,",
-        "            pinBorder: pinBorder,",
-        "            hexInteriorOpacity: hexInteriorOpacity,",
-        "            routeWidth: routeWidth,",
-        "            routeCasingWidth: routeCasingWidth,",
-        "            routeSolid: routeSolid,",
-        "            frontierWidthZ10: frontierWidthZ10,",
-        "            frontierWidthZ12: frontierWidthZ12,",
-        "            frontierWidthZ14: frontierWidthZ14,",
-        "            frontierWidthZ15: frontierWidthZ15,",
-        "            frontierWidthZ17: frontierWidthZ17,",
-        "            hexFacetWidthMin: hexFacetWidthMin,",
-        "            hexFacetWidthMax: hexFacetWidthMax,",
-        "            hexFacetMinZoom: hexFacetMinZoom,",
-        "            hexFacetOpacity: hexFacetOpacity,",
-        "            frontierMiterLimit: frontierMiterLimit",
-        "        )",
-        "    }",
+        "        cloudParallaxLayers: Int = 3",
+        "        cloudClearingThreshold: Double = 0.34",
+        "        cloudClearingSoftness: Double = 0.30",
+        "        cloudCoverageBias: Double = 0.022",
+        "        cloudTroughAlphaFloor: Double = 0.22",
+        "        cloudPuffRadiusScale: Double = 1.03",
+        "        cloudCanopySaturationH: Double = 0.78",
+        "        cloudPuffContrast: Double = 1.08",
+        "        cloudUnderbellyStrength: Double = 1.12",
+        "        cloudLightingGain: Double = 1.12",
+        "        cloudShadowOpacityScale: Double = 1.35",
+        "        cloudShadowOffsetCells: Double = 3.5",
+        "        cloudCrownHeightThreshold: Double = 0.74",
+        "        cloudDeckBaseHeightM: Double = 30.0",
+        "        cloudDeckThicknessM: Double = 34.0",
+        "        cloudCrownOpacity: Double = 0.90",
+        "        routeXrayOpacity: Double = 0.38",
+    ])
+    lines.append(",\n".join(map_fog_init_params))
+    lines.append("    ) {")
+    lines.append("        self.storage = Storage(")
+    lines.append("            colors: [")
+    lines.append(",\n".join(f"                {prop}" for prop in swift_map_fog_colors))
+    lines.append("            ],")
+    lines.append("            scalars: [")
+    lines.append(",\n".join(f"                {prop}" for prop, _ in swift_map_fog_doubles))
+    lines.append("            ],")
+    lines.append("            routeSolid: routeSolid,")
+    lines.append("            cloudParallaxLayers: cloudParallaxLayers")
+    lines.append("        )")
+    lines.append("    }")
+    lines.extend([
         "",
         "    public static func == (lhs: TvMapFogTokens, rhs: TvMapFogTokens) -> Bool {",
         "        if lhs.storage === rhs.storage { return true }",
-        "        return lhs.storage.fog == rhs.storage.fog",
-        "            && lhs.storage.fogCloudMacro == rhs.storage.fogCloudMacro",
-        "            && lhs.storage.fogCloudWisp == rhs.storage.fogCloudWisp",
-        "            && lhs.storage.fogCloudRim == rhs.storage.fogCloudRim",
-        "            && lhs.storage.fogFrontierBloom == rhs.storage.fogFrontierBloom",
-        "            && lhs.storage.privacyZone == rhs.storage.privacyZone",
-        "            && lhs.storage.routeHighlight == rhs.storage.routeHighlight",
-        "            && lhs.storage.corridorStroke == rhs.storage.corridorStroke",
-        "            && lhs.storage.ground == rhs.storage.ground",
-        "            && lhs.storage.landuseResidential == rhs.storage.landuseResidential",
-        "            && lhs.storage.landuseIndustrial == rhs.storage.landuseIndustrial",
-        "            && lhs.storage.forest == rhs.storage.forest",
-        "            && lhs.storage.forestOutline == rhs.storage.forestOutline",
-        "            && lhs.storage.park == rhs.storage.park",
-        "            && lhs.storage.grass == rhs.storage.grass",
-        "            && lhs.storage.sand == rhs.storage.sand",
-        "            && lhs.storage.water == rhs.storage.water",
-        "            && lhs.storage.waterStroke == rhs.storage.waterStroke",
-        "            && lhs.storage.waterShallowRim == rhs.storage.waterShallowRim",
-        "            && lhs.storage.waterDepthShadow == rhs.storage.waterDepthShadow",
-        "            && lhs.storage.building == rhs.storage.building",
-        "            && lhs.storage.buildingLow == rhs.storage.buildingLow",
-        "            && lhs.storage.buildingMid == rhs.storage.buildingMid",
-        "            && lhs.storage.buildingHigh == rhs.storage.buildingHigh",
-        "            && lhs.storage.buildingShadow == rhs.storage.buildingShadow",
-        "            && lhs.storage.buildingOutline == rhs.storage.buildingOutline",
-        "            && lhs.storage.roadMotorway == rhs.storage.roadMotorway",
-        "            && lhs.storage.roadMotorwayCasing == rhs.storage.roadMotorwayCasing",
-        "            && lhs.storage.roadPrimary == rhs.storage.roadPrimary",
-        "            && lhs.storage.roadPrimaryCasing == rhs.storage.roadPrimaryCasing",
-        "            && lhs.storage.roadFill == rhs.storage.roadFill",
-        "            && lhs.storage.roadCasing == rhs.storage.roadCasing",
-        "            && lhs.storage.roadMinor == rhs.storage.roadMinor",
-        "            && lhs.storage.roadMinorCasing == rhs.storage.roadMinorCasing",
-        "            && lhs.storage.roadService == rhs.storage.roadService",
-        "            && lhs.storage.path == rhs.storage.path",
-        "            && lhs.storage.cycleway == rhs.storage.cycleway",
-        "            && lhs.storage.rail == rhs.storage.rail",
-        "            && lhs.storage.bridgeCasing == rhs.storage.bridgeCasing",
-        "            && lhs.storage.bridgeShadow == rhs.storage.bridgeShadow",
-        "            && lhs.storage.lightSun == rhs.storage.lightSun",
-        "            && lhs.storage.reliefTerrace == rhs.storage.reliefTerrace",
-        "            && lhs.storage.skyHorizonTop == rhs.storage.skyHorizonTop",
-        "            && lhs.storage.contour == rhs.storage.contour",
-        "            && lhs.storage.labelPrimary == rhs.storage.labelPrimary",
-        "            && lhs.storage.labelSecondary == rhs.storage.labelSecondary",
-        "            && lhs.storage.labelHalo == rhs.storage.labelHalo",
-        "            && lhs.storage.labelWater == rhs.storage.labelWater",
-        "            && lhs.storage.labelPark == rhs.storage.labelPark",
-        "            && lhs.storage.labelTransit == rhs.storage.labelTransit",
-        "            && lhs.storage.frontierStroke == rhs.storage.frontierStroke",
-        "            && lhs.storage.frontierHalo == rhs.storage.frontierHalo",
-        "            && lhs.storage.reliefShadow == rhs.storage.reliefShadow",
-        "            && lhs.storage.reliefHighlight == rhs.storage.reliefHighlight",
-        "            && lhs.storage.reliefTintHigh == rhs.storage.reliefTintHigh",
-        "            && lhs.storage.track == rhs.storage.track",
-        "            && lhs.storage.plannedRoute == rhs.storage.plannedRoute",
-        "            && lhs.storage.routeCasing == rhs.storage.routeCasing",
-        "            && lhs.storage.routeAlt == rhs.storage.routeAlt",
-        "            && lhs.storage.pinFill == rhs.storage.pinFill",
-        "            && lhs.storage.pinInk == rhs.storage.pinInk",
-        "            && lhs.storage.pinBorder == rhs.storage.pinBorder",
-        "            && lhs.storage.hexInteriorOpacity == rhs.storage.hexInteriorOpacity",
-        "            && lhs.storage.routeWidth == rhs.storage.routeWidth",
-        "            && lhs.storage.routeCasingWidth == rhs.storage.routeCasingWidth",
-        "            && lhs.storage.routeSolid == rhs.storage.routeSolid",
-        "            && lhs.storage.frontierWidthZ10 == rhs.storage.frontierWidthZ10",
-        "            && lhs.storage.frontierWidthZ12 == rhs.storage.frontierWidthZ12",
-        "            && lhs.storage.frontierWidthZ14 == rhs.storage.frontierWidthZ14",
-        "            && lhs.storage.frontierWidthZ15 == rhs.storage.frontierWidthZ15",
-        "            && lhs.storage.frontierWidthZ17 == rhs.storage.frontierWidthZ17",
-        "            && lhs.storage.hexFacetWidthMin == rhs.storage.hexFacetWidthMin",
-        "            && lhs.storage.hexFacetWidthMax == rhs.storage.hexFacetWidthMax",
-        "            && lhs.storage.hexFacetMinZoom == rhs.storage.hexFacetMinZoom",
-        "            && lhs.storage.hexFacetOpacity == rhs.storage.hexFacetOpacity",
-        "            && lhs.storage.frontierMiterLimit == rhs.storage.frontierMiterLimit",
+        "        return lhs.storage.routeSolid == rhs.storage.routeSolid",
+        "            && lhs.storage.cloudParallaxLayers == rhs.storage.cloudParallaxLayers",
+        "            && lhs.storage.scalars == rhs.storage.scalars",
+        "            && lhs.storage.colors == rhs.storage.colors",
         "    }",
         "",
         "    public func hash(into hasher: inout Hasher) {",
-        "        hasher.combine(storage.fog)",
-        "        hasher.combine(storage.fogCloudMacro)",
-        "        hasher.combine(storage.fogCloudWisp)",
-        "        hasher.combine(storage.fogCloudRim)",
-        "        hasher.combine(storage.fogFrontierBloom)",
-        "        hasher.combine(storage.privacyZone)",
-        "        hasher.combine(storage.routeHighlight)",
-        "        hasher.combine(storage.corridorStroke)",
-        "        hasher.combine(storage.ground)",
-        "        hasher.combine(storage.landuseResidential)",
-        "        hasher.combine(storage.landuseIndustrial)",
-        "        hasher.combine(storage.forest)",
-        "        hasher.combine(storage.forestOutline)",
-        "        hasher.combine(storage.park)",
-        "        hasher.combine(storage.grass)",
-        "        hasher.combine(storage.sand)",
-        "        hasher.combine(storage.water)",
-        "        hasher.combine(storage.waterStroke)",
-        "        hasher.combine(storage.waterShallowRim)",
-        "        hasher.combine(storage.waterDepthShadow)",
-        "        hasher.combine(storage.building)",
-        "        hasher.combine(storage.buildingLow)",
-        "        hasher.combine(storage.buildingMid)",
-        "        hasher.combine(storage.buildingHigh)",
-        "        hasher.combine(storage.buildingShadow)",
-        "        hasher.combine(storage.buildingOutline)",
-        "        hasher.combine(storage.roadMotorway)",
-        "        hasher.combine(storage.roadMotorwayCasing)",
-        "        hasher.combine(storage.roadPrimary)",
-        "        hasher.combine(storage.roadPrimaryCasing)",
-        "        hasher.combine(storage.roadFill)",
-        "        hasher.combine(storage.roadCasing)",
-        "        hasher.combine(storage.roadMinor)",
-        "        hasher.combine(storage.roadMinorCasing)",
-        "        hasher.combine(storage.roadService)",
-        "        hasher.combine(storage.path)",
-        "        hasher.combine(storage.cycleway)",
-        "        hasher.combine(storage.rail)",
-        "        hasher.combine(storage.bridgeCasing)",
-        "        hasher.combine(storage.bridgeShadow)",
-        "        hasher.combine(storage.lightSun)",
-        "        hasher.combine(storage.reliefTerrace)",
-        "        hasher.combine(storage.skyHorizonTop)",
-        "        hasher.combine(storage.contour)",
-        "        hasher.combine(storage.labelPrimary)",
-        "        hasher.combine(storage.labelSecondary)",
-        "        hasher.combine(storage.labelHalo)",
-        "        hasher.combine(storage.labelWater)",
-        "        hasher.combine(storage.labelPark)",
-        "        hasher.combine(storage.labelTransit)",
-        "        hasher.combine(storage.frontierStroke)",
-        "        hasher.combine(storage.frontierHalo)",
-        "        hasher.combine(storage.reliefShadow)",
-        "        hasher.combine(storage.reliefHighlight)",
-        "        hasher.combine(storage.reliefTintHigh)",
-        "        hasher.combine(storage.track)",
-        "        hasher.combine(storage.plannedRoute)",
-        "        hasher.combine(storage.routeCasing)",
-        "        hasher.combine(storage.routeAlt)",
-        "        hasher.combine(storage.pinFill)",
-        "        hasher.combine(storage.pinInk)",
-        "        hasher.combine(storage.pinBorder)",
-        "        hasher.combine(storage.hexInteriorOpacity)",
-        "        hasher.combine(storage.routeWidth)",
-        "        hasher.combine(storage.routeCasingWidth)",
+        "        hasher.combine(storage.colors)",
+        "        hasher.combine(storage.scalars)",
         "        hasher.combine(storage.routeSolid)",
-        "        hasher.combine(storage.frontierWidthZ10)",
-        "        hasher.combine(storage.frontierWidthZ12)",
-        "        hasher.combine(storage.frontierWidthZ14)",
-        "        hasher.combine(storage.frontierWidthZ15)",
-        "        hasher.combine(storage.frontierWidthZ17)",
-        "        hasher.combine(storage.hexFacetWidthMin)",
-        "        hasher.combine(storage.hexFacetWidthMax)",
-        "        hasher.combine(storage.hexFacetMinZoom)",
-        "        hasher.combine(storage.hexFacetOpacity)",
-        "        hasher.combine(storage.frontierMiterLimit)",
+        "        hasher.combine(storage.cloudParallaxLayers)",
         "    }",
         "}",
         "",
@@ -3096,9 +2742,26 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            frontierWidthZ17: isSunlight ? sunZ17 : Double(metrics.cartographyFrontierWidthZ17),",
         "            hexFacetWidthMin: Double(metrics.cartographyHexFacetWidthMin),",
         "            hexFacetWidthMax: Double(metrics.cartographyHexFacetWidthMax),",
-        "            hexFacetMinZoom: Double(metrics.cartographyHexFacetMinZoom),",
-        "            hexFacetOpacity: isSunlight ? 0.0 : Double(metrics.cartographyHexFacetOpacity),",
-        "            frontierMiterLimit: Double(metrics.cartographyFrontierMiterLimit)",
+        "            hexFacetMinZoom: metrics.cartographyHexFacetMinZoom,",
+        "            hexFacetOpacity: isSunlight ? 0.0 : metrics.cartographyHexFacetOpacity,",
+        "            frontierMiterLimit: metrics.cartographyFrontierMiterLimit,",
+        "            cloudParallaxLayers: isSunlight ? 0 : metrics.cartographyCloudParallaxLayers,",
+        "            cloudClearingThreshold: metrics.cartographyCloudClearingThreshold,",
+        "            cloudClearingSoftness: metrics.cartographyCloudClearingSoftness,",
+        "            cloudCoverageBias: metrics.cartographyCloudCoverageBias,",
+        "            cloudTroughAlphaFloor: metrics.cartographyCloudTroughAlphaFloor,",
+        "            cloudPuffRadiusScale: metrics.cartographyCloudPuffRadiusScale,",
+        "            cloudCanopySaturationH: metrics.cartographyCloudCanopySaturationH,",
+        "            cloudPuffContrast: metrics.cartographyCloudPuffContrast,",
+        "            cloudUnderbellyStrength: metrics.cartographyCloudUnderbellyStrength,",
+        "            cloudLightingGain: metrics.cartographyCloudLightingGain,",
+        "            cloudShadowOpacityScale: isSunlight ? 0.0 : metrics.cartographyCloudShadowOpacityScale,",
+        "            cloudShadowOffsetCells: metrics.cartographyCloudShadowOffsetCells,",
+        "            cloudCrownHeightThreshold: metrics.cartographyCloudCrownHeightThreshold,",
+        "            cloudDeckBaseHeightM: isSunlight ? 0.0 : metrics.cartographyCloudDeckBaseHeightM,",
+        "            cloudDeckThicknessM: isSunlight ? 0.0 : metrics.cartographyCloudDeckThicknessM,",
+        "            cloudCrownOpacity: isSunlight ? 0.0 : metrics.cartographyCloudCrownOpacity,",
+        "            routeXrayOpacity: isSunlight ? 1.0 : metrics.cartographyRouteXrayOpacity",
         "        )",
         "        self.storage = Storage(",
         "            preset: resolvedPreset,",
@@ -3424,15 +3087,23 @@ def render_kotlin(vt: ValidatedTokens) -> str:
     lines.append("@Immutable")
     lines.append("data class TvMetricTokens(")
     for k in metric_keys:
-        kt_type = "Float" if vt.metric_types.get(k) == "number" else "Dp"
+        if k in INT_METRIC_KEYS:
+            kt_type = "Int"
+        elif vt.metric_types.get(k) == "number":
+            kt_type = "Float"
+        else:
+            kt_type = "Dp"
         lines.append(f"    val {_swift_prop_name(k)}: {kt_type},")
     lines.append(") {")
     lines.append("    companion object {")
     lines.append("        val Standard = TvMetricTokens(")
     for k in metric_keys:
-        val_str = f"{vt.metrics[k]:.1f}" if vt.metrics[k] == round(vt.metrics[k], 1) else f"{vt.metrics[k]:g}"
-        suffix = "f" if vt.metric_types.get(k) == "number" else ".dp"
-        lines.append(f"            {_swift_prop_name(k)} = {val_str}{suffix},")
+        if k in INT_METRIC_KEYS:
+            lines.append(f"            {_swift_prop_name(k)} = {int(vt.metrics[k])},")
+        else:
+            val_str = f"{vt.metrics[k]:.1f}" if vt.metrics[k] == round(vt.metrics[k], 1) else f"{vt.metrics[k]:g}"
+            suffix = "f" if vt.metric_types.get(k) == "number" else ".dp"
+            lines.append(f"            {_swift_prop_name(k)} = {val_str}{suffix},")
     lines.append("        )")
     lines.append("    }")
     lines.append("}")
@@ -3619,10 +3290,26 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "hexFacetMinZoom",
         "hexFacetOpacity",
         "frontierMiterLimit",
+        "cloudClearingThreshold",
+        "cloudClearingSoftness",
+        "cloudCoverageBias",
+        "cloudTroughAlphaFloor",
+        "cloudPuffRadiusScale",
+        "cloudCanopySaturationH",
+        "cloudPuffContrast",
+        "cloudUnderbellyStrength",
+        "cloudLightingGain",
+        "cloudShadowOpacityScale",
+        "cloudShadowOffsetCells",
+        "cloudCrownHeightThreshold",
+        "cloudDeckBaseHeightM",
+        "cloudDeckThicknessM",
+        "cloudCrownOpacity",
+        "routeXrayOpacity",
     )
 
     # WHY / INVARIANT: Backing TvMapFogTokens with primitive arrays keeps JVM constructor
-    # arity at 5 parameters (well below the 255-slot JVM method parameter limit).
+    # arity at 6 parameters (well below the 255-slot JVM method parameter limit).
     lines.extend([
         "@Immutable",
         "class TvMapFogTokens internal constructor(",
@@ -3631,6 +3318,7 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    private val alphas: FloatArray,",
         "    private val scalars: FloatArray,",
         "    val routeSolid: Boolean = true,",
+        "    val cloudParallaxLayers: Int = 3,",
         ") {",
     ])
     hex_idx = 0
@@ -3673,7 +3361,8 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "                hexStrings.contentEquals(other.hexStrings) &&",
         "                alphas.contentEquals(other.alphas) &&",
         "                scalars.contentEquals(other.scalars) &&",
-        "                routeSolid == other.routeSolid",
+        "                routeSolid == other.routeSolid &&",
+        "                cloudParallaxLayers == other.cloudParallaxLayers",
         "        )",
         "",
         "    override fun hashCode(): Int {",
@@ -3682,6 +3371,7 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "        result = 31 * result + alphas.contentHashCode()",
         "        result = 31 * result + scalars.contentHashCode()",
         "        result = 31 * result + routeSolid.hashCode()",
+        "        result = 31 * result + cloudParallaxLayers",
         "        return result",
         "    }",
         "}",
@@ -3776,6 +3466,22 @@ def render_kotlin(vt: ValidatedTokens) -> str:
             ("hexFacetMinZoom", geom["hexFacetMinZoom"]),
             ("hexFacetOpacity", geom["hexFacetOpacity"]),
             ("frontierMiterLimit", geom["frontierMiterLimit"]),
+            ("cloudClearingThreshold", geom["cloudClearingThreshold"]),
+            ("cloudClearingSoftness", geom["cloudClearingSoftness"]),
+            ("cloudCoverageBias", geom["cloudCoverageBias"]),
+            ("cloudTroughAlphaFloor", geom["cloudTroughAlphaFloor"]),
+            ("cloudPuffRadiusScale", geom["cloudPuffRadiusScale"]),
+            ("cloudCanopySaturationH", geom["cloudCanopySaturationH"]),
+            ("cloudPuffContrast", geom["cloudPuffContrast"]),
+            ("cloudUnderbellyStrength", geom["cloudUnderbellyStrength"]),
+            ("cloudLightingGain", geom["cloudLightingGain"]),
+            ("cloudShadowOpacityScale", geom["cloudShadowOpacityScale"]),
+            ("cloudShadowOffsetCells", geom["cloudShadowOffsetCells"]),
+            ("cloudCrownHeightThreshold", geom["cloudCrownHeightThreshold"]),
+            ("cloudDeckBaseHeightM", geom["cloudDeckBaseHeightM"]),
+            ("cloudDeckThicknessM", geom["cloudDeckThicknessM"]),
+            ("cloudCrownOpacity", geom["cloudCrownOpacity"]),
+            ("routeXrayOpacity", geom["routeXrayOpacity"]),
         ]
         lines.append("                scalars = floatArrayOf(")
         for s_name, s_val in scalar_values:
@@ -3783,6 +3489,7 @@ def render_kotlin(vt: ValidatedTokens) -> str:
             lines.append(f"                    {s_str}f, // {s_name}")
         lines.append("                ),")
         lines.append(f"                routeSolid = {'true' if route_solid else 'false'},")
+        lines.append(f"                cloudParallaxLayers = {int(geom['cloudParallaxLayers'])},")
         lines.append("            ),")
         lines.append(f"            preset = TvVisualPreset.{preset_kt},")
         lines.append(f"            isDarkAppearance = {'true' if is_dark else 'false'},")

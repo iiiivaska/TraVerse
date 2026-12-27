@@ -9,7 +9,7 @@ final class DesignSystemTokenTests: XCTestCase {
     func testFigmaMetadataAndVariableCount() {
         XCTAssertEqual(TvTheme.figmaFileId, "qUk9Mi2T6aDBg2O11pd6We")
         XCTAssertEqual(TvTheme.figmaChangelogRev, "rev-009")
-        XCTAssertEqual(TvTheme.totalVariableCount, 277)
+        XCTAssertEqual(TvTheme.totalVariableCount, 294)
     }
 
     func testAllThreeThemePresetsMatchFigmaSpecHexValues() {
@@ -35,7 +35,7 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(light.mapFog.buildingLow.hex, "#EAE5DA")
         XCTAssertEqual(light.mapFog.buildingMid.hex, "#E2DDD3")
         XCTAssertEqual(light.mapFog.buildingHigh.hex, "#F1EEE8")
-        XCTAssertEqual(light.mapFog.lightSun.hex, "#FFF3DC")
+        XCTAssertEqual(light.mapFog.lightSun.hex, "#FFF9EE")
         XCTAssertEqual(light.mapFog.reliefTerrace.hex, "#E6E1D5")
         XCTAssertEqual(light.mapFog.skyHorizonTop.hex, "#EAF0F8D9")
         XCTAssertEqual(light.mapFog.frontierWidthZ10, 0.70, accuracy: 0.001)
@@ -82,6 +82,13 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(sunlight.mapFog.frontierWidthZ17, 1.75, accuracy: 0.001)
         XCTAssertEqual(sunlight.mapFog.hexFacetOpacity, 0.0, accuracy: 0.0001)
         XCTAssertEqual(sunlight.mapFog.hexInteriorOpacity, 0.0)
+        XCTAssertEqual(sunlight.mapFog.cloudParallaxLayers, 0)
+        XCTAssertEqual(sunlight.mapFog.cloudShadowOpacityScale, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.cloudDeckBaseHeightM, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.cloudDeckThicknessM, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.cloudCrownOpacity, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.routeXrayOpacity, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.lightSun.hex, "#FFFFFF")
     }
 
     func testSunlightHudSurfacesAreStrictlyOpaque() {
@@ -295,6 +302,8 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(alpine.mapFog.fogCloudMacro.hex, "#FFFDF7F2")
         XCTAssertEqual(alpine.mapFog.fogCloudWisp.hex, "#F0F5EEB3")
         XCTAssertEqual(alpine.mapFog.fogCloudRim.hex, "#F7FAF552")
+        XCTAssertEqual(alpine.mapFog.lightSun.hex, "#FFF9EE")
+        XCTAssertEqual(alabaster.mapFog.lightSun.hex, "#FFF9EE")
 
         let obsidian = TvTheme.resolve(preset: .obsidian, mode: .atlasDark)
         XCTAssertTrue(obsidian.isDarkAppearance)
@@ -304,6 +313,28 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(obsidian.mapFog.plannedRoute.hex, "#5CA0FF")
         XCTAssertEqual(obsidian.mapFog.routeCasing.hex, "#090B10F2")
         XCTAssertEqual(obsidian.mapFog.fogFrontier.hex, "#2DD4BFE0")
+        XCTAssertEqual(obsidian.mapFog.lightSun.hex, "#8AB4F8")
+
+        // Cartography 3.5++ developer cloud tuning & translucent route X-ray tokens
+        for nonSunlight in [alabaster, alpine, obsidian] {
+            XCTAssertEqual(nonSunlight.mapFog.cloudParallaxLayers, 3)
+            XCTAssertEqual(nonSunlight.mapFog.cloudClearingThreshold, 0.34, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudClearingSoftness, 0.30, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudCoverageBias, 0.022, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudTroughAlphaFloor, 0.22, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudPuffRadiusScale, 1.03, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudCanopySaturationH, 0.78, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudPuffContrast, 1.08, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudUnderbellyStrength, 1.12, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudLightingGain, 1.12, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudShadowOpacityScale, 1.35, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudShadowOffsetCells, 3.5, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudCrownHeightThreshold, 0.74, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudDeckBaseHeightM, 30.0, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudDeckThicknessM, 34.0, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudCrownOpacity, 0.90, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.routeXrayOpacity, 0.38, accuracy: 0.0001)
+        }
 
         for preset in TvVisualPreset.allCases {
             for mode in TvThemeMode.allCases {
@@ -325,6 +356,13 @@ final class DesignSystemTokenTests: XCTestCase {
                         )
                     }
                     XCTAssertGreaterThanOrEqual(resolved.rawColors.surfaceGlass.alpha, 0.98)
+                    XCTAssertEqual(resolved.mapFog.cloudParallaxLayers, 0)
+                    XCTAssertEqual(resolved.mapFog.cloudCrownOpacity, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.cloudShadowOpacityScale, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.cloudDeckBaseHeightM, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.cloudDeckThicknessM, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.routeXrayOpacity, 1.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.lightSun.hex, "#FFFFFF")
                 }
             }
         }
