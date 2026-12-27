@@ -4424,19 +4424,21 @@ public final class TraVerseUiStore: ObservableObject {
         defer { bikeGarage.isSaving = false }
 
         let existing = id.flatMap { targetId in bikeGarage.bikes.first(where: { $0.id == targetId }) }
+        // INVARIANT: Only send explicit wear offsets when the caller is editing wear (currentChainKm / initialPadsKm);
+        // metadata/profile edits pass nil so storage preserves authoritative post-service / post-undo schedule odometers.
         let resolvedChainOffset: Double? = {
             if let currentChainKm {
                 let totalKm = existing?.totalDistanceKm ?? 0.0
                 return totalKm - Double(max(0, currentChainKm))
             }
-            return existing?.bike.chainKmOffset
+            return nil
         }()
         let resolvedPadsOffset: Double? = {
             if let initialPadsKm {
                 let totalKm = existing?.totalDistanceKm ?? 0.0
                 return totalKm - Double(max(0, initialPadsKm))
             }
-            return existing?.bike.padsKmOffset
+            return nil
         }()
         let resolvedChainLimit = chainKmLimit ?? existing?.bike.chainKmLimit ?? 300.0
         let resolvedPadsLimit = padsKmLimit ?? existing?.bike.padsKmLimit ?? 1500.0
@@ -4486,9 +4488,9 @@ public final class TraVerseUiStore: ObservableObject {
             id: bikeId,
             name: trimmed,
             valhallaProfile: profile,
-            chainKmOffset: resolvedChainOffset ?? 0.0,
+            chainKmOffset: resolvedChainOffset ?? existing?.bike.chainKmOffset ?? 0.0,
             chainKmLimit: resolvedChainLimit,
-            padsKmOffset: resolvedPadsOffset ?? 0.0,
+            padsKmOffset: resolvedPadsOffset ?? existing?.bike.padsKmOffset ?? 0.0,
             padsKmLimit: resolvedPadsLimit,
             isDefault: isDefault,
             createdAtMs: existing?.bike.createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1_000.0)
@@ -4621,6 +4623,7 @@ public final class TraVerseUiStore: ObservableObject {
             }
             bikeGarage.componentStatuses = evaluated
             bikeGarage.maintenanceHistory = data.history
+            syncSelectedBikeOffsetsFromStatuses(evaluated, bikeId: selectedId)
             sync3DHighlightWearFromStatuses(evaluated)
         } else {
             let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
@@ -4656,6 +4659,36 @@ public final class TraVerseUiStore: ObservableObject {
                 $0.schedule.bikeId == selectedId && $0.schedule.id != chainSched.id && $0.schedule.id != padsSched.id
             }
             bikeGarage.componentStatuses = [chainStatus, padsStatus] + customExisting
+        }
+    }
+
+    private func syncSelectedBikeOffsetsFromStatuses(_ statuses: [SmartGarageComponentStatus], bikeId: String) {
+        guard let bikeIdx = bikeGarage.bikes.firstIndex(where: { $0.id == bikeId }) else { return }
+        let curItem = bikeGarage.bikes[bikeIdx]
+        let chainStatus = statuses.first(where: { $0.preset == .chain })
+        let padsStatus = statuses.first(where: { $0.preset == .brakePads })
+        let newChainOffset = chainStatus.map { $0.schedule.lastServicedOdometerMeters / 1_000.0 } ?? curItem.bike.chainKmOffset
+        let newPadsOffset = padsStatus.map { $0.schedule.lastServicedOdometerMeters / 1_000.0 } ?? curItem.bike.padsKmOffset
+        let updatedBike = PersistedBike(
+            id: curItem.bike.id,
+            name: curItem.bike.name,
+            valhallaProfile: curItem.bike.valhallaProfile,
+            chainKmOffset: newChainOffset,
+            chainKmLimit: curItem.bike.chainKmLimit,
+            padsKmOffset: newPadsOffset,
+            padsKmLimit: curItem.bike.padsKmLimit,
+            isDefault: curItem.bike.isDefault,
+            createdAtMs: curItem.bike.createdAtMs
+        )
+        let updatedItem = PersistedBikeWithMileage(
+            bike: updatedBike,
+            totalDistanceMeters: curItem.totalDistanceMeters,
+            rideCount: curItem.rideCount
+        )
+        bikeGarage.bikes[bikeIdx] = updatedItem
+        if bikeGarage.selectedBikeId == bikeId {
+            bikeGarage.chainKmCurrent = updatedItem.chainKmCurrent
+            bikeGarage.padsKmCurrent = updatedItem.padsKmCurrent
         }
     }
 
@@ -4754,6 +4787,7 @@ public final class TraVerseUiStore: ObservableObject {
         )
         bikeGarage.componentStatuses[idx] = resetStatus
         bikeGarage.maintenanceHistory.insert(entry, at: 0)
+        syncSelectedBikeOffsetsFromStatuses(bikeGarage.componentStatuses, bikeId: selectedId)
         sync3DHighlightWearFromStatuses(bikeGarage.componentStatuses)
         armSmartGarageUndo(
             MaintenanceServiceUndoState(
@@ -5157,6 +5191,7 @@ public final class TraVerseUiStore: ObservableObject {
                         ),
                         backupEligibleBikeOdometerMeters: odo
                     )
+                    syncSelectedBikeOffsetsFromStatuses(bikeGarage.componentStatuses, bikeId: undoState.bikeId)
                     sync3DHighlightWearFromStatuses(bikeGarage.componentStatuses)
                 }
             }

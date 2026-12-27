@@ -3950,10 +3950,18 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             }
     }
 
-    private static func upsertWearSchedulesInCurrentTransaction(for bike: PersistedBike, into db: OpaquePointer) throws {
+    private static func upsertWearSchedulesInCurrentTransaction(
+        for bike: PersistedBike,
+        into db: OpaquePointer,
+        preserveExistingChainOdometer: Bool = false,
+        preserveExistingPadsOdometer: Bool = false
+    ) throws {
         let existing = try listMaintenanceSchedules(from: db, bikeId: bike.id)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
         let existingChain = findChainSchedule(in: existing)
+        let chainOdometerMeters = (preserveExistingChainOdometer && existingChain != nil)
+            ? existingChain!.lastServicedOdometerMeters
+            : bike.chainKmOffset * 1000.0
         let chainRow = PersistedMaintenanceSchedule(
             id: existingChain?.id ?? TraVerseUuidV7Generator.generate(),
             bikeId: bike.id,
@@ -3961,11 +3969,14 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             intervalMeters: bike.chainKmLimit * 1000.0,
             intervalDays: existingChain?.intervalDays,
             lastServicedAtMs: existingChain?.lastServicedAtMs ?? nowMs,
-            lastServicedOdometerMeters: bike.chainKmOffset * 1000.0
+            lastServicedOdometerMeters: chainOdometerMeters
         )
         try saveMaintenanceSchedule(chainRow, into: db)
 
         let existingPads = findPadsSchedule(in: existing)
+        let padsOdometerMeters = (preserveExistingPadsOdometer && existingPads != nil)
+            ? existingPads!.lastServicedOdometerMeters
+            : bike.padsKmOffset * 1000.0
         let padsRow = PersistedMaintenanceSchedule(
             id: existingPads?.id ?? TraVerseUuidV7Generator.generate(),
             bikeId: bike.id,
@@ -3973,7 +3984,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             intervalMeters: bike.padsKmLimit * 1000.0,
             intervalDays: existingPads?.intervalDays,
             lastServicedAtMs: existingPads?.lastServicedAtMs ?? nowMs,
-            lastServicedOdometerMeters: bike.padsKmOffset * 1000.0
+            lastServicedOdometerMeters: padsOdometerMeters
         )
         try saveMaintenanceSchedule(padsRow, into: db)
     }
@@ -4070,7 +4081,8 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         }
         do {
             let existingCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM bikes;")
-            let bikeAlreadyExists = try bikeExists(db: db, id: bike.id)
+            let existingBikeRow = (try? listBikesRaw(from: db))?.first(where: { $0.id == bike.id })
+            let bikeAlreadyExists = existingBikeRow != nil
             let effectiveDefault = bike.isDefault || existingCount == 0 || (existingCount == 1 && bikeAlreadyExists)
             if effectiveDefault {
                 var clearStmt: OpaquePointer?
@@ -4176,7 +4188,14 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             }
 
             if syncMaintenanceSchedules {
-                try upsertWearSchedulesInCurrentTransaction(for: effectiveBike, into: db)
+                let preserveChainOdo = bikeAlreadyExists && initialChainKm == nil && existingBikeRow.map { abs(bike.chainKmOffset - $0.chainKmOffset) < 1e-6 } == true
+                let preservePadsOdo = bikeAlreadyExists && initialPadsKm == nil && existingBikeRow.map { abs(bike.padsKmOffset - $0.padsKmOffset) < 1e-6 } == true
+                try upsertWearSchedulesInCurrentTransaction(
+                    for: effectiveBike,
+                    into: db,
+                    preserveExistingChainOdometer: preserveChainOdo,
+                    preserveExistingPadsOdometer: preservePadsOdo
+                )
             }
             try syncCumulativeDistancesInCurrentTransaction(db: db)
             if ownsTransaction {

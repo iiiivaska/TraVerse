@@ -33,6 +33,23 @@ public enum FogViewportCoveragePolicy {
         return lon >= minLon || lon <= maxLon
     }
 
+    // Exact directed-arc containment on S^1: returns true iff arc [minLon, maxLon] is fully inside [inMinLon, inMaxLon].
+    public static func containsLongitudeInterval(
+        minLon: Double,
+        maxLon: Double,
+        inMinLon: Double,
+        inMaxLon: Double
+    ) -> Bool {
+        let coveredSpan = wrappedLonSpan(minLon: inMinLon, maxLon: inMaxLon)
+        if coveredSpan >= 359.999_999 {
+            return true
+        }
+        let visibleSpan = wrappedLonSpan(minLon: minLon, maxLon: maxLon)
+        let eastOffset = ((minLon - inMinLon).truncatingRemainder(dividingBy: 360.0) + 360.0)
+            .truncatingRemainder(dividingBy: 360.0)
+        return eastOffset + visibleSpan <= coveredSpan + 1e-6
+    }
+
     /// Expands a possibly antimeridian-crossing viewport (`minLon > maxLon`) into a `NativeFogViewportBBox`
     /// without swapping `minLon`/`maxLon` (unlike `GeoBoundingBox.init` which clamps `minLon <= maxLon`).
     public static func expandedViewportBounds(
@@ -86,6 +103,27 @@ public enum FogViewportCoveragePolicy {
         coveredBounds: GeoBoundingBox?,
         lastZoom: Double?
     ) -> Bool {
+        shouldSubmitDuringGesture(
+            visible: NativeFogViewportBBox(
+                minLat: visible.minLat,
+                maxLat: visible.maxLat,
+                minLon: visible.minLon,
+                maxLon: visible.maxLon
+            ),
+            zoom: zoom,
+            coveredBounds: coveredBounds.map {
+                NativeFogViewportBBox(minLat: $0.minLat, maxLat: $0.maxLat, minLon: $0.minLon, maxLon: $0.maxLon)
+            },
+            lastZoom: lastZoom
+        )
+    }
+
+    public static func shouldSubmitDuringGesture(
+        visible: NativeFogViewportBBox,
+        zoom: Double,
+        coveredBounds: NativeFogViewportBBox?,
+        lastZoom: Double?
+    ) -> Bool {
         guard let coveredBounds, let lastZoom else { return true }
         if (zoom < lodZoomThreshold) != (lastZoom < lodZoomThreshold) {
             return true
@@ -93,8 +131,12 @@ public enum FogViewportCoveragePolicy {
         if abs(zoom - lastZoom) >= zoomRefreshDelta {
             return true
         }
-        let lonUncovered = !containsLongitude(visible.minLon, minLon: coveredBounds.minLon, maxLon: coveredBounds.maxLon)
-            || !containsLongitude(visible.maxLon, minLon: coveredBounds.minLon, maxLon: coveredBounds.maxLon)
+        let lonUncovered = !containsLongitudeInterval(
+            minLon: visible.minLon,
+            maxLon: visible.maxLon,
+            inMinLon: coveredBounds.minLon,
+            inMaxLon: coveredBounds.maxLon
+        )
         return visible.minLat < coveredBounds.minLat
             || visible.maxLat > coveredBounds.maxLat
             || lonUncovered
@@ -3410,7 +3452,7 @@ private struct AtlasMapView: UIViewRepresentable {
         var isProgrammaticPrivacyCentering = false
         private var cachedDirectionalPuckStyleId: ObjectIdentifier?
         private var cachedDirectionalPuckThemeKey: String?
-        private var coveredFogBounds: GeoBoundingBox?
+        private var coveredFogBounds: NativeFogViewportBBox?
         private var lastFogZoom: Double?
         private var appliedDemDescriptorKey: String?
         private var demReliefFadeOutTask: Task<Void, Never>?
@@ -3557,10 +3599,10 @@ private struct AtlasMapView: UIViewRepresentable {
             if view.settings.isFogOverlayVisible,
                view.settings.style != .coldStartFog,
                let style = map.style {
-                let visible = visibleGeoBounds(of: map)
+                let rawViewport = visibleNativeViewport(of: map)
                 let zoom = map.zoomLevel
                 if FogViewportCoveragePolicy.shouldSubmitDuringGesture(
-                    visible: visible,
+                    visible: rawViewport,
                     zoom: zoom,
                     coveredBounds: coveredFogBounds,
                     lastZoom: lastFogZoom
@@ -4353,7 +4395,12 @@ private struct AtlasMapView: UIViewRepresentable {
                     maskPrivacyZones: shouldMaskPrivacy,
                     includeLiveSessionCells: !shouldMaskPrivacy
                 )
-            coveredFogBounds = FogViewportCoveragePolicy.expandedBounds(for: visible)
+            coveredFogBounds = FogViewportCoveragePolicy.expandedViewportBounds(
+                minLat: rawViewport.minLat,
+                maxLat: rawViewport.maxLat,
+                minLon: rawViewport.minLon,
+                maxLon: rawViewport.maxLon
+            )
             lastFogZoom = zoom
             Cartography35FogStyleApplier.applyFogLayers(
                 on: style,

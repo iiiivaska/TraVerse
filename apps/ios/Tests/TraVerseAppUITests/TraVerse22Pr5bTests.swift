@@ -1618,4 +1618,186 @@ final class TraVerse22Pr5bTests: XCTestCase {
         XCTAssertEqual(overlapPx.g, basePx.g)
         XCTAssertEqual(overlapPx.b, basePx.b)
     }
+
+    @MainActor
+    func testSmartGarageServiceAndUndoSyncBikeOffsetsSoProfileSwitchAndBikeEditNeverClobberSchedule() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv22-pr5b-r5-bike-sync-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbURL = dir.appendingPathComponent("main.sqlite")
+        let storage = try SqliteAtlasMainStore(mainSqliteURL: dbURL)
+        defer { storage.close() }
+
+        let t0: Int64 = 1_710_000_000_000
+        let bikeId = TraVerseUuidV7Generator.generate()
+        let riderId = TraVerseUuidV7Generator.generate()
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Canyon Grizl",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: 0.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: 0.0,
+            padsKmLimit: 1_500.0,
+            isDefault: true,
+            createdAtMs: t0
+        ))
+        // 200 km ride -> chain starts at 200 / 300 km (~33% remaining, lastServicedOdometerMeters = 0).
+        let ride = AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: riderId,
+            bikeId: bikeId,
+            title: "Long Gravel Ride",
+            startedAtMs: t0 + 1_000_000,
+            endedAtMs: t0 + 2_000_000,
+            distanceMeters: 200_000.0,
+            startH3Res8: 0x8811aa6307fffff,
+            unlockedHexIds: [],
+            res7FilterHexIds: [],
+            sourceProvider: "NATIVE_GPS",
+            integrityFlag: .clean,
+            fixes: []
+        )
+        try storage.saveMainRideSync(record: ride)
+
+        let spy = CountingBatchNativeCoreBridge()
+        let wal = LiveWalRideRecorder(walDirectoryURL: dir.appendingPathComponent("wal"), nativeCore: spy)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: storage,
+            riderID: riderId,
+            nativeCore: spy,
+            walRecorder: wal,
+            installedPackDirectory: dir
+        )
+        let store = TraVerseUiStore(initialRoute: .garageBikeDetail, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.onLoadSmartGarageForBike = { [weak bridge] id in
+            bridge?.loadSmartGarageData(forBikeId: id) ?? ([], [], [], 0.0)
+        }
+        store.onRecordComponentServiced = { [weak bridge] id, schedId, notes in
+            bridge?.recordComponentServiced(bikeId: id, scheduleId: schedId, notes: notes)
+        }
+        store.onUndoMaintenanceService = { [weak bridge] undo in
+            bridge?.undoMaintenanceService(undo) ?? false
+        }
+        bridge.attach(store: store)
+        store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+
+        let initialChain = try XCTUnwrap(store.bikeGarage.componentStatuses.first(where: { $0.preset == .chain }))
+        XCTAssertEqual(initialChain.remainingPercent, 33)
+        XCTAssertEqual(initialChain.schedule.lastServicedOdometerMeters, 0.0, accuracy: 0.1)
+
+        // 1. Service chain -> 100% remaining AND bikeGarage.bikes chainKmOffset synced to 200 km.
+        store.recordComponentServiced(scheduleId: initialChain.schedule.id)
+        let afterServiceChain = try XCTUnwrap(store.bikeGarage.componentStatuses.first(where: { $0.preset == .chain }))
+        XCTAssertEqual(afterServiceChain.remainingPercent, 100)
+        XCTAssertEqual(afterServiceChain.schedule.lastServicedOdometerMeters, 200_000.0, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(store.bikeGarage.bikes.first(where: { $0.id == bikeId })).bike.chainKmOffset, 200.0, accuracy: 0.1)
+
+        // 2. Switch Valhalla profile immediately after servicing -> MUST NOT overwrite lastServicedOdometerMeters back to 0!
+        XCTAssertTrue(store.switchActiveBikeValhallaProfile(.road))
+        store.refreshSelectedBikeSmartGarage()
+        let afterProfileSwitch = try XCTUnwrap(store.bikeGarage.componentStatuses.first(where: { $0.preset == .chain }))
+        XCTAssertEqual(afterProfileSwitch.remainingPercent, 100, "Switching active bike Valhalla profile after service MUST keep chain at 100%")
+        XCTAssertEqual(afterProfileSwitch.schedule.lastServicedOdometerMeters, 200_000.0, accuracy: 0.1)
+        let dbSchedulesAfterSwitch = try storage.listMaintenanceSchedulesSync(bikeId: bikeId)
+        let dbChainAfterSwitch = try XCTUnwrap(dbSchedulesAfterSwitch.first(where: { $0.id == initialChain.schedule.id }))
+        XCTAssertEqual(dbChainAfterSwitch.lastServicedOdometerMeters, 200_000.0, accuracy: 0.1)
+
+        // 3. Undo maintenance reset -> reverts to 33% AND syncs bikeGarage.bikes chainKmOffset back to 0 km.
+        store.undoLastMaintenanceReset()
+        let afterUndo = try XCTUnwrap(store.bikeGarage.componentStatuses.first(where: { $0.preset == .chain }))
+        XCTAssertEqual(afterUndo.remainingPercent, 33)
+        XCTAssertEqual(afterUndo.schedule.lastServicedOdometerMeters, 0.0, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(store.bikeGarage.bikes.first(where: { $0.id == bikeId })).bike.chainKmOffset, 0.0, accuracy: 0.1)
+
+        // 4. Edit bike name & profile after undo -> MUST keep rolled-back 33% (lastServicedOdometerMeters == 0)!
+        XCTAssertTrue(store.saveGarageBike(
+            id: bikeId,
+            name: "Canyon Grizl CF SL",
+            profile: .city,
+            isDefault: true
+        ))
+        store.refreshSelectedBikeSmartGarage()
+        let afterBikeEdit = try XCTUnwrap(store.bikeGarage.componentStatuses.first(where: { $0.preset == .chain }))
+        XCTAssertEqual(afterBikeEdit.remainingPercent, 33, "Editing bike name/profile after undo MUST preserve rolled-back wear")
+        XCTAssertEqual(afterBikeEdit.schedule.lastServicedOdometerMeters, 0.0, accuracy: 0.1)
+        let dbChainAfterEdit = try XCTUnwrap(try storage.listMaintenanceSchedulesSync(bikeId: bikeId).first(where: { $0.id == initialChain.schedule.id }))
+        XCTAssertEqual(dbChainAfterEdit.lastServicedOdometerMeters, 0.0, accuracy: 0.1)
+
+        // 5. Direct SqliteAtlasMainStore metadata save with unchanged offset when schedule was updated independently MUST NOT clobber schedule.
+        try storage.saveMaintenanceScheduleSync(PersistedMaintenanceSchedule(
+            id: initialChain.schedule.id,
+            bikeId: bikeId,
+            componentName: initialChain.schedule.componentName,
+            intervalMeters: 300_000.0,
+            intervalDays: nil,
+            lastServicedAtMs: t0 + 3_000_000,
+            lastServicedOdometerMeters: 150_000.0
+        ))
+        let existingRawBike = try XCTUnwrap(try storage.listBikesSync().first(where: { $0.id == bikeId }))
+        let renamedMetadataOnly = PersistedBike(
+            id: existingRawBike.id,
+            name: "Canyon Grizl Renamed",
+            valhallaProfile: .mtb,
+            chainKmOffset: existingRawBike.chainKmOffset,
+            chainKmLimit: existingRawBike.chainKmLimit,
+            padsKmOffset: existingRawBike.padsKmOffset,
+            padsKmLimit: existingRawBike.padsKmLimit,
+            isDefault: true,
+            createdAtMs: existingRawBike.createdAtMs
+        )
+        try storage.saveBikeSync(renamedMetadataOnly, initialChainKm: nil, initialPadsKm: nil)
+        let dbChainAfterDirectSave = try XCTUnwrap(try storage.listMaintenanceSchedulesSync(bikeId: bikeId).first(where: { $0.id == initialChain.schedule.id }))
+        XCTAssertEqual(dbChainAfterDirectSave.lastServicedOdometerMeters, 150_000.0, accuracy: 0.1)
+    }
+
+    func testAntimeridianCoveredFogBoundsPreservesWrappedSpanAndTriggersHorizontalPanRefresh() {
+        let initialVisible = NativeFogViewportBBox(minLat: 16.45, maxLat: 16.55, minLon: 179.92, maxLon: -179.92)
+        let covered = FogViewportCoveragePolicy.expandedViewportBounds(
+            minLat: initialVisible.minLat,
+            maxLat: initialVisible.maxLat,
+            minLon: initialVisible.minLon,
+            maxLon: initialVisible.maxLon
+        )
+        // Span is 0.16° + 2 * 0.32° = 0.80° across ±180° (minLon = 179.60, maxLon = -179.60), NOT widened to [-180, +180]!
+        XCTAssertGreaterThan(covered.minLon, covered.maxLon)
+        XCTAssertLessThan(FogViewportCoveragePolicy.wrappedLonSpan(minLon: covered.minLon, maxLon: covered.maxLon), 2.0)
+
+        // Small horizontal pan still inside overscan window -> NO rebuild required.
+        let insidePan = NativeFogViewportBBox(minLat: 16.45, maxLat: 16.55, minLon: 179.80, maxLon: -179.80)
+        XCTAssertFalse(
+            FogViewportCoveragePolicy.shouldSubmitDuringGesture(
+                visible: insidePan,
+                zoom: 13.0,
+                coveredBounds: covered,
+                lastZoom: 13.0
+            ),
+            "Small pan inside antimeridian overscan MUST stay covered"
+        )
+
+        // Horizontal pan moving past the wrapped east edge (-179.60 -> -179.20) -> MUST trigger rebuild!
+        let pannedPastEast = NativeFogViewportBBox(minLat: 16.45, maxLat: 16.55, minLon: -179.50, maxLon: -179.20)
+        XCTAssertTrue(
+            FogViewportCoveragePolicy.shouldSubmitDuringGesture(
+                visible: pannedPastEast,
+                zoom: 13.0,
+                coveredBounds: covered,
+                lastZoom: 13.0
+            ),
+            "Horizontal pan past antimeridian overscan edge MUST trigger fog refresh (not stay stuck on [-180, 180])"
+        )
+
+        // Complement trap: visible arc spanning the opposite side of the globe MUST trigger rebuild.
+        let complementArc = NativeFogViewportBBox(minLat: 16.45, maxLat: 16.55, minLon: -179.70, maxLon: 179.70)
+        XCTAssertTrue(
+            FogViewportCoveragePolicy.shouldSubmitDuringGesture(
+                visible: complementArc,
+                zoom: 13.0,
+                coveredBounds: covered,
+                lastZoom: 13.0
+            )
+        )
+    }
 }

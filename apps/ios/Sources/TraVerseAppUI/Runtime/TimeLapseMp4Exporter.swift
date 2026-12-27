@@ -953,17 +953,19 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
         }()
         if let nativeCore, !resolvedByHex.isEmpty {
             let subset: [FogCellResolved] = prefix.compactMap { resolvedByHex[$0.hexId] }
+            let rawViewport = NativeFogViewportBBox(
+                minLat: cameraFrame.minLat,
+                maxLat: cameraFrame.maxLat,
+                minLon: cameraFrame.minLon,
+                maxLon: cameraFrame.maxLon
+            )
             if !subset.isEmpty,
                let built = runner.build(
                 nativeCore: nativeCore,
                 resolvedCells: subset,
                 privacyCircles: privacyCircles,
-                visibleBounds: GeoBoundingBox(
-                    minLat: cameraFrame.minLat,
-                    maxLat: cameraFrame.maxLat,
-                    minLon: cameraFrame.minLon,
-                    maxLon: cameraFrame.maxLon
-                ),
+                visibleBounds: nil,
+                rawViewportBounds: rawViewport,
                 zoom: cameraFrame.zoom,
                 cellsSignature: signature,
                 privacySignature: privacySignature
