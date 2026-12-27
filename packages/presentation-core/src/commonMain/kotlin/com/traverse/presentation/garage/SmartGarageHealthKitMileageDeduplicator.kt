@@ -123,12 +123,20 @@ public object SmartGarageHealthKitMileageDeduplicator {
         bikeHkRides: List<Ride>,
         supersededMainRides: List<Ride> = emptyList(),
     ): Double {
+        val hasV22BackupEligibleBaseline = meta != null && meta.createdAtMs > 0L
+        // INVARIANT: When a v2.2 component is created with alreadyUsedKm + alreadyElapsedDays, historical HealthKit rides
+        // before meta.createdAtMs are already represented in alreadyUsedKm; only count HealthKit rides strictly after
+        // maxOf(schedule.lastServicedAtMs, meta.createdAtMs), while preserving schedule.lastServicedAtMs for day-wear.
+        val postServiceHkCutoffMs: Long? = if (hasV22BackupEligibleBaseline) {
+            maxOf(schedule.lastServicedAtMs ?: 0L, meta!!.createdAtMs)
+        } else {
+            schedule.lastServicedAtMs
+        }
         val postServiceNetHk = computeNetHealthKitDistanceAfterServiceMeters(
-            lastServicedAtMs = schedule.lastServicedAtMs,
+            lastServicedAtMs = postServiceHkCutoffMs,
             bikeHkRides = bikeHkRides,
             supersededMainRides = supersededMainRides,
         )
-        val hasV22BackupEligibleBaseline = meta != null && meta.createdAtMs > 0L
         val legacyPreServiceHkInflation = if (!hasV22BackupEligibleBaseline && schedule.lastServicedOdometerMeters > 0.0) {
             val preServiceNetHk = computeNetHealthKitDistanceAtOrBeforeServiceMeters(
                 lastServicedAtMs = schedule.lastServicedAtMs,

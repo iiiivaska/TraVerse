@@ -24,6 +24,7 @@ import com.traverse.presentation.core.StateViewModel
 import com.traverse.presentation.core.platformWallClockEpochMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -616,11 +617,12 @@ public class AtlasTimeLapseViewModel(
             )
         }
 
-        videoExportJob = viewModelScope.launch {
+        val launchedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val currentJob = coroutineContext[Job]
             var allocatedTempPath: String? = null
             var exportCompleted = false
             try {
-                // INVARIANT: Join any superseded export job BEFORE allocating or writing a new .mp4.tmp so its finally cleanup cannot delete the active job's temp file.
+                // INVARIANT: Join any superseded or cancelled export job BEFORE allocating or writing a new .mp4.tmp so its finally cleanup cannot delete the active job's temp file.
                 previousJob?.cancelAndJoin()
                 ensureActive()
                 if (exportGen != videoExportGeneration) return@launch
@@ -779,14 +781,19 @@ public class AtlasTimeLapseViewModel(
                         runCatching { videoExporter.cleanupTempFile(tempToCleanup) }
                     }
                 }
+                if (videoExportJob === currentJob) {
+                    videoExportJob = null
+                }
             }
         }
+        videoExportJob = launchedJob
+        launchedJob.start()
     }
 
     private fun cancelVideoExport() {
         videoExportGeneration++
+        // INVARIANT: Keep videoExportJob reference until its finally block finishes .mp4.tmp cleanup so an immediate StartVideoExport awaits cancelAndJoin().
         videoExportJob?.cancel()
-        videoExportJob = null
         if (currentState.videoExportState !is TimeLapseVideoExportState.Idle ||
             currentState.activeVideoExportPlan != null
         ) {

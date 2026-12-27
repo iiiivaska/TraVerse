@@ -13,6 +13,7 @@ import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.timelapse.TimeLapseVideoExportPlan
@@ -938,6 +939,102 @@ class PresentationV22ViewModelsJvmTest {
     }
 
     @Test
+    fun cancelVideoExportFollowedByImmediateStartVideoExportAwaitsCleanupBeforeSecondEncodeStarts() = runTest {
+        val clock = FakeClock(1_765_360_000_000L)
+        val publicHex = HexId(hexBase + 55L)
+        val storage = FakeStoragePort().apply {
+            saveRide(
+                Ride(
+                    id = UuidV7.generate(clock.currentMs),
+                    riderId = riderId,
+                    startedAtMs = clock.currentMs - 3_600_000L,
+                    endedAtMs = clock.currentMs,
+                    distanceMeters = 15_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(publicHex),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+        }
+
+        val events = mutableListOf<String>()
+        val liveTmpFiles = linkedSetOf<String>()
+        var encodeAttempt = 0
+        val firstEncodeBlock = CompletableDeferred<Unit>()
+
+        val exporter = object : TimeLapseVideoExporterPort {
+            override fun allocateTempOutputPath(plan: TimeLapseVideoExportPlan): String =
+                "/cache/shared-cancel-restart.mp4.tmp"
+
+            override suspend fun encodeVideo(
+                plan: TimeLapseVideoExportPlan,
+                tempOutputPath: String,
+                onProgressPercent: (Int) -> Unit,
+            ): String {
+                val attempt = ++encodeAttempt
+                events += "encode_start_$attempt"
+                liveTmpFiles += tempOutputPath
+                onProgressPercent(25)
+                if (attempt == 1) {
+                    firstEncodeBlock.await()
+                } else {
+                    yield()
+                    assertTrue(
+                        tempOutputPath in liveTmpFiles,
+                        "Job #2 .mp4.tmp must NEVER be deleted by cancelled Job #1 cleanup!",
+                    )
+                }
+                onProgressPercent(100)
+                events += "encode_done_$attempt"
+                return "/cache/cancel-restart-$attempt.mp4"
+            }
+
+            override suspend fun cleanupTempFile(tempOutputPath: String) {
+                yield()
+                liveTmpFiles.remove(tempOutputPath)
+                events += "cleanup_$tempOutputPath"
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasTimeLapseViewModel(
+                storagePort = storage,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                hexCenterResolver = { GeoCoordinate(55.78, 37.65) },
+                clock = clock,
+                videoExporter = exporter,
+            )
+
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_1080P))
+            runCurrent()
+            assertEquals(TimeLapseVideoExportState.Encoding(25), vm.uiState.value.videoExportState)
+
+            // DEF-002-R2: CancelVideoExport -> IMMEDIATE StartVideoExport WITHOUT advanceUntilIdle() in between!
+            vm.onIntent(AtlasTimeLapseIntent.CancelVideoExport)
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_720P))
+            advanceUntilIdle()
+
+            assertEquals(
+                TimeLapseVideoExportState.Ready("/cache/cancel-restart-2.mp4"),
+                vm.uiState.value.videoExportState,
+            )
+            assertEquals(
+                listOf(
+                    "encode_start_1",
+                    "cleanup_/cache/shared-cancel-restart.mp4.tmp",
+                    "encode_start_2",
+                    "encode_done_2",
+                ),
+                events,
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun postRideSummaryAndActiveRideDeduplicateSupersededMainHealthKitRidesAndAcceptInjectedSmartGaragePort() = runTest {
         val clock = FakeClock(1_765_420_000_000L)
         val idGen = UuidV7Generator(clock, Random(404))
@@ -1035,7 +1132,7 @@ class PresentationV22ViewModelsJvmTest {
             advanceUntilIdle()
             assertEquals("Пора обновить: Orange Seal Endurance", summaryVm.uiState.value.maintenanceAlertBanner)
 
-            // Verify ActiveRideHudViewModel also accepts injected smartGaragePort and uses shared deduplicator
+            // OBS-001: Finalize an active ride on ActiveRideHudViewModel with injected smartGaragePort and verify overdueMaintenanceAlert
             val hudVm = ActiveRideHudViewModel(
                 recordingPort = FakeRecordingPort(),
                 storagePort = dedupStorage,
@@ -1046,8 +1143,149 @@ class PresentationV22ViewModelsJvmTest {
                 scope = scope,
                 smartGaragePort = injectedSmartGarage,
             )
-            hudVm.onIntent(ActiveRideHudIntent.ResetToIdle)
+            hudVm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, bikeId = bikeId))
             advanceUntilIdle()
+            val fixTs = clock.currentMs
+            hudVm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(latDeg = 55.7500, lonDeg = 37.6100, timestampMs = fixTs, horizontalAccuracyMeters = 4.0),
+                    discoveredHexId = HexId(hexBase + 70L),
+                    startH3Res8 = startRes8,
+                ),
+            )
+            clock.advanceBy(15_000L)
+            hudVm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(latDeg = 55.7545, lonDeg = 37.6150, timestampMs = clock.currentMs, horizontalAccuracyMeters = 4.0),
+                    discoveredHexId = HexId(hexBase + 71L),
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+            hudVm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(
+                "Пора обновить: Orange Seal Endurance",
+                hudVm.uiState.value.postRideSummary?.overdueMaintenanceAlert,
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun addCustomComponentWithInitialKmAndElapsedDaysExcludesHistoricalHealthKitRidesBeforeCreationAndCountsNewOnesAfter() = runTest {
+        val clock = FakeClock(1_765_550_000_000L)
+        val storage = BridgedSmartGarageStoragePort()
+        val idGen = UuidV7Generator(clock, Random(606))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = storage.scheduleStoreAdapter,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(BikeGarageIntent.AddBike(name = "Factor Ostro Gravel"))
+            advanceUntilIdle()
+            val bikeId = vm.uiState.value.bikes.single().bike.id
+
+            // Historical rides BEFORE component creation: 40 km NATIVE_GPS (20 days ago) + 60 km APPLE_HEALTHKIT (10 days ago)
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs - 20 * dayMs,
+                    endedAtMs = clock.currentMs - 20 * dayMs + 3_600_000L,
+                    distanceMeters = 40_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs - 10 * dayMs,
+                    endedAtMs = clock.currentMs - 10 * dayMs + 3_600_000L,
+                    distanceMeters = 60_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase + 1L)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+                ),
+            )
+
+            // DEF-008: Rider adds custom Chain with alreadyUsedKm = 100, alreadyElapsedDays = 30, intervalKm = 200, intervalDays = 120
+            vm.onIntent(
+                BikeGarageIntent.AddCustomMaintenanceComponent(
+                    bikeId = bikeId,
+                    preset = MaintenanceComponentPreset.CHAIN,
+                    intervalKm = 200,
+                    intervalDays = 120,
+                    alreadyUsedKm = 100.0,
+                    alreadyElapsedDays = 30,
+                ),
+            )
+            advanceUntilIdle()
+
+            // Initial wear MUST be strictly 100 km (50% remaining), NOT 160 km (historical 60 km HK ride 10d ago must NOT double-count!)
+            val initialChain = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(100_000.0, initialChain.distanceSinceServiceMeters, 1e-6)
+            assertEquals(50, initialChain.remainingPercent)
+            // Apple 5.1.3: main.sqlite stores strictly backupEligible (40 km) - alreadyUsed (100 km) = -60 km (0 HealthKit!)
+            assertEquals(-60_000.0, initialChain.schedule.lastServicedOdometerMeters, 1e-6)
+
+            // New 25 km APPLE_HEALTHKIT ride AFTER component creation MUST count -> 125 km (38% remaining)
+            clock.advanceBy(3_600_000L)
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs - 1_800_000L,
+                    endedAtMs = clock.currentMs,
+                    distanceMeters = 25_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase + 2L)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+                ),
+            )
+            vm.onIntent(BikeGarageIntent.RecalculateMileage)
+            advanceUntilIdle()
+
+            val afterNewHk = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(125_000.0, afterNewHk.distanceSinceServiceMeters, 1e-6)
+            assertEquals(38, afterNewHk.remainingPercent)
+
+            // Servicing at T2 > meta.createdAtMs resets wear to 0 km, and a subsequent 30 km HK ride after T2 counts cleanly as 30 km!
+            clock.advanceBy(3_600_000L)
+            vm.onIntent(BikeGarageIntent.RecordComponentServiced(afterNewHk.schedule.id))
+            advanceUntilIdle()
+            assertEquals(0.0, vm.uiState.value.bikes.single().maintenanceStatuses.single().distanceSinceServiceMeters, 1e-6)
+
+            clock.advanceBy(3_600_000L)
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs - 1_800_000L,
+                    endedAtMs = clock.currentMs,
+                    distanceMeters = 30_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase + 3L)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+                ),
+            )
+            vm.onIntent(BikeGarageIntent.RecalculateMileage)
+            advanceUntilIdle()
+            assertEquals(30_000.0, vm.uiState.value.bikes.single().maintenanceStatuses.single().distanceSinceServiceMeters, 1e-6)
         } finally {
             scope.cancel()
         }
