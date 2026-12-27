@@ -1137,4 +1137,153 @@ final class TraVerse22Pr5bTests: XCTestCase {
         let leftover = try FileManager.default.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil)
         XCTAssertTrue(leftover.isEmpty, "Non-.writing abort MUST clean up .mp4.tmp and .staging, found: \(leftover)")
     }
+
+    // MARK: - Round 3 Privacy Zone Wide-Area Zoom-LOD Regression Test (ADR-003 §2.5 / PRRT_kwDOWJDyy87JZqe2)
+
+    func testWideAreaLowZoomMp4FrameKeepsPrivacyZoneCenter100PercentFoggedEvenWithSurvivingCell650mAway() throws {
+        guard let dylibPath = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"],
+              !dylibPath.isEmpty else {
+            throw XCTSkip("TRAVERSE_NATIVE_CORE_DYLIB not set")
+        }
+        let nativeCore = try DlopenNativeCoreBridge(libraryPath: dylibPath)
+
+        // Place a surviving cell ~650 m north of Home (so it survives raw 500m + ~70m trim center filter)
+        // AND a distant cell ~200 km east so cameraFrame.zoom < 8.5 (RES7 ~1450m LOD!).
+        let homeLat = 55.7558
+        let homeLon = 37.6173
+        let zone = PersistedPrivacyZone(
+            id: TraVerseUuidV7Generator.generate(),
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: homeLat,
+            centerLonDeg: homeLon,
+            radiusMeters: 500.0,
+            jitterLatDeg: 0.0,
+            jitterLonDeg: 0.0,
+            createdAtMs: 1_700_000_000_000,
+            active: true
+        )
+        // Snap candidate res10 cell at ~680 m north so its true H3 center is strictly in 630..720 m (> 500m + 50..100m trim, << 1450m RES7 stamp!).
+        let nearHex = try nativeCore.latLngToCell(lat: homeLat + (690.0 / 111_320.0), lon: homeLon, resolution: 10)
+        let farHex = try nativeCore.latLngToCell(lat: homeLat, lon: homeLon + 2.8, resolution: 10) // ~175 km east -> zoom < 8.5
+
+        // Pick a deterministic seed yielding extraTrim in [50m, 100m] so effectiveRadius <= 600m < ~650m.
+        let lowTrimSeed: UInt64 = 1
+
+        let planResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes: [
+                PersistedTimedHexUnlock(hexId: nearHex, unlockedAtMs: 1_710_000_000_000),
+                PersistedTimedHexUnlock(hexId: farHex, unlockedAtMs: 1_710_000_100_000),
+            ],
+            rideSummaries: [],
+            activePrivacyZones: [zone],
+            periodFilter: .allTime,
+            hexCenterResolver: { hexId in
+                guard let pt = try? nativeCore.cellToLatLng(hexId) else { return nil }
+                return RedactedGeoPoint(latDeg: pt.lat, lonDeg: pt.lon)
+            },
+            privacyTrimSeed: lowTrimSeed,
+            resolution: .hd720p,
+            totalRideableHexCount: 22_000,
+            cityNameRu: "Москва"
+        )
+        guard case .ready(let plan) = planResult else {
+            return XCTFail("Expected ready wide-area plan")
+        }
+
+        // Verify wide-area zoom triggers RES7 LOD (< 8.5), effectivePrivacyMasks preserved, and ADR-006 redaction holds!
+        XCTAssertLessThan(plan.cameraFrame.zoom, 8.5, "Wide-area test must exercise RES7 LOD (zoom < 8.5)")
+        XCTAssertEqual(plan.effectivePrivacyMasks.count, 1)
+        let mask = try XCTUnwrap(plan.effectivePrivacyMasks.first)
+        XCTAssertFalse("\(mask)".contains("55.75"))
+        XCTAssertFalse("\(mask)".contains("37.61"))
+        XCTAssertFalse("\(plan)".contains("55.75"))
+        XCTAssertTrue(plan.timeline.sortedHexes.contains(where: { $0.hexId == nearHex }), "Cell 650m away must survive raw center filter")
+
+        // 1. Build sharp-hex union with real C++20 native core (Layer 1: privacyCircles + RES7 LOD padding).
+        let batch = try nativeCore.batchResolveFogCells(plan.timeline.sortedHexes.map(\.hexId))
+        let resolvedByHex = Dictionary(uniqueKeysWithValues: batch.map { ($0.cellId, $0) })
+        let runner = SharpHexNativeFogUnionRunner()
+        defer { runner.close() }
+        let fogGeo = TimeLapseMp4Exporter.buildSharpHexUnionForPrefix(
+            prefix: plan.timeline.sortedHexes[...],
+            resolvedByHex: resolvedByHex,
+            fallbackCenters: plan.resolvedCentersByHexId,
+            privacyMasks: plan.effectivePrivacyMasks,
+            nativeCore: nativeCore,
+            runner: runner,
+            cameraFrame: plan.cameraFrame,
+            signature: 99
+        )
+
+        // 2. Render frame against a bright pure-red sentinel backdrop (R=255, G=0, B=0) and verify rendered pixel at Home center
+        // matches pure unrevealed fog (NOT revealed red!), even if a synthetic oversized hole explicitly covers Home!
+        let w = plan.resolution.widthPx
+        let h = plan.resolution.heightPx
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        let sentinelCtx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: bitmapInfo))
+        sentinelCtx.setFillColor(CGColor(colorSpace: cs, components: [1.0, 0.0, 0.0, 1.0])!)
+        sentinelCtx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let redBackdrop = try XCTUnwrap(sentinelCtx.makeImage())
+
+        let growthSpec = plan.frames[TimeLapseVideoExportPlanner.growthEndFrame]
+
+        // Compare rendered frame (with real fogGeo + ALSO with an adversarial huge revealed hole covering Home!)
+        // against a baseline fully-fogged frame (FogUnionGeometry.empty).
+        let baselineImg = try XCTUnwrap(TimeLapseMp4Exporter.renderFrameImageForTesting(
+            plan: plan, spec: growthSpec, fogGeo: .empty, backdropImage: redBackdrop, theme: .alabaster
+        ))
+        let actualImg = try XCTUnwrap(TimeLapseMp4Exporter.renderFrameImageForTesting(
+            plan: plan, spec: growthSpec, fogGeo: fogGeo, backdropImage: redBackdrop, theme: .alabaster
+        ))
+        // Adversarial huge revealed hole squarely over Home center to prove Layer 2 post-LOD geometric mask is airtight!
+        let adversarialHole: [RedactedGeoPoint] = [
+            RedactedGeoPoint(latDeg: homeLat - 0.08, lonDeg: homeLon - 0.14),
+            RedactedGeoPoint(latDeg: homeLat - 0.08, lonDeg: homeLon + 0.14),
+            RedactedGeoPoint(latDeg: homeLat + 0.08, lonDeg: homeLon + 0.14),
+            RedactedGeoPoint(latDeg: homeLat + 0.08, lonDeg: homeLon - 0.14),
+        ]
+        let adversarialGeo = FogUnionGeometry(
+            revealedHoles: [adversarialHole],
+            enclosedFogIslands: [],
+            frontierRings: [adversarialHole],
+            internalFacetSegments: []
+        )
+        let adversarialImg = try XCTUnwrap(TimeLapseMp4Exporter.renderFrameImageForTesting(
+            plan: plan, spec: growthSpec, fogGeo: adversarialGeo, backdropImage: redBackdrop, theme: .alabaster
+        ))
+
+        func sampleRgba(_ img: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+            let pxCtx = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: img.width * 4, space: cs, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)!
+            pxCtx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            let ptr = pxCtx.data!.assumingMemoryBound(to: UInt8.self)
+            let clampedX = min(max(x, 0), img.width - 1)
+            let clampedY = min(max(y, 0), img.height - 1)
+            let off = (clampedY * img.width + clampedX) * 4
+            return (ptr[off], ptr[off + 1], ptr[off + 2])
+        }
+
+        let homePt = plan.cameraFrame.project(latDeg: homeLat, lonDeg: homeLon)
+        let hx = Int(homePt.x.rounded())
+        let hy = Int(homePt.y.rounded())
+        let basePx = sampleRgba(baselineImg, x: hx, y: hy)
+        let actualPx = sampleRgba(actualImg, x: hx, y: hy)
+        let advPx = sampleRgba(adversarialImg, x: hx, y: hy)
+
+        // Sanity check: outside the PrivacyZone inside adversarialHole (~6 km east), pixel IS revealed pure red (B ≈ 0)!
+        let outsidePt = plan.cameraFrame.project(latDeg: homeLat, lonDeg: homeLon + 0.10)
+        let outsideAdvPx = sampleRgba(adversarialImg, x: Int(outsidePt.x.rounded()), y: Int(outsidePt.y.rounded()))
+        XCTAssertEqual(outsideAdvPx.r, 255, "Revealed area outside PrivacyZone must expose raw red sentinel")
+        XCTAssertLessThan(outsideAdvPx.b, 10, "Revealed area outside PrivacyZone must have no fog blue tint")
+
+        // Home center pixel MUST match 100% fogged baseline (never raw uncovered red 255,0,0)!
+        XCTAssertGreaterThan(basePx.b, 30, "Fogged baseline pixel must carry non-zero fog tint over red sentinel")
+        XCTAssertEqual(actualPx.r, basePx.r, "Home center pixel R must stay 100% fogged at zoom < 8.5")
+        XCTAssertEqual(actualPx.g, basePx.g, "Home center pixel G must stay 100% fogged at zoom < 8.5")
+        XCTAssertEqual(actualPx.b, basePx.b, "Home center pixel B must stay 100% fogged at zoom < 8.5")
+        XCTAssertEqual(advPx.r, basePx.r, "Post-LOD geometric PrivacyZone mask must keep Home center 100% fogged even against oversized revealed holes")
+        XCTAssertEqual(advPx.g, basePx.g)
+        XCTAssertEqual(advPx.b, basePx.b)
+    }
 }

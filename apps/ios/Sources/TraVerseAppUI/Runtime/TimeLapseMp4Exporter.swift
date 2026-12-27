@@ -271,6 +271,33 @@ public struct TimeLapseVideoFrameSpec: Equatable, Sendable, CustomStringConverti
     public var debugDescription: String { description }
 }
 
+public struct TimeLapseEffectivePrivacyMask: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let effectiveCenterLatDeg: Double
+    public let effectiveCenterLonDeg: Double
+    public let baseRadiusMeters: Double
+    public let extraTrimMeters: Double
+
+    public var effectiveRadiusMeters: Double {
+        max(0.0, baseRadiusMeters) + max(0.0, extraTrimMeters)
+    }
+
+    public init(
+        effectiveCenterLatDeg: Double,
+        effectiveCenterLonDeg: Double,
+        baseRadiusMeters: Double,
+        extraTrimMeters: Double
+    ) {
+        self.effectiveCenterLatDeg = effectiveCenterLatDeg
+        self.effectiveCenterLonDeg = effectiveCenterLonDeg
+        self.baseRadiusMeters = baseRadiusMeters
+        self.extraTrimMeters = extraTrimMeters
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never leak home PrivacyZone coordinates or radius in logs/descriptions.
+    public var description: String { "TimeLapseEffectivePrivacyMask(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
 public struct TimeLapseVideoExportPlan: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public let resolution: TimeLapseVideoResolutionPreset
     public let fps: Int
@@ -280,6 +307,7 @@ public struct TimeLapseVideoExportPlan: Equatable, Sendable, CustomStringConvert
     public let timeline: AtlasTimeLapseTimeline
     public let frames: [TimeLapseVideoFrameSpec]
     public let hasActivePrivacyZone: Bool
+    public let effectivePrivacyMasks: [TimeLapseEffectivePrivacyMask]
     public let privacyBadgeTextRu: String
     public let footerBrandText: String
     public let attributionText: String
@@ -472,6 +500,24 @@ public enum TimeLapseVideoExportPlanner {
         }
 
         let hasActivePrivacyZone = !activeZones.isEmpty
+        // INVARIANT: ADR-003 §2.5 — preserve exact effective privacy masks (jittered center + radius + SplitMix64 50..150m trim)
+        // matching AtlasTimeLapseEngine.buildTimeline so fog_union and 2D compositor enforce privacy at every zoom (z3..z18).
+        let effectivePrivacyMasks: [TimeLapseEffectivePrivacyMask]
+        if !activeZones.isEmpty {
+            let deterministicFrac = deterministicTrimUnitFraction(seed: privacyTrimSeed)
+            let extraTrim = AtlasTimeLapseEngine.privacyExtraTrimMinMeters
+                + deterministicFrac * (AtlasTimeLapseEngine.privacyExtraTrimMaxMeters - AtlasTimeLapseEngine.privacyExtraTrimMinMeters)
+            effectivePrivacyMasks = activeZones.map { zone in
+                TimeLapseEffectivePrivacyMask(
+                    effectiveCenterLatDeg: zone.effectiveCenterLatDeg,
+                    effectiveCenterLonDeg: zone.effectiveCenterLonDeg,
+                    baseRadiusMeters: zone.radiusMeters,
+                    extraTrimMeters: extraTrim
+                )
+            }
+        } else {
+            effectivePrivacyMasks = []
+        }
         // INVARIANT: Honest privacy badge — show "Дом скрыт · <R> м" ONLY when an active PrivacyZone exists; otherwise "Атлас открытий".
         let privacyBadgeTextRu: String = {
             guard hasActivePrivacyZone else { return "Атлас открытий" }
@@ -492,6 +538,7 @@ public enum TimeLapseVideoExportPlanner {
                 timeline: timeline,
                 frames: frames,
                 hasActivePrivacyZone: hasActivePrivacyZone,
+                effectivePrivacyMasks: effectivePrivacyMasks,
                 privacyBadgeTextRu: privacyBadgeTextRu,
                 footerBrandText: footerBrandText,
                 attributionText: attributionText,
@@ -501,6 +548,14 @@ public enum TimeLapseVideoExportPlanner {
                 contourRebuildFrameCount: frames.filter(\.contourDirty).count
             )
         )
+    }
+
+    private static func deterministicTrimUnitFraction(seed: UInt64) -> Double {
+        var x = seed &+ 0x9E3779B97F4A7C15
+        x = (x ^ (x >> 30)) &* 0xBF58476D1CE4E5B9
+        x = (x ^ (x >> 27)) &* 0x94D049BB133111EB
+        x = x ^ (x >> 31)
+        return Double(x >> 11) / Double(UInt64(1) << 53)
     }
 
     private static func computeCityPercentTenths(revealed: Int, total: Int?) -> Int {
@@ -753,6 +808,7 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
                         prefix: prefixSlice,
                         resolvedByHex: resolvedByHex,
                         fallbackCenters: plan.resolvedCentersByHexId,
+                        privacyMasks: plan.effectivePrivacyMasks,
                         nativeCore: nativeCore,
                         runner: sharpRunner,
                         cameraFrame: plan.cameraFrame,
@@ -860,23 +916,48 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
 
     // MARK: - Sharp 120-deg H3 Fog Union Builder (TV_FOG_UNION_STYLE_SHARP_HEX, CHAIKIN = 0)
 
-    private static func buildSharpHexUnionForPrefix(
+    internal static func lodPrivacyPaddingMeters(forZoom zoom: Double) -> Double {
+        if zoom < 8.5 { return 1_550.0 }   // H3 RES7 stamp circumradius guard
+        if zoom < 11.0 { return 580.0 }    // H3 RES8 stamp circumradius guard
+        return 85.0                         // H3 RES10 stamp circumradius guard
+    }
+
+    internal static func buildSharpHexUnionForPrefix(
         prefix: ArraySlice<PersistedTimedHexUnlock>,
         resolvedByHex: [UInt64: FogCellResolved],
         fallbackCenters: [UInt64: RedactedGeoPoint],
+        privacyMasks: [TimeLapseEffectivePrivacyMask],
         nativeCore: (any NativeCoreBridging)?,
         runner: SharpHexNativeFogUnionRunner,
         cameraFrame: WebMercatorCameraFrame,
         signature: UInt64
     ) -> FogUnionGeometry {
         guard !prefix.isEmpty else { return .empty }
+        let lodPad = lodPrivacyPaddingMeters(forZoom: cameraFrame.zoom)
+        let privacyCircles: [NativeFogPrivacyCircle] = privacyMasks.map { mask in
+            NativeFogPrivacyCircle(
+                effectiveLatDeg: mask.effectiveCenterLatDeg,
+                effectiveLonDeg: mask.effectiveCenterLonDeg,
+                effectiveRadiusMeters: mask.effectiveRadiusMeters + lodPad
+            )
+        }
+        let privacySignature: UInt64 = {
+            guard !privacyCircles.isEmpty else { return 1 }
+            var h: UInt64 = 14_695_981_039_346_656_037
+            for c in privacyCircles {
+                h = (h ^ c.effectiveLatDeg.bitPattern) &* 1_099_511_628_211
+                h = (h ^ c.effectiveLonDeg.bitPattern) &* 1_099_511_628_211
+                h = (h ^ c.effectiveRadiusMeters.bitPattern) &* 1_099_511_628_211
+            }
+            return h == 0 ? 2 : h
+        }()
         if let nativeCore, !resolvedByHex.isEmpty {
             let subset: [FogCellResolved] = prefix.compactMap { resolvedByHex[$0.hexId] }
             if !subset.isEmpty,
                let built = runner.build(
                 nativeCore: nativeCore,
                 resolvedCells: subset,
-                privacyCircles: [],
+                privacyCircles: privacyCircles,
                 visibleBounds: GeoBoundingBox(
                     minLat: cameraFrame.minLat,
                     maxLat: cameraFrame.maxLat,
@@ -885,13 +966,21 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
                 ),
                 zoom: cameraFrame.zoom,
                 cellsSignature: signature,
-                privacySignature: 1
+                privacySignature: privacySignature
                ) {
                 return built.geometry
             }
         }
         let inputs: [FogCellInput] = prefix.compactMap { item in
             guard let pt = fallbackCenters[item.hexId] else { return nil }
+            for mask in privacyMasks {
+                let dLat = (pt.latDeg - mask.effectiveCenterLatDeg) * WebMercatorFrameProjector.metersPerDegLat
+                let cosLat = max(0.05, cos(mask.effectiveCenterLatDeg * .pi / 180.0))
+                let dLon = (pt.lonDeg - mask.effectiveCenterLonDeg) * WebMercatorFrameProjector.metersPerDegLat * cosLat
+                if hypot(dLat, dLon) <= mask.effectiveRadiusMeters + 85.0 {
+                    return nil
+                }
+            }
             return FogCellInput(cellId: item.hexId, parentBucketId: 0, centerLat: pt.latDeg, centerLon: pt.lonDeg)
         }
         return FogUnionContourBuilder.build(cells: inputs)
@@ -959,6 +1048,60 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
 
     // MARK: - 2D Web-Mercator Frame Compositor
 
+    internal static func privacyCirclePixelRect(
+        mask: TimeLapseEffectivePrivacyMask,
+        frame: WebMercatorCameraFrame
+    ) -> CGRect {
+        let centerPt = frame.project(latDeg: mask.effectiveCenterLatDeg, lonDeg: mask.effectiveCenterLonDeg)
+        let worldSize = WebMercatorFrameProjector.worldSizePx(zoom: frame.zoom)
+        let cosLat = max(0.05, cos(mask.effectiveCenterLatDeg * .pi / 180.0))
+        let metersPerPx = (40_075_016.68557849 * cosLat) / max(1.0, worldSize)
+        let radiusPx = CGFloat(max(2.0, (mask.effectiveRadiusMeters / max(1e-6, metersPerPx)) + 1.0))
+        return CGRect(
+            x: centerPt.x - radiusPx,
+            y: centerPt.y - radiusPx,
+            width: radiusPx * 2.0,
+            height: radiusPx * 2.0
+        )
+    }
+
+    internal static func renderFrameImageForTesting(
+        plan: TimeLapseVideoExportPlan,
+        spec: TimeLapseVideoFrameSpec,
+        fogGeo: FogUnionGeometry,
+        backdropImage: CGImage?,
+        theme: TvTheme
+    ) -> CGImage? {
+        let width = plan.resolution.widthPx
+        let height = plan.resolution.heightPx
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+        composeFrame(
+            into: ctx,
+            plan: plan,
+            spec: spec,
+            fogGeo: fogGeo,
+            backdropImage: backdropImage,
+            cloudPatternImage: nil,
+            macroLabels: [],
+            theme: theme
+        )
+        return ctx.makeImage()
+    }
+
     private static func composeFrame(
         into ctx: CGContext,
         plan: TimeLapseVideoExportPlan,
@@ -1020,6 +1163,52 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
         }
         ctx.restoreGState()
 
+        // INVARIANT: ADR-003 §2.5 — post-LOD geometric PrivacyZone mask guarantees pixels inside any active
+        // PrivacyZone remain 100% covered by fog at every zoom (z3..z18), even when low-zoom RES7/RES8 stamps expand.
+        let privacyMaskPath: CGMutablePath?
+        if !plan.effectivePrivacyMasks.isEmpty {
+            let pPath = CGMutablePath()
+            for mask in plan.effectivePrivacyMasks {
+                pPath.addEllipse(in: privacyCirclePixelRect(mask: mask, frame: plan.cameraFrame))
+            }
+            privacyMaskPath = pPath
+
+            ctx.saveGState()
+            ctx.addPath(pPath)
+            ctx.clip()
+            ctx.setFillColor(cgColor(mapFog.land))
+            ctx.fill(fullRect)
+            if let backdropImage {
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: h)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(backdropImage, in: fullRect)
+                ctx.restoreGState()
+            }
+            ctx.setFillColor(cgColor(mapFog.fogFill))
+            ctx.fill(fullRect.insetBy(dx: -80, dy: -80))
+            if let cloudPatternImage {
+                let tileW = CGFloat(cloudPatternImage.width) * 0.72 * scaleUnit
+                let tileH = CGFloat(cloudPatternImage.height) * 0.72 * scaleUnit
+                ctx.setAlpha(CGFloat(min(max(mapFog.fogCloudMacro.alpha, 0.25), 0.78)))
+                ctx.draw(cloudPatternImage, in: CGRect(x: 0, y: 0, width: tileW, height: tileH), byTiling: true)
+                ctx.setAlpha(1.0)
+            }
+            ctx.restoreGState()
+        } else {
+            privacyMaskPath = nil
+        }
+
+        // Clip interior hex facets, frontier strokes, and active-ride highlight OUT of all active PrivacyZones.
+        ctx.saveGState()
+        if let privacyMaskPath {
+            let outsidePrivacy = CGMutablePath()
+            outsidePrivacy.addRect(fullRect.insetBy(dx: -80, dy: -80))
+            outsidePrivacy.addPath(privacyMaskPath)
+            ctx.addPath(outsidePrivacy)
+            ctx.clip(using: .evenOdd)
+        }
+
         // 3. Subtle interior H3 hex facets inside revealed territory
         if !fogGeo.internalFacetSegments.isEmpty && theme.mode != .sunlightHud {
             ctx.saveGState()
@@ -1070,6 +1259,7 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
             ctx.setFillColor(cgColor(theme.rawColors.accentPrimary))
             ctx.fillEllipse(in: CGRect(x: pt.x - coreR, y: pt.y - coreR, width: coreR * 2, height: coreR * 2))
         }
+        ctx.restoreGState()
 
         // 6. Macro district/city labels from gazetteer_v1.bin ABOVE fog
         for label in macroLabels {
