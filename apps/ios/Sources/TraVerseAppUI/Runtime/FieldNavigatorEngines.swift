@@ -418,6 +418,10 @@ public final class OfflineGazetteerSearchEngine: @unchecked Sendable {
 
     public var entryCount: Int { entries.count }
 
+    public func macroPlaceEntries() -> [GazetteerEntry] {
+        entries.filter { $0.kind == .placeCity || $0.kind == .placeDistrict }
+    }
+
     public init(entries: [GazetteerEntry] = []) {
         self.entries = entries
         self.normRu = entries.map { Self.normalize($0.nameRu) }

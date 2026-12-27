@@ -925,6 +925,21 @@ public protocol AtlasRidePersistencePort: Sendable {
     func saveMaintenanceScheduleSync(_ schedule: PersistedMaintenanceSchedule) throws
     @discardableResult
     func deleteMaintenanceScheduleSync(scheduleId: String) throws -> Bool
+    func upsertMaintenanceScheduleMetaSync(_ meta: PersistedMaintenanceScheduleMeta) throws
+    func listMaintenanceScheduleMetaSync(bikeId: String?) throws -> [PersistedMaintenanceScheduleMeta]
+    func stampMaintenanceAlertCycleTokensSync(_ tokensByScheduleId: [String: String]) throws
+    @discardableResult
+    func recordMaintenanceServiceAndHistorySync(
+        entry: PersistedMaintenanceHistoryEntry,
+        newAlertCycleToken: String?
+    ) throws -> PersistedMaintenanceHistoryEntry
+    @discardableResult
+    func undoMaintenanceServiceSync(_ undoState: MaintenanceServiceUndoState) throws -> Bool
+    func listMaintenanceHistorySync(bikeId: String?) throws -> [PersistedMaintenanceHistoryEntry]
+    @discardableResult
+    func updateMaintenanceHistoryNoteSync(entryId: String, notes: String?) throws -> Bool
+    @discardableResult
+    func deleteMaintenanceHistoryEntrySync(entryId: String) throws -> Bool
     func saveSavedRouteSync(_ record: SavedRouteRecord, originSource: String) throws
     func listSavedRoutesSync(regionPackId: String?) throws -> [SavedRouteRecord]
     func getSavedRouteSync(id: String) throws -> SavedRouteRecord?
@@ -987,6 +1002,21 @@ public extension AtlasRidePersistencePort {
     func saveMaintenanceScheduleSync(_ schedule: PersistedMaintenanceSchedule) throws {}
     @discardableResult
     func deleteMaintenanceScheduleSync(scheduleId: String) throws -> Bool { false }
+    func upsertMaintenanceScheduleMetaSync(_ meta: PersistedMaintenanceScheduleMeta) throws {}
+    func listMaintenanceScheduleMetaSync(bikeId: String?) throws -> [PersistedMaintenanceScheduleMeta] { [] }
+    func stampMaintenanceAlertCycleTokensSync(_ tokensByScheduleId: [String: String]) throws {}
+    @discardableResult
+    func recordMaintenanceServiceAndHistorySync(
+        entry: PersistedMaintenanceHistoryEntry,
+        newAlertCycleToken: String?
+    ) throws -> PersistedMaintenanceHistoryEntry { entry }
+    @discardableResult
+    func undoMaintenanceServiceSync(_ undoState: MaintenanceServiceUndoState) throws -> Bool { false }
+    func listMaintenanceHistorySync(bikeId: String?) throws -> [PersistedMaintenanceHistoryEntry] { [] }
+    @discardableResult
+    func updateMaintenanceHistoryNoteSync(entryId: String, notes: String?) throws -> Bool { false }
+    @discardableResult
+    func deleteMaintenanceHistoryEntrySync(entryId: String) throws -> Bool { false }
     func databaseSummarySync() throws -> AtlasDatabaseSummary { .empty }
 }
 
@@ -1112,6 +1142,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         try Self.ensureBikesSchema(db: handle)
         try Self.ensureMaintenanceSchedulesSchema(db: handle)
         try Self.ensureSavedRoutesSchema(db: handle)
+        try Self.ensureSmartGarageV4Schema(db: handle)
     }
 
     public func hasPersistedRideSync(rideId: String) throws -> Bool {
@@ -2443,14 +2474,95 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         }
     }
 
+    public func upsertMaintenanceScheduleMetaSync(_ meta: PersistedMaintenanceScheduleMeta) throws {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            try Self.upsertMaintenanceScheduleMeta(meta, into: db)
+        }
+    }
+
+    public func listMaintenanceScheduleMetaSync(bikeId: String? = nil) throws -> [PersistedMaintenanceScheduleMeta] {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.listMaintenanceScheduleMeta(from: db, bikeId: bikeId)
+        }
+    }
+
+    public func stampMaintenanceAlertCycleTokensSync(_ tokensByScheduleId: [String: String]) throws {
+        guard !tokensByScheduleId.isEmpty else { return }
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            try Self.stampMaintenanceAlertCycleTokens(tokensByScheduleId, in: db)
+        }
+    }
+
+    @discardableResult
+    public func recordMaintenanceServiceAndHistorySync(
+        entry: PersistedMaintenanceHistoryEntry,
+        newAlertCycleToken: String?
+    ) throws -> PersistedMaintenanceHistoryEntry {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.recordMaintenanceServiceAndHistory(entry: entry, newAlertCycleToken: newAlertCycleToken, in: db)
+        }
+    }
+
+    @discardableResult
+    public func undoMaintenanceServiceSync(_ undoState: MaintenanceServiceUndoState) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.undoMaintenanceService(undoState, in: db)
+        }
+    }
+
+    public func listMaintenanceHistorySync(bikeId: String? = nil) throws -> [PersistedMaintenanceHistoryEntry] {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.listMaintenanceHistory(from: db, bikeId: bikeId)
+        }
+    }
+
+    @discardableResult
+    public func updateMaintenanceHistoryNoteSync(entryId: String, notes: String?) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.updateMaintenanceHistoryNote(entryId: entryId, notes: notes, in: db)
+        }
+    }
+
+    @discardableResult
+    public func deleteMaintenanceHistoryEntrySync(entryId: String) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.deleteMaintenanceHistoryEntry(entryId: entryId, from: db)
+        }
+    }
+
     public func exportBackupEntriesSync(exportedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)) throws -> [String: String] {
         try AtlasBackupPreconditionValidator.assertNotHealthKitPath(databaseURL)
         return try lock.withLock {
             guard let db else { throw CocoaError(.fileReadUnknown) }
+            try Self.ensureSavedRoutesSchema(db: db)
+            try Self.ensureSmartGarageV4Schema(db: db)
             let bikesWithMileage = try Self.listBikesWithMileage(from: db)
             let exportedBikeIds = Set(bikesWithMileage.map(\.id))
             let maintenanceSchedules = try Self.listMaintenanceSchedules(from: db, bikeId: nil)
                 .filter { exportedBikeIds.contains($0.bikeId) }
+            let exportedScheduleIds = Set(maintenanceSchedules.map(\.id))
+            let scheduleMeta = try Self.listMaintenanceScheduleMeta(from: db, bikeId: nil)
+                .filter { exportedScheduleIds.contains($0.scheduleId) }
+            if scheduleMeta.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
+                throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+            }
+            let historyEntries = try Self.listMaintenanceHistory(from: db, bikeId: nil)
+                .filter { exportedBikeIds.contains($0.bikeId) }
+            if historyEntries.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
+                throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+            }
+            let savedRoutes = try Self.listSavedRoutes(from: db, regionPackId: nil)
+            if savedRoutes.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.sourceKind) }) {
+                throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+            }
             let zones = try activePrivacyZonesLocked(db: db)
 
             var rideRows: [[String: Any]] = []
@@ -2509,7 +2621,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             }
 
             let manifest: [String: Any] = [
-                "formatVersion": 2,
+                "formatVersion": 4,
                 "exportedAtMs": max(0, exportedAtMs),
                 "includesHealthKitData": false,
                 "rideCount": rideRows.count,
@@ -2518,6 +2630,9 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 "privacyZoneCount": zones.count,
                 "regionPackCount": 0,
                 "maintenanceScheduleCount": maintenanceSchedules.count,
+                "savedRouteCount": savedRoutes.count,
+                "maintenanceScheduleMetaCount": scheduleMeta.count,
+                "maintenanceHistoryCount": historyEntries.count,
             ]
 
             let encoder = JSONEncoder()
@@ -2526,6 +2641,9 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             let ridesJson = String(decoding: try JSONSerialization.data(withJSONObject: rideRows, options: [.sortedKeys]), as: UTF8.self)
             let bikesJson = String(decoding: try JSONSerialization.data(withJSONObject: bikeRows, options: [.sortedKeys]), as: UTF8.self)
             let schedulesJson = String(decoding: try encoder.encode(maintenanceSchedules), as: UTF8.self)
+            let scheduleMetaJson = String(decoding: try encoder.encode(scheduleMeta), as: UTF8.self)
+            let historyJson = String(decoding: try encoder.encode(historyEntries), as: UTF8.self)
+            let savedRoutesJson = String(decoding: try encoder.encode(savedRoutes), as: UTF8.self)
             let zonesJson = String(decoding: try encoder.encode(zones), as: UTF8.self)
 
             return [
@@ -2533,18 +2651,21 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 "rides.json": ridesJson,
                 "bikes.json": bikesJson,
                 "maintenance_schedules.json": schedulesJson,
+                "maintenance_schedule_meta.json": scheduleMetaJson,
+                "maintenance_history.json": historyJson,
+                "saved_routes.json": savedRoutesJson,
                 "privacy_zones.json": zonesJson,
             ]
         }
     }
 
-    // INVARIANT: N-1 backup restore — supports both formatVersion 1 (no maintenance_schedules.json) and formatVersion 2.
+    // INVARIANT: N-1/N-2/N-3 backup restore — supports formatVersion 1..4 (v1 baseline, v2 schedules, v3 saved_routes, v4 Smart Garage meta + history) with zero HealthKit PHI.
     @discardableResult
     public func restoreBackupEntriesSync(_ entries: [String: String]) throws -> Int {
         guard let manifestStr = entries["manifest.json"],
               let manifestObj = try JSONSerialization.jsonObject(with: Data(manifestStr.utf8)) as? [String: Any],
               let formatVersion = manifestObj["formatVersion"] as? Int,
-              (1...2).contains(formatVersion) else {
+              (1...4).contains(formatVersion) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         if (manifestObj["includesHealthKitData"] as? Bool) == true {
@@ -2570,6 +2691,49 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             schedules = []
         }
 
+        let savedRoutes: [SavedRouteRecord]
+        if formatVersion >= 3, let rawRoutes = entries["saved_routes.json"] {
+            savedRoutes = try JSONDecoder().decode([SavedRouteRecord].self, from: Data(rawRoutes.utf8))
+            if let expected = manifestObj["savedRouteCount"] as? Int, expected != savedRoutes.count {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if savedRoutes.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.sourceKind) }) {
+                throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+            }
+        } else {
+            savedRoutes = []
+        }
+
+        let scheduleMeta: [PersistedMaintenanceScheduleMeta]
+        let historyEntries: [PersistedMaintenanceHistoryEntry]
+        if formatVersion >= 4 {
+            if let rawMeta = entries["maintenance_schedule_meta.json"] {
+                scheduleMeta = try JSONDecoder().decode([PersistedMaintenanceScheduleMeta].self, from: Data(rawMeta.utf8))
+                if let expected = manifestObj["maintenanceScheduleMetaCount"] as? Int, expected != scheduleMeta.count {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                if scheduleMeta.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
+                    throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+                }
+            } else {
+                scheduleMeta = []
+            }
+            if let rawHistory = entries["maintenance_history.json"] {
+                historyEntries = try JSONDecoder().decode([PersistedMaintenanceHistoryEntry].self, from: Data(rawHistory.utf8))
+                if let expected = manifestObj["maintenanceHistoryCount"] as? Int, expected != historyEntries.count {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                if historyEntries.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
+                    throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+                }
+            } else {
+                historyEntries = []
+            }
+        } else {
+            scheduleMeta = []
+            historyEntries = []
+        }
+
         let ridesRaw = entries["rides.json"] ?? "[]"
         let ridesArray = (try JSONSerialization.jsonObject(with: Data(ridesRaw.utf8)) as? [[String: Any]]) ?? []
 
@@ -2577,6 +2741,8 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             guard let db else { throw CocoaError(.fileWriteUnknown) }
             try Self.ensureBikesSchema(db: db)
             try Self.ensureMaintenanceSchedulesSchema(db: db)
+            try Self.ensureSavedRoutesSchema(db: db)
+            try Self.ensureSmartGarageV4Schema(db: db)
 
             var restoredBikeIds = Set<String>()
             for obj in bikesArray {
@@ -2600,8 +2766,30 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             }
 
             let allBikeIds = Set((try Self.listBikesRaw(from: db)).map(\.id)).union(restoredBikeIds)
+            var validScheduleIds = Set<String>()
             for schedule in schedules where allBikeIds.contains(schedule.bikeId) {
                 try Self.saveMaintenanceSchedule(schedule, into: db)
+                validScheduleIds.insert(schedule.id)
+            }
+            for meta in scheduleMeta where validScheduleIds.contains(meta.scheduleId) {
+                try Self.upsertMaintenanceScheduleMeta(meta, into: db)
+            }
+            for entry in historyEntries where allBikeIds.contains(entry.bikeId) {
+                let sanitizedEntry = PersistedMaintenanceHistoryEntry(
+                    id: entry.id,
+                    bikeId: entry.bikeId,
+                    scheduleId: entry.scheduleId.flatMap { validScheduleIds.contains($0) ? $0 : nil },
+                    componentName: entry.componentName,
+                    presetKind: entry.presetKind,
+                    actionLabel: entry.actionLabel,
+                    servicedAtMs: entry.servicedAtMs,
+                    odometerMeters: entry.odometerMeters,
+                    notes: entry.notes
+                )
+                try Self.insertMaintenanceHistoryEntry(sanitizedEntry, into: db)
+            }
+            for route in savedRoutes {
+                try Self.saveSavedRoute(route, originSource: route.sourceKind, into: db)
             }
             try Self.reconcileRestoredBikeGarageColumns(in: db)
 
@@ -2752,7 +2940,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         try ensureMaintenanceSchedulesSchema(db: db)
     }
 
-    // INVARIANT: 1:1 mirror of packages/storage/src/commonMain/sqldelight/main/.../1.sqm for dual-driver compatibility with TraVerseStorage.IosAtlasStorage.
+    // INVARIANT: 1:1 mirror of packages/storage/src/commonMain/sqldelight/main/.../1.sqm & 3.sqm (100% idempotent CREATE TABLE IF NOT EXISTS for dual-driver safety with TraVerseStorage.IosAtlasStorage).
     internal static func ensureMaintenanceSchedulesSchema(db: OpaquePointer) throws {
         try execSQLStatic(db, """
             PRAGMA foreign_keys = ON;
@@ -2769,6 +2957,336 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             CREATE INDEX IF NOT EXISTS idx_maintenance_schedules_bike_id
             ON maintenance_schedules(bike_id);
             """)
+        try ensureSmartGarageV4Schema(db: db)
+    }
+
+    // INVARIANT: 1:1 idempotent mirror of packages/storage/src/commonMain/sqldelight/main/.../3.sqm (ZERO ALTER TABLE so SQLDelight & raw SQLite3 open main.sqlite in any order with 0 crash risk).
+    internal static func ensureSmartGarageV4Schema(db: OpaquePointer) throws {
+        try execSQLStatic(db, """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS maintenance_schedule_meta (
+                schedule_id TEXT NOT NULL PRIMARY KEY,
+                preset_kind TEXT NOT NULL DEFAULT 'CUSTOM',
+                notes TEXT,
+                last_alerted_cycle_token TEXT,
+                created_at_ms INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (schedule_id) REFERENCES maintenance_schedules(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS maintenance_history (
+                id TEXT NOT NULL PRIMARY KEY,
+                bike_id TEXT NOT NULL,
+                schedule_id TEXT,
+                component_name TEXT NOT NULL,
+                preset_kind TEXT NOT NULL DEFAULT 'CUSTOM',
+                action_label TEXT NOT NULL,
+                serviced_at_ms INTEGER NOT NULL,
+                odometer_meters REAL NOT NULL,
+                notes TEXT,
+                FOREIGN KEY (bike_id) REFERENCES bikes(id) ON DELETE CASCADE,
+                FOREIGN KEY (schedule_id) REFERENCES maintenance_schedules(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_maintenance_history_bike_serviced
+            ON maintenance_history(bike_id, serviced_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_maintenance_history_schedule
+            ON maintenance_history(schedule_id, serviced_at_ms DESC);
+            """)
+    }
+
+    internal static func upsertMaintenanceScheduleMeta(_ meta: PersistedMaintenanceScheduleMeta, into db: OpaquePointer) throws {
+        guard !SavedRouteRecord.isForbiddenHealthKitSource(meta.presetKind) else {
+            throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+        }
+        try ensureSmartGarageV4Schema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql = """
+            INSERT INTO maintenance_schedule_meta(schedule_id, preset_kind, notes, last_alerted_cycle_token, created_at_ms)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(schedule_id) DO UPDATE SET
+                preset_kind = excluded.preset_kind,
+                notes = excluded.notes,
+                last_alerted_cycle_token = excluded.last_alerted_cycle_token,
+                created_at_ms = CASE WHEN maintenance_schedule_meta.created_at_ms > 0 THEN maintenance_schedule_meta.created_at_ms ELSE excluded.created_at_ms END;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+        bindTextStatic(stmt, index: 1, value: meta.scheduleId)
+        bindTextStatic(stmt, index: 2, value: meta.presetKind)
+        if let notes = meta.notes { bindTextStatic(stmt, index: 3, value: notes) } else { sqlite3_bind_null(stmt, 3) }
+        if let token = meta.lastAlertedCycleToken { bindTextStatic(stmt, index: 4, value: token) } else { sqlite3_bind_null(stmt, 4) }
+        sqlite3_bind_int64(stmt, 5, meta.createdAtMs)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    internal static func listMaintenanceScheduleMeta(from db: OpaquePointer, bikeId: String?) throws -> [PersistedMaintenanceScheduleMeta] {
+        try ensureSmartGarageV4Schema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql: String
+        if bikeId != nil {
+            sql = """
+                SELECT m.schedule_id, m.preset_kind, m.notes, m.last_alerted_cycle_token, m.created_at_ms
+                FROM maintenance_schedule_meta m
+                INNER JOIN maintenance_schedules s ON s.id = m.schedule_id
+                WHERE s.bike_id = ?
+                ORDER BY m.created_at_ms ASC, m.schedule_id ASC;
+                """
+        } else {
+            sql = """
+                SELECT schedule_id, preset_kind, notes, last_alerted_cycle_token, created_at_ms
+                FROM maintenance_schedule_meta
+                ORDER BY created_at_ms ASC, schedule_id ASC;
+                """
+        }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
+        if let bikeId { bindTextStatic(stmt, index: 1, value: bikeId) }
+        var rows: [PersistedMaintenanceScheduleMeta] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let notes = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 2)
+            let token = sqlite3_column_type(stmt, 3) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 3)
+            rows.append(PersistedMaintenanceScheduleMeta(
+                scheduleId: readTextStatic(stmt, index: 0),
+                presetKind: readTextStatic(stmt, index: 1),
+                notes: notes,
+                lastAlertedCycleToken: token,
+                createdAtMs: sqlite3_column_int64(stmt, 4)
+            ))
+        }
+        return rows
+    }
+
+    internal static func stampMaintenanceAlertCycleTokens(_ tokensByScheduleId: [String: String], in db: OpaquePointer) throws {
+        try ensureSmartGarageV4Schema(db: db)
+        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            let existing = Dictionary(uniqueKeysWithValues: try listMaintenanceScheduleMeta(from: db, bikeId: nil).map { ($0.scheduleId, $0) })
+            for (scheduleId, token) in tokensByScheduleId {
+                let current = existing[scheduleId]
+                try upsertMaintenanceScheduleMeta(
+                    PersistedMaintenanceScheduleMeta(
+                        scheduleId: scheduleId,
+                        presetKind: current?.presetKind ?? MaintenanceComponentPreset.custom.rawValue,
+                        notes: current?.notes,
+                        lastAlertedCycleToken: token,
+                        createdAtMs: current?.createdAtMs ?? 0
+                    ),
+                    into: db
+                )
+            }
+            try execSQLStatic(db, "COMMIT;")
+        } catch {
+            try? execSQLStatic(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    internal static func insertMaintenanceHistoryEntry(_ entry: PersistedMaintenanceHistoryEntry, into db: OpaquePointer) throws {
+        guard !SavedRouteRecord.isForbiddenHealthKitSource(entry.presetKind) else {
+            throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+        }
+        try ensureSmartGarageV4Schema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql = """
+            INSERT INTO maintenance_history(
+                id, bike_id, schedule_id, component_name, preset_kind, action_label,
+                serviced_at_ms, odometer_meters, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                schedule_id = excluded.schedule_id,
+                component_name = excluded.component_name,
+                preset_kind = excluded.preset_kind,
+                action_label = excluded.action_label,
+                serviced_at_ms = excluded.serviced_at_ms,
+                odometer_meters = excluded.odometer_meters,
+                notes = excluded.notes;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+        bindTextStatic(stmt, index: 1, value: entry.id)
+        bindTextStatic(stmt, index: 2, value: entry.bikeId)
+        if let sid = entry.scheduleId { bindTextStatic(stmt, index: 3, value: sid) } else { sqlite3_bind_null(stmt, 3) }
+        bindTextStatic(stmt, index: 4, value: entry.componentName)
+        bindTextStatic(stmt, index: 5, value: entry.presetKind)
+        bindTextStatic(stmt, index: 6, value: entry.actionLabel)
+        sqlite3_bind_int64(stmt, 7, entry.servicedAtMs)
+        sqlite3_bind_double(stmt, 8, entry.odometerMeters)
+        if let notes = entry.notes { bindTextStatic(stmt, index: 9, value: notes) } else { sqlite3_bind_null(stmt, 9) }
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    internal static func recordMaintenanceServiceAndHistory(
+        entry: PersistedMaintenanceHistoryEntry,
+        newAlertCycleToken: String?,
+        in db: OpaquePointer
+    ) throws -> PersistedMaintenanceHistoryEntry {
+        guard let scheduleId = entry.scheduleId else {
+            throw CocoaError(.validationInvalidDate)
+        }
+        try ensureSmartGarageV4Schema(db: db)
+        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            var updStmt: OpaquePointer?
+            defer { sqlite3_finalize(updStmt) }
+            let updSql = """
+                UPDATE maintenance_schedules
+                SET last_serviced_at_ms = ?, last_serviced_odometer_meters = ?
+                WHERE id = ? AND bike_id = ?;
+                """
+            guard sqlite3_prepare_v2(db, updSql, -1, &updStmt, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+            sqlite3_bind_int64(updStmt, 1, entry.servicedAtMs)
+            sqlite3_bind_double(updStmt, 2, entry.odometerMeters)
+            bindTextStatic(updStmt, index: 3, value: scheduleId)
+            bindTextStatic(updStmt, index: 4, value: entry.bikeId)
+            guard sqlite3_step(updStmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+
+            try insertMaintenanceHistoryEntry(entry, into: db)
+            let existingMeta = (try listMaintenanceScheduleMeta(from: db, bikeId: entry.bikeId))
+                .first(where: { $0.scheduleId == scheduleId })
+            try upsertMaintenanceScheduleMeta(
+                PersistedMaintenanceScheduleMeta(
+                    scheduleId: scheduleId,
+                    presetKind: existingMeta?.presetKind ?? entry.presetKind,
+                    notes: existingMeta?.notes,
+                    lastAlertedCycleToken: newAlertCycleToken,
+                    createdAtMs: existingMeta?.createdAtMs ?? entry.servicedAtMs
+                ),
+                into: db
+            )
+            try reconcileRestoredBikeGarageColumns(in: db)
+            try execSQLStatic(db, "COMMIT;")
+            return entry
+        } catch {
+            try? execSQLStatic(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    internal static func undoMaintenanceService(_ undoState: MaintenanceServiceUndoState, in db: OpaquePointer) throws -> Bool {
+        try ensureSmartGarageV4Schema(db: db)
+        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            var delStmt: OpaquePointer?
+            defer { sqlite3_finalize(delStmt) }
+            guard sqlite3_prepare_v2(db, "DELETE FROM maintenance_history WHERE id = ?;", -1, &delStmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            bindTextStatic(delStmt, index: 1, value: undoState.historyEntryId)
+            guard sqlite3_step(delStmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+            let removed = sqlite3_changes(db) > 0
+            guard removed else {
+                try execSQLStatic(db, "COMMIT;")
+                return false
+            }
+
+            var updStmt: OpaquePointer?
+            defer { sqlite3_finalize(updStmt) }
+            let updSql = """
+                UPDATE maintenance_schedules
+                SET last_serviced_at_ms = ?, last_serviced_odometer_meters = ?
+                WHERE id = ?;
+                """
+            guard sqlite3_prepare_v2(db, updSql, -1, &updStmt, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+            if let prevAt = undoState.previousServicedAtMs {
+                sqlite3_bind_int64(updStmt, 1, prevAt)
+            } else {
+                sqlite3_bind_null(updStmt, 1)
+            }
+            sqlite3_bind_double(updStmt, 2, undoState.previousServicedOdometerMeters)
+            bindTextStatic(updStmt, index: 3, value: undoState.scheduleId)
+            guard sqlite3_step(updStmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+
+            let existingMeta = (try listMaintenanceScheduleMeta(from: db, bikeId: undoState.bikeId))
+                .first(where: { $0.scheduleId == undoState.scheduleId })
+            if let existingMeta {
+                try upsertMaintenanceScheduleMeta(
+                    PersistedMaintenanceScheduleMeta(
+                        scheduleId: undoState.scheduleId,
+                        presetKind: existingMeta.presetKind,
+                        notes: existingMeta.notes,
+                        lastAlertedCycleToken: undoState.previousAlertCycleToken,
+                        createdAtMs: existingMeta.createdAtMs
+                    ),
+                    into: db
+                )
+            }
+            try reconcileRestoredBikeGarageColumns(in: db)
+            try execSQLStatic(db, "COMMIT;")
+            return true
+        } catch {
+            try? execSQLStatic(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    internal static func listMaintenanceHistory(from db: OpaquePointer, bikeId: String?) throws -> [PersistedMaintenanceHistoryEntry] {
+        try ensureSmartGarageV4Schema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql: String
+        if bikeId != nil {
+            sql = """
+                SELECT id, bike_id, schedule_id, component_name, preset_kind, action_label,
+                       serviced_at_ms, odometer_meters, notes
+                FROM maintenance_history
+                WHERE bike_id = ?
+                ORDER BY serviced_at_ms DESC, id DESC;
+                """
+        } else {
+            sql = """
+                SELECT id, bike_id, schedule_id, component_name, preset_kind, action_label,
+                       serviced_at_ms, odometer_meters, notes
+                FROM maintenance_history
+                ORDER BY serviced_at_ms DESC, id DESC;
+                """
+        }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
+        if let bikeId { bindTextStatic(stmt, index: 1, value: bikeId) }
+        var rows: [PersistedMaintenanceHistoryEntry] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let sid = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 2)
+            let notes = sqlite3_column_type(stmt, 8) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 8)
+            rows.append(PersistedMaintenanceHistoryEntry(
+                id: readTextStatic(stmt, index: 0),
+                bikeId: readTextStatic(stmt, index: 1),
+                scheduleId: sid,
+                componentName: readTextStatic(stmt, index: 3),
+                presetKind: readTextStatic(stmt, index: 4),
+                actionLabel: readTextStatic(stmt, index: 5),
+                servicedAtMs: sqlite3_column_int64(stmt, 6),
+                odometerMeters: sqlite3_column_double(stmt, 7),
+                notes: notes
+            ))
+        }
+        return rows
+    }
+
+    internal static func updateMaintenanceHistoryNote(entryId: String, notes: String?, in db: OpaquePointer) throws -> Bool {
+        try ensureSmartGarageV4Schema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "UPDATE maintenance_history SET notes = ? WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let cleaned = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleaned, !cleaned.isEmpty {
+            bindTextStatic(stmt, index: 1, value: cleaned)
+        } else {
+            sqlite3_bind_null(stmt, 1)
+        }
+        bindTextStatic(stmt, index: 2, value: entryId)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return sqlite3_changes(db) > 0
+    }
+
+    internal static func deleteMaintenanceHistoryEntry(entryId: String, from db: OpaquePointer) throws -> Bool {
+        try ensureSmartGarageV4Schema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "DELETE FROM maintenance_history WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        bindTextStatic(stmt, index: 1, value: entryId)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return sqlite3_changes(db) > 0
     }
 
     // INVARIANT: 1:1 mirror of packages/storage/src/commonMain/sqldelight/main/.../2.sqm (SQLite v3 saved_routes, strict Apple 5.1.3 isolation).
@@ -3936,6 +4454,118 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     public func deleteMaintenanceScheduleSync(scheduleId: String) throws -> Bool {
         try lock.withLock {
             try openLocked().deleteMaintenanceSchedule(scheduleId: scheduleId)
+        }
+    }
+
+    public func upsertMaintenanceScheduleMetaSync(_ meta: PersistedMaintenanceScheduleMeta) throws {
+        let data = try JSONEncoder().encode(meta)
+        let json = String(decoding: data, as: UTF8.self)
+        try lock.withLock {
+            try openLocked().upsertMaintenanceScheduleMetaJson(json: json)
+        }
+    }
+
+    public func listMaintenanceScheduleMetaSync(bikeId: String? = nil) throws -> [PersistedMaintenanceScheduleMeta] {
+        try lock.withLock {
+            let handle = try openLocked()
+            if let bikeId {
+                let raw = try handle.maintenanceScheduleMetaForBikeJson(bikeId: bikeId)
+                return try JSONDecoder().decode([PersistedMaintenanceScheduleMeta].self, from: Data(raw.utf8))
+            }
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.listMaintenanceScheduleMeta(from: db, bikeId: nil)
+            }
+        }
+    }
+
+    public func stampMaintenanceAlertCycleTokensSync(_ tokensByScheduleId: [String: String]) throws {
+        guard !tokensByScheduleId.isEmpty else { return }
+        try lock.withLock {
+            try openLocked().stampMaintenanceAlertCycleTokens(tokensByScheduleId: tokensByScheduleId)
+        }
+    }
+
+    @discardableResult
+    public func recordMaintenanceServiceAndHistorySync(
+        entry: PersistedMaintenanceHistoryEntry,
+        newAlertCycleToken: String?
+    ) throws -> PersistedMaintenanceHistoryEntry {
+        guard let scheduleId = entry.scheduleId else {
+            throw CocoaError(.validationInvalidDate)
+        }
+        return try lock.withLock {
+            let saved = try openLocked().recordMaintenanceServiceAndHistory(
+                historyEntryId: entry.id,
+                bikeId: entry.bikeId,
+                scheduleId: scheduleId,
+                componentName: entry.componentName,
+                presetKind: entry.presetKind,
+                actionLabel: entry.actionLabel,
+                servicedAtMs: entry.servicedAtMs,
+                backupEligibleOdometerMeters: entry.odometerMeters,
+                notes: entry.notes,
+                newAlertCycleToken: newAlertCycleToken
+            )
+            _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.reconcileRestoredBikeGarageColumns(in: db)
+            }
+            return PersistedMaintenanceHistoryEntry(
+                id: saved.id,
+                bikeId: saved.bikeId,
+                scheduleId: saved.scheduleId,
+                componentName: saved.componentName,
+                presetKind: saved.presetKind,
+                actionLabel: saved.actionLabel,
+                servicedAtMs: saved.servicedAtMs,
+                odometerMeters: saved.odometerMeters,
+                notes: saved.notes
+            )
+        }
+    }
+
+    @discardableResult
+    public func undoMaintenanceServiceSync(_ undoState: MaintenanceServiceUndoState) throws -> Bool {
+        try lock.withLock {
+            let restored = try openLocked().undoMaintenanceService(
+                historyEntryId: undoState.historyEntryId,
+                scheduleId: undoState.scheduleId,
+                previousServicedAtMs: undoState.previousServicedAtMs.map(KotlinLong.init(value:)),
+                previousServicedOdometerMeters: undoState.previousServicedOdometerMeters,
+                previousAlertCycleToken: undoState.previousAlertCycleToken
+            )
+            if restored {
+                _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                    try SqliteAtlasMainStore.reconcileRestoredBikeGarageColumns(in: db)
+                }
+            }
+            return restored
+        }
+    }
+
+    public func listMaintenanceHistorySync(bikeId: String? = nil) throws -> [PersistedMaintenanceHistoryEntry] {
+        try lock.withLock {
+            let handle = try openLocked()
+            if let bikeId {
+                let raw = try handle.maintenanceHistoryForBikeJson(bikeId: bikeId)
+                return try JSONDecoder().decode([PersistedMaintenanceHistoryEntry].self, from: Data(raw.utf8))
+            }
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.listMaintenanceHistory(from: db, bikeId: nil)
+            }
+        }
+    }
+
+    @discardableResult
+    public func updateMaintenanceHistoryNoteSync(entryId: String, notes: String?) throws -> Bool {
+        try lock.withLock {
+            try openLocked().updateMaintenanceHistoryNotes(entryId: entryId, notes: notes)
+        }
+    }
+
+    @discardableResult
+    public func deleteMaintenanceHistoryEntrySync(entryId: String) throws -> Bool {
+        try lock.withLock {
+            try openLocked().deleteMaintenanceHistoryEntry(entryId: entryId)
         }
     }
 

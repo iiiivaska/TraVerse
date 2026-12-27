@@ -1,0 +1,1411 @@
+import AVFoundation
+import CoreGraphics
+import CoreImage
+import CoreText
+import CoreVideo
+import Foundation
+import MapFogEngine
+import TraVerseAppCore
+import TraVerseDesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(MapLibre) && canImport(UIKit)
+import MapLibre
+#endif
+
+// MARK: - v2.2 Time-Lapse 9:16 MP4 Video Export State & Models (Mirror of KMP AtlasTimeLapseViewModel 2.2)
+
+public enum TimeLapseVideoExportState: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    case idle
+    case preparing
+    case encoding(progressPercent: Int)
+    case ready(outputURL: URL)
+    case error(message: String)
+
+    public var isInProgress: Bool {
+        switch self {
+        case .preparing, .encoding: return true
+        default: return false
+        }
+    }
+
+    public var progressPercent: Int {
+        switch self {
+        case .idle, .error: return 0
+        case .preparing: return 0
+        case .encoding(let pct): return min(max(pct, 0), 100)
+        case .ready: return 100
+        }
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact filesystem path & error details from logs.
+    public var description: String {
+        switch self {
+        case .idle: return "TimeLapseVideoExportState.idle"
+        case .preparing: return "TimeLapseVideoExportState.preparing"
+        case .encoding(let pct): return "TimeLapseVideoExportState.encoding(\(pct)%)"
+        case .ready: return "TimeLapseVideoExportState.ready(<redacted>)"
+        case .error: return "TimeLapseVideoExportState.error(<redacted>)"
+        }
+    }
+
+    public var debugDescription: String { description }
+}
+
+public enum TimeLapseVideoResolutionPreset: String, CaseIterable, Codable, Sendable, Equatable, Hashable {
+    case hd1080p = "HD_1080P"
+    case hd720p = "HD_720P"
+
+    public var widthPx: Int {
+        switch self {
+        case .hd1080p: return 1080
+        case .hd720p: return 720
+        }
+    }
+
+    public var heightPx: Int {
+        switch self {
+        case .hd1080p: return 1920
+        case .hd720p: return 1280
+        }
+    }
+
+    public var bitrateBps: Int {
+        switch self {
+        case .hd1080p: return 6_000_000
+        case .hd720p: return 3_500_000
+        }
+    }
+
+    public var safeTopPx: Int {
+        switch self {
+        case .hd1080p: return 120
+        case .hd720p: return 80
+        }
+    }
+
+    public var safeBottomPx: Int {
+        switch self {
+        case .hd1080p: return 140
+        case .hd720p: return 93
+        }
+    }
+
+    public var safeSidePx: Int {
+        switch self {
+        case .hd1080p: return 48
+        case .hd720p: return 32
+        }
+    }
+}
+
+public enum TimeLapseVideoPhase: String, Codable, Sendable, Equatable {
+    case openingHold = "OPENING_HOLD"
+    case growth = "GROWTH"
+    case finalHold = "FINAL_HOLD"
+}
+
+// MARK: - Exact Spherical Web Mercator Projector (1:1 parity with domain-core WebMercatorFrameProjector)
+
+public struct WebMercatorCameraFrame: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let centerLatDeg: Double
+    public let centerLonDeg: Double
+    public let zoom: Double
+    public let minLat: Double
+    public let maxLat: Double
+    public let minLon: Double
+    public let maxLon: Double
+    public let widthPx: Int
+    public let heightPx: Int
+
+    public var description: String { "WebMercatorCameraFrame(<redacted>)" }
+    public var debugDescription: String { description }
+
+    public func project(latDeg: Double, lonDeg: Double) -> CGPoint {
+        WebMercatorFrameProjector.project(frame: self, latDeg: latDeg, lonDeg: lonDeg)
+    }
+}
+
+public enum WebMercatorFrameProjector {
+    public static let maxMercatorLatDeg: Double = 85.05112877980659
+    // INVARIANT: Matches MapLibre vector tile zoom convention (worldSize = 512 * 2^zoom at pitch=0, bearing=0).
+    public static let mercatorTileSizePx: Double = 512.0
+    public static let metersPerDegLat: Double = 111_320.0
+    public static let minZoom: Double = 0.0
+    public static let maxZoom: Double = 22.0
+    public static let defaultMinSpanMeters: Double = 2_500.0
+
+    public static func normalizeLonDeg(_ lonDeg: Double) -> Double {
+        guard lonDeg.isFinite else { return 0.0 }
+        if (-180.0...180.0).contains(lonDeg) { return lonDeg }
+        let wrapped = ((lonDeg + 180.0).truncatingRemainder(dividingBy: 360.0) + 360.0)
+            .truncatingRemainder(dividingBy: 360.0) - 180.0
+        return (wrapped == -180.0 && lonDeg > 0.0) ? 180.0 : wrapped
+    }
+
+    public static func normalizeDeltaLonDeg(_ deltaLonDeg: Double) -> Double {
+        guard deltaLonDeg.isFinite else { return 0.0 }
+        let wrapped = ((deltaLonDeg + 180.0).truncatingRemainder(dividingBy: 360.0) + 360.0)
+            .truncatingRemainder(dividingBy: 360.0) - 180.0
+        return (wrapped == -180.0 && deltaLonDeg > 0.0) ? 180.0 : wrapped
+    }
+
+    public static func latDegToMercatorY(_ latDeg: Double) -> Double {
+        let clamped = min(max(latDeg, -maxMercatorLatDeg), maxMercatorLatDeg)
+        let sinLat = sin(clamped * .pi / 180.0)
+        let y = 0.5 - log((1.0 + sinLat) / (1.0 - sinLat)) / (4.0 * .pi)
+        return min(max(y, 0.0), 1.0)
+    }
+
+    public static func mercatorYToLatDeg(_ mercatorY: Double) -> Double {
+        let clamped = min(max(mercatorY, 0.0), 1.0)
+        let n = .pi * (1.0 - 2.0 * clamped)
+        return min(max(atan(sinh(n)) * 180.0 / .pi, -maxMercatorLatDeg), maxMercatorLatDeg)
+    }
+
+    public static func worldSizePx(zoom: Double) -> Double {
+        mercatorTileSizePx * pow(2.0, max(0.0, zoom))
+    }
+
+    public static func fitToGeoBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int,
+        safeTopPx: Int = 120,
+        safeBottomPx: Int = 140,
+        safeSidePx: Int = 48,
+        minSpanMeters: Double = defaultMinSpanMeters
+    ) -> WebMercatorCameraFrame {
+        let clampedMinLat = min(max(minLat, -maxMercatorLatDeg), maxMercatorLatDeg)
+        let clampedMaxLat = min(max(maxLat, -maxMercatorLatDeg), maxMercatorLatDeg)
+        let loLat = min(clampedMinLat, clampedMaxLat)
+        let hiLat = max(clampedMinLat, clampedMaxLat)
+        let rawCenterLat = (loLat + hiLat) * 0.5
+
+        let rawLonSpanDeg: Double = (minLon <= maxLon)
+            ? (maxLon - minLon)
+            : ((180.0 - minLon) + (maxLon + 180.0))
+        let rawCenterLon = normalizeLonDeg(minLon + rawLonSpanDeg * 0.5)
+
+        let minLatSpanDeg = minSpanMeters / metersPerDegLat
+        let effectiveLatSpanDeg = max(hiLat - loLat, minLatSpanDeg)
+        let fitMinLat = min(max(rawCenterLat - effectiveLatSpanDeg * 0.5, -maxMercatorLatDeg), maxMercatorLatDeg)
+        let fitMaxLat = min(max(rawCenterLat + effectiveLatSpanDeg * 0.5, -maxMercatorLatDeg), maxMercatorLatDeg)
+
+        let cosLat = max(0.05, cos(rawCenterLat * .pi / 180.0))
+        let minLonSpanDeg = min(360.0, minSpanMeters / (metersPerDegLat * cosLat))
+        let effectiveLonSpanDeg = min(360.0, max(rawLonSpanDeg, minLonSpanDeg))
+
+        let usableWidthPx = Double(max(1, viewportWidthPx - safeSidePx * 2))
+        let usableHeightPx = Double(max(1, viewportHeightPx - safeTopPx - safeBottomPx))
+
+        let mercYTop = latDegToMercatorY(fitMaxLat)
+        let mercYBottom = latDegToMercatorY(fitMinLat)
+        let spanMercY = max(1e-9, mercYBottom - mercYTop)
+        let spanMercX = max(1e-9, effectiveLonSpanDeg / 360.0)
+
+        let targetWorldSize = min(usableWidthPx / spanMercX, usableHeightPx / spanMercY)
+        let zoom = min(max(log2(targetWorldSize / mercatorTileSizePx), minZoom), maxZoom)
+        let finalWorldSize = worldSizePx(zoom: zoom)
+
+        let boundsCenterMercY = (mercYTop + mercYBottom) * 0.5
+        let usableCenterOffsetPx = Double(safeTopPx - safeBottomPx) * 0.5
+        let centerMercY = min(max(boundsCenterMercY - usableCenterOffsetPx / finalWorldSize, 0.0), 1.0)
+        let centerLatDeg = mercatorYToLatDeg(centerMercY)
+
+        let halfViewportMercY = (Double(viewportHeightPx) * 0.5) / finalWorldSize
+        let frameMinLat = mercatorYToLatDeg(min(max(centerMercY + halfViewportMercY, 0.0), 1.0))
+        let frameMaxLat = mercatorYToLatDeg(min(max(centerMercY - halfViewportMercY, 0.0), 1.0))
+
+        let halfViewportLonDeg = ((Double(viewportWidthPx) * 0.5) / finalWorldSize) * 360.0
+        let (frameMinLon, frameMaxLon): (Double, Double) = (halfViewportLonDeg >= 180.0)
+            ? (-180.0, 180.0)
+            : (normalizeLonDeg(rawCenterLon - halfViewportLonDeg), normalizeLonDeg(rawCenterLon + halfViewportLonDeg))
+
+        return WebMercatorCameraFrame(
+            centerLatDeg: centerLatDeg,
+            centerLonDeg: rawCenterLon,
+            zoom: zoom,
+            minLat: min(frameMinLat, frameMaxLat),
+            maxLat: max(frameMinLat, frameMaxLat),
+            minLon: frameMinLon,
+            maxLon: frameMaxLon,
+            widthPx: viewportWidthPx,
+            heightPx: viewportHeightPx
+        )
+    }
+
+    public static func project(frame: WebMercatorCameraFrame, latDeg: Double, lonDeg: Double) -> CGPoint {
+        let worldSize = worldSizePx(zoom: frame.zoom)
+        let dxNorm = normalizeDeltaLonDeg(lonDeg - frame.centerLonDeg) / 360.0
+        let dyNorm = latDegToMercatorY(latDeg) - latDegToMercatorY(frame.centerLatDeg)
+        return CGPoint(
+            x: Double(frame.widthPx) * 0.5 + dxNorm * worldSize,
+            y: Double(frame.heightPx) * 0.5 + dyNorm * worldSize
+        )
+    }
+}
+
+// MARK: - Video Frame Schedule & Export Plan (Apple 5.1.3 & Post-Mask Camera BBox)
+
+public struct TimeLapseVideoFrameSpec: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let frameIndex: Int
+    public let presentationTimeNs: Int64
+    public let phase: TimeLapseVideoPhase
+    public let keyframeIndex: Int
+    public let revealedHexCount: Int
+    public let cumulativeDistanceMeters: Double
+    public let cityPercentTenths: Int
+    public let epochTimestampMs: Int64
+    public let activeRideHighlightCoord: RedactedGeoPoint?
+    public let contourDirty: Bool
+    public let scaleFactor: Double
+    public let openingPillAlpha: Double
+    public let footerFadeAlpha: Double
+
+    public var description: String { "TimeLapseVideoFrameSpec(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public struct TimeLapseVideoExportPlan: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let resolution: TimeLapseVideoResolutionPreset
+    public let fps: Int
+    public let totalFrames: Int
+    public let durationSeconds: Double
+    public let cameraFrame: WebMercatorCameraFrame
+    public let timeline: AtlasTimeLapseTimeline
+    public let frames: [TimeLapseVideoFrameSpec]
+    public let hasActivePrivacyZone: Bool
+    public let privacyBadgeTextRu: String
+    public let footerBrandText: String
+    public let attributionText: String
+    public let cityNameRu: String
+    public let periodLabelRu: String
+    public let resolvedCentersByHexId: [UInt64: RedactedGeoPoint]
+    public let contourRebuildFrameCount: Int
+
+    public var description: String { "TimeLapseVideoExportPlan(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public enum TimeLapseVideoExportPlanResult: Equatable, Sendable {
+    case ready(TimeLapseVideoExportPlan)
+    case rejected(messageRu: String, excludedHealthKitHexCount: Int, maskedPrivacyZoneHexCount: Int)
+}
+
+public enum TimeLapseVideoExportPlanner {
+    public static let fps: Int = 30
+    public static let totalFrames: Int = 210
+    public static let durationSeconds: Double = 7.0
+    public static let openingHoldEndFrame: Int = 23
+    public static let growthStartFrame: Int = 24
+    public static let growthEndFrame: Int = 173
+    public static let finalHoldStartFrame: Int = 174
+    public static let finalHoldMinScaleFactor: Double = 0.96
+    public static let minCameraSpanMeters: Double = 2_500.0
+    public static let footerBrandText: String = "TraVerse · traverse.bike"
+    public static let attributionText: String = "© OpenStreetMap"
+
+    public static func buildPlan(
+        shareSafeUnlockedHexes: [PersistedTimedHexUnlock],
+        rideSummaries: [PersistedRideSummary],
+        activePrivacyZones: [PersistedPrivacyZone],
+        periodFilter: TimeLapsePeriodFilter = .allTime,
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0),
+        hexCenterResolver: (UInt64) -> RedactedGeoPoint?,
+        privacyTrimSeed: UInt64 = UInt64.random(in: 1...UInt64.max),
+        resolution: TimeLapseVideoResolutionPreset = .hd1080p,
+        totalRideableHexCount: Int? = nil,
+        cityNameRu: String = "Москва"
+    ) -> TimeLapseVideoExportPlanResult {
+        // INVARIANT: Apple 5.1.3 — external 9:16 MP4 export strictly rejects HealthKit-only data before encoder init.
+        let eligibleHexes = shareSafeUnlockedHexes.filter(\.isSocialAndBackupEligible)
+        let preFilteredHkCount = shareSafeUnlockedHexes.count - eligibleHexes.count
+        guard !eligibleHexes.isEmpty else {
+            return .rejected(
+                messageRu: "Нет поездок, доступных для видео. Данные Apple Health не экспортируются.",
+                excludedHealthKitHexCount: preFilteredHkCount,
+                maskedPrivacyZoneHexCount: 0
+            )
+        }
+
+        let activeZones = activePrivacyZones.filter(\.active)
+        let timeline = withoutActuallyEscaping(hexCenterResolver) { escapingResolver in
+            AtlasTimeLapseEngine.buildTimeline(
+                unlockedHexes: eligibleHexes,
+                rideSummaries: rideSummaries,
+                scope: .shareSafeNonHealthKit,
+                periodFilter: periodFilter,
+                nowEpochMs: nowEpochMs,
+                activePrivacyZones: activeZones,
+                maskPrivacyZones: true,
+                hexCenterResolver: escapingResolver,
+                privacyTrimSeed: privacyTrimSeed,
+                forExternalShare: true
+            )
+        }
+        let totalExcludedHk = preFilteredHkCount + timeline.excludedHealthKitHexCount
+        guard !timeline.sortedHexes.isEmpty, !timeline.keyframes.isEmpty else {
+            return .rejected(
+                messageRu: "Нет открытых гексов вне зон приватности для экспорта видео.",
+                excludedHealthKitHexCount: totalExcludedHk,
+                maskedPrivacyZoneHexCount: timeline.maskedPrivacyZoneHexCount
+            )
+        }
+
+        // INVARIANT: Post-mask camera bbox — computed strictly AFTER PrivacyZone masking so framing never reveals home location.
+        var resolvedCenters: [UInt64: RedactedGeoPoint] = [:]
+        resolvedCenters.reserveCapacity(timeline.sortedHexes.count)
+        var survivingCoords: [RedactedGeoPoint] = []
+        survivingCoords.reserveCapacity(timeline.sortedHexes.count)
+        for item in timeline.sortedHexes {
+            guard let pt = hexCenterResolver(item.hexId) else { continue }
+            resolvedCenters[item.hexId] = pt
+            survivingCoords.append(pt)
+        }
+        guard !survivingCoords.isEmpty else {
+            return .rejected(
+                messageRu: "Не удалось определить координаты открытых гексов для видео.",
+                excludedHealthKitHexCount: totalExcludedHk,
+                maskedPrivacyZoneHexCount: timeline.maskedPrivacyZoneHexCount
+            )
+        }
+
+        let bounds = minimalGeoBounds(for: survivingCoords)
+        let cameraFrame = WebMercatorFrameProjector.fitToGeoBounds(
+            minLat: bounds.minLat,
+            maxLat: bounds.maxLat,
+            minLon: bounds.minLon,
+            maxLon: bounds.maxLon,
+            viewportWidthPx: resolution.widthPx,
+            viewportHeightPx: resolution.heightPx,
+            safeTopPx: resolution.safeTopPx,
+            safeBottomPx: resolution.safeBottomPx,
+            safeSidePx: resolution.safeSidePx,
+            minSpanMeters: minCameraSpanMeters
+        )
+
+        var frames: [TimeLapseVideoFrameSpec] = []
+        frames.reserveCapacity(totalFrames)
+        let keyframes = timeline.keyframes
+        let lastKfIdx = keyframes.count - 1
+        let firstEpochMs = keyframes[0].epochMs
+        let lastKf = keyframes[lastKfIdx]
+        var prevRevealed = -1
+
+        for frameIdx in 0..<totalFrames {
+            let ptsNs = (Int64(frameIdx) * 1_000_000_000) / Int64(fps)
+            let spec: TimeLapseVideoFrameSpec
+            if frameIdx <= openingHoldEndFrame {
+                let revealed = 0
+                let dirty = frameIdx == 0 || revealed != prevRevealed
+                prevRevealed = revealed
+                spec = TimeLapseVideoFrameSpec(
+                    frameIndex: frameIdx,
+                    presentationTimeNs: ptsNs,
+                    phase: .openingHold,
+                    keyframeIndex: 0,
+                    revealedHexCount: revealed,
+                    cumulativeDistanceMeters: 0.0,
+                    cityPercentTenths: 0,
+                    epochTimestampMs: firstEpochMs,
+                    activeRideHighlightCoord: nil,
+                    contourDirty: dirty,
+                    scaleFactor: 1.0,
+                    openingPillAlpha: 1.0,
+                    footerFadeAlpha: 0.0
+                )
+            } else if frameIdx <= growthEndFrame {
+                let linear = Double(frameIdx - growthStartFrame) / Double(growthEndFrame - growthStartFrame)
+                let eased = 0.5 - 0.5 * cos(.pi * min(max(linear, 0.0), 1.0))
+                let kfIdx = min(max(Int((eased * Double(lastKfIdx)).rounded()), 0), lastKfIdx)
+                let kf = keyframes[kfIdx]
+                let revealed = kf.cumulativeHexCount
+                let dirty = revealed != prevRevealed
+                prevRevealed = revealed
+                let highlight: RedactedGeoPoint? = kf.endExclusiveCellIndex > 0
+                    ? resolvedCenters[timeline.sortedHexes[kf.endExclusiveCellIndex - 1].hexId]
+                    : nil
+                spec = TimeLapseVideoFrameSpec(
+                    frameIndex: frameIdx,
+                    presentationTimeNs: ptsNs,
+                    phase: .growth,
+                    keyframeIndex: kfIdx,
+                    revealedHexCount: revealed,
+                    cumulativeDistanceMeters: kf.cumulativeDistanceMeters,
+                    cityPercentTenths: computeCityPercentTenths(revealed: revealed, total: totalRideableHexCount),
+                    epochTimestampMs: kf.epochMs,
+                    activeRideHighlightCoord: highlight,
+                    contourDirty: dirty,
+                    scaleFactor: 1.0,
+                    openingPillAlpha: 0.0,
+                    footerFadeAlpha: 0.0
+                )
+            } else {
+                let holdProgress = Double(frameIdx - finalHoldStartFrame) / Double(totalFrames - 1 - finalHoldStartFrame)
+                let easedHold = 0.5 - 0.5 * cos(.pi * min(max(holdProgress, 0.0), 1.0))
+                let revealed = lastKf.cumulativeHexCount
+                let dirty = revealed != prevRevealed
+                prevRevealed = revealed
+                let scale = 1.0 - (1.0 - finalHoldMinScaleFactor) * easedHold
+                spec = TimeLapseVideoFrameSpec(
+                    frameIndex: frameIdx,
+                    presentationTimeNs: ptsNs,
+                    phase: .finalHold,
+                    keyframeIndex: lastKfIdx,
+                    revealedHexCount: revealed,
+                    cumulativeDistanceMeters: lastKf.cumulativeDistanceMeters,
+                    cityPercentTenths: computeCityPercentTenths(revealed: revealed, total: totalRideableHexCount),
+                    epochTimestampMs: lastKf.epochMs,
+                    activeRideHighlightCoord: nil,
+                    contourDirty: dirty,
+                    scaleFactor: scale,
+                    openingPillAlpha: 0.0,
+                    footerFadeAlpha: min(max(easedHold, 0.0), 1.0)
+                )
+            }
+            frames.append(spec)
+        }
+
+        let hasActivePrivacyZone = !activeZones.isEmpty
+        // INVARIANT: Honest privacy badge — show "Дом скрыт · <R> м" ONLY when an active PrivacyZone exists; otherwise "Атлас открытий".
+        let privacyBadgeTextRu: String = {
+            guard hasActivePrivacyZone else { return "Атлас открытий" }
+            let maxRadius = activeZones.map { Int($0.radiusMeters.rounded()) }.max() ?? 500
+            return "Дом скрыт · \(PrivacyZoneUiSnapshot.formatRadiusRu(Double(maxRadius)))"
+        }()
+
+        let cleanCity = cityNameRu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Москва" : cityNameRu
+        let periodLabel = periodFilter.labelRu
+
+        return .ready(
+            TimeLapseVideoExportPlan(
+                resolution: resolution,
+                fps: fps,
+                totalFrames: totalFrames,
+                durationSeconds: durationSeconds,
+                cameraFrame: cameraFrame,
+                timeline: timeline,
+                frames: frames,
+                hasActivePrivacyZone: hasActivePrivacyZone,
+                privacyBadgeTextRu: privacyBadgeTextRu,
+                footerBrandText: footerBrandText,
+                attributionText: attributionText,
+                cityNameRu: cleanCity,
+                periodLabelRu: periodLabel,
+                resolvedCentersByHexId: resolvedCenters,
+                contourRebuildFrameCount: frames.filter(\.contourDirty).count
+            )
+        )
+    }
+
+    private static func computeCityPercentTenths(revealed: Int, total: Int?) -> Int {
+        guard let total, total > 0, revealed > 0 else { return 0 }
+        return min(max(Int((Double(revealed) / Double(total) * 1_000.0).rounded()), 0), 1_000)
+    }
+
+    private static func minimalGeoBounds(for coords: [RedactedGeoPoint]) -> (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
+        var minLat = Double.infinity
+        var maxLat = -Double.infinity
+        var sortedLons = [Double]()
+        sortedLons.reserveCapacity(coords.count)
+        for c in coords {
+            if c.latDeg < minLat { minLat = c.latDeg }
+            if c.latDeg > maxLat { maxLat = c.latDeg }
+            sortedLons.append(WebMercatorFrameProjector.normalizeLonDeg(c.lonDeg))
+        }
+        sortedLons.sort()
+        if sortedLons.count == 1 {
+            return (minLat, maxLat, sortedLons[0], sortedLons[0])
+        }
+        var maxGap = (sortedLons[0] + 360.0) - sortedLons[sortedLons.count - 1]
+        var gapAfterIdx = sortedLons.count - 1
+        for i in 0..<(sortedLons.count - 1) {
+            let gap = sortedLons[i + 1] - sortedLons[i]
+            if gap > maxGap {
+                maxGap = gap
+                gapAfterIdx = i
+            }
+        }
+        let minLon = sortedLons[(gapAfterIdx + 1) % sortedLons.count]
+        let maxLon = sortedLons[gapAfterIdx]
+        return (minLat, maxLat, minLon, maxLon)
+    }
+}
+
+// MARK: - Collision-Culled Gazetteer Labels Above Fog
+
+public struct TimeLapseMacroLabel: Equatable, Sendable {
+    public let text: String
+    public let point: CGPoint
+    public let isCity: Bool
+}
+
+// MARK: - Hardware AVAssetWriter 9:16 MP4 Exporter (Sharp 120-deg H3 + Web-Mercator Compositor)
+
+public enum TimeLapseMp4ExportError: Error, Equatable, Sendable {
+    case cancelled
+    case encoderInitializationFailed
+    case pixelBufferPoolUnavailable
+    case encodingFailed
+    case atomicMoveFailed
+}
+
+public final class TimeLapseMp4Exporter: @unchecked Sendable {
+    public init() {}
+
+    /// Exports an animated 9:16 H.264 MP4 (`1080×1920`, `6.0 Mbps`, `BT.709`, `7.0s @ 30fps = 210` frames, `0` audio track,
+    /// `shouldOptimizeForNetworkUse = true`) using pooled `CVPixelBuffer`s (`autoreleasepool` per frame) and atomic `.mp4.tmp` -> `.mp4` swap.
+    public func exportMp4(
+        plan: TimeLapseVideoExportPlan,
+        theme: TvTheme,
+        baseMapImage: CGImage?,
+        gazetteerEntries: [GazetteerEntry] = [],
+        nativeCore: (any NativeCoreBridging)? = nil,
+        outputDirectory: URL = FileManager.default.temporaryDirectory,
+        onProgressPercent: @escaping @Sendable (Int) -> Void = { _ in }
+    ) async throws -> URL {
+        let uuid = UUID().uuidString.lowercased()
+        let finalURL = outputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).mp4", isDirectory: false)
+        // INVARIANT: AVAssetWriter writes to a unique .mp4.tmp file (unlinked on cancel/error) and atomically moves to .mp4 on finishWriting.
+        let tempURL = outputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).mp4.tmp", isDirectory: false)
+        let stagingDir = outputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).staging", isDirectory: true)
+        let fm = FileManager.default
+
+        func cleanupTemp() {
+            if fm.fileExists(atPath: tempURL.path) {
+                try? fm.removeItem(at: tempURL)
+            }
+            if fm.fileExists(atPath: stagingDir.path) {
+                try? fm.removeItem(at: stagingDir)
+            }
+        }
+        defer {
+            if fm.fileExists(atPath: stagingDir.path) {
+                try? fm.removeItem(at: stagingDir)
+            }
+        }
+
+        if Task.isCancelled {
+            throw TimeLapseMp4ExportError.cancelled
+        }
+
+        cleanupTemp()
+        if fm.fileExists(atPath: finalURL.path) {
+            try? fm.removeItem(at: finalURL)
+        }
+        try? fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        let width = plan.resolution.widthPx
+        let height = plan.resolution.heightPx
+        let fps = Int32(plan.fps)
+
+        guard let writer = try? AVAssetWriter(outputURL: tempURL, fileType: .mp4) else {
+            cleanupTemp()
+            throw TimeLapseMp4ExportError.encoderInitializationFailed
+        }
+        writer.shouldOptimizeForNetworkUse = true
+        writer.directoryForTemporaryFiles = stagingDir
+
+        let compressionProps: [String: Any] = [
+            AVVideoAverageBitRateKey: plan.resolution.bitrateBps,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            AVVideoExpectedSourceFrameRateKey: plan.fps,
+            AVVideoMaxKeyFrameIntervalKey: plan.fps,
+        ]
+        let colorProps: [String: Any] = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: compressionProps,
+            AVVideoColorPropertiesKey: colorProps,
+        ]
+
+        let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        writerInput.expectsMediaDataInRealTime = false
+        guard writer.canAdd(writerInput) else {
+            cleanupTemp()
+            throw TimeLapseMp4ExportError.encoderInitializationFailed
+        }
+        writer.add(writerInput)
+
+        let bufferAttrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferCGImageCompatibilityKey as String: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: writerInput,
+            sourcePixelBufferAttributes: bufferAttrs
+        )
+
+        guard writer.startWriting() else {
+            cleanupTemp()
+            throw TimeLapseMp4ExportError.encoderInitializationFailed
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        guard let pool = adaptor.pixelBufferPool else {
+            writer.cancelWriting()
+            cleanupTemp()
+            throw TimeLapseMp4ExportError.pixelBufferPoolUnavailable
+        }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let backdropImage = baseMapImage ?? Self.renderFallbackMapBackdrop(plan: plan, theme: theme, colorSpace: colorSpace)
+        let cloudPatternImage: CGImage? = {
+            guard theme.mode != .sunlightHud,
+                  let raw = Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                    sizePx: Cartography35PatternAtlas.cloudMacroSizePx,
+                    seed: Cartography35PatternAtlas.cloudMacroSeed,
+                    preset: Cartography35PatternAtlas.cloudMacroPreset(for: theme),
+                    tuning: Cartography35CloudTuning.resolve(for: theme)
+                  ) else {
+                return nil
+            }
+            return Cartography35RgbaConverter.makeCGImageFromStraightRgba(
+                raw,
+                width: Cartography35PatternAtlas.cloudMacroSizePx,
+                height: Cartography35PatternAtlas.cloudMacroSizePx
+            )
+        }()
+
+        let macroLabels = Self.selectCollisionCulledMacroLabels(
+            entries: gazetteerEntries,
+            plan: plan
+        )
+        let sharpRunner = SharpHexNativeFogUnionRunner()
+        defer { sharpRunner.close() }
+
+        // Pre-resolve batch FogCellResolved once for all sorted hexes (0 per-frame H3 FFI calls!).
+        let allHexIds = plan.timeline.sortedHexes.map(\.hexId)
+        var resolvedByHex: [UInt64: FogCellResolved] = [:]
+        if let nativeCore, !allHexIds.isEmpty, let batch = try? nativeCore.batchResolveFogCells(allHexIds) {
+            resolvedByHex.reserveCapacity(batch.count)
+            for item in batch {
+                resolvedByHex[item.cellId] = item
+            }
+        }
+
+        var cachedFogGeo = FogUnionGeometry.empty
+        var lastReportedPercent = -1
+
+        do {
+            for spec in plan.frames {
+                if Task.isCancelled {
+                    throw TimeLapseMp4ExportError.cancelled
+                }
+
+                if spec.contourDirty {
+                    let prefixSlice = plan.timeline.sortedHexes.prefix(spec.revealedHexCount)
+                    cachedFogGeo = Self.buildSharpHexUnionForPrefix(
+                        prefix: prefixSlice,
+                        resolvedByHex: resolvedByHex,
+                        fallbackCenters: plan.resolvedCentersByHexId,
+                        nativeCore: nativeCore,
+                        runner: sharpRunner,
+                        cameraFrame: plan.cameraFrame,
+                        signature: UInt64(spec.revealedHexCount + 1)
+                    )
+                }
+
+                while !writerInput.isReadyForMoreMediaData {
+                    if Task.isCancelled {
+                        throw TimeLapseMp4ExportError.cancelled
+                    }
+                    try await Task.sleep(nanoseconds: 4_000_000)
+                }
+
+                let appended: Bool = autoreleasepool {
+                    var pixelBufferOut: CVPixelBuffer?
+                    let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBufferOut)
+                    guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
+                        return false
+                    }
+                    CVPixelBufferLockBaseAddress(pixelBuffer, [])
+                    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+                    guard let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+                        return false
+                    }
+                    let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+                    let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+                    guard let ctx = CGContext(
+                        data: baseAddr,
+                        width: width,
+                        height: height,
+                        bitsPerComponent: 8,
+                        bytesPerRow: bytesPerRow,
+                        space: colorSpace,
+                        bitmapInfo: bitmapInfo
+                    ) else {
+                        return false
+                    }
+                    // Flip to UIKit top-left origin so WebMercatorFrameProjector (y down) maps 1:1 with zero vertical drift.
+                    ctx.translateBy(x: 0, y: CGFloat(height))
+                    ctx.scaleBy(x: 1, y: -1)
+
+                    Self.composeFrame(
+                        into: ctx,
+                        plan: plan,
+                        spec: spec,
+                        fogGeo: cachedFogGeo,
+                        backdropImage: backdropImage,
+                        cloudPatternImage: cloudPatternImage,
+                        macroLabels: macroLabels,
+                        theme: theme
+                    )
+
+                    let pts = CMTime(value: CMTimeValue(spec.frameIndex), timescale: fps)
+                    return adaptor.append(pixelBuffer, withPresentationTime: pts)
+                }
+
+                guard appended else {
+                    throw TimeLapseMp4ExportError.encodingFailed
+                }
+
+                let pct = min(99, Int((Double(spec.frameIndex + 1) / Double(plan.totalFrames) * 100.0).rounded(.down)))
+                if pct != lastReportedPercent {
+                    lastReportedPercent = pct
+                    onProgressPercent(pct)
+                }
+            }
+
+            if Task.isCancelled {
+                throw TimeLapseMp4ExportError.cancelled
+            }
+
+            writerInput.markAsFinished()
+            await withCheckedContinuation { continuation in
+                writer.finishWriting {
+                    continuation.resume()
+                }
+            }
+
+            if Task.isCancelled {
+                throw TimeLapseMp4ExportError.cancelled
+            }
+            guard writer.status == .completed else {
+                throw TimeLapseMp4ExportError.encodingFailed
+            }
+
+            do {
+                try fm.moveItem(at: tempURL, to: finalURL)
+            } catch {
+                throw TimeLapseMp4ExportError.atomicMoveFailed
+            }
+            onProgressPercent(100)
+            return finalURL
+        } catch {
+            writer.cancelWriting()
+            cleanupTemp()
+            if fm.fileExists(atPath: finalURL.path) {
+                try? fm.removeItem(at: finalURL)
+            }
+            throw error
+        }
+    }
+
+    // MARK: - Sharp 120-deg H3 Fog Union Builder (TV_FOG_UNION_STYLE_SHARP_HEX, CHAIKIN = 0)
+
+    private static func buildSharpHexUnionForPrefix(
+        prefix: ArraySlice<PersistedTimedHexUnlock>,
+        resolvedByHex: [UInt64: FogCellResolved],
+        fallbackCenters: [UInt64: RedactedGeoPoint],
+        nativeCore: (any NativeCoreBridging)?,
+        runner: SharpHexNativeFogUnionRunner,
+        cameraFrame: WebMercatorCameraFrame,
+        signature: UInt64
+    ) -> FogUnionGeometry {
+        guard !prefix.isEmpty else { return .empty }
+        if let nativeCore, !resolvedByHex.isEmpty {
+            let subset: [FogCellResolved] = prefix.compactMap { resolvedByHex[$0.hexId] }
+            if !subset.isEmpty,
+               let built = runner.build(
+                nativeCore: nativeCore,
+                resolvedCells: subset,
+                privacyCircles: [],
+                visibleBounds: GeoBoundingBox(
+                    minLat: cameraFrame.minLat,
+                    maxLat: cameraFrame.maxLat,
+                    minLon: cameraFrame.minLon,
+                    maxLon: cameraFrame.maxLon
+                ),
+                zoom: cameraFrame.zoom,
+                cellsSignature: signature,
+                privacySignature: 1
+               ) {
+                return built.geometry
+            }
+        }
+        let inputs: [FogCellInput] = prefix.compactMap { item in
+            guard let pt = fallbackCenters[item.hexId] else { return nil }
+            return FogCellInput(cellId: item.hexId, parentBucketId: 0, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+        }
+        return FogUnionContourBuilder.build(cells: inputs)
+    }
+
+    // MARK: - Collision-Culled Gazetteer Labels
+
+    public static func selectCollisionCulledMacroLabels(
+        entries: [GazetteerEntry],
+        plan: TimeLapseVideoExportPlan,
+        maxCount: Int = 12
+    ) -> [TimeLapseMacroLabel] {
+        guard !entries.isEmpty, maxCount > 0 else { return [] }
+        let frame = plan.cameraFrame
+        let safeRect = CGRect(
+            x: CGFloat(plan.resolution.safeSidePx + 24),
+            y: CGFloat(plan.resolution.safeTopPx + 96),
+            width: CGFloat(frame.widthPx - (plan.resolution.safeSidePx + 24) * 2),
+            height: CGFloat(frame.heightPx - plan.resolution.safeTopPx - plan.resolution.safeBottomPx - 290)
+        )
+        let macroOnly = entries
+            .filter { $0.kind == .placeCity || $0.kind == .placeDistrict }
+            .sorted { lhs, rhs in
+                if lhs.kind.rawValue != rhs.kind.rawValue {
+                    return lhs.kind.rawValue < rhs.kind.rawValue
+                }
+                let dLatL = lhs.coordinate.latDeg - frame.centerLatDeg
+                let dLonL = lhs.coordinate.lonDeg - frame.centerLonDeg
+                let dLatR = rhs.coordinate.latDeg - frame.centerLatDeg
+                let dLonR = rhs.coordinate.lonDeg - frame.centerLonDeg
+                let distL = dLatL * dLatL + dLonL * dLonL
+                let distR = dLatR * dLatR + dLonR * dLonR
+                if abs(distL - distR) > 1e-9 {
+                    return distL < distR
+                }
+                return lhs.nameRu < rhs.nameRu
+            }
+
+        var accepted: [TimeLapseMacroLabel] = []
+        var occupiedRects: [CGRect] = []
+        var seenNames = Set<String>()
+
+        for entry in macroOnly {
+            let trimmed = entry.nameRu.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seenNames.insert(trimmed.lowercased()).inserted else { continue }
+            let pt = frame.project(latDeg: entry.coordinate.latDeg, lonDeg: entry.coordinate.lonDeg)
+            guard safeRect.contains(pt) else { continue }
+            let estWidth = CGFloat(max(80, trimmed.count * 16 + 28))
+            let estHeight: CGFloat = entry.kind == .placeCity ? 38.0 : 30.0
+            let box = CGRect(
+                x: pt.x - estWidth * 0.5,
+                y: pt.y - estHeight * 0.5,
+                width: estWidth,
+                height: estHeight
+            )
+            if occupiedRects.contains(where: { $0.insetBy(dx: -12, dy: -10).intersects(box) }) {
+                continue
+            }
+            occupiedRects.append(box)
+            accepted.append(TimeLapseMacroLabel(text: trimmed, point: pt, isCity: entry.kind == .placeCity))
+            if accepted.count >= maxCount { break }
+        }
+        return accepted
+    }
+
+    // MARK: - 2D Web-Mercator Frame Compositor
+
+    private static func composeFrame(
+        into ctx: CGContext,
+        plan: TimeLapseVideoExportPlan,
+        spec: TimeLapseVideoFrameSpec,
+        fogGeo: FogUnionGeometry,
+        backdropImage: CGImage?,
+        cloudPatternImage: CGImage?,
+        macroLabels: [TimeLapseMacroLabel],
+        theme: TvTheme
+    ) {
+        let w = CGFloat(plan.resolution.widthPx)
+        let h = CGFloat(plan.resolution.heightPx)
+        let fullRect = CGRect(x: 0, y: 0, width: w, height: h)
+        let mapFog = theme.mapFog
+        let scaleUnit = w / 1080.0
+
+        // 0. Base fill + optional gentle 4% zoom-out during final hold
+        ctx.setFillColor(cgColor(mapFog.land))
+        ctx.fill(fullRect)
+
+        ctx.saveGState()
+        if abs(spec.scaleFactor - 1.0) > 0.0001 {
+            let s = CGFloat(spec.scaleFactor)
+            ctx.translateBy(x: w * 0.5, y: h * 0.5)
+            ctx.scaleBy(x: s, y: s)
+            ctx.translateBy(x: -w * 0.5, y: -h * 0.5)
+        }
+
+        // 1. Base 0-pitch MapLibre snapshot (or crisp deterministic vector backdrop)
+        if let backdropImage {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: h)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(backdropImage, in: fullRect)
+            ctx.restoreGState()
+        }
+
+        // 2. Sharp 120-deg H3 fog mask (even-odd hole cutout) + volumetric cumulus cloud overlay
+        let fogPath = CGMutablePath()
+        fogPath.addRect(fullRect.insetBy(dx: -80, dy: -80))
+        for ring in fogGeo.revealedHoles where ring.count >= 3 {
+            appendRing(ring, frame: plan.cameraFrame, to: fogPath)
+        }
+        for island in fogGeo.enclosedFogIslands where island.count >= 3 {
+            appendRing(island, frame: plan.cameraFrame, to: fogPath)
+        }
+
+        ctx.saveGState()
+        ctx.addPath(fogPath)
+        ctx.clip(using: .evenOdd)
+        ctx.setFillColor(cgColor(mapFog.fogFill))
+        ctx.fill(fullRect.insetBy(dx: -80, dy: -80))
+        if let cloudPatternImage {
+            let tileW = CGFloat(cloudPatternImage.width) * 0.72 * scaleUnit
+            let tileH = CGFloat(cloudPatternImage.height) * 0.72 * scaleUnit
+            ctx.setAlpha(CGFloat(min(max(mapFog.fogCloudMacro.alpha, 0.25), 0.78)))
+            ctx.draw(cloudPatternImage, in: CGRect(x: 0, y: 0, width: tileW, height: tileH), byTiling: true)
+            ctx.setAlpha(1.0)
+        }
+        ctx.restoreGState()
+
+        // 3. Subtle interior H3 hex facets inside revealed territory
+        if !fogGeo.internalFacetSegments.isEmpty && theme.mode != .sunlightHud {
+            ctx.saveGState()
+            ctx.setStrokeColor(cgColor(mapFog.frontierStroke, alphaOverride: 0.14))
+            ctx.setLineWidth(max(1.0, 1.2 * scaleUnit))
+            ctx.setLineJoin(.miter)
+            ctx.setLineCap(.butt)
+            for seg in fogGeo.internalFacetSegments where seg.count >= 2 {
+                let p0 = plan.cameraFrame.project(latDeg: seg[0].latDeg, lonDeg: seg[0].lonDeg)
+                let p1 = plan.cameraFrame.project(latDeg: seg[1].latDeg, lonDeg: seg[1].lonDeg)
+                ctx.move(to: p0)
+                ctx.addLine(to: p1)
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // 4. Razor-sharp 120-deg mitered frontier halo + core frontier stroke (CHAIKIN = 0)
+        if !fogGeo.frontierRings.isEmpty {
+            let frontierPath = CGMutablePath()
+            for ring in fogGeo.frontierRings where ring.count >= 3 {
+                appendRing(ring, frame: plan.cameraFrame, to: frontierPath)
+            }
+            ctx.saveGState()
+            ctx.setLineJoin(.miter)
+            ctx.setLineCap(.butt)
+            ctx.setMiterLimit(2.05)
+
+            ctx.addPath(frontierPath)
+            ctx.setStrokeColor(cgColor(mapFog.fogFrontierBloom, alphaOverride: 0.28))
+            ctx.setLineWidth(max(3.0, 7.0 * scaleUnit))
+            ctx.strokePath()
+
+            ctx.addPath(frontierPath)
+            ctx.setStrokeColor(cgColor(mapFog.frontierStroke))
+            ctx.setLineWidth(max(1.5, 2.6 * scaleUnit))
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // 5. Soft active-ride highlight dot during growth
+        if let activeCoord = spec.activeRideHighlightCoord {
+            let pt = plan.cameraFrame.project(latDeg: activeCoord.latDeg, lonDeg: activeCoord.lonDeg)
+            let haloR = 22.0 * scaleUnit
+            let coreR = 8.5 * scaleUnit
+            ctx.setFillColor(cgColor(theme.rawColors.accentPrimary, alphaOverride: 0.28))
+            ctx.fillEllipse(in: CGRect(x: pt.x - haloR, y: pt.y - haloR, width: haloR * 2, height: haloR * 2))
+            ctx.setFillColor(cgColor(theme.rawColors.accentPrimary))
+            ctx.fillEllipse(in: CGRect(x: pt.x - coreR, y: pt.y - coreR, width: coreR * 2, height: coreR * 2))
+        }
+
+        // 6. Macro district/city labels from gazetteer_v1.bin ABOVE fog
+        for label in macroLabels {
+            let fontSize = (label.isCity ? 26.0 : 21.0) * scaleUnit
+            drawHaloText(
+                label.text,
+                at: label.point,
+                centered: true,
+                fontSize: fontSize,
+                weight: label.isCity ? .semibold : .medium,
+                textColor: cgColor(mapFog.labelPrimary),
+                haloColor: cgColor(mapFog.labelHalo, alphaOverride: 0.88),
+                haloWidth: 4.0 * scaleUnit,
+                in: ctx
+            )
+        }
+
+        ctx.restoreGState()
+
+        // 7. Crisp Russian tnum HUD respecting safe margins (top 120px / bottom 140px at 1080x1920)
+        drawHudOverlays(into: ctx, plan: plan, spec: spec, theme: theme, scaleUnit: scaleUnit)
+    }
+
+    private static func drawHudOverlays(
+        into ctx: CGContext,
+        plan: TimeLapseVideoExportPlan,
+        spec: TimeLapseVideoFrameSpec,
+        theme: TvTheme,
+        scaleUnit: CGFloat
+    ) {
+        let w = CGFloat(plan.resolution.widthPx)
+        let h = CGFloat(plan.resolution.heightPx)
+        let safeTop = CGFloat(plan.resolution.safeTopPx)
+        let safeBottom = CGFloat(plan.resolution.safeBottomPx)
+        let safeSide = CGFloat(plan.resolution.safeSidePx)
+
+        // Top opening frosted pill ("Москва · Всё время")
+        if spec.openingPillAlpha > 0.01 {
+            let pillText = "\(plan.cityNameRu) · \(plan.periodLabelRu)"
+            let pillH = 64.0 * scaleUnit
+            let pillW = min(w - safeSide * 2, CGFloat(max(280, pillText.count * 22 + 72)) * scaleUnit)
+            let pillRect = CGRect(x: (w - pillW) * 0.5, y: safeTop, width: pillW, height: pillH)
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(spec.openingPillAlpha))
+            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH * 0.5, cornerHeight: pillH * 0.5, transform: nil)
+            ctx.addPath(pillPath)
+            ctx.setFillColor(cgColor(theme.rawColors.surfaceCard, alphaOverride: 0.90))
+            ctx.fillPath()
+            ctx.addPath(pillPath)
+            ctx.setStrokeColor(cgColor(theme.rawColors.borderSubtle, alphaOverride: 0.90))
+            ctx.setLineWidth(1.5 * scaleUnit)
+            ctx.strokePath()
+            drawText(
+                pillText,
+                in: pillRect,
+                alignment: .center,
+                fontSize: 28.0 * scaleUnit,
+                weight: .semibold,
+                color: cgColor(theme.rawColors.inkPrimary),
+                in: ctx
+            )
+            ctx.restoreGState()
+        }
+
+        // Bottom frosted metrics card above safeBottom
+        let cardH = 224.0 * scaleUnit
+        let cardRect = CGRect(x: safeSide, y: h - safeBottom - cardH, width: w - safeSide * 2, height: cardH)
+        let cardRadius = 32.0 * scaleUnit
+        let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cardRadius, cornerHeight: cardRadius, transform: nil)
+
+        ctx.saveGState()
+        ctx.addPath(cardPath)
+        ctx.setFillColor(cgColor(theme.rawColors.surfaceCard, alphaOverride: 0.92))
+        ctx.fillPath()
+        ctx.addPath(cardPath)
+        ctx.setStrokeColor(cgColor(theme.rawColors.borderSubtle, alphaOverride: 0.90))
+        ctx.setLineWidth(2.0 * scaleUnit)
+        ctx.strokePath()
+
+        let padX = 34.0 * scaleUnit
+        let kmText = formatKmRu(spec.cumulativeDistanceMeters / 1_000.0)
+        let hexWord = russianHexWord(for: spec.revealedHexCount)
+        let heroLine = "+\(SmartGarage22Evaluator.formatGroupedInt(spec.revealedHexCount)) \(hexWord) · \(kmText)"
+        let heroRect = CGRect(x: cardRect.minX + padX, y: cardRect.minY + 26.0 * scaleUnit, width: cardRect.width - padX * 2, height: 68.0 * scaleUnit)
+        drawText(
+            heroLine,
+            in: heroRect,
+            alignment: .left,
+            fontSize: 48.0 * scaleUnit,
+            weight: .bold,
+            color: cgColor(theme.rawColors.accentPrimary),
+            in: ctx
+        )
+
+        let pctDouble = Double(spec.cityPercentTenths) / 10.0
+        let pctStr = String(format: "%.1f%%", pctDouble).replacingOccurrences(of: ".", with: ",")
+        let leftSub = "\(plan.cityNameRu) · открыто \(pctStr)"
+        let rightDate = AtlasTimeLapseEngine.formatUtcDateRu(epochMs: spec.epochTimestampMs)
+        let subY = cardRect.minY + 104.0 * scaleUnit
+        let subH = 42.0 * scaleUnit
+        drawText(
+            leftSub,
+            in: CGRect(x: cardRect.minX + padX, y: subY, width: (cardRect.width - padX * 2) * 0.65, height: subH),
+            alignment: .left,
+            fontSize: 30.0 * scaleUnit,
+            weight: .medium,
+            color: cgColor(theme.rawColors.inkPrimary),
+            in: ctx
+        )
+        drawText(
+            rightDate,
+            in: CGRect(x: cardRect.minX + padX + (cardRect.width - padX * 2) * 0.55, y: subY, width: (cardRect.width - padX * 2) * 0.45, height: subH),
+            alignment: .right,
+            fontSize: 28.0 * scaleUnit,
+            weight: .medium,
+            color: cgColor(theme.rawColors.inkSecondary),
+            in: ctx
+        )
+
+        // Divider + Footer row: TraVerse · traverse.bike | Honest privacy badge | © OpenStreetMap
+        let divY = cardRect.minY + 158.0 * scaleUnit
+        ctx.setFillColor(cgColor(theme.rawColors.borderSeparator, alphaOverride: 0.85))
+        ctx.fill(CGRect(x: cardRect.minX + padX, y: divY, width: cardRect.width - padX * 2, height: 1.5 * scaleUnit))
+
+        let footerAlpha = CGFloat(max(0.72, spec.footerFadeAlpha))
+        ctx.setAlpha(footerAlpha)
+        let footerY = divY + 14.0 * scaleUnit
+        let footerH = 38.0 * scaleUnit
+        let footerLeftText = "\(plan.footerBrandText) · \(plan.privacyBadgeTextRu)"
+        drawText(
+            footerLeftText,
+            in: CGRect(x: cardRect.minX + padX, y: footerY, width: (cardRect.width - padX * 2) * 0.72, height: footerH),
+            alignment: .left,
+            fontSize: 22.0 * scaleUnit,
+            weight: .semibold,
+            color: cgColor(theme.rawColors.inkSecondary),
+            in: ctx
+        )
+        drawText(
+            plan.attributionText,
+            in: CGRect(x: cardRect.minX + padX + (cardRect.width - padX * 2) * 0.65, y: footerY, width: (cardRect.width - padX * 2) * 0.35, height: footerH),
+            alignment: .right,
+            fontSize: 20.0 * scaleUnit,
+            weight: .regular,
+            color: cgColor(theme.rawColors.inkTertiary),
+            in: ctx
+        )
+        ctx.restoreGState()
+    }
+
+    private static func renderFallbackMapBackdrop(
+        plan: TimeLapseVideoExportPlan,
+        theme: TvTheme,
+        colorSpace: CGColorSpace
+    ) -> CGImage? {
+        let width = plan.resolution.widthPx
+        let height = plan.resolution.heightPx
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let m = theme.mapFog
+        ctx.setFillColor(cgColor(m.land))
+        ctx.fill(rect)
+
+        // Subtle cartographic park & arterial grid backdrop when MapLibre GL view is unavailable in headless tests.
+        ctx.setFillColor(cgColor(m.park, alphaOverride: 0.48))
+        ctx.fill(CGRect(x: CGFloat(width) * 0.08, y: CGFloat(height) * 0.22, width: CGFloat(width) * 0.26, height: CGFloat(height) * 0.16))
+        ctx.fill(CGRect(x: CGFloat(width) * 0.64, y: CGFloat(height) * 0.56, width: CGFloat(width) * 0.28, height: CGFloat(height) * 0.18))
+
+        ctx.setStrokeColor(cgColor(m.water, alphaOverride: 0.72))
+        ctx.setLineWidth(CGFloat(width) * 0.036)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: 0, y: CGFloat(height) * 0.38))
+        ctx.addCurve(
+            to: CGPoint(x: CGFloat(width), y: CGFloat(height) * 0.62),
+            control1: CGPoint(x: CGFloat(width) * 0.35, y: CGFloat(height) * 0.54),
+            control2: CGPoint(x: CGFloat(width) * 0.65, y: CGFloat(height) * 0.44)
+        )
+        ctx.strokePath()
+
+        ctx.setStrokeColor(cgColor(m.roadMajor, alphaOverride: 0.65))
+        ctx.setLineWidth(2.0)
+        let cols = 8
+        let rows = 14
+        for c in 1..<cols {
+            let x = CGFloat(width) * CGFloat(c) / CGFloat(cols)
+            ctx.move(to: CGPoint(x: x, y: 0))
+            ctx.addLine(to: CGPoint(x: x, y: CGFloat(height)))
+        }
+        for r in 1..<rows {
+            let y = CGFloat(height) * CGFloat(r) / CGFloat(rows)
+            ctx.move(to: CGPoint(x: 0, y: y))
+            ctx.addLine(to: CGPoint(x: CGFloat(width), y: y))
+        }
+        ctx.strokePath()
+        return ctx.makeImage()
+    }
+
+    private static func formatKmRu(_ km: Double) -> String {
+        let safe = km.isFinite ? max(0.0, km) : 0.0
+        return String(format: "%.1f км", safe).replacingOccurrences(of: ".", with: ",")
+    }
+
+    private static func russianHexWord(for count: Int) -> String {
+        let mod100 = abs(count) % 100
+        let mod10 = abs(count) % 10
+        if mod10 == 1 && mod100 != 11 { return "гекс" }
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) { return "гекса" }
+        return "гексов"
+    }
+
+    private static func appendRing(_ ring: [RedactedGeoPoint], frame: WebMercatorCameraFrame, to path: CGMutablePath) {
+        guard let first = ring.first else { return }
+        path.move(to: frame.project(latDeg: first.latDeg, lonDeg: first.lonDeg))
+        for pt in ring.dropFirst() {
+            path.addLine(to: frame.project(latDeg: pt.latDeg, lonDeg: pt.lonDeg))
+        }
+        path.closeSubpath()
+    }
+
+    private static func cgColor(_ rgba: TvColorRGBA, alphaOverride: Double? = nil) -> CGColor {
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let comps: [CGFloat] = [
+            CGFloat(rgba.red),
+            CGFloat(rgba.green),
+            CGFloat(rgba.blue),
+            CGFloat(alphaOverride ?? rgba.alpha),
+        ]
+        return CGColor(colorSpace: cs, components: comps) ?? CGColor(gray: 0.5, alpha: 1.0)
+    }
+
+    private enum TextAlign { case left, center, right }
+
+    private static func makeTabularFont(size: CGFloat, weight: CTFontWeight) -> CTFont {
+        let baseFont = CTFontCreateUIFontForLanguage(.system, size, nil) ?? CTFontCreateWithName("HelveticaNeue" as CFString, size, nil)
+        let traits: [CFString: Any] = [kCTFontWeightTrait: weight.rawValue]
+        let featureSettings: [[CFString: Any]] = [[
+            kCTFontFeatureTypeIdentifierKey: kNumberSpacingType,
+            kCTFontFeatureSelectorIdentifierKey: kMonospacedNumbersSelector,
+        ]]
+        let descriptor = CTFontDescriptorCreateWithAttributes([
+            kCTFontTraitsAttribute: traits,
+            kCTFontFeatureSettingsAttribute: featureSettings,
+        ] as CFDictionary)
+        return CTFontCreateCopyWithAttributes(baseFont, size, nil, descriptor)
+    }
+
+    private enum CTFontWeight {
+        case regular, medium, semibold, bold
+        var rawValue: CGFloat {
+            switch self {
+            case .regular: return 0.0
+            case .medium: return 0.23
+            case .semibold: return 0.30
+            case .bold: return 0.40
+            }
+        }
+    }
+
+    private static func drawText(
+        _ text: String,
+        in rect: CGRect,
+        alignment: TextAlign,
+        fontSize: CGFloat,
+        weight: CTFontWeight,
+        color: CGColor,
+        in ctx: CGContext
+    ) {
+        let font = makeTabularFont(size: fontSize, weight: weight)
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attrStr)
+        let bounds = CTLineGetBoundsWithOptions(line, [])
+        var drawX = rect.minX
+        switch alignment {
+        case .left: drawX = rect.minX
+        case .center: drawX = rect.midX - bounds.width * 0.5
+        case .right: drawX = rect.maxX - bounds.width
+        }
+        let baselineY = rect.midY + (bounds.height * 0.35)
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: drawX, y: baselineY)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    private static func drawHaloText(
+        _ text: String,
+        at point: CGPoint,
+        centered: Bool,
+        fontSize: CGFloat,
+        weight: CTFontWeight,
+        textColor: CGColor,
+        haloColor: CGColor,
+        haloWidth: CGFloat,
+        in ctx: CGContext
+    ) {
+        let font = makeTabularFont(size: fontSize, weight: weight)
+        let haloAttrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): haloColor,
+            NSAttributedString.Key(kCTStrokeColorAttributeName as String): haloColor,
+            NSAttributedString.Key(kCTStrokeWidthAttributeName as String): NSNumber(value: Double(haloWidth)),
+        ]
+        let fillAttrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): textColor,
+        ]
+        let haloLine = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: haloAttrs))
+        let fillLine = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: fillAttrs))
+        let bounds = CTLineGetBoundsWithOptions(fillLine, [])
+        let x = centered ? (point.x - bounds.width * 0.5) : point.x
+        let y = point.y + bounds.height * 0.35
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(haloLine, ctx)
+        ctx.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(fillLine, ctx)
+        ctx.restoreGState()
+    }
+}
+
+#if canImport(MapLibre) && canImport(UIKit)
+extension LiveMapLibreViewportProvider {
+    /// Captures 1 clean 0°-pitch, 0°-bearing base MapLibre snapshot (fog OFF, puck OFF) aligned to `cameraFrame` for 9:16 MP4 compositing.
+    public func captureCleanTimeLapseBaseSnapshotAsync(
+        theme: TvTheme,
+        cameraFrame: WebMercatorCameraFrame
+    ) async -> CGImage? {
+        guard let styleJson = try? OfflineAtlasStyle.json(
+            basemap: basemap,
+            packBBox: packBBox,
+            overviewBasemap: overviewBasemap,
+            theme: theme,
+            relief: false
+        ) else {
+            return nil
+        }
+        let tempStyleURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("traverse-timelapse-base-style-\(UUID().uuidString).json")
+        guard (try? Data(styleJson.utf8).write(to: tempStyleURL, options: .atomic)) != nil else {
+            return nil
+        }
+        let size = CGSize(width: cameraFrame.widthPx, height: cameraFrame.heightPx)
+        let camera = MLNMapCamera(
+            lookingAtCenter: CLLocationCoordinate2D(latitude: cameraFrame.centerLatDeg, longitude: cameraFrame.centerLonDeg),
+            altitude: MLNAltitudeForZoomLevel(cameraFrame.zoom, 0.0, cameraFrame.centerLatDeg, size),
+            pitch: 0.0,
+            heading: 0.0
+        )
+        let options = MLNMapSnapshotOptions(styleURL: tempStyleURL, camera: camera, size: size)
+        options.zoomLevel = cameraFrame.zoom
+        options.scale = 1.0
+        options.showsLogo = false
+
+        let snapshotter = MLNMapSnapshotter(options: options)
+        return await withCheckedContinuation { continuation in
+            snapshotter.start { snapshot, _ in
+                _ = snapshotter
+                try? FileManager.default.removeItem(at: tempStyleURL)
+                continuation.resume(returning: snapshot?.image.cgImage)
+            }
+        }
+    }
+}
+#endif

@@ -350,6 +350,15 @@ public enum Cartography35PatternAtlas {
         }
     }
 
+    public static func nativeDemPalette(for theme: TvTheme) -> NativeDemPalette {
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return .sunlight
+        case .obsidian: return .obsidian
+        case .alpine: return .alpine
+        case .alabaster: return .alabaster
+        }
+    }
+
     public static func demPalette(for theme: TvTheme) -> tv_fog_dem_palette_t {
         switch resolvedAtmospherePalette(for: theme) {
         case .sunlight: return TV_FOG_DEM_PALETTE_SUNLIGHT
@@ -709,12 +718,14 @@ public enum Cartography35DemReliefCache {
     }
 
     /// Loads cached 3D Maquette DEM relief artifacts from `<packDir>` or builds them off-MainActor via C++20 `tv_fog_dem_build_relief_v2`.
+    /// Uses `nativeCore.batchResolveFogCells` + `nativeCore.buildDemReliefV2` when available (1 batch H3 call, 0 per-cell FFI loops).
     /// Returns `nil` cleanly on Sunlight HUD, missing `hex_index.bin.zst`, or completely flat packs.
     public static func loadOrBuild(
         packDirectory: URL,
         packBBox: RegionPackCatalogBBox,
         theme: TvTheme,
-        demProvider: RegionPackDemProvider
+        demProvider: RegionPackDemProvider,
+        nativeCore: (any NativeCoreBridging)? = nil
     ) -> Cartography35DemReliefDescriptor? {
         guard theme.mode != .sunlightHud else { return nil }
         let packId = packDirectory.lastPathComponent
@@ -754,16 +765,73 @@ public enum Cartography35DemReliefCache {
             return nil
         }
 
-        var samples: [tv_fog_dem_sample_t] = []
-        samples.reserveCapacity(snapshot.count)
+        var validIds: [UInt64] = []
+        var validElevs: [Int16] = []
+        validIds.reserveCapacity(snapshot.count)
+        validElevs.reserveCapacity(snapshot.count)
         for i in 0..<snapshot.count {
             let elev = snapshot.elevationsMeters[i]
             guard RideableHexSnapshot.isValidElevationMeters(elev) else { continue }
-            guard let center = H3CellGeometry.cellToLatLng(snapshot.sortedH3Ids[i]) else { continue }
+            validIds.append(snapshot.sortedH3Ids[i])
+            validElevs.append(elev)
+        }
+        guard !validIds.isEmpty else { return nil }
+
+        if let nativeCore,
+           let batchResolved = try? nativeCore.batchResolveFogCells(validIds),
+           batchResolved.count == validIds.count {
+            var bridgeSamples: [NativeDemSample] = []
+            bridgeSamples.reserveCapacity(batchResolved.count)
+            for idx in 0..<batchResolved.count {
+                bridgeSamples.append(NativeDemSample(
+                    latDeg: batchResolved[idx].centerLat,
+                    lonDeg: batchResolved[idx].centerLon,
+                    elevationMeters: validElevs[idx]
+                ))
+            }
+            let opts = NativeDemReliefV2Options(
+                minLat: packBBox.minLat,
+                maxLat: packBBox.maxLat,
+                minLon: packBBox.minLon,
+                maxLon: packBBox.maxLon,
+                maxDimensionPx: defaultMaxDimensionPx,
+                minorStepMeters: defaultMinorStepMeters,
+                majorStepMeters: defaultMajorStepMeters,
+                palette: Cartography35PatternAtlas.nativeDemPalette(for: theme),
+                terraceBandCount: defaultTerraceBandCount,
+                terraceMaxDimensionPx: defaultTerraceMaxDimPx,
+                terraceStepHeightMeters: defaultTerraceStepHeightMeters,
+                minElevationStepMeters: defaultMinElevationStepMeters
+            )
+            if let output = try? nativeCore.buildDemReliefV2(samples: bridgeSamples, options: opts),
+               output.width > 0,
+               output.height > 0,
+               output.rgbaPixels.count == output.width * output.height * 4,
+               let descriptor = persistDemReliefArtifacts(
+                   straightRgba: Array(output.rgbaPixels),
+                   width: output.width,
+                   height: output.height,
+                   terracesGeoJson: output.terracesGeoJson,
+                   contoursGeoJson: output.contoursGeoJson,
+                   terraceBandCount: output.terraceBandCount,
+                   packDirectory: packDirectory,
+                   packBBox: packBBox,
+                   presetKey: presetKey,
+                   hexSize: hexSize,
+                   hexMtime: hexMtime
+               ) {
+                return descriptor
+            }
+        }
+
+        var samples: [tv_fog_dem_sample_t] = []
+        samples.reserveCapacity(validIds.count)
+        for i in 0..<validIds.count {
+            guard let center = H3CellGeometry.cellToLatLng(validIds[i]) else { continue }
             samples.append(tv_fog_dem_sample_t(
                 lat_deg: center.latDeg,
                 lon_deg: center.lonDeg,
-                elevation_m: elev,
+                elevation_m: validElevs[i],
                 reserved: 0
             ))
         }
@@ -776,6 +844,70 @@ public enum Cartography35DemReliefCache {
             theme: theme,
             hexSize: hexSize,
             hexMtime: hexMtime
+        )
+    }
+
+    private static func persistDemReliefArtifacts(
+        straightRgba: [UInt8],
+        width: Int,
+        height: Int,
+        terracesGeoJson: String,
+        contoursGeoJson: String,
+        terraceBandCount: Int,
+        packDirectory: URL,
+        packBBox: RegionPackCatalogBBox,
+        presetKey: String,
+        hexSize: UInt64,
+        hexMtime: Int64
+    ) -> Cartography35DemReliefDescriptor? {
+        guard let pngData = Cartography35RgbaConverter.encodePngFromStraightRgba(
+            straightRgba,
+            width: width,
+            height: height
+        ) else {
+            return nil
+        }
+        let packId = packDirectory.lastPathComponent
+        let emptyCollection = Data("{\"type\":\"FeatureCollection\",\"features\":[]}".utf8)
+        let terracesData = terracesGeoJson.isEmpty ? emptyCollection : Data(terracesGeoJson.utf8)
+        let contoursData = contoursGeoJson.isEmpty ? emptyCollection : Data(contoursGeoJson.utf8)
+
+        let pngURL = hillshadeURL(in: packDirectory, presetKey: presetKey)
+        let terrURL = terracesURL(in: packDirectory)
+        let contURL = contoursURL(in: packDirectory)
+        let metaFile = metaURL(in: packDirectory, presetKey: presetKey)
+
+        do {
+            try pngData.write(to: pngURL, options: .atomic)
+            try terracesData.write(to: terrURL, options: .atomic)
+            try contoursData.write(to: contURL, options: .atomic)
+            if hexSize > 0 {
+                let meta = CacheMeta(
+                    version: cacheVersion,
+                    hexIndexSize: hexSize,
+                    hexIndexMtime: hexMtime,
+                    terraceBandCount: terraceBandCount
+                )
+                let encodedMeta = try JSONEncoder().encode(meta)
+                try encodedMeta.write(to: metaFile, options: .atomic)
+            }
+            for var url in [pngURL, terrURL, contURL, metaFile] {
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try? url.setResourceValues(values)
+            }
+        } catch {
+            return nil
+        }
+
+        return Cartography35DemReliefDescriptor(
+            packId: packId,
+            presetKey: presetKey,
+            bbox: packBBox,
+            hillshadeImageURL: pngURL,
+            terracesGeoJsonURL: terrURL,
+            contoursGeoJsonURL: contURL,
+            terraceBandCount: terraceBandCount
         )
     }
 

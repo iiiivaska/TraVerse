@@ -63,17 +63,27 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
         let deleteSchedulesAfter = try store1.listMaintenanceSchedulesSync(bikeId: bikeDeleteId)
         XCTAssertEqual(deleteSchedulesAfter.count, 0)
 
-        // Export v2 backup entries and verify manifest formatVersion == 2 + maintenance_schedules.json
-        let v2Entries = try store1.exportBackupEntriesSync(exportedAtMs: 1_760_000_100_000)
-        XCTAssertNotNil(v2Entries["maintenance_schedules.json"])
+        // Export v4 backup entries and verify manifest formatVersion == 4 + maintenance_schedules.json
+        let v4Entries = try store1.exportBackupEntriesSync(exportedAtMs: 1_760_000_100_000)
+        XCTAssertNotNil(v4Entries["maintenance_schedules.json"])
         let manifestObj = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(XCTUnwrap(v2Entries["manifest.json"]).utf8)) as? [String: Any]
+            JSONSerialization.jsonObject(with: Data(XCTUnwrap(v4Entries["manifest.json"]).utf8)) as? [String: Any]
         )
-        XCTAssertEqual(manifestObj["formatVersion"] as? Int, 2)
+        XCTAssertEqual(manifestObj["formatVersion"] as? Int, 4)
         XCTAssertEqual(manifestObj["maintenanceScheduleCount"] as? Int, 2)
         XCTAssertEqual(manifestObj["includesHealthKitData"] as? Bool, false)
 
-        // Restore v2 backup into fresh DB and verify signed chain/pads wear survives 100%
+        // Restore legacy v2 backup into fresh DB and verify signed chain/pads wear survives 100%
+        var v2Entries = v4Entries
+        v2Entries.removeValue(forKey: "saved_routes.json")
+        v2Entries.removeValue(forKey: "maintenance_schedule_meta.json")
+        v2Entries.removeValue(forKey: "maintenance_history.json")
+        var v2Manifest = manifestObj
+        v2Manifest["formatVersion"] = 2
+        v2Entries["manifest.json"] = String(
+            decoding: try JSONSerialization.data(withJSONObject: v2Manifest, options: [.sortedKeys]),
+            as: UTF8.self
+        )
         let store2 = try SqliteAtlasMainStore(mainSqliteURL: dir2.appendingPathComponent("main.sqlite"))
         defer { store2.close() }
         _ = try store2.restoreBackupEntriesSync(v2Entries)

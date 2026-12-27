@@ -598,6 +598,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     public var timeline: AtlasTimeLapseTimeline
     public var focusRideTitle: String?
     public var focusTrackSegments: [PersistedTrackSegment]
+    public var videoExportState: TimeLapseVideoExportState
     public var statusMessage: String?
     public var errorMessage: String?
 
@@ -638,6 +639,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         timeline: AtlasTimeLapseTimeline = .empty,
         focusRideTitle: String? = nil,
         focusTrackSegments: [PersistedTrackSegment] = [],
+        videoExportState: TimeLapseVideoExportState = .idle,
         statusMessage: String? = nil,
         errorMessage: String? = nil
     ) {
@@ -654,6 +656,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         self.timeline = timeline
         self.focusRideTitle = focusRideTitle
         self.focusTrackSegments = focusTrackSegments
+        self.videoExportState = videoExportState
         self.statusMessage = statusMessage
         self.errorMessage = errorMessage
     }
@@ -714,6 +717,134 @@ private struct TimeLapsePeriodFilterBar: View {
     }
 }
 
+public struct TimeLapseVideoExportBarView: View {
+    @Environment(\.tvTheme) private var theme
+    let exportState: TimeLapseVideoExportState
+    let onExportPostcard: () -> Void
+    let onStartVideoExport: () -> Void
+    let onCancelVideoExport: () -> Void
+
+    public init(
+        exportState: TimeLapseVideoExportState,
+        onExportPostcard: @escaping () -> Void,
+        onStartVideoExport: @escaping () -> Void,
+        onCancelVideoExport: @escaping () -> Void
+    ) {
+        self.exportState = exportState
+        self.onExportPostcard = onExportPostcard
+        self.onStartVideoExport = onStartVideoExport
+        self.onCancelVideoExport = onCancelVideoExport
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let barHeight = theme.metrics.touchMin + theme.metrics.spacingXs
+        let barRadius = theme.metrics.radiusMd + sizing.borderStrong
+        let buttonGap = theme.metrics.spacingSm + sizing.borderStrong
+        let barShape = RoundedRectangle(cornerRadius: barRadius, style: .continuous)
+
+        if exportState.isInProgress {
+            let progressPct = exportState.progressPercent
+            let progressFraction = CGFloat(min(max(Double(progressPct) / 100.0, 0.0), 1.0))
+            let labelText = progressPct > 0 ? "Готовим видео… \(progressPct)%" : "Готовим видео…"
+
+            ZStack(alignment: .bottomLeading) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        theme.colors.surfaceElevated
+                        theme.colors.accentPrimaryTint
+                            .frame(width: geo.size.width * progressFraction)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        Rectangle()
+                            .fill(theme.colors.accentPrimary)
+                            .frame(width: geo.size.width * progressFraction, height: sizing.borderStrong)
+                    }
+                }
+
+                HStack(spacing: theme.metrics.spacingSm) {
+                    Text(labelText)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button {
+                        TvHaptics.trigger(.lightImpact)
+                        onCancelVideoExport()
+                    } label: {
+                        Text("Отмена")
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.colors.inkSecondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, theme.metrics.spacingSm)
+                            .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Отменить экспорт видео")
+                }
+                .padding(.horizontal, theme.metrics.spacingMd)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, minHeight: barHeight, maxHeight: barHeight)
+            .clipShape(barShape)
+        } else {
+            GeometryReader { geo in
+                let totalW = max(0, geo.size.width - buttonGap)
+                let leftW = totalW * (1.0 / 2.25)
+                let rightW = totalW * (1.25 / 2.25)
+
+                HStack(spacing: buttonGap) {
+                    Button {
+                        TvHaptics.trigger(.lightImpact)
+                        onExportPostcard()
+                    } label: {
+                        HStack(spacing: theme.metrics.spacingXs) {
+                            Image(systemName: "photo")
+                                .font(theme.typography.symbolFont(size: theme.metrics.spacingMd + sizing.borderStrong, weight: .semibold))
+                                .foregroundStyle(theme.colors.inkPrimary)
+                            Text("Открытка")
+                                .tvTextStyle(theme.typography.buttonLabel)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(width: leftW, height: barHeight)
+                        .background(theme.colors.surfaceElevated, in: barShape)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Поделиться открыткой 9:16")
+
+                    Button {
+                        TvHaptics.trigger(.mediumImpact)
+                        onStartVideoExport()
+                    } label: {
+                        HStack(spacing: theme.metrics.spacingXs) {
+                            Image(systemName: "film")
+                                .font(theme.typography.symbolFont(size: theme.metrics.spacingMd + sizing.borderStrong, weight: .semibold))
+                                .foregroundStyle(theme.colors.inkOnAccent)
+                            Text("Видео 9:16")
+                                .tvTextStyle(theme.typography.buttonLabel)
+                                .foregroundStyle(theme.colors.inkOnAccent)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(width: rightW, height: barHeight)
+                        .background(theme.colors.accentPrimary, in: barShape)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Экспортировать видео 9:16")
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: barHeight, maxHeight: barHeight)
+        }
+    }
+}
+
 public struct AtlasTimeLapseView: View {
     @Environment(\.tvTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -739,7 +870,6 @@ public struct AtlasTimeLapseView: View {
         let dateText = keyframe?.dateLabelRu ?? "Таймлапс"
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let dockRadius = theme.metrics.radiusXl
-        let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         ZStack(alignment: .bottom) {
             AtlasTimeLapseMapCanvas(
@@ -952,20 +1082,16 @@ public struct AtlasTimeLapseView: View {
                         TvToast(message: statusMessage, tone: .success)
                     }
 
-                    Button {
-                        TvHaptics.trigger(.lightImpact)
-                        shareEraPostcard()
-                    } label: {
-                        HStack(spacing: theme.metrics.spacingSm) {
-                            TvIconView(.share, size: theme.metrics.spacingLg, color: theme.colors.inkOnAccent, weight: .semibold)
-                            Text("Поделиться открыткой 9:16")
-                                .tvTextStyle(theme.typography.buttonLabel)
-                                .foregroundStyle(theme.colors.inkOnAccent)
+                    TimeLapseVideoExportBarView(
+                        exportState: tl.videoExportState,
+                        onExportPostcard: { shareEraPostcard() },
+                        onStartVideoExport: {
+                            store.startTimeLapseVideoExport(theme: theme)
+                        },
+                        onCancelVideoExport: {
+                            store.cancelTimeLapseVideoExport()
                         }
-                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
-                        .background(theme.colors.accentPrimary, in: ctaShape)
-                    }
-                    .buttonStyle(.plain)
+                    )
                 }
             }
             .padding(theme.metrics.spacingLg)
@@ -983,6 +1109,14 @@ public struct AtlasTimeLapseView: View {
         }
         .onDisappear {
             store.stopTimeLapsePlayback()
+            store.cancelTimeLapseVideoExport()
+        }
+        .onChange(of: store.timeLapse.videoExportState) { newState in
+            if case .ready(let outputURL) = newState {
+                TvHaptics.trigger(.success)
+                shareItem = TimeLapseShareItem(fileURL: outputURL)
+                store.consumeReadyTimeLapseVideoExport()
+            }
         }
         #if canImport(UIKit)
         .sheet(item: $shareItem) { item in

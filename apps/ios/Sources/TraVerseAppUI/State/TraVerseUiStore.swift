@@ -111,6 +111,7 @@ public final class TraVerseUiStore: ObservableObject {
     public var onDeletePrivacyZone: (@MainActor (String) -> Bool)?
     public var onSearchOfflineGazetteer: ((_ query: String, _ cameraCenter: RedactedGeoPoint?) -> [GazetteerSearchResult])?
     public var onEnsureGazetteerReady: (@Sendable () async -> Bool)?
+    public var onLoadGazetteerMacroEntries: (() -> [GazetteerEntry])?
     public var onSaveSavedRoute: ((_ record: SavedRouteRecord, _ originSource: String) throws -> Void)?
     public var onListSavedRoutes: ((_ regionPackId: String?) throws -> [SavedRouteRecord])?
     public var onSetSavedRouteFavorite: ((_ id: String, _ isFavorite: Bool) throws -> Bool)?
@@ -122,6 +123,14 @@ public final class TraVerseUiStore: ObservableObject {
     public var onLoadRideSilhouettes: (@Sendable () async throws -> [String: [NormalizedSilhouettePoint]])?
     public var onSetAutoPauseEnabled: ((_ enabled: Bool) -> Void)?
     public var onSelectActiveGarageBike: ((_ bikeId: String?) -> Void)?
+    public var onLoadSmartGarageForBike: ((_ bikeId: String) -> (schedules: [PersistedMaintenanceSchedule], meta: [PersistedMaintenanceScheduleMeta], history: [PersistedMaintenanceHistoryEntry], backupEligibleOdometerMeters: Double))?
+    public var onAddCustomMaintenanceComponent: ((_ bikeId: String, _ preset: MaintenanceComponentPreset, _ title: String, _ intervalKm: Int?, _ intervalDays: Int?, _ alreadyUsedKm: Double, _ alreadyElapsedDays: Int, _ notes: String?) -> Bool)?
+    public var onRecordComponentServiced: ((_ bikeId: String, _ scheduleId: String, _ notes: String?) -> MaintenanceServiceUndoState?)?
+    public var onUndoMaintenanceService: ((_ undoState: MaintenanceServiceUndoState) -> Bool)?
+    public var onDeleteMaintenanceComponent: ((_ scheduleId: String) -> Bool)?
+    public var onUpdateMaintenanceHistoryNote: ((_ entryId: String, _ notes: String?) -> Bool)?
+    public var onDeleteMaintenanceHistoryEntry: ((_ entryId: String) -> Bool)?
+    public var onStampMaintenanceAlertCycleTokens: ((_ tokensByScheduleId: [String: String]) -> Void)?
     @Published public var rideTrackSilhouettes: [String: [NormalizedSilhouettePoint]] = [:]
     private struct RideDetailSegmentScrubberEntry {
         let scrubber: ElevationProfileScrubber
@@ -186,6 +195,7 @@ public final class TraVerseUiStore: ObservableObject {
     private var lastMaintenanceUndoSnapshot: (bikeId: String, component: BikeMaintenanceFocus, previousOffset: Double)?
     private var timeLapseLoadTask: Task<Void, Never>?
     private var timeLapsePlaybackTask: Task<Void, Never>?
+    private var timeLapseVideoExportTask: Task<Void, Never>?
     private var timeLapseFocusRideId: String?
     private var cachedShareSafeHexTimeline: [PersistedTimedHexUnlock] = []
     private var cachedPersonalHexTimeline: [PersistedTimedHexUnlock] = []
@@ -214,6 +224,7 @@ public final class TraVerseUiStore: ObservableObject {
         maintenanceUndoTask?.cancel()
         timeLapseLoadTask?.cancel()
         timeLapsePlaybackTask?.cancel()
+        timeLapseVideoExportTask?.cancel()
         managedPackDownloadTask?.cancel()
         manualRouteTask?.cancel()
         exactRouteDebounceTask?.cancel()
@@ -3225,24 +3236,11 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.selectedBikeId = bikeGarage.selectedBikeId ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })?.id ?? bikeGarage.bikes.first?.id
         postRide.cityPercentBeforeTenths = rideStartCityPercentTenths
         postRide.postcardThemePreset = resolvedTheme.preset
-        if let activeBike = bikeGarage.bikes.first(where: { $0.id == postRide.selectedBikeId }) {
-            let chainFraction = activeBike.bike.chainKmLimit > 0
-                ? Double(activeBike.chainKmCurrent) / activeBike.bike.chainKmLimit
-                : 0.0
-            let padsFraction = activeBike.bike.padsKmLimit > 0
-                ? Double(activeBike.padsKmCurrent) / activeBike.bike.padsKmLimit
-                : 0.0
-            let chainOverdue = chainFraction >= 1.0
-            let padsOverdue = padsFraction >= 1.0
-            if chainOverdue && padsOverdue {
-                postRide.overdueMaintenanceMessage = "Пора смазать цепь и проверить колодки · \(activeBike.bike.name)"
-            } else if chainOverdue {
-                postRide.overdueMaintenanceMessage = "Пора смазать цепь · \(activeBike.bike.name)"
-            } else if padsOverdue {
-                postRide.overdueMaintenanceMessage = "Пора проверить колодки · \(activeBike.bike.name)"
-            } else {
-                postRide.overdueMaintenanceMessage = nil
-            }
+        if let selectedBikeId = postRide.selectedBikeId {
+            postRide.overdueMaintenanceMessage = evaluateProactiveMaintenanceAlertIfAllowed(
+                forBikeId: selectedBikeId,
+                stampTokens: true
+            )
         } else {
             postRide.overdueMaintenanceMessage = nil
         }
@@ -4554,7 +4552,323 @@ public final class TraVerseUiStore: ObservableObject {
         bikeGarage.chainKmLimit = max(1, Int(item.bike.chainKmLimit.rounded()))
         bikeGarage.padsKmCurrent = item.padsKmCurrent
         bikeGarage.padsKmLimit = max(1, Int(item.bike.padsKmLimit.rounded()))
+        refreshSelectedBikeSmartGarage()
         syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
+    }
+
+    // MARK: - Smart Garage 2.2 (7 Presets, Remaining-Life Scale 100% -> 0%, History, 5s Undo, Proactive Post-Ride Alert)
+
+    public func refreshSelectedBikeSmartGarage() {
+        guard let selectedId = bikeGarage.selectedBikeId,
+              let item = bikeGarage.bikes.first(where: { $0.id == selectedId }) else {
+            bikeGarage.componentStatuses = []
+            bikeGarage.maintenanceHistory = []
+            return
+        }
+        if let loader = onLoadSmartGarageForBike {
+            let data = loader(selectedId)
+            let metaBySchedule = Dictionary(uniqueKeysWithValues: data.meta.map { ($0.scheduleId, $0) })
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+            let evaluated = data.schedules.map { sched in
+                SmartGarage22Evaluator.evaluateComponent(
+                    schedule: sched,
+                    meta: metaBySchedule[sched.id],
+                    backupEligibleBikeOdometerMeters: data.backupEligibleOdometerMeters,
+                    nowEpochMs: nowMs
+                )
+            }
+            bikeGarage.componentStatuses = evaluated
+            bikeGarage.maintenanceHistory = data.history
+            sync3DHighlightWearFromStatuses(evaluated)
+        } else {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+            let chainSched = PersistedMaintenanceSchedule(
+                id: "\(selectedId)-chain",
+                bikeId: selectedId,
+                componentName: PersistedMaintenanceSchedule.chainComponentName,
+                intervalMeters: item.bike.chainKmLimit * 1_000.0,
+                lastServicedAtMs: nowMs,
+                lastServicedOdometerMeters: item.bike.chainKmOffset * 1_000.0
+            )
+            let padsSched = PersistedMaintenanceSchedule(
+                id: "\(selectedId)-pads",
+                bikeId: selectedId,
+                componentName: PersistedMaintenanceSchedule.padsComponentName,
+                intervalMeters: item.bike.padsKmLimit * 1_000.0,
+                lastServicedAtMs: nowMs,
+                lastServicedOdometerMeters: item.bike.padsKmOffset * 1_000.0
+            )
+            let chainStatus = SmartGarage22Evaluator.evaluateComponent(
+                schedule: chainSched,
+                meta: PersistedMaintenanceScheduleMeta(scheduleId: chainSched.id, presetKind: MaintenanceComponentPreset.chain.rawValue),
+                backupEligibleBikeOdometerMeters: item.totalDistanceMeters,
+                nowEpochMs: nowMs
+            )
+            let padsStatus = SmartGarage22Evaluator.evaluateComponent(
+                schedule: padsSched,
+                meta: PersistedMaintenanceScheduleMeta(scheduleId: padsSched.id, presetKind: MaintenanceComponentPreset.brakePads.rawValue),
+                backupEligibleBikeOdometerMeters: item.totalDistanceMeters,
+                nowEpochMs: nowMs
+            )
+            let customExisting = bikeGarage.componentStatuses.filter {
+                $0.schedule.bikeId == selectedId && $0.schedule.id != chainSched.id && $0.schedule.id != padsSched.id
+            }
+            bikeGarage.componentStatuses = [chainStatus, padsStatus] + customExisting
+        }
+    }
+
+    private func sync3DHighlightWearFromStatuses(_ statuses: [SmartGarageComponentStatus]) {
+        if let chain = statuses.first(where: { $0.preset == .chain }) {
+            let limitKm = max(1, Int(((chain.schedule.intervalMeters ?? 300_000.0) / 1_000.0).rounded()))
+            bikeGarage.chainKmLimit = limitKm
+            bikeGarage.chainKmCurrent = max(0, Int((chain.effectiveDistanceSinceServiceMeters / 1_000.0).rounded()))
+        }
+        if let pads = statuses.first(where: { $0.preset == .brakePads }) {
+            let limitKm = max(1, Int(((pads.schedule.intervalMeters ?? 1_500_000.0) / 1_000.0).rounded()))
+            bikeGarage.padsKmLimit = limitKm
+            bikeGarage.padsKmCurrent = max(0, Int((pads.effectiveDistanceSinceServiceMeters / 1_000.0).rounded()))
+        }
+    }
+
+    @discardableResult
+    public func addCustomMaintenanceComponent(
+        preset: MaintenanceComponentPreset,
+        title: String,
+        intervalKm: Int?,
+        intervalDays: Int?,
+        alreadyUsedKm: Double = 0.0,
+        alreadyElapsedDays: Int = 0,
+        notes: String? = nil
+    ) -> Bool {
+        guard let selectedId = bikeGarage.selectedBikeId else { return false }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = trimmed.isEmpty ? preset.fullDefaultTitleRu : trimmed
+        if let saver = onAddCustomMaintenanceComponent {
+            let ok = saver(selectedId, preset, resolvedTitle, intervalKm, intervalDays, alreadyUsedKm, alreadyElapsedDays, notes)
+            if ok {
+                refreshSelectedBikeSmartGarage()
+            }
+            return ok
+        }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let odo = bikeGarage.bikes.first(where: { $0.id == selectedId })?.totalDistanceMeters ?? 0.0
+        let sched = PersistedMaintenanceSchedule(
+            id: TraVerseUuidV7Generator.generate(),
+            bikeId: selectedId,
+            componentName: resolvedTitle,
+            intervalMeters: intervalKm.map { Double($0) * 1_000.0 },
+            intervalDays: intervalDays,
+            lastServicedAtMs: max(0, nowMs - Int64(max(0, alreadyElapsedDays)) * SmartGarage22Evaluator.millisPerDay),
+            lastServicedOdometerMeters: odo - max(0.0, alreadyUsedKm) * 1_000.0
+        )
+        let meta = PersistedMaintenanceScheduleMeta(scheduleId: sched.id, presetKind: preset.rawValue, notes: notes, createdAtMs: nowMs)
+        let status = SmartGarage22Evaluator.evaluateComponent(schedule: sched, meta: meta, backupEligibleBikeOdometerMeters: odo, nowEpochMs: nowMs)
+        bikeGarage.componentStatuses.append(status)
+        return true
+    }
+
+    public func recordComponentServiced(scheduleId: String, notes: String? = nil) {
+        guard let selectedId = bikeGarage.selectedBikeId else { return }
+        if let recorder = onRecordComponentServiced,
+           let undoState = recorder(selectedId, scheduleId, notes) {
+            refreshSelectedBikeSmartGarage()
+            armSmartGarageUndo(undoState)
+            TvHaptics.trigger(.success)
+            return
+        }
+        guard let idx = bikeGarage.componentStatuses.firstIndex(where: { $0.schedule.id == scheduleId }) else { return }
+        let existing = bikeGarage.componentStatuses[idx]
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let odo = bikeGarage.bikes.first(where: { $0.id == selectedId })?.totalDistanceMeters ?? 0.0
+        let entry = PersistedMaintenanceHistoryEntry(
+            id: TraVerseUuidV7Generator.generate(),
+            bikeId: selectedId,
+            scheduleId: scheduleId,
+            componentName: SmartGarage22Evaluator.displayComponentName(existing.schedule.componentName, preset: existing.preset),
+            presetKind: existing.preset.rawValue,
+            actionLabel: existing.actionVerbRu,
+            servicedAtMs: nowMs,
+            odometerMeters: odo,
+            notes: notes
+        )
+        let resetSched = PersistedMaintenanceSchedule(
+            id: existing.schedule.id,
+            bikeId: existing.schedule.bikeId,
+            componentName: existing.schedule.componentName,
+            intervalMeters: existing.schedule.intervalMeters,
+            intervalDays: existing.schedule.intervalDays,
+            lastServicedAtMs: nowMs,
+            lastServicedOdometerMeters: odo
+        )
+        let resetStatus = SmartGarage22Evaluator.evaluateComponent(
+            schedule: resetSched,
+            meta: PersistedMaintenanceScheduleMeta(scheduleId: resetSched.id, presetKind: existing.preset.rawValue, notes: existing.notes),
+            backupEligibleBikeOdometerMeters: odo,
+            nowEpochMs: nowMs
+        )
+        bikeGarage.componentStatuses[idx] = resetStatus
+        bikeGarage.maintenanceHistory.insert(entry, at: 0)
+        sync3DHighlightWearFromStatuses(bikeGarage.componentStatuses)
+        armSmartGarageUndo(
+            MaintenanceServiceUndoState(
+                historyEntryId: entry.id,
+                bikeId: selectedId,
+                scheduleId: scheduleId,
+                componentName: entry.componentName,
+                previousServicedAtMs: existing.schedule.lastServicedAtMs,
+                previousServicedOdometerMeters: existing.schedule.lastServicedOdometerMeters,
+                previousAlertCycleToken: existing.lastAlertedCycleToken
+            )
+        )
+        TvHaptics.trigger(.success)
+    }
+
+    private func armSmartGarageUndo(_ undoState: MaintenanceServiceUndoState) {
+        lastMaintenanceUndoSnapshot = nil
+        bikeGarage.pendingUndoState = undoState
+        bikeGarage.pendingMaintenanceUndoMessage = undoState.messageRu
+        maintenanceUndoTask?.cancel()
+        maintenanceUndoTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.bikeGarage.pendingUndoState = nil
+            self.bikeGarage.pendingMaintenanceUndoMessage = nil
+        }
+    }
+
+    public func openNoteEditorForPendingUndo() {
+        guard let undoState = bikeGarage.pendingUndoState,
+              let entry = bikeGarage.maintenanceHistory.first(where: { $0.id == undoState.historyEntryId }) else {
+            return
+        }
+        maintenanceUndoTask?.cancel()
+        bikeGarage.editingHistoryEntryForNote = entry
+    }
+
+    @discardableResult
+    public func deleteMaintenanceComponent(scheduleId: String) -> Bool {
+        if let deleter = onDeleteMaintenanceComponent {
+            let deleted = deleter(scheduleId)
+            if deleted {
+                refreshSelectedBikeSmartGarage()
+            }
+            return deleted
+        }
+        let before = bikeGarage.componentStatuses.count
+        bikeGarage.componentStatuses.removeAll { $0.schedule.id == scheduleId }
+        return bikeGarage.componentStatuses.count < before
+    }
+
+    @discardableResult
+    public func updateMaintenanceHistoryNote(entryId: String, notes: String?) -> Bool {
+        let cleaned = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effective = (cleaned?.isEmpty == true) ? nil : cleaned
+        if let updater = onUpdateMaintenanceHistoryNote {
+            let ok = updater(entryId, effective)
+            if ok {
+                refreshSelectedBikeSmartGarage()
+            }
+            return ok
+        }
+        guard let idx = bikeGarage.maintenanceHistory.firstIndex(where: { $0.id == entryId }) else { return false }
+        let cur = bikeGarage.maintenanceHistory[idx]
+        bikeGarage.maintenanceHistory[idx] = PersistedMaintenanceHistoryEntry(
+            id: cur.id,
+            bikeId: cur.bikeId,
+            scheduleId: cur.scheduleId,
+            componentName: cur.componentName,
+            presetKind: cur.presetKind,
+            actionLabel: cur.actionLabel,
+            servicedAtMs: cur.servicedAtMs,
+            odometerMeters: cur.odometerMeters,
+            notes: effective
+        )
+        return true
+    }
+
+    @discardableResult
+    public func deleteMaintenanceHistoryEntry(entryId: String) -> Bool {
+        if let deleter = onDeleteMaintenanceHistoryEntry {
+            let ok = deleter(entryId)
+            if ok {
+                refreshSelectedBikeSmartGarage()
+            }
+            return ok
+        }
+        let before = bikeGarage.maintenanceHistory.count
+        bikeGarage.maintenanceHistory.removeAll { $0.id == entryId }
+        return bikeGarage.maintenanceHistory.count < before
+    }
+
+    /// Evaluates proactive maintenance alert strictly OFF during active rides, `remainingPercent <= 15%`,
+    /// deduplicated by `cycleToken`.
+    public func evaluateProactiveMaintenanceAlertIfAllowed(
+        forBikeId bikeId: String,
+        stampTokens: Bool = true
+    ) -> String? {
+        guard !activeRide.isRideActive else { return nil }
+        let statuses: [SmartGarageComponentStatus]
+        if let loader = onLoadSmartGarageForBike {
+            let data = loader(bikeId)
+            let metaBySchedule = Dictionary(uniqueKeysWithValues: data.meta.map { ($0.scheduleId, $0) })
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+            statuses = data.schedules.map { sched in
+                SmartGarage22Evaluator.evaluateComponent(
+                    schedule: sched,
+                    meta: metaBySchedule[sched.id],
+                    backupEligibleBikeOdometerMeters: data.backupEligibleOdometerMeters,
+                    nowEpochMs: nowMs
+                )
+            }
+        } else if bikeGarage.selectedBikeId == bikeId && !bikeGarage.componentStatuses.isEmpty {
+            statuses = bikeGarage.componentStatuses
+        } else if let activeBike = bikeGarage.bikes.first(where: { $0.id == bikeId }) {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+            let chainSched = PersistedMaintenanceSchedule(
+                id: "\(bikeId)-chain",
+                bikeId: bikeId,
+                componentName: PersistedMaintenanceSchedule.chainComponentName,
+                intervalMeters: activeBike.bike.chainKmLimit * 1_000.0,
+                lastServicedAtMs: nowMs,
+                lastServicedOdometerMeters: activeBike.bike.chainKmOffset * 1_000.0
+            )
+            let padsSched = PersistedMaintenanceSchedule(
+                id: "\(bikeId)-pads",
+                bikeId: bikeId,
+                componentName: PersistedMaintenanceSchedule.padsComponentName,
+                intervalMeters: activeBike.bike.padsKmLimit * 1_000.0,
+                lastServicedAtMs: nowMs,
+                lastServicedOdometerMeters: activeBike.bike.padsKmOffset * 1_000.0
+            )
+            statuses = [
+                SmartGarage22Evaluator.evaluateComponent(
+                    schedule: chainSched,
+                    meta: PersistedMaintenanceScheduleMeta(scheduleId: chainSched.id, presetKind: MaintenanceComponentPreset.chain.rawValue),
+                    backupEligibleBikeOdometerMeters: activeBike.totalDistanceMeters,
+                    nowEpochMs: nowMs
+                ),
+                SmartGarage22Evaluator.evaluateComponent(
+                    schedule: padsSched,
+                    meta: PersistedMaintenanceScheduleMeta(scheduleId: padsSched.id, presetKind: MaintenanceComponentPreset.brakePads.rawValue),
+                    backupEligibleBikeOdometerMeters: activeBike.totalDistanceMeters,
+                    nowEpochMs: nowMs
+                ),
+            ]
+        } else {
+            statuses = []
+        }
+
+        guard let eval = SmartGarage22Evaluator.evaluateProactiveAlert(
+            statuses: statuses,
+            isActiveRideInProgress: activeRide.isRideActive,
+            respectCycleTokenDedup: true
+        ) else {
+            return nil
+        }
+        if stampTokens {
+            onStampMaintenanceAlertCycleTokens?(eval.cycleTokensToStamp)
+        }
+        return eval.bannerMessageRu
     }
 
     private func syncManualRouteWithActiveBikeProfile(previousProfile: BikeValhallaProfile) {
@@ -4737,6 +5051,45 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func undoLastMaintenanceReset() {
+        if let undoState = bikeGarage.pendingUndoState {
+            maintenanceUndoTask?.cancel()
+            maintenanceUndoTask = nil
+            bikeGarage.pendingUndoState = nil
+            bikeGarage.pendingMaintenanceUndoMessage = nil
+            if let undoer = onUndoMaintenanceService {
+                _ = undoer(undoState)
+                refreshSelectedBikeSmartGarage()
+            } else {
+                bikeGarage.maintenanceHistory.removeAll { $0.id == undoState.historyEntryId }
+                if let idx = bikeGarage.componentStatuses.firstIndex(where: { $0.schedule.id == undoState.scheduleId }) {
+                    let cur = bikeGarage.componentStatuses[idx]
+                    let odo = bikeGarage.bikes.first(where: { $0.id == undoState.bikeId })?.totalDistanceMeters ?? 0.0
+                    let restoredSched = PersistedMaintenanceSchedule(
+                        id: cur.schedule.id,
+                        bikeId: cur.schedule.bikeId,
+                        componentName: cur.schedule.componentName,
+                        intervalMeters: cur.schedule.intervalMeters,
+                        intervalDays: cur.schedule.intervalDays,
+                        lastServicedAtMs: undoState.previousServicedAtMs,
+                        lastServicedOdometerMeters: undoState.previousServicedOdometerMeters
+                    )
+                    bikeGarage.componentStatuses[idx] = SmartGarage22Evaluator.evaluateComponent(
+                        schedule: restoredSched,
+                        meta: PersistedMaintenanceScheduleMeta(
+                            scheduleId: restoredSched.id,
+                            presetKind: cur.preset.rawValue,
+                            notes: cur.notes,
+                            lastAlertedCycleToken: undoState.previousAlertCycleToken
+                        ),
+                        backupEligibleBikeOdometerMeters: odo
+                    )
+                    sync3DHighlightWearFromStatuses(bikeGarage.componentStatuses)
+                }
+            }
+            bikeGarage.statusMessage = nil
+            TvHaptics.trigger(.lightImpact)
+            return
+        }
         guard let snap = lastMaintenanceUndoSnapshot else { return }
         maintenanceUndoTask?.cancel()
         maintenanceUndoTask = nil
@@ -4903,6 +5256,119 @@ public final class TraVerseUiStore: ObservableObject {
         timeLapsePlaybackTask?.cancel()
         timeLapsePlaybackTask = nil
         timeLapse.isPlaying = false
+    }
+
+    public func startTimeLapseVideoExport(
+        theme: TvTheme,
+        resolution: TimeLapseVideoResolutionPreset = .hd1080p
+    ) {
+        guard !timeLapse.videoExportState.isInProgress else { return }
+        stopTimeLapsePlayback()
+        timeLapse.errorMessage = nil
+        timeLapse.statusMessage = nil
+        timeLapse.videoExportState = .preparing
+
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        let centerResolver: (UInt64) -> RedactedGeoPoint? = { [weak self] hexId in
+            self?.onResolveH3Center?(hexId) ?? H3CellGeometry.cellToLatLng(hexId)
+        }
+        let cityName = RegionPackDisplayNameResolver.localizedName(
+            packId: atlasMap.activePackName,
+            fallback: atlasMap.locationTitle
+        )
+        let planResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes: cachedShareSafeHexTimeline,
+            rideSummaries: rideHistory.allSummaries,
+            activePrivacyZones: activeZones,
+            periodFilter: timeLapse.periodFilter,
+            hexCenterResolver: centerResolver,
+            resolution: resolution,
+            totalRideableHexCount: activeRegionPackTotalHexCount,
+            cityNameRu: cityName
+        )
+
+        let plan: TimeLapseVideoExportPlan
+        switch planResult {
+        case .rejected(let messageRu, _, _):
+            timeLapse.videoExportState = .error(message: messageRu)
+            timeLapse.errorMessage = messageRu
+            return
+        case .ready(let readyPlan):
+            plan = readyPlan
+        }
+
+        let mapProvider = mapViewportProvider as? LiveMapLibreViewportProvider
+        let nativeCore = mapProvider?.attachedNativeCore
+        let gazetteerEntries = onLoadGazetteerMacroEntries?() ?? []
+
+        timeLapseVideoExportTask?.cancel()
+        timeLapseVideoExportTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            #if canImport(MapLibre) && canImport(UIKit)
+            let baseMapImage: CGImage? = await mapProvider?.captureCleanTimeLapseBaseSnapshotAsync(
+                theme: theme,
+                cameraFrame: plan.cameraFrame
+            )
+            #else
+            let baseMapImage: CGImage? = nil
+            #endif
+            guard !Task.isCancelled else {
+                self.timeLapse.videoExportState = .idle
+                return
+            }
+            self.timeLapse.videoExportState = .encoding(progressPercent: 1)
+
+            let exporter = TimeLapseMp4Exporter()
+            let progressHandler: @Sendable (Int) -> Void = { [weak self] pct in
+                Task { @MainActor [weak self] in
+                    guard let self, self.timeLapse.videoExportState.isInProgress else { return }
+                    self.timeLapse.videoExportState = .encoding(progressPercent: pct)
+                }
+            }
+            do {
+                let outputURL = try await Task.detached(priority: .userInitiated) {
+                    try await exporter.exportMp4(
+                        plan: plan,
+                        theme: theme,
+                        baseMapImage: baseMapImage,
+                        gazetteerEntries: gazetteerEntries,
+                        nativeCore: nativeCore,
+                        onProgressPercent: progressHandler
+                    )
+                }.value
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: outputURL)
+                    self.timeLapse.videoExportState = .idle
+                    return
+                }
+                self.timeLapse.errorMessage = nil
+                self.timeLapse.statusMessage = "Видео 9:16 готово к отправке"
+                self.timeLapse.videoExportState = .ready(outputURL: outputURL)
+            } catch TimeLapseMp4ExportError.cancelled {
+                self.timeLapse.videoExportState = .idle
+            } catch is CancellationError {
+                self.timeLapse.videoExportState = .idle
+            } catch {
+                let msg = "Не удалось подготовить видео 9:16."
+                self.timeLapse.videoExportState = .error(message: msg)
+                self.timeLapse.errorMessage = msg
+            }
+            self.timeLapseVideoExportTask = nil
+        }
+    }
+
+    public func cancelTimeLapseVideoExport() {
+        timeLapseVideoExportTask?.cancel()
+        timeLapseVideoExportTask = nil
+        if timeLapse.videoExportState.isInProgress {
+            timeLapse.videoExportState = .idle
+        }
+    }
+
+    public func consumeReadyTimeLapseVideoExport() {
+        if case .ready = timeLapse.videoExportState {
+            timeLapse.videoExportState = .idle
+        }
     }
 
     // INVARIANT: Apple 5.1.3 strict share lock — ALWAYS reads cachedShareSafeHexTimeline (main.sqlite ONLY) + enforces PrivacyZone masking.
