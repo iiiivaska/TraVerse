@@ -122,24 +122,31 @@ void test_size_and_argument_validation() {
                                               buf.data(), buf.size()) == TV_FOG_ERR_INVALID_ARG);
     }
 
-    // struct_size == 0 and nullptr tuning must produce exact v1/default parity
+    // v1 delegates to v2(parallax_layers = 0) for 2D FillLayer compatibility (embedded SE shadow +
+    // un-pre-compensated 2D Obsidian colors), while v2(nullptr) == v2(struct_size=0) == v2(parallax_layers=3).
     std::vector<uint8_t> tile_v1(static_cast<size_t>(64u) * 64u * 4u, 0u);
+    std::vector<uint8_t> tile_v2_2d(tile_v1.size(), 0u);
     std::vector<uint8_t> tile_null(tile_v1.size(), 0u);
     std::vector<uint8_t> tile_zero_sz(tile_v1.size(), 0u);
     std::vector<uint8_t> tile_def(tile_v1.size(), 0u);
+    tv_fog_cloud_tuning_t def_2d = def;
+    def_2d.parallax_layers = 0u;
     tv_fog_cloud_tuning_t zero_sz{};
     zero_sz.struct_size = 0u;
-    CHECK(tv_fog_build_cloud_tile_rgba(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
-                                       tile_v1.data(), tile_v1.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, nullptr,
-                                          tile_null.data(), tile_null.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &zero_sz,
-                                          tile_zero_sz.data(), tile_zero_sz.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &def,
-                                          tile_def.data(), tile_def.size()) == TV_FOG_OK);
-    CHECK(std::memcmp(tile_v1.data(), tile_null.data(), tile_v1.size()) == 0);
-    CHECK(std::memcmp(tile_v1.data(), tile_zero_sz.data(), tile_v1.size()) == 0);
-    CHECK(std::memcmp(tile_v1.data(), tile_def.data(), tile_v1.size()) == 0);
+
+    for (auto p : {TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, TV_FOG_CLOUD_PRESET_MACRO_OBSIDIAN,
+                   TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN}) {
+        CHECK(tv_fog_build_cloud_tile_rgba(64u, 42u, p, tile_v1.data(), tile_v1.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, p, &def_2d, tile_v2_2d.data(), tile_v2_2d.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, p, nullptr, tile_null.data(), tile_null.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, p, &zero_sz, tile_zero_sz.data(), tile_zero_sz.size()) ==
+              TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, p, &def, tile_def.data(), tile_def.size()) == TV_FOG_OK);
+        CHECK(std::memcmp(tile_v1.data(), tile_v2_2d.data(), tile_v1.size()) == 0);
+        CHECK(std::memcmp(tile_null.data(), tile_zero_sz.data(), tile_v1.size()) == 0);
+        CHECK(std::memcmp(tile_null.data(), tile_def.data(), tile_v1.size()) == 0);
+        CHECK(std::memcmp(tile_v1.data(), tile_def.data(), tile_v1.size()) != 0);
+    }
 
     // Invalid cloud sizes (non-POT and not 64-px multiple in [192..1024])
     const uint32_t bad_cloud_sizes[] = {0u, 1u, 8u, 15u, 17u, 24u, 48u, 100u, 127u, 255u, 300u, 513u, 1088u, 2048u};

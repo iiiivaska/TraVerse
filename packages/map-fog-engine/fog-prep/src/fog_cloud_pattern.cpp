@@ -1364,8 +1364,12 @@ TV_FOG_API tv_fog_status_t tv_fog_build_cloud_tile_rgba(
     uint8_t* out_rgba,
     size_t out_rgba_len
 ) {
+    // INVARIANT: Legacy v1 callers render flat 2D FillLayers (no FillExtrusion light mul or
+    // detached z=0 GROUND_SHADOW layer), so pin parallax_layers = 0 for embedded SE shadow
+    // and non-3D-light-compensated Obsidian stops.
     tv_fog_cloud_tuning_t defaults{};
     tv_fog_cloud_tuning_init_default(&defaults);
+    defaults.parallax_layers = 0u;
     return tv_fog_build_cloud_tile_rgba_v2(size_pot, seed, preset, &defaults, out_rgba, out_rgba_len);
 }
 

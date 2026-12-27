@@ -448,6 +448,22 @@ final class MapFogEngineTests: XCTestCase {
         XCTAssertEqual(cloudStatus, TV_FOG_OK)
         XCTAssertTrue(tile.contains(where: { $0 > 0 }))
 
+        var tuning2D = tuning
+        tuning2D.parallax_layers = 0
+        var tile2D = [UInt8](repeating: 0, count: 64 * 64 * 4)
+        let cloud2DStatus = tile2D.withUnsafeMutableBytes { raw in
+            tv_fog_build_cloud_tile_rgba_v2(
+                64,
+                2026,
+                TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
+                &tuning2D,
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                raw.count
+            )
+        }
+        XCTAssertEqual(cloud2DStatus, TV_FOG_OK)
+        XCTAssertEqual(tile, tile2D, "Legacy v1 wrapper must match v2(parallax_layers = 0)")
+
         let crownStatus = tile.withUnsafeMutableBytes { raw in
             tv_fog_build_cloud_tile_rgba_v2(
                 64,

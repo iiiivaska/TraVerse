@@ -585,7 +585,8 @@ _Static_assert(sizeof(tv_fog_cloud_tuning_t) == 64u, "tv_fog_cloud_tuning_t ABI 
 TV_FOG_API void tv_fog_cloud_tuning_init_default(tv_fog_cloud_tuning_t* out_tuning);
 
 /* Generates a strictly periodic T^2 straight-RGBA tile into caller-owned out_rgba using
- * developer tuning parameters (nullptr or struct_size == 0 selects defaults).
+ * developer tuning parameters (nullptr or struct_size == 0 selects defaults with parallax_layers = 3;
+ * GROUND_SHADOW composites SE cast shadow over Design System SSOT Rayleigh ground veil 0.22/0.21/0.38).
  * Cloud presets accept power-of-two sizes in [16, 1024] OR 64-px multiples in [192, 1024]
  * (e.g. coprime 704x704 macro/crown/ground-shadow and 448x448 micro); out_rgba_len >= size_px^2 * 4.
  */
@@ -598,7 +599,9 @@ TV_FOG_API tv_fog_status_t tv_fog_build_cloud_tile_rgba_v2(
     size_t out_rgba_len
 );
 
-/* Legacy v1 wrapper delegating to tv_fog_build_cloud_tile_rgba_v2 with default tuning.
+/* Legacy 2D v1 wrapper delegating to tv_fog_build_cloud_tile_rgba_v2 with default tuning and
+ * parallax_layers = 0 (preserves embedded 135-deg SE cast shadow and non-3D-light-compensated
+ * Obsidian stops for flat FillLayer callers).
  * tv_fog_build_stipple_tile_rgba remains strictly power-of-two in [16, 512].
  */
 TV_FOG_API tv_fog_status_t tv_fog_build_cloud_tile_rgba(
