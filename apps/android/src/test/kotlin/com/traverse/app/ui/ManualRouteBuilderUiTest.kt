@@ -57,17 +57,19 @@ class ManualRouteBuilderUiTest {
         assertNotNull(sources["route"])
 
         val layerIds = root["layers"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }
-        val fogAnchorIdx = layerIds.indexOf("buildings-3d")
+        val buildings3dIdx = layerIds.indexOf("buildings-3d")
         val fillIdx = layerIds.indexOf("manual-hex-fill")
         val strokeIdx = layerIds.indexOf("manual-hex-stroke")
         val routeIdx = layerIds.indexOf("planned-route")
+        val routeXrayIdx = layerIds.indexOf("planned-route-xray")
         val pinsIdx = layerIds.indexOf("manual-hex-pins")
 
-        assertTrue(fogAnchorIdx >= 0)
-        assertTrue(fillIdx > fogAnchorIdx, "manual-hex-fill must stay above fog anchor")
-        assertTrue(strokeIdx > fillIdx, "manual-hex-stroke must stay above fill")
-        assertTrue(routeIdx > strokeIdx, "planned-route must stay above hex polygons")
-        assertTrue(pinsIdx > routeIdx, "manual-hex-pins must stay above route line")
+        assertTrue(buildings3dIdx >= 0)
+        assertTrue(fillIdx >= 0 && fillIdx < buildings3dIdx, "manual-hex-fill must sit grounded below buildings-3d")
+        assertTrue(strokeIdx > fillIdx && strokeIdx < buildings3dIdx, "manual-hex-stroke must stay above fill and below buildings-3d")
+        assertTrue(routeIdx > strokeIdx && routeIdx < buildings3dIdx, "Pass-1 planned-route must stay above hex polygons and below buildings-3d")
+        assertTrue(routeXrayIdx > buildings3dIdx, "Pass-2 planned-route-xray must stay above buildings-3d")
+        assertTrue(pinsIdx > routeXrayIdx, "manual-hex-pins must stay above X-ray route line")
     }
 
     @Test

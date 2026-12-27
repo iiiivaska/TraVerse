@@ -612,7 +612,7 @@ class TraVerse20MapRoutingHudTest {
 
             val light = assertNotNull(root["light"]?.jsonObject, "Style must define directional light")
             assertEquals("map", light["anchor"]!!.jsonPrimitive.content)
-            val expectedLightIntensity = if (theme.mode == TvThemeMode.SunlightHud) 0.0 else 0.38
+            val expectedLightIntensity = if (theme.mode == TvThemeMode.SunlightHud) 0.0 else 0.54
             assertEquals(expectedLightIntensity, light["intensity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(listOf(1.35, 315.0, 38.0), light["position"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! })
             assertEquals(theme.mapFog.lightSunHex, light["color"]!!.jsonPrimitive.content)
@@ -624,7 +624,7 @@ class TraVerse20MapRoutingHudTest {
             // ZERO muddy fog-hint-* overdraw layers
             assertTrue(ids.none { it.startsWith("fog-hint-") }, "All fog-hint-* layers must be removed")
 
-            // Required Cartography 3.5 Z-order: landscape -> botanical -> DEM relief -> sunken water -> 3-tier buildings -> roads & bridge shadows -> facets -> local labels -> 3-layer cloud fog -> mist/bloom/frontier -> macro labels -> routes
+            // Required Cartography 3.5++ Canonical 3D Z-order: landscape -> botanical -> DEM relief -> sunken water -> buildings-2d -> roads/cycleways/bridges -> building-shadow -> manual hex & Pass-1 grounded routes -> facets -> buildings-3d -> local labels -> 4-plane 3D cloud canopy -> mist/bloom/frontier -> macro labels -> Pass-2 X-ray routes -> pins
             val expectedOrder = listOf(
                 "ground",
                 "overview-places",
@@ -647,9 +647,7 @@ class TraVerse20MapRoutingHudTest {
                 "water-shallow-rim",
                 "water-inner-glow",
                 "water-stroke",
-                "building-shadow",
                 "buildings-2d",
-                "buildings-3d",
                 "tunnel-casing",
                 "tunnel-fill",
                 "rail-base",
@@ -669,7 +667,15 @@ class TraVerse20MapRoutingHudTest {
                 "bridge-drop-shadow",
                 "bridge-casing",
                 "bridge-fill",
+                "building-shadow",
+                "manual-hex-fill",
+                "manual-hex-stroke",
+                "planned-route-casing",
+                "planned-route",
+                "live-session-track-casing",
+                "live-session-track",
                 "fog-union-hex-facets",
+                "buildings-3d",
                 "water-name-line",
                 "water-name-point",
                 "park-label",
@@ -679,6 +685,7 @@ class TraVerse20MapRoutingHudTest {
                 "road-label-primary",
                 "fog-union-mask",
                 "fog-cloud-macro",
+                "fog-cloud-crown",
                 "fog-cloud-micro",
                 "fog-frontier-mist-outer",
                 "fog-union-frontier-halo",
@@ -686,8 +693,12 @@ class TraVerse20MapRoutingHudTest {
                 "place-neighbourhood",
                 "place-suburb",
                 "place-city",
-                "planned-route-casing",
-                "planned-route",
+                "planned-route-casing-hud-top",
+                "planned-route-xray",
+                "live-session-track-casing-hud-top",
+                "live-session-track-xray",
+                "elevation-scrub-marker",
+                "manual-hex-pins",
                 "exact-waypoint-pins",
             )
             var prevIdx = -1
@@ -816,10 +827,15 @@ class TraVerse20MapRoutingHudTest {
             assertNull(cycleways["paint"]!!.jsonObject["line-dasharray"])
             assertTrue(cycleways["paint"]!!.jsonObject["line-width"]!!.toString().contains("exponential"))
 
-            // Cartography 3.5 Airy 3-Layer Cloud/Mist Fog + Jewel-Cut 120° Miter Frontier
+            // Cartography 3.5++ Plane 0 Ground Shadow Pattern in 3D modes, flat fill-color in Sunlight HUD
             val fogMaskPaint = byId["fog-union-mask"]!!["paint"]!!.jsonObject
-            assertEquals(theme.mapFog.fogHexRgb, fogMaskPaint["fill-color"]!!.jsonPrimitive.content)
-            assertEquals(theme.mapFog.fogAlpha.toDouble(), fogMaskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
+            if (theme.mode == TvThemeMode.SunlightHud) {
+                assertEquals(theme.mapFog.fogHexRgb, fogMaskPaint["fill-color"]!!.jsonPrimitive.content)
+                assertEquals(theme.mapFog.fogAlpha.toDouble(), fogMaskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
+            } else {
+                assertEquals("fog-ground-shadow-704", fogMaskPaint["fill-pattern"]!!.jsonPrimitive.content)
+                assertEquals(1.0, fogMaskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
+            }
 
             val haloPaint = byId["fog-union-frontier-halo"]!!["paint"]!!.jsonObject
             assertTrue(haloPaint["line-width"]!!.toString().contains("interpolate"))

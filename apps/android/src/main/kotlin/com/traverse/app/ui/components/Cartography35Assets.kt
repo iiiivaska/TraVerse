@@ -3,10 +3,12 @@ package com.traverse.app.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.DisplayMetrics
+import com.traverse.adapters.nativebridge.NativeCloudTuning
 import com.traverse.adapters.nativebridge.NativeDemReliefV2Options
 import com.traverse.adapters.nativebridge.NativeFogPrepBridge
 import com.traverse.adapters.nativebridge.NativeRecordingBridge
 import com.traverse.adapters.nativebridge.RegionPackDemProvider
+import com.traverse.adapters.nativebridge.TvFogCloudPreset
 import com.traverse.adapters.nativebridge.TvFogDemPalette
 import com.traverse.adapters.nativebridge.TvFogStatus
 import com.traverse.designsystem.generated.TvTheme
@@ -34,7 +36,10 @@ import org.maplibre.android.style.sources.ImageSource
 
 internal data class Cartography35PatternSet(
     val themeOrdinal: Int,
+    val cacheKey: String,
+    val groundShadowBitmap: Bitmap?,
     val macroBitmap: Bitmap?,
+    val crownBitmap: Bitmap?,
     val microBitmap: Bitmap?,
     val stippleBitmap: Bitmap?,
 )
@@ -61,11 +66,14 @@ internal data class DemReliefV2PackAssets(
 }
 
 internal object Cartography35Assets {
+    const val IMAGE_FOG_GROUND_SHADOW_704: String = "fog-ground-shadow-704"
     const val IMAGE_FOG_CLOUD_MACRO_512: String = "fog-cloud-macro-512"
+    const val IMAGE_FOG_CLOUD_CROWN_704: String = "fog-cloud-crown-704"
     const val IMAGE_FOG_CLOUD_MICRO_256: String = "fog-cloud-micro-256"
     const val IMAGE_BOTANICAL_STIPPLE_64: String = "botanical-stipple-64"
 
     const val LAYER_FOG_CLOUD_MACRO_ID: String = "fog-cloud-macro"
+    const val LAYER_FOG_CLOUD_CROWN_ID: String = "fog-cloud-crown"
     const val LAYER_FOG_CLOUD_MICRO_ID: String = "fog-cloud-micro"
     const val LAYER_FOG_FRONTIER_MIST_OUTER_ID: String = "fog-frontier-mist-outer"
 
@@ -77,13 +85,28 @@ internal object Cartography35Assets {
     const val LAYER_DEM_CONTOURS_LINE_ID: String = "dem-contours-line"
     const val LAYER_DEM_CONTOURS_LABEL_ID: String = "dem-contours-label"
 
+    const val CLOUD_GROUND_SHADOW_SIZE_PX: Int = 704
     const val CLOUD_MACRO_SIZE_PX: Int = 704
+    const val CLOUD_CROWN_SIZE_PX: Int = 704
     const val CLOUD_MICRO_SIZE_PX: Int = 448
     const val BOTANICAL_STIPPLE_SIZE_PX: Int = 64
 
+    const val CLOUD_GROUND_SHADOW_SEED: Int = 0x54563335
     const val CLOUD_MACRO_SEED: Int = 0x54563335
+    const val CLOUD_CROWN_SEED: Int = 0x54563335
     const val CLOUD_MICRO_SEED: Int = 0x54563336
     const val BOTANICAL_STIPPLE_SEED: Int = 0x54563337
+
+    const val ALTITUDE_ZOOM_CURVE_EXPONENT: Double = 1.75
+    const val ALTITUDE_BASE_RATIO: Double = 0.996
+    const val CROWN_THICKNESS_FRACTION: Double = 0.52
+    val ALTITUDE_ZOOM_SCALES: List<Pair<Int, Double>> = listOf(
+        9 to 13.5,
+        11 to 3.8,
+        13 to 1.0,
+        15 to 0.30,
+        17 to 0.11,
+    )
 
     const val MAX_3D_CAMERA_PITCH_DEG: Double = 55.0
     const val TARGET_3D_CAMERA_PITCH_DEG: Double = 50.0
@@ -106,9 +129,75 @@ internal object Cartography35Assets {
         0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
     )
 
-    private val patternCache = ConcurrentHashMap<Int, Cartography35PatternSet>()
-    private val patternMutexes = ConcurrentHashMap<Int, Mutex>()
+    private val patternCache = ConcurrentHashMap<String, Cartography35PatternSet>()
+    private val patternMutexes = ConcurrentHashMap<String, Mutex>()
     private val demPackMutexes = ConcurrentHashMap<String, Mutex>()
+
+    fun resolveCloudTuning(theme: TvTheme): NativeCloudTuning {
+        val m = theme.mapFog
+        if (theme.mode == TvThemeMode.SunlightHud) {
+            return NativeCloudTuning(
+                parallaxLayers = 0,
+                clearingThreshold = m.cloudClearingThreshold,
+                clearingSoftness = m.cloudClearingSoftness,
+                coverageBias = m.cloudCoverageBias,
+                troughAlphaFloor = m.cloudTroughAlphaFloor,
+                puffRadiusScale = m.cloudPuffRadiusScale,
+                canopySaturationH = m.cloudCanopySaturationH,
+                puffContrast = m.cloudPuffContrast,
+                underbellyStrength = m.cloudUnderbellyStrength,
+                lightingGain = m.cloudLightingGain,
+                shadowOpacityScale = 0f,
+                shadowOffsetCells = m.cloudShadowOffsetCells,
+                crownHeightThreshold = m.cloudCrownHeightThreshold,
+                deckBaseHeightM = 0f,
+                deckThicknessM = 0f,
+            )
+        }
+        return NativeCloudTuning(
+            parallaxLayers = m.cloudParallaxLayers.coerceIn(0, 3),
+            clearingThreshold = m.cloudClearingThreshold,
+            clearingSoftness = m.cloudClearingSoftness,
+            coverageBias = m.cloudCoverageBias,
+            troughAlphaFloor = m.cloudTroughAlphaFloor,
+            puffRadiusScale = m.cloudPuffRadiusScale,
+            canopySaturationH = m.cloudCanopySaturationH,
+            puffContrast = m.cloudPuffContrast,
+            underbellyStrength = m.cloudUnderbellyStrength,
+            lightingGain = m.cloudLightingGain,
+            shadowOpacityScale = m.cloudShadowOpacityScale,
+            shadowOffsetCells = m.cloudShadowOffsetCells,
+            crownHeightThreshold = m.cloudCrownHeightThreshold,
+            deckBaseHeightM = m.cloudDeckBaseHeightM,
+            deckThicknessM = m.cloudDeckThicknessM,
+        )
+    }
+
+    fun resolveRouteXrayOpacity(theme: TvTheme): Float {
+        if (theme.mode == TvThemeMode.SunlightHud) return 1.0f
+        val isDark = theme.mode == TvThemeMode.AtlasDark || theme.isDarkAppearance
+        val base = theme.mapFog.routeXrayOpacity.coerceIn(0f, 1f)
+        return if (isDark) maxOf(base, 0.42f) else base
+    }
+
+    fun computePatternCacheKey(ordinal: Int, tuning: NativeCloudTuning): String {
+        val packed = tuning.toPackedFloatArray()
+        val sb = StringBuilder(96)
+        sb.append(ordinal).append('_').append(tuning.parallaxLayers)
+        for (v in packed) {
+            sb.append('_').append(Integer.toHexString(java.lang.Float.floatToRawIntBits(v)))
+        }
+        return sb.toString()
+    }
+
+    fun buildExtrusionAltitudeExpressionJson(z13HeightMeters: Double, ratio: Double = 1.0): String {
+        val clamped = z13HeightMeters.coerceAtLeast(0.0)
+        if (clamped <= 0.0 || ratio <= 0.0) return "0.0"
+        val stops = ALTITUDE_ZOOM_SCALES.joinToString(",") { (zoom, scale) ->
+            "$zoom,${String.format(Locale.US, "%.4f", clamped * scale * ratio)}"
+        }
+        return """["interpolate",["exponential",$ALTITUDE_ZOOM_CURVE_EXPONENT],["zoom"],$stops]"""
+    }
 
     fun resolveThemePaletteOrdinal(theme: TvTheme): Int = when {
         theme.mode == TvThemeMode.SunlightHud -> 3
@@ -181,9 +270,11 @@ internal object Cartography35Assets {
         }.getOrNull()
     }
 
-    private fun getCachedPatternSetIfIntact(ordinal: Int): Cartography35PatternSet? {
-        val cached = patternCache[ordinal] ?: return null
-        val intact = (cached.macroBitmap == null || !cached.macroBitmap.isRecycled) &&
+    private fun getCachedPatternSetIfIntact(cacheKey: String): Cartography35PatternSet? {
+        val cached = patternCache[cacheKey] ?: return null
+        val intact = (cached.groundShadowBitmap == null || !cached.groundShadowBitmap.isRecycled) &&
+            (cached.macroBitmap == null || !cached.macroBitmap.isRecycled) &&
+            (cached.crownBitmap == null || !cached.crownBitmap.isRecycled) &&
             (cached.microBitmap == null || !cached.microBitmap.isRecycled) &&
             (cached.stippleBitmap == null || !cached.stippleBitmap.isRecycled)
         return cached.takeIf { intact }
@@ -195,12 +286,14 @@ internal object Cartography35Assets {
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
     ): Cartography35PatternSet {
         val ordinal = resolveThemePaletteOrdinal(theme)
-        getCachedPatternSetIfIntact(ordinal)?.let { return it }
-        val mutex = patternMutexes.computeIfAbsent(ordinal) { Mutex() }
+        val tuning = resolveCloudTuning(theme)
+        val cacheKey = computePatternCacheKey(ordinal, tuning)
+        getCachedPatternSetIfIntact(cacheKey)?.let { return it }
+        val mutex = patternMutexes.computeIfAbsent(cacheKey) { Mutex() }
         return mutex.withLock {
-            getCachedPatternSetIfIntact(ordinal)?.let { return@withLock it }
+            getCachedPatternSetIfIntact(cacheKey)?.let { return@withLock it }
             withContext(dispatcher) {
-                buildPatternSetBlocking(fogBridge, ordinal)
+                buildPatternSetBlocking(fogBridge, ordinal, tuning, cacheKey)
             }
         }
     }
@@ -208,12 +301,40 @@ internal object Cartography35Assets {
     private fun buildPatternSetBlocking(
         fogBridge: NativeFogPrepBridge,
         ordinal: Int,
+        tuning: NativeCloudTuning,
+        cacheKey: String,
     ): Cartography35PatternSet {
+        val groundShadowRgba = runCatching {
+            fogBridge.buildCloudTileRgbaV2(
+                sizePx = CLOUD_GROUND_SHADOW_SIZE_PX,
+                seed = CLOUD_GROUND_SHADOW_SEED,
+                presetOrdinal = TvFogCloudPreset.GROUND_SHADOW_ALABASTER.code + ordinal,
+                tuning = tuning,
+            )
+        }.getOrNull()
         val macroRgba = runCatching {
-            fogBridge.buildCloudTileRgba(CLOUD_MACRO_SIZE_PX, CLOUD_MACRO_SEED, ordinal)
+            fogBridge.buildCloudTileRgbaV2(
+                sizePx = CLOUD_MACRO_SIZE_PX,
+                seed = CLOUD_MACRO_SEED,
+                presetOrdinal = TvFogCloudPreset.MACRO_ALABASTER.code + ordinal,
+                tuning = tuning,
+            )
+        }.getOrNull()
+        val crownRgba = runCatching {
+            fogBridge.buildCloudTileRgbaV2(
+                sizePx = CLOUD_CROWN_SIZE_PX,
+                seed = CLOUD_CROWN_SEED,
+                presetOrdinal = TvFogCloudPreset.CROWN_ALABASTER.code + ordinal,
+                tuning = tuning,
+            )
         }.getOrNull()
         val microRgba = runCatching {
-            fogBridge.buildCloudTileRgba(CLOUD_MICRO_SIZE_PX, CLOUD_MICRO_SEED, 4 + ordinal)
+            fogBridge.buildCloudTileRgbaV2(
+                sizePx = CLOUD_MICRO_SIZE_PX,
+                seed = CLOUD_MICRO_SEED,
+                presetOrdinal = TvFogCloudPreset.MICRO_ALABASTER.code + ordinal,
+                tuning = tuning,
+            )
         }.getOrNull()
         val stippleRgba = runCatching {
             fogBridge.buildStippleTileRgba(BOTANICAL_STIPPLE_SIZE_PX, BOTANICAL_STIPPLE_SEED, ordinal)
@@ -221,8 +342,15 @@ internal object Cartography35Assets {
 
         val built = Cartography35PatternSet(
             themeOrdinal = ordinal,
+            cacheKey = cacheKey,
+            groundShadowBitmap = groundShadowRgba?.let {
+                createPremultipliedBitmap(CLOUD_GROUND_SHADOW_SIZE_PX, CLOUD_GROUND_SHADOW_SIZE_PX, it, pinDensityXhigh = true)
+            },
             macroBitmap = macroRgba?.let {
                 createPremultipliedBitmap(CLOUD_MACRO_SIZE_PX, CLOUD_MACRO_SIZE_PX, it, pinDensityXhigh = true)
+            },
+            crownBitmap = crownRgba?.let {
+                createPremultipliedBitmap(CLOUD_CROWN_SIZE_PX, CLOUD_CROWN_SIZE_PX, it, pinDensityXhigh = true)
             },
             microBitmap = microRgba?.let {
                 createPremultipliedBitmap(CLOUD_MICRO_SIZE_PX, CLOUD_MICRO_SIZE_PX, it, pinDensityXhigh = true)
@@ -231,7 +359,7 @@ internal object Cartography35Assets {
                 createPremultipliedBitmap(BOTANICAL_STIPPLE_SIZE_PX, BOTANICAL_STIPPLE_SIZE_PX, it, pinDensityXhigh = true)
             },
         )
-        patternCache[ordinal] = built
+        patternCache[cacheKey] = built
         return built
     }
 
@@ -244,8 +372,14 @@ internal object Cartography35Assets {
         builder: Style.Builder,
         patterns: Cartography35PatternSet,
     ): Style.Builder {
+        patterns.groundShadowBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
+            builder.withImage(IMAGE_FOG_GROUND_SHADOW_704, bmp)
+        }
         patterns.macroBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
             builder.withImage(IMAGE_FOG_CLOUD_MACRO_512, bmp)
+        }
+        patterns.crownBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
+            builder.withImage(IMAGE_FOG_CLOUD_CROWN_704, bmp)
         }
         patterns.microBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
             builder.withImage(IMAGE_FOG_CLOUD_MICRO_256, bmp)

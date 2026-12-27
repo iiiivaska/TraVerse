@@ -98,6 +98,7 @@ import com.traverse.designsystem.components.TvIconView
 import com.traverse.designsystem.components.TvToast
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
@@ -175,6 +176,9 @@ object RideDetailTrackGeoJsonBuilder {
     const val CASING_LAYER_ID: String = "ride-detail-casing"
     const val LINE_LAYER_ID: String = "ride-detail-line"
     const val MOTORIZED_LAYER_ID: String = "ride-detail-motorized"
+    const val CASING_HUD_TOP_LAYER_ID: String = "ride-detail-casing-hud-top"
+    const val LINE_XRAY_LAYER_ID: String = "ride-detail-line-xray"
+    const val MOTORIZED_XRAY_LAYER_ID: String = "ride-detail-motorized-xray"
     const val SCRUB_SOURCE_ID: String = "ride-detail-scrub-source"
     const val SCRUB_LAYER_ID: String = "ride-detail-scrub-marker"
     const val PROP_SEGMENT_INDEX: String = "segment_index"
@@ -2309,6 +2313,8 @@ internal fun RideDetailLiveMapLibreView(
             ?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
             ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
             ?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
@@ -2321,12 +2327,15 @@ internal fun RideDetailLiveMapLibreView(
             ?.setProperties(PropertyFactory.visibility("none"))
         val source = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SOURCE_ID, trackGeoJson)
         loaded.addSource(source)
-        // INVARIANT: Anti-Slop Law #7 — solid 2-layer cased route track (zero dashes on clean track).
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+        val xrayOpacity = Cartography35Assets.resolveRouteXrayOpacity(theme)
+        // INVARIANT: Canonical 3D Z-Order — Pass-1 solid cased track strictly below buildings-3d; Pass-2 translucent X-ray above place-city & below pins/scrub.
         val casingLayer = LineLayer(
             RideDetailTrackGeoJsonBuilder.CASING_LAYER_ID,
             RideDetailTrackGeoJsonBuilder.SOURCE_ID,
         ).withProperties(
             PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
+            PropertyFactory.lineOpacity(theme.mapFog.routeCasingAlpha),
             PropertyFactory.lineWidth(9.0f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
@@ -2359,6 +2368,47 @@ internal fun RideDetailLiveMapLibreView(
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )
+        val casingHudTopLayer = LineLayer(
+            RideDetailTrackGeoJsonBuilder.CASING_HUD_TOP_LAYER_ID,
+            RideDetailTrackGeoJsonBuilder.SOURCE_ID,
+        ).withProperties(
+            PropertyFactory.visibility(if (isSunlightHud) Property.VISIBLE else Property.NONE),
+            PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
+            PropertyFactory.lineOpacity(if (isSunlightHud) 1.0f else 0.0f),
+            PropertyFactory.lineWidth(9.0f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        val cleanTrackXrayLayer = LineLayer(
+            RideDetailTrackGeoJsonBuilder.LINE_XRAY_LAYER_ID,
+            RideDetailTrackGeoJsonBuilder.SOURCE_ID,
+        ).withFilter(
+            Expression.neq(
+                Expression.get(RideDetailTrackGeoJsonBuilder.PROP_MOTORIZED),
+                Expression.literal(true),
+            ),
+        ).withProperties(
+            PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
+            PropertyFactory.lineOpacity(xrayOpacity),
+            PropertyFactory.lineWidth(5.5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        val motorizedTrackXrayLayer = LineLayer(
+            RideDetailTrackGeoJsonBuilder.MOTORIZED_XRAY_LAYER_ID,
+            RideDetailTrackGeoJsonBuilder.SOURCE_ID,
+        ).withFilter(
+            Expression.eq(
+                Expression.get(RideDetailTrackGeoJsonBuilder.PROP_MOTORIZED),
+                Expression.literal(true),
+            ),
+        ).withProperties(
+            PropertyFactory.lineColor(theme.colors.accentTimerRed.toArgb()),
+            PropertyFactory.lineOpacity(xrayOpacity),
+            PropertyFactory.lineWidth(4.5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
         val scrubSource = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SCRUB_SOURCE_ID, scrubGeoJson)
         loaded.addSource(scrubSource)
         val scrubLayer = CircleLayer(
@@ -2370,9 +2420,30 @@ internal fun RideDetailLiveMapLibreView(
             PropertyFactory.circleStrokeColor(theme.mapFog.pinBorder.toArgb()),
             PropertyFactory.circleStrokeWidth(2.5f),
         )
-        loaded.addLayer(casingLayer)
-        loaded.addLayer(cleanTrackLayer)
-        loaded.addLayer(motorizedTrackLayer)
+        val groundedAnchorId = when {
+            loaded.getLayer("buildings-3d") != null -> "buildings-3d"
+            loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID) != null -> SparseFogUnionBuilder.LAYER_FOG_MASK_ID
+            else -> null
+        }
+        if (groundedAnchorId != null) {
+            loaded.addLayerBelow(casingLayer, groundedAnchorId)
+            loaded.addLayerBelow(cleanTrackLayer, groundedAnchorId)
+            loaded.addLayerBelow(motorizedTrackLayer, groundedAnchorId)
+        } else {
+            loaded.addLayer(casingLayer)
+            loaded.addLayer(cleanTrackLayer)
+            loaded.addLayer(motorizedTrackLayer)
+        }
+        val xrayUpperAnchorId = if (loaded.getLayer("elevation-scrub-marker") != null) "elevation-scrub-marker" else null
+        if (xrayUpperAnchorId != null) {
+            loaded.addLayerBelow(casingHudTopLayer, xrayUpperAnchorId)
+            loaded.addLayerBelow(cleanTrackXrayLayer, xrayUpperAnchorId)
+            loaded.addLayerBelow(motorizedTrackXrayLayer, xrayUpperAnchorId)
+        } else {
+            loaded.addLayer(casingHudTopLayer)
+            loaded.addLayer(cleanTrackXrayLayer)
+            loaded.addLayer(motorizedTrackXrayLayer)
+        }
         loaded.addLayer(scrubLayer)
         style = loaded
     }
@@ -2416,6 +2487,7 @@ internal fun RideDetailLiveMapLibreView(
             ?.setGeoJson(fogResult?.third ?: emptyFc)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)

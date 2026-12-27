@@ -211,11 +211,59 @@ enum class TvFogCloudPreset(val code: Int) {
     STIPPLE_ALPINE(9),
     STIPPLE_OBSIDIAN(10),
     STIPPLE_SUNLIGHT(11),
+    CROWN_ALABASTER(12),
+    CROWN_ALPINE(13),
+    CROWN_OBSIDIAN(14),
+    CROWN_SUNLIGHT(15),
+    GROUND_SHADOW_ALABASTER(16),
+    GROUND_SHADOW_ALPINE(17),
+    GROUND_SHADOW_OBSIDIAN(18),
+    GROUND_SHADOW_SUNLIGHT(19),
     ;
 
     companion object {
         fun fromCode(code: Int): TvFogCloudPreset? =
             entries.firstOrNull { it.code == code }
+    }
+}
+
+data class NativeCloudTuning(
+    val parallaxLayers: Int = 3,
+    val clearingThreshold: Float = 0.34f,
+    val clearingSoftness: Float = 0.30f,
+    val coverageBias: Float = 0.022f,
+    val troughAlphaFloor: Float = 0.22f,
+    val puffRadiusScale: Float = 1.03f,
+    val canopySaturationH: Float = 0.78f,
+    val puffContrast: Float = 1.08f,
+    val underbellyStrength: Float = 1.12f,
+    val lightingGain: Float = 1.12f,
+    val shadowOpacityScale: Float = 1.35f,
+    val shadowOffsetCells: Float = 3.5f,
+    val crownHeightThreshold: Float = 0.74f,
+    val deckBaseHeightM: Float = 30.0f,
+    val deckThicknessM: Float = 34.0f,
+) {
+    fun toPackedFloatArray(): FloatArray = floatArrayOf(
+        clearingThreshold,
+        clearingSoftness,
+        coverageBias,
+        troughAlphaFloor,
+        puffRadiusScale,
+        canopySaturationH,
+        puffContrast,
+        underbellyStrength,
+        lightingGain,
+        shadowOpacityScale,
+        shadowOffsetCells,
+        crownHeightThreshold,
+        deckBaseHeightM,
+        deckThicknessM,
+    )
+
+    companion object {
+        const val FLOAT_PARAM_COUNT: Int = 14
+        val DEFAULT: NativeCloudTuning = NativeCloudTuning()
     }
 }
 
@@ -768,6 +816,17 @@ interface NativeFogPrepBridge {
     fun releaseBuffer(handle: Long, slotIndex: Int)
 
     fun buildCloudTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? = null
+
+    fun buildCloudTileRgbaV2(
+        sizePx: Int,
+        seed: Int,
+        presetOrdinal: Int,
+        tuning: NativeCloudTuning = NativeCloudTuning.DEFAULT,
+    ): ByteArray? = if (presetOrdinal in 0..TvFogCloudPreset.STIPPLE_SUNLIGHT.code) {
+        buildCloudTileRgba(sizePx, seed, presetOrdinal)
+    } else {
+        null
+    }
 
     fun buildStippleTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? = null
 
