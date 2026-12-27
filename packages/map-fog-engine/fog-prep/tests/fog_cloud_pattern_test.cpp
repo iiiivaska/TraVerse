@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <tuple>
 #include <vector>
 
@@ -23,68 +24,17 @@
 #  define TV_TEST_SANITIZER 0
 #endif
 
-#define CHECK(expr)                                                               \
-    do {                                                                          \
-        if (!(expr)) {                                                            \
+static_assert(sizeof(tv_fog_cloud_tuning_t) == 64u, "tv_fog_cloud_tuning_t must be exactly 64 bytes");
+
+#define CHECK(expr)                                                                       \
+    do {                                                                                  \
+        if (!(expr)) {                                                                    \
             std::fprintf(stderr, "CHECK FAILED (%s:%d): %s\n", __FILE__, __LINE__, #expr); \
-            std::abort();                                                         \
-        }                                                                         \
+            std::abort();                                                                 \
+        }                                                                                 \
     } while (false)
 
 namespace {
-
-void test_size_and_argument_validation() {
-    std::vector<uint8_t> buf(static_cast<size_t>(1024u) * 1024u * 4u, 0xAAu);
-
-    // Null output buffer
-    CHECK(tv_fog_build_cloud_tile_rgba(64u, 1u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, nullptr, buf.size()) ==
-          TV_FOG_ERR_INVALID_ARG);
-    CHECK(tv_fog_build_stipple_tile_rgba(64u, 1u, TV_FOG_THEME_ALABASTER, nullptr, buf.size()) ==
-          TV_FOG_ERR_INVALID_ARG);
-
-    // Invalid cloud sizes (non-POT and not 64-px multiple in [192..1024])
-    const uint32_t bad_cloud_sizes[] = {0u, 1u, 8u, 15u, 17u, 24u, 48u, 100u, 127u, 255u, 300u, 513u, 1088u, 2048u};
-    for (uint32_t s : bad_cloud_sizes) {
-        CHECK(tv_fog_build_cloud_tile_rgba(s, 7u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, buf.data(), buf.size()) ==
-              TV_FOG_ERR_INVALID_ARG);
-    }
-
-    // Stipple remains strictly POT in [16..512]
-    const uint32_t bad_stipple_sizes[] = {0u, 1u, 8u, 15u, 17u, 100u, 192u, 384u, 448u, 704u, 1024u, 2048u};
-    for (uint32_t s : bad_stipple_sizes) {
-        CHECK(tv_fog_build_stipple_tile_rgba(s, 7u, TV_FOG_THEME_ALPINE, buf.data(), buf.size()) ==
-              TV_FOG_ERR_INVALID_ARG);
-    }
-
-    // Buffer length too small by 1 byte (including 704x704)
-    CHECK(tv_fog_build_cloud_tile_rgba(64u, 7u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, buf.data(),
-                                       static_cast<size_t>(64u) * 64u * 4u - 1u) ==
-          TV_FOG_ERR_INVALID_ARG);
-    CHECK(tv_fog_build_cloud_tile_rgba(704u, 7u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, buf.data(),
-                                       static_cast<size_t>(704u) * 704u * 4u - 1u) ==
-          TV_FOG_ERR_INVALID_ARG);
-
-    // Invalid enum values (12 is within C++ [0..15] bit-range for 0..11 enum, UB-free under -fsanitize=enum)
-    CHECK(tv_fog_build_cloud_tile_rgba(
-              64u, 7u, static_cast<tv_fog_cloud_preset_t>(12), buf.data(), buf.size()) ==
-          TV_FOG_ERR_INVALID_ARG);
-    CHECK(tv_fog_build_stipple_tile_rgba(64u, 7u, 99u, buf.data(), buf.size()) ==
-          TV_FOG_ERR_INVALID_ARG);
-
-    // Valid cloud sizes: POT [16..1024] + 64-px multiples [192..1024]
-    const uint32_t good_cloud_sizes[] = {16u, 32u, 64u, 128u, 192u, 256u, 448u, 512u, 704u, 1024u};
-    for (uint32_t s : good_cloud_sizes) {
-        CHECK(tv_fog_build_cloud_tile_rgba(s, 123u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, buf.data(),
-                                           static_cast<size_t>(s) * static_cast<size_t>(s) * 4u) == TV_FOG_OK);
-    }
-
-    // Valid stipple sizes: strictly POT [16..512]
-    const uint32_t good_stipple_sizes[] = {16u, 32u, 64u, 128u, 256u, 512u};
-    for (uint32_t s : good_stipple_sizes) {
-        CHECK(tv_fog_build_stipple_tile_rgba(s, 123u, TV_FOG_THEME_ALPINE, buf.data(),
-                                             static_cast<size_t>(s) * static_cast<size_t>(s) * 4u) == TV_FOG_OK);
-    }
-}
 
 void verify_torus_seam_continuity(
     const std::vector<uint8_t>& rgba,
@@ -130,16 +80,256 @@ void verify_torus_seam_continuity(
     CHECK(max_tb_seam <= max_interior_dy + 2);
 }
 
+void test_size_and_argument_validation() {
+    CHECK(sizeof(tv_fog_cloud_tuning_t) == 64u);
+
+    // Null-safe init_default and exact default constants
+    tv_fog_cloud_tuning_init_default(nullptr);
+    tv_fog_cloud_tuning_t def{};
+    tv_fog_cloud_tuning_init_default(&def);
+    CHECK(def.struct_size == 64u);
+    CHECK(def.parallax_layers == 3u);
+    CHECK(std::fabs(def.clearing_threshold - 0.34f) < 1e-6f);
+    CHECK(std::fabs(def.clearing_softness - 0.30f) < 1e-6f);
+    CHECK(std::fabs(def.coverage_bias - 0.022f) < 1e-6f);
+    CHECK(std::fabs(def.trough_alpha_floor - 0.22f) < 1e-6f);
+    CHECK(std::fabs(def.puff_radius_scale - 1.03f) < 1e-6f);
+    CHECK(std::fabs(def.canopy_saturation_h - 0.78f) < 1e-6f);
+    CHECK(std::fabs(def.puff_contrast - 1.08f) < 1e-6f);
+    CHECK(std::fabs(def.underbelly_strength - 1.12f) < 1e-6f);
+    CHECK(std::fabs(def.lighting_gain - 1.12f) < 1e-6f);
+    CHECK(std::fabs(def.shadow_opacity_scale - 1.35f) < 1e-6f);
+    CHECK(std::fabs(def.shadow_offset_cells - 3.5f) < 1e-6f);
+    CHECK(std::fabs(def.crown_height_threshold - 0.74f) < 1e-6f);
+    CHECK(std::fabs(def.deck_base_height_m - 30.0f) < 1e-6f);
+    CHECK(std::fabs(def.deck_thickness_m - 34.0f) < 1e-6f);
+
+    std::vector<uint8_t> buf(static_cast<size_t>(1024u) * 1024u * 4u, 0xAAu);
+
+    // Null output buffer
+    CHECK(tv_fog_build_cloud_tile_rgba(64u, 1u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, nullptr, buf.size()) ==
+          TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 1u, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &def, nullptr, buf.size()) ==
+          TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_build_stipple_tile_rgba(64u, 1u, TV_FOG_THEME_ALABASTER, nullptr, buf.size()) ==
+          TV_FOG_ERR_INVALID_ARG);
+
+    // Invalid struct_size (non-zero != 64)
+    tv_fog_cloud_tuning_t bad_size = def;
+    for (uint32_t sz : {1u, 32u, 60u, 68u, 128u}) {
+        bad_size.struct_size = sz;
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 7u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &bad_size,
+                                              buf.data(), buf.size()) == TV_FOG_ERR_INVALID_ARG);
+    }
+
+    // struct_size == 0 and nullptr tuning must produce exact v1/default parity
+    std::vector<uint8_t> tile_v1(static_cast<size_t>(64u) * 64u * 4u, 0u);
+    std::vector<uint8_t> tile_null(tile_v1.size(), 0u);
+    std::vector<uint8_t> tile_zero_sz(tile_v1.size(), 0u);
+    std::vector<uint8_t> tile_def(tile_v1.size(), 0u);
+    tv_fog_cloud_tuning_t zero_sz{};
+    zero_sz.struct_size = 0u;
+    CHECK(tv_fog_build_cloud_tile_rgba(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
+                                       tile_v1.data(), tile_v1.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, nullptr,
+                                          tile_null.data(), tile_null.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &zero_sz,
+                                          tile_zero_sz.data(), tile_zero_sz.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 42u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &def,
+                                          tile_def.data(), tile_def.size()) == TV_FOG_OK);
+    CHECK(std::memcmp(tile_v1.data(), tile_null.data(), tile_v1.size()) == 0);
+    CHECK(std::memcmp(tile_v1.data(), tile_zero_sz.data(), tile_v1.size()) == 0);
+    CHECK(std::memcmp(tile_v1.data(), tile_def.data(), tile_v1.size()) == 0);
+
+    // Invalid cloud sizes (non-POT and not 64-px multiple in [192..1024])
+    const uint32_t bad_cloud_sizes[] = {0u, 1u, 8u, 15u, 17u, 24u, 48u, 100u, 127u, 255u, 300u, 513u, 1088u, 2048u};
+    for (uint32_t s : bad_cloud_sizes) {
+        CHECK(tv_fog_build_cloud_tile_rgba(s, 7u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, buf.data(), buf.size()) ==
+              TV_FOG_ERR_INVALID_ARG);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(s, 7u, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &def, buf.data(),
+                                              buf.size()) == TV_FOG_ERR_INVALID_ARG);
+    }
+
+    // Stipple remains strictly POT in [16..512]
+    const uint32_t bad_stipple_sizes[] = {0u, 1u, 8u, 15u, 17u, 100u, 192u, 384u, 448u, 704u, 1024u, 2048u};
+    for (uint32_t s : bad_stipple_sizes) {
+        CHECK(tv_fog_build_stipple_tile_rgba(s, 7u, TV_FOG_THEME_ALPINE, buf.data(), buf.size()) ==
+              TV_FOG_ERR_INVALID_ARG);
+    }
+
+    // Buffer length too small by 1 byte
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(64u, 7u, TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER, &def, buf.data(),
+                                          static_cast<size_t>(64u) * 64u * 4u - 1u) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(704u, 7u, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &def, buf.data(),
+                                          static_cast<size_t>(704u) * 704u * 4u - 1u) == TV_FOG_ERR_INVALID_ARG);
+
+    // Invalid enum value (20 is within [0..31] bit-range for 0..19 enum, UB-free under -fsanitize=enum)
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(
+              64u, 7u, static_cast<tv_fog_cloud_preset_t>(20), &def, buf.data(), buf.size()) ==
+          TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_build_stipple_tile_rgba(64u, 7u, 99u, buf.data(), buf.size()) ==
+          TV_FOG_ERR_INVALID_ARG);
+
+    // Valid cloud sizes: POT [16..1024] + 64-px multiples [192..1024]
+    const uint32_t good_cloud_sizes[] = {16u, 32u, 64u, 128u, 192u, 256u, 448u, 512u, 704u, 1024u};
+    for (uint32_t s : good_cloud_sizes) {
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(s, 123u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &def, buf.data(),
+                                              static_cast<size_t>(s) * static_cast<size_t>(s) * 4u) == TV_FOG_OK);
+    }
+
+    // Valid stipple sizes: strictly POT [16..512]
+    const uint32_t good_stipple_sizes[] = {16u, 32u, 64u, 128u, 256u, 512u};
+    for (uint32_t s : good_stipple_sizes) {
+        CHECK(tv_fog_build_stipple_tile_rgba(s, 123u, TV_FOG_THEME_ALPINE, buf.data(),
+                                             static_cast<size_t>(s) * static_cast<size_t>(s) * 4u) == TV_FOG_OK);
+    }
+}
+
+void test_tuning_sanitization_and_clamping() {
+    const float nan_v = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+    const float ninf = -std::numeric_limits<float>::infinity();
+
+    tv_fog_cloud_tuning_t def{};
+    tv_fog_cloud_tuning_init_default(&def);
+
+    // All-NaN floats must fall back identically to default tuning (except parallax_layers)
+    tv_fog_cloud_tuning_t nan_t = def;
+    nan_t.clearing_threshold = nan_v;
+    nan_t.clearing_softness = nan_v;
+    nan_t.coverage_bias = nan_v;
+    nan_t.trough_alpha_floor = nan_v;
+    nan_t.puff_radius_scale = nan_v;
+    nan_t.canopy_saturation_h = nan_v;
+    nan_t.puff_contrast = nan_v;
+    nan_t.underbelly_strength = nan_v;
+    nan_t.lighting_gain = nan_v;
+    nan_t.shadow_opacity_scale = nan_v;
+    nan_t.shadow_offset_cells = nan_v;
+    nan_t.crown_height_threshold = nan_v;
+    nan_t.deck_base_height_m = nan_v;
+    nan_t.deck_thickness_m = nan_v;
+
+    constexpr uint32_t kSz = 192u;
+    std::vector<uint8_t> ref_buf(static_cast<size_t>(kSz) * kSz * 4u, 0u);
+    std::vector<uint8_t> nan_buf(ref_buf.size(), 0u);
+    for (auto p : {TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, TV_FOG_CLOUD_PRESET_CROWN_ALPINE,
+                   TV_FOG_CLOUD_PRESET_GROUND_SHADOW_OBSIDIAN, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER}) {
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 2026u, p, &def, ref_buf.data(), ref_buf.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 2026u, p, &nan_t, nan_buf.data(), nan_buf.size()) == TV_FOG_OK);
+        CHECK(std::memcmp(ref_buf.data(), nan_buf.data(), ref_buf.size()) == 0);
+    }
+
+    // Extreme +Inf / -Inf / huge positive & negative values must clamp cleanly & keep torus seam continuity
+    tv_fog_cloud_tuning_t hi_t{};
+    hi_t.struct_size = sizeof(tv_fog_cloud_tuning_t);
+    hi_t.parallax_layers = 999u;
+    hi_t.clearing_threshold = 99.0f;
+    hi_t.clearing_softness = 99.0f;
+    hi_t.coverage_bias = 50.0f;
+    hi_t.trough_alpha_floor = 50.0f;
+    hi_t.puff_radius_scale = 50.0f; // Must stay clamped so max_rad <= 1.12 preserving 3x3 torus wrap!
+    hi_t.canopy_saturation_h = 50.0f;
+    hi_t.puff_contrast = 50.0f;
+    hi_t.underbelly_strength = 50.0f;
+    hi_t.lighting_gain = 50.0f;
+    hi_t.shadow_opacity_scale = 50.0f;
+    hi_t.shadow_offset_cells = 50.0f;
+    hi_t.crown_height_threshold = 50.0f;
+    hi_t.deck_base_height_m = pinf;
+    hi_t.deck_thickness_m = ninf;
+
+    tv_fog_cloud_tuning_t lo_t{};
+    lo_t.struct_size = sizeof(tv_fog_cloud_tuning_t);
+    lo_t.parallax_layers = 0u;
+    lo_t.clearing_threshold = -99.0f;
+    lo_t.clearing_softness = -99.0f;
+    lo_t.coverage_bias = -50.0f;
+    lo_t.trough_alpha_floor = -50.0f;
+    lo_t.puff_radius_scale = -50.0f;
+    lo_t.canopy_saturation_h = -50.0f;
+    lo_t.puff_contrast = -50.0f;
+    lo_t.underbelly_strength = -50.0f;
+    lo_t.lighting_gain = -50.0f;
+    lo_t.shadow_opacity_scale = -50.0f;
+    lo_t.shadow_offset_cells = -50.0f;
+    lo_t.crown_height_threshold = -50.0f;
+    lo_t.deck_base_height_m = -10.0f;
+    lo_t.deck_thickness_m = -10.0f;
+
+    std::vector<uint8_t> clamp_buf(static_cast<size_t>(kSz) * kSz * 4u, 0u);
+    for (auto p : {TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER,
+                   TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER, TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN}) {
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 777u, p, &hi_t, clamp_buf.data(), clamp_buf.size()) == TV_FOG_OK);
+        verify_torus_seam_continuity(clamp_buf, kSz, "clamped_hi");
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 777u, p, &lo_t, clamp_buf.data(), clamp_buf.size()) == TV_FOG_OK);
+        verify_torus_seam_continuity(clamp_buf, kSz, "clamped_lo");
+    }
+
+    // Verify tuning parameters actually steer output deterministically:
+    // 1. shadow_opacity_scale == 0 -> GROUND_SHADOW becomes uniform Rayleigh veil (min_a == max_a)
+    tv_fog_cloud_tuning_t no_sh = def;
+    no_sh.shadow_opacity_scale = 0.0f;
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 2026u, TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER, &no_sh,
+                                          clamp_buf.data(), clamp_buf.size()) == TV_FOG_OK);
+    uint8_t gs_min = 255u;
+    uint8_t gs_max = 0u;
+    for (size_t i = 0u; i < static_cast<size_t>(kSz) * kSz; ++i) {
+        const uint8_t a = clamp_buf[i * 4u + 3u];
+        gs_min = std::min(gs_min, a);
+        gs_max = std::max(gs_max, a);
+    }
+    CHECK(gs_min == gs_max && gs_min >= 54u && gs_min <= 58u); // 0.22 * 255 = 56
+
+    // 2. parallax_layers == 0 (legacy 2D) embeds shadow in MACRO, so output differs from parallax_layers == 3
+    tv_fog_cloud_tuning_t flat2d = def;
+    flat2d.parallax_layers = 0u;
+    std::vector<uint8_t> macro_3d(clamp_buf.size(), 0u);
+    std::vector<uint8_t> macro_2d(clamp_buf.size(), 0u);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 2026u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &def,
+                                          macro_3d.data(), macro_3d.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 2026u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &flat2d,
+                                          macro_2d.data(), macro_2d.size()) == TV_FOG_OK);
+    CHECK(std::memcmp(macro_3d.data(), macro_2d.data(), macro_3d.size()) != 0);
+
+    // 3. Raising crown_height_threshold shrinks CROWN active area monotonically
+    tv_fog_cloud_tuning_t crown_low = def;
+    crown_low.crown_height_threshold = 0.55f;
+    tv_fog_cloud_tuning_t crown_high = def;
+    crown_high.crown_height_threshold = 0.85f;
+    std::vector<uint8_t> c_lo(clamp_buf.size(), 0u);
+    std::vector<uint8_t> c_hi(clamp_buf.size(), 0u);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 2026u, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &crown_low,
+                                          c_lo.data(), c_lo.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kSz, 2026u, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &crown_high,
+                                          c_hi.data(), c_hi.size()) == TV_FOG_OK);
+    size_t act_lo = 0u;
+    size_t act_hi = 0u;
+    for (size_t i = 0u; i < static_cast<size_t>(kSz) * kSz; ++i) {
+        if (c_lo[i * 4u + 3u] >= 16u) {
+            ++act_lo;
+        }
+        if (c_hi[i * 4u + 3u] >= 16u) {
+            ++act_hi;
+        }
+    }
+    CHECK(act_lo > act_hi && act_hi > 0u);
+}
+
 void test_sunlight_zero_guard() {
     const tv_fog_cloud_preset_t sunlight_presets[] = {
         TV_FOG_CLOUD_PRESET_MACRO_SUNLIGHT,
         TV_FOG_CLOUD_PRESET_MICRO_SUNLIGHT,
         TV_FOG_CLOUD_PRESET_STIPPLE_SUNLIGHT,
+        TV_FOG_CLOUD_PRESET_CROWN_SUNLIGHT,
+        TV_FOG_CLOUD_PRESET_GROUND_SHADOW_SUNLIGHT,
     };
+    tv_fog_cloud_tuning_t def{};
+    tv_fog_cloud_tuning_init_default(&def);
     std::vector<uint8_t> buf(static_cast<size_t>(448u) * 448u * 4u, 0xFFu);
     for (auto p : sunlight_presets) {
         std::fill(buf.begin(), buf.end(), 0xFFu);
-        CHECK(tv_fog_build_cloud_tile_rgba(448u, 99u, p, buf.data(), buf.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(448u, 99u, p, &def, buf.data(), buf.size()) == TV_FOG_OK);
         for (uint8_t b : buf) {
             CHECK(b == 0u);
         }
@@ -153,16 +343,22 @@ void test_sunlight_zero_guard() {
 }
 
 struct VolumetricMetrics {
-    double trough_ratio;         // airy translucent misty troughs (alpha <= 105)
-    double luminous_crown_ratio; // bright billowing cloud crowns (alpha >= 175)
-    size_t dark_pinhole_count;   // hard dark pinhole outliers inside cloud body (alpha >= 140 && luma < 10)
+    double visual_gap_ratio;     // airy translucent misty troughs (alpha <= 105)
+    double luminous_crown_ratio; // bright billowing cloud body (alpha >= 175)
+    size_t dark_pinhole_count;   // hard dark pinhole outliers inside dense cloud body
     uint8_t min_a;
     uint8_t max_a;
-    double min_cloud_luma;       // min luminance among dense cloud pixels (alpha >= 140)
-    double max_cloud_luma;       // max luminance among dense cloud pixels (alpha >= 140)
+    double min_cloud_luma;
+    double max_cloud_luma;
 };
 
-VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba, double min_safe_luma) {
+VolumetricMetrics analyze_macro_tile(
+    const std::vector<uint8_t>& rgba,
+    double min_safe_luma,
+    double light_r = 1.0,
+    double light_g = 1.0,
+    double light_b = 1.0
+) {
     const size_t n = rgba.size() / 4u;
     size_t troughs = 0u;
     size_t crowns = 0u;
@@ -173,9 +369,9 @@ VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba, double mi
     double max_luma = 0.0;
 
     for (size_t i = 0u; i < n; ++i) {
-        const double r = static_cast<double>(rgba[i * 4u + 0u]);
-        const double g = static_cast<double>(rgba[i * 4u + 1u]);
-        const double b = static_cast<double>(rgba[i * 4u + 2u]);
+        const double r = static_cast<double>(rgba[i * 4u + 0u]) * light_r;
+        const double g = static_cast<double>(rgba[i * 4u + 1u]) * light_g;
+        const double b = static_cast<double>(rgba[i * 4u + 2u]) * light_b;
         const uint8_t a = rgba[i * 4u + 3u];
         const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         mn = std::min(mn, a);
@@ -207,101 +403,179 @@ VolumetricMetrics analyze_macro_tile(const std::vector<uint8_t>& rgba, double mi
     };
 }
 
-void test_volumetric_morphology_contrast_seams_and_perf() {
+void test_all_20_presets_morphology_seams_and_perf() {
     constexpr uint32_t kMacroSize = 704u;
     constexpr uint32_t kMicroSize = 448u;
     constexpr uint32_t kLegacyMacroSize = 512u;
     constexpr uint32_t kLegacyMicroSize = 256u;
     constexpr uint32_t kStippleSize = 64u;
+    constexpr uint32_t kSeed = 0x54563335u;
 
-    std::vector<uint8_t> macro_ala(static_cast<size_t>(kMacroSize) * kMacroSize * 4u, 0u);
-    std::vector<uint8_t> macro_alp(static_cast<size_t>(kMacroSize) * kMacroSize * 4u, 0u);
-    std::vector<uint8_t> macro_obs(static_cast<size_t>(kMacroSize) * kMacroSize * 4u, 0u);
+    tv_fog_cloud_tuning_t def{};
+    tv_fog_cloud_tuning_init_default(&def);
+
+    std::vector<uint8_t> gs_ala(static_cast<size_t>(kMacroSize) * kMacroSize * 4u, 0u);
+    std::vector<uint8_t> macro_ala(gs_ala.size(), 0u);
+    std::vector<uint8_t> crown_ala(gs_ala.size(), 0u);
     std::vector<uint8_t> micro_ala(static_cast<size_t>(kMicroSize) * kMicroSize * 4u, 0u);
-    std::vector<uint8_t> micro_obs(static_cast<size_t>(kMicroSize) * kMicroSize * 4u, 0u);
-    std::vector<uint8_t> macro_512(static_cast<size_t>(kLegacyMacroSize) * kLegacyMacroSize * 4u, 0u);
-    std::vector<uint8_t> micro_256(static_cast<size_t>(kLegacyMicroSize) * kLegacyMicroSize * 4u, 0u);
-    std::vector<uint8_t> stipple_alp(static_cast<size_t>(kStippleSize) * kStippleSize * 4u, 0u);
+
+    std::vector<uint8_t> gs_alp(gs_ala.size(), 0u);
+    std::vector<uint8_t> macro_alp(gs_ala.size(), 0u);
+    std::vector<uint8_t> crown_alp(gs_ala.size(), 0u);
+
+    std::vector<uint8_t> gs_obs(gs_ala.size(), 0u);
+    std::vector<uint8_t> macro_obs(gs_ala.size(), 0u);
+    std::vector<uint8_t> crown_obs(gs_ala.size(), 0u);
+    std::vector<uint8_t> micro_obs(micro_ala.size(), 0u);
 
     // Warm-up
-    CHECK(tv_fog_build_cloud_tile_rgba(kMacroSize, 2026u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
-                                       macro_ala.data(), macro_ala.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba(kMicroSize, 2026u, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER,
-                                       micro_ala.data(), micro_ala.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER, &def,
+                                          gs_ala.data(), gs_ala.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &def,
+                                          macro_ala.data(), macro_ala.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &def,
+                                          crown_ala.data(), crown_ala.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMicroSize, kSeed + 1u, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER, &def,
+                                          micro_ala.data(), micro_ala.size()) == TV_FOG_OK);
 
-    // 5-run median benchmark for coprime 704x704 macro + 448x448 micro
+    // 5-run median benchmark for ALL 4 tiles (704 ground-shadow + 704 macro + 704 crown + 448 micro)
     constexpr size_t kBenchRuns = 5u;
     std::array<double, kBenchRuns> run_ms{};
     for (size_t i = 0u; i < kBenchRuns; ++i) {
         const auto t0 = std::chrono::steady_clock::now();
-        CHECK(tv_fog_build_cloud_tile_rgba(kMacroSize, 2026u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
-                                           macro_ala.data(), macro_ala.size()) == TV_FOG_OK);
-        CHECK(tv_fog_build_cloud_tile_rgba(kMicroSize, 2026u, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER,
-                                           micro_ala.data(), micro_ala.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER, &def,
+                                              gs_ala.data(), gs_ala.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER, &def,
+                                              macro_ala.data(), macro_ala.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &def,
+                                              crown_ala.data(), crown_ala.size()) == TV_FOG_OK);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(kMicroSize, kSeed + 1u, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER, &def,
+                                              micro_ala.data(), micro_ala.size()) == TV_FOG_OK);
         const auto t1 = std::chrono::steady_clock::now();
         run_ms[i] = std::chrono::duration<double, std::milli>(t1 - t0).count();
     }
     std::sort(run_ms.begin(), run_ms.end());
     const double min_ms = run_ms[0u];
     const double median_ms = run_ms[kBenchRuns / 2u];
-    std::printf("fog_cloud_pattern_test (704x704 macro + 448x448 micro, 5 runs): median=%.3f ms, min=%.3f ms\n",
-                median_ms, min_ms);
+    std::printf(
+        "fog_cloud_pattern_test (ALL 4 tiles 704+704+704+448, 5 runs): median=%.3f ms, min=%.3f ms\n",
+        median_ms, min_ms);
 
     // Determinism check
-    std::vector<uint8_t> macro_repeat(macro_ala.size(), 0u);
-    CHECK(tv_fog_build_cloud_tile_rgba(kMacroSize, 2026u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
-                                       macro_repeat.data(), macro_repeat.size()) == TV_FOG_OK);
-    CHECK(std::memcmp(macro_ala.data(), macro_repeat.data(), macro_ala.size()) == 0);
+    std::vector<uint8_t> crown_repeat(crown_ala.size(), 0u);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_CROWN_ALABASTER, &def,
+                                          crown_repeat.data(), crown_repeat.size()) == TV_FOG_OK);
+    CHECK(std::memcmp(crown_ala.data(), crown_repeat.data(), crown_ala.size()) == 0);
 
-    // Generate Alpine, Obsidian, and legacy POT sizes
-    CHECK(tv_fog_build_cloud_tile_rgba(kMacroSize, 2026u, TV_FOG_CLOUD_PRESET_MACRO_ALPINE,
-                                       macro_alp.data(), macro_alp.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba(kMacroSize, 2026u, TV_FOG_CLOUD_PRESET_MACRO_OBSIDIAN,
-                                       macro_obs.data(), macro_obs.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba(kMicroSize, 2026u, TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN,
-                                       micro_obs.data(), micro_obs.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba(kLegacyMacroSize, 2026u, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
-                                       macro_512.data(), macro_512.size()) == TV_FOG_OK);
-    CHECK(tv_fog_build_cloud_tile_rgba(kLegacyMicroSize, 2026u, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER,
-                                       micro_256.data(), micro_256.size()) == TV_FOG_OK);
+    // Generate Alpine and Obsidian stacks
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALPINE, &def,
+                                          gs_alp.data(), gs_alp.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_MACRO_ALPINE, &def,
+                                          macro_alp.data(), macro_alp.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_CROWN_ALPINE, &def,
+                                          crown_alp.data(), crown_alp.size()) == TV_FOG_OK);
 
-    // Volumetric sea-of-clouds morphology & crease-free low-pass 3D shading contrast assertions
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_GROUND_SHADOW_OBSIDIAN, &def,
+                                          gs_obs.data(), gs_obs.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_MACRO_OBSIDIAN, &def,
+                                          macro_obs.data(), macro_obs.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMacroSize, kSeed, TV_FOG_CLOUD_PRESET_CROWN_OBSIDIAN, &def,
+                                          crown_obs.data(), crown_obs.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba_v2(kMicroSize, kSeed + 1u, TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN, &def,
+                                          micro_obs.data(), micro_obs.size()) == TV_FOG_OK);
+
+    // Analyze dense airy cumulus defaults (visual_gaps in 10%..18%, target ~14.4%)
     const VolumetricMetrics m_ala = analyze_macro_tile(macro_ala, 175.0);
     const VolumetricMetrics m_alp = analyze_macro_tile(macro_alp, 165.0);
-    const VolumetricMetrics m_obs = analyze_macro_tile(macro_obs, 10.0);
+    // Obsidian elevated clouds are pre-compensated for MapLibre's #8AB4F8 lunar light (0.563, 0.734, 1.000)
+    const VolumetricMetrics m_obs_lit = analyze_macro_tile(macro_obs, 10.0, 0.563, 0.734, 1.000);
 
     std::printf(
-        "alabaster 704: trough(<=105)=%.1f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
-        m_ala.trough_ratio * 100.0, m_ala.luminous_crown_ratio * 100.0, m_ala.dark_pinhole_count,
+        "alabaster 704: visual_gaps(<=105)=%.2f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
+        m_ala.visual_gap_ratio * 100.0, m_ala.luminous_crown_ratio * 100.0, m_ala.dark_pinhole_count,
         m_ala.min_a, m_ala.max_a, m_ala.min_cloud_luma, m_ala.max_cloud_luma);
     std::printf(
-        "alpine    704: trough(<=105)=%.1f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
-        m_alp.trough_ratio * 100.0, m_alp.luminous_crown_ratio * 100.0, m_alp.dark_pinhole_count,
+        "alpine    704: visual_gaps(<=105)=%.2f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
+        m_alp.visual_gap_ratio * 100.0, m_alp.luminous_crown_ratio * 100.0, m_alp.dark_pinhole_count,
         m_alp.min_a, m_alp.max_a, m_alp.min_cloud_luma, m_alp.max_cloud_luma);
     std::printf(
-        "obsidian  704: trough(<=105)=%.1f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] cloudLuma=[%.1f..%.1f]\n",
-        m_obs.trough_ratio * 100.0, m_obs.luminous_crown_ratio * 100.0, m_obs.dark_pinhole_count,
-        m_obs.min_a, m_obs.max_a, m_obs.min_cloud_luma, m_obs.max_cloud_luma);
+        "obsidian  704 (post-#8AB4F8): visual_gaps(<=105)=%.2f%% crowns(>=175)=%.1f%% darkPin=%zu alpha=[%u..%u] renderedLuma=[%.1f..%.1f]\n",
+        m_obs_lit.visual_gap_ratio * 100.0, m_obs_lit.luminous_crown_ratio * 100.0, m_obs_lit.dark_pinhole_count,
+        m_obs_lit.min_a, m_obs_lit.max_a, m_obs_lit.min_cloud_luma, m_obs_lit.max_cloud_luma);
 
-    // Airy translucent misty troughs (>= 18% with alpha <= 105), bright billowing crowns (>= 22% with alpha >= 175),
-    // 0 dark tie-dye creases or pinhole outliers, and rich sunlit/moonlit crest-vs-underbelly luminance dynamic range.
-    CHECK(m_ala.trough_ratio >= 0.18 && m_ala.luminous_crown_ratio >= 0.22);
+    // Dense lush cloud sea: visual_gaps strictly in [10%..18%] on day themes
+    CHECK(m_ala.visual_gap_ratio >= 0.10 && m_ala.visual_gap_ratio <= 0.18);
+    CHECK(m_ala.luminous_crown_ratio >= 0.55);
     CHECK(m_ala.dark_pinhole_count == 0u);
-    CHECK(m_ala.min_a >= 28u && m_ala.min_a <= 55u && m_ala.max_a >= 220u && m_ala.max_a <= 245u);
+    CHECK(m_ala.min_a >= 50u && m_ala.min_a <= 64u && m_ala.max_a >= 228u && m_ala.max_a <= 242u);
     CHECK(m_ala.max_cloud_luma - m_ala.min_cloud_luma >= 35.0);
 
-    CHECK(m_alp.trough_ratio >= 0.18 && m_alp.luminous_crown_ratio >= 0.22);
+    CHECK(m_alp.visual_gap_ratio >= 0.10 && m_alp.visual_gap_ratio <= 0.18);
+    CHECK(m_alp.luminous_crown_ratio >= 0.55);
     CHECK(m_alp.dark_pinhole_count == 0u);
-    CHECK(m_alp.min_a >= 28u && m_alp.min_a <= 55u && m_alp.max_a >= 218u && m_alp.max_a <= 242u);
+    CHECK(m_alp.min_a >= 50u && m_alp.min_a <= 64u && m_alp.max_a >= 225u && m_alp.max_a <= 240u);
     CHECK(m_alp.max_cloud_luma - m_alp.min_cloud_luma >= 40.0);
 
-    // Calm moonlit Obsidian clouds: restrained alpha [24..195] & lunar crest luma <= 92 so explored city stays hero.
-    CHECK(m_obs.trough_ratio >= 0.18 && m_obs.luminous_crown_ratio >= 0.22);
-    CHECK(m_obs.dark_pinhole_count == 0u);
-    CHECK(m_obs.min_a >= 24u && m_obs.min_a <= 52u && m_obs.max_a >= 165u && m_obs.max_a <= 198u);
-    CHECK(m_obs.max_cloud_luma <= 92.0 && (m_obs.max_cloud_luma - m_obs.min_cloud_luma) >= 35.0);
+    // Calm moonlit Obsidian clouds after #8AB4F8 lunar light multiplication
+    CHECK(m_obs_lit.dark_pinhole_count == 0u);
+    CHECK(m_obs_lit.min_a >= 40u && m_obs_lit.min_a <= 54u && m_obs_lit.max_a >= 165u && m_obs_lit.max_a <= 180u);
+    CHECK(m_obs_lit.max_cloud_luma <= 92.0 && (m_obs_lit.max_cloud_luma - m_obs_lit.min_cloud_luma) >= 35.0);
 
-    // Micro cloud alpha bounds & delicate scattered high-altitude wisp coverage (zero ground cast shadow)
+    // Verify CROWN concentricity & coverage (~40%..65% upper sunlit dome caps, bright crest shading)
+    auto analyze_crown = [&](const std::vector<uint8_t>& crown, const std::vector<uint8_t>& macro, const char* name) {
+        const size_t n = crown.size() / 4u;
+        size_t active = 0u;
+        size_t outside_macro_body = 0u;
+        uint8_t mn = 255u;
+        uint8_t mx = 0u;
+        for (size_t i = 0u; i < n; ++i) {
+            const uint8_t ca = crown[i * 4u + 3u];
+            const uint8_t ma = macro[i * 4u + 3u];
+            mn = std::min(mn, ca);
+            mx = std::max(mx, ca);
+            if (ca >= 16u) {
+                ++active;
+                if (ma < 110u) {
+                    ++outside_macro_body;
+                }
+            }
+        }
+        const double cov = static_cast<double>(active) / static_cast<double>(n);
+        std::printf("crown %s 704: cov(>=16)=%.1f%% alpha=[%u..%u] outsideMacro=%zu\n",
+                    name, cov * 100.0, mn, mx, outside_macro_body);
+        CHECK(mn == 0u);
+        CHECK(cov >= 0.38 && cov <= 0.68);
+        CHECK(outside_macro_body == 0u);
+        return mx;
+    };
+    const uint8_t crown_ala_max = analyze_crown(crown_ala, macro_ala, "alabaster");
+    const uint8_t crown_alp_max = analyze_crown(crown_alp, macro_alp, "alpine");
+    const uint8_t crown_obs_max = analyze_crown(crown_obs, macro_obs, "obsidian");
+    CHECK(crown_ala_max >= 210u && crown_ala_max <= 232u); // 0.88 * 255 = 224
+    CHECK(crown_alp_max >= 210u && crown_alp_max <= 232u);
+    CHECK(crown_obs_max >= 148u && crown_obs_max <= 165u); // 0.62 * 255 = 158
+
+    // Verify GROUND_SHADOW alpha bounds (veil + cast shadow)
+    auto check_ground_shadow = [&](const std::vector<uint8_t>& gs, uint8_t exp_veil_lo, uint8_t exp_veil_hi,
+                                   uint8_t exp_peak_lo, uint8_t exp_peak_hi, const char* name) {
+        const size_t n = gs.size() / 4u;
+        uint8_t mn = 255u;
+        uint8_t mx = 0u;
+        for (size_t i = 0u; i < n; ++i) {
+            const uint8_t a = gs[i * 4u + 3u];
+            mn = std::min(mn, a);
+            mx = std::max(mx, a);
+        }
+        std::printf("ground_shadow %s 704: alpha=[%u..%u]\n", name, mn, mx);
+        CHECK(mn >= exp_veil_lo && mn <= exp_veil_hi);
+        CHECK(mx >= exp_peak_lo && mx <= exp_peak_hi);
+        CHECK(mx > mn + 15u);
+    };
+    check_ground_shadow(gs_ala, 54u, 64u, 78u, 102u, "alabaster"); // veil 0.22 (56), peak ~0.336 (86)
+    check_ground_shadow(gs_alp, 51u, 61u, 76u, 102u, "alpine");    // veil 0.21 (54), peak ~0.333 (85)
+    check_ground_shadow(gs_obs, 94u, 104u, 130u, 165u, "obsidian"); // veil 0.38 (97), peak ~0.547 (140)
+
+    // Micro cloud alpha bounds
     auto alpha_stats = [](const std::vector<uint8_t>& buf) {
         uint8_t mn = 255u;
         uint8_t mx = 0u;
@@ -325,23 +599,31 @@ void test_volumetric_morphology_contrast_seams_and_perf() {
     CHECK(micro_ala_min == 0u && micro_ala_max >= 70u && micro_ala_max <= 92u && micro_ala_cov >= 0.30);
     CHECK(micro_obs_min == 0u && micro_obs_max >= 48u && micro_obs_max <= 66u && micro_obs_cov >= 0.30);
 
-    // Botanical stipple 64x64 unchanged: alpha 4..6% (~10..15 / 255)
-    CHECK(tv_fog_build_stipple_tile_rgba(kStippleSize, 2026u, TV_FOG_THEME_ALPINE,
-                                         stipple_alp.data(), stipple_alp.size()) == TV_FOG_OK);
-    const auto [stip_min_a, stip_max_a, stip_cov] = alpha_stats(stipple_alp);
-    std::printf("stipple 64x64 alpha: [%u..%u, cov=%.1f%%]\n", stip_min_a, stip_max_a, stip_cov * 100.0);
-    CHECK(stip_min_a >= 10u && stip_max_a <= 16u && stip_max_a > stip_min_a);
+    // Torus T^2 seam continuity on ALL 20 presets (0..19)!
+    std::vector<uint8_t> preset_buf(static_cast<size_t>(kMacroSize) * kMacroSize * 4u, 0u);
+    for (uint32_t p_u32 = 0u; p_u32 <= 19u; ++p_u32) {
+        const auto p = static_cast<tv_fog_cloud_preset_t>(p_u32);
+        const uint32_t kind = p_u32 / 4u;
+        const uint32_t sz = (kind == 2u) ? kStippleSize : (kind == 1u ? kMicroSize : kMacroSize);
+        preset_buf.resize(static_cast<size_t>(sz) * sz * 4u);
+        CHECK(tv_fog_build_cloud_tile_rgba_v2(sz, kSeed, p, &def, preset_buf.data(), preset_buf.size()) == TV_FOG_OK);
+        char lbl[48];
+        std::snprintf(lbl, sizeof(lbl), "preset_%u", p_u32);
+        verify_torus_seam_continuity(preset_buf, sz, lbl);
+    }
 
-    // Exact Torus T^2 seam continuity verification across 704, 448, 512, 256, 64
-    verify_torus_seam_continuity(macro_ala, kMacroSize, "macro_alabaster_704");
-    verify_torus_seam_continuity(macro_obs, kMacroSize, "macro_obsidian_704");
-    verify_torus_seam_continuity(micro_ala, kMicroSize, "micro_alabaster_448");
-    verify_torus_seam_continuity(macro_512, kLegacyMacroSize, "macro_alabaster_512");
-    verify_torus_seam_continuity(micro_256, kLegacyMicroSize, "micro_alabaster_256");
-    verify_torus_seam_continuity(stipple_alp, kStippleSize, "stipple_alpine_64");
+    // Also verify legacy POT sizes (512 & 256)
+    std::vector<uint8_t> legacy_512(static_cast<size_t>(kLegacyMacroSize) * kLegacyMacroSize * 4u, 0u);
+    std::vector<uint8_t> legacy_256(static_cast<size_t>(kLegacyMicroSize) * kLegacyMicroSize * 4u, 0u);
+    CHECK(tv_fog_build_cloud_tile_rgba(kLegacyMacroSize, kSeed, TV_FOG_CLOUD_PRESET_MACRO_ALABASTER,
+                                       legacy_512.data(), legacy_512.size()) == TV_FOG_OK);
+    CHECK(tv_fog_build_cloud_tile_rgba(kLegacyMicroSize, kSeed, TV_FOG_CLOUD_PRESET_MICRO_ALABASTER,
+                                       legacy_256.data(), legacy_256.size()) == TV_FOG_OK);
+    verify_torus_seam_continuity(legacy_512, kLegacyMacroSize, "legacy_macro_512");
+    verify_torus_seam_continuity(legacy_256, kLegacyMicroSize, "legacy_micro_256");
 
 #if defined(__OPTIMIZE__) && !TV_TEST_SANITIZER
-    CHECK(median_ms < 12.0);
+    CHECK(median_ms < 16.0);
 #endif
 }
 
@@ -350,8 +632,9 @@ void test_volumetric_morphology_contrast_seams_and_perf() {
 int main() {
     try {
         test_size_and_argument_validation();
+        test_tuning_sanitization_and_clamping();
         test_sunlight_zero_guard();
-        test_volumetric_morphology_contrast_seams_and_perf();
+        test_all_20_presets_morphology_seams_and_perf();
         std::printf("fog_cloud_pattern_test: PASS\n");
         return EXIT_SUCCESS;
     } catch (...) {

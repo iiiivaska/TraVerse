@@ -428,7 +428,13 @@ final class MapFogEngineTests: XCTestCase {
     }
 
     func testCartography35CFogPrepSymbolsLinkAndRunCleanly() {
-        // 1. Periodic cloud & botanical stipple tiles
+        // 1. Periodic cloud (v1 + v2 tomographic CROWN / GROUND_SHADOW) & botanical stipple tiles
+        XCTAssertEqual(MemoryLayout<tv_fog_cloud_tuning_t>.size, 64)
+        var tuning = tv_fog_cloud_tuning_t()
+        tv_fog_cloud_tuning_init_default(&tuning)
+        XCTAssertEqual(tuning.struct_size, 64)
+        XCTAssertEqual(tuning.parallax_layers, 3)
+
         var tile = [UInt8](repeating: 0, count: 64 * 64 * 4)
         let cloudStatus = tile.withUnsafeMutableBytes { raw in
             tv_fog_build_cloud_tile_rgba(
@@ -441,6 +447,45 @@ final class MapFogEngineTests: XCTestCase {
         }
         XCTAssertEqual(cloudStatus, TV_FOG_OK)
         XCTAssertTrue(tile.contains(where: { $0 > 0 }))
+
+        let crownStatus = tile.withUnsafeMutableBytes { raw in
+            tv_fog_build_cloud_tile_rgba_v2(
+                64,
+                2026,
+                TV_FOG_CLOUD_PRESET_CROWN_ALABASTER,
+                &tuning,
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                raw.count
+            )
+        }
+        XCTAssertEqual(crownStatus, TV_FOG_OK)
+        XCTAssertTrue(tile.contains(where: { $0 > 0 }))
+
+        let groundShadowStatus = tile.withUnsafeMutableBytes { raw in
+            tv_fog_build_cloud_tile_rgba_v2(
+                64,
+                2026,
+                TV_FOG_CLOUD_PRESET_GROUND_SHADOW_OBSIDIAN,
+                &tuning,
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                raw.count
+            )
+        }
+        XCTAssertEqual(groundShadowStatus, TV_FOG_OK)
+        XCTAssertTrue(tile.contains(where: { $0 > 0 }))
+
+        let crownSunlightStatus = tile.withUnsafeMutableBytes { raw in
+            tv_fog_build_cloud_tile_rgba_v2(
+                64,
+                2026,
+                TV_FOG_CLOUD_PRESET_CROWN_SUNLIGHT,
+                &tuning,
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                raw.count
+            )
+        }
+        XCTAssertEqual(crownSunlightStatus, TV_FOG_OK)
+        XCTAssertTrue(tile.allSatisfy { $0 == 0 })
 
         let sunlightStatus = tile.withUnsafeMutableBytes { raw in
             tv_fog_build_stipple_tile_rgba(
