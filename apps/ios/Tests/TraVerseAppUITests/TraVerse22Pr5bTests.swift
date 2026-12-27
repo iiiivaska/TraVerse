@@ -664,4 +664,352 @@ final class TraVerse22Pr5bTests: XCTestCase {
         XCTAssertFalse("\(historyEntry)".contains("60 мл"))
         XCTAssertFalse("\(undoState)".contains("Герметик"))
     }
+
+    // MARK: - Round 1 QA & Designer Regression Tests
+
+    @MainActor
+    func testTimeLapseVideoExportCancelPropagatesToDetachedTaskAndStaleCallbacksCannotClobberRestartedExport() async throws {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        let centerHex = H3CellGeometry.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10) ?? 0x8a11aa6306cffff
+        let events = [
+            PersistedTimedHexUnlock(hexId: centerHex, unlockedAtMs: 1_710_000_000_000),
+        ]
+        store.onLoadShareSafeHexUnlockTimeline = { events }
+        store.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
+        store.openAtlasTimeLapse()
+        store.loadAtlasTimeLapse(reduceMotion: false)
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        // 1. Cancel must propagate directly into the detached encoding task.
+        let detachedObservedCancellation = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let firstStarted = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let staleProgressHolder = OSAllocatedUnfairLock<(@Sendable (Int) -> Void)?>(initialState: nil)
+        let staleFileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv22-stale-\(UUID().uuidString).mp4")
+        let freshFileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv22-fresh-\(UUID().uuidString).mp4")
+        defer {
+            try? FileManager.default.removeItem(at: staleFileURL)
+            try? FileManager.default.removeItem(at: freshFileURL)
+        }
+
+        store.timeLapseMp4ExportRunner = { _, _, _, _, _, onProgress in
+            staleProgressHolder.withLock { $0 = onProgress }
+            firstStarted.withLock { $0 = true }
+            onProgress(15)
+            for _ in 0..<100 {
+                if Task.isCancelled {
+                    detachedObservedCancellation.withLock { $0 = true }
+                    throw TimeLapseMp4ExportError.cancelled
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return staleFileURL
+        }
+
+        store.startTimeLapseVideoExport(theme: .alabaster)
+        for _ in 0..<40 where !firstStarted.withLock({ $0 }) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(firstStarted.withLock { $0 })
+        store.cancelTimeLapseVideoExport()
+        for _ in 0..<40 where !detachedObservedCancellation.withLock({ $0 }) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(detachedObservedCancellation.withLock { $0 }, "Cancel MUST propagate into detached Task")
+        XCTAssertEqual(store.timeLapse.videoExportState, .idle)
+
+        // 2. Restarted export MUST NOT be clobbered by stale progress or stale completion from an earlier generation.
+        let callIndex = OSAllocatedUnfairLock<Int>(initialState: 0)
+        store.timeLapseMp4ExportRunner = { _, _, _, _, _, onProgress in
+            let idx = callIndex.withLock { v -> Int in v += 1; return v }
+            if idx == 1 {
+                // Generation A: ignores cancellation briefly, emits stale progress, returns stale file
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                onProgress(99)
+                try Data("stale".utf8).write(to: staleFileURL)
+                return staleFileURL
+            } else {
+                // Generation B: stays at 30% while A finishes, then completes cleanly with freshFileURL
+                onProgress(30)
+                try await Task.sleep(nanoseconds: 180_000_000)
+                try Data("fresh".utf8).write(to: freshFileURL)
+                return freshFileURL
+            }
+        }
+
+        store.startTimeLapseVideoExport(theme: .alabaster)
+        try await Task.sleep(nanoseconds: 25_000_000)
+        // Cancel and immediately restart (generation B supersedes A while A is still emitting stale progress/completion)
+        store.cancelTimeLapseVideoExport()
+        store.startTimeLapseVideoExport(theme: .alabaster)
+        try await Task.sleep(nanoseconds: 110_000_000)
+        // Stale progress 99% from A MUST NOT overwrite B's 30%!
+        if case .encoding(let pct) = store.timeLapse.videoExportState {
+            XCTAssertNotEqual(pct, 99, "Stale generation progress MUST NOT clobber newer export")
+        }
+        // Wait for B to complete
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(store.timeLapse.videoExportState, .ready(outputURL: freshFileURL))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleFileURL.path), "Stale completed file MUST be unlinked")
+    }
+
+    @MainActor
+    func testRecordComponentServicedFailureSurfacesErrorAndDoesNotFallThroughToInMemoryReset() {
+        let store = TraVerseUiStore(initialRoute: .garageBikeDetail, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        let bikeId = TraVerseUuidV7Generator.generate()
+        let schedId = TraVerseUuidV7Generator.generate()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let bike = PersistedBike(id: bikeId, name: "Canyon", valhallaProfile: .lightGravel, isDefault: true, createdAtMs: nowMs)
+        store.applyGarageBikes([PersistedBikeWithMileage(bike: bike, totalDistanceMeters: 250_000, rideCount: 5)])
+        let sched = PersistedMaintenanceSchedule(
+            id: schedId,
+            bikeId: bikeId,
+            componentName: "Цепь",
+            intervalMeters: 300_000,
+            lastServicedAtMs: nowMs - 86_400_000,
+            lastServicedOdometerMeters: 0
+        )
+        let status = SmartGarage22Evaluator.evaluateComponent(
+            schedule: sched,
+            meta: PersistedMaintenanceScheduleMeta(scheduleId: schedId, presetKind: MaintenanceComponentPreset.chain.rawValue),
+            backupEligibleBikeOdometerMeters: 250_000,
+            nowEpochMs: nowMs
+        )
+        store.bikeGarage.componentStatuses = [status]
+        let originalRemaining = status.remainingPercent
+        XCTAssertLessThan(originalRemaining, 50)
+
+        // Persisted callback returns nil (SQLite write failure) -> MUST surface error and NEVER reset UI/Undo in-memory!
+        store.onRecordComponentServiced = { _, _, _ in nil }
+        store.recordComponentServiced(scheduleId: schedId, notes: "test")
+
+        XCTAssertNotNil(store.bikeGarage.errorMessage, "Persistence failure MUST surface bikeGarage.errorMessage")
+        XCTAssertEqual(store.bikeGarage.componentStatuses.first?.remainingPercent, originalRemaining)
+        XCTAssertNil(store.bikeGarage.pendingUndoState)
+        XCTAssertNil(store.bikeGarage.pendingMaintenanceUndoMessage)
+        XCTAssertTrue(store.bikeGarage.maintenanceHistory.isEmpty)
+    }
+
+    @MainActor
+    func testPendingUndoTimerResumesAfterClosingNoteEditorAndClearsOnHistoryDelete() async throws {
+        let store = TraVerseUiStore(initialRoute: .garageBikeDetail, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.maintenanceUndoDurationNanoseconds = 60_000_000 // 60 ms for fast deterministic test
+        let bikeId = TraVerseUuidV7Generator.generate()
+        let schedId = TraVerseUuidV7Generator.generate()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let bike = PersistedBike(id: bikeId, name: "Canyon", valhallaProfile: .lightGravel, isDefault: true, createdAtMs: nowMs)
+        store.applyGarageBikes([PersistedBikeWithMileage(bike: bike, totalDistanceMeters: 100_000, rideCount: 2)])
+        let sched = PersistedMaintenanceSchedule(
+            id: schedId,
+            bikeId: bikeId,
+            componentName: "Цепь",
+            intervalMeters: 300_000,
+            lastServicedAtMs: nowMs - 86_400_000,
+            lastServicedOdometerMeters: 0
+        )
+        store.bikeGarage.componentStatuses = [
+            SmartGarage22Evaluator.evaluateComponent(
+                schedule: sched,
+                meta: PersistedMaintenanceScheduleMeta(scheduleId: schedId, presetKind: MaintenanceComponentPreset.chain.rawValue),
+                backupEligibleBikeOdometerMeters: 100_000,
+                nowEpochMs: nowMs
+            )
+        ]
+
+        // 1. Open note editor pauses timer; dismissing note editor resumes timer so pendingUndoState does NOT hang forever.
+        store.recordComponentServiced(scheduleId: schedId, notes: nil)
+        XCTAssertNotNil(store.bikeGarage.pendingUndoState)
+        store.openNoteEditorForPendingUndo()
+        XCTAssertNotNil(store.bikeGarage.editingHistoryEntryForNote)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNotNil(store.bikeGarage.pendingUndoState, "Undo stays alive while editing note")
+
+        store.dismissMaintenanceHistoryNoteEditor()
+        XCTAssertNil(store.bikeGarage.editingHistoryEntryForNote)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        XCTAssertNil(store.bikeGarage.pendingUndoState, "Undo MUST expire after closing note editor")
+        XCTAssertNil(store.bikeGarage.pendingMaintenanceUndoMessage)
+
+        // 2. Deleting the pending history entry immediately clears pendingUndoState.
+        store.maintenanceUndoDurationNanoseconds = 5_000_000_000
+        store.recordComponentServiced(scheduleId: schedId, notes: nil)
+        let entryId = try XCTUnwrap(store.bikeGarage.pendingUndoState?.historyEntryId)
+        XCTAssertTrue(store.deleteMaintenanceHistoryEntry(entryId: entryId))
+        XCTAssertNil(store.bikeGarage.pendingUndoState)
+        XCTAssertNil(store.bikeGarage.pendingMaintenanceUndoMessage)
+    }
+
+    func testBackupRestoreRejectsMissingFilesWithNonZeroManifestCountAndHealthKitRidesWithAtomicRollback() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv22-backup-atomicity-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let srcStore = try SqliteAtlasMainStore(mainSqliteURL: tmpDir.appendingPathComponent("src.sqlite"))
+        defer { srcStore.close() }
+
+        let bikeId = TraVerseUuidV7Generator.generate()
+        let bike = PersistedBike(id: bikeId, name: "Export Bike", valhallaProfile: .lightGravel, isDefault: true, createdAtMs: 1_700_000_000_000)
+        try srcStore.saveBikeSync(bike)
+        let schedId = TraVerseUuidV7Generator.generate()
+        try srcStore.saveMaintenanceScheduleSync(PersistedMaintenanceSchedule(
+            id: schedId, bikeId: bikeId, componentName: "Герметик",
+            intervalMeters: nil, intervalDays: 90, lastServicedAtMs: 1_700_000_000_000, lastServicedOdometerMeters: 0
+        ))
+        try srcStore.upsertMaintenanceScheduleMetaSync(PersistedMaintenanceScheduleMeta(
+            scheduleId: schedId, presetKind: MaintenanceComponentPreset.tubelessSealant.rawValue, createdAtMs: 1_700_000_000_000
+        ))
+        _ = try srcStore.recordMaintenanceServiceAndHistorySync(
+            entry: PersistedMaintenanceHistoryEntry(
+                bikeId: bikeId, scheduleId: schedId, componentName: "Герметик",
+                presetKind: MaintenanceComponentPreset.tubelessSealant.rawValue,
+                actionLabel: "Обновил", servicedAtMs: 1_710_000_000_000, odometerMeters: 10_000, notes: "60 мл"
+            ),
+            newAlertCycleToken: nil
+        )
+        let route = try SavedRouteRecord(
+            title: "Набережные",
+            regionPackId: "ru-mow-moscow",
+            encodedPolyline6: Polyline6Codec.encode([
+                RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61),
+                RedactedGeoPoint(latDeg: 55.76, lonDeg: 37.62),
+            ]),
+            waypointsJson: SavedRouteRecord.encodeWaypointsJson([
+                RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61),
+                RedactedGeoPoint(latDeg: 55.76, lonDeg: 37.62),
+            ]),
+            distanceMeters: 5_000,
+            elevationGainMeters: 40,
+            estimatedMinutes: 18,
+            bikeProfile: "GRAVEL",
+            roadPreference: "BIKE_PATHS_QUIET",
+            routeOptimization: "MORE_FOG",
+            isLoop: false,
+            isFavorite: false,
+            sourceKind: SavedRouteRecord.sourceSmartLoop
+        )
+        try srcStore.saveSavedRouteSync(route, originSource: "NATIVE_GPS")
+
+        let validV4 = try srcStore.exportBackupEntriesSync(exportedAtMs: 1_710_000_100_000)
+
+        let targetStore = try SqliteAtlasMainStore(mainSqliteURL: tmpDir.appendingPathComponent("target.sqlite"))
+        defer { targetStore.close() }
+        let existingBikeId = TraVerseUuidV7Generator.generate()
+        try targetStore.saveBikeSync(PersistedBike(id: existingBikeId, name: "Existing Bike", valhallaProfile: .city, isDefault: true, createdAtMs: 1_690_000_000_000))
+
+        // 1. Missing saved_routes.json while manifest savedRouteCount > 0 MUST throw & leave target DB untouched
+        var missingRoutes = validV4
+        missingRoutes.removeValue(forKey: "saved_routes.json")
+        XCTAssertThrowsError(try targetStore.restoreBackupEntriesSync(missingRoutes))
+        XCTAssertEqual(try targetStore.listBikesSync().map(\.id), [existingBikeId])
+
+        // 2. Missing maintenance_schedule_meta.json while manifest maintenanceScheduleMetaCount > 0 MUST throw
+        var missingMeta = validV4
+        missingMeta.removeValue(forKey: "maintenance_schedule_meta.json")
+        XCTAssertThrowsError(try targetStore.restoreBackupEntriesSync(missingMeta))
+        XCTAssertEqual(try targetStore.listBikesSync().map(\.id), [existingBikeId])
+
+        // 3. Missing maintenance_history.json while manifest maintenanceHistoryCount > 0 MUST throw
+        var missingHistory = validV4
+        missingHistory.removeValue(forKey: "maintenance_history.json")
+        XCTAssertThrowsError(try targetStore.restoreBackupEntriesSync(missingHistory))
+        XCTAssertEqual(try targetStore.listBikesSync().map(\.id), [existingBikeId])
+
+        // 4. Ride with sourceProvider == APPLE_HEALTHKIT MUST throw BEFORE mutating any table (zero partial bikes!)
+        var hkEntries = validV4
+        let hkRideId = TraVerseUuidV7Generator.generate()
+        let riderId = TraVerseUuidV7Generator.generate()
+        hkEntries["rides.json"] = "[{\"id\":\"\(hkRideId)\",\"riderId\":\"\(riderId)\",\"sourceProvider\":\"APPLE_HEALTHKIT\",\"distanceMeters\":12000,\"startedAtMs\":1710000000000,\"endedAtMs\":1710003600000}]"
+        var hkManifest = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(hkEntries["manifest.json"]).utf8)) as? [String: Any])
+        hkManifest["rideCount"] = 1
+        hkEntries["manifest.json"] = String(decoding: try JSONSerialization.data(withJSONObject: hkManifest, options: [.sortedKeys]), as: UTF8.self)
+        XCTAssertThrowsError(try targetStore.restoreBackupEntriesSync(hkEntries)) { err in
+            XCTAssertEqual(err as? TraVerseAtlasBackupError, .healthKitPhiPathForbidden)
+        }
+        XCTAssertEqual(try targetStore.listBikesSync().map(\.id), [existingBikeId], "Rejected HK backup MUST leave DB 100% unchanged")
+
+        // 5. Mid-transaction failure (invalid second bike ID after valid first bike) MUST rollback entire restore atomically!
+        var rollbackEntries = validV4
+        let validNewBikeId = TraVerseUuidV7Generator.generate()
+        rollbackEntries["bikes.json"] = "[{\"id\":\"\(validNewBikeId)\",\"name\":\"Should Rollback\",\"valhallaProfile\":\"CITY\",\"isPrimary\":false,\"createdAtMs\":1700000000000},{\"id\":\"not-a-uuid\",\"name\":\"Boom\",\"valhallaProfile\":\"CITY\",\"isPrimary\":false,\"createdAtMs\":1700000000000}]"
+        var rbManifest = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(rollbackEntries["manifest.json"]).utf8)) as? [String: Any])
+        rbManifest["bikeCount"] = 2
+        rollbackEntries["manifest.json"] = String(decoding: try JSONSerialization.data(withJSONObject: rbManifest, options: [.sortedKeys]), as: UTF8.self)
+        XCTAssertThrowsError(try targetStore.restoreBackupEntriesSync(rollbackEntries))
+        XCTAssertEqual(try targetStore.listBikesSync().map(\.id), [existingBikeId], "Failed mid-transaction restore MUST rollback completely")
+    }
+
+    func testTimeLapseMp4ExporterHandlesAtomicMoveFailureAfterFinishWritingWithoutCrashing() async throws {
+        let centerHex = H3CellGeometry.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10) ?? 0x8a11aa6306cffff
+        let planResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes: [
+                PersistedTimedHexUnlock(hexId: centerHex, unlockedAtMs: 1_710_000_000_000),
+            ],
+            rideSummaries: [],
+            activePrivacyZones: [],
+            periodFilter: .allTime,
+            hexCenterResolver: { H3CellGeometry.cellToLatLng($0) },
+            resolution: .hd720p,
+            totalRideableHexCount: 22_000,
+            cityNameRu: "Москва"
+        )
+        guard case .ready(let plan) = planResult else {
+            return XCTFail("Expected ready plan")
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv22-mp4-movefail-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let exporter = TimeLapseMp4Exporter(atomicMoveFile: { _, _ in
+            throw CocoaError(.fileWriteNoPermission)
+        })
+        do {
+            _ = try await exporter.exportMp4(
+                plan: plan,
+                theme: .alabaster,
+                baseMapImage: nil,
+                outputDirectory: tmpDir,
+                onProgressPercent: { _ in }
+            )
+            XCTFail("Expected atomicMoveFailed error")
+        } catch let err as TimeLapseMp4ExportError {
+            XCTAssertEqual(err, .atomicMoveFailed)
+        }
+        let leftover = try FileManager.default.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil)
+        XCTAssertTrue(leftover.isEmpty, "Failed atomic move after finishWriting MUST still unlink .mp4.tmp cleanly")
+    }
+
+    func testTimeLapseMp4SubPercentFormattingAndSnapshotAttributionStripping() throws {
+        XCTAssertEqual(
+            TimeLapseMp4Exporter.formatCityPercentSummaryRu(cityNameRu: "Москва", revealedHexCount: 19, cityPercentTenths: 0),
+            "Москва · открыто < 0,1%"
+        )
+        XCTAssertEqual(
+            TimeLapseMp4Exporter.formatCityPercentSummaryRu(cityNameRu: "Москва", revealedHexCount: 0, cityPercentTenths: 0),
+            "Москва · открыто 0,0%"
+        )
+        XCTAssertEqual(
+            TimeLapseMp4Exporter.formatCityPercentSummaryRu(cityNameRu: "Москва", revealedHexCount: 500, cityPercentTenths: 14),
+            "Москва · открыто 1,4%"
+        )
+
+        let rawStyle = try OfflineAtlasStyle.json(
+            basemap: nil,
+            packBBox: nil,
+            overviewBasemap: nil,
+            theme: .alabaster,
+            relief: false
+        )
+        let stripped = TimeLapseMp4Exporter.stripSnapshotAttribution(from: rawStyle)
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(stripped.utf8)) as? [String: Any])
+        let sources = try XCTUnwrap(obj["sources"] as? [String: Any])
+        for (_, val) in sources {
+            if let src = val as? [String: Any] {
+                XCTAssertNil(src["attribution"], "Temporary MP4 snapshot style MUST strip source attribution to prevent duplicate watermarks")
+            }
+        }
+    }
 }

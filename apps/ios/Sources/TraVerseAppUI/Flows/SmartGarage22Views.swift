@@ -238,7 +238,6 @@ public struct GarageAddComponentSheetView: View {
     @State private var intervalDaysText: String = "90"
     @State private var enableSecondaryDays: Bool = false
     @State private var alreadyUsedText: String = "0"
-    @State private var noteText: String = ""
 
     public init(store: TraVerseUiStore) {
         self.store = store
@@ -347,7 +346,7 @@ public struct GarageAddComponentSheetView: View {
                             }
                         }
                         .padding(theme.metrics.spacingXs)
-                        .background(theme.colors.surfaceElevated, in: segmentContainerShape)
+                        .background(theme.colors.surfaceSunken, in: segmentContainerShape)
 
                         if intervalMode == .distanceKm {
                             let quickKms = selectedPreset.quickKmOptions.isEmpty ? [500, 1000, 3000] : selectedPreset.quickKmOptions
@@ -515,7 +514,7 @@ public struct GarageAddComponentSheetView: View {
             intervalDays: daysVal,
             alreadyUsedKm: intervalMode == .distanceKm ? Double(usedVal) : 0.0,
             alreadyElapsedDays: intervalMode == .timeDays ? usedVal : 0,
-            notes: noteText.isEmpty ? nil : noteText
+            notes: nil
         )
         if saved {
             TvHaptics.trigger(.success)
@@ -564,9 +563,12 @@ public struct GarageMaintenanceHistorySheetView: View {
 
                                 VStack(spacing: 0) {
                                     ForEach(Array(group.entries.enumerated()), id: \.element.id) { idx, entry in
-                                        Button {
-                                            TvHaptics.trigger(.selection)
-                                            store.bikeGarage.editingHistoryEntryForNote = entry
+                                        NavigationLink {
+                                            GarageHistoryNoteEditSheetView(
+                                                store: store,
+                                                entry: entry,
+                                                isPresentedAsSheet: false
+                                            )
                                         } label: {
                                             HStack(alignment: .center, spacing: theme.metrics.spacingMd) {
                                                 Image(systemName: entry.preset.sfSymbolName)
@@ -640,9 +642,6 @@ public struct GarageMaintenanceHistorySheetView: View {
                 }
             }
         }
-        .sheet(item: $store.bikeGarage.editingHistoryEntryForNote) { entry in
-            GarageHistoryNoteEditSheetView(store: store, entry: entry)
-        }
         .tvTheme(theme)
     }
 }
@@ -652,78 +651,102 @@ public struct GarageHistoryNoteEditSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store: TraVerseUiStore
     let entry: PersistedMaintenanceHistoryEntry
+    let isPresentedAsSheet: Bool
     @State private var draftNote: String
 
-    public init(store: TraVerseUiStore, entry: PersistedMaintenanceHistoryEntry) {
+    public init(
+        store: TraVerseUiStore,
+        entry: PersistedMaintenanceHistoryEntry,
+        isPresentedAsSheet: Bool = true
+    ) {
         self.store = store
         self.entry = entry
+        self.isPresentedAsSheet = isPresentedAsSheet
         _draftNote = State(initialValue: entry.notes ?? "")
     }
 
     public var body: some View {
-        let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-
-        NavigationStack {
-            VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
-                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text("\(entry.componentName) · \(entry.actionLabel)")
-                        .tvTextStyle(theme.typography.titleScreen)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                    Text("\(SmartGarage22Evaluator.formatHistoryDateRu(epochMs: entry.servicedAtMs)) · \(SmartGarage22Evaluator.formatGroupedInt(entry.odometerKm)) км")
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .foregroundStyle(theme.colors.inkSecondary)
+        Group {
+            if isPresentedAsSheet {
+                NavigationStack {
+                    editorContent
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Отмена") {
+                                    store.dismissMaintenanceHistoryNoteEditor()
+                                    dismiss()
+                                }
+                                .foregroundStyle(theme.colors.inkSecondary)
+                            }
+                        }
                 }
-
-                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text("Заметка")
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .foregroundStyle(theme.colors.inkSecondary)
-
-                    TextField("Например: парафиновая смазка Squirt, 60 мл герметика", text: $draftNote)
-                        .tvTextStyle(theme.typography.bodyPrimary)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .padding(.horizontal, theme.metrics.spacingMd)
-                        .frame(minHeight: theme.metrics.touchMin)
-                        .background(theme.colors.surfaceCard, in: fieldShape)
-                }
-
-                TraVerseAccentPrimaryButton(title: "Сохранить заметку") {
-                    _ = store.updateMaintenanceHistoryNote(entryId: entry.id, notes: draftNote)
-                    store.bikeGarage.editingHistoryEntryForNote = nil
-                    dismiss()
-                }
-
-                Button {
-                    TvHaptics.trigger(.warning)
-                    _ = store.deleteMaintenanceHistoryEntry(entryId: entry.id)
-                    store.bikeGarage.editingHistoryEntryForNote = nil
-                    dismiss()
-                } label: {
-                    Text("Удалить запись")
-                        .tvTextStyle(theme.typography.buttonLabel)
-                        .foregroundStyle(theme.colors.statusDanger)
-                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
+            } else {
+                editorContent
             }
-            .padding(theme.metrics.spacingLg)
-            .background(theme.colors.surfaceBase)
-            .navigationTitle("Запись ТО")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") {
-                        store.bikeGarage.editingHistoryEntryForNote = nil
-                        dismiss()
-                    }
-                    .foregroundStyle(theme.colors.inkSecondary)
-                }
+        }
+        .onDisappear {
+            if isPresentedAsSheet {
+                store.resumeSmartGarageUndoTimerIfNeeded()
             }
         }
         .tvTheme(theme)
+    }
+
+    private var editorContent: some View {
+        let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        return VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                Text("\(entry.componentName) · \(entry.actionLabel)")
+                    .tvTextStyle(theme.typography.titleScreen)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                Text("\(SmartGarage22Evaluator.formatHistoryDateRu(epochMs: entry.servicedAtMs)) · \(SmartGarage22Evaluator.formatGroupedInt(entry.odometerKm)) км")
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
+            }
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                Text("Заметка")
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
+
+                TextField("Например: парафиновая смазка Squirt, 60 мл герметика", text: $draftNote)
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .frame(minHeight: theme.metrics.touchMin)
+                    .background(theme.colors.surfaceCard, in: fieldShape)
+            }
+
+            TraVerseAccentPrimaryButton(title: "Сохранить заметку") {
+                _ = store.updateMaintenanceHistoryNote(entryId: entry.id, notes: draftNote)
+                if isPresentedAsSheet {
+                    store.dismissMaintenanceHistoryNoteEditor()
+                }
+                dismiss()
+            }
+
+            Button {
+                TvHaptics.trigger(.warning)
+                _ = store.deleteMaintenanceHistoryEntry(entryId: entry.id)
+                if isPresentedAsSheet {
+                    store.dismissMaintenanceHistoryNoteEditor()
+                }
+                dismiss()
+            } label: {
+                Text("Удалить запись")
+                    .tvTextStyle(theme.typography.buttonLabel)
+                    .foregroundStyle(theme.colors.statusDanger)
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+        }
+        .padding(theme.metrics.spacingLg)
+        .background(theme.colors.surfaceBase)
+        .navigationTitle("Запись ТО")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }

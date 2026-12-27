@@ -2672,29 +2672,59 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
         }
 
-        let bikesRaw = entries["bikes.json"] ?? "[]"
-        let bikesArray = (try JSONSerialization.jsonObject(with: Data(bikesRaw.utf8)) as? [[String: Any]]) ?? []
-        let zonesRaw = entries["privacy_zones.json"] ?? "[]"
-        let zones = try JSONDecoder().decode([PersistedPrivacyZone].self, from: Data(zonesRaw.utf8))
+        let bikesArray: [[String: Any]]
+        if let bikesRaw = entries["bikes.json"] {
+            guard let parsed = try JSONSerialization.jsonObject(with: Data(bikesRaw.utf8)) as? [[String: Any]] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            bikesArray = parsed
+        } else {
+            bikesArray = []
+        }
+        if let expectedBikes = manifestObj["bikeCount"] as? Int, expectedBikes != bikesArray.count {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+
+        let zones: [PersistedPrivacyZone]
+        if let zonesRaw = entries["privacy_zones.json"] {
+            zones = try JSONDecoder().decode([PersistedPrivacyZone].self, from: Data(zonesRaw.utf8))
+        } else {
+            zones = []
+        }
+        if let expectedZones = manifestObj["privacyZoneCount"] as? Int, expectedZones != zones.count {
+            throw CocoaError(.fileReadCorruptFile)
+        }
 
         let schedules: [PersistedMaintenanceSchedule]
         if formatVersion >= 2 {
-            let expectedCount = manifestObj["maintenanceScheduleCount"] as? Int ?? 0
-            let raw = entries["maintenance_schedules.json"] ?? "[]"
-            schedules = try JSONDecoder().decode([PersistedMaintenanceSchedule].self, from: Data(raw.utf8))
-            guard schedules.count == expectedCount else {
+            let expectedCount = manifestObj["maintenanceScheduleCount"] as? Int
+            if let raw = entries["maintenance_schedules.json"] {
+                schedules = try JSONDecoder().decode([PersistedMaintenanceSchedule].self, from: Data(raw.utf8))
+            } else if (expectedCount ?? 0) > 0 {
+                throw CocoaError(.fileReadCorruptFile)
+            } else {
+                schedules = []
+            }
+            if let expectedCount, schedules.count != expectedCount {
                 throw CocoaError(.fileReadCorruptFile)
             }
         } else if let raw = entries["maintenance_schedules.json"] {
-            schedules = (try? JSONDecoder().decode([PersistedMaintenanceSchedule].self, from: Data(raw.utf8))) ?? []
+            schedules = try JSONDecoder().decode([PersistedMaintenanceSchedule].self, from: Data(raw.utf8))
         } else {
             schedules = []
         }
 
         let savedRoutes: [SavedRouteRecord]
-        if formatVersion >= 3, let rawRoutes = entries["saved_routes.json"] {
-            savedRoutes = try JSONDecoder().decode([SavedRouteRecord].self, from: Data(rawRoutes.utf8))
-            if let expected = manifestObj["savedRouteCount"] as? Int, expected != savedRoutes.count {
+        if formatVersion >= 3 {
+            let expected = manifestObj["savedRouteCount"] as? Int
+            if let rawRoutes = entries["saved_routes.json"] {
+                savedRoutes = try JSONDecoder().decode([SavedRouteRecord].self, from: Data(rawRoutes.utf8))
+            } else if (expected ?? 0) > 0 {
+                throw CocoaError(.fileReadCorruptFile)
+            } else {
+                savedRoutes = []
+            }
+            if let expected, expected != savedRoutes.count {
                 throw CocoaError(.fileReadCorruptFile)
             }
             if savedRoutes.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.sourceKind) }) {
@@ -2707,35 +2737,82 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         let scheduleMeta: [PersistedMaintenanceScheduleMeta]
         let historyEntries: [PersistedMaintenanceHistoryEntry]
         if formatVersion >= 4 {
+            let expectedMeta = manifestObj["maintenanceScheduleMetaCount"] as? Int
             if let rawMeta = entries["maintenance_schedule_meta.json"] {
                 scheduleMeta = try JSONDecoder().decode([PersistedMaintenanceScheduleMeta].self, from: Data(rawMeta.utf8))
-                if let expected = manifestObj["maintenanceScheduleMetaCount"] as? Int, expected != scheduleMeta.count {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                if scheduleMeta.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
-                    throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
-                }
+            } else if (expectedMeta ?? 0) > 0 {
+                throw CocoaError(.fileReadCorruptFile)
             } else {
                 scheduleMeta = []
             }
+            if let expectedMeta, expectedMeta != scheduleMeta.count {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if scheduleMeta.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
+                throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+            }
+
+            let expectedHistory = manifestObj["maintenanceHistoryCount"] as? Int
             if let rawHistory = entries["maintenance_history.json"] {
                 historyEntries = try JSONDecoder().decode([PersistedMaintenanceHistoryEntry].self, from: Data(rawHistory.utf8))
-                if let expected = manifestObj["maintenanceHistoryCount"] as? Int, expected != historyEntries.count {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                if historyEntries.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
-                    throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
-                }
+            } else if (expectedHistory ?? 0) > 0 {
+                throw CocoaError(.fileReadCorruptFile)
             } else {
                 historyEntries = []
+            }
+            if let expectedHistory, expectedHistory != historyEntries.count {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if historyEntries.contains(where: { SavedRouteRecord.isForbiddenHealthKitSource($0.presetKind) }) {
+                throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
             }
         } else {
             scheduleMeta = []
             historyEntries = []
         }
 
-        let ridesRaw = entries["rides.json"] ?? "[]"
-        let ridesArray = (try JSONSerialization.jsonObject(with: Data(ridesRaw.utf8)) as? [[String: Any]]) ?? []
+        let ridesArray: [[String: Any]]
+        if let ridesRaw = entries["rides.json"] {
+            guard let parsed = try JSONSerialization.jsonObject(with: Data(ridesRaw.utf8)) as? [[String: Any]] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            ridesArray = parsed
+        } else {
+            ridesArray = []
+        }
+        if let expectedRides = manifestObj["rideCount"] as? Int, expectedRides != ridesArray.count {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+
+        // Pre-validate every ride's Apple 5.1.3 provenance and encode payloads BEFORE mutating any table.
+        var preparedRides: [(record: AtlasMainRideRecord, trackJson: String)] = []
+        preparedRides.reserveCapacity(ridesArray.count)
+        for obj in ridesArray {
+            let provider = (obj["sourceProvider"] as? String) ?? "NATIVE_GPS"
+            guard provider != "APPLE_HEALTHKIT" else {
+                throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+            }
+            guard let id = obj["id"] as? String,
+                  let riderId = obj["riderId"] as? String else { continue }
+            let record = AtlasMainRideRecord(
+                rideId: id,
+                riderId: riderId,
+                bikeId: obj["bikeId"] as? String,
+                questId: obj["questId"] as? String,
+                title: obj["title"] as? String,
+                startedAtMs: (obj["startedAtMs"] as? NSNumber)?.int64Value ?? 0,
+                endedAtMs: (obj["endedAtMs"] as? NSNumber)?.int64Value ?? 0,
+                distanceMeters: (obj["distanceMeters"] as? Double) ?? 0.0,
+                startH3Res8: UInt64(bitPattern: (obj["startH3Res8"] as? NSNumber)?.int64Value ?? 0),
+                unlockedHexIds: [],
+                res7FilterHexIds: [],
+                sourceProvider: provider,
+                integrityFlag: NativeIntegrityFlag(rawValue: (obj["integrityFlag"] as? String) ?? "CLEAN") ?? .clean,
+                fixes: []
+            )
+            let trackJson = try record.encodeTrackJSON()
+            preparedRides.append((record: record, trackJson: trackJson))
+        }
 
         return try lock.withLock {
             guard let db else { throw CocoaError(.fileWriteUnknown) }
@@ -2744,90 +2821,74 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             try Self.ensureSavedRoutesSchema(db: db)
             try Self.ensureSmartGarageV4Schema(db: db)
 
-            var restoredBikeIds = Set<String>()
-            for obj in bikesArray {
-                guard let id = obj["id"] as? String,
-                      let name = obj["name"] as? String else { continue }
-                let profileRaw = (obj["valhallaProfile"] as? String) ?? (obj["brand"] as? String) ?? "CITY"
-                let profile = BikeValhallaProfile(rawValue: profileRaw) ?? .city
-                let bike = PersistedBike(
-                    id: id,
-                    name: name,
-                    valhallaProfile: profile,
-                    chainKmOffset: (obj["chainKmOffset"] as? Double) ?? 0.0,
-                    chainKmLimit: (obj["chainKmLimit"] as? Double) ?? 300.0,
-                    padsKmOffset: (obj["padsKmOffset"] as? Double) ?? 0.0,
-                    padsKmLimit: (obj["padsKmLimit"] as? Double) ?? 1500.0,
-                    isDefault: (obj["isPrimary"] as? Bool) ?? false,
-                    createdAtMs: (obj["createdAtMs"] as? NSNumber)?.int64Value ?? 0
-                )
-                try Self.saveBike(bike, into: db, syncMaintenanceSchedules: formatVersion < 2 || schedules.isEmpty)
-                restoredBikeIds.insert(id)
-            }
-
-            let allBikeIds = Set((try Self.listBikesRaw(from: db)).map(\.id)).union(restoredBikeIds)
-            var validScheduleIds = Set<String>()
-            for schedule in schedules where allBikeIds.contains(schedule.bikeId) {
-                try Self.saveMaintenanceSchedule(schedule, into: db)
-                validScheduleIds.insert(schedule.id)
-            }
-            for meta in scheduleMeta where validScheduleIds.contains(meta.scheduleId) {
-                try Self.upsertMaintenanceScheduleMeta(meta, into: db)
-            }
-            for entry in historyEntries where allBikeIds.contains(entry.bikeId) {
-                let sanitizedEntry = PersistedMaintenanceHistoryEntry(
-                    id: entry.id,
-                    bikeId: entry.bikeId,
-                    scheduleId: entry.scheduleId.flatMap { validScheduleIds.contains($0) ? $0 : nil },
-                    componentName: entry.componentName,
-                    presetKind: entry.presetKind,
-                    actionLabel: entry.actionLabel,
-                    servicedAtMs: entry.servicedAtMs,
-                    odometerMeters: entry.odometerMeters,
-                    notes: entry.notes
-                )
-                try Self.insertMaintenanceHistoryEntry(sanitizedEntry, into: db)
-            }
-            for route in savedRoutes {
-                try Self.saveSavedRoute(route, originSource: route.sourceKind, into: db)
-            }
-            try Self.reconcileRestoredBikeGarageColumns(in: db)
-
-            for zone in zones {
-                try savePrivacyZoneLocked(zone, db: db)
-            }
-
-            var restoredRideCount = 0
-            for obj in ridesArray {
-                let provider = (obj["sourceProvider"] as? String) ?? "NATIVE_GPS"
-                guard provider != "APPLE_HEALTHKIT" else {
-                    throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+            try Self.execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                var restoredBikeIds = Set<String>()
+                for obj in bikesArray {
+                    guard let id = obj["id"] as? String,
+                          let name = obj["name"] as? String else { continue }
+                    let profileRaw = (obj["valhallaProfile"] as? String) ?? (obj["brand"] as? String) ?? "CITY"
+                    let profile = BikeValhallaProfile(rawValue: profileRaw) ?? .city
+                    let bike = PersistedBike(
+                        id: id,
+                        name: name,
+                        valhallaProfile: profile,
+                        chainKmOffset: (obj["chainKmOffset"] as? Double) ?? 0.0,
+                        chainKmLimit: (obj["chainKmLimit"] as? Double) ?? 300.0,
+                        padsKmOffset: (obj["padsKmOffset"] as? Double) ?? 0.0,
+                        padsKmLimit: (obj["padsKmLimit"] as? Double) ?? 1500.0,
+                        isDefault: (obj["isPrimary"] as? Bool) ?? false,
+                        createdAtMs: (obj["createdAtMs"] as? NSNumber)?.int64Value ?? 0
+                    )
+                    try Self.saveBike(bike, into: db, syncMaintenanceSchedules: formatVersion < 2 || schedules.isEmpty)
+                    restoredBikeIds.insert(id)
                 }
-                guard let id = obj["id"] as? String,
-                      let riderId = obj["riderId"] as? String else { continue }
-                let record = AtlasMainRideRecord(
-                    rideId: id,
-                    riderId: riderId,
-                    bikeId: obj["bikeId"] as? String,
-                    questId: obj["questId"] as? String,
-                    title: obj["title"] as? String,
-                    startedAtMs: (obj["startedAtMs"] as? NSNumber)?.int64Value ?? 0,
-                    endedAtMs: (obj["endedAtMs"] as? NSNumber)?.int64Value ?? 0,
-                    distanceMeters: (obj["distanceMeters"] as? Double) ?? 0.0,
-                    startH3Res8: UInt64(bitPattern: (obj["startH3Res8"] as? NSNumber)?.int64Value ?? 0),
-                    unlockedHexIds: [],
-                    res7FilterHexIds: [],
-                    sourceProvider: provider,
-                    integrityFlag: NativeIntegrityFlag(rawValue: (obj["integrityFlag"] as? String) ?? "CLEAN") ?? .clean,
-                    fixes: []
-                )
-                let trackJson = try record.encodeTrackJSON()
-                try writeMainRideLocked(db: db, record: record, trackJSON: trackJson)
-                restoredRideCount += 1
-            }
 
-            _ = try Self.recalculateAndPersistBikeMileage(in: db)
-            return restoredRideCount
+                let allBikeIds = Set((try Self.listBikesRaw(from: db)).map(\.id)).union(restoredBikeIds)
+                var validScheduleIds = Set<String>()
+                for schedule in schedules where allBikeIds.contains(schedule.bikeId) {
+                    try Self.saveMaintenanceSchedule(schedule, into: db)
+                    validScheduleIds.insert(schedule.id)
+                }
+                for meta in scheduleMeta where validScheduleIds.contains(meta.scheduleId) {
+                    try Self.upsertMaintenanceScheduleMeta(meta, into: db)
+                }
+                for entry in historyEntries where allBikeIds.contains(entry.bikeId) {
+                    let sanitizedEntry = PersistedMaintenanceHistoryEntry(
+                        id: entry.id,
+                        bikeId: entry.bikeId,
+                        scheduleId: entry.scheduleId.flatMap { validScheduleIds.contains($0) ? $0 : nil },
+                        componentName: entry.componentName,
+                        presetKind: entry.presetKind,
+                        actionLabel: entry.actionLabel,
+                        servicedAtMs: entry.servicedAtMs,
+                        odometerMeters: entry.odometerMeters,
+                        notes: entry.notes
+                    )
+                    try Self.insertMaintenanceHistoryEntry(sanitizedEntry, into: db)
+                }
+                for route in savedRoutes {
+                    try Self.saveSavedRoute(route, originSource: route.sourceKind, into: db)
+                }
+                try Self.reconcileRestoredBikeGarageColumns(in: db)
+
+                for zone in zones {
+                    try savePrivacyZoneLocked(zone, db: db)
+                }
+
+                var restoredRideCount = 0
+                for item in preparedRides {
+                    try writeMainRideLocked(db: db, record: item.record, trackJSON: item.trackJson)
+                    restoredRideCount += 1
+                }
+
+                _ = try Self.recalculateAndPersistBikeMileage(in: db)
+                try Self.execSQLStatic(db, "COMMIT;")
+                return restoredRideCount
+            } catch {
+                try? Self.execSQLStatic(db, "ROLLBACK;")
+                throw error
+            }
         }
     }
 
@@ -3902,7 +3963,10 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             throw CocoaError(.validationInvalidDate)
         }
         try ensureBikesSchema(db: db)
-        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        let ownsTransaction = sqlite3_get_autocommit(db) != 0
+        if ownsTransaction {
+            try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        }
         do {
             let existingCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM bikes;")
             let bikeAlreadyExists = try bikeExists(db: db, id: bike.id)
@@ -4014,9 +4078,13 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 try upsertWearSchedulesInCurrentTransaction(for: effectiveBike, into: db)
             }
             try syncCumulativeDistancesInCurrentTransaction(db: db)
-            try execSQLStatic(db, "COMMIT;")
+            if ownsTransaction {
+                try execSQLStatic(db, "COMMIT;")
+            }
         } catch {
-            try? execSQLStatic(db, "ROLLBACK;")
+            if ownsTransaction {
+                try? execSQLStatic(db, "ROLLBACK;")
+            }
             throw error
         }
     }
@@ -4070,14 +4138,21 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
 
     internal static func recalculateAndPersistBikeMileage(in db: OpaquePointer) throws -> [PersistedBikeWithMileage] {
         try ensureBikesSchema(db: db)
-        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        let ownsTransaction = sqlite3_get_autocommit(db) != 0
+        if ownsTransaction {
+            try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        }
         do {
             try syncCumulativeDistancesInCurrentTransaction(db: db)
             let updated = try listBikesWithMileage(from: db)
-            try execSQLStatic(db, "COMMIT;")
+            if ownsTransaction {
+                try execSQLStatic(db, "COMMIT;")
+            }
             return updated
         } catch {
-            try? execSQLStatic(db, "ROLLBACK;")
+            if ownsTransaction {
+                try? execSQLStatic(db, "ROLLBACK;")
+            }
             throw error
         }
     }

@@ -1587,8 +1587,13 @@ public struct GarageBikeDetailView: View {
             .sheet(isPresented: $store.bikeGarage.isHistorySheetPresented) {
                 GarageMaintenanceHistorySheetView(store: store)
             }
-            .sheet(item: $store.bikeGarage.editingHistoryEntryForNote) { entry in
-                GarageHistoryNoteEditSheetView(store: store, entry: entry)
+            .sheet(
+                item: $store.bikeGarage.editingHistoryEntryForNote,
+                onDismiss: {
+                    store.resumeSmartGarageUndoTimerIfNeeded()
+                }
+            ) { entry in
+                GarageHistoryNoteEditSheetView(store: store, entry: entry, isPresentedAsSheet: true)
             }
             .onAppear {
                 store.refreshSelectedBikeSmartGarage()

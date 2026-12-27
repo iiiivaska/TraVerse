@@ -556,7 +556,17 @@ public enum TimeLapseMp4ExportError: Error, Equatable, Sendable {
 }
 
 public final class TimeLapseMp4Exporter: @unchecked Sendable {
-    public init() {}
+    internal var atomicMoveFile: (URL, URL) throws -> Void
+
+    public init() {
+        self.atomicMoveFile = { src, dst in
+            try FileManager.default.moveItem(at: src, to: dst)
+        }
+    }
+
+    internal init(atomicMoveFile: @escaping (URL, URL) throws -> Void) {
+        self.atomicMoveFile = atomicMoveFile
+    }
 
     /// Exports an animated 9:16 H.264 MP4 (`1080×1920`, `6.0 Mbps`, `BT.709`, `7.0s @ 30fps = 210` frames, `0` audio track,
     /// `shouldOptimizeForNetworkUse = true`) using pooled `CVPixelBuffer`s (`autoreleasepool` per frame) and atomic `.mp4.tmp` -> `.mp4` swap.
@@ -800,14 +810,16 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
             }
 
             do {
-                try fm.moveItem(at: tempURL, to: finalURL)
+                try atomicMoveFile(tempURL, finalURL)
             } catch {
                 throw TimeLapseMp4ExportError.atomicMoveFailed
             }
             onProgressPercent(100)
             return finalURL
         } catch {
-            writer.cancelWriting()
+            if writer.status == .writing {
+                writer.cancelWriting()
+            }
             cleanupTemp()
             if fm.fileExists(atPath: finalURL.path) {
                 try? fm.removeItem(at: finalURL)
@@ -1074,11 +1086,11 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
             ctx.setAlpha(CGFloat(spec.openingPillAlpha))
             let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH * 0.5, cornerHeight: pillH * 0.5, transform: nil)
             ctx.addPath(pillPath)
-            ctx.setFillColor(cgColor(theme.rawColors.surfaceCard, alphaOverride: 0.90))
+            ctx.setFillColor(cgColor(theme.rawColors.surfaceCard, alphaOverride: 0.92))
             ctx.fillPath()
             ctx.addPath(pillPath)
-            ctx.setStrokeColor(cgColor(theme.rawColors.borderSubtle, alphaOverride: 0.90))
-            ctx.setLineWidth(1.5 * scaleUnit)
+            ctx.setStrokeColor(cgColor(theme.rawColors.borderSubtle, alphaOverride: max(theme.rawColors.borderSubtle.alpha, 0.14)))
+            ctx.setLineWidth(1.0 * scaleUnit)
             ctx.strokePath()
             drawText(
                 pillText,
@@ -1092,19 +1104,27 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
             ctx.restoreGState()
         }
 
-        // Bottom frosted metrics card above safeBottom
+        // Bottom frosted metrics card above safeBottom with delicate token hairline + soft elevation shadow
         let cardH = 224.0 * scaleUnit
         let cardRect = CGRect(x: safeSide, y: h - safeBottom - cardH, width: w - safeSide * 2, height: cardH)
         let cardRadius = 32.0 * scaleUnit
         let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cardRadius, cornerHeight: cardRadius, transform: nil)
 
         ctx.saveGState()
+        ctx.saveGState()
+        ctx.setShadow(
+            offset: CGSize(width: 0, height: 10.0 * scaleUnit),
+            blur: 28.0 * scaleUnit,
+            color: cgColor(theme.rawColors.inkPrimary, alphaOverride: 0.10)
+        )
         ctx.addPath(cardPath)
-        ctx.setFillColor(cgColor(theme.rawColors.surfaceCard, alphaOverride: 0.92))
+        ctx.setFillColor(cgColor(theme.rawColors.surfaceCard, alphaOverride: 0.94))
         ctx.fillPath()
+        ctx.restoreGState()
+
         ctx.addPath(cardPath)
-        ctx.setStrokeColor(cgColor(theme.rawColors.borderSubtle, alphaOverride: 0.90))
-        ctx.setLineWidth(2.0 * scaleUnit)
+        ctx.setStrokeColor(cgColor(theme.rawColors.borderSubtle, alphaOverride: max(theme.rawColors.borderSubtle.alpha, 0.14)))
+        ctx.setLineWidth(1.0 * scaleUnit)
         ctx.strokePath()
 
         let padX = 34.0 * scaleUnit
@@ -1122,9 +1142,11 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
             in: ctx
         )
 
-        let pctDouble = Double(spec.cityPercentTenths) / 10.0
-        let pctStr = String(format: "%.1f%%", pctDouble).replacingOccurrences(of: ".", with: ",")
-        let leftSub = "\(plan.cityNameRu) · открыто \(pctStr)"
+        let leftSub = formatCityPercentSummaryRu(
+            cityNameRu: plan.cityNameRu,
+            revealedHexCount: spec.revealedHexCount,
+            cityPercentTenths: spec.cityPercentTenths
+        )
         let rightDate = AtlasTimeLapseEngine.formatUtcDateRu(epochMs: spec.epochTimestampMs)
         let subY = cardRect.minY + 104.0 * scaleUnit
         let subH = 42.0 * scaleUnit
@@ -1147,25 +1169,58 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
             in: ctx
         )
 
-        // Divider + Footer row: TraVerse · traverse.bike | Honest privacy badge | © OpenStreetMap
+        // Delicate token hairline divider + Footer row: TraVerse · traverse.bike | [Green Shield] Honest privacy badge | © OpenStreetMap
         let divY = cardRect.minY + 158.0 * scaleUnit
-        ctx.setFillColor(cgColor(theme.rawColors.borderSeparator, alphaOverride: 0.85))
-        ctx.fill(CGRect(x: cardRect.minX + padX, y: divY, width: cardRect.width - padX * 2, height: 1.5 * scaleUnit))
+        ctx.setFillColor(cgColor(theme.rawColors.borderSeparator, alphaOverride: max(theme.rawColors.borderSeparator.alpha, 0.12)))
+        ctx.fill(CGRect(x: cardRect.minX + padX, y: divY, width: cardRect.width - padX * 2, height: 1.0 * scaleUnit))
 
         let footerAlpha = CGFloat(max(0.72, spec.footerFadeAlpha))
         ctx.setAlpha(footerAlpha)
         let footerY = divY + 14.0 * scaleUnit
         let footerH = 38.0 * scaleUnit
-        let footerLeftText = "\(plan.footerBrandText) · \(plan.privacyBadgeTextRu)"
-        drawText(
-            footerLeftText,
-            in: CGRect(x: cardRect.minX + padX, y: footerY, width: (cardRect.width - padX * 2) * 0.72, height: footerH),
-            alignment: .left,
-            fontSize: 22.0 * scaleUnit,
-            weight: .semibold,
-            color: cgColor(theme.rawColors.inkSecondary),
-            in: ctx
-        )
+        if plan.hasActivePrivacyZone {
+            let brandPrefix = "\(plan.footerBrandText) · "
+            let brandFont = makeTabularFont(size: 22.0 * scaleUnit, weight: .semibold)
+            let brandWidth = measureTextWidth(brandPrefix, font: brandFont)
+            drawText(
+                brandPrefix,
+                in: CGRect(x: cardRect.minX + padX, y: footerY, width: brandWidth + 8.0 * scaleUnit, height: footerH),
+                alignment: .left,
+                fontSize: 22.0 * scaleUnit,
+                weight: .semibold,
+                color: cgColor(theme.rawColors.inkSecondary),
+                in: ctx
+            )
+            let shieldSize = 20.0 * scaleUnit
+            let shieldRect = CGRect(
+                x: cardRect.minX + padX + brandWidth + 2.0 * scaleUnit,
+                y: footerY + (footerH - shieldSize) * 0.5 + 1.0 * scaleUnit,
+                width: shieldSize,
+                height: shieldSize
+            )
+            drawGreenPrivacyShield(in: shieldRect, fillColor: cgColor(theme.rawColors.statusOk), checkColor: cgColor(theme.rawColors.inkOnAccent), in: ctx)
+            let badgeX = shieldRect.maxX + 8.0 * scaleUnit
+            drawText(
+                plan.privacyBadgeTextRu,
+                in: CGRect(x: badgeX, y: footerY, width: max(60.0, (cardRect.width - padX * 2) * 0.72 - (badgeX - (cardRect.minX + padX))), height: footerH),
+                alignment: .left,
+                fontSize: 22.0 * scaleUnit,
+                weight: .semibold,
+                color: cgColor(theme.rawColors.inkSecondary),
+                in: ctx
+            )
+        } else {
+            let footerLeftText = "\(plan.footerBrandText) · \(plan.privacyBadgeTextRu)"
+            drawText(
+                footerLeftText,
+                in: CGRect(x: cardRect.minX + padX, y: footerY, width: (cardRect.width - padX * 2) * 0.72, height: footerH),
+                alignment: .left,
+                fontSize: 22.0 * scaleUnit,
+                weight: .semibold,
+                color: cgColor(theme.rawColors.inkSecondary),
+                in: ctx
+            )
+        }
         drawText(
             plan.attributionText,
             in: CGRect(x: cardRect.minX + padX + (cardRect.width - padX * 2) * 0.65, y: footerY, width: (cardRect.width - padX * 2) * 0.35, height: footerH),
@@ -1234,6 +1289,88 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
         }
         ctx.strokePath()
         return ctx.makeImage()
+    }
+
+    internal static func formatCityPercentSummaryRu(
+        cityNameRu: String,
+        revealedHexCount: Int,
+        cityPercentTenths: Int
+    ) -> String {
+        if revealedHexCount > 0 && cityPercentTenths <= 0 {
+            return "\(cityNameRu) · открыто < 0,1%"
+        }
+        let pctDouble = Double(max(0, cityPercentTenths)) / 10.0
+        let pctStr = String(format: "%.1f%%", pctDouble).replacingOccurrences(of: ".", with: ",")
+        return "\(cityNameRu) · открыто \(pctStr)"
+    }
+
+    internal static func stripSnapshotAttribution(from styleJson: String) -> String {
+        guard let data = styleJson.data(using: .utf8),
+              var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var sources = root["sources"] as? [String: Any] else {
+            return styleJson
+        }
+        for (key, value) in sources {
+            if var src = value as? [String: Any] {
+                src.removeValue(forKey: "attribution")
+                sources[key] = src
+            }
+        }
+        root["sources"] = sources
+        guard let outData = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]),
+              let outStr = String(data: outData, encoding: .utf8) else {
+            return styleJson
+        }
+        return outStr
+    }
+
+    private static func measureTextWidth(_ text: String, font: CTFont) -> CGFloat {
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    private static func drawGreenPrivacyShield(
+        in rect: CGRect,
+        fillColor: CGColor,
+        checkColor: CGColor,
+        in ctx: CGContext
+    ) {
+        let minX = rect.minX
+        let maxX = rect.maxX
+        let midX = rect.midX
+        let minY = rect.minY
+        let maxY = rect.maxY
+        let w = rect.width
+        let h = rect.height
+
+        let shield = CGMutablePath()
+        shield.move(to: CGPoint(x: midX, y: minY))
+        shield.addLine(to: CGPoint(x: maxX - w * 0.08, y: minY + h * 0.16))
+        shield.addLine(to: CGPoint(x: maxX - w * 0.08, y: minY + h * 0.50))
+        shield.addQuadCurve(to: CGPoint(x: midX, y: maxY), control: CGPoint(x: maxX - w * 0.12, y: maxY - h * 0.16))
+        shield.addQuadCurve(to: CGPoint(x: minX + w * 0.08, y: minY + h * 0.50), control: CGPoint(x: minX + w * 0.12, y: maxY - h * 0.16))
+        shield.addLine(to: CGPoint(x: minX + w * 0.08, y: minY + h * 0.16))
+        shield.closeSubpath()
+
+        ctx.saveGState()
+        ctx.addPath(shield)
+        ctx.setFillColor(fillColor)
+        ctx.fillPath()
+
+        let check = CGMutablePath()
+        check.move(to: CGPoint(x: minX + w * 0.30, y: minY + h * 0.52))
+        check.addLine(to: CGPoint(x: minX + w * 0.45, y: minY + h * 0.67))
+        check.addLine(to: CGPoint(x: minX + w * 0.72, y: minY + h * 0.36))
+        ctx.addPath(check)
+        ctx.setStrokeColor(checkColor)
+        ctx.setLineWidth(max(1.5, w * 0.12))
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     private static func formatKmRu(_ km: Double) -> String {
@@ -1372,7 +1509,7 @@ extension LiveMapLibreViewportProvider {
         theme: TvTheme,
         cameraFrame: WebMercatorCameraFrame
     ) async -> CGImage? {
-        guard let styleJson = try? OfflineAtlasStyle.json(
+        guard let rawStyleJson = try? OfflineAtlasStyle.json(
             basemap: basemap,
             packBBox: packBBox,
             overviewBasemap: overviewBasemap,
@@ -1381,6 +1518,9 @@ extension LiveMapLibreViewportProvider {
         ) else {
             return nil
         }
+        // Strip source attribution from the temporary MP4 base snapshot style so MLNMapSnapshotter does not
+        // duplicate bottom-right OpenFreeMap/OpenMapTiles watermarks beneath our mandatory © OpenStreetMap card footer.
+        let styleJson = TimeLapseMp4Exporter.stripSnapshotAttribution(from: rawStyleJson)
         let tempStyleURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("traverse-timelapse-base-style-\(UUID().uuidString).json")
         guard (try? Data(styleJson.utf8).write(to: tempStyleURL, options: .atomic)) != nil else {
@@ -1397,6 +1537,7 @@ extension LiveMapLibreViewportProvider {
         options.zoomLevel = cameraFrame.zoom
         options.scale = 1.0
         options.showsLogo = false
+        options.showsAttribution = false
 
         let snapshotter = MLNMapSnapshotter(options: options)
         return await withCheckedContinuation { continuation in

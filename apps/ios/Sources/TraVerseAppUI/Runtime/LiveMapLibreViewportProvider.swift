@@ -3283,6 +3283,11 @@ private struct AtlasMapView: UIViewRepresentable {
         private var coveredFogBounds: GeoBoundingBox?
         private var lastFogZoom: Double?
         private var appliedDemDescriptorKey: String?
+        private var demReliefFadeOutTask: Task<Void, Never>?
+
+        deinit {
+            demReliefFadeOutTask?.cancel()
+        }
         private static var directionalPuckImageCache: [String: UIImage] = [:]
 
         init(_ view: AtlasMapView) {
@@ -3943,28 +3948,42 @@ private struct AtlasMapView: UIViewRepresentable {
             }()
 
             if !shouldShowRelief {
+                demReliefFadeOutTask?.cancel()
                 if let hillshade = style.layer(withIdentifier: Cartography35DemReliefCache.hillshadeLayerId) as? MLNRasterStyleLayer {
                     hillshade.rasterOpacityTransition = crossfade
                     hillshade.rasterOpacity = NSExpression(forConstantValue: 0.0)
-                    hillshade.isVisible = false
                 }
                 if let terraces = style.layer(withIdentifier: Cartography35DemReliefCache.terracesLayerId) as? MLNFillExtrusionStyleLayer {
                     terraces.fillExtrusionOpacityTransition = crossfade
                     terraces.fillExtrusionOpacity = NSExpression(forConstantValue: 0.0)
-                    terraces.isVisible = false
                 }
                 if let contoursLine = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLineLayerId) as? MLNLineStyleLayer {
                     contoursLine.lineOpacityTransition = crossfade
                     contoursLine.lineOpacity = NSExpression(forConstantValue: 0.0)
-                    contoursLine.isVisible = false
                 }
                 if let contoursLabel = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLabelLayerId) as? MLNSymbolStyleLayer {
                     contoursLabel.textOpacityTransition = crossfade
                     contoursLabel.textOpacity = NSExpression(forConstantValue: 0.0)
-                    contoursLabel.isVisible = false
+                }
+                // Let the 240 ms opacity fade-out complete before hiding DEM layers (cancelled if toggled back ON mid-fade).
+                demReliefFadeOutTask = Task { @MainActor [weak self, weak style] in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled, let self, let currentStyle = style else { return }
+                    for layerId in [
+                        Cartography35DemReliefCache.hillshadeLayerId,
+                        Cartography35DemReliefCache.terracesLayerId,
+                        Cartography35DemReliefCache.contoursLineLayerId,
+                        Cartography35DemReliefCache.contoursLabelLayerId,
+                    ] {
+                        currentStyle.layer(withIdentifier: layerId)?.isVisible = false
+                    }
+                    self.demReliefFadeOutTask = nil
                 }
                 return
             }
+
+            demReliefFadeOutTask?.cancel()
+            demReliefFadeOutTask = nil
 
             guard let dem = matchedDem else { return }
             let descriptorKey = "\(dem.packId)::\(dem.presetKey)::\(dem.hillshadeImageURL.path)"

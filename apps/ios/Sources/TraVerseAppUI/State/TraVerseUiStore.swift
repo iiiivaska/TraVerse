@@ -196,6 +196,19 @@ public final class TraVerseUiStore: ObservableObject {
     private var timeLapseLoadTask: Task<Void, Never>?
     private var timeLapsePlaybackTask: Task<Void, Never>?
     private var timeLapseVideoExportTask: Task<Void, Never>?
+    private var timeLapseVideoEncodingTask: Task<URL, Error>?
+    private var videoExportGeneration: UInt64 = 0
+    internal var maintenanceUndoDurationNanoseconds: UInt64 = 5_000_000_000
+    internal var timeLapseMp4ExportRunner: (
+        @Sendable (
+            TimeLapseVideoExportPlan,
+            TvTheme,
+            CGImage?,
+            [GazetteerEntry],
+            (any NativeCoreBridging)?,
+            @escaping @Sendable (Int) -> Void
+        ) async throws -> URL
+    )?
     private var timeLapseFocusRideId: String?
     private var cachedShareSafeHexTimeline: [PersistedTimedHexUnlock] = []
     private var cachedPersonalHexTimeline: [PersistedTimedHexUnlock] = []
@@ -225,6 +238,7 @@ public final class TraVerseUiStore: ObservableObject {
         timeLapseLoadTask?.cancel()
         timeLapsePlaybackTask?.cancel()
         timeLapseVideoExportTask?.cancel()
+        timeLapseVideoEncodingTask?.cancel()
         managedPackDownloadTask?.cancel()
         manualRouteTask?.cancel()
         exactRouteDebounceTask?.cancel()
@@ -4669,8 +4683,12 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func recordComponentServiced(scheduleId: String, notes: String? = nil) {
         guard let selectedId = bikeGarage.selectedBikeId else { return }
-        if let recorder = onRecordComponentServiced,
-           let undoState = recorder(selectedId, scheduleId, notes) {
+        if let recorder = onRecordComponentServiced {
+            guard let undoState = recorder(selectedId, scheduleId, notes) else {
+                bikeGarage.errorMessage = "Не удалось сохранить обслуживание компонента."
+                return
+            }
+            bikeGarage.errorMessage = nil
             refreshSelectedBikeSmartGarage()
             armSmartGarageUndo(undoState)
             TvHaptics.trigger(.success)
@@ -4728,8 +4746,9 @@ public final class TraVerseUiStore: ObservableObject {
         bikeGarage.pendingUndoState = undoState
         bikeGarage.pendingMaintenanceUndoMessage = undoState.messageRu
         maintenanceUndoTask?.cancel()
+        let timeoutNs = maintenanceUndoDurationNanoseconds
         maintenanceUndoTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            try? await Task.sleep(nanoseconds: timeoutNs)
             guard !Task.isCancelled, let self else { return }
             self.bikeGarage.pendingUndoState = nil
             self.bikeGarage.pendingMaintenanceUndoMessage = nil
@@ -4743,6 +4762,16 @@ public final class TraVerseUiStore: ObservableObject {
         }
         maintenanceUndoTask?.cancel()
         bikeGarage.editingHistoryEntryForNote = entry
+    }
+
+    public func resumeSmartGarageUndoTimerIfNeeded() {
+        guard let undoState = bikeGarage.pendingUndoState else { return }
+        armSmartGarageUndo(undoState)
+    }
+
+    public func dismissMaintenanceHistoryNoteEditor() {
+        bikeGarage.editingHistoryEntryForNote = nil
+        resumeSmartGarageUndoTimerIfNeeded()
     }
 
     @discardableResult
@@ -4788,16 +4817,24 @@ public final class TraVerseUiStore: ObservableObject {
 
     @discardableResult
     public func deleteMaintenanceHistoryEntry(entryId: String) -> Bool {
+        let deleted: Bool
         if let deleter = onDeleteMaintenanceHistoryEntry {
-            let ok = deleter(entryId)
-            if ok {
+            deleted = deleter(entryId)
+            if deleted {
                 refreshSelectedBikeSmartGarage()
             }
-            return ok
+        } else {
+            let before = bikeGarage.maintenanceHistory.count
+            bikeGarage.maintenanceHistory.removeAll { $0.id == entryId }
+            deleted = bikeGarage.maintenanceHistory.count < before
         }
-        let before = bikeGarage.maintenanceHistory.count
-        bikeGarage.maintenanceHistory.removeAll { $0.id == entryId }
-        return bikeGarage.maintenanceHistory.count < before
+        if deleted, bikeGarage.pendingUndoState?.historyEntryId == entryId {
+            maintenanceUndoTask?.cancel()
+            maintenanceUndoTask = nil
+            bikeGarage.pendingUndoState = nil
+            bikeGarage.pendingMaintenanceUndoMessage = nil
+        }
+        return deleted
     }
 
     /// Evaluates proactive maintenance alert strictly OFF during active rides, `remainingPercent <= 15%`,
@@ -5300,10 +5337,16 @@ public final class TraVerseUiStore: ObservableObject {
         let mapProvider = mapViewportProvider as? LiveMapLibreViewportProvider
         let nativeCore = mapProvider?.attachedNativeCore
         let gazetteerEntries = onLoadGazetteerMacroEntries?() ?? []
+        let customRunner = timeLapseMp4ExportRunner
 
+        videoExportGeneration &+= 1
+        let generation = videoExportGeneration
         timeLapseVideoExportTask?.cancel()
+        timeLapseVideoEncodingTask?.cancel()
+        timeLapseVideoEncodingTask = nil
+
         timeLapseVideoExportTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.videoExportGeneration == generation else { return }
             #if canImport(MapLibre) && canImport(UIKit)
             let baseMapImage: CGImage? = await mapProvider?.captureCleanTimeLapseBaseSnapshotAsync(
                 theme: theme,
@@ -5312,54 +5355,83 @@ public final class TraVerseUiStore: ObservableObject {
             #else
             let baseMapImage: CGImage? = nil
             #endif
+            guard self.videoExportGeneration == generation else { return }
             guard !Task.isCancelled else {
                 self.timeLapse.videoExportState = .idle
+                self.timeLapseVideoExportTask = nil
                 return
             }
             self.timeLapse.videoExportState = .encoding(progressPercent: 1)
 
-            let exporter = TimeLapseMp4Exporter()
             let progressHandler: @Sendable (Int) -> Void = { [weak self] pct in
                 Task { @MainActor [weak self] in
-                    guard let self, self.timeLapse.videoExportState.isInProgress else { return }
+                    guard let self,
+                          self.videoExportGeneration == generation,
+                          self.timeLapse.videoExportState.isInProgress else { return }
                     self.timeLapse.videoExportState = .encoding(progressPercent: pct)
                 }
             }
+            let encodingTask = Task.detached(priority: .userInitiated) { () async throws -> URL in
+                if let customRunner {
+                    return try await customRunner(plan, theme, baseMapImage, gazetteerEntries, nativeCore, progressHandler)
+                }
+                let exporter = TimeLapseMp4Exporter()
+                return try await exporter.exportMp4(
+                    plan: plan,
+                    theme: theme,
+                    baseMapImage: baseMapImage,
+                    gazetteerEntries: gazetteerEntries,
+                    nativeCore: nativeCore,
+                    onProgressPercent: progressHandler
+                )
+            }
+            self.timeLapseVideoEncodingTask = encodingTask
             do {
-                let outputURL = try await Task.detached(priority: .userInitiated) {
-                    try await exporter.exportMp4(
-                        plan: plan,
-                        theme: theme,
-                        baseMapImage: baseMapImage,
-                        gazetteerEntries: gazetteerEntries,
-                        nativeCore: nativeCore,
-                        onProgressPercent: progressHandler
-                    )
-                }.value
-                guard !Task.isCancelled else {
+                let outputURL = try await withTaskCancellationHandler {
+                    try await encodingTask.value
+                } onCancel: {
+                    encodingTask.cancel()
+                }
+                guard self.videoExportGeneration == generation, !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: outputURL)
-                    self.timeLapse.videoExportState = .idle
+                    if self.videoExportGeneration == generation {
+                        self.timeLapse.videoExportState = .idle
+                        self.timeLapseVideoEncodingTask = nil
+                        self.timeLapseVideoExportTask = nil
+                    }
                     return
                 }
                 self.timeLapse.errorMessage = nil
                 self.timeLapse.statusMessage = "Видео 9:16 готово к отправке"
                 self.timeLapse.videoExportState = .ready(outputURL: outputURL)
             } catch TimeLapseMp4ExportError.cancelled {
-                self.timeLapse.videoExportState = .idle
+                if self.videoExportGeneration == generation {
+                    self.timeLapse.videoExportState = .idle
+                }
             } catch is CancellationError {
-                self.timeLapse.videoExportState = .idle
+                if self.videoExportGeneration == generation {
+                    self.timeLapse.videoExportState = .idle
+                }
             } catch {
-                let msg = "Не удалось подготовить видео 9:16."
-                self.timeLapse.videoExportState = .error(message: msg)
-                self.timeLapse.errorMessage = msg
+                if self.videoExportGeneration == generation {
+                    let msg = "Не удалось подготовить видео 9:16."
+                    self.timeLapse.videoExportState = .error(message: msg)
+                    self.timeLapse.errorMessage = msg
+                }
             }
-            self.timeLapseVideoExportTask = nil
+            if self.videoExportGeneration == generation {
+                self.timeLapseVideoEncodingTask = nil
+                self.timeLapseVideoExportTask = nil
+            }
         }
     }
 
     public func cancelTimeLapseVideoExport() {
+        videoExportGeneration &+= 1
         timeLapseVideoExportTask?.cancel()
         timeLapseVideoExportTask = nil
+        timeLapseVideoEncodingTask?.cancel()
+        timeLapseVideoEncodingTask = nil
         if timeLapse.videoExportState.isInProgress {
             timeLapse.videoExportState = .idle
         }
