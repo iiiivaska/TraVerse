@@ -516,7 +516,7 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief_v2(
 TV_FOG_API void tv_fog_dem_output_v2_free(tv_fog_dem_output_v2_t* relief);
 
 /* -------------------------------------------------------------------------- */
-/* Periodic Torus (T^2) Cloud/Mist & Botanical Stipple Tile Generator (v3.5)  */
+/* Periodic Torus (T^2) Cloud/Mist & Botanical Stipple Tile Generator (v3.5+) */
 /* -------------------------------------------------------------------------- */
 
 typedef enum tv_fog_cloud_preset_t {
@@ -531,7 +531,17 @@ typedef enum tv_fog_cloud_preset_t {
     TV_FOG_CLOUD_PRESET_STIPPLE_ALABASTER = 8,
     TV_FOG_CLOUD_PRESET_STIPPLE_ALPINE = 9,
     TV_FOG_CLOUD_PRESET_STIPPLE_OBSIDIAN = 10,
-    TV_FOG_CLOUD_PRESET_STIPPLE_SUNLIGHT = 11
+    TV_FOG_CLOUD_PRESET_STIPPLE_SUNLIGHT = 11,
+    /* Cartography 3.5++ 3D Tomographic Upper Dome Caps (704x704, concentric with MACRO) */
+    TV_FOG_CLOUD_PRESET_CROWN_ALABASTER = 12,
+    TV_FOG_CLOUD_PRESET_CROWN_ALPINE = 13,
+    TV_FOG_CLOUD_PRESET_CROWN_OBSIDIAN = 14,
+    TV_FOG_CLOUD_PRESET_CROWN_SUNLIGHT = 15,
+    /* Cartography 3.5++ Detached z=0m Ground Veil + 135-deg SE Cloud Cast Shadow (704x704) */
+    TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER = 16,
+    TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALPINE = 17,
+    TV_FOG_CLOUD_PRESET_GROUND_SHADOW_OBSIDIAN = 18,
+    TV_FOG_CLOUD_PRESET_GROUND_SHADOW_SUNLIGHT = 19
 } tv_fog_cloud_preset_t;
 
 typedef enum tv_fog_theme_palette_t {
@@ -541,9 +551,57 @@ typedef enum tv_fog_theme_palette_t {
     TV_FOG_THEME_SUNLIGHT = 3
 } tv_fog_theme_palette_t;
 
-/* Generates a strictly periodic T^2 straight-RGBA tile into caller-owned out_rgba.
+/* 64-byte developer code-level tuning parameters for Cartography 3.5++ 3D cloud canopy. */
+typedef struct tv_fog_cloud_tuning_t {
+    uint32_t struct_size;          /* sizeof(tv_fog_cloud_tuning_t) == 64 (0 -> defaults) */
+    uint32_t parallax_layers;      /* 0 = flat 2D, 2 = Base+Micro 3D, 3 = Base+Crown+Micro 3D (default: 3) */
+
+    float clearing_threshold;      /* [0.15..0.55] smoothstep low edge; default 0.34f */
+    float clearing_softness;       /* [0.12..0.50] smoothstep span; default 0.30f */
+    float coverage_bias;           /* [-0.20..+0.20] additive canopy density bias; default +0.022f */
+    float trough_alpha_floor;      /* [0.00..0.55] minimum mist alpha inside gaps; default 0.22f */
+
+    float puff_radius_scale;       /* [0.80..1.15] metaball radius multiplier (clamped max_rad <= 1.12); default 1.03f */
+    float canopy_saturation_h;     /* [0.45..0.95] h upper saturation knee for plump puffs; default 0.78f */
+    float puff_contrast;           /* [0.50..1.60] dome vs cushion weight multiplier; default 1.08f */
+    float underbelly_strength;     /* [0.40..1.60] shaded SE underside depth multiplier; default 1.12f */
+    float lighting_gain;           /* [0.50..1.80] 315-deg NW slope & Beer-Lambert gain; default 1.12f */
+
+    float shadow_opacity_scale;    /* [0.00..2.50] multiplier on theme peak_shadow_alpha; default 1.35f */
+    float shadow_offset_cells;     /* [0.00..8.00] 135-deg SE shift in 80x80 lattice cells; default 3.5f */
+    float crown_height_threshold;  /* [0.35..0.88] normalized H threshold for CROWN 3D cap; default 0.74f */
+
+    float deck_base_height_m;      /* [4.0..120.0] z13 Plane 1 base altitude in meters; default 30.0f */
+    float deck_thickness_m;        /* [4.0..140.0] z13 vertical 3D stack thickness in meters; default 34.0f */
+} tv_fog_cloud_tuning_t;
+
+#ifdef __cplusplus
+static_assert(sizeof(tv_fog_cloud_tuning_t) == 64u, "tv_fog_cloud_tuning_t ABI layout must stay 64 bytes");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(tv_fog_cloud_tuning_t) == 64u, "tv_fog_cloud_tuning_t ABI layout must stay 64 bytes");
+#endif
+
+/* Populates out_tuning with the Cartography 3.5++ default cloud parameters (null-safe). */
+TV_FOG_API void tv_fog_cloud_tuning_init_default(tv_fog_cloud_tuning_t* out_tuning);
+
+/* Generates a strictly periodic T^2 straight-RGBA tile into caller-owned out_rgba using
+ * developer tuning parameters (nullptr or struct_size == 0 selects defaults with parallax_layers = 3;
+ * GROUND_SHADOW composites SE cast shadow over Design System SSOT Rayleigh ground veil 0.22/0.21/0.38).
  * Cloud presets accept power-of-two sizes in [16, 1024] OR 64-px multiples in [192, 1024]
- * (e.g. coprime 704x704 macro / 448x448 micro); out_rgba_len >= size_pot * size_pot * 4.
+ * (e.g. coprime 704x704 macro/crown/ground-shadow and 448x448 micro); out_rgba_len >= size_px^2 * 4.
+ */
+TV_FOG_API tv_fog_status_t tv_fog_build_cloud_tile_rgba_v2(
+    uint32_t size_px,
+    uint32_t seed,
+    tv_fog_cloud_preset_t preset,
+    const tv_fog_cloud_tuning_t* tuning,
+    uint8_t* out_rgba,
+    size_t out_rgba_len
+);
+
+/* Legacy 2D v1 wrapper delegating to tv_fog_build_cloud_tile_rgba_v2 with default tuning and
+ * parallax_layers = 0 (preserves embedded 135-deg SE cast shadow and non-3D-light-compensated
+ * Obsidian stops for flat FillLayer callers).
  * tv_fog_build_stipple_tile_rgba remains strictly power-of-two in [16, 512].
  */
 TV_FOG_API tv_fog_status_t tv_fog_build_cloud_tile_rgba(
