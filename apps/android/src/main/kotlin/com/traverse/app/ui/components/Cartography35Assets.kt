@@ -28,9 +28,12 @@ import kotlinx.coroutines.withContext
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.RasterLayer
+import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.ImageSource
 
@@ -533,8 +536,10 @@ internal object Cartography35Assets {
             style.addSource(ImageSource(SOURCE_DEM_HILLSHADE_ID, quad, data.hillshadeBitmap))
             val rasterLayer = RasterLayer(LAYER_DEM_HILLSHADE_ID, SOURCE_DEM_HILLSHADE_ID).withProperties(
                 PropertyFactory.rasterOpacity(0.88f),
+                PropertyFactory.rasterFadeDuration(DEM_CROSSFADE_MS.toFloat()),
                 PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
             )
+            rasterLayer.setRasterOpacityTransition(TransitionOptions(DEM_CROSSFADE_MS, 0L))
             if (style.getLayer(LAYER_DEM_TERRACES_ID) != null) {
                 style.addLayerBelow(rasterLayer, LAYER_DEM_TERRACES_ID)
             } else {
@@ -543,10 +548,18 @@ internal object Cartography35Assets {
         }
         style.getSourceAs<GeoJsonSource>(SOURCE_DEM_TERRACES_ID)?.setGeoJson(data.terracesGeoJson)
         style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(data.contoursGeoJson)
+        (style.getLayer(LAYER_DEM_TERRACES_ID) as? FillExtrusionLayer)?.setFillExtrusionOpacityTransition(
+            TransitionOptions(DEM_CROSSFADE_MS, 0L),
+        )
+        (style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) as? LineLayer)?.setLineOpacityTransition(
+            TransitionOptions(DEM_CROSSFADE_MS, 0L),
+        )
         style.getLayer(LAYER_DEM_TERRACES_ID)?.setProperties(visProp)
         style.getLayer(LAYER_DEM_CONTOURS_LINE_ID)?.setProperties(visProp)
         style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID)?.setProperties(visProp)
     }
+
+    const val DEM_CROSSFADE_MS: Long = 240L
 
     internal fun hasValidPngSignature(file: File): Boolean {
         if (!file.isFile || file.length() < PNG_SIGNATURE.size.toLong()) return false

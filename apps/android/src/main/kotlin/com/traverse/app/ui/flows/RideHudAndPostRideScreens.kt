@@ -1226,6 +1226,7 @@ fun PostRideAntiCheatQuarantineScreen(
     primaryPrivacyRadiusLabel: String? = null,
     isPrivacyMaskApplied: Boolean = false,
     onUpdateRideTitle: (String) -> Unit = {},
+    onOpenGarage: () -> Unit = {},
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
@@ -1504,7 +1505,12 @@ fun PostRideAntiCheatQuarantineScreen(
 
                     if (!summary.overdueMaintenanceAlert.isNullOrBlank()) {
                         Surface(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Открыть гараж: ${summary.overdueMaintenanceAlert}"
+                                },
                             shape = RoundedCornerShape(theme.metrics.radiusButtonLg),
                             color = theme.colors.statusWarnSoft,
                             border = BorderStroke(theme.hairlineBorder, theme.colors.statusWarn.copy(alpha = 0.45f)),
@@ -1512,6 +1518,8 @@ fun PostRideAntiCheatQuarantineScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = theme.metrics.touchMin)
+                                    .clickable(onClick = onOpenGarage)
                                     .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingMd),
                                 horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                                 verticalAlignment = Alignment.CenterVertically,

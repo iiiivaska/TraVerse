@@ -84,7 +84,10 @@ import com.traverse.app.ui.model.BikeGarageIntentFactory
 import com.traverse.app.ui.model.BikeGarageWearHelper
 import com.traverse.app.ui.model.BulkImportDisplayProjection
 import com.traverse.app.ui.model.GarageDisplayProjection
+import com.traverse.app.ui.model.GarageMaintenanceComponentItem
 import com.traverse.app.ui.model.GarageWearComponent
+import com.traverse.domain.garage.MaintenanceComponentPreset
+import com.traverse.domain.garage.MaintenanceHistoryEntry
 import com.traverse.app.ui.model.PendingBikeWearDraft
 import com.traverse.app.ui.model.PrivacyMaskDisplayStatus
 import com.traverse.app.ui.model.PrivacyZoneDisplayProjection
@@ -491,6 +494,22 @@ fun GarageBikeDetailDefaultScreen(
     onResetPadsWear: () -> Unit = {},
     onOpenRideLogbook: () -> Unit = {},
     onUpdateComponentLimits: ((chainLimitKm: Double, padsLimitKm: Double) -> Unit)? = null,
+    onRecordComponentServiced: ((UuidV7) -> Unit)? = null,
+    onAddCustomComponent: ((
+        preset: MaintenanceComponentPreset,
+        title: String?,
+        intervalKm: Int?,
+        intervalDays: Int?,
+        alreadyUsedKm: Double,
+        alreadyElapsedDays: Int,
+        notes: String?,
+    ) -> Unit)? = null,
+    onDeleteComponent: ((UuidV7) -> Unit)? = null,
+    onUpdateHistoryNote: ((entryId: UuidV7, notes: String?) -> Unit)? = null,
+    onDeleteHistoryEntry: ((entryId: UuidV7) -> Unit)? = null,
+    onDismissUndoBanner: (() -> Unit)? = null,
+    debugInitialAddComponentSheet: Boolean = false,
+    debugInitialHistorySheet: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -500,159 +519,97 @@ fun GarageBikeDetailDefaultScreen(
     val coroutineScope = rememberCoroutineScope()
     val addButtonSize = theme.metrics.touchMin + theme.metrics.spacingXs
     var focusedComponent by remember { mutableStateOf<GarageWearComponent?>(null) }
-    var showServiceHistoryDialog by remember { mutableStateOf(false) }
-    var showComponentLimitsDialog by remember { mutableStateOf(false) }
-    var selectedChainLimitKm by remember(garage.activeBikeId, garage.chainLimitKm) {
-        mutableStateOf(garage.chainLimitKm.toDouble())
-    }
-    var selectedPadsLimitKm by remember(garage.activeBikeId, garage.padsLimitKm) {
-        mutableStateOf(garage.padsLimitKm.toDouble())
+    var showServiceHistorySheet by remember(debugInitialHistorySheet) { mutableStateOf(debugInitialHistorySheet) }
+    var showAddComponentSheet by remember(debugInitialAddComponentSheet) { mutableStateOf(debugInitialAddComponentSheet) }
+    var undoNoteEntry by remember { mutableStateOf<MaintenanceHistoryEntry?>(null) }
+    var pendingDeleteComponent by remember { mutableStateOf<GarageMaintenanceComponentItem?>(null) }
+
+    if (showServiceHistorySheet) {
+        MaintenanceHistoryBottomSheet(
+            bikeName = garage.bikeName,
+            entries = garage.maintenanceHistory,
+            onUpdateNote = { entryId, note -> onUpdateHistoryNote?.invoke(entryId, note) },
+            onDeleteEntry = { entryId -> onDeleteHistoryEntry?.invoke(entryId) },
+            onDismiss = { showServiceHistorySheet = false },
+        )
     }
 
-    if (showServiceHistoryDialog) {
-        val historyLines = remember(garage) { GarageMaintenanceDialogFormatter.buildServiceHistoryLines(garage) }
-        AlertDialog(
-            onDismissRequest = { showServiceHistoryDialog = false },
-            containerColor = theme.colors.surfaceElevated,
-            title = {
-                Text(
-                    text = "История обслуживания",
-                    style = theme.typography.sectionTitle.textStyle,
-                    color = theme.colors.inkPrimary,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
-                    historyLines.forEach { line ->
-                        Text(
-                            text = line,
-                            style = theme.typography.bodySecondary.textStyle,
-                            color = theme.colors.inkSecondary,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showServiceHistoryDialog = false
-                        onOpenRideLogbook()
-                    },
-                ) {
-                    Text(text = "Журнал заездов", style = theme.typography.buttonLabel.textStyle)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showServiceHistoryDialog = false }) {
-                    Text(text = "Закрыть", style = theme.typography.buttonLabel.textStyle)
+    if (showAddComponentSheet) {
+        AddMaintenanceComponentBottomSheet(
+            presets = garage.availablePresets,
+            onDismiss = { showAddComponentSheet = false },
+            onAddComponent = { preset, title, intervalKm, intervalDays, alreadyUsedKm, alreadyElapsedDays, notes ->
+                showAddComponentSheet = false
+                if (onAddCustomComponent != null) {
+                    onAddCustomComponent(
+                        preset,
+                        title,
+                        intervalKm,
+                        intervalDays,
+                        alreadyUsedKm,
+                        alreadyElapsedDays,
+                        notes,
+                    )
+                } else if (preset == MaintenanceComponentPreset.CHAIN && intervalKm != null) {
+                    onUpdateComponentLimits?.invoke(intervalKm.toDouble(), garage.padsLimitKm.toDouble())
+                } else if (preset == MaintenanceComponentPreset.BRAKE_PADS && intervalKm != null) {
+                    onUpdateComponentLimits?.invoke(garage.chainLimitKm.toDouble(), intervalKm.toDouble())
                 }
             },
         )
     }
 
-    if (showComponentLimitsDialog) {
-        val dismissAndResetLimits = {
-            selectedChainLimitKm = garage.chainLimitKm.toDouble()
-            selectedPadsLimitKm = garage.padsLimitKm.toDouble()
-            showComponentLimitsDialog = false
-        }
+    undoNoteEntry?.let { entry ->
+        MaintenanceHistoryNoteDialog(
+            entry = entry,
+            onSaveNote = { newNote ->
+                onUpdateHistoryNote?.invoke(entry.id, newNote)
+                undoNoteEntry = null
+            },
+            onDelete = null,
+            onDismiss = { undoNoteEntry = null },
+        )
+    }
+
+    pendingDeleteComponent?.let { comp ->
         AlertDialog(
-            onDismissRequest = dismissAndResetLimits,
+            onDismissRequest = { pendingDeleteComponent = null },
             containerColor = theme.colors.surfaceElevated,
             title = {
                 Text(
-                    text = "Ресурс компонентов",
+                    text = "Удалить «${comp.title}»?",
                     style = theme.typography.sectionTitle.textStyle,
                     color = theme.colors.inkPrimary,
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd)) {
-                    Text(
-                        text = "Интервал смазки цепи",
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
-                        GarageMaintenanceDialogFormatter.CHAIN_LIMIT_PRESETS_KM.forEach { presetKm ->
-                            val selected = selectedChainLimitKm == presetKm
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = theme.metrics.touchMin)
-                                    .semantics { role = Role.RadioButton },
-                                shape = RoundedCornerShape(theme.metrics.radiusChip),
-                                color = if (selected) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken,
-                                border = BorderStroke(
-                                    theme.hairlineBorder,
-                                    if (selected) theme.colors.accentPrimary else theme.colors.borderSubtle,
-                                ),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clickable { selectedChainLimitKm = presetKm }
-                                        .padding(horizontal = theme.metrics.spacingSm),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "${presetKm.toInt()} км",
-                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (selected) theme.colors.accentPrimary else theme.colors.inkPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Text(
-                        text = "Ресурс тормозных колодок",
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
-                        GarageMaintenanceDialogFormatter.PADS_LIMIT_PRESETS_KM.forEach { presetKm ->
-                            val selected = selectedPadsLimitKm == presetKm
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = theme.metrics.touchMin)
-                                    .semantics { role = Role.RadioButton },
-                                shape = RoundedCornerShape(theme.metrics.radiusChip),
-                                color = if (selected) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken,
-                                border = BorderStroke(
-                                    theme.hairlineBorder,
-                                    if (selected) theme.colors.accentPrimary else theme.colors.borderSubtle,
-                                ),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clickable { selectedPadsLimitKm = presetKm }
-                                        .padding(horizontal = theme.metrics.spacingSm),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "${presetKm.toInt()} км",
-                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (selected) theme.colors.accentPrimary else theme.colors.inkPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = "Счётчик износа будет удалён, а прошлые записи в Истории ТО сохранятся.",
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showComponentLimitsDialog = false
-                        onUpdateComponentLimits?.invoke(selectedChainLimitKm, selectedPadsLimitKm)
+                        pendingDeleteComponent = null
+                        onDeleteComponent?.invoke(comp.scheduleId)
                     },
                 ) {
-                    Text(text = "Сохранить", style = theme.typography.buttonLabel.textStyle)
+                    Text(
+                        text = "Удалить",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.statusDanger,
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = dismissAndResetLimits) {
-                    Text(text = "Отмена", style = theme.typography.buttonLabel.textStyle)
+                TextButton(onClick = { pendingDeleteComponent = null }) {
+                    Text(
+                        text = "Отмена",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
                 }
             },
         )
@@ -956,7 +913,7 @@ fun GarageBikeDetailDefaultScreen(
                 }
             }
 
-            // Section «Уход и износ» (24dp air above, 10dp below title, 1 calm grouped card)
+            // Section «Уход и износ» (24dp air above via column spacing + spacingSm, 10dp below title, 1 calm grouped card)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -977,37 +934,39 @@ fun GarageBikeDetailDefaultScreen(
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = theme.metrics.touchMin)
-                                .clickable {
-                                    TvHaptics.perform(view, TvHapticCue.Selection)
-                                    showServiceHistoryDialog = true
-                                }
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = "История обслуживания велосипеда"
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(theme.metrics.radiusPill),
-                                color = theme.colors.surfaceSunken,
-                                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+                        if (garage.maintenanceHistory.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = theme.metrics.touchMin)
+                                    .clickable {
+                                        TvHaptics.perform(view, TvHapticCue.Selection)
+                                        showServiceHistorySheet = true
+                                    }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "История ТО"
+                                    },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    modifier = Modifier.padding(
-                                        horizontal = theme.metrics.spacingMd,
-                                        vertical = theme.metrics.spacingXs + theme.strongBorder,
-                                    ),
-                                    contentAlignment = Alignment.Center,
+                                Surface(
+                                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                    color = theme.colors.surfaceSunken,
+                                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
                                 ) {
-                                    Text(
-                                        text = "История",
-                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Medium),
-                                        color = theme.colors.inkSecondary,
-                                        maxLines = 1,
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(
+                                            horizontal = theme.metrics.spacingMd,
+                                            vertical = theme.metrics.spacingXs + theme.strongBorder,
+                                        ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "История",
+                                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Medium),
+                                            color = theme.colors.inkSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1016,13 +975,11 @@ fun GarageBikeDetailDefaultScreen(
                                 .heightIn(min = theme.metrics.touchMin)
                                 .clickable {
                                     TvHaptics.perform(view, TvHapticCue.Selection)
-                                    selectedChainLimitKm = garage.chainLimitKm.toDouble()
-                                    selectedPadsLimitKm = garage.padsLimitKm.toDouble()
-                                    showComponentLimitsDialog = true
+                                    showAddComponentSheet = true
                                 }
                                 .semantics {
                                     role = Role.Button
-                                    contentDescription = "Настроить интервалы компонентов"
+                                    contentDescription = "Добавить компонент ТО"
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1061,43 +1018,90 @@ fun GarageBikeDetailDefaultScreen(
                     },
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        GarageWearItemRow(
-                            icon = TvIcon.Link,
-                            title = "Цепь",
-                            subtitle = garage.chainStatusSubtitleRu,
-                            wearFraction = garage.chainWearFraction,
-                            actionLabel = "Смазал",
-                            isHighlighted = focusedComponent == GarageWearComponent.CHAIN,
-                            reduceMotion = reduceMotion,
-                            onActionClick = {
-                                TvHaptics.perform(view, TvHapticCue.Success)
-                                onResetChainLubrication()
-                            },
-                        )
-                        HorizontalDivider(
-                            thickness = theme.hairlineBorder,
-                            color = theme.colors.borderSeparator,
-                            modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
-                        )
-                        GarageWearItemRow(
-                            icon = TvIcon.Wrench,
-                            title = "Колодки",
-                            subtitle = garage.padsStatusSubtitleRu,
-                            wearFraction = garage.padsWearFraction,
-                            actionLabel = "Заменил",
-                            isHighlighted = focusedComponent == GarageWearComponent.PADS,
-                            reduceMotion = reduceMotion,
-                            onActionClick = {
-                                TvHaptics.perform(view, TvHapticCue.Success)
-                                onResetPadsWear()
-                            },
-                        )
+                        if (garage.components.isNotEmpty()) {
+                            garage.components.forEachIndexed { idx, comp ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        thickness = theme.hairlineBorder,
+                                        color = theme.colors.borderSeparator,
+                                        modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                                    )
+                                }
+                                GarageWearItemRow(
+                                    icon = SmartGarage22Formatter.iconForPreset(comp.preset),
+                                    title = comp.title,
+                                    subtitle = comp.subtitleRu,
+                                    wearFraction = comp.wearFraction,
+                                    remainingPercentOverride = comp.remainingPercent,
+                                    isOverdueOverride = comp.isOverdue,
+                                    actionLabel = comp.actionLabel,
+                                    isHighlighted = comp.highlightTarget != null && focusedComponent == comp.highlightTarget,
+                                    reduceMotion = reduceMotion,
+                                    onActionClick = {
+                                        TvHaptics.perform(view, TvHapticCue.Success)
+                                        focusedComponent = comp.highlightTarget
+                                        if (onRecordComponentServiced != null) {
+                                            onRecordComponentServiced(comp.scheduleId)
+                                        } else if (comp.preset == MaintenanceComponentPreset.CHAIN) {
+                                            onResetChainLubrication()
+                                        } else if (comp.preset == MaintenanceComponentPreset.BRAKE_PADS) {
+                                            onResetPadsWear()
+                                        }
+                                    },
+                                    onRowClick = if (onDeleteComponent != null) {
+                                        { pendingDeleteComponent = comp }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        } else {
+                            GarageWearItemRow(
+                                icon = TvIcon.Link,
+                                title = "Цепь",
+                                subtitle = garage.chainStatusSubtitleRu,
+                                wearFraction = garage.chainWearFraction,
+                                actionLabel = "Смазал",
+                                isHighlighted = focusedComponent == GarageWearComponent.CHAIN,
+                                reduceMotion = reduceMotion,
+                                onActionClick = {
+                                    TvHaptics.perform(view, TvHapticCue.Success)
+                                    focusedComponent = GarageWearComponent.CHAIN
+                                    onResetChainLubrication()
+                                },
+                            )
+                            HorizontalDivider(
+                                thickness = theme.hairlineBorder,
+                                color = theme.colors.borderSeparator,
+                                modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                            )
+                            GarageWearItemRow(
+                                icon = TvIcon.Wrench,
+                                title = "Колодки",
+                                subtitle = garage.padsStatusSubtitleRu,
+                                wearFraction = garage.padsWearFraction,
+                                actionLabel = "Заменил",
+                                isHighlighted = focusedComponent == GarageWearComponent.PADS,
+                                reduceMotion = reduceMotion,
+                                onActionClick = {
+                                    TvHaptics.perform(view, TvHapticCue.Success)
+                                    focusedComponent = GarageWearComponent.PADS
+                                    onResetPadsWear()
+                                },
+                            )
+                        }
                     }
                 }
             }
 
-            // 5-second Undo toast after Смазал / Заменил
-            if (!undoToastMessage.isNullOrBlank()) {
+            // 5-second non-blocking Undo banner («Записано в историю ТО · Заметка · Отменить»)
+            val activeUndoBanner = garage.undoBanner
+            val activeUndoText = when {
+                activeUndoBanner != null -> "Записано в историю ТО"
+                !undoToastMessage.isNullOrBlank() -> undoToastMessage
+                else -> null
+            }
+            if (!activeUndoText.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(theme.metrics.radiusMd),
@@ -1107,18 +1111,44 @@ fun GarageBikeDetailDefaultScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = theme.metrics.touchMin)
-                            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(start = theme.metrics.spacingLg, end = theme.metrics.spacingSm, top = theme.metrics.spacingXs, bottom = theme.metrics.spacingXs),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = undoToastMessage,
+                            text = activeUndoText,
                             style = theme.typography.bodySecondary.textStyle,
                             color = theme.colors.inkInverse,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        if (activeUndoBanner != null && onUpdateHistoryNote != null) {
+                            val matchingEntry = garage.maintenanceHistory.firstOrNull {
+                                it.id == activeUndoBanner.historyEntryId
+                            }
+                            if (matchingEntry != null) {
+                                TextButton(
+                                    onClick = {
+                                        TvHaptics.perform(view, TvHapticCue.Selection)
+                                        undoNoteEntry = matchingEntry
+                                    },
+                                ) {
+                                    Text(
+                                        text = "Заметка",
+                                        style = theme.typography.buttonLabel.textStyle,
+                                        color = theme.colors.inkInverse,
+                                    )
+                                }
+                            }
+                        }
                         if (onUndoMaintenanceAction != null) {
-                            TextButton(onClick = onUndoMaintenanceAction) {
+                            TextButton(
+                                onClick = {
+                                    TvHaptics.perform(view, TvHapticCue.LightImpact)
+                                    onUndoMaintenanceAction()
+                                },
+                            ) {
                                 Text(
                                     text = "Отменить",
                                     style = theme.typography.buttonLabel.textStyle,
@@ -1133,6 +1163,8 @@ fun GarageBikeDetailDefaultScreen(
             if (!garage.errorMessage.isNullOrBlank()) {
                 TvToast(message = garage.errorMessage, tone = TvToastTone.Error)
             }
+
+            Spacer(modifier = Modifier.height(theme.metrics.spacingXl))
         }
     }
 }
@@ -1147,6 +1179,9 @@ private fun GarageWearItemRow(
     isHighlighted: Boolean,
     reduceMotion: Boolean,
     onActionClick: () -> Unit,
+    remainingPercentOverride: Int? = null,
+    isOverdueOverride: Boolean? = null,
+    onRowClick: (() -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val targetWearColor = bikeWearColorByRemainingResource(wearFraction, theme.colors)
@@ -1155,27 +1190,32 @@ private fun GarageWearItemRow(
         animationSpec = TvMotion.themeCrossfade.toTweenSpec(),
         label = "wearColorTransition",
     )
-    val remainingFraction = (1f - wearFraction.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+    // INVARIANT: Remaining-life scale ONLY (100% new -> 0% overdue; NEVER display 104% or -12%).
+    val clampedRemainingPct = (
+        remainingPercentOverride ?: ((1f - wearFraction.coerceIn(0f, 1f)) * 100f).roundToInt()
+        ).coerceIn(0, 100)
+    val remainingFraction = (clampedRemainingPct / 100f).coerceIn(0f, 1f)
     val animatedRemaining by animateFloatAsState(
         targetValue = remainingFraction,
         animationSpec = TvMotion.resolvedFloatSpec(TvMotion.maintenanceReset, reduceMotion),
         label = "wearBarFill",
     )
-    val statusBadge = remember(wearFraction) { bikeWearStatusBadgeByRemainingRu(wearFraction) }
+    val statusBadge = "$clampedRemainingPct%"
     val rowBg by animateColorAsState(
         targetValue = if (isHighlighted) theme.colors.accentPrimaryTint else Color.Transparent,
         animationSpec = TvMotion.themeCrossfade.toTweenSpec(),
         label = "wearFocusHighlight",
     )
     val barHeight = theme.metrics.spacingXs + theme.strongBorder // 6dp wear progress bar
-    val isOverdue = remainingFraction <= 0.001f || wearFraction >= 1f
-    val overdueMarkerWidth = theme.metrics.spacingXs // 4dp inset rounded pill bar on 0%
+    val isOverdue = isOverdueOverride ?: (clampedRemainingPct == 0 || wearFraction >= 1f)
+    val overdueMarkerWidth = theme.metrics.spacingXs + theme.strongBorder // 6dp semantic danger bar on 0%
     val overdueMarkerInset = theme.metrics.spacingSm + theme.strongBorder // 10dp inset
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(rowBg),
+            .background(rowBg)
+            .then(if (onRowClick != null) Modifier.clickable(onClick = onRowClick) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isOverdue) {
@@ -1231,11 +1271,16 @@ private fun GarageWearItemRow(
                             text = title,
                             style = theme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
                             color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         Text(
                             text = if (isOverdue) "0%" else statusBadge,
                             style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Bold),
                             color = animatedWearColor,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                     Text(

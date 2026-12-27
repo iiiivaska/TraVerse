@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,10 +49,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -63,12 +68,16 @@ import com.traverse.adapters.nativebridge.FogFrameOutcome
 import com.traverse.adapters.nativebridge.NativeFogCellInput
 import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
 import com.traverse.adapters.nativebridge.NativeFogViewport
+import com.traverse.app.R
 import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.ui.components.FogGeoJsonPayload
 import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.FogUnionGeometryCache
+import com.traverse.app.ui.components.FogViewportBounds
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.NativeSharpHexFogSession
 import com.traverse.app.ui.components.OSM_ATTRIBUTION
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseFogStylePolicy
@@ -105,6 +114,7 @@ import com.traverse.mapfog.MapEngineController
 import com.traverse.presentation.timelapse.AtlasTimeLapseShareSnapshot
 import com.traverse.presentation.timelapse.AtlasTimeLapseUiState
 import com.traverse.presentation.timelapse.TimeLapsePeriodFilter
+import com.traverse.presentation.timelapse.TimeLapseVideoExportState
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -222,6 +232,9 @@ fun AtlasTimeLapseScreen(
     onSelectSpeed: (TimeLapsePlaybackSpeed) -> Unit,
     onSelectPeriodFilter: (TimeLapsePeriodFilter) -> Unit = {},
     onShareEraPostcard: () -> Unit,
+    onStartVideoExport: () -> Unit = {},
+    onCancelVideoExport: () -> Unit = {},
+    onVideoExportReady: (String) -> Unit = {},
     onStartFirstRide: () -> Unit,
     onOpenPrivacyZones: (() -> Unit)? = null,
     onClose: () -> Unit,
@@ -231,9 +244,19 @@ fun AtlasTimeLapseScreen(
     val view = LocalView.current
     val host = LocalMapHost.current
     val reduceMotion = rememberAndroidReduceMotion()
+    var lastHandledVideoPath by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(reduceMotion) {
         onLoad(reduceMotion)
+    }
+
+    LaunchedEffect(state.videoExportState) {
+        val ready = state.videoExportState as? TimeLapseVideoExportState.Ready
+        if (ready != null && ready.outputPath != lastHandledVideoPath) {
+            lastHandledVideoPath = ready.outputPath
+            TvHaptics.perform(view, TvHapticCue.Success)
+            onVideoExportReady(ready.outputPath)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -542,8 +565,12 @@ fun AtlasTimeLapseScreen(
                         if (!err.isNullOrBlank()) {
                             TvToast(message = err, tone = TvToastTone.Error)
                         }
+                        val videoErr = (state.videoExportState as? TimeLapseVideoExportState.Error)?.message
+                        if (!videoErr.isNullOrBlank()) {
+                            TvToast(message = videoErr, tone = TvToastTone.Error)
+                        }
 
-                        // Playback & share controls row
+                        // Playback controls row (Play/Pause, Restart, 1x / 2x)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
@@ -563,7 +590,7 @@ fun AtlasTimeLapseScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clickable(enabled = state.keyframeCount > 1) {
+                                        .clickable(enabled = state.keyframeCount > 1 && !state.isVideoExportInProgress) {
                                             TvHaptics.perform(view, TvHapticCue.MediumImpact)
                                             onTogglePlayPause()
                                         },
@@ -591,7 +618,7 @@ fun AtlasTimeLapseScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clickable(enabled = state.currentKeyframeIndex > 0) {
+                                        .clickable(enabled = state.currentKeyframeIndex > 0 && !state.isVideoExportInProgress) {
                                             TvHaptics.perform(view, TvHapticCue.Selection)
                                             onScrubToKeyframe(0)
                                         },
@@ -619,7 +646,7 @@ fun AtlasTimeLapseScreen(
                                 Box(
                                     modifier = Modifier
                                         .heightIn(min = controlSize)
-                                        .clickable {
+                                        .clickable(enabled = !state.isVideoExportInProgress) {
                                             TvHaptics.perform(view, TvHapticCue.Selection)
                                             onSelectSpeed(AtlasTimeLapseUiFormatter.nextSpeed(state.playbackSpeed))
                                         }
@@ -636,40 +663,167 @@ fun AtlasTimeLapseScreen(
                             }
 
                             Spacer(modifier = Modifier.weight(1f))
+                        }
 
-                            // Share 9:16 Era Postcard button
+                        // v2.2 Share Row: «Открытка» + «Видео 9:16» pair, or inline non-blocking progress bar
+                        val actionBarHeight = theme.metrics.touchMin
+                        val actionBarRadius = theme.metrics.radiusButtonLg
+                        val actionGap = theme.metrics.spacingSm + theme.strongBorder
+                        val exportState = state.videoExportState
+                        if (exportState is TimeLapseVideoExportState.Preparing ||
+                            exportState is TimeLapseVideoExportState.Encoding
+                        ) {
+                            val pct = (exportState as? TimeLapseVideoExportState.Encoding)?.progressPercent ?: 0
+                            val progressFraction = (pct / 100f).coerceIn(0f, 1f)
                             Surface(
                                 modifier = Modifier
-                                    .heightIn(min = controlSize)
-                                    .semantics {
-                                        role = Role.Button
-                                        contentDescription = "Поделиться открыткой 9:16"
-                                    },
-                                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                    .fillMaxWidth()
+                                    .height(actionBarHeight),
+                                shape = RoundedCornerShape(actionBarRadius),
                                 color = theme.colors.surfaceElevated,
+                                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .heightIn(min = controlSize)
-                                        .clickable(enabled = !isExportingPostcard) {
-                                            TvHaptics.perform(view, TvHapticCue.LightImpact)
-                                            onShareEraPostcard()
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (progressFraction > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(progressFraction)
+                                                .fillMaxHeight()
+                                                .background(theme.colors.accentPrimaryTint),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth(progressFraction)
+                                                .height(theme.strongBorder)
+                                                .background(theme.colors.accentPrimary),
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(start = theme.metrics.spacingLg, end = theme.metrics.spacingXs),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Готовим видео… $pct%",
+                                            style = theme.typography.buttonLabel.textStyle.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = theme.colors.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = actionBarHeight, minHeight = actionBarHeight)
+                                                .clickable {
+                                                    TvHaptics.perform(view, TvHapticCue.LightImpact)
+                                                    onCancelVideoExport()
+                                                }
+                                                .padding(horizontal = theme.metrics.spacingMd)
+                                                .semantics {
+                                                    role = Role.Button
+                                                    contentDescription = "Отменить экспорт видео"
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "Отмена",
+                                                style = theme.typography.buttonLabel.textStyle.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                color = theme.colors.inkSecondary,
+                                                maxLines = 1,
+                                            )
                                         }
-                                        .padding(horizontal = theme.metrics.spacingMd),
-                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(actionGap),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(actionBarHeight)
+                                        .semantics {
+                                            role = Role.Button
+                                            contentDescription = "Поделиться открыткой"
+                                        },
+                                    shape = RoundedCornerShape(actionBarRadius),
+                                    color = theme.colors.surfaceElevated,
+                                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
                                 ) {
-                                    TvIconView(
-                                        icon = TvIcon.Share,
-                                        size = theme.metrics.spacingLg,
-                                        tint = theme.colors.inkPrimary,
-                                    )
-                                    Text(
-                                        text = if (isExportingPostcard) "Готовим…" else "Открытка 9:16",
-                                        style = theme.typography.buttonLabel.textStyle,
-                                        color = theme.colors.inkPrimary,
-                                        maxLines = 1,
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable(enabled = !isExportingPostcard) {
+                                                TvHaptics.perform(view, TvHapticCue.LightImpact)
+                                                onShareEraPostcard()
+                                            }
+                                            .padding(horizontal = theme.metrics.spacingMd),
+                                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_postcard_image),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(theme.metrics.spacingLg + theme.strongBorder),
+                                            tint = theme.colors.inkPrimary,
+                                        )
+                                        Text(
+                                            text = if (isExportingPostcard) "Готовим…" else "Открытка",
+                                            style = theme.typography.buttonLabel.textStyle,
+                                            color = theme.colors.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .height(actionBarHeight)
+                                        .semantics {
+                                            role = Role.Button
+                                            contentDescription = "Экспортировать видео 9:16"
+                                        },
+                                    shape = RoundedCornerShape(actionBarRadius),
+                                    color = theme.colors.accentPrimary,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable {
+                                                TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                                                onStartVideoExport()
+                                            }
+                                            .padding(horizontal = theme.metrics.spacingMd),
+                                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_video_movie),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(theme.metrics.spacingLg + theme.strongBorder),
+                                            tint = theme.colors.inkOnAccent,
+                                        )
+                                        Text(
+                                            text = "Видео 9:16",
+                                            style = theme.typography.buttonLabel.textStyle,
+                                            color = theme.colors.inkOnAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -894,27 +1048,68 @@ private fun AtlasTimeLapseLiveMapView(
         active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
     }
 
+    val nativeTimeLapseFogSession = remember(view) {
+        graph.nativeFogUnionBridge?.let { bridge ->
+            NativeSharpHexFogSession(
+                bridge = bridge,
+                batchCellResolver = graph::resolveFogCellsBatch,
+            )
+        }
+    }
+    DisposableEffect(nativeTimeLapseFogSession) {
+        onDispose {
+            nativeTimeLapseFogSession?.close()
+        }
+    }
+
+    var nativeFogGeoJson by remember(view) { mutableStateOf<FogGeoJsonPayload?>(null) }
     var unionGeometry by remember(view) { mutableStateOf(FogUnionGeometry.EMPTY) }
-    LaunchedEffect(visibleHexes, maskedPrivacyZones) {
-        unionGeometry = withContext(Dispatchers.Default) {
+    LaunchedEffect(nativeTimeLapseFogSession, visibleHexes, maskedPrivacyZones, packBBox) {
+        withContext(Dispatchers.Default) {
             val hexIds = visibleHexes.map { it.hexId }
-            val rev = SparseFogUnionBuilder.computeHexIdsRevision(hexIds)
-            val pzSig = SparseFogUnionBuilder.computePrivacyZonesSignature(maskedPrivacyZones)
-            timeLapseUnionCache.getOrCompute(rev, pzSig) {
-                SparseFogUnionBuilder.buildHexUnion(
+            if (nativeTimeLapseFogSession != null) {
+                val vp = if (packBBox != null) {
+                    FogViewportBounds(
+                        minLat = packBBox.minLat,
+                        maxLat = packBBox.maxLat,
+                        minLon = packBBox.minLon,
+                        maxLon = packBBox.maxLon,
+                        zoom = 12.6,
+                    )
+                } else {
+                    FogViewportBounds.DEFAULT_WORLD
+                }
+                nativeFogGeoJson = nativeTimeLapseFogSession.buildForViewport(
                     hexIds = hexIds,
-                    hexCenterResolver = { id -> graph.cachedHexCenter(id) },
-                    neighborResolver = { id -> runCatching { graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
                     maskedPrivacyZones = maskedPrivacyZones,
-                    cellsRevision = rev,
-                    privacyZonesSignature = pzSig,
+                    viewport = vp,
                 )
+            } else {
+                val rev = SparseFogUnionBuilder.computeHexIdsRevision(hexIds)
+                val pzSig = SparseFogUnionBuilder.computePrivacyZonesSignature(maskedPrivacyZones)
+                unionGeometry = timeLapseUnionCache.getOrCompute(rev, pzSig) {
+                    SparseFogUnionBuilder.buildHexUnion(
+                        hexIds = hexIds,
+                        hexCenterResolver = { id -> graph.cachedHexCenter(id) },
+                        neighborResolver = { id -> runCatching { graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                        maskedPrivacyZones = maskedPrivacyZones,
+                        cellsRevision = rev,
+                        privacyZonesSignature = pzSig,
+                    )
+                }
             }
         }
     }
 
-    LaunchedEffect(style, unionGeometry) {
+    LaunchedEffect(style, nativeFogGeoJson, unionGeometry) {
         val loaded = style ?: return@LaunchedEffect
+        val zeroGcPayload = nativeFogGeoJson
+        if (zeroGcPayload != null) {
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(zeroGcPayload.maskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(zeroGcPayload.facetsGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(zeroGcPayload.frontierGeoJson)
+            return@LaunchedEffect
+        }
         val (maskFc, facetsFc, frontierFc) = withContext(Dispatchers.Default) {
             Triple(
                 SparseFogUnionBuilder.buildMaskFeatureCollection(unionGeometry),

@@ -21,10 +21,12 @@ import com.traverse.app.ui.TraVerseAppRoot
 import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.domain.garage.MaintenanceComponentPreset
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.OdinManeuverType
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
@@ -38,9 +40,12 @@ import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapIntent
+import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.summary.PostRideSummaryIntent
 import com.traverse.presentation.summary.PostRideSummaryModel
+import com.traverse.storage.MaintenanceHistoryRecord
+import com.traverse.storage.MaintenanceScheduleMetaRecord
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
@@ -62,6 +67,11 @@ class MainActivity : ComponentActivity() {
     private var requestedDebugHudShowcase by mutableStateOf(false)
     private var requestedDebugPostRideClean by mutableStateOf(false)
     private var requestedDebugPostcardShare by mutableStateOf(false)
+    private var requestedDebugGarageV22Showcase by mutableStateOf(false)
+    private var requestedDebugGarageAddSheet by mutableStateOf(false)
+    private var requestedDebugGarageHistorySheet by mutableStateOf(false)
+    private var requestedDebugGarageTriggerUndo by mutableStateOf(false)
+    private var requestedDebugTimeLapseExportMp4 by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,6 +91,9 @@ class MainActivity : ComponentActivity() {
         }
         if (requestedDebugGarageOverdue) {
             seedDebugGarageOverdueIfNeeded(appGraph)
+        }
+        if (requestedDebugGarageV22Showcase) {
+            seedDebugGarageV22ShowcaseIfNeeded(appGraph, triggerUndo = requestedDebugGarageTriggerUndo)
         }
         if (requestedDebugSavedRoutesSheet || requestedDebugRouteBuilderScrub ||
             requestedDebugHudShowcase || requestedDebugPostRideClean || requestedDebugPostcardShare
@@ -111,6 +124,9 @@ class MainActivity : ComponentActivity() {
                     debugInitialScrubFraction = if (requestedDebugRouteBuilderScrub) 0.45f else null,
                     debugInitialHudMapOverlay = requestedDebugHudShowcase,
                     debugInitialSearchQuery = requestedDebugSearchQuery,
+                    debugInitialGarageAddSheet = requestedDebugGarageAddSheet,
+                    debugInitialGarageHistorySheet = requestedDebugGarageHistorySheet,
+                    debugAutoStartTimeLapseVideoExport = requestedDebugTimeLapseExportMp4,
                     onActiveThemeChanged = { mode ->
                         val useLightBars = mode != TvThemeMode.AtlasDark
                         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -175,6 +191,11 @@ class MainActivity : ComponentActivity() {
         requestedDebugHudShowcase = intent.getBooleanExtra(EXTRA_DEBUG_HUD_SHOWCASE, false)
         requestedDebugPostRideClean = intent.getBooleanExtra(EXTRA_DEBUG_POST_RIDE_CLEAN, false)
         requestedDebugPostcardShare = intent.getBooleanExtra(EXTRA_DEBUG_POSTCARD_SHARE, false)
+        requestedDebugGarageV22Showcase = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_V22_SHOWCASE, false)
+        requestedDebugGarageAddSheet = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_ADD_SHEET, false)
+        requestedDebugGarageHistorySheet = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_HISTORY_SHEET, false)
+        requestedDebugGarageTriggerUndo = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_TRIGGER_UNDO, false)
+        requestedDebugTimeLapseExportMp4 = intent.getBooleanExtra(EXTRA_DEBUG_TIMELAPSE_EXPORT_MP4, false)
         val camLat = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LAT, Double.NaN)
         val camLon = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LON, Double.NaN)
         val camZoom = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_ZOOM, Double.NaN)
@@ -716,6 +737,171 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun seedDebugGarageV22ShowcaseIfNeeded(
+        appGraph: com.traverse.app.di.TraVerseAppGraph,
+        triggerUndo: Boolean,
+    ) {
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) return
+        runBlocking {
+            val nowMs = appGraph.clock.nowEpochMs()
+            val dayMs = 86_400_000L
+            val existingBikes = appGraph.storage.getAllBikes()
+            val bike = existingBikes.firstOrNull { it.isPrimary } ?: existingBikes.firstOrNull() ?: run {
+                val created = Bike(
+                    id = appGraph.idGenerator.next(),
+                    name = "Canyon Grizl CF 7",
+                    brand = "LIGHT_GRAVEL",
+                    isPrimary = true,
+                    cumulativeDistanceMeters = 1_428_000.0,
+                    createdAtMs = nowMs - 120L * dayMs,
+                )
+                appGraph.storage.saveBike(created)
+                created
+            }
+            val totalMeters = maxOf(bike.cumulativeDistanceMeters, 1_428_000.0)
+            if (bike.cumulativeDistanceMeters < totalMeters) {
+                appGraph.storage.saveBike(bike.copy(cumulativeDistanceMeters = totalMeters))
+            }
+
+            // Replace schedules cleanly for deterministic Smart Garage 2.2 showcase
+            appGraph.storage.deleteMaintenanceSchedulesForBike(bike.id)
+            val chainId = appGraph.idGenerator.next()
+            val padsId = appGraph.idGenerator.next()
+            val tiresId = appGraph.idGenerator.next()
+            val sealantId = appGraph.idGenerator.next()
+
+            val schedules = listOf(
+                Triple(
+                    MaintenanceSchedule(
+                        id = chainId,
+                        bikeId = bike.id,
+                        componentName = "Цепь",
+                        intervalMeters = 500_000.0,
+                        intervalDays = null,
+                        lastServicedAtMs = nowMs - 14L * dayMs,
+                        lastServicedOdometerMeters = totalMeters - 540_000.0, // +40 km overdue -> 0%
+                    ),
+                    MaintenanceComponentPreset.CHAIN,
+                    "Восковая смазка Squirt",
+                ),
+                Triple(
+                    MaintenanceSchedule(
+                        id = padsId,
+                        bikeId = bike.id,
+                        componentName = "Колодки",
+                        intervalMeters = 1_500_000.0,
+                        intervalDays = null,
+                        lastServicedAtMs = nowMs - 25L * dayMs,
+                        lastServicedOdometerMeters = totalMeters - 690_000.0, // 54% remaining
+                    ),
+                    MaintenanceComponentPreset.BRAKE_PADS,
+                    "Shimano L05A органика",
+                ),
+                Triple(
+                    MaintenanceSchedule(
+                        id = tiresId,
+                        bikeId = bike.id,
+                        componentName = "Покрышки",
+                        intervalMeters = 4_000_000.0,
+                        intervalDays = null,
+                        lastServicedAtMs = nowMs - 40L * dayMs,
+                        lastServicedOdometerMeters = totalMeters - 880_000.0, // 78% remaining
+                    ),
+                    MaintenanceComponentPreset.TIRES,
+                    "Pirelli Cinturato Gravel H 40мм",
+                ),
+                Triple(
+                    MaintenanceSchedule(
+                        id = sealantId,
+                        bikeId = bike.id,
+                        componentName = "Герметик",
+                        intervalMeters = null,
+                        intervalDays = 90,
+                        lastServicedAtMs = nowMs - 74L * dayMs, // 18% remaining (16 days left)
+                        lastServicedOdometerMeters = totalMeters,
+                    ),
+                    MaintenanceComponentPreset.TUBELESS_SEALANT,
+                    "Stan's NoTubes 60 мл",
+                ),
+            )
+            for ((sched, preset, note) in schedules) {
+                appGraph.storage.saveMaintenanceSchedule(sched)
+                appGraph.storage.upsertMaintenanceScheduleMeta(
+                    MaintenanceScheduleMetaRecord(
+                        scheduleId = sched.id.value,
+                        presetKind = preset.name,
+                        notes = note,
+                        lastAlertedCycleToken = null,
+                        createdAtMs = nowMs - 30L * dayMs,
+                    ),
+                )
+            }
+
+            // Seed multi-month maintenance history if empty
+            if (appGraph.storage.listMaintenanceHistoryForBike(bike.id.value).isEmpty()) {
+                val historyEntries = listOf(
+                    MaintenanceHistoryRecord(
+                        id = appGraph.idGenerator.next().value,
+                        bikeId = bike.id.value,
+                        scheduleId = chainId.value,
+                        componentName = "Цепь",
+                        presetKind = MaintenanceComponentPreset.CHAIN.name,
+                        actionLabel = "Смазал",
+                        servicedAtMs = nowMs - 4L * dayMs,
+                        odometerMeters = totalMeters - 95_000.0,
+                        notes = "Squirt Wax после дождя на набережной",
+                    ),
+                    MaintenanceHistoryRecord(
+                        id = appGraph.idGenerator.next().value,
+                        bikeId = bike.id.value,
+                        scheduleId = padsId.value,
+                        componentName = "Колодки",
+                        presetKind = MaintenanceComponentPreset.BRAKE_PADS.name,
+                        actionLabel = "Заменил",
+                        servicedAtMs = nowMs - 11L * dayMs,
+                        odometerMeters = totalMeters - 240_000.0,
+                        notes = "Shimano L05A органика, перед + зад",
+                    ),
+                    MaintenanceHistoryRecord(
+                        id = appGraph.idGenerator.next().value,
+                        bikeId = bike.id.value,
+                        scheduleId = sealantId.value,
+                        componentName = "Герметик",
+                        presetKind = MaintenanceComponentPreset.TUBELESS_SEALANT.name,
+                        actionLabel = "Обновил",
+                        servicedAtMs = nowMs - 38L * dayMs,
+                        odometerMeters = totalMeters - 610_000.0,
+                        notes = "Долил по 60 мл Stan's в оба колеса",
+                    ),
+                    MaintenanceHistoryRecord(
+                        id = appGraph.idGenerator.next().value,
+                        bikeId = bike.id.value,
+                        scheduleId = tiresId.value,
+                        componentName = "Покрышки",
+                        presetKind = MaintenanceComponentPreset.TIRES.name,
+                        actionLabel = "Заменил",
+                        servicedAtMs = nowMs - 65L * dayMs,
+                        odometerMeters = totalMeters - 980_000.0,
+                        notes = "Поставил Pirelli Cinturato Gravel H 40мм",
+                    ),
+                )
+                for (rec in historyEntries) {
+                    appGraph.storage.insertMaintenanceHistoryEntry(rec)
+                }
+            }
+            appGraph.maintenanceStore?.refreshFromStorage()
+            appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+            delay(200L)
+            if (triggerUndo) {
+                appGraph.bikeGarageViewModel.onIntent(
+                    BikeGarageIntent.RecordComponentServiced(scheduleId = sealantId, notes = "Свежий герметик 60 мл"),
+                )
+                delay(200L)
+            }
+        }
+    }
+
     companion object {
         const val EXTRA_START_SCREEN: String = "start_screen"
         const val EXTRA_THEME_MODE: String = "theme_mode"
@@ -738,5 +924,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEBUG_HUD_SHOWCASE: String = "debug_hud_showcase"
         const val EXTRA_DEBUG_POST_RIDE_CLEAN: String = "debug_post_ride_clean"
         const val EXTRA_DEBUG_POSTCARD_SHARE: String = "debug_postcard_share"
+        const val EXTRA_DEBUG_GARAGE_V22_SHOWCASE: String = "debug_garage_v22_showcase"
+        const val EXTRA_DEBUG_GARAGE_ADD_SHEET: String = "debug_garage_add_sheet"
+        const val EXTRA_DEBUG_GARAGE_HISTORY_SHEET: String = "debug_garage_history_sheet"
+        const val EXTRA_DEBUG_GARAGE_TRIGGER_UNDO: String = "debug_garage_trigger_undo"
+        const val EXTRA_DEBUG_TIMELAPSE_EXPORT_MP4: String = "debug_timelapse_export_mp4"
     }
 }
