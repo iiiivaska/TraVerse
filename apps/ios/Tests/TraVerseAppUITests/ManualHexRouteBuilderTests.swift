@@ -134,12 +134,12 @@ final class ManualHexRouteBuilderTests: XCTestCase {
     }
 
     func testFogLayerZOrderAndNonReloadSyncPlanForManualHexes() {
-        XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains("manual-hex-fill"))
-        XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains("manual-hex-stroke"))
+        XCTAssertTrue(FogLayerZOrderPolicy.groundedBelowBuildings3DLayerIds.contains("manual-hex-fill"))
+        XCTAssertTrue(FogLayerZOrderPolicy.groundedBelowBuildings3DLayerIds.contains("manual-hex-stroke"))
         XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains("manual-hex-pins"))
         XCTAssertEqual(
-            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["ground", "roads", "manual-hex-fill", "route", "manual-hex-pins"]),
-            "manual-hex-fill"
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["ground", "roads", "manual-hex-fill", "buildings-3d", "route-stroke-xray", "manual-hex-pins"]),
+            "route-stroke-xray"
         )
 
         let plan = MapOverlaySyncPlan.compute(

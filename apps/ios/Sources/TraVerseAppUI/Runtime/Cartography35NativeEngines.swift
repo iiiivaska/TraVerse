@@ -103,19 +103,218 @@ public enum Cartography35RgbaConverter {
     #endif
 }
 
+// MARK: - Developer Cloud Tuning SSOT Bridge (Cartography 3.5++, Zero User UI)
+
+public struct Cartography35CloudTuning: Sendable, Equatable, Hashable {
+    public static let altitudeZoomCurveExponent: Double = 1.75
+    public static let altitudeBaseRatio: Double = 0.996
+    public static let crownThicknessFraction: Double = 0.52
+    public static let altitudeZoomScales: [(zoom: Int, scale: Double)] = [
+        (9, 13.5),
+        (11, 3.8),
+        (13, 1.0),
+        (15, 0.30),
+        (17, 0.11),
+    ]
+
+    public var parallaxLayers: Int
+    public var clearingThreshold: Float
+    public var clearingSoftness: Float
+    public var coverageBias: Float
+    public var troughAlphaFloor: Float
+    public var puffRadiusScale: Float
+    public var canopySaturationH: Float
+    public var puffContrast: Float
+    public var underbellyStrength: Float
+    public var lightingGain: Float
+    public var shadowOpacityScale: Float
+    public var shadowOffsetCells: Float
+    public var crownHeightThreshold: Float
+    public var deckBaseHeightM: Float
+    public var deckThicknessM: Float
+    public var crownOpacity: Double
+
+    public init(
+        parallaxLayers: Int,
+        clearingThreshold: Float,
+        clearingSoftness: Float,
+        coverageBias: Float,
+        troughAlphaFloor: Float,
+        puffRadiusScale: Float,
+        canopySaturationH: Float,
+        puffContrast: Float,
+        underbellyStrength: Float,
+        lightingGain: Float,
+        shadowOpacityScale: Float,
+        shadowOffsetCells: Float,
+        crownHeightThreshold: Float,
+        deckBaseHeightM: Float,
+        deckThicknessM: Float,
+        crownOpacity: Double
+    ) {
+        self.parallaxLayers = parallaxLayers
+        self.clearingThreshold = clearingThreshold
+        self.clearingSoftness = clearingSoftness
+        self.coverageBias = coverageBias
+        self.troughAlphaFloor = troughAlphaFloor
+        self.puffRadiusScale = puffRadiusScale
+        self.canopySaturationH = canopySaturationH
+        self.puffContrast = puffContrast
+        self.underbellyStrength = underbellyStrength
+        self.lightingGain = lightingGain
+        self.shadowOpacityScale = shadowOpacityScale
+        self.shadowOffsetCells = shadowOffsetCells
+        self.crownHeightThreshold = crownHeightThreshold
+        self.deckBaseHeightM = deckBaseHeightM
+        self.deckThicknessM = deckThicknessM
+        self.crownOpacity = crownOpacity
+    }
+
+    public static func resolve(for theme: TvTheme) -> Cartography35CloudTuning {
+        let m = theme.mapFog
+        if theme.mode == .sunlightHud {
+            return Cartography35CloudTuning(
+                parallaxLayers: 0,
+                clearingThreshold: Float(m.cloudClearingThreshold),
+                clearingSoftness: Float(m.cloudClearingSoftness),
+                coverageBias: Float(m.cloudCoverageBias),
+                troughAlphaFloor: Float(m.cloudTroughAlphaFloor),
+                puffRadiusScale: Float(m.cloudPuffRadiusScale),
+                canopySaturationH: Float(m.cloudCanopySaturationH),
+                puffContrast: Float(m.cloudPuffContrast),
+                underbellyStrength: Float(m.cloudUnderbellyStrength),
+                lightingGain: Float(m.cloudLightingGain),
+                shadowOpacityScale: 0.0,
+                shadowOffsetCells: Float(m.cloudShadowOffsetCells),
+                crownHeightThreshold: Float(m.cloudCrownHeightThreshold),
+                deckBaseHeightM: 0.0,
+                deckThicknessM: 0.0,
+                crownOpacity: 0.0
+            )
+        }
+        return Cartography35CloudTuning(
+            parallaxLayers: max(0, min(m.cloudParallaxLayers, 3)),
+            clearingThreshold: Float(m.cloudClearingThreshold),
+            clearingSoftness: Float(m.cloudClearingSoftness),
+            coverageBias: Float(m.cloudCoverageBias),
+            troughAlphaFloor: Float(m.cloudTroughAlphaFloor),
+            puffRadiusScale: Float(m.cloudPuffRadiusScale),
+            canopySaturationH: Float(m.cloudCanopySaturationH),
+            puffContrast: Float(m.cloudPuffContrast),
+            underbellyStrength: Float(m.cloudUnderbellyStrength),
+            lightingGain: Float(m.cloudLightingGain),
+            shadowOpacityScale: Float(m.cloudShadowOpacityScale),
+            shadowOffsetCells: Float(m.cloudShadowOffsetCells),
+            crownHeightThreshold: Float(m.cloudCrownHeightThreshold),
+            deckBaseHeightM: Float(m.cloudDeckBaseHeightM),
+            deckThicknessM: Float(m.cloudDeckThicknessM),
+            crownOpacity: min(max(m.cloudCrownOpacity, 0.0), 1.0)
+        )
+    }
+
+    public func toCTuning() -> tv_fog_cloud_tuning_t {
+        var c = tv_fog_cloud_tuning_t()
+        tv_fog_cloud_tuning_init_default(&c)
+        c.struct_size = UInt32(MemoryLayout<tv_fog_cloud_tuning_t>.size)
+        c.parallax_layers = UInt32(max(0, min(parallaxLayers, 3)))
+        c.clearing_threshold = clearingThreshold
+        c.clearing_softness = clearingSoftness
+        c.coverage_bias = coverageBias
+        c.trough_alpha_floor = troughAlphaFloor
+        c.puff_radius_scale = puffRadiusScale
+        c.canopy_saturation_h = canopySaturationH
+        c.puff_contrast = puffContrast
+        c.underbelly_strength = underbellyStrength
+        c.lighting_gain = lightingGain
+        c.shadow_opacity_scale = shadowOpacityScale
+        c.shadow_offset_cells = shadowOffsetCells
+        c.crown_height_threshold = crownHeightThreshold
+        c.deck_base_height_m = deckBaseHeightM
+        c.deck_thickness_m = deckThicknessM
+        return c
+    }
+
+    public var is3DCloudStackEnabled: Bool {
+        parallaxLayers >= 2 && deckBaseHeightM > 0.0
+    }
+
+    public var isCrownDeckEnabled: Bool {
+        parallaxLayers >= 3 && deckBaseHeightM > 0.0 && crownOpacity > 0.0
+    }
+
+    public var macroHeightAtZ13M: Double {
+        Double(max(0.0, deckBaseHeightM))
+    }
+
+    public var crownHeightAtZ13M: Double {
+        Double(max(0.0, deckBaseHeightM)) + Self.crownThicknessFraction * Double(max(0.0, deckThicknessM))
+    }
+
+    public var microHeightAtZ13M: Double {
+        Double(max(0.0, deckBaseHeightM)) + Double(max(0.0, deckThicknessM))
+    }
+
+    public func heightStops(forZ13Meters z13: Double) -> [Int: Double] {
+        let clamped = max(0.0, z13)
+        var stops: [Int: Double] = [:]
+        stops.reserveCapacity(Self.altitudeZoomScales.count)
+        for entry in Self.altitudeZoomScales {
+            stops[entry.zoom] = clamped * entry.scale
+        }
+        return stops
+    }
+
+    public func baseStops(forZ13Meters z13: Double) -> [Int: Double] {
+        let clamped = max(0.0, z13)
+        var stops: [Int: Double] = [:]
+        stops.reserveCapacity(Self.altitudeZoomScales.count)
+        for entry in Self.altitudeZoomScales {
+            stops[entry.zoom] = clamped * entry.scale * Self.altitudeBaseRatio
+        }
+        return stops
+    }
+
+    public var cacheKeyFragment: String {
+        let bits: [UInt32] = [
+            UInt32(max(0, min(parallaxLayers, 3))),
+            clearingThreshold.bitPattern,
+            clearingSoftness.bitPattern,
+            coverageBias.bitPattern,
+            troughAlphaFloor.bitPattern,
+            puffRadiusScale.bitPattern,
+            canopySaturationH.bitPattern,
+            puffContrast.bitPattern,
+            underbellyStrength.bitPattern,
+            lightingGain.bitPattern,
+            shadowOpacityScale.bitPattern,
+            shadowOffsetCells.bitPattern,
+            crownHeightThreshold.bitPattern,
+            deckBaseHeightM.bitPattern,
+            deckThicknessM.bitPattern,
+        ]
+        return bits.map { String($0, radix: 16) }.joined(separator: "_")
+    }
+}
+
 // MARK: - Periodic Torus Cloud & Botanical Stipple Pattern Atlas (C++20 CFogPrep)
 
 public enum Cartography35PatternAtlas {
+    public static let cloudGroundShadowImageId = "fog-ground-shadow-704"
     public static let cloudMacroImageId = "fog-cloud-macro-512"
+    public static let cloudCrownImageId = "fog-cloud-crown-704"
     public static let cloudMicroImageId = "fog-cloud-micro-256"
     public static let botanicalStippleImageId = "botanical-stipple-64"
 
     // INVARIANT: Coprime 11:7 multiples of 64 (704=11*64, 448=7*64, LCM=4928 px) prevent harmonic tiling lock while keeping 256-byte Metal row alignment.
+    public static let cloudGroundShadowSizePx = 704
     public static let cloudMacroSizePx = 704
+    public static let cloudCrownSizePx = 704
     public static let cloudMicroSizePx = 448
     public static let botanicalStippleSizePx = 64
 
+    public static let cloudGroundShadowSeed: UInt32 = 0x5456_3335
     public static let cloudMacroSeed: UInt32 = 0x5456_3335
+    public static let cloudCrownSeed: UInt32 = 0x5456_3335
     public static let cloudMicroSeed: UInt32 = 0x5456_3336
     public static let botanicalStippleSeed: UInt32 = 0x5456_3337
 
@@ -160,12 +359,30 @@ public enum Cartography35PatternAtlas {
         }
     }
 
+    public static func cloudGroundShadowPreset(for theme: TvTheme) -> tv_fog_cloud_preset_t {
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return TV_FOG_CLOUD_PRESET_GROUND_SHADOW_SUNLIGHT
+        case .obsidian: return TV_FOG_CLOUD_PRESET_GROUND_SHADOW_OBSIDIAN
+        case .alpine: return TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALPINE
+        case .alabaster: return TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER
+        }
+    }
+
     public static func cloudMacroPreset(for theme: TvTheme) -> tv_fog_cloud_preset_t {
         switch resolvedAtmospherePalette(for: theme) {
         case .sunlight: return TV_FOG_CLOUD_PRESET_MACRO_SUNLIGHT
         case .obsidian: return TV_FOG_CLOUD_PRESET_MACRO_OBSIDIAN
         case .alpine: return TV_FOG_CLOUD_PRESET_MACRO_ALPINE
         case .alabaster: return TV_FOG_CLOUD_PRESET_MACRO_ALABASTER
+        }
+    }
+
+    public static func cloudCrownPreset(for theme: TvTheme) -> tv_fog_cloud_preset_t {
+        switch resolvedAtmospherePalette(for: theme) {
+        case .sunlight: return TV_FOG_CLOUD_PRESET_CROWN_SUNLIGHT
+        case .obsidian: return TV_FOG_CLOUD_PRESET_CROWN_OBSIDIAN
+        case .alpine: return TV_FOG_CLOUD_PRESET_CROWN_ALPINE
+        case .alabaster: return TV_FOG_CLOUD_PRESET_CROWN_ALABASTER
         }
     }
 
@@ -178,6 +395,10 @@ public enum Cartography35PatternAtlas {
         }
     }
 
+    public static func tileCacheKey(for theme: TvTheme, tuning: Cartography35CloudTuning) -> String {
+        "\(themeCacheKey(for: theme))|\(tuning.cacheKeyFragment)"
+    }
+
     public static func isValidCloudTileSize(_ sizePx: Int) -> Bool {
         guard sizePx >= 16, sizePx <= 1024 else { return false }
         let isPowerOfTwo = (sizePx & (sizePx - 1)) == 0
@@ -188,18 +409,35 @@ public enum Cartography35PatternAtlas {
     public static func generateCloudTileStraightRgba(
         sizePx: Int,
         seed: UInt32,
-        preset: tv_fog_cloud_preset_t
+        preset: tv_fog_cloud_preset_t,
+        tuning: Cartography35CloudTuning? = nil
     ) -> [UInt8]? {
         guard isValidCloudTileSize(sizePx) else { return nil }
         var buffer = [UInt8](repeating: 0, count: sizePx * sizePx * 4)
-        let status = buffer.withUnsafeMutableBufferPointer { ptr in
-            tv_fog_build_cloud_tile_rgba(
-                UInt32(sizePx),
-                seed,
-                preset,
-                ptr.baseAddress,
-                ptr.count
-            )
+        let status: tv_fog_status_t
+        if let tuning {
+            var cTuning = tuning.toCTuning()
+            status = buffer.withUnsafeMutableBufferPointer { ptr in
+                tv_fog_build_cloud_tile_rgba_v2(
+                    UInt32(sizePx),
+                    seed,
+                    preset,
+                    &cTuning,
+                    ptr.baseAddress,
+                    ptr.count
+                )
+            }
+        } else {
+            status = buffer.withUnsafeMutableBufferPointer { ptr in
+                tv_fog_build_cloud_tile_rgba_v2(
+                    UInt32(sizePx),
+                    seed,
+                    preset,
+                    nil,
+                    ptr.baseAddress,
+                    ptr.count
+                )
+            }
         }
         return status == TV_FOG_OK ? buffer : nil
     }
@@ -225,7 +463,9 @@ public enum Cartography35PatternAtlas {
 
     #if canImport(UIKit)
     private struct CachedTileSet {
+        let groundShadow: UIImage
         let macro: UIImage
+        let crown: UIImage
         let micro: UIImage
         let stipple: UIImage
     }
@@ -233,8 +473,11 @@ public enum Cartography35PatternAtlas {
     private static let cacheLock = NSLock()
     private static var tileCache: [String: CachedTileSet] = [:]
 
-    private static func cachedOrBuildTiles(for theme: TvTheme) -> CachedTileSet? {
-        let key = themeCacheKey(for: theme)
+    private static func cachedOrBuildTiles(
+        for theme: TvTheme,
+        tuning: Cartography35CloudTuning
+    ) -> CachedTileSet? {
+        let key = tileCacheKey(for: theme, tuning: tuning)
         cacheLock.lock()
         if let existing = tileCache[key] {
             cacheLock.unlock()
@@ -242,25 +485,49 @@ public enum Cartography35PatternAtlas {
         }
         cacheLock.unlock()
 
-        guard let macroRaw = generateCloudTileStraightRgba(
-            sizePx: cloudMacroSizePx,
-            seed: cloudMacroSeed,
-            preset: cloudMacroPreset(for: theme)
+        guard let groundShadowRaw = generateCloudTileStraightRgba(
+            sizePx: cloudGroundShadowSizePx,
+            seed: cloudGroundShadowSeed,
+            preset: cloudGroundShadowPreset(for: theme),
+            tuning: tuning
         ),
+              let macroRaw = generateCloudTileStraightRgba(
+                sizePx: cloudMacroSizePx,
+                seed: cloudMacroSeed,
+                preset: cloudMacroPreset(for: theme),
+                tuning: tuning
+              ),
+              let crownRaw = generateCloudTileStraightRgba(
+                sizePx: cloudCrownSizePx,
+                seed: cloudCrownSeed,
+                preset: cloudCrownPreset(for: theme),
+                tuning: tuning
+              ),
               let microRaw = generateCloudTileStraightRgba(
                 sizePx: cloudMicroSizePx,
                 seed: cloudMicroSeed,
-                preset: cloudMicroPreset(for: theme)
+                preset: cloudMicroPreset(for: theme),
+                tuning: tuning
               ),
               let stippleRaw = generateStippleTileStraightRgba(
                 sizePx: botanicalStippleSizePx,
                 seed: botanicalStippleSeed,
                 palette: themePalette(for: theme)
               ),
+              let groundShadowImg = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
+                groundShadowRaw,
+                width: cloudGroundShadowSizePx,
+                height: cloudGroundShadowSizePx
+              ),
               let macroImg = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
                 macroRaw,
                 width: cloudMacroSizePx,
                 height: cloudMacroSizePx
+              ),
+              let crownImg = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
+                crownRaw,
+                width: cloudCrownSizePx,
+                height: cloudCrownSizePx
               ),
               let microImg = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
                 microRaw,
@@ -275,7 +542,13 @@ public enum Cartography35PatternAtlas {
             return nil
         }
 
-        let built = CachedTileSet(macro: macroImg, micro: microImg, stipple: stippleImg)
+        let built = CachedTileSet(
+            groundShadow: groundShadowImg,
+            macro: macroImg,
+            crown: crownImg,
+            micro: microImg,
+            stipple: stippleImg
+        )
         cacheLock.lock()
         tileCache[key] = built
         cacheLock.unlock()
@@ -283,12 +556,19 @@ public enum Cartography35PatternAtlas {
     }
 
     #if canImport(MapLibre)
-    /// Registers all Cartography 3.5 procedural pattern tiles synchronously on an `MLNStyle`.
+    /// Registers all Cartography 3.5++ procedural pattern tiles synchronously on an `MLNStyle`.
     /// Must be called inside `didFinishLoadingStyle` for both live `MLNMapView` and `MLNMapSnapshotter`.
     @MainActor
-    public static func registerImages(on style: MLNStyle, theme: TvTheme) {
-        guard let tiles = cachedOrBuildTiles(for: theme) else { return }
+    public static func registerImages(
+        on style: MLNStyle,
+        theme: TvTheme,
+        tuning: Cartography35CloudTuning? = nil
+    ) {
+        let resolvedTuning = tuning ?? Cartography35CloudTuning.resolve(for: theme)
+        guard let tiles = cachedOrBuildTiles(for: theme, tuning: resolvedTuning) else { return }
+        style.setImage(tiles.groundShadow, forName: cloudGroundShadowImageId)
         style.setImage(tiles.macro, forName: cloudMacroImageId)
+        style.setImage(tiles.crown, forName: cloudCrownImageId)
         style.setImage(tiles.micro, forName: cloudMicroImageId)
         style.setImage(tiles.stipple, forName: botanicalStippleImageId)
     }

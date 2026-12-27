@@ -166,13 +166,15 @@ final class TraVerse20Pr6bTests: XCTestCase {
 
     func testSolidTwoLayerRouteLinePolicyAndZOrderAboveFog() {
         XCTAssertFalse(RouteLineLayerPolicy.routeUsesDashPattern)
-        XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains(RouteLineLayerPolicy.routeCasingLayerId))
-        XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains(RouteLineLayerPolicy.routeLayerId))
+        XCTAssertTrue(FogLayerZOrderPolicy.groundedBelowBuildings3DLayerIds.contains(RouteLineLayerPolicy.routeCasingLayerId))
+        XCTAssertTrue(FogLayerZOrderPolicy.groundedBelowBuildings3DLayerIds.contains(RouteLineLayerPolicy.routeLayerId))
+        XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains(RouteLineLayerPolicy.routeCasingHudTopLayerId))
+        XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains(RouteLineLayerPolicy.routeXrayLayerId))
         XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains("exact-waypoint-pins"))
         XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains("elevation-scrub-marker"))
         XCTAssertEqual(
-            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["ground", "roads", "route-casing", "route", "exact-waypoint-pins"]),
-            "route-casing"
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["ground", "roads", "route-casing-hud-top", "route-stroke-xray", "exact-waypoint-pins"]),
+            "route-casing-hud-top"
         )
     }
 

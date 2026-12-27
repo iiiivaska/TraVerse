@@ -1281,14 +1281,11 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
-        private static let fogFillSourceId = "timelapse-fog-fill-source"
-        private static let fogFrontierSourceId = "timelapse-fog-frontier-source"
-        private static let fogFillLayerId = "timelapse-fog-fill"
-        private static let fogFrontierHaloLayerId = "timelapse-fog-frontier-halo"
-        private static let fogFrontierStrokeLayerId = "timelapse-fog-frontier-stroke"
         private static let trackSourceId = "timelapse-track-source"
         private static let trackCasingLayerId = "timelapse-track-casing"
         private static let trackLineLayerId = "timelapse-track-line"
+        private static let trackCasingHudTopLayerId = "timelapse-track-casing-hud-top"
+        private static let trackXrayLayerId = "timelapse-track-xray"
 
         var parent: AtlasTimeLapseLiveMapLibreView
         var hasFittedInitialBounds = false
@@ -1306,7 +1303,6 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         }
 
         func syncOverlay(on mapView: MLNMapView, style: MLNStyle) {
-            // TraVerse 2.0 + v1.3-K: Sparse Marching-Squares Vector Union Fog (soft fog + crisp outer frontier, zero debug dots).
             let fogCells: [FogCellInput] = parent.unlockedCoordinates.enumerated().map { idx, pt in
                 FogCellInput(
                     cellId: UInt64(idx + 1),
@@ -1316,157 +1312,69 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
                 )
             }
             let unionGeo = FogUnionContourBuilder.build(cells: fogCells)
-
-            var worldCoords: [CLLocationCoordinate2D] = [
-                CLLocationCoordinate2D(latitude: -85.0, longitude: -179.9),
-                CLLocationCoordinate2D(latitude: 85.0, longitude: -179.9),
-                CLLocationCoordinate2D(latitude: 85.0, longitude: 179.9),
-                CLLocationCoordinate2D(latitude: -85.0, longitude: 179.9),
-                CLLocationCoordinate2D(latitude: -85.0, longitude: -179.9),
-            ]
-            let holePolygons: [MLNPolygon] = unionGeo.revealedHoles.compactMap { ring in
-                guard ring.count >= 4 else { return nil }
-                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
-            }
-            let worldFogPolygon = MLNPolygon(
-                coordinates: &worldCoords,
-                count: UInt(worldCoords.count),
-                interiorPolygons: holePolygons.isEmpty ? nil : holePolygons
+            Cartography35FogStyleApplier.applyFogLayers(
+                on: style,
+                fogGeo: unionGeo,
+                theme: parent.theme
             )
-            var fogPolygons: [MLNPolygon] = [worldFogPolygon]
-            for island in unionGeo.enclosedFogIslands where island.count >= 4 {
-                var coords = island.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                fogPolygons.append(MLNPolygon(coordinates: &coords, count: UInt(coords.count)))
-            }
-            let fogFillShape: MLNShape = fogPolygons.count == 1
-                ? fogPolygons[0]
-                : MLNMultiPolygon(polygons: fogPolygons)
 
-            let frontierPolylines: [MLNPolyline] = unionGeo.frontierRings.compactMap { ring in
-                guard ring.count >= 4 else { return nil }
-                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
-            }
-            let frontierShape: MLNShape = frontierPolylines.isEmpty
-                ? MLNShapeCollection(shapes: [])
-                : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
-
-            let baseFogColor: UIColor = .init(parent.theme.colors.mapFog)
-            let fogRgbColor = baseFogColor.withAlphaComponent(1.0)
-            let fogOpacity = VectorFogLayerPolicy.fogFillOpacity(for: parent.theme)
-
-            let baseStrokeColor: UIColor = .init(parent.theme.colors.mapFrontierStroke)
-            let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
-            let strokeOpacity = parent.theme.mapFog.frontierStroke.alpha
-
-            let baseHaloColor: UIColor = .init(parent.theme.colors.mapFogFrontierBloom)
-            let haloRgbColor = baseHaloColor.withAlphaComponent(1.0)
-            let haloOpacity = VectorFogLayerPolicy.frontierHaloOpacity(for: parent.theme)
-
-            if let existingFillSource = style.source(withIdentifier: Self.fogFillSourceId) as? MLNShapeSource {
-                existingFillSource.shape = fogFillShape
-            } else {
-                style.addSource(MLNShapeSource(identifier: Self.fogFillSourceId, shape: fogFillShape, options: nil))
-            }
-
-            if let existingFrontierSource = style.source(withIdentifier: Self.fogFrontierSourceId) as? MLNShapeSource {
-                existingFrontierSource.shape = frontierShape
-            } else {
-                style.addSource(MLNShapeSource(identifier: Self.fogFrontierSourceId, shape: frontierShape, options: nil))
-            }
-
-            let anchorLayer: MLNStyleLayer? = {
-                let layerIds = style.layers.map(\.identifier)
-                guard let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds) else { return nil }
-                return style.layer(withIdentifier: anchorId)
-            }()
-
-            if let fillLayer = style.layer(withIdentifier: Self.fogFillLayerId) as? MLNFillStyleLayer {
-                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
-                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
-            } else if let fillSource = style.source(withIdentifier: Self.fogFillSourceId) {
-                let fillLayer = MLNFillStyleLayer(identifier: Self.fogFillLayerId, source: fillSource)
-                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
-                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
-                if let anchorLayer {
-                    style.insertLayer(fillLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(fillLayer)
-                }
-            }
-
-            if let haloLayer = style.layer(withIdentifier: Self.fogFrontierHaloLayerId) as? MLNLineStyleLayer {
-                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
-                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
-                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
-                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
-            } else if let frontierSource = style.source(withIdentifier: Self.fogFrontierSourceId) {
-                let haloLayer = MLNLineStyleLayer(identifier: Self.fogFrontierHaloLayerId, source: frontierSource)
-                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
-                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
-                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
-                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
-                haloLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                haloLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                haloLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
-                if let fillLayer = style.layer(withIdentifier: Self.fogFillLayerId) {
-                    style.insertLayer(haloLayer, above: fillLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(haloLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(haloLayer)
-                }
-            }
-
-            if let strokeLayer = style.layer(withIdentifier: Self.fogFrontierStrokeLayerId) as? MLNLineStyleLayer {
-                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
-                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
-                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
-                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
-            } else if let frontierSource = style.source(withIdentifier: Self.fogFrontierSourceId) {
-                let strokeLayer = MLNLineStyleLayer(identifier: Self.fogFrontierStrokeLayerId, source: frontierSource)
-                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
-                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
-                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
-                strokeLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
-                strokeLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-                strokeLayer.lineMiterLimit = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierMiterLimit))
-                if let haloLayer = style.layer(withIdentifier: Self.fogFrontierHaloLayerId) {
-                    style.insertLayer(strokeLayer, above: haloLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(strokeLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(strokeLayer)
-                }
-            }
-
-            // Solid 2-layer animated track slice when replaying a specific ride
+            // Dual-pass animated track slice when replaying a specific ride (Pass 1 below buildings-3d + Pass 2 translucent X-ray above place-city)
             let trackFeatures = buildSlicedTrackFeatures()
             let trackCollection = MLNShapeCollectionFeature(shapes: trackFeatures)
+            let casingColor: UIColor = .init(parent.theme.colors.mapRouteCasing)
+            let lineColor: UIColor = .init(parent.theme.colors.mapPlannedRoute)
+            let xrayOpacity = RouteLineLayerPolicy.xrayOpacity(for: parent.theme)
+            let showsHudTopCasing = RouteLineLayerPolicy.showsHudTopCasing(for: parent.theme)
+
             if let existingTrack = style.source(withIdentifier: Self.trackSourceId) as? MLNShapeSource {
                 existingTrack.shape = trackCollection
+                if let hudCasing = style.layer(withIdentifier: Self.trackCasingHudTopLayerId) as? MLNLineStyleLayer {
+                    hudCasing.isVisible = showsHudTopCasing
+                    hudCasing.lineColor = NSExpression(forConstantValue: casingColor)
+                }
+                if let xray = style.layer(withIdentifier: Self.trackXrayLayerId) as? MLNLineStyleLayer {
+                    xray.lineColor = NSExpression(forConstantValue: lineColor)
+                    xray.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+                }
             } else {
                 let source = MLNShapeSource(identifier: Self.trackSourceId, shape: trackCollection, options: nil)
                 style.addSource(source)
 
                 let casing = MLNLineStyleLayer(identifier: Self.trackCasingLayerId, source: source)
-                let casingColor: UIColor = .init(parent.theme.colors.mapRouteCasing)
                 casing.lineColor = NSExpression(forConstantValue: casingColor)
                 casing.lineWidth = NSExpression(forConstantValue: 9.0)
                 casing.lineCap = NSExpression(forConstantValue: "round")
                 casing.lineJoin = NSExpression(forConstantValue: "round")
-                style.addLayer(casing)
 
                 let line = MLNLineStyleLayer(identifier: Self.trackLineLayerId, source: source)
-                let lineColor: UIColor = .init(parent.theme.colors.mapPlannedRoute)
                 line.lineColor = NSExpression(forConstantValue: lineColor)
                 line.lineWidth = NSExpression(forConstantValue: 5.5)
                 line.lineCap = NSExpression(forConstantValue: "round")
                 line.lineJoin = NSExpression(forConstantValue: "round")
-                style.addLayer(line)
+
+                Cartography35FogStyleApplier.insertGroundedLayer(
+                    line,
+                    in: style,
+                    before: [VectorFogLayerPolicy.fogHexFacetLayerId, FogLayerZOrderPolicy.buildings3DLayerId]
+                )
+                style.insertLayer(casing, below: line)
+
+                let hudTopCasing = MLNLineStyleLayer(identifier: Self.trackCasingHudTopLayerId, source: source)
+                hudTopCasing.isVisible = showsHudTopCasing
+                hudTopCasing.lineColor = NSExpression(forConstantValue: casingColor)
+                hudTopCasing.lineWidth = NSExpression(forConstantValue: 9.0)
+                hudTopCasing.lineCap = NSExpression(forConstantValue: "round")
+                hudTopCasing.lineJoin = NSExpression(forConstantValue: "round")
+
+                let xray = MLNLineStyleLayer(identifier: Self.trackXrayLayerId, source: source)
+                xray.lineColor = NSExpression(forConstantValue: lineColor)
+                xray.lineWidth = NSExpression(forConstantValue: 5.5)
+                xray.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+                xray.lineCap = NSExpression(forConstantValue: "round")
+                xray.lineJoin = NSExpression(forConstantValue: "round")
+
+                Cartography35FogStyleApplier.insertXrayRouteLayer(xray, in: style)
+                style.insertLayer(hudTopCasing, below: xray)
             }
 
             if !hasFittedInitialBounds {

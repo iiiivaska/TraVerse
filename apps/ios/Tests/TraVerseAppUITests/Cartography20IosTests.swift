@@ -113,7 +113,7 @@ final class Cartography20IosTests: XCTestCase {
             XCTAssertNotEqual(layer["source-layer"] as? String, "contour")
         }
 
-        // Verify strict Cartography 2.0 Z-order sequence.
+        // Verify strict Cartography 3.5++ canonical 3D Z-order sequence (all ground roads/bridges/shadows strictly below buildings-3d).
         let expectedOrder = [
             "background",
             "overview-water",
@@ -131,7 +131,6 @@ final class Cartography20IosTests: XCTestCase {
             "water",
             "water-stroke",
             "buildings-2d",
-            "buildings-3d",
             "tunnel-casing",
             "tunnel-fill",
             "rail-base",
@@ -148,8 +147,11 @@ final class Cartography20IosTests: XCTestCase {
             "road-motorway",
             "cycleways-casing",
             "cycleways",
+            "bridge-drop-shadow",
             "bridge-casing",
             "bridge-fill",
+            "building-shadow",
+            "buildings-3d",
             "water-name-line",
             "water-name-point",
             "park-label",
@@ -267,7 +269,7 @@ final class Cartography20IosTests: XCTestCase {
 
             let light = try XCTUnwrap(style["light"] as? [String: Any])
             XCTAssertEqual(light["anchor"] as? String, "map")
-            XCTAssertEqual(light["intensity"] as? Double, theme.mode == .sunlightHud ? 0.0 : 0.38)
+            XCTAssertEqual(light["intensity"] as? Double, theme.mode == .sunlightHud ? 0.0 : 0.54)
             XCTAssertEqual(light["color"] as? String, theme.mapFog.lightSun.hex)
 
             // Disabling 3D buildings (buildingsVisible=false, relief=false) keeps 2D footprints visible while hiding buildings-3d.
@@ -1132,12 +1134,12 @@ final class Cartography20IosTests: XCTestCase {
             "water-shallow-rim",
             "water-inner-glow",
             "water-stroke",
-            "building-shadow",
             "buildings-2d",
-            "buildings-3d",
             "bridge-drop-shadow",
             "bridge-casing",
             "bridge-fill",
+            "building-shadow",
+            "buildings-3d",
         ]
         var prevIdx = -1
         for id in expectedSubsequence {
@@ -1535,5 +1537,293 @@ final class Cartography20IosTests: XCTestCase {
 
         try Data().write(to: terrURL)
         XCTAssertFalse(Cartography35DemReliefCache.isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL))
+    }
+
+    // MARK: - Cartography 3.5++ Canonical 3D Z-Order, Dual-Pass Peek-Through Route & Tomographic 3D Clouds
+
+    func testCartography35PlusPlusCanonical3DZOrderAndDualPassPeekThroughRoutePolicy() throws {
+        // 1. Every ground road, cycleway, bridge, and building-shadow layer sits strictly BELOW buildings-3d across all 4 themes
+        // and lightIntensity is unified at 0.54 across 2D and 3D (0.0 in Sunlight HUD).
+        let groundLayersBelowBuildings3D = [
+            "buildings-2d",
+            "tunnel-casing",
+            "tunnel-fill",
+            "rail-base",
+            "rail-dashes",
+            "path-line",
+            "road-service",
+            "roads-casing",
+            "roads",
+            "road-secondary-casing",
+            "road-secondary",
+            "road-primary-casing",
+            "road-primary",
+            "road-motorway-casing",
+            "road-motorway",
+            "cycleways-casing",
+            "cycleways",
+            "bridge-drop-shadow",
+            "bridge-casing",
+            "bridge-fill",
+            "building-shadow",
+        ]
+        for theme in [TvTheme.alabaster, .alpine, .obsidian, .sunlightHud] {
+            for is3D in [false, true] {
+                let json = try OfflineAtlasStyle.json(
+                    basemap: sampleBasemap,
+                    packBBox: moscowBBox,
+                    overviewBasemap: sampleOverview,
+                    theme: theme,
+                    relief: is3D,
+                    is3DMode: is3D
+                )
+                let style = try parseStyle(json)
+                let (orderedIds, _) = try layersById(style)
+                let b3dIdx = try XCTUnwrap(orderedIds.firstIndex(of: FogLayerZOrderPolicy.buildings3DLayerId))
+                for layerId in groundLayersBelowBuildings3D {
+                    let idx = try XCTUnwrap(orderedIds.firstIndex(of: layerId), "Missing layer \(layerId)")
+                    XCTAssertLessThan(idx, b3dIdx, "\(layerId) MUST sit strictly below buildings-3d")
+                }
+                let waterLabelIdx = try XCTUnwrap(orderedIds.firstIndex(of: "water-name-line"))
+                let placeCityIdx = try XCTUnwrap(orderedIds.firstIndex(of: FogLayerZOrderPolicy.placeCityLayerId))
+                XCTAssertGreaterThan(waterLabelIdx, b3dIdx)
+                XCTAssertGreaterThan(placeCityIdx, waterLabelIdx)
+
+                let light = try XCTUnwrap(style["light"] as? [String: Any])
+                let expectedIntensity = theme.mode == .sunlightHud ? 0.0 : 0.54
+                XCTAssertEqual(light["intensity"] as? Double, expectedIntensity)
+            }
+        }
+
+        // 2. Dynamic Pass-1 grounded overlays & fog-union-hex-facets anchor strictly BELOW buildings-3d;
+        // fog & 3D cloud stack anchors below place-neighbourhood; privacy-zone sits above place-city & below X-ray routes;
+        // Pass-2 X-ray routes sit above buildings-3d / 3D clouds / place-city / privacy-zone and below scrub/pins/user-location.
+        let simulatedCanonicalStack = [
+            "bridge-fill",
+            "building-shadow",
+            "manual-hex-fill",
+            "manual-hex-stroke",
+            RouteLineLayerPolicy.routeCasingLayerId,
+            RouteLineLayerPolicy.routeLayerId,
+            RouteLineLayerPolicy.liveTrackCasingLayerId,
+            RouteLineLayerPolicy.liveTrackLayerId,
+            VectorFogLayerPolicy.fogHexFacetLayerId,
+            FogLayerZOrderPolicy.buildings3DLayerId,
+            "water-name-line",
+            "road-label-primary",
+            VectorFogLayerPolicy.fogFillLayerId,
+            VectorFogLayerPolicy.fogCloudMacroLayerId,
+            VectorFogLayerPolicy.fogCloudCrownLayerId,
+            VectorFogLayerPolicy.fogCloudMicroLayerId,
+            VectorFogLayerPolicy.fogFrontierMistOuterLayerId,
+            VectorFogLayerPolicy.fogFrontierHaloLayerId,
+            VectorFogLayerPolicy.fogFrontierStrokeLayerId,
+            "place-neighbourhood",
+            "place-suburb",
+            "place-city",
+            "privacy-zone-fill",
+            "privacy-zone-stroke",
+            "privacy-zone-center",
+            RouteLineLayerPolicy.routeCasingHudTopLayerId,
+            RouteLineLayerPolicy.routeXrayLayerId,
+            RouteLineLayerPolicy.liveTrackCasingHudTopLayerId,
+            RouteLineLayerPolicy.liveTrackXrayLayerId,
+            "elevation-scrub-cursor",
+            "manual-hex-pins",
+            "exact-waypoint-pins",
+            "user-location-halo",
+            "user-location-dot",
+        ]
+        XCTAssertEqual(
+            FogLayerZOrderPolicy.lowestGroundedAnchorLayerId(in: simulatedCanonicalStack),
+            FogLayerZOrderPolicy.buildings3DLayerId
+        )
+        XCTAssertEqual(
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: simulatedCanonicalStack),
+            "place-neighbourhood"
+        )
+        XCTAssertEqual(
+            FogLayerZOrderPolicy.lowestPrivacyZoneUpperAnchorLayerId(in: simulatedCanonicalStack),
+            RouteLineLayerPolicy.routeCasingHudTopLayerId
+        )
+        XCTAssertEqual(
+            FogLayerZOrderPolicy.lowestXrayRouteUpperAnchorLayerId(in: simulatedCanonicalStack),
+            "elevation-scrub-cursor"
+        )
+        for groundedId in [
+            "manual-hex-fill",
+            "manual-hex-stroke",
+            RouteLineLayerPolicy.routeCasingLayerId,
+            RouteLineLayerPolicy.routeLayerId,
+            RouteLineLayerPolicy.liveTrackCasingLayerId,
+            RouteLineLayerPolicy.liveTrackLayerId,
+            VectorFogLayerPolicy.fogHexFacetLayerId,
+        ] {
+            XCTAssertTrue(FogLayerZOrderPolicy.groundedBelowBuildings3DLayerIds.contains(groundedId))
+            XCTAssertFalse(FogLayerZOrderPolicy.aboveFogLayerIds.contains(groundedId))
+        }
+        for topPass2Id in [
+            RouteLineLayerPolicy.routeCasingHudTopLayerId,
+            RouteLineLayerPolicy.routeXrayLayerId,
+            RouteLineLayerPolicy.liveTrackCasingHudTopLayerId,
+            RouteLineLayerPolicy.liveTrackXrayLayerId,
+            RideDetailTrackGeometry.casingHudTopLayerIdentifier,
+            RideDetailTrackGeometry.cleanXrayLayerIdentifier,
+            RideDetailTrackGeometry.motorizedXrayLayerIdentifier,
+        ] {
+            XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains(topPass2Id))
+            XCTAssertTrue(FogLayerZOrderPolicy.abovePrivacyZoneLayerIds.contains(topPass2Id))
+            XCTAssertFalse(FogLayerZOrderPolicy.aboveXrayRouteLayerIds.contains(topPass2Id))
+        }
+
+        // 3. Dual-pass translucent peek-through route opacity & Sunlight HUD top casing contract
+        XCTAssertEqual(RouteLineLayerPolicy.xrayOpacity(for: .alabaster), 0.38, accuracy: 0.0001)
+        XCTAssertEqual(RouteLineLayerPolicy.xrayOpacity(for: .alpine), 0.38, accuracy: 0.0001)
+        XCTAssertEqual(RouteLineLayerPolicy.xrayOpacity(for: .obsidian), 0.42, accuracy: 0.0001)
+        XCTAssertEqual(RouteLineLayerPolicy.xrayOpacity(for: .alabasterDark), 0.42, accuracy: 0.0001)
+        XCTAssertEqual(RouteLineLayerPolicy.xrayOpacity(for: .alpineDark), 0.42, accuracy: 0.0001)
+        XCTAssertEqual(RouteLineLayerPolicy.xrayOpacity(for: .sunlightHud), 1.00, accuracy: 0.0001)
+        XCTAssertEqual(RouteLineLayerPolicy.xrayOpacity(for: .alabasterSunlightHud), 1.00, accuracy: 0.0001)
+
+        XCTAssertFalse(RouteLineLayerPolicy.showsHudTopCasing(for: .alabaster))
+        XCTAssertFalse(RouteLineLayerPolicy.showsHudTopCasing(for: .alpine))
+        XCTAssertFalse(RouteLineLayerPolicy.showsHudTopCasing(for: .obsidian))
+        XCTAssertTrue(RouteLineLayerPolicy.showsHudTopCasing(for: .sunlightHud))
+        XCTAssertTrue(RouteLineLayerPolicy.showsHudTopCasing(for: .alpineSunlightHud))
+    }
+
+    func testCartography35PlusPlusTomographicCloudTuningAltitudesAndFourPlaneTileGeneration() throws {
+        // 1. Verify developer CloudTuning SSOT wiring into 64-byte C11 tv_fog_cloud_tuning_t
+        XCTAssertEqual(MemoryLayout<tv_fog_cloud_tuning_t>.size, 64)
+
+        let alabasterTuning = Cartography35CloudTuning.resolve(for: .alabaster)
+        let cAlabaster = alabasterTuning.toCTuning()
+        XCTAssertEqual(cAlabaster.struct_size, 64)
+        XCTAssertEqual(cAlabaster.parallax_layers, 3)
+        XCTAssertEqual(Double(cAlabaster.clearing_threshold), TvTheme.alabaster.mapFog.cloudClearingThreshold, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.clearing_softness), TvTheme.alabaster.mapFog.cloudClearingSoftness, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.coverage_bias), TvTheme.alabaster.mapFog.cloudCoverageBias, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.trough_alpha_floor), TvTheme.alabaster.mapFog.cloudTroughAlphaFloor, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.puff_radius_scale), TvTheme.alabaster.mapFog.cloudPuffRadiusScale, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.canopy_saturation_h), TvTheme.alabaster.mapFog.cloudCanopySaturationH, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.puff_contrast), TvTheme.alabaster.mapFog.cloudPuffContrast, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.underbelly_strength), TvTheme.alabaster.mapFog.cloudUnderbellyStrength, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.lighting_gain), TvTheme.alabaster.mapFog.cloudLightingGain, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.shadow_opacity_scale), TvTheme.alabaster.mapFog.cloudShadowOpacityScale, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.shadow_offset_cells), TvTheme.alabaster.mapFog.cloudShadowOffsetCells, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.crown_height_threshold), TvTheme.alabaster.mapFog.cloudCrownHeightThreshold, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.deck_base_height_m), 30.0, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.deck_thickness_m), 34.0, accuracy: 1e-5)
+        XCTAssertTrue(alabasterTuning.is3DCloudStackEnabled)
+        XCTAssertTrue(alabasterTuning.isCrownDeckEnabled)
+        XCTAssertEqual(VectorFogLayerPolicy.cloudCrownOpacity(for: .alabaster), 0.90, accuracy: 0.0001)
+        XCTAssertTrue(VectorFogLayerPolicy.usesGroundShadowPattern(for: .alabaster))
+
+        // Cache key changes deterministically when any tuning parameter changes
+        var tweaked = alabasterTuning
+        tweaked.clearingThreshold += 0.05
+        XCTAssertNotEqual(
+            Cartography35PatternAtlas.tileCacheKey(for: .alabaster, tuning: alabasterTuning),
+            Cartography35PatternAtlas.tileCacheKey(for: .alabaster, tuning: tweaked)
+        )
+
+        // 2. Verify zoom-adaptive 3D cloud deck altitudes and exact base == 0.996 * height thin-cap invariant
+        XCTAssertEqual(alabasterTuning.macroHeightAtZ13M, 30.0, accuracy: 0.0001)
+        XCTAssertEqual(alabasterTuning.crownHeightAtZ13M, 30.0 + 0.52 * 34.0, accuracy: 0.0001)
+        XCTAssertEqual(alabasterTuning.microHeightAtZ13M, 64.0, accuracy: 0.0001)
+        XCTAssertLessThan(alabasterTuning.macroHeightAtZ13M, alabasterTuning.crownHeightAtZ13M)
+        XCTAssertLessThan(alabasterTuning.crownHeightAtZ13M, alabasterTuning.microHeightAtZ13M)
+
+        for z13 in [alabasterTuning.macroHeightAtZ13M, alabasterTuning.crownHeightAtZ13M, alabasterTuning.microHeightAtZ13M] {
+            let hStops = alabasterTuning.heightStops(forZ13Meters: z13)
+            let bStops = alabasterTuning.baseStops(forZ13Meters: z13)
+            XCTAssertEqual(Set(hStops.keys), Set([9, 11, 13, 15, 17]))
+            XCTAssertEqual(try XCTUnwrap(hStops[9]), z13 * 13.5, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(hStops[11]), z13 * 3.8, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(hStops[13]), z13 * 1.0, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(hStops[15]), z13 * 0.30, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(hStops[17]), z13 * 0.11, accuracy: 0.001)
+            for zoom in [9, 11, 13, 15, 17] {
+                let h = try XCTUnwrap(hStops[zoom])
+                let b = try XCTUnwrap(bStops[zoom])
+                XCTAssertEqual(b, h * 0.996, accuracy: 0.0001, "FillExtrusion base must equal 0.996 * height at z\(zoom)")
+                XCTAssertGreaterThan(h, b)
+                XCTAssertGreaterThan(b, 0.0)
+            }
+        }
+
+        // 3. Sunlight HUD strictly disables 3D clouds (0 parallax layers, 0m height, 0% crown/macro/micro/groundShadow)
+        let sunlightTuning = Cartography35CloudTuning.resolve(for: .sunlightHud)
+        XCTAssertEqual(sunlightTuning.parallaxLayers, 0)
+        XCTAssertEqual(sunlightTuning.deckBaseHeightM, 0.0)
+        XCTAssertEqual(sunlightTuning.deckThicknessM, 0.0)
+        XCTAssertEqual(sunlightTuning.crownOpacity, 0.0)
+        XCTAssertFalse(sunlightTuning.is3DCloudStackEnabled)
+        XCTAssertFalse(sunlightTuning.isCrownDeckEnabled)
+        XCTAssertFalse(VectorFogLayerPolicy.usesGroundShadowPattern(for: .sunlightHud))
+        XCTAssertEqual(VectorFogLayerPolicy.cloudCrownOpacity(for: .sunlightHud), 0.0)
+        XCTAssertEqual(sunlightTuning.macroHeightAtZ13M, 0.0)
+        XCTAssertEqual(sunlightTuning.crownHeightAtZ13M, 0.0)
+        XCTAssertEqual(sunlightTuning.microHeightAtZ13M, 0.0)
+
+        // 4. Verify all 4 tomographic cloud planes (groundShadow 704, macro 704, crown 704, micro 448) via v2 C++20 builder across all 4 themes
+        XCTAssertEqual(Cartography35PatternAtlas.cloudGroundShadowImageId, "fog-ground-shadow-704")
+        XCTAssertEqual(Cartography35PatternAtlas.cloudCrownImageId, "fog-cloud-crown-704")
+        XCTAssertEqual(Cartography35PatternAtlas.cloudGroundShadowSizePx, 704)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudCrownSizePx, 704)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudGroundShadowSeed, Cartography35PatternAtlas.cloudMacroSeed)
+        XCTAssertEqual(Cartography35PatternAtlas.cloudCrownSeed, Cartography35PatternAtlas.cloudMacroSeed)
+
+        for theme in [TvTheme.alabaster, .alpine, .obsidian, .sunlightHud] {
+            let tuning = Cartography35CloudTuning.resolve(for: theme)
+            let groundShadow = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                sizePx: Cartography35PatternAtlas.cloudGroundShadowSizePx,
+                seed: Cartography35PatternAtlas.cloudGroundShadowSeed,
+                preset: Cartography35PatternAtlas.cloudGroundShadowPreset(for: theme),
+                tuning: tuning
+            ))
+            let macro = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                sizePx: Cartography35PatternAtlas.cloudMacroSizePx,
+                seed: Cartography35PatternAtlas.cloudMacroSeed,
+                preset: Cartography35PatternAtlas.cloudMacroPreset(for: theme),
+                tuning: tuning
+            ))
+            let crown = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                sizePx: Cartography35PatternAtlas.cloudCrownSizePx,
+                seed: Cartography35PatternAtlas.cloudCrownSeed,
+                preset: Cartography35PatternAtlas.cloudCrownPreset(for: theme),
+                tuning: tuning
+            ))
+            let micro = try XCTUnwrap(Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                sizePx: Cartography35PatternAtlas.cloudMicroSizePx,
+                seed: Cartography35PatternAtlas.cloudMicroSeed,
+                preset: Cartography35PatternAtlas.cloudMicroPreset(for: theme),
+                tuning: tuning
+            ))
+            XCTAssertEqual(groundShadow.count, 704 * 704 * 4)
+            XCTAssertEqual(macro.count, 704 * 704 * 4)
+            XCTAssertEqual(crown.count, 704 * 704 * 4)
+            XCTAssertEqual(micro.count, 448 * 448 * 4)
+
+            let maxShadowA = stride(from: 3, to: groundShadow.count, by: 4).map { groundShadow[$0] }.max() ?? 0
+            let maxMacroA = stride(from: 3, to: macro.count, by: 4).map { macro[$0] }.max() ?? 0
+            let maxCrownA = stride(from: 3, to: crown.count, by: 4).map { crown[$0] }.max() ?? 0
+            let maxMicroA = stride(from: 3, to: micro.count, by: 4).map { micro[$0] }.max() ?? 0
+
+            if theme.mode == .sunlightHud {
+                XCTAssertEqual(maxShadowA, 0)
+                XCTAssertEqual(maxMacroA, 0)
+                XCTAssertEqual(maxCrownA, 0)
+                XCTAssertEqual(maxMicroA, 0)
+            } else {
+                XCTAssertGreaterThan(maxShadowA, 20)
+                XCTAssertGreaterThan(maxMacroA, 40)
+                XCTAssertGreaterThan(maxCrownA, 40)
+                XCTAssertGreaterThan(maxMicroA, 20)
+            }
+
+            XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(groundShadow, width: 704, height: 704))
+            XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(crown, width: 704, height: 704))
+        }
     }
 }

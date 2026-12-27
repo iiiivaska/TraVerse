@@ -159,40 +159,134 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
 }
 
 public enum FogLayerZOrderPolicy {
-    public static let aboveFogLayerIds: Set<String> = [
-        "place-neighbourhood",
-        "place-suburb",
-        "place-city",
+    public static let buildings3DLayerId = "buildings-3d"
+    public static let placeCityLayerId = "place-city"
+
+    public static let groundedBelowBuildings3DLayerIds: Set<String> = [
         "manual-hex-fill",
         "manual-hex-stroke",
-        "privacy-zone-fill",
-        "privacy-zone-stroke",
-        "privacy-zone-center",
         "route-casing",
         "route",
         "live-ride-track-casing",
         "live-ride-track",
+        "fog-union-hex-facets",
+        "ride-detail-casing",
+        "ride-detail-line",
+        "ride-detail-motorized",
+        "timelapse-track-casing",
+        "timelapse-track-line",
+    ]
+
+    public static let aboveFogLayerIds: Set<String> = [
+        "place-neighbourhood",
+        "place-suburb",
+        "place-city",
+        "privacy-zone-fill",
+        "privacy-zone-stroke",
+        "privacy-zone-center",
+        "route-casing-hud-top",
+        "route-stroke-xray",
+        "live-ride-track-casing-hud-top",
+        "live-ride-track-xray",
+        "ride-detail-casing-hud-top",
+        "ride-detail-line-xray",
+        "ride-detail-motorized-xray",
+        "timelapse-track-casing-hud-top",
+        "timelapse-track-xray",
         "manual-hex-pins",
         "exact-waypoint-pins",
         "elevation-scrub-marker",
         "elevation-scrub-cursor",
+        "ride-detail-scrub-marker",
         "user-location-halo",
         "user-location-dot",
+        "user-location-directional-puck",
+    ]
+
+    public static let abovePrivacyZoneLayerIds: Set<String> = [
+        "route-casing-hud-top",
+        "route-stroke-xray",
+        "live-ride-track-casing-hud-top",
+        "live-ride-track-xray",
+        "ride-detail-casing-hud-top",
+        "ride-detail-line-xray",
+        "ride-detail-motorized-xray",
+        "timelapse-track-casing-hud-top",
+        "timelapse-track-xray",
+        "elevation-scrub-marker",
+        "elevation-scrub-cursor",
+        "ride-detail-scrub-marker",
+        "manual-hex-pins",
+        "exact-waypoint-pins",
+        "user-location-halo",
+        "user-location-dot",
+        "user-location-directional-puck",
+    ]
+
+    public static let aboveXrayRouteLayerIds: Set<String> = [
+        "elevation-scrub-marker",
+        "elevation-scrub-cursor",
+        "ride-detail-scrub-marker",
+        "manual-hex-pins",
+        "exact-waypoint-pins",
+        "user-location-halo",
+        "user-location-dot",
+        "user-location-directional-puck",
     ]
 
     public static func lowestAnchorLayerId(in existingLayerIds: [String]) -> String? {
         existingLayerIds.first(where: { aboveFogLayerIds.contains($0) })
+    }
+
+    public static func lowestGroundedAnchorLayerId(
+        in existingLayerIds: [String],
+        before preferredIds: [String] = []
+    ) -> String? {
+        let candidates = Set(preferredIds + [buildings3DLayerId])
+        if let grounded = existingLayerIds.first(where: { candidates.contains($0) }) {
+            return grounded
+        }
+        return lowestAnchorLayerId(in: existingLayerIds)
+    }
+
+    public static func lowestPrivacyZoneUpperAnchorLayerId(in existingLayerIds: [String]) -> String? {
+        existingLayerIds.first(where: { abovePrivacyZoneLayerIds.contains($0) })
+    }
+
+    public static func lowestXrayRouteUpperAnchorLayerId(
+        in existingLayerIds: [String],
+        before extraIds: [String] = []
+    ) -> String? {
+        let candidates = aboveXrayRouteLayerIds.union(extraIds)
+        return existingLayerIds.first(where: { candidates.contains($0) })
     }
 }
 
 public enum RouteLineLayerPolicy {
     public static let routeCasingLayerId = "route-casing"
     public static let routeLayerId = "route"
+    public static let routeCasingHudTopLayerId = "route-casing-hud-top"
+    public static let routeXrayLayerId = "route-stroke-xray"
+    public static let liveTrackCasingLayerId = "live-ride-track-casing"
+    public static let liveTrackLayerId = "live-ride-track"
+    public static let liveTrackCasingHudTopLayerId = "live-ride-track-casing-hud-top"
+    public static let liveTrackXrayLayerId = "live-ride-track-xray"
     public static let routeUsesDashPattern = false
     public static let routeWidthMinPt: Double = 5.0
     public static let routeWidthMaxPt: Double = 6.5
     public static let routeCasingWidthMinPt: Double = 9.0
     public static let routeCasingWidthMaxPt: Double = 12.0
+
+    public static func xrayOpacity(for theme: TvTheme) -> Double {
+        if theme.mode == .sunlightHud { return 1.0 }
+        let isDark = theme.mode == .atlasDark || theme.isDarkAppearance
+        let base = min(max(theme.mapFog.routeXrayOpacity, 0.0), 1.0)
+        return isDark ? max(base, 0.42) : base
+    }
+
+    public static func showsHudTopCasing(for theme: TvTheme) -> Bool {
+        theme.mode == .sunlightHud
+    }
 }
 
 public enum VectorFogLayerPolicy {
@@ -200,6 +294,7 @@ public enum VectorFogLayerPolicy {
     public static let fogFillLayerId = "fog-veil-base"
     public static let legacyFogFillLayerId = "vector-fog-fill"
     public static let fogCloudMacroLayerId = "fog-cloud-macro"
+    public static let fogCloudCrownLayerId = "fog-cloud-crown"
     public static let fogCloudMicroLayerId = "fog-cloud-micro"
     public static let fogFrontierMistOuterLayerId = "fog-frontier-mist-outer"
     public static let fogHexFacetSourceId = "vector-fog-hex-facets-source"
@@ -291,9 +386,28 @@ public enum VectorFogLayerPolicy {
         return min(max(theme.mapFog.fogCloudMacro.alpha, 0.0), 1.0)
     }
 
+    public static func cloudCrownOpacity(
+        for theme: TvTheme,
+        tuning: Cartography35CloudTuning? = nil
+    ) -> Double {
+        guard theme.mode != .sunlightHud else { return 0.0 }
+        let resolved = tuning ?? Cartography35CloudTuning.resolve(for: theme)
+        guard resolved.parallaxLayers >= 3 else { return 0.0 }
+        return min(max(resolved.crownOpacity, 0.0), 1.0)
+    }
+
     public static func cloudMicroMaxOpacity(for theme: TvTheme) -> Double {
         guard theme.mode != .sunlightHud else { return 0.0 }
         return min(max(theme.mapFog.fogCloudWisp.alpha, 0.0), 1.0)
+    }
+
+    public static func usesGroundShadowPattern(
+        for theme: TvTheme,
+        tuning: Cartography35CloudTuning? = nil
+    ) -> Bool {
+        guard theme.mode != .sunlightHud else { return false }
+        let resolved = tuning ?? Cartography35CloudTuning.resolve(for: theme)
+        return resolved.parallaxLayers >= 2
     }
 
     public static func frontierMistOuterOpacity(for theme: TvTheme) -> Double {
@@ -1709,14 +1823,61 @@ private final class Cartography35SnapshotterDelegate: NSObject, @preconcurrency 
 }
 
 @MainActor
-private enum Cartography35FogStyleApplier {
+enum Cartography35FogStyleApplier {
+    private static func makeExtrusionStopsExpression(_ stops: [Int: Double]) -> NSExpression {
+        var nsStops: [NSNumber: NSNumber] = [:]
+        nsStops.reserveCapacity(stops.count)
+        for (zoomKey, heightMeters) in stops {
+            nsStops[NSNumber(value: zoomKey)] = NSNumber(value: heightMeters)
+        }
+        return NSExpression(
+            forMLNInterpolating: .zoomLevelVariable,
+            curveType: .exponential,
+            parameters: NSExpression(forConstantValue: NSNumber(value: Cartography35CloudTuning.altitudeZoomCurveExponent)),
+            stops: NSExpression(forConstantValue: nsStops)
+        )
+    }
+
+    static func insertGroundedLayer(
+        _ layer: MLNStyleLayer,
+        in style: MLNStyle,
+        before preferredIds: [String] = []
+    ) {
+        let layerIds = style.layers.map(\.identifier)
+        if let anchorId = FogLayerZOrderPolicy.lowestGroundedAnchorLayerId(in: layerIds, before: preferredIds),
+           let anchorLayer = style.layer(withIdentifier: anchorId) {
+            style.insertLayer(layer, below: anchorLayer)
+        } else {
+            style.addLayer(layer)
+        }
+    }
+
+    static func insertXrayRouteLayer(
+        _ layer: MLNStyleLayer,
+        in style: MLNStyle,
+        before extraUpperIds: [String] = []
+    ) {
+        let layerIds = style.layers.map(\.identifier)
+        if let anchorId = FogLayerZOrderPolicy.lowestXrayRouteUpperAnchorLayerId(in: layerIds, before: extraUpperIds),
+           let anchorLayer = style.layer(withIdentifier: anchorId) {
+            style.insertLayer(layer, below: anchorLayer)
+        } else {
+            style.addLayer(layer)
+        }
+    }
+
     static func applyFogLayers(
         on style: MLNStyle,
         fogGeo: FogUnionGeometry,
-        theme: TvTheme
+        theme: TvTheme,
+        tuning: Cartography35CloudTuning? = nil
     ) {
-        if style.image(forName: Cartography35PatternAtlas.cloudMacroImageId) == nil {
-            Cartography35PatternAtlas.registerImages(on: style, theme: theme)
+        let resolvedTuning = tuning ?? Cartography35CloudTuning.resolve(for: theme)
+        if style.image(forName: Cartography35PatternAtlas.cloudGroundShadowImageId) == nil
+            || style.image(forName: Cartography35PatternAtlas.cloudMacroImageId) == nil
+            || style.image(forName: Cartography35PatternAtlas.cloudCrownImageId) == nil
+            || style.image(forName: Cartography35PatternAtlas.cloudMicroImageId) == nil {
+            Cartography35PatternAtlas.registerImages(on: style, theme: theme, tuning: resolvedTuning)
         }
         for legacyId in [
             VectorFogLayerPolicy.legacyFogFillLayerId,
@@ -1790,6 +1951,8 @@ private enum Cartography35FogStyleApplier {
         }
 
         let isSunlight = theme.mode == .sunlightHud
+        let use3DCloudStack = !isSunlight && resolvedTuning.is3DCloudStackEnabled
+        let useGroundShadow = VectorFogLayerPolicy.usesGroundShadowPattern(for: theme, tuning: resolvedTuning)
         let anchorLayer: MLNStyleLayer? = {
             let layerIds = style.layers.map(\.identifier)
             guard let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds) else { return nil }
@@ -1814,10 +1977,11 @@ private enum Cartography35FogStyleApplier {
 
         let miterLimit = VectorFogLayerPolicy.frontierMiterLimit(for: theme)
         let macroOpacity = VectorFogLayerPolicy.cloudMacroOpacity(for: theme)
+        let crownOpacity = VectorFogLayerPolicy.cloudCrownOpacity(for: theme, tuning: resolvedTuning)
         let microMaxOpacity = VectorFogLayerPolicy.cloudMicroMaxOpacity(for: theme)
         let facetOpacity = VectorFogLayerPolicy.hexFacetOpacity(for: theme)
 
-        // 0. Interior H3 hex facets (delicate 0.38->0.50pt, hidden below z12.2 and in Sunlight HUD)
+        // 0. Interior H3 hex facets grounded strictly BELOW buildings-3d (hidden below z12.2 and in Sunlight HUD)
         let facetWidthExpr = NSExpression(
             forMLNInterpolating: .zoomLevelVariable,
             curveType: .linear,
@@ -1851,7 +2015,9 @@ private enum Cartography35FogStyleApplier {
             facetLayer.lineWidth = facetWidthExpr
             facetLayer.lineJoin = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineJoin)
             facetLayer.lineCap = NSExpression(forConstantValue: VectorFogLayerPolicy.frontierLineCap)
-            if let waterLabelLayer = style.layer(withIdentifier: "water-name-line") {
+            if let buildings3dLayer = style.layer(withIdentifier: FogLayerZOrderPolicy.buildings3DLayerId) {
+                style.insertLayer(facetLayer, below: buildings3dLayer)
+            } else if let waterLabelLayer = style.layer(withIdentifier: "water-name-line") {
                 style.insertLayer(facetLayer, below: waterLabelLayer)
             } else if let anchorLayer {
                 style.insertLayer(facetLayer, below: anchorLayer)
@@ -1860,14 +2026,29 @@ private enum Cartography35FogStyleApplier {
             }
         }
 
-        // 1. Fog Layer 1: fog-veil-base (airy base tint sharing SOURCE_FOG_MASK_ID)
+        // 1. Plane 0 (z = 0 m): fog-veil-base (ground Rayleigh veil + detached 135-deg SE street shadows; flat fillColor in Sunlight HUD or parallaxLayers < 2)
+        if let existingVeil = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId),
+           !(existingVeil is MLNFillStyleLayer) {
+            style.removeLayer(existingVeil)
+        }
         if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) as? MLNFillStyleLayer {
-            veilLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
-            veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            if useGroundShadow {
+                veilLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudGroundShadowImageId)
+                veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: 1.0))
+            } else {
+                veilLayer.fillPattern = nil
+                veilLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            }
         } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
             let veilLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogFillLayerId, source: fillSource)
-            veilLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
-            veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            if useGroundShadow {
+                veilLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudGroundShadowImageId)
+                veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: 1.0))
+            } else {
+                veilLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                veilLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            }
             if let anchorLayer {
                 style.insertLayer(veilLayer, below: anchorLayer)
             } else {
@@ -1875,56 +2056,173 @@ private enum Cartography35FogStyleApplier {
             }
         }
 
-        // 2. Fog Layer 2: fog-cloud-macro (704x704 coprime 11x64 volumetric cumulus pattern, hidden in Sunlight HUD)
-        if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? MLNFillStyleLayer {
-            macroLayer.isVisible = !isSunlight
-            macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
-            macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
-        } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-            let macroLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMacroLayerId, source: fillSource)
-            macroLayer.isVisible = !isSunlight
-            macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
-            macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
-            if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                style.insertLayer(macroLayer, above: veilLayer)
-            } else if let anchorLayer {
-                style.insertLayer(macroLayer, below: anchorLayer)
-            } else {
-                style.addLayer(macroLayer)
+        // 2. Plane 1 (z = Z_base(z)): fog-cloud-macro (704x704 coprime cumulus base; base = 0.996 * height collapses sidewalls to 0 px)
+        if use3DCloudStack || isSunlight {
+            if let existing = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId),
+               !(existing is MLNFillExtrusionStyleLayer) {
+                style.removeLayer(existing)
+            }
+            let z13 = use3DCloudStack ? resolvedTuning.macroHeightAtZ13M : 0.0
+            let heightExpr = makeExtrusionStopsExpression(resolvedTuning.heightStops(forZ13Meters: z13))
+            let baseExpr = makeExtrusionStopsExpression(resolvedTuning.baseStops(forZ13Meters: z13))
+            let effectiveOpacity = use3DCloudStack ? macroOpacity : 0.0
+            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? MLNFillExtrusionStyleLayer {
+                macroLayer.isVisible = use3DCloudStack && effectiveOpacity > 0.0
+                macroLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+                macroLayer.fillExtrusionHeight = heightExpr
+                macroLayer.fillExtrusionBase = baseExpr
+                macroLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
+                macroLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: effectiveOpacity))
+            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+                let macroLayer = MLNFillExtrusionStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMacroLayerId, source: fillSource)
+                macroLayer.isVisible = use3DCloudStack && effectiveOpacity > 0.0
+                macroLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+                macroLayer.fillExtrusionHeight = heightExpr
+                macroLayer.fillExtrusionBase = baseExpr
+                macroLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
+                macroLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: effectiveOpacity))
+                if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                    style.insertLayer(macroLayer, above: veilLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(macroLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(macroLayer)
+                }
+            }
+        } else {
+            if let existing = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId),
+               !(existing is MLNFillStyleLayer) {
+                style.removeLayer(existing)
+            }
+            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? MLNFillStyleLayer {
+                macroLayer.isVisible = macroOpacity > 0.0
+                macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+                macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
+            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+                let macroLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMacroLayerId, source: fillSource)
+                macroLayer.isVisible = macroOpacity > 0.0
+                macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+                macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
+                if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                    style.insertLayer(macroLayer, above: veilLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(macroLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(macroLayer)
+                }
             }
         }
 
-        // 3. Fog Layer 3: fog-cloud-micro (448x448 coprime 7x64 wisp pattern; 0 fill-translate so revealedHoles never shift)
+        // 3. Plane 2 (z = Z_crown(z)): fog-cloud-crown (concentric 704x704 sunlit 3D dome caps, active when parallaxLayers >= 3)
+        if let existingCrown = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId),
+           !(existingCrown is MLNFillExtrusionStyleLayer) {
+            style.removeLayer(existingCrown)
+        }
+        let showCrown = use3DCloudStack && resolvedTuning.isCrownDeckEnabled && crownOpacity > 0.0
+        let crownZ13 = showCrown ? resolvedTuning.crownHeightAtZ13M : 0.0
+        let crownHeightExpr = makeExtrusionStopsExpression(resolvedTuning.heightStops(forZ13Meters: crownZ13))
+        let crownBaseExpr = makeExtrusionStopsExpression(resolvedTuning.baseStops(forZ13Meters: crownZ13))
+        if let crownLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId) as? MLNFillExtrusionStyleLayer {
+            crownLayer.isVisible = showCrown
+            crownLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudCrownImageId)
+            crownLayer.fillExtrusionHeight = crownHeightExpr
+            crownLayer.fillExtrusionBase = crownBaseExpr
+            crownLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
+            crownLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: showCrown ? crownOpacity : 0.0))
+        } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+            let crownLayer = MLNFillExtrusionStyleLayer(identifier: VectorFogLayerPolicy.fogCloudCrownLayerId, source: fillSource)
+            crownLayer.isVisible = showCrown
+            crownLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudCrownImageId)
+            crownLayer.fillExtrusionHeight = crownHeightExpr
+            crownLayer.fillExtrusionBase = crownBaseExpr
+            crownLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
+            crownLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: showCrown ? crownOpacity : 0.0))
+            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
+                style.insertLayer(crownLayer, above: macroLayer)
+            } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                style.insertLayer(crownLayer, above: veilLayer)
+            } else if let anchorLayer {
+                style.insertLayer(crownLayer, below: anchorLayer)
+            } else {
+                style.addLayer(crownLayer)
+            }
+        }
+
+        // 4. Plane 3 (z = Z_high(z)): fog-cloud-micro (448x448 coprime 7x64 high-altitude wisps; 0 fill-translate)
+        let showMicro3D = use3DCloudStack && microMaxOpacity > 0.0
         let microOpacityExpr = NSExpression(
             forMLNInterpolating: .zoomLevelVariable,
             curveType: .linear,
             parameters: nil,
             stops: NSExpression(forConstantValue: [
                 8.5: NSNumber(value: 0.0),
-                10.0: NSNumber(value: microMaxOpacity),
+                10.0: NSNumber(value: isSunlight ? 0.0 : microMaxOpacity),
             ])
         )
-        if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) as? MLNFillStyleLayer {
-            microLayer.isVisible = !isSunlight
-            microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-            microLayer.fillOpacity = microOpacityExpr
-        } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-            let microLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMicroLayerId, source: fillSource)
-            microLayer.isVisible = !isSunlight
-            microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-            microLayer.fillOpacity = microOpacityExpr
-            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
-                style.insertLayer(microLayer, above: macroLayer)
-            } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                style.insertLayer(microLayer, above: veilLayer)
-            } else if let anchorLayer {
-                style.insertLayer(microLayer, below: anchorLayer)
-            } else {
-                style.addLayer(microLayer)
+        if use3DCloudStack || isSunlight {
+            if let existingMicro = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId),
+               !(existingMicro is MLNFillExtrusionStyleLayer) {
+                style.removeLayer(existingMicro)
+            }
+            let microZ13 = showMicro3D ? resolvedTuning.microHeightAtZ13M : 0.0
+            let microHeightExpr = makeExtrusionStopsExpression(resolvedTuning.heightStops(forZ13Meters: microZ13))
+            let microBaseExpr = makeExtrusionStopsExpression(resolvedTuning.baseStops(forZ13Meters: microZ13))
+            if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) as? MLNFillExtrusionStyleLayer {
+                microLayer.isVisible = showMicro3D
+                microLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
+                microLayer.fillExtrusionHeight = microHeightExpr
+                microLayer.fillExtrusionBase = microBaseExpr
+                microLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
+                microLayer.fillExtrusionOpacity = microOpacityExpr
+            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+                let microLayer = MLNFillExtrusionStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMicroLayerId, source: fillSource)
+                microLayer.isVisible = showMicro3D
+                microLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
+                microLayer.fillExtrusionHeight = microHeightExpr
+                microLayer.fillExtrusionBase = microBaseExpr
+                microLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
+                microLayer.fillExtrusionOpacity = microOpacityExpr
+                if let crownLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId) {
+                    style.insertLayer(microLayer, above: crownLayer)
+                } else if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
+                    style.insertLayer(microLayer, above: macroLayer)
+                } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                    style.insertLayer(microLayer, above: veilLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(microLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(microLayer)
+                }
+            }
+        } else {
+            if let existingMicro = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId),
+               !(existingMicro is MLNFillStyleLayer) {
+                style.removeLayer(existingMicro)
+            }
+            if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) as? MLNFillStyleLayer {
+                microLayer.isVisible = microMaxOpacity > 0.0
+                microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
+                microLayer.fillOpacity = microOpacityExpr
+            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+                let microLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMicroLayerId, source: fillSource)
+                microLayer.isVisible = microMaxOpacity > 0.0
+                microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
+                microLayer.fillOpacity = microOpacityExpr
+                if let crownLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId) {
+                    style.insertLayer(microLayer, above: crownLayer)
+                } else if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
+                    style.insertLayer(microLayer, above: macroLayer)
+                } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                    style.insertLayer(microLayer, above: veilLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(microLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(microLayer)
+                }
             }
         }
 
-        // 4. Outward cloud bank rim: fog-frontier-mist-outer (+3..+6 strictly outward into unexplored fog)
+        // 5. Outward cloud bank rim: fog-frontier-mist-outer (+3..+6 strictly outward into unexplored fog, above 3D cloud stack)
         let mistWidthExpr = NSExpression(
             forMLNInterpolating: .zoomLevelVariable,
             curveType: .linear,
@@ -2072,7 +2370,11 @@ private enum Cartography35FogStyleApplier {
         style.addSource(source)
 
         let casingColor: UIColor = .init(theme.colors.mapRouteCasing)
-        let strokeColor: UIColor = .init(theme.colors.mapTrack)
+        let strokeColor: UIColor = .init(theme.colors.accentRoutePrimary)
+        let xrayOpacity = RouteLineLayerPolicy.xrayOpacity(for: theme)
+        let showsHudTopCasing = RouteLineLayerPolicy.showsHudTopCasing(for: theme)
+
+        // Pass 1 (grounded strictly below buildings-3d): solid cased route
         let casingLayer = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeCasingLayerId, source: source)
         casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
         casingLayer.lineWidth = NSExpression(forConstantValue: 7.5)
@@ -2085,8 +2387,34 @@ private enum Cartography35FogStyleApplier {
         lineLayer.lineCap = NSExpression(forConstantValue: "round")
         lineLayer.lineJoin = NSExpression(forConstantValue: "round")
 
-        style.addLayer(casingLayer)
-        style.addLayer(lineLayer)
+        insertGroundedLayer(
+            lineLayer,
+            in: style,
+            before: [
+                RouteLineLayerPolicy.liveTrackCasingLayerId,
+                VectorFogLayerPolicy.fogHexFacetLayerId,
+                FogLayerZOrderPolicy.buildings3DLayerId,
+            ]
+        )
+        style.insertLayer(casingLayer, below: lineLayer)
+
+        // Pass 2 (above place-city & 3D clouds): translucent peek-through route (100% opaque + white casing in Sunlight HUD)
+        let hudTopCasing = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeCasingHudTopLayerId, source: source)
+        hudTopCasing.isVisible = showsHudTopCasing
+        hudTopCasing.lineColor = NSExpression(forConstantValue: casingColor)
+        hudTopCasing.lineWidth = NSExpression(forConstantValue: 7.5)
+        hudTopCasing.lineCap = NSExpression(forConstantValue: "round")
+        hudTopCasing.lineJoin = NSExpression(forConstantValue: "round")
+
+        let xrayLayer = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeXrayLayerId, source: source)
+        xrayLayer.lineColor = NSExpression(forConstantValue: strokeColor)
+        xrayLayer.lineWidth = NSExpression(forConstantValue: 4.5)
+        xrayLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+        xrayLayer.lineCap = NSExpression(forConstantValue: "round")
+        xrayLayer.lineJoin = NSExpression(forConstantValue: "round")
+
+        insertXrayRouteLayer(xrayLayer, in: style)
+        style.insertLayer(hudTopCasing, below: xrayLayer)
     }
 }
 
@@ -2510,11 +2838,15 @@ private struct AtlasMapView: UIViewRepresentable {
         private static let elevationScrubSourceId = "elevation-scrub-cursor"
         private static let elevationScrubLayerId = "elevation-scrub-cursor"
         private static let liveTrackSourceId = "live-ride-track-source"
-        private static let liveTrackCasingLayerId = "live-ride-track-casing"
-        private static let liveTrackLayerId = "live-ride-track"
+        private static let liveTrackCasingLayerId = RouteLineLayerPolicy.liveTrackCasingLayerId
+        private static let liveTrackLayerId = RouteLineLayerPolicy.liveTrackLayerId
+        private static let liveTrackCasingHudTopLayerId = RouteLineLayerPolicy.liveTrackCasingHudTopLayerId
+        private static let liveTrackXrayLayerId = RouteLineLayerPolicy.liveTrackXrayLayerId
         private static let routeSourceId = "planned-route"
         private static let routeCasingLayerId = RouteLineLayerPolicy.routeCasingLayerId
         private static let routeLayerId = RouteLineLayerPolicy.routeLayerId
+        private static let routeCasingHudTopLayerId = RouteLineLayerPolicy.routeCasingHudTopLayerId
+        private static let routeXrayLayerId = RouteLineLayerPolicy.routeXrayLayerId
         private static let userLocationSourceId = "user-location-source"
         private static let userLocationHaloLayerId = "user-location-halo"
         private static let userLocationDotLayerId = "user-location-dot"
@@ -2817,13 +3149,18 @@ private struct AtlasMapView: UIViewRepresentable {
                 let strokeLayer = MLNLineStyleLayer(identifier: Self.manualHexStrokeLayerId, source: polySource)
                 strokeLayer.lineColor = NSExpression(forConstantValue: fillColor)
                 strokeLayer.lineWidth = NSExpression(forConstantValue: 2.5)
-                if let routeLayer = style.layer(withIdentifier: Self.routeLayerId) {
-                    style.insertLayer(fillLayer, below: routeLayer)
-                    style.insertLayer(strokeLayer, below: routeLayer)
-                } else {
-                    style.addLayer(fillLayer)
-                    style.addLayer(strokeLayer)
-                }
+                Cartography35FogStyleApplier.insertGroundedLayer(
+                    strokeLayer,
+                    in: style,
+                    before: [
+                        Self.routeCasingLayerId,
+                        Self.routeLayerId,
+                        Self.liveTrackCasingLayerId,
+                        VectorFogLayerPolicy.fogHexFacetLayerId,
+                        FogLayerZOrderPolicy.buildings3DLayerId,
+                    ]
+                )
+                style.insertLayer(fillLayer, below: strokeLayer)
             }
 
             if let pinSource = style.source(withIdentifier: Self.manualHexPinsSourceId) as? MLNShapeSource {
@@ -2835,21 +3172,43 @@ private struct AtlasMapView: UIViewRepresentable {
                 pinLayer.iconImageName = NSExpression(forKeyPath: "icon")
                 pinLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
                 pinLayer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
-                style.addLayer(pinLayer)
+                let layerIds = style.layers.map(\.identifier)
+                let upperPinIds: Set<String> = [
+                    Self.exactWaypointsLayerId,
+                    Self.userLocationHaloLayerId,
+                    Self.userLocationDotLayerId,
+                    Self.directionalPuckLayerId,
+                ]
+                if let upperId = layerIds.first(where: { upperPinIds.contains($0) }),
+                   let upperLayer = style.layer(withIdentifier: upperId) {
+                    style.insertLayer(pinLayer, below: upperLayer)
+                } else {
+                    style.addLayer(pinLayer)
+                }
             }
         }
 
         private func ensurePinsAboveRoute(on style: MLNStyle) {
-            guard let routeLayer = style.layer(withIdentifier: Self.routeLayerId) else { return }
-            for topLayerId in [Self.manualHexPinsLayerId, Self.exactWaypointsLayerId, Self.elevationScrubLayerId] {
+            let topRouteIds: Set<String> = [
+                Self.routeXrayLayerId,
+                Self.liveTrackXrayLayerId,
+            ]
+            let layerIds = style.layers.map(\.identifier)
+            guard let highestRouteIdx = layerIds.lastIndex(where: { topRouteIds.contains($0) }),
+                  let highestRouteLayer = style.layer(withIdentifier: layerIds[highestRouteIdx]) else {
+                return
+            }
+            var anchor: MLNStyleLayer = highestRouteLayer
+            for topLayerId in [Self.elevationScrubLayerId, Self.manualHexPinsLayerId, Self.exactWaypointsLayerId] {
                 guard let topLayer = style.layer(withIdentifier: topLayerId) else { continue }
-                let layerIds = style.layers.map(\.identifier)
-                if let topIdx = layerIds.firstIndex(of: topLayerId),
-                   let routeIdx = layerIds.firstIndex(of: Self.routeLayerId),
-                   topIdx < routeIdx {
+                let currentIds = style.layers.map(\.identifier)
+                if let topIdx = currentIds.firstIndex(of: topLayerId),
+                   let anchorIdx = currentIds.firstIndex(of: anchor.identifier),
+                   topIdx < anchorIdx {
                     style.removeLayer(topLayer)
-                    style.insertLayer(topLayer, above: routeLayer)
+                    style.insertLayer(topLayer, above: anchor)
                 }
+                anchor = topLayer
             }
         }
 
@@ -2890,7 +3249,18 @@ private struct AtlasMapView: UIViewRepresentable {
                 layer.iconImageName = NSExpression(forKeyPath: "icon")
                 layer.iconAllowsOverlap = NSExpression(forConstantValue: true)
                 layer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
-                style.addLayer(layer)
+                let layerIds = style.layers.map(\.identifier)
+                let puckIds: Set<String> = [
+                    Self.userLocationHaloLayerId,
+                    Self.userLocationDotLayerId,
+                    Self.directionalPuckLayerId,
+                ]
+                if let puckId = layerIds.first(where: { puckIds.contains($0) }),
+                   let puckLayer = style.layer(withIdentifier: puckId) {
+                    style.insertLayer(layer, below: puckLayer)
+                } else {
+                    style.addLayer(layer)
+                }
             }
         }
 
@@ -2920,7 +3290,20 @@ private struct AtlasMapView: UIViewRepresentable {
                 layer.circleColor = NSExpression(forConstantValue: fillColor)
                 layer.circleStrokeColor = NSExpression(forConstantValue: borderColor)
                 layer.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
-                style.addLayer(layer)
+                let layerIds = style.layers.map(\.identifier)
+                let upperIds: Set<String> = [
+                    Self.manualHexPinsLayerId,
+                    Self.exactWaypointsLayerId,
+                    Self.userLocationHaloLayerId,
+                    Self.userLocationDotLayerId,
+                    Self.directionalPuckLayerId,
+                ]
+                if let upperId = layerIds.first(where: { upperIds.contains($0) }),
+                   let upperLayer = style.layer(withIdentifier: upperId) {
+                    style.insertLayer(layer, below: upperLayer)
+                } else {
+                    style.addLayer(layer)
+                }
             }
         }
 
@@ -3103,6 +3486,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 VectorFogLayerPolicy.fogFrontierHaloLayerId,
                 VectorFogLayerPolicy.fogFrontierMistOuterLayerId,
                 VectorFogLayerPolicy.fogCloudMicroLayerId,
+                VectorFogLayerPolicy.fogCloudCrownLayerId,
                 VectorFogLayerPolicy.fogCloudMacroLayerId,
                 VectorFogLayerPolicy.fogHexFacetLayerId,
                 VectorFogLayerPolicy.fogFillLayerId,
@@ -3166,7 +3550,12 @@ private struct AtlasMapView: UIViewRepresentable {
                     : (pts.count >= 2 ? [pts] : []))
                 : []
             guard !segments.isEmpty else {
-                for layerId in [Self.liveTrackLayerId, Self.liveTrackCasingLayerId] {
+                for layerId in [
+                    Self.liveTrackXrayLayerId,
+                    Self.liveTrackCasingHudTopLayerId,
+                    Self.liveTrackLayerId,
+                    Self.liveTrackCasingLayerId,
+                ] {
                     if let existing = style.layer(withIdentifier: layerId) {
                         style.removeLayer(existing)
                     }
@@ -3187,6 +3576,8 @@ private struct AtlasMapView: UIViewRepresentable {
                 ? .init(view.theme.colors.accentRoutePrimary)
                 : .init(view.theme.colors.mapTrack)
             let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
+            let xrayOpacity = RouteLineLayerPolicy.xrayOpacity(for: view.theme)
+            let showsHudTopCasing = RouteLineLayerPolicy.showsHudTopCasing(for: view.theme)
 
             if let source = style.source(withIdentifier: Self.liveTrackSourceId) as? MLNShapeSource {
                 source.shape = shape
@@ -3196,12 +3587,21 @@ private struct AtlasMapView: UIViewRepresentable {
                 if let casing = style.layer(withIdentifier: Self.liveTrackCasingLayerId) as? MLNLineStyleLayer {
                     casing.lineColor = NSExpression(forConstantValue: casingColor)
                 }
+                if let hudTopCasing = style.layer(withIdentifier: Self.liveTrackCasingHudTopLayerId) as? MLNLineStyleLayer {
+                    hudTopCasing.isVisible = showsHudTopCasing
+                    hudTopCasing.lineColor = NSExpression(forConstantValue: casingColor)
+                }
+                if let xray = style.layer(withIdentifier: Self.liveTrackXrayLayerId) as? MLNLineStyleLayer {
+                    xray.lineColor = NSExpression(forConstantValue: trackColor)
+                    xray.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+                }
                 return
             }
 
             let source = MLNShapeSource(identifier: Self.liveTrackSourceId, shape: shape, options: nil)
             style.addSource(source)
 
+            // Pass 1 (grounded strictly below buildings-3d): solid cased active track
             let casing = MLNLineStyleLayer(identifier: Self.liveTrackCasingLayerId, source: source)
             casing.lineColor = NSExpression(forConstantValue: casingColor)
             casing.lineWidth = NSExpression(forConstantValue: 7.0)
@@ -3214,13 +3614,44 @@ private struct AtlasMapView: UIViewRepresentable {
             line.lineCap = NSExpression(forConstantValue: "round")
             line.lineJoin = NSExpression(forConstantValue: "round")
 
-            style.addLayer(line)
+            Cartography35FogStyleApplier.insertGroundedLayer(
+                line,
+                in: style,
+                before: [
+                    VectorFogLayerPolicy.fogHexFacetLayerId,
+                    FogLayerZOrderPolicy.buildings3DLayerId,
+                ]
+            )
             style.insertLayer(casing, below: line)
+
+            // Pass 2 (above place-city & 3D clouds, below scrub/pins/puck): translucent X-ray peek-through active track
+            let hudTopCasing = MLNLineStyleLayer(identifier: Self.liveTrackCasingHudTopLayerId, source: source)
+            hudTopCasing.isVisible = showsHudTopCasing
+            hudTopCasing.lineColor = NSExpression(forConstantValue: casingColor)
+            hudTopCasing.lineWidth = NSExpression(forConstantValue: 7.0)
+            hudTopCasing.lineCap = NSExpression(forConstantValue: "round")
+            hudTopCasing.lineJoin = NSExpression(forConstantValue: "round")
+
+            let xrayLine = MLNLineStyleLayer(identifier: Self.liveTrackXrayLayerId, source: source)
+            xrayLine.lineColor = NSExpression(forConstantValue: trackColor)
+            xrayLine.lineWidth = NSExpression(forConstantValue: 4.5)
+            xrayLine.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+            xrayLine.lineCap = NSExpression(forConstantValue: "round")
+            xrayLine.lineJoin = NSExpression(forConstantValue: "round")
+
+            Cartography35FogStyleApplier.insertXrayRouteLayer(xrayLine, in: style)
+            style.insertLayer(hudTopCasing, below: xrayLine)
         }
 
         private func syncRouteOverlay(on style: MLNStyle) {
+            let routeLayerIds = [
+                Self.routeXrayLayerId,
+                Self.routeCasingHudTopLayerId,
+                Self.routeLayerId,
+                Self.routeCasingLayerId,
+            ]
             if view.settings.style == .coldStartFog || view.settings.style == .privacyZoneEditor {
-                for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
+                for layerId in routeLayerIds {
                     if let existingLayer = style.layer(withIdentifier: layerId) {
                         style.removeLayer(existingLayer)
                     }
@@ -3239,7 +3670,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 : (view.provider.route.count >= 2 ? [view.provider.route] : [])
 
             guard !routeSegments.isEmpty else {
-                for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
+                for layerId in routeLayerIds {
                     if let existingLayer = style.layer(withIdentifier: layerId) {
                         style.removeLayer(existingLayer)
                     }
@@ -3256,10 +3687,10 @@ private struct AtlasMapView: UIViewRepresentable {
             }
             let shape: MLNShape = polylines.count == 1 ? polylines[0] : MLNMultiPolyline(polylines: polylines)
             let isPostcardTrack = view.settings.style == .sharePostcard
-            let stroke: UIColor = isPostcardTrack
-                ? .init(view.theme.colors.mapTrack)
-                : .init(view.theme.colors.accentRoutePrimary)
+            let stroke: UIColor = .init(view.theme.colors.accentRoutePrimary)
             let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
+            let xrayOpacity = RouteLineLayerPolicy.xrayOpacity(for: view.theme)
+            let showsHudTopCasing = RouteLineLayerPolicy.showsHudTopCasing(for: view.theme)
             let lineWidthExpr: NSExpression = isPostcardTrack
                 ? NSExpression(forConstantValue: 4.5)
                 : NSExpression(
@@ -3295,13 +3726,25 @@ private struct AtlasMapView: UIViewRepresentable {
                     existingLayer.lineWidth = lineWidthExpr
                     existingLayer.lineDashPattern = nil
                 }
+                if let existingHudCasing = style.layer(withIdentifier: Self.routeCasingHudTopLayerId) as? MLNLineStyleLayer {
+                    existingHudCasing.isVisible = showsHudTopCasing
+                    existingHudCasing.lineColor = NSExpression(forConstantValue: casingColor)
+                    existingHudCasing.lineWidth = casingWidthExpr
+                    existingHudCasing.lineDashPattern = nil
+                }
+                if let existingXray = style.layer(withIdentifier: Self.routeXrayLayerId) as? MLNLineStyleLayer {
+                    existingXray.lineColor = NSExpression(forConstantValue: stroke)
+                    existingXray.lineWidth = lineWidthExpr
+                    existingXray.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+                    existingXray.lineDashPattern = nil
+                }
                 return
             }
 
             let source = MLNShapeSource(identifier: Self.routeSourceId, shape: shape, options: nil)
             style.addSource(source)
 
-            // INVARIANT: TraVerse 3.0 Cartography 3.0 — planned/active route is ALWAYS a 100% solid 2-layer cased line (zero dashes).
+            // INVARIANT: Pass 1 grounded below buildings-3d — 100% solid 2-layer cased route (0 dashes).
             let casingLayer = MLNLineStyleLayer(identifier: Self.routeCasingLayerId, source: source)
             casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
             casingLayer.lineWidth = casingWidthExpr
@@ -3316,8 +3759,40 @@ private struct AtlasMapView: UIViewRepresentable {
             layer.lineJoin = NSExpression(forConstantValue: "round")
             layer.lineDashPattern = nil
 
-            style.addLayer(layer)
+            Cartography35FogStyleApplier.insertGroundedLayer(
+                layer,
+                in: style,
+                before: [
+                    Self.liveTrackCasingLayerId,
+                    VectorFogLayerPolicy.fogHexFacetLayerId,
+                    FogLayerZOrderPolicy.buildings3DLayerId,
+                ]
+            )
             style.insertLayer(casingLayer, below: layer)
+
+            // INVARIANT: Pass 2 above place-city & 3D clouds, strictly below pins/cursor/puck — translucent peek-through (100% opaque + white casing in Sunlight HUD).
+            let hudTopCasingLayer = MLNLineStyleLayer(identifier: Self.routeCasingHudTopLayerId, source: source)
+            hudTopCasingLayer.isVisible = showsHudTopCasing
+            hudTopCasingLayer.lineColor = NSExpression(forConstantValue: casingColor)
+            hudTopCasingLayer.lineWidth = casingWidthExpr
+            hudTopCasingLayer.lineCap = NSExpression(forConstantValue: "round")
+            hudTopCasingLayer.lineJoin = NSExpression(forConstantValue: "round")
+            hudTopCasingLayer.lineDashPattern = nil
+
+            let xrayLayer = MLNLineStyleLayer(identifier: Self.routeXrayLayerId, source: source)
+            xrayLayer.lineColor = NSExpression(forConstantValue: stroke)
+            xrayLayer.lineWidth = lineWidthExpr
+            xrayLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
+            xrayLayer.lineCap = NSExpression(forConstantValue: "round")
+            xrayLayer.lineJoin = NSExpression(forConstantValue: "round")
+            xrayLayer.lineDashPattern = nil
+
+            Cartography35FogStyleApplier.insertXrayRouteLayer(
+                xrayLayer,
+                in: style,
+                before: [Self.liveTrackCasingHudTopLayerId, Self.liveTrackXrayLayerId]
+            )
+            style.insertLayer(hudTopCasingLayer, below: xrayLayer)
         }
 
         func syncPrivacyZoneOverlay(on map: MLNMapView, style overrideStyle: MLNStyle? = nil) {
@@ -3356,14 +3831,12 @@ private struct AtlasMapView: UIViewRepresentable {
             let baseFillColor: UIColor = .init(view.theme.colors.mapPrivacyZone)
             fillLayer.fillColor = NSExpression(forConstantValue: baseFillColor.withAlphaComponent(1.0))
             fillLayer.fillOpacity = NSExpression(forConstantValue: view.theme.rawColors.mapPrivacyZone.alpha)
-            style.addLayer(fillLayer)
 
             let strokeLayer = MLNLineStyleLayer(identifier: Self.privacyStrokeLayerId, source: circleSource)
             let strokeColor: UIColor = .init(view.theme.colors.accentCorridor)
             strokeLayer.lineColor = NSExpression(forConstantValue: strokeColor)
             strokeLayer.lineWidth = NSExpression(forConstantValue: 2.5)
             strokeLayer.lineDashPattern = NSExpression(forConstantValue: [6, 4])
-            style.addLayer(strokeLayer)
 
             let centerSource = MLNShapeSource(identifier: Self.privacyCenterSourceId, shape: centerPoint, options: nil)
             style.addSource(centerSource)
@@ -3375,7 +3848,19 @@ private struct AtlasMapView: UIViewRepresentable {
             centerLayer.circleColor = NSExpression(forConstantValue: centerFillColor)
             centerLayer.circleStrokeColor = NSExpression(forConstantValue: centerStrokeColor)
             centerLayer.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
-            style.addLayer(centerLayer)
+
+            // Anchor privacy-zone-* explicitly above place-city and strictly below Pass-2 X-ray routes & pins.
+            let layerIds = style.layers.map(\.identifier)
+            if let upperAnchorId = FogLayerZOrderPolicy.lowestPrivacyZoneUpperAnchorLayerId(in: layerIds),
+               let upperAnchor = style.layer(withIdentifier: upperAnchorId) {
+                style.insertLayer(centerLayer, below: upperAnchor)
+            } else if let placeCity = style.layer(withIdentifier: FogLayerZOrderPolicy.placeCityLayerId) {
+                style.insertLayer(centerLayer, above: placeCity)
+            } else {
+                style.addLayer(centerLayer)
+            }
+            style.insertLayer(strokeLayer, below: centerLayer)
+            style.insertLayer(fillLayer, below: strokeLayer)
         }
 
         private func removePrivacyZoneOverlay(from style: MLNStyle) {
