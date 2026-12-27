@@ -22,17 +22,20 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.RasterLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.ImageSource
@@ -505,18 +508,72 @@ internal object Cartography35Assets {
         )
     }
 
+    suspend fun applyDemReliefToStyleWithCrossfade(
+        style: Style,
+        assets: DemReliefV2PackAssets?,
+        showRelief: Boolean,
+        isSunlightHud: Boolean,
+    ) {
+        val active = showRelief && !isSunlightHud && assets != null && !assets.hillshadeBitmap.isRecycled
+        if (!active) {
+            val hasVisibleDem = !isSunlightHud && (
+                style.getLayer(LAYER_DEM_HILLSHADE_ID) != null ||
+                    style.getLayer(LAYER_DEM_TERRACES_ID) != null ||
+                    style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) != null
+                )
+            if (hasVisibleDem) {
+                fadeOutDemReliefOpacity(style)
+                // Cancellation-safe: a rapid OFF -> ON toggle cancels this LaunchedEffect before removing layers.
+                delay(DEM_CROSSFADE_MS)
+            }
+            applyDemReliefToStyle(
+                style = style,
+                assets = null,
+                showRelief = false,
+                isSunlightHud = isSunlightHud,
+            )
+            return
+        }
+
+        applyDemReliefToStyle(
+            style = style,
+            assets = assets,
+            showRelief = true,
+            isSunlightHud = false,
+        )
+    }
+
+    internal fun fadeOutDemReliefOpacity(style: Style) {
+        val transition = TransitionOptions(DEM_CROSSFADE_MS, 0L)
+        (style.getLayer(LAYER_DEM_HILLSHADE_ID) as? RasterLayer)?.apply {
+            setRasterOpacityTransition(transition)
+            setProperties(PropertyFactory.rasterOpacity(0f))
+        }
+        (style.getLayer(LAYER_DEM_TERRACES_ID) as? FillExtrusionLayer)?.apply {
+            setFillExtrusionOpacityTransition(transition)
+            setProperties(PropertyFactory.fillExtrusionOpacity(0f))
+        }
+        (style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) as? LineLayer)?.apply {
+            setLineOpacityTransition(transition)
+            setProperties(PropertyFactory.lineOpacity(0f))
+        }
+        (style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID) as? SymbolLayer)?.apply {
+            setTextOpacityTransition(transition)
+            setProperties(PropertyFactory.textOpacity(0f))
+        }
+    }
+
     fun applyDemReliefToStyle(
         style: Style,
         assets: DemReliefV2PackAssets?,
         showRelief: Boolean,
         isSunlightHud: Boolean,
     ) {
-        runCatching { style.removeLayer(LAYER_DEM_HILLSHADE_ID) }
-        runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
-
         val active = showRelief && !isSunlightHud && assets != null && !assets.hillshadeBitmap.isRecycled
         val visProp = PropertyFactory.visibility(if (active) Property.VISIBLE else Property.NONE)
         if (!active) {
+            runCatching { style.removeLayer(LAYER_DEM_HILLSHADE_ID) }
+            runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
             style.getSourceAs<GeoJsonSource>(SOURCE_DEM_TERRACES_ID)?.setGeoJson(EMPTY_FEATURE_COLLECTION_JSON)
             style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(EMPTY_FEATURE_COLLECTION_JSON)
             style.getLayer(LAYER_DEM_TERRACES_ID)?.setProperties(visProp)
@@ -532,31 +589,55 @@ internal object Cartography35Assets {
             LatLng(data.minLat, data.maxLon),
             LatLng(data.minLat, data.minLon),
         )
-        runCatching {
-            style.addSource(ImageSource(SOURCE_DEM_HILLSHADE_ID, quad, data.hillshadeBitmap))
-            val rasterLayer = RasterLayer(LAYER_DEM_HILLSHADE_ID, SOURCE_DEM_HILLSHADE_ID).withProperties(
+        val transition = TransitionOptions(DEM_CROSSFADE_MS, 0L)
+        val existingHillshade = style.getLayer(LAYER_DEM_HILLSHADE_ID) as? RasterLayer
+        if (existingHillshade != null) {
+            existingHillshade.setRasterOpacityTransition(transition)
+            existingHillshade.setProperties(
+                PropertyFactory.visibility(Property.VISIBLE),
                 PropertyFactory.rasterOpacity(0.88f),
-                PropertyFactory.rasterFadeDuration(DEM_CROSSFADE_MS.toFloat()),
-                PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
             )
-            rasterLayer.setRasterOpacityTransition(TransitionOptions(DEM_CROSSFADE_MS, 0L))
-            if (style.getLayer(LAYER_DEM_TERRACES_ID) != null) {
-                style.addLayerBelow(rasterLayer, LAYER_DEM_TERRACES_ID)
-            } else {
-                style.addLayer(rasterLayer)
+        } else {
+            runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
+            runCatching {
+                style.addSource(ImageSource(SOURCE_DEM_HILLSHADE_ID, quad, data.hillshadeBitmap))
+                val rasterLayer = RasterLayer(LAYER_DEM_HILLSHADE_ID, SOURCE_DEM_HILLSHADE_ID).withProperties(
+                    PropertyFactory.rasterOpacity(0.88f),
+                    PropertyFactory.rasterFadeDuration(DEM_CROSSFADE_MS.toFloat()),
+                    PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
+                )
+                rasterLayer.setRasterOpacityTransition(transition)
+                if (style.getLayer(LAYER_DEM_TERRACES_ID) != null) {
+                    style.addLayerBelow(rasterLayer, LAYER_DEM_TERRACES_ID)
+                } else {
+                    style.addLayer(rasterLayer)
+                }
             }
         }
         style.getSourceAs<GeoJsonSource>(SOURCE_DEM_TERRACES_ID)?.setGeoJson(data.terracesGeoJson)
         style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(data.contoursGeoJson)
-        (style.getLayer(LAYER_DEM_TERRACES_ID) as? FillExtrusionLayer)?.setFillExtrusionOpacityTransition(
-            TransitionOptions(DEM_CROSSFADE_MS, 0L),
-        )
-        (style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) as? LineLayer)?.setLineOpacityTransition(
-            TransitionOptions(DEM_CROSSFADE_MS, 0L),
-        )
-        style.getLayer(LAYER_DEM_TERRACES_ID)?.setProperties(visProp)
-        style.getLayer(LAYER_DEM_CONTOURS_LINE_ID)?.setProperties(visProp)
-        style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID)?.setProperties(visProp)
+        (style.getLayer(LAYER_DEM_TERRACES_ID) as? FillExtrusionLayer)?.apply {
+            setFillExtrusionOpacityTransition(transition)
+            setProperties(
+                visProp,
+                PropertyFactory.fillExtrusionOpacity(
+                    Expression.raw("""["interpolate",["linear"],["zoom"],10.5,0.0,11.5,0.28,14.5,0.18,15.5,0.0]"""),
+                ),
+            )
+        }
+        (style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) as? LineLayer)?.apply {
+            setLineOpacityTransition(transition)
+            setProperties(
+                visProp,
+                PropertyFactory.lineOpacity(
+                    Expression.raw("""["case",["==",["get","major"],1],0.52,0.28]"""),
+                ),
+            )
+        }
+        (style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID) as? SymbolLayer)?.apply {
+            setTextOpacityTransition(transition)
+            setProperties(visProp, PropertyFactory.textOpacity(0.82f))
+        }
     }
 
     const val DEM_CROSSFADE_MS: Long = 240L

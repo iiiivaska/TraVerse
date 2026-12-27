@@ -24,6 +24,8 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLUtils
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import androidx.compose.ui.graphics.toArgb
 import com.traverse.adapters.nativebridge.GazetteerIndexPort
@@ -50,6 +52,7 @@ import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.search.GazetteerEntry
 import com.traverse.domain.search.GazetteerKind
+import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.timelapse.TimeLapseVideoExportPlan
 import com.traverse.domain.timelapse.TimeLapseVideoFrameSpec
 import com.traverse.domain.timelapse.TimeLapseVideoResolution
@@ -65,13 +68,21 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -90,6 +101,135 @@ internal data class TimeLapseLabelItem(
 ) {
     // INVARIANT: ADR-006 §5.2 — never dump place coordinates to logs.
     override fun toString(): String = "TimeLapseLabelItem(<redacted>)"
+}
+
+internal data class TimeLapsePrivacyCirclePx(
+    val centerX: Float,
+    val centerY: Float,
+    val radiusPx: Float,
+)
+
+/**
+ * ADR-003 §2.5 wide-zoom privacy protection for 9:16 MP4 Time-Lapse export:
+ * 1) Pads native `fog_union` privacy circles by the active H3 LOD circumradius (RES7 ~1.45 km -> 1.6 km,
+ *    RES8 ~540 m -> 600 m, RES10 ~76 m -> 100 m) so coarse parent hexes never bleed across a Privacy Zone.
+ * 2) Provides exact post-LOD Web-Mercator pixel circles & spherical coordinate containment across z3..z18
+ *    to subtract privacy circles from revealed holes, frontier strokes, and active-ride beacons.
+ */
+internal object TimeLapsePrivacyMaskGeometry {
+    const val RES7_ZOOM_THRESHOLD: Double = 8.5
+    const val RES8_ZOOM_THRESHOLD: Double = 11.0
+    const val RES7_LOD_PADDING_METERS: Double = 1_600.0
+    const val RES8_LOD_PADDING_METERS: Double = 600.0
+    const val RES10_LOD_PADDING_METERS: Double = 100.0
+    private const val EARTH_RADIUS_METERS: Double = 6_371_008.8
+    private const val METERS_PER_DEGREE_LAT: Double = 111_132.954
+
+    fun lodPaddingMetersForZoom(zoom: Double): Double = when {
+        zoom < RES7_ZOOM_THRESHOLD -> RES7_LOD_PADDING_METERS
+        zoom < RES8_ZOOM_THRESHOLD -> RES8_LOD_PADDING_METERS
+        else -> RES10_LOD_PADDING_METERS
+    }
+
+    fun buildLodPaddedNativeCircles(
+        circles: List<ClipCircle>,
+        zoom: Double,
+    ): List<NativeFogPrivacyCircle> {
+        if (circles.isEmpty()) return emptyList()
+        val lodPadMeters = lodPaddingMetersForZoom(zoom)
+        return circles
+            .filter { it.radiusMeters.isFinite() && it.radiusMeters > 0.0 }
+            .take(NativeFogUnionEngine.MAX_PRIVACY_CIRCLES)
+            .map { c ->
+                NativeFogPrivacyCircle(
+                    effectiveLatDeg = c.centerLatDeg,
+                    effectiveLonDeg = c.centerLonDeg,
+                    effectiveRadiusMeters = c.radiusMeters + lodPadMeters,
+                )
+            }
+    }
+
+    fun projectCirclesToPixels(
+        cameraFrame: WebMercatorCameraFrame,
+        circles: List<ClipCircle>,
+    ): List<TimeLapsePrivacyCirclePx> {
+        if (circles.isEmpty()) return emptyList()
+        val result = ArrayList<TimeLapsePrivacyCirclePx>(circles.size)
+        for (c in circles) {
+            if (!c.radiusMeters.isFinite() || c.radiusMeters <= 0.0) continue
+            val centerPx = cameraFrame.project(c.centerLatDeg, c.centerLonDeg)
+            val dLat = c.radiusMeters / METERS_PER_DEGREE_LAT
+            val northLat = (c.centerLatDeg + dLat).coerceIn(-85.0, 85.0)
+            val northPx = cameraFrame.project(northLat, c.centerLonDeg)
+            val radiusPx = hypot(northPx.x - centerPx.x, northPx.y - centerPx.y)
+                .toFloat()
+                .coerceAtLeast(1f)
+            result.add(
+                TimeLapsePrivacyCirclePx(
+                    centerX = centerPx.x.toFloat(),
+                    centerY = centerPx.y.toFloat(),
+                    radiusPx = radiusPx,
+                ),
+            )
+        }
+        return result
+    }
+
+    fun isCoordInsideAnyPrivacyCircle(
+        latDeg: Double,
+        lonDeg: Double,
+        circles: List<ClipCircle>,
+    ): Boolean {
+        if (circles.isEmpty() || !latDeg.isFinite() || !lonDeg.isFinite()) return false
+        for (c in circles) {
+            if (!c.radiusMeters.isFinite() || c.radiusMeters <= 0.0) continue
+            if (haversineMeters(latDeg, lonDeg, c.centerLatDeg, c.centerLonDeg) <= c.radiusMeters) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun isPixelInsideAnyPrivacyCircle(
+        x: Double,
+        y: Double,
+        circlesPx: List<TimeLapsePrivacyCirclePx>,
+    ): Boolean {
+        for (c in circlesPx) {
+            if (hypot(x - c.centerX, y - c.centerY) <= c.radiusPx) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun haversineMeters(lat1Deg: Double, lon1Deg: Double, lat2Deg: Double, lon2Deg: Double): Double {
+        val dLat = Math.toRadians(lat2Deg - lat1Deg)
+        val dLon = Math.toRadians(lon2Deg - lon1Deg)
+        val rLat1 = Math.toRadians(lat1Deg)
+        val rLat2 = Math.toRadians(lat2Deg)
+        val sinLat = sin(dLat * 0.5)
+        val sinLon = sin(dLon * 0.5)
+        val a = (sinLat * sinLat + cos(rLat1) * cos(rLat2) * sinLon * sinLon).coerceIn(0.0, 1.0)
+        return 2.0 * EARTH_RADIUS_METERS * asin(sqrt(a))
+    }
+
+    internal fun isPointInRing(x: Double, y: Double, ring: List<Pair<Double, Double>>): Boolean {
+        if (ring.size < 3) return false
+        var inside = false
+        var j = ring.lastIndex
+        for (i in ring.indices) {
+            val xi = ring[i].first
+            val yi = ring[i].second
+            val xj = ring[j].first
+            val yj = ring[j].second
+            val intersects = ((yi > y) != (yj > y)) &&
+                (x < (xj - xi) * (y - yi) / ((yj - yi).takeIf { abs(it) > 1e-12 } ?: 1e-12) + xi)
+            if (intersects) inside = !inside
+            j = i
+        }
+        return inside
+    }
 }
 
 internal object TimeLapseVideoHudFormatter {
@@ -179,7 +319,7 @@ class AndroidTimeLapseMp4Exporter(
     }
 
     override suspend fun cleanupTempFile(tempOutputPath: String) {
-        withContext(Dispatchers.IO) {
+        withContext(NonCancellable + Dispatchers.IO) {
             runCatching { File(tempOutputPath).delete() }
         }
     }
@@ -189,6 +329,12 @@ class AndroidTimeLapseMp4Exporter(
         tempOutputPath: String,
         onProgressPercent: (Int) -> Unit,
     ): String {
+        withContext(Dispatchers.IO) {
+            sweepStaleShareFiles(
+                shareDir = File(cacheDir, SHARE_CACHE_SUBDIR),
+                excludeFile = File(tempOutputPath),
+            )
+        }
         val negotiated = negotiateResolution(context, plan.resolution)
         return try {
             encodeWithResolution(
@@ -268,168 +414,182 @@ class AndroidTimeLapseMp4Exporter(
         }
         val finalFile = File(finalPath)
 
-        // 4. Encode all 210 frames on Dispatchers.Default with 1 reused ARGB_8888 Bitmap -> EGL14 -> MediaCodec -> MediaMuxer.
-        return withContext(Dispatchers.Default) {
-            val reusableBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(reusableBitmap)
-            val fogEngine = fogUnionBridge?.let { bridge ->
-                // INVARIANT: Cartography 3.5++ — strictly sharp 120-deg geometric H3 hex polygons (CHAIKIN = 0).
-                NativeFogUnionEngine(bridge = bridge, defaultStyle = TvFogUnionStyle.SHARP_HEX).apply {
-                    val circles = plan.appliedPrivacyCircles.map { c ->
-                        NativeFogPrivacyCircle(
-                            effectiveLatDeg = c.centerLatDeg,
-                            effectiveLonDeg = c.centerLonDeg,
-                            effectiveRadiusMeters = c.radiusMeters,
+        // 4. Encode all 210 frames on a dedicated single-thread EGL dispatcher (strict EGL14 thread affinity)
+        //    with 1 reused ARGB_8888 Bitmap -> EGL14 -> MediaCodec -> MediaMuxer.
+        val eglDispatcher = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "traverse-mp4-egl").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+        return try {
+            withContext(eglDispatcher) {
+                val reusableBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(reusableBitmap)
+                val fogEngine = fogUnionBridge?.let { bridge ->
+                    // INVARIANT: Cartography 3.5++ — strictly sharp 120-deg geometric H3 hex polygons (CHAIKIN = 0).
+                    // INVARIANT: ADR-003 §2.5 — pad native privacy circles by active H3 LOD circumradius at wide zooms.
+                    NativeFogUnionEngine(bridge = bridge, defaultStyle = TvFogUnionStyle.SHARP_HEX).apply {
+                        val paddedCircles = TimeLapsePrivacyMaskGeometry.buildLodPaddedNativeCircles(
+                            circles = plan.appliedPrivacyCircles,
+                            zoom = effectiveCameraFrame.zoom,
                         )
-                    }
-                    if (circles.isNotEmpty()) {
-                        setPrivacyCircles(circles)
-                    }
-                }
-            }
-            val compositor = TimeLapseFrameCompositor(
-                width = width,
-                height = height,
-                safeTopPx = targetResolution.safeTopPx,
-                safeBottomPx = targetResolution.safeBottomPx,
-                safeSidePx = targetResolution.safeSidePx,
-                cameraFrame = effectiveCameraFrame,
-                theme = theme,
-                baseMapBitmap = baseMapBitmap,
-                cloudTileBitmap = cloudTileBitmap,
-                districtLabels = districtLabels,
-                resolvedBatch = resolvedBatch,
-                fogEngine = fogEngine,
-            )
-
-            var encoder: MediaCodec? = null
-            var muxer: MediaMuxer? = null
-            var eglSink: EglBitmapSurfaceSink? = null
-            var muxerStarted = false
-            var renamedSuccessfully = false
-
-            try {
-                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, targetResolution.bitrateBps)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                }
-                val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                encoder = codec
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                val inputSurface = codec.createInputSurface()
-                codec.start()
-
-                val sink = EglBitmapSurfaceSink(inputSurface, width, height)
-                eglSink = sink
-                val mediaMuxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                muxer = mediaMuxer
-
-                val bufferInfo = MediaCodec.BufferInfo()
-                var videoTrackIndex = -1
-                val totalFrames = plan.frames.size.coerceAtLeast(1)
-
-                fun drainEncoder(endOfStream: Boolean) {
-                    if (endOfStream) {
-                        codec.signalEndOfInputStream()
-                    }
-                    val timeoutUs = if (endOfStream) 10_000L else 0L
-                    var eosReached = false
-                    var spinGuard = 0
-                    while (!eosReached && spinGuard < 2_000) {
-                        spinGuard++
-                        val outputIndex = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
-                        when {
-                            outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                                if (!endOfStream) break
-                            }
-                            outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                                if (!muxerStarted) {
-                                    videoTrackIndex = mediaMuxer.addTrack(codec.outputFormat)
-                                    mediaMuxer.start()
-                                    muxerStarted = true
-                                }
-                            }
-                            outputIndex >= 0 -> {
-                                val encodedData = codec.getOutputBuffer(outputIndex)
-                                if (encodedData != null) {
-                                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                                        bufferInfo.size = 0
-                                    }
-                                    if (bufferInfo.size > 0 && muxerStarted && videoTrackIndex >= 0) {
-                                        encodedData.position(bufferInfo.offset)
-                                        encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                                        mediaMuxer.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
-                                    }
-                                }
-                                codec.releaseOutputBuffer(outputIndex, false)
-                                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                    eosReached = true
-                                }
-                            }
+                        if (paddedCircles.isNotEmpty()) {
+                            setPrivacyCircles(paddedCircles)
                         }
                     }
                 }
+                val compositor = TimeLapseFrameCompositor(
+                    width = width,
+                    height = height,
+                    safeTopPx = targetResolution.safeTopPx,
+                    safeBottomPx = targetResolution.safeBottomPx,
+                    safeSidePx = targetResolution.safeSidePx,
+                    cameraFrame = effectiveCameraFrame,
+                    theme = theme,
+                    baseMapBitmap = baseMapBitmap,
+                    cloudTileBitmap = cloudTileBitmap,
+                    districtLabels = districtLabels,
+                    resolvedBatch = resolvedBatch,
+                    fogEngine = fogEngine,
+                    privacyCircles = plan.appliedPrivacyCircles,
+                )
 
-                var lastReportedPct = 6
-                for (i in plan.frames.indices) {
+                var encoder: MediaCodec? = null
+                var inputSurface: Surface? = null
+                var muxer: MediaMuxer? = null
+                var eglSink: EglBitmapSurfaceSink? = null
+                var muxerStarted = false
+                var renamedSuccessfully = false
+
+                try {
+                    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                        setInteger(MediaFormat.KEY_BIT_RATE, targetResolution.bitrateBps)
+                        setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps)
+                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    }
+                    val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    encoder = codec
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    val surface = codec.createInputSurface()
+                    inputSurface = surface
+                    codec.start()
+
+                    val sink = EglBitmapSurfaceSink(surface, width, height)
+                    eglSink = sink
+                    val mediaMuxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                    muxer = mediaMuxer
+
+                    val bufferInfo = MediaCodec.BufferInfo()
+                    var videoTrackIndex = -1
+                    val totalFrames = plan.frames.size.coerceAtLeast(1)
+
+                    suspend fun drainEncoder(endOfStream: Boolean) {
+                        if (endOfStream) {
+                            codec.signalEndOfInputStream()
+                        }
+                        val timeoutUs = if (endOfStream) 10_000L else 0L
+                        var eosReached = false
+                        var spinGuard = 0
+                        while (!eosReached && spinGuard < 2_000) {
+                            currentCoroutineContext().ensureActive()
+                            spinGuard++
+                            val outputIndex = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                            when {
+                                outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                                    if (!endOfStream) break
+                                }
+                                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                    if (!muxerStarted) {
+                                        videoTrackIndex = mediaMuxer.addTrack(codec.outputFormat)
+                                        mediaMuxer.start()
+                                        muxerStarted = true
+                                    }
+                                }
+                                outputIndex >= 0 -> {
+                                    val encodedData = codec.getOutputBuffer(outputIndex)
+                                    if (encodedData != null) {
+                                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                                            bufferInfo.size = 0
+                                        }
+                                        if (bufferInfo.size > 0 && muxerStarted && videoTrackIndex >= 0) {
+                                            encodedData.position(bufferInfo.offset)
+                                            encodedData.limit(bufferInfo.offset + bufferInfo.size)
+                                            mediaMuxer.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
+                                        }
+                                    }
+                                    codec.releaseOutputBuffer(outputIndex, false)
+                                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                        eosReached = true
+                                    }
+                                }
+                            }
+                        }
+                        if (endOfStream) {
+                            check(eosReached) { "MediaCodec encoder did not reach BUFFER_FLAG_END_OF_STREAM" }
+                        }
+                    }
+
+                    var lastReportedPct = 6
+                    for (i in plan.frames.indices) {
+                        currentCoroutineContext().ensureActive()
+                        val frameSpec = plan.frames[i]
+                        compositor.drawFrame(canvas, plan, frameSpec)
+                        // INVARIANT: Deterministic presentation timestamp (frameIdx * 33_333_333L ns @ 30fps) via eglPresentationTimeANDROID.
+                        val deterministicPtsNs = frameSpec.frameIndex.toLong() * FRAME_DURATION_NS_30FPS
+                        sink.submitBitmapFrame(reusableBitmap, deterministicPtsNs)
+                        drainEncoder(endOfStream = false)
+
+                        val pct = (6 + ((i + 1) * 92) / totalFrames).coerceIn(6, 98)
+                        if (pct > lastReportedPct) {
+                            lastReportedPct = pct
+                            onProgressPercent(pct)
+                        }
+                    }
+
                     currentCoroutineContext().ensureActive()
-                    val frameSpec = plan.frames[i]
-                    compositor.drawFrame(canvas, plan, frameSpec)
-                    // INVARIANT: Deterministic presentation timestamp (frameIdx * 33_333_333L ns @ 30fps) via eglPresentationTimeANDROID.
-                    val deterministicPtsNs = frameSpec.frameIndex.toLong() * FRAME_DURATION_NS_30FPS
-                    sink.submitBitmapFrame(reusableBitmap, deterministicPtsNs)
-                    drainEncoder(endOfStream = false)
+                    drainEncoder(endOfStream = true)
 
-                    val pct = (6 + ((i + 1) * 92) / totalFrames).coerceIn(6, 98)
-                    if (pct > lastReportedPct) {
-                        lastReportedPct = pct
-                        onProgressPercent(pct)
-                    }
-                }
-
-                currentCoroutineContext().ensureActive()
-                drainEncoder(endOfStream = true)
-
-                if (muxerStarted) {
-                    mediaMuxer.stop()
-                    muxerStarted = false
-                }
-                mediaMuxer.release()
-                muxer = null
-
-                if (!tempFile.isFile || tempFile.length() <= 0L) {
-                    error("MP4 muxer produced an empty output file")
-                }
-                if (finalFile.exists()) {
-                    finalFile.delete()
-                }
-                val renamed = tempFile.renameTo(finalFile)
-                if (!renamed) {
-                    tempFile.copyTo(finalFile, overwrite = true)
-                    tempFile.delete()
-                }
-                renamedSuccessfully = true
-                onProgressPercent(100)
-                finalFile.absolutePath
-            } finally {
-                runCatching { eglSink?.release() }
-                runCatching { encoder?.stop() }
-                runCatching { encoder?.release() }
-                if (muxer != null) {
                     if (muxerStarted) {
-                        runCatching { muxer?.stop() }
+                        mediaMuxer.stop()
+                        muxerStarted = false
                     }
-                    runCatching { muxer?.release() }
-                }
-                runCatching { fogEngine?.close() }
-                runCatching { reusableBitmap.recycle() }
-                runCatching { baseMapBitmap?.recycle() }
-                if (!renamedSuccessfully) {
-                    runCatching { tempFile.delete() }
+                    mediaMuxer.release()
+                    muxer = null
+
+                    if (!tempFile.isFile || tempFile.length() <= 0L) {
+                        error("MP4 muxer produced an empty output file")
+                    }
+                    if (finalFile.exists()) {
+                        finalFile.delete()
+                    }
+                    val renamed = tempFile.renameTo(finalFile)
+                    if (!renamed) {
+                        tempFile.copyTo(finalFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    renamedSuccessfully = true
+                    onProgressPercent(100)
+                    finalFile.absolutePath
+                } finally {
+                    runCatching { eglSink?.release() }
+                    runCatching { inputSurface?.release() }
+                    runCatching { encoder?.stop() }
+                    runCatching { encoder?.release() }
+                    if (muxer != null) {
+                        if (muxerStarted) {
+                            runCatching { muxer?.stop() }
+                        }
+                        runCatching { muxer?.release() }
+                    }
+                    runCatching { fogEngine?.close() }
+                    runCatching { reusableBitmap.recycle() }
+                    runCatching { baseMapBitmap?.recycle() }
+                    if (!renamedSuccessfully) {
+                        runCatching { tempFile.delete() }
+                    }
                 }
             }
+        } finally {
+            runCatching { eglDispatcher.close() }
         }
     }
 
@@ -472,7 +632,14 @@ class AndroidTimeLapseMp4Exporter(
                         )
                     val snapshotter = MapSnapshotter(ctx, options)
                     cont.invokeOnCancellation {
-                        runCatching { snapshotter.cancel() }
+                        // INVARIANT: MapLibre MapSnapshotter.cancel() requires the main looper thread.
+                        if (Looper.myLooper() == Looper.getMainLooper()) {
+                            runCatching { snapshotter.cancel() }
+                        } else {
+                            Handler(Looper.getMainLooper()).post {
+                                runCatching { snapshotter.cancel() }
+                            }
+                        }
                     }
                     snapshotter.start(
                         { snapshot ->
@@ -527,7 +694,35 @@ class AndroidTimeLapseMp4Exporter(
     companion object {
         const val SHARE_CACHE_SUBDIR: String = "share"
         const val FRAME_DURATION_NS_30FPS: Long = 33_333_333L
+        internal const val STALE_TMP_MAX_AGE_MS: Long = 5L * 60L * 1_000L
+        internal const val STALE_MP4_MAX_AGE_MS: Long = 24L * 60L * 60L * 1_000L
         private const val SNAPSHOT_TIMEOUT_MS: Long = 10_000L
+
+        internal fun sweepStaleShareFiles(
+            shareDir: File,
+            excludeFile: File? = null,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Int {
+            if (!shareDir.isDirectory) return 0
+            val excludeAbs = excludeFile?.absolutePath
+            var deleted = 0
+            shareDir.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                if (excludeAbs != null && file.absolutePath == excludeAbs) return@forEach
+                val name = file.name
+                if (!name.startsWith("traverse-timelapse-")) return@forEach
+                val ageMs = (nowMs - file.lastModified()).coerceAtLeast(0L)
+                val shouldDelete = when {
+                    name.endsWith(".mp4.tmp") -> ageMs >= STALE_TMP_MAX_AGE_MS
+                    name.endsWith(".mp4") -> ageMs >= STALE_MP4_MAX_AGE_MS
+                    else -> false
+                }
+                if (shouldDelete && runCatching { file.delete() }.getOrDefault(false)) {
+                    deleted++
+                }
+            }
+            return deleted
+        }
 
         fun negotiateResolution(
             context: Context?,
@@ -662,10 +857,18 @@ internal class TimeLapseFrameCompositor(
     private val districtLabels: List<TimeLapseLabelItem>,
     private val resolvedBatch: NativeBatchFogCellsResolved,
     private val fogEngine: NativeFogUnionEngine?,
+    private val privacyCircles: List<ClipCircle> = emptyList(),
 ) {
     private val scaleFactor: Float = width.toFloat() / 1080f
     private val fogPath = Path()
     private val frontierPath = Path()
+    private val privacyCirclesPx: List<TimeLapsePrivacyCirclePx> =
+        TimeLapsePrivacyMaskGeometry.projectCirclesToPixels(cameraFrame, privacyCircles)
+    private val privacyMaskPath: Path = Path().apply {
+        for (circle in privacyCirclesPx) {
+            addCircle(circle.centerX, circle.centerY, circle.radiusPx, Path.Direction.CW)
+        }
+    }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -783,10 +986,17 @@ internal class TimeLapseFrameCompositor(
 
         // Outer frame rectangle (slightly overscanned to handle 4% final zoom-out cleanly)
         val margin = width * 0.12f
-        fogPath.addRect(-margin, -margin, width + margin, height + margin, Path.Direction.CW)
+        val outerWorldRect = Path().apply {
+            addRect(-margin, -margin, width + margin, height + margin, Path.Direction.CW)
+        }
+        fogPath.set(outerWorldRect)
 
         val count = revealedCount.coerceIn(0, resolvedBatch.count)
         if (count == 0) return
+
+        val revealedHolesPath = Path()
+        val enclosedIslandsPath = Path()
+        var populatedFromNative = false
 
         val engine = fogEngine
         if (engine != null && !engine.isClosed && resolvedBatch.status == TvRecStatus.OK) {
@@ -809,35 +1019,56 @@ internal class TimeLapseFrameCompositor(
                         includeRings = true,
                     ),
                 )
-                if (res.status == TvFogStatus.OK && res.ringCount > 0) {
-                    appendNativeRingsToPaths(
-                        coordsLatLon = res.coordsLatLon,
-                        ringStartIndices = res.ringStartIndices,
-                        ringPointCounts = res.ringPointCounts,
-                        ringKinds = res.ringKinds,
-                        ringCount = res.ringCount,
-                    )
-                    return
+                if (res.status == TvFogStatus.OK) {
+                    populatedFromNative = true
+                    if (res.ringCount > 0) {
+                        appendNativeRingsToPaths(
+                            coordsLatLon = res.coordsLatLon,
+                            ringStartIndices = res.ringStartIndices,
+                            ringPointCounts = res.ringPointCounts,
+                            ringKinds = res.ringKinds,
+                            ringCount = res.ringCount,
+                            revealedOut = revealedHolesPath,
+                            islandsOut = enclosedIslandsPath,
+                        )
+                    }
                 }
             }
         }
 
-        // Pure-Kotlin sharp-hex fallback when native fogUnion bridge is unavailable (headless unit tests).
-        val centers = ArrayList<com.traverse.domain.model.GeoCoordinate>(count)
-        for (i in 0 until count) {
-            val lat = resolvedBatch.latDeg[i]
-            val lon = resolvedBatch.lonDeg[i]
-            if (lat.isFinite() && lon.isFinite()) {
-                centers.add(com.traverse.domain.model.GeoCoordinate(lat, lon))
+        if (!populatedFromNative) {
+            // Pure-Kotlin sharp-hex fallback when native fogUnion bridge is unavailable (headless unit tests).
+            val centers = ArrayList<com.traverse.domain.model.GeoCoordinate>(count)
+            for (i in 0 until count) {
+                val lat = resolvedBatch.latDeg[i]
+                val lon = resolvedBatch.lonDeg[i]
+                if (lat.isFinite() && lon.isFinite()) {
+                    centers.add(com.traverse.domain.model.GeoCoordinate(lat, lon))
+                }
+            }
+            val geom = SparseFogUnionBuilder.build(centers)
+            for (ring in geom.exploredOuterRings) {
+                appendGeoRing(ring, target = revealedHolesPath)
+            }
+            for (island in geom.unexploredInnerRings) {
+                appendGeoRing(island, target = enclosedIslandsPath)
             }
         }
-        val geom = SparseFogUnionBuilder.build(centers)
-        for (ring in geom.exploredOuterRings) {
-            appendGeoRing(ring, addToFog = true, addToFrontier = true)
+
+        if (revealedHolesPath.isEmpty) return
+
+        // Subtract enclosed fog islands and enforce airtight post-LOD geometric Web-Mercator privacy mask (ADR-003 §2.5).
+        val effectiveRevealed = Path(revealedHolesPath)
+        if (!enclosedIslandsPath.isEmpty) {
+            effectiveRevealed.op(enclosedIslandsPath, Path.Op.DIFFERENCE)
         }
-        for (island in geom.unexploredInnerRings) {
-            appendGeoRing(island, addToFog = true, addToFrontier = true)
+        if (!privacyMaskPath.isEmpty) {
+            effectiveRevealed.op(privacyMaskPath, Path.Op.DIFFERENCE)
         }
+        if (effectiveRevealed.isEmpty) return
+
+        fogPath.op(effectiveRevealed, Path.Op.DIFFERENCE)
+        frontierPath.set(effectiveRevealed)
     }
 
     private fun appendNativeRingsToPaths(
@@ -846,6 +1077,8 @@ internal class TimeLapseFrameCompositor(
         ringPointCounts: IntArray,
         ringKinds: ByteArray,
         ringCount: Int,
+        revealedOut: Path,
+        islandsOut: Path,
     ) {
         val totalPairs = coordsLatLon.size / 2
         for (r in 0 until ringCount) {
@@ -864,17 +1097,17 @@ internal class TimeLapseFrameCompositor(
                 }
             }
             sub.close()
-            if (kind == TvFogRingKind.REVEALED_HOLE || kind == TvFogRingKind.ENCLOSED_FOG_ISLAND) {
-                fogPath.addPath(sub)
-                frontierPath.addPath(sub)
+            when (kind) {
+                TvFogRingKind.REVEALED_HOLE -> revealedOut.addPath(sub)
+                TvFogRingKind.ENCLOSED_FOG_ISLAND -> islandsOut.addPath(sub)
+                else -> Unit
             }
         }
     }
 
     private fun appendGeoRing(
         ring: List<com.traverse.domain.model.GeoCoordinate>,
-        addToFog: Boolean,
-        addToFrontier: Boolean,
+        target: Path,
     ) {
         if (ring.size < 3) return
         val sub = Path()
@@ -883,8 +1116,7 @@ internal class TimeLapseFrameCompositor(
             if (i == 0) sub.moveTo(px.x.toFloat(), px.y.toFloat()) else sub.lineTo(px.x.toFloat(), px.y.toFloat())
         }
         sub.close()
-        if (addToFog) fogPath.addPath(sub)
-        if (addToFrontier) frontierPath.addPath(sub)
+        target.addPath(sub)
     }
 
     private fun drawSharpHexFogAndClouds(canvas: Canvas) {
@@ -895,7 +1127,7 @@ internal class TimeLapseFrameCompositor(
         canvas.drawPath(fogPath, fillPaint)
         fillPaint.alpha = 255
 
-        // Volumetric cloud overlay clipped strictly to unexplored fog area
+        // Volumetric cloud overlay clipped strictly to unexplored fog area (including masked privacy zones)
         cloudPaint?.let { cp ->
             val save = canvas.save()
             canvas.clipPath(fogPath)
@@ -904,6 +1136,10 @@ internal class TimeLapseFrameCompositor(
         }
 
         if (!frontierPath.isEmpty) {
+            val save = canvas.save()
+            if (!privacyMaskPath.isEmpty) {
+                canvas.clipOutPath(privacyMaskPath)
+            }
             // Subtle frontier bloom halo
             if (theme.mode != TvThemeMode.SunlightHud) {
                 strokePaint.color = theme.mapFog.fogFrontierBloom.toArgb()
@@ -917,6 +1153,7 @@ internal class TimeLapseFrameCompositor(
             strokePaint.strokeWidth = 3.2f * scaleFactor
             canvas.drawPath(frontierPath, strokePaint)
             strokePaint.alpha = 255
+            canvas.restoreToCount(save)
         }
     }
 
@@ -925,6 +1162,9 @@ internal class TimeLapseFrameCompositor(
         frame: TimeLapseVideoFrameSpec,
     ) {
         val coord = frame.activeRideHighlightCoord ?: return
+        if (TimeLapsePrivacyMaskGeometry.isCoordInsideAnyPrivacyCircle(coord.latDeg, coord.lonDeg, privacyCircles)) {
+            return
+        }
         val px = cameraFrame.project(coord.latDeg, coord.lonDeg)
         val x = px.x.toFloat()
         val y = px.y.toFloat()
@@ -1233,37 +1473,42 @@ internal class EglBitmapSurfaceSink(
         }
 
     init {
-        eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        check(eglDisplay != EGL14.EGL_NO_DISPLAY) { "Unable to acquire EGL14 display" }
-        val version = IntArray(2)
-        check(EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) { "Unable to initialize EGL14" }
+        try {
+            eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            check(eglDisplay != EGL14.EGL_NO_DISPLAY) { "Unable to acquire EGL14 display" }
+            val version = IntArray(2)
+            check(EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) { "Unable to initialize EGL14" }
 
-        val attribList = intArrayOf(
-            EGL14.EGL_RED_SIZE, 8,
-            EGL14.EGL_GREEN_SIZE, 8,
-            EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGL_RECORDABLE_ANDROID, 1,
-            EGL14.EGL_NONE,
-        )
-        val configs = arrayOfNulls<EGLConfig>(1)
-        val numConfigs = IntArray(1)
-        check(
-            EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, configs.size, numConfigs, 0) &&
-                numConfigs[0] > 0 && configs[0] != null,
-        ) { "Unable to choose recordable EGL14 config" }
+            val attribList = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL_RECORDABLE_ANDROID, 1,
+                EGL14.EGL_NONE,
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            check(
+                EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, configs.size, numConfigs, 0) &&
+                    numConfigs[0] > 0 && configs[0] != null,
+            ) { "Unable to choose recordable EGL14 config" }
 
-        val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-        eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
-        check(eglContext != EGL14.EGL_NO_CONTEXT) { "Unable to create EGL14 context" }
+            val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+            eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
+            check(eglContext != EGL14.EGL_NO_CONTEXT) { "Unable to create EGL14 context" }
 
-        val surfaceAttribs = intArrayOf(EGL14.EGL_NONE)
-        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], inputSurface, surfaceAttribs, 0)
-        check(eglSurface != EGL14.EGL_NO_SURFACE) { "Unable to create EGL14 window surface" }
+            val surfaceAttribs = intArrayOf(EGL14.EGL_NONE)
+            eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], inputSurface, surfaceAttribs, 0)
+            check(eglSurface != EGL14.EGL_NO_SURFACE) { "Unable to create EGL14 window surface" }
 
-        check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) { "eglMakeCurrent failed" }
-        initGlProgramAndTexture()
+            check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) { "eglMakeCurrent failed" }
+            initGlProgramAndTexture()
+        } catch (t: Throwable) {
+            runCatching { release() }
+            throw t
+        }
     }
 
     private fun initGlProgramAndTexture() {

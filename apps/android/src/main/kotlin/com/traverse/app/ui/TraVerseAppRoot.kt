@@ -2980,17 +2980,25 @@ fun TraVerseAppRoot(
                     },
                     onVideoExportReady = { outputPath ->
                         val mp4File = File(outputPath)
-                        if (mp4File.isFile && !debugAutoStartTimeLapseVideoExport) {
-                            runCatching {
+                        val fileReady = mp4File.isFile && mp4File.length() > 0L
+                        val launchedOk = when {
+                            !fileReady -> false
+                            debugAutoStartTimeLapseVideoExport -> true
+                            else -> runCatching {
                                 AndroidShareExportGateway.launchTimeLapseVideoSharesheet(
                                     context = context,
                                     mp4File = mp4File,
                                     summaryText = "Таймлапс открытий · $regionName · © OpenStreetMap · TraVerse",
                                 )
-                            }
+                            }.isSuccess
                         }
-                        timeLapseStatusTone = TvToastTone.Success
-                        timeLapseStatusMessage = "Видео 9:16 готово к отправке"
+                        if (launchedOk) {
+                            timeLapseStatusTone = TvToastTone.Success
+                            timeLapseStatusMessage = "Видео 9:16 готово к отправке"
+                        } else {
+                            timeLapseStatusTone = TvToastTone.Error
+                            timeLapseStatusMessage = "Не удалось открыть отправку видео"
+                        }
                     },
                     onStartFirstRide = {
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
@@ -3373,9 +3381,6 @@ fun TraVerseAppRoot(
                         appGraph.bikeGarageViewModel.onIntent(
                             BikeGarageIntent.DeleteMaintenanceHistoryEntry(entryId = entryId),
                         )
-                    },
-                    onDismissUndoBanner = {
-                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.DismissUndoBanner)
                     },
                     debugInitialAddComponentSheet = debugInitialGarageAddSheet,
                     debugInitialHistorySheet = debugInitialGarageHistorySheet,

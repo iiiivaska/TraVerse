@@ -70,6 +70,7 @@ import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
 import com.traverse.adapters.nativebridge.NativeFogViewport
 import com.traverse.app.R
 import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.ui.components.FogGeoJsonPayload
 import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.FogUnionGeometryCache
@@ -987,6 +988,40 @@ private fun AtlasTimeLapseLiveMapView(
         }
     }
 
+    var liveViewport by remember(view) { mutableStateOf<FogViewportBounds?>(null) }
+    val emitTimeLapseViewportSnapshot = remember(view) {
+        { activeMap: MapLibreMap ->
+            val b = activeMap.projection.visibleRegion.latLngBounds
+            val zoom = activeMap.cameraPosition.zoom
+            if (b.latitudeSouth.isFinite() && b.latitudeNorth.isFinite() &&
+                b.longitudeWest.isFinite() && b.longitudeEast.isFinite() &&
+                zoom.isFinite()
+            ) {
+                liveViewport = FogViewportBounds(
+                    minLat = b.latitudeSouth,
+                    maxLat = b.latitudeNorth,
+                    minLon = b.longitudeWest,
+                    maxLon = b.longitudeEast,
+                    zoom = zoom,
+                )
+            }
+        }
+    }
+
+    DisposableEffect(map, theme, tilesFile, packBBox) {
+        val active = map
+        val idleListener = MapLibreMap.OnCameraIdleListener {
+            active?.let { emitTimeLapseViewportSnapshot(it) }
+        }
+        if (active != null) {
+            active.addOnCameraIdleListener(idleListener)
+            emitTimeLapseViewportSnapshot(active)
+        }
+        onDispose {
+            active?.removeOnCameraIdleListener(idleListener)
+        }
+    }
+
     LaunchedEffect(map, theme, tilesFile, overviewTilesFile, packBBox, reduceMotion) {
         val active = map ?: return@LaunchedEffect
         style = null
@@ -1032,6 +1067,7 @@ private fun AtlasTimeLapseLiveMapView(
             }
         }
         style = loaded
+        emitTimeLapseViewportSnapshot(active)
     }
 
     LaunchedEffect(map, theme) {
@@ -1062,27 +1098,22 @@ private fun AtlasTimeLapseLiveMapView(
         }
     }
 
+    val fogViewportBounds = remember(liveViewport, packBBox) {
+        AtlasTimeLapseViewportPolicy.resolveFogViewportBounds(
+            liveViewport = liveViewport,
+            packBBox = packBBox,
+        )
+    }
     var nativeFogGeoJson by remember(view) { mutableStateOf<FogGeoJsonPayload?>(null) }
     var unionGeometry by remember(view) { mutableStateOf(FogUnionGeometry.EMPTY) }
-    LaunchedEffect(nativeTimeLapseFogSession, visibleHexes, maskedPrivacyZones, packBBox) {
+    LaunchedEffect(nativeTimeLapseFogSession, visibleHexes, maskedPrivacyZones, fogViewportBounds) {
         withContext(Dispatchers.Default) {
             val hexIds = visibleHexes.map { it.hexId }
             if (nativeTimeLapseFogSession != null) {
-                val vp = if (packBBox != null) {
-                    FogViewportBounds(
-                        minLat = packBBox.minLat,
-                        maxLat = packBBox.maxLat,
-                        minLon = packBBox.minLon,
-                        maxLon = packBBox.maxLon,
-                        zoom = 12.6,
-                    )
-                } else {
-                    FogViewportBounds.DEFAULT_WORLD
-                }
                 nativeFogGeoJson = nativeTimeLapseFogSession.buildForViewport(
                     hexIds = hexIds,
                     maskedPrivacyZones = maskedPrivacyZones,
-                    viewport = vp,
+                    viewport = fogViewportBounds,
                 )
             } else {
                 val rev = SparseFogUnionBuilder.computeHexIdsRevision(hexIds)
@@ -1120,6 +1151,23 @@ private fun AtlasTimeLapseLiveMapView(
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(facetsFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(frontierFc)
+    }
+}
+
+internal object AtlasTimeLapseViewportPolicy {
+    fun resolveFogViewportBounds(
+        liveViewport: FogViewportBounds?,
+        packBBox: RegionPackCatalogBBox?,
+    ): FogViewportBounds = when {
+        liveViewport != null -> liveViewport
+        packBBox != null -> FogViewportBounds(
+            minLat = packBBox.minLat,
+            maxLat = packBBox.maxLat,
+            minLon = packBBox.minLon,
+            maxLon = packBBox.maxLon,
+            zoom = 12.6,
+        )
+        else -> FogViewportBounds.DEFAULT_WORLD
     }
 }
 

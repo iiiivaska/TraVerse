@@ -14,7 +14,11 @@ import com.traverse.adapters.nativebridge.NativeRecordingBridge
 import com.traverse.adapters.nativebridge.NativeRouteResponse
 import com.traverse.adapters.nativebridge.NativeRoutingBridge
 import com.traverse.adapters.nativebridge.NativeWalRecovery
+import com.traverse.adapters.nativebridge.NativeFogUnionEngine
+import com.traverse.adapters.nativebridge.NativeFogUnionQuery
+import com.traverse.adapters.nativebridge.TvFogRingKind
 import com.traverse.adapters.nativebridge.TvFogStatus
+import com.traverse.adapters.nativebridge.TvFogUnionLod
 import com.traverse.adapters.nativebridge.TvFogUnionStyle
 import com.traverse.adapters.nativebridge.TvRecStatus
 import com.traverse.adapters.nativebridge.TvRouteStatus
@@ -26,8 +30,10 @@ import com.traverse.app.di.TraVerseStoragePaths
 import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.FogViewportBounds
 import com.traverse.app.ui.components.NativeSharpHexFogSession
+import com.traverse.app.ui.flows.AtlasTimeLapseViewportPolicy
 import com.traverse.app.ui.flows.SmartGarage22Formatter
 import com.traverse.app.ui.io.AndroidTimeLapseMp4Exporter
+import com.traverse.app.ui.io.TimeLapsePrivacyMaskGeometry
 import com.traverse.app.ui.io.TimeLapseVideoHudFormatter
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.designsystem.generated.TvTheme
@@ -44,10 +50,13 @@ import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.RideSummary
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.timelapse.TimeLapseVideoExportPlanResult
 import com.traverse.domain.timelapse.TimeLapseVideoExportPlanner
 import com.traverse.domain.timelapse.TimeLapseVideoResolution
+import com.traverse.domain.timelapse.WebMercatorCameraFrame
+import com.traverse.domain.timelapse.WebMercatorFrameProjector
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.storage.JvmStorageFactory
@@ -63,6 +72,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -456,6 +467,227 @@ class TraVerseV22AndroidShellTest {
             }
 
             graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun timeLapseLiveViewportUpdatesAcrossRegionsAndLodZooms() {
+        val libPath = assertNotNull(System.getProperty("traverse.jni.lib.path"))
+        val jni = JvmJniNativeBridge.loadFromAbsolutePath(libPath)
+        val moscowBBox = RegionPackCatalogBBox(55.55, 55.95, 37.30, 37.90)
+
+        // Fallback to packBBox before first camera idle event
+        val initialVp = AtlasTimeLapseViewportPolicy.resolveFogViewportBounds(
+            liveViewport = null,
+            packBBox = moscowBBox,
+        )
+        assertEquals(12.6, initialVp.zoom, 1e-6)
+        assertEquals(moscowBBox.minLat, initialVp.minLat, 1e-6)
+
+        // Multi-region exploration: Moscow + St. Petersburg
+        val moscowHex = HexId(jni.recording.latLngToCell(55.7558, 37.6173, 10))
+        val spbHex = HexId(jni.recording.latLngToCell(59.9343, 30.3351, 10))
+        val multiRegionHexes = listOf(moscowHex, spbHex)
+
+        val session = NativeSharpHexFogSession(
+            bridge = jni.fogUnion,
+            batchCellResolver = { ids -> jni.recording.cellsToFogInputsBatch(ids.map { it.raw }.toLongArray()) },
+        )
+        try {
+            // 1. Pan camera to St. Petersburg -> live viewport overrides Moscow packBBox and reveals SPb hexes!
+            val spbLiveVp = FogViewportBounds(59.88, 59.99, 30.25, 30.45, zoom = 12.8)
+            val resolvedSpbVp = AtlasTimeLapseViewportPolicy.resolveFogViewportBounds(spbLiveVp, moscowBBox)
+            assertEquals(spbLiveVp, resolvedSpbVp)
+            val spbPayload = session.buildForViewport(multiRegionHexes, emptyList(), resolvedSpbVp)
+            assertTrue(spbPayload.ringCount > 0, "Panning to St. Petersburg must reveal SPb hexes even with Moscow packBBox")
+            assertEquals(TvFogUnionLod.RES10, spbPayload.resolvedLod)
+
+            // 2. Zoom out to regional RES8 (< 11.0)
+            val res8Vp = FogViewportBounds(59.4, 60.4, 29.5, 31.2, zoom = 10.0)
+            val res8Payload = session.buildForViewport(multiRegionHexes, emptyList(), res8Vp)
+            assertEquals(TvFogUnionLod.RES8, res8Payload.resolvedLod)
+            assertTrue(res8Payload.ringCount > 0)
+
+            // 3. Zoom out to wide-area RES7 (< 8.5) covering both regions
+            val res7Vp = FogViewportBounds(54.0, 61.5, 28.0, 40.0, zoom = 7.2)
+            val res7Payload = session.buildForViewport(multiRegionHexes, emptyList(), res7Vp)
+            assertEquals(TvFogUnionLod.RES7, res7Payload.resolvedLod)
+            assertTrue(res7Payload.ringCount > 0)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun wideZoomMp4PrivacyZoneLodMaskKeepsCenter100PercentFogged() {
+        val libPath = assertNotNull(System.getProperty("traverse.jni.lib.path"))
+        val jni = JvmJniNativeBridge.loadFromAbsolutePath(libPath)
+
+        // Effective 500m + 100m = 600m Privacy Zone centered at (55.7558, 37.6173)
+        val pzLat = 55.7558
+        val pzLon = 37.6173
+        val pzRadiusMeters = 600.0
+        val privacyCircle = ClipCircle(
+            centerLatDeg = pzLat,
+            centerLonDeg = pzLon,
+            radiusMeters = pzRadiusMeters,
+        )
+
+        // Hex 650m north of the Privacy Zone center (outside 600m at RES10, but inside RES7 ~1450m stamp!)
+        val hex650mLat = pzLat + (650.0 / 111_132.954)
+        val hex650mLon = pzLon
+        val distMeters = TimeLapsePrivacyMaskGeometry.haversineMeters(pzLat, pzLon, hex650mLat, hex650mLon)
+        assertTrue(distMeters in 640.0..660.0, "Expected ~650m separation, got $distMeters")
+
+        // Verify LOD padding thresholds
+        assertEquals(TimeLapsePrivacyMaskGeometry.RES7_LOD_PADDING_METERS, TimeLapsePrivacyMaskGeometry.lodPaddingMetersForZoom(7.5))
+        assertEquals(TimeLapsePrivacyMaskGeometry.RES8_LOD_PADDING_METERS, TimeLapsePrivacyMaskGeometry.lodPaddingMetersForZoom(10.0))
+        assertEquals(TimeLapsePrivacyMaskGeometry.RES10_LOD_PADDING_METERS, TimeLapsePrivacyMaskGeometry.lodPaddingMetersForZoom(13.0))
+
+        val hexId = jni.recording.latLngToCell(hex650mLat, hex650mLon, 10)
+        val farHexId = jni.recording.latLngToCell(55.8200, 37.6173, 10) // ~7.1 km away (must stay revealed!)
+        val resolved = jni.recording.cellsToFogInputsBatch(longArrayOf(hexId, farHexId))
+        assertEquals(TvRecStatus.OK, resolved.status)
+
+        // Native fog_union at zoom = 7.5 (< 8.5 -> RES7) with LOD-padded privacy circles
+        val wideZoom = 7.5
+        val engine = NativeFogUnionEngine(bridge = jni.fogUnion, defaultStyle = TvFogUnionStyle.SHARP_HEX)
+        try {
+            val paddedCircles = TimeLapsePrivacyMaskGeometry.buildLodPaddedNativeCircles(listOf(privacyCircle), wideZoom)
+            assertEquals(1, paddedCircles.size)
+            assertEquals(pzRadiusMeters + 1_600.0, paddedCircles[0].effectiveRadiusMeters, 1e-6)
+            assertEquals(TvFogStatus.OK, engine.setPrivacyCircles(paddedCircles))
+            assertEquals(TvFogStatus.OK, engine.setCells(resolved))
+
+            val res = engine.buildGeoJson(
+                NativeFogUnionQuery(
+                    minLat = 54.8,
+                    maxLat = 56.7,
+                    minLon = 36.2,
+                    maxLon = 39.0,
+                    zoom = wideZoom,
+                    lodOverride = TvFogUnionLod.AUTO,
+                    includeRings = true,
+                ),
+            )
+            assertEquals(TvFogStatus.OK, res.status)
+            assertEquals(TvFogUnionLod.RES7, res.resolvedLod)
+
+            // Verify NO revealed hole ring contains the Privacy Zone center!
+            val totalPairs = res.coordsLatLon.size / 2
+            var centerInsideAnyRevealedHole = false
+            for (r in 0 until res.ringCount) {
+                val kind = TvFogRingKind.fromCode(res.ringKinds[r].toInt() and 0xFF)
+                if (kind != TvFogRingKind.REVEALED_HOLE) continue
+                val start = res.ringStartIndices[r]
+                val count = res.ringPointCounts[r]
+                if (count < 3 || start < 0 || start + count > totalPairs) continue
+                val ring = ArrayList<Pair<Double, Double>>(count)
+                for (k in 0 until count) {
+                    val idx = (start + k) * 2
+                    ring.add(res.coordsLatLon[idx] to res.coordsLatLon[idx + 1])
+                }
+                if (TimeLapsePrivacyMaskGeometry.isPointInRing(pzLat, pzLon, ring)) {
+                    centerInsideAnyRevealedHole = true
+                }
+            }
+            assertFalse(
+                centerInsideAnyRevealedHole,
+                "Privacy Zone center MUST remain 100% fogged at zoom < 8.5 even with a hex 650m away",
+            )
+        } finally {
+            engine.close()
+        }
+
+        // Verify airtight post-LOD geometric Web-Mercator pixel mask & beacon guard across z3..z18
+        for (z in listOf(3.5, 7.5, 10.0, 13.0, 18.0)) {
+            val worldSize = WebMercatorFrameProjector.worldSizePx(z)
+            val centerMercY = WebMercatorFrameProjector.latDegToMercatorY(pzLat)
+            val halfMercY = (1920.0 * 0.5) / worldSize
+            val minLat = WebMercatorFrameProjector.mercatorYToLatDeg((centerMercY + halfMercY).coerceIn(0.0, 1.0))
+            val maxLat = WebMercatorFrameProjector.mercatorYToLatDeg((centerMercY - halfMercY).coerceIn(0.0, 1.0))
+            val halfLon = ((1080.0 * 0.5) / worldSize) * 360.0
+            val frame = WebMercatorCameraFrame(
+                centerLatDeg = pzLat,
+                centerLonDeg = pzLon,
+                zoom = z,
+                minLat = minOf(minLat, maxLat),
+                maxLat = maxOf(minLat, maxLat),
+                minLon = pzLon - halfLon,
+                maxLon = pzLon + halfLon,
+                widthPx = 1080,
+                heightPx = 1920,
+            )
+            val circlesPx = TimeLapsePrivacyMaskGeometry.projectCirclesToPixels(frame, listOf(privacyCircle))
+            assertEquals(1, circlesPx.size)
+            val centerPx = frame.project(pzLat, pzLon)
+            assertTrue(
+                TimeLapsePrivacyMaskGeometry.isPixelInsideAnyPrivacyCircle(centerPx.x, centerPx.y, circlesPx),
+                "Privacy circle pixel mask must cover center at z=$z",
+            )
+        }
+        assertTrue(TimeLapsePrivacyMaskGeometry.isCoordInsideAnyPrivacyCircle(pzLat, pzLon, listOf(privacyCircle)))
+        assertFalse(TimeLapsePrivacyMaskGeometry.isCoordInsideAnyPrivacyCircle(hex650mLat, hex650mLon, listOf(privacyCircle)))
+    }
+
+    @Test
+    fun staleShareFilesSweepAndNonCancellableCleanupWorkSafely() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-v22-sweep-test-").toFile()
+        try {
+            val shareDir = File(tempRoot, AndroidTimeLapseMp4Exporter.SHARE_CACHE_SUBDIR).apply { mkdirs() }
+            val nowMs = 1_790_000_000_000L
+
+            val staleTmp = File(shareDir, "traverse-timelapse-old.mp4.tmp").apply {
+                writeBytes(byteArrayOf(1))
+                setLastModified(nowMs - AndroidTimeLapseMp4Exporter.STALE_TMP_MAX_AGE_MS - 10_000L)
+            }
+            val activeTmp = File(shareDir, "traverse-timelapse-active.mp4.tmp").apply {
+                writeBytes(byteArrayOf(2))
+                setLastModified(nowMs - AndroidTimeLapseMp4Exporter.STALE_TMP_MAX_AGE_MS - 10_000L)
+            }
+            val staleMp4 = File(shareDir, "traverse-timelapse-yesterday.mp4").apply {
+                writeBytes(byteArrayOf(3))
+                setLastModified(nowMs - AndroidTimeLapseMp4Exporter.STALE_MP4_MAX_AGE_MS - 10_000L)
+            }
+            val freshMp4 = File(shareDir, "traverse-timelapse-fresh.mp4").apply {
+                writeBytes(byteArrayOf(4))
+                setLastModified(nowMs - 60_000L)
+            }
+
+            val deleted = AndroidTimeLapseMp4Exporter.sweepStaleShareFiles(
+                shareDir = shareDir,
+                excludeFile = activeTmp,
+                nowMs = nowMs,
+            )
+            assertEquals(2, deleted)
+            assertFalse(staleTmp.exists(), "Stale orphaned .mp4.tmp must be swept")
+            assertFalse(staleMp4.exists(), "Stale >24h .mp4 must be swept")
+            assertTrue(activeTmp.exists(), "Excluded active .mp4.tmp must NOT be deleted")
+            assertTrue(freshMp4.exists(), "Fresh .mp4 must NOT be deleted")
+
+            // Verify cleanupTempFile still deletes even under a cancelled Job (NonCancellable)
+            val libPath = assertNotNull(System.getProperty("traverse.jni.lib.path"))
+            val jni = JvmJniNativeBridge.loadFromAbsolutePath(libPath)
+            val exporter = AndroidTimeLapseMp4Exporter(
+                context = null,
+                cacheDir = tempRoot,
+                recordingBridge = jni.recording,
+                fogPrepBridge = jni.fogPrep,
+                fogUnionBridge = jni.fogUnion,
+            )
+            val cleanupJob = launch {
+                try {
+                    delay(Long.MAX_VALUE)
+                } finally {
+                    exporter.cleanupTempFile(activeTmp.absolutePath)
+                }
+            }
+            testScheduler.runCurrent()
+            cleanupJob.cancel()
+            cleanupJob.join()
+            assertFalse(activeTmp.exists(), "cleanupTempFile must delete .mp4.tmp via NonCancellable even when cancelled")
         } finally {
             tempRoot.deleteRecursively()
         }

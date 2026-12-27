@@ -1760,7 +1760,7 @@ internal fun TraVerseLiveMapLibreHost(
         val loaded = style ?: return@LaunchedEffect
         val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
         if (!relief || isSunlightHud || installedPackDir == null) {
-            Cartography35Assets.applyDemReliefToStyle(
+            Cartography35Assets.applyDemReliefToStyleWithCrossfade(
                 style = loaded,
                 assets = null,
                 showRelief = false,
@@ -1777,7 +1777,7 @@ internal fun TraVerseLiveMapLibreHost(
             recordingBridge = graph.nativeRecording,
             fogBridge = graph.nativeFogPrepBridge,
         )
-        Cartography35Assets.applyDemReliefToStyle(
+        Cartography35Assets.applyDemReliefToStyleWithCrossfade(
             style = loaded,
             assets = assets,
             showRelief = true,

@@ -507,7 +507,6 @@ fun GarageBikeDetailDefaultScreen(
     onDeleteComponent: ((UuidV7) -> Unit)? = null,
     onUpdateHistoryNote: ((entryId: UuidV7, notes: String?) -> Unit)? = null,
     onDeleteHistoryEntry: ((entryId: UuidV7) -> Unit)? = null,
-    onDismissUndoBanner: (() -> Unit)? = null,
     debugInitialAddComponentSheet: Boolean = false,
     debugInitialHistorySheet: Boolean = false,
     modifier: Modifier = Modifier,
