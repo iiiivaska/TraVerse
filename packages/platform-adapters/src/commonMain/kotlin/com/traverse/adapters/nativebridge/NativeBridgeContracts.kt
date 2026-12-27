@@ -297,6 +297,171 @@ data class NativeDemReliefV2Result(
         "NativeDemReliefV2Result(status=$status, width=$width, height=$height, bands=$terraceBandCount)"
 }
 
+data class NativeBatchFogCellsResolved(
+    val status: TvRecStatus,
+    val cellIds: LongArray = LongArray(0),
+    val res7Parents: LongArray = LongArray(0),
+    val res8Parents: LongArray = LongArray(0),
+    val latDeg: DoubleArray = DoubleArray(0),
+    val lonDeg: DoubleArray = DoubleArray(0),
+) {
+    val count: Int
+        get() = cellIds.size
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeBatchFogCellsResolved &&
+                status == other.status &&
+                cellIds.contentEquals(other.cellIds) &&
+                res7Parents.contentEquals(other.res7Parents) &&
+                res8Parents.contentEquals(other.res8Parents) &&
+                latDeg.contentEquals(other.latDeg) &&
+                lonDeg.contentEquals(other.lonDeg)
+            )
+
+    override fun hashCode(): Int {
+        var result = status.hashCode()
+        result = 31 * result + cellIds.contentHashCode()
+        result = 31 * result + res7Parents.contentHashCode()
+        result = 31 * result + res8Parents.contentHashCode()
+        result = 31 * result + latDeg.contentHashCode()
+        result = 31 * result + lonDeg.contentHashCode()
+        return result
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact H3 cell IDs and center coordinates in logs.
+    override fun toString(): String = "NativeBatchFogCellsResolved(status=$status, count=$count)"
+}
+
+enum class TvFogUnionLod(val code: Int) {
+    AUTO(0),
+    RES7(1),
+    RES8(2),
+    RES10(3),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvFogUnionLod =
+            entries.firstOrNull { it.code == code } ?: AUTO
+    }
+}
+
+enum class TvFogUnionStyle(val code: Int) {
+    CHAIKIN_SMOOTH(0),
+    SHARP_HEX(1),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvFogUnionStyle =
+            if (code == CHAIKIN_SMOOTH.code) CHAIKIN_SMOOTH else SHARP_HEX
+    }
+}
+
+enum class TvFogRingKind(val code: Int) {
+    REVEALED_HOLE(0),
+    ENCLOSED_FOG_ISLAND(1),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvFogRingKind =
+            if (code == ENCLOSED_FOG_ISLAND.code) ENCLOSED_FOG_ISLAND else REVEALED_HOLE
+    }
+}
+
+data class NativeFogPrivacyCircle(
+    val effectiveLatDeg: Double,
+    val effectiveLonDeg: Double,
+    val effectiveRadiusMeters: Double,
+) {
+    // INVARIANT: ADR-006 §5.2 — never leak privacy zone coordinates in logs.
+    override fun toString(): String = "NativeFogPrivacyCircle(<redacted>)"
+}
+
+data class NativeFogUnionViewportBBox(
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double,
+) {
+    // INVARIANT: ADR-006 §5.2 — never leak viewport bounds in logs.
+    override fun toString(): String = "NativeFogUnionViewportBBox(<redacted>)"
+}
+
+data class NativeFogUnionQuery(
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double,
+    val zoom: Double,
+    val lodOverride: TvFogUnionLod = TvFogUnionLod.AUTO,
+    val includeRings: Boolean = false,
+) {
+    // INVARIANT: ADR-006 §5.2 — never leak camera query bounds in logs.
+    override fun toString(): String = "NativeFogUnionQuery(<redacted>)"
+}
+
+data class NativeFogUnionResult(
+    val status: TvFogStatus,
+    val maskGeoJson: String = EMPTY_FEATURE_COLLECTION,
+    val frontierGeoJson: String = EMPTY_FEATURE_COLLECTION,
+    val facetsGeoJson: String = EMPTY_FEATURE_COLLECTION,
+    val ringCount: Int = 0,
+    val totalCoordPairs: Int = 0,
+    val facetSegmentCount: Int = 0,
+    val resolvedLod: TvFogUnionLod = TvFogUnionLod.RES10,
+    val buildTimeUs: Long = 0L,
+    val coordsLatLon: DoubleArray = DoubleArray(0),
+    val ringStartIndices: IntArray = IntArray(0),
+    val ringPointCounts: IntArray = IntArray(0),
+    val ringKinds: ByteArray = ByteArray(0),
+    val facetSegmentsLatLon: DoubleArray = DoubleArray(0),
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeFogUnionResult &&
+                status == other.status &&
+                maskGeoJson == other.maskGeoJson &&
+                frontierGeoJson == other.frontierGeoJson &&
+                facetsGeoJson == other.facetsGeoJson &&
+                ringCount == other.ringCount &&
+                totalCoordPairs == other.totalCoordPairs &&
+                facetSegmentCount == other.facetSegmentCount &&
+                resolvedLod == other.resolvedLod &&
+                buildTimeUs == other.buildTimeUs &&
+                coordsLatLon.contentEquals(other.coordsLatLon) &&
+                ringStartIndices.contentEquals(other.ringStartIndices) &&
+                ringPointCounts.contentEquals(other.ringPointCounts) &&
+                ringKinds.contentEquals(other.ringKinds) &&
+                facetSegmentsLatLon.contentEquals(other.facetSegmentsLatLon)
+            )
+
+    override fun hashCode(): Int {
+        var result = status.hashCode()
+        result = 31 * result + maskGeoJson.hashCode()
+        result = 31 * result + frontierGeoJson.hashCode()
+        result = 31 * result + facetsGeoJson.hashCode()
+        result = 31 * result + ringCount
+        result = 31 * result + totalCoordPairs
+        result = 31 * result + facetSegmentCount
+        result = 31 * result + resolvedLod.hashCode()
+        result = 31 * result + buildTimeUs.hashCode()
+        result = 31 * result + coordsLatLon.contentHashCode()
+        result = 31 * result + ringStartIndices.contentHashCode()
+        result = 31 * result + ringPointCounts.contentHashCode()
+        result = 31 * result + ringKinds.contentHashCode()
+        result = 31 * result + facetSegmentsLatLon.contentHashCode()
+        return result
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact GeoJSON and coordinates from logs.
+    override fun toString(): String =
+        "NativeFogUnionResult(status=$status, rings=$ringCount, facets=$facetSegmentCount, lod=$resolvedLod)"
+
+    companion object {
+        const val EMPTY_FEATURE_COLLECTION: String = """{"type":"FeatureCollection","features":[]}"""
+    }
+}
+
 data class NativeGpsFix(
     val timestampMs: Long,
     val latDeg: Double,
@@ -456,6 +621,34 @@ interface NativeRecordingBridge {
     fun cellToLatLng(cell: Long): GeoCoordinate = error("H3 unavailable")
     fun cellToParent(cell: Long, resolution: Int): Long = error("H3 unavailable")
     fun gridDiskK1(cell: Long): LongArray = longArrayOf(cell)
+    fun cellsToFogInputsBatch(cellIds: LongArray): NativeBatchFogCellsResolved {
+        if (cellIds.isEmpty()) return NativeBatchFogCellsResolved(status = TvRecStatus.OK)
+        val n = cellIds.size
+        val res7 = LongArray(n)
+        val res8 = LongArray(n)
+        val lats = DoubleArray(n)
+        val lons = DoubleArray(n)
+        return try {
+            for (i in 0 until n) {
+                val id = cellIds[i]
+                val center = cellToLatLng(id)
+                lats[i] = center.latDeg
+                lons[i] = center.lonDeg
+                res7[i] = runCatching { cellToParent(id, 7) }.getOrDefault(id)
+                res8[i] = runCatching { cellToParent(id, 8) }.getOrDefault(id)
+            }
+            NativeBatchFogCellsResolved(
+                status = TvRecStatus.OK,
+                cellIds = cellIds.copyOf(),
+                res7Parents = res7,
+                res8Parents = res8,
+                latDeg = lats,
+                lonDeg = lons,
+            )
+        } catch (_: Throwable) {
+            NativeBatchFogCellsResolved(status = TvRecStatus.ERR_INVALID_ARG)
+        }
+    }
     fun decompressZstd(src: ByteArray, maxOutputBytes: Int = 64 * 1024 * 1024): ByteArray = error("Zstd unavailable")
     fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray = error("H3 unavailable")
     fun trackToCells(
@@ -583,4 +776,46 @@ interface NativeFogPrepBridge {
         sampleElevationsMeters: ShortArray,
         options: NativeDemReliefV2Options,
     ): NativeDemReliefV2Result? = null
+}
+
+interface NativeFogUnionBridge {
+    // INVARIANT: Explored H3 hexagons default strictly to sharp 6-sided 120-deg polygons (CHAIKIN = 0).
+    fun create(defaultStyle: TvFogUnionStyle = TvFogUnionStyle.SHARP_HEX): Long
+
+    fun destroy(handle: Long)
+
+    fun setStyle(handle: Long, style: TvFogUnionStyle): TvFogStatus
+
+    fun setMaxFacets(handle: Long, maxFacets: Int): TvFogStatus
+
+    fun setCells(
+        handle: Long,
+        cellIds: LongArray,
+        res7Parents: LongArray,
+        res8Parents: LongArray,
+        latDeg: DoubleArray,
+        lonDeg: DoubleArray,
+    ): TvFogStatus
+
+    fun setPrivacyCircles(
+        handle: Long,
+        effectiveLatDeg: DoubleArray,
+        effectiveLonDeg: DoubleArray,
+        effectiveRadiusMeters: DoubleArray,
+    ): TvFogStatus
+
+    fun build(
+        handle: Long,
+        query: NativeFogUnionQuery,
+    ): NativeFogUnionResult
+
+    fun buildExactPolygons(
+        handle: Long,
+        vertexLatsDeg: DoubleArray,
+        vertexLonsDeg: DoubleArray,
+        cellVertexOffsets: IntArray,
+        cellCount: Int,
+        viewport: NativeFogUnionViewportBBox? = null,
+        includeRings: Boolean = false,
+    ): NativeFogUnionResult
 }

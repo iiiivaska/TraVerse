@@ -42,6 +42,7 @@ import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
+import com.traverse.presentation.garage.resolveDefaultSmartGaragePort
 import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.presentation.summary.PostRideSummarySessionCache
 import kotlinx.coroutines.CoroutineScope
@@ -1280,13 +1281,20 @@ public class ActiveRideHudViewModel(
         ).unlockedAchievements.filter { it.code !in beforeAchievements }
 
         val overdueAlert = if (ride.bikeId != null) {
-            val bike = storagePort.getBikeById(ride.bikeId!!)
-            val schedules = storagePort.getMaintenanceSchedulesForBike(ride.bikeId!!)
-            if (bike != null) {
+            val bikeId = ride.bikeId!!
+            val bike = storagePort.getBikeById(bikeId)
+            val schedules = storagePort.getMaintenanceSchedulesForBike(bikeId)
+            if (bike != null && schedules.isNotEmpty()) {
+                val hkRides = storagePort.getHealthKitRidesOnly().filter { it.bikeId == bikeId }
+                val metaMap = resolveDefaultSmartGaragePort(storagePort)
+                    .listScheduleMetaForBike(bikeId)
+                    .associate { it.scheduleId to it.presetKind }
                 PostRideSummaryModel.findOverdueMaintenanceAlert(
                     bikeOdometerMeters = bike.cumulativeDistanceMeters,
                     schedules = schedules,
                     nowMs = endedAtMs,
+                    localHealthKitRides = hkRides,
+                    presetByScheduleId = metaMap,
                 )
             } else {
                 null

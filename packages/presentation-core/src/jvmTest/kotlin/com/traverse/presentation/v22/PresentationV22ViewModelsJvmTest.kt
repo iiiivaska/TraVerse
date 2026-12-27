@@ -1,0 +1,858 @@
+package com.traverse.presentation.v22
+
+import com.traverse.domain.entitlements.EntitlementEngine
+import com.traverse.domain.garage.MaintenanceComponentPreset
+import com.traverse.domain.model.Bike
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.Hex
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.MaintenanceSchedule
+import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.domain.model.RegionPack
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.timelapse.TimeLapseVideoExportPlan
+import com.traverse.domain.timelapse.TimeLapseVideoResolution
+import com.traverse.presentation.garage.BikeGarageEffect
+import com.traverse.presentation.garage.BikeGarageIntent
+import com.traverse.presentation.garage.BikeGarageViewModel
+import com.traverse.presentation.garage.MaintenanceDueStatus
+import com.traverse.presentation.garage.MaintenanceScheduleStore
+import com.traverse.presentation.garage.UndoBannerState
+import com.traverse.presentation.summary.PostRideSummaryIntent
+import com.traverse.presentation.summary.PostRideSummaryModel
+import com.traverse.presentation.summary.PostRideSummaryViewModel
+import com.traverse.presentation.testsupport.FakeCircleClipperPort
+import com.traverse.presentation.testsupport.FakeClock
+import com.traverse.presentation.testsupport.FakeRedactorPort
+import com.traverse.presentation.testsupport.FakeStoragePort
+import com.traverse.presentation.timelapse.AtlasTimeLapseEffect
+import com.traverse.presentation.timelapse.AtlasTimeLapseIntent
+import com.traverse.presentation.timelapse.AtlasTimeLapseViewModel
+import com.traverse.presentation.timelapse.TimeLapseVideoExportState
+import com.traverse.presentation.timelapse.TimeLapseVideoExporterPort
+import com.traverse.storage.MaintenanceHistoryRecord
+import com.traverse.storage.MaintenanceScheduleMetaRecord
+import com.traverse.storage.SmartGarageStorage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PresentationV22ViewModelsJvmTest {
+    private val riderId = UuidV7.generate(1_765_000_000_000L)
+    private val startRes8 = HexId(0x8828308281fffffL)
+    private val hexBase = 0x8a11aa688007fffL
+    private val dayMs = 86_400_000L
+
+    private class BridgedSmartGarageStoragePort : FakeStoragePort(), SmartGarageStorage {
+        val schedules = linkedMapOf<UuidV7, MaintenanceSchedule>()
+        val metaByScheduleId = linkedMapOf<String, MaintenanceScheduleMetaRecord>()
+        val historyById = linkedMapOf<String, MaintenanceHistoryRecord>()
+
+        val scheduleStoreAdapter = object : MaintenanceScheduleStore {
+            override suspend fun getAll(): List<MaintenanceSchedule> = schedules.values.toList()
+
+            override suspend fun save(schedule: MaintenanceSchedule) {
+                schedules[schedule.id] = schedule
+            }
+
+            override suspend fun delete(scheduleId: UuidV7): Boolean {
+                val removed = schedules.remove(scheduleId) != null
+                if (removed) {
+                    metaByScheduleId.remove(scheduleId.value)
+                    for ((id, entry) in historyById.entries.toList()) {
+                        if (entry.scheduleId == scheduleId.value) {
+                            historyById[id] = entry.copy(scheduleId = null)
+                        }
+                    }
+                }
+                return removed
+            }
+
+            override suspend fun deleteForBike(bikeId: UuidV7) {
+                val ids = schedules.values.filter { it.bikeId == bikeId }.map { it.id }
+                for (sid in ids) {
+                    schedules.remove(sid)
+                    metaByScheduleId.remove(sid.value)
+                }
+                val histIds = historyById.values.filter { it.bikeId == bikeId.value }.map { it.id }
+                histIds.forEach { historyById.remove(it) }
+            }
+        }
+
+        override suspend fun saveMaintenanceSchedule(schedule: MaintenanceSchedule) {
+            schedules[schedule.id] = schedule
+        }
+
+        override suspend fun getAllMaintenanceSchedules(): List<MaintenanceSchedule> = schedules.values.toList()
+
+        override suspend fun getMaintenanceSchedulesForBike(bikeId: UuidV7): List<MaintenanceSchedule> =
+            schedules.values.filter { it.bikeId == bikeId }
+
+        override suspend fun deleteMaintenanceSchedule(scheduleId: UuidV7): Boolean =
+            scheduleStoreAdapter.delete(scheduleId)
+
+        override suspend fun deleteMaintenanceSchedulesForBike(bikeId: UuidV7) {
+            scheduleStoreAdapter.deleteForBike(bikeId)
+        }
+
+        override suspend fun upsertMaintenanceScheduleMeta(record: MaintenanceScheduleMetaRecord) {
+            metaByScheduleId[record.scheduleId] = record
+        }
+
+        override suspend fun getMaintenanceScheduleMeta(scheduleId: String): MaintenanceScheduleMetaRecord? =
+            metaByScheduleId[scheduleId]
+
+        override suspend fun listAllMaintenanceScheduleMeta(): List<MaintenanceScheduleMetaRecord> =
+            metaByScheduleId.values.toList()
+
+        override suspend fun listMaintenanceScheduleMetaForBike(bikeId: String): List<MaintenanceScheduleMetaRecord> {
+            val bikeScheduleIds = schedules.values.filter { it.bikeId.value == bikeId }.mapTo(HashSet()) { it.id.value }
+            return metaByScheduleId.values.filter { it.scheduleId in bikeScheduleIds }
+        }
+
+        override suspend fun deleteMaintenanceScheduleMeta(scheduleId: String): Boolean =
+            metaByScheduleId.remove(scheduleId) != null
+
+        override suspend fun stampMaintenanceAlertCycleTokens(tokensByScheduleId: Map<String, String>) {
+            for ((scheduleId, token) in tokensByScheduleId) {
+                val existing = metaByScheduleId[scheduleId]
+                metaByScheduleId[scheduleId] = if (existing != null) {
+                    existing.copy(lastAlertedCycleToken = token)
+                } else {
+                    MaintenanceScheduleMetaRecord(scheduleId = scheduleId, lastAlertedCycleToken = token)
+                }
+            }
+        }
+
+        override suspend fun recordMaintenanceServiceAndHistory(
+            historyEntryId: String,
+            bikeId: String,
+            scheduleId: String,
+            componentName: String,
+            presetKind: String,
+            actionLabel: String,
+            servicedAtMs: Long,
+            backupEligibleOdometerMeters: Double,
+            notes: String?,
+            newAlertCycleToken: String?,
+        ): MaintenanceHistoryRecord {
+            val parsedScheduleId = UuidV7(scheduleId)
+            val current = requireNotNull(schedules[parsedScheduleId]) { "Schedule missing: $scheduleId" }
+            schedules[parsedScheduleId] = current.copy(
+                lastServicedAtMs = servicedAtMs,
+                lastServicedOdometerMeters = backupEligibleOdometerMeters,
+            )
+            val record = MaintenanceHistoryRecord(
+                id = historyEntryId,
+                bikeId = bikeId,
+                scheduleId = scheduleId,
+                componentName = componentName,
+                presetKind = presetKind,
+                actionLabel = actionLabel,
+                servicedAtMs = servicedAtMs,
+                odometerMeters = backupEligibleOdometerMeters,
+                notes = notes,
+            )
+            historyById[historyEntryId] = record
+            val existingMeta = metaByScheduleId[scheduleId]
+            if (existingMeta != null) {
+                metaByScheduleId[scheduleId] = existingMeta.copy(lastAlertedCycleToken = newAlertCycleToken)
+            } else if (newAlertCycleToken != null) {
+                metaByScheduleId[scheduleId] = MaintenanceScheduleMetaRecord(
+                    scheduleId = scheduleId,
+                    presetKind = presetKind,
+                    lastAlertedCycleToken = newAlertCycleToken,
+                    createdAtMs = servicedAtMs,
+                )
+            }
+            return record
+        }
+
+        override suspend fun undoMaintenanceService(
+            historyEntryId: String,
+            scheduleId: String,
+            previousServicedAtMs: Long?,
+            previousServicedOdometerMeters: Double,
+            previousAlertCycleToken: String?,
+        ): Boolean {
+            val hist = historyById[historyEntryId] ?: return false
+            if (hist.scheduleId != scheduleId) return false
+            val parsedScheduleId = UuidV7(scheduleId)
+            val current = schedules[parsedScheduleId] ?: return false
+            if (current.lastServicedAtMs != hist.servicedAtMs ||
+                current.lastServicedOdometerMeters != hist.odometerMeters
+            ) {
+                return false
+            }
+            historyById.remove(historyEntryId)
+            schedules[parsedScheduleId] = current.copy(
+                lastServicedAtMs = previousServicedAtMs,
+                lastServicedOdometerMeters = previousServicedOdometerMeters,
+            )
+            val existingMeta = metaByScheduleId[scheduleId]
+            if (existingMeta != null) {
+                metaByScheduleId[scheduleId] = existingMeta.copy(lastAlertedCycleToken = previousAlertCycleToken)
+            } else if (previousAlertCycleToken != null) {
+                metaByScheduleId[scheduleId] = MaintenanceScheduleMetaRecord(
+                    scheduleId = scheduleId,
+                    lastAlertedCycleToken = previousAlertCycleToken,
+                )
+            }
+            return true
+        }
+
+        override suspend fun listMaintenanceHistoryForBike(bikeId: String): List<MaintenanceHistoryRecord> =
+            historyById.values
+                .filter { it.bikeId == bikeId }
+                .sortedWith(compareByDescending<MaintenanceHistoryRecord> { it.servicedAtMs }.thenByDescending { it.id })
+
+        override suspend fun listAllMaintenanceHistory(): List<MaintenanceHistoryRecord> =
+            historyById.values
+                .sortedWith(compareByDescending<MaintenanceHistoryRecord> { it.servicedAtMs }.thenByDescending { it.id })
+
+        override suspend fun insertMaintenanceHistoryEntry(record: MaintenanceHistoryRecord) {
+            historyById[record.id] = record
+        }
+
+        override suspend fun updateMaintenanceHistoryNotes(entryId: String, notes: String?): Boolean {
+            val existing = historyById[entryId] ?: return false
+            historyById[entryId] = existing.copy(notes = notes)
+            return true
+        }
+
+        override suspend fun deleteMaintenanceHistoryEntry(entryId: String): Boolean =
+            historyById.remove(entryId) != null
+    }
+
+    @Test
+    fun smartGarage22EnforcesApple513SplitMileageRemainingClampHistoryCrudAnd5sUndo() = runTest {
+        val clock = FakeClock(1_765_100_000_000L)
+        val storage = BridgedSmartGarageStoragePort()
+        val idGen = UuidV7Generator(clock, Random(101))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            // Constructed via exact 7-arg constructor so reflective SmartGarageStorageBridge.jvm.kt is exercised!
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = storage.scheduleStoreAdapter,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            assertEquals(7, vm.uiState.value.availablePresets.size)
+
+            // Free tier rider creates 1st primary bike and adds custom components without hitting Paywall
+            vm.onIntent(BikeGarageIntent.AddBike(name = "Canyon Grail", brand = "Canyon", model = "CF SLX"))
+            advanceUntilIdle()
+            val bikeId = vm.uiState.value.bikes.single().bike.id
+
+            // Add CHAIN (500 km, alreadyUsedKm = 100 km -> 80% remaining) + TUBELESS_SEALANT (90 days, alreadyElapsedDays = 45 -> 50% remaining)
+            vm.onIntent(
+                BikeGarageIntent.AddCustomMaintenanceComponent(
+                    bikeId = bikeId,
+                    preset = MaintenanceComponentPreset.CHAIN,
+                    intervalKm = 500,
+                    alreadyUsedKm = 100.0,
+                    notes = "Парафиновая смазка Squirt",
+                ),
+            )
+            advanceUntilIdle()
+
+            vm.onIntent(
+                BikeGarageIntent.AddCustomMaintenanceComponent(
+                    bikeId = bikeId,
+                    preset = MaintenanceComponentPreset.TUBELESS_SEALANT,
+                    intervalKm = null,
+                    intervalDays = 90,
+                    alreadyElapsedDays = 45,
+                    notes = "Stan's 60 мл",
+                ),
+            )
+            advanceUntilIdle()
+
+            val statuses0 = vm.uiState.value.bikes.single().maintenanceStatuses
+            assertEquals(2, statuses0.size)
+            val chain0 = statuses0.first { it.preset == MaintenanceComponentPreset.CHAIN }
+            val sealant0 = statuses0.first { it.preset == MaintenanceComponentPreset.TUBELESS_SEALANT }
+            assertEquals(80, chain0.remainingPercent)
+            assertEquals("Смазал", chain0.actionVerbRu)
+            assertEquals("Парафиновая смазка Squirt", chain0.notes)
+            assertEquals(50, sealant0.remainingPercent)
+            assertEquals("Обновил", sealant0.actionVerbRu)
+
+            // Save 150 km NATIVE_GPS ride + 200 km APPLE_HEALTHKIT ride AFTER component creation:
+            // Chain effective wear = 100 (initial) + 150 (main) + 200 (HK in-memory) = 450 km / 500 km -> 10% remaining!
+            clock.advanceBy(3_600_000L)
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs,
+                    endedAtMs = clock.currentMs + 3_600_000L,
+                    distanceMeters = 150_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs + 7_200_000L,
+                    endedAtMs = clock.currentMs + 10_800_000L,
+                    distanceMeters = 200_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase + 1L)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+                ),
+            )
+            clock.advanceBy(20_000_000L)
+            vm.onIntent(BikeGarageIntent.RecalculateMileage)
+            advanceUntilIdle()
+
+            val itemMixed = vm.uiState.value.bikes.single()
+            assertEquals(350_000.0, itemMixed.computedDistanceMeters, 1e-6)
+            // Persisted bike odometer strictly excludes HealthKit (150 km ONLY!)
+            assertEquals(150_000.0, storage.getBikeById(bikeId)!!.cumulativeDistanceMeters, 1e-6)
+            val chainMixed = itemMixed.maintenanceStatuses.first { it.preset == MaintenanceComponentPreset.CHAIN }
+            assertEquals(450_000.0, chainMixed.distanceSinceServiceMeters, 1e-6)
+            assertEquals(10, chainMixed.remainingPercent)
+
+            // Push way overdue (+120 km NATIVE_GPS -> 570 / 500 km = 114% wear) -> remainingPercent strictly clamped to 0% (NEVER -14%!)
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs,
+                    endedAtMs = clock.currentMs + 3_600_000L,
+                    distanceMeters = 120_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase + 2L)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            clock.advanceBy(7_200_000L)
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            val chainOverdue = vm.uiState.value.bikes.single().maintenanceStatuses.first { it.preset == MaintenanceComponentPreset.CHAIN }
+            assertEquals(0, chainOverdue.remainingPercent)
+            assertEquals(MaintenanceDueStatus.OVERDUE, chainOverdue.dueStatus)
+
+            // RecordComponentServiced: persists ONLY backupEligibleDistanceMeters (150 + 120 = 270 km, 0 HealthKit!) + 5s Undo banner
+            val preServiceOdometer = chainOverdue.schedule.lastServicedOdometerMeters
+            val preServiceAtMs = chainOverdue.schedule.lastServicedAtMs
+            vm.onIntent(
+                BikeGarageIntent.RecordComponentServiced(
+                    scheduleId = chainOverdue.schedule.id,
+                    notes = "Свежий парафин перед бреветом",
+                ),
+            )
+            advanceUntilIdle()
+
+            val banner = assertNotNull(vm.uiState.value.undoBanner)
+            assertEquals(UndoBannerState.DEFAULT_MESSAGE_RU, banner.messageRu)
+            val afterServiceBike = vm.uiState.value.bikes.single()
+            val chainAfterService = afterServiceBike.maintenanceStatuses.first { it.preset == MaintenanceComponentPreset.CHAIN }
+            assertEquals(100, chainAfterService.remainingPercent)
+            assertEquals(270_000.0, chainAfterService.schedule.lastServicedOdometerMeters, 1e-6)
+            assertEquals(1, afterServiceBike.maintenanceHistory.size)
+            val histEntry = afterServiceBike.maintenanceHistory.single()
+            assertEquals(270_000.0, histEntry.odometerMeters, 1e-6)
+            assertEquals("Свежий парафин перед бреветом", histEntry.notes)
+
+            // Undo within 5 seconds (t + 3_000 ms): rolls back history entry + restores schedule odometer & timestamp
+            clock.advanceBy(3_000L)
+            vm.onIntent(BikeGarageIntent.UndoLastMaintenanceService)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.undoBanner)
+            assertTrue(vm.uiState.value.bikes.single().maintenanceHistory.isEmpty())
+            val chainRolledBack = vm.uiState.value.bikes.single().maintenanceStatuses.first { it.preset == MaintenanceComponentPreset.CHAIN }
+            assertEquals(preServiceOdometer, chainRolledBack.schedule.lastServicedOdometerMeters, 1e-6)
+            assertEquals(preServiceAtMs, chainRolledBack.schedule.lastServicedAtMs)
+            assertEquals(0, chainRolledBack.remainingPercent)
+
+            // Service again, advance past 5-second undo window (+5_001 ms) -> Undo is rejected, history stays intact!
+            vm.onIntent(BikeGarageIntent.RecordComponentServiced(scheduleId = chainRolledBack.schedule.id, notes = "Первичная заметка"))
+            advanceUntilIdle()
+            clock.advanceBy(5_001L)
+            vm.onIntent(BikeGarageIntent.UndoLastMaintenanceService)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.undoBanner)
+            val persistedHistory = vm.uiState.value.bikes.single().maintenanceHistory.single()
+            assertEquals("Первичная заметка", persistedHistory.notes)
+
+            // UpdateMaintenanceHistoryNote + DeleteMaintenanceComponent preserves history with scheduleId = null!
+            vm.onIntent(BikeGarageIntent.UpdateMaintenanceHistoryNote(persistedHistory.id, "Обновлённая заметка 2.2"))
+            advanceUntilIdle()
+            assertEquals("Обновлённая заметка 2.2", vm.uiState.value.bikes.single().maintenanceHistory.single().notes)
+
+            vm.onIntent(BikeGarageIntent.DeleteMaintenanceComponent(chainRolledBack.schedule.id))
+            advanceUntilIdle()
+            val afterDeleteSchedule = vm.uiState.value.bikes.single()
+            assertEquals(1, afterDeleteSchedule.maintenanceStatuses.size)
+            val survivingHistory = afterDeleteSchedule.maintenanceHistory.single()
+            assertNull(survivingHistory.scheduleId)
+            assertEquals("Цепь", survivingHistory.componentName)
+            assertEquals("Обновлённая заметка 2.2", survivingHistory.notes)
+
+            // DeleteMaintenanceHistoryEntry removes the entry cleanly
+            vm.onIntent(BikeGarageIntent.DeleteMaintenanceHistoryEntry(survivingHistory.id))
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.bikes.single().maintenanceHistory.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun proactiveMaintenanceAlertsSuppressDuringActiveRideCoalesceBulkImportAndDedupByCycleToken() = runTest {
+        val clock = FakeClock(1_765_200_000_000L)
+        val storage = BridgedSmartGarageStoragePort()
+        val idGen = UuidV7Generator(clock, Random(202))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = storage.scheduleStoreAdapter,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(BikeGarageIntent.AddBike(name = "Specialized Diverge"))
+            advanceUntilIdle()
+            val bikeId = vm.uiState.value.bikes.single().bike.id
+
+            for ((preset, km) in listOf(
+                MaintenanceComponentPreset.CHAIN to 300,
+                MaintenanceComponentPreset.BRAKE_PADS to 1_500,
+                MaintenanceComponentPreset.TIRES to 3_000,
+            )) {
+                vm.onIntent(
+                    BikeGarageIntent.AddCustomMaintenanceComponent(
+                        bikeId = bikeId,
+                        preset = preset,
+                        intervalKm = km,
+                    ),
+                )
+                advanceUntilIdle()
+            }
+
+            // Bulk ZIP import adds 3_500 km -> all 3 components cross 100% threshold simultaneously!
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs,
+                    endedAtMs = clock.currentMs + 10_000L,
+                    distanceMeters = 3_500_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.FILE_IMPORT_FIT),
+                ),
+            )
+
+            // 1. Strictly suppressed while an active ride is in progress (0 alerts, 0 stamped cycleTokens)
+            vm.onIntent(BikeGarageIntent.EvaluateProactiveMaintenanceAlerts(isActiveRideInProgress = true))
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.proactiveMaintenanceAlert)
+            assertTrue(storage.metaByScheduleId.values.all { it.lastAlertedCycleToken == null })
+
+            // 2. Evaluated outside active ride -> 1 single coalesced calm banner + all 3 cycleTokens stamped atomically
+            vm.onIntent(BikeGarageIntent.EvaluateProactiveMaintenanceAlerts(isActiveRideInProgress = false))
+            advanceUntilIdle()
+            val alert1 = assertNotNull(vm.uiState.value.proactiveMaintenanceAlert)
+            assertEquals(3, alert1.overdueScheduleIds.size)
+            assertEquals("Specialized Diverge: пора обслужить Цепь и ещё 2 компонента", alert1.bannerMessageRu)
+            assertTrue(storage.metaByScheduleId.values.all { !it.lastAlertedCycleToken.isNullOrBlank() })
+
+            // 3. Dismiss + re-evaluate on same cycle -> ZERO duplicate spam!
+            vm.onIntent(BikeGarageIntent.DismissProactiveMaintenanceAlert)
+            vm.onIntent(BikeGarageIntent.EvaluateProactiveMaintenanceAlerts(isActiveRideInProgress = false))
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.proactiveMaintenanceAlert)
+
+            // 4. Service Chain (advancing its cycleToken) and ride another +400 km -> alerts ONLY for Chain!
+            val chainId = vm.uiState.value.bikes.single().maintenanceStatuses
+                .first { it.preset == MaintenanceComponentPreset.CHAIN }.schedule.id
+            clock.advanceBy(60_000L)
+            vm.onIntent(BikeGarageIntent.RecordComponentServiced(chainId))
+            advanceUntilIdle()
+
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bikeId,
+                    startedAtMs = clock.currentMs,
+                    endedAtMs = clock.currentMs + 3_600_000L,
+                    distanceMeters = 400_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(HexId(hexBase + 3L)),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            vm.onIntent(BikeGarageIntent.EvaluateProactiveMaintenanceAlerts(isActiveRideInProgress = false))
+            advanceUntilIdle()
+            val alert2 = assertNotNull(vm.uiState.value.proactiveMaintenanceAlert)
+            assertEquals(listOf(chainId), alert2.overdueScheduleIds)
+            assertEquals("Specialized Diverge: пора обслужить Цепь", alert2.bannerMessageRu)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun atlasTimeLapse22VideoExportRuns210FramePlanCancelsWithGuaranteedTmpCleanupAndRejectsHealthKitOnly() = runTest {
+        val clock = FakeClock(1_765_300_000_000L)
+        val homeHex = HexId(hexBase + 10L)
+        val publicHex1 = HexId(hexBase + 11L)
+        val publicHex2 = HexId(hexBase + 12L)
+        val hkOnlyHex = HexId(hexBase + 13L)
+
+        val coords = mapOf(
+            homeHex to GeoCoordinate(55.7500, 37.6000),
+            publicHex1 to GeoCoordinate(55.7850, 37.6500),
+            publicHex2 to GeoCoordinate(55.7920, 37.6650),
+            hkOnlyHex to GeoCoordinate(55.8000, 37.6800),
+        )
+
+        // 1. HealthKit-only storage MUST fail closed before invoking the video encoder (Apple 5.1.3)
+        var hkEncodeCalls = 0
+        val hkOnlyStorage = FakeStoragePort().apply {
+            saveRide(
+                Ride(
+                    id = UuidV7.generate(clock.currentMs),
+                    riderId = riderId,
+                    startedAtMs = clock.currentMs - 3_600_000L,
+                    endedAtMs = clock.currentMs,
+                    distanceMeters = 12_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hkOnlyHex),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+                ),
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val hkVm = AtlasTimeLapseViewModel(
+                storagePort = hkOnlyStorage,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                hexCenterResolver = { coords[it] },
+                privacyTrimSeed = 42L,
+                clock = clock,
+                videoExporter = object : TimeLapseVideoExporterPort {
+                    override suspend fun encodeVideo(
+                        plan: TimeLapseVideoExportPlan,
+                        tempOutputPath: String,
+                        onProgressPercent: (Int) -> Unit,
+                    ): String {
+                        hkEncodeCalls++
+                        return "/exports/never.mp4"
+                    }
+
+                    override suspend fun cleanupTempFile(tempOutputPath: String) {}
+                },
+            )
+            hkVm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_1080P))
+            advanceUntilIdle()
+            assertEquals(0, hkEncodeCalls)
+            val errState = assertIs<TimeLapseVideoExportState.Error>(hkVm.uiState.value.videoExportState)
+            assertTrue(errState.message.contains("Apple Health"))
+
+            // 2. Mixed storage + active 500m Home PrivacyZone: cooperative cancel unlinks .mp4.tmp, then full export succeeds!
+            val mixedStorage = FakeStoragePort().apply {
+                saveRegionPack(
+                    RegionPack(
+                        packId = "ru-mow-moscow",
+                        name = "Москва",
+                        packVersion = "v1",
+                        graphEpochId = "epoch-1",
+                        hexDenominatorVersion = 1,
+                        valhallaTileIds = listOf("2/000/820/133"),
+                        sizeBytes = 64L * 1024L * 1024L,
+                        isDownloaded = true,
+                        isHomePack = true,
+                        totalRideableHexCount = 1_000L,
+                    ),
+                )
+                savePrivacyZone(
+                    PrivacyZone(
+                        id = UuidV7.generate(clock.currentMs - 10_000L),
+                        name = "Дом",
+                        kind = PrivacyZoneKind.HOME,
+                        centerLatDeg = 55.7500,
+                        centerLonDeg = 37.6000,
+                        radiusMeters = 500.0,
+                        jitterLatDeg = 0.0,
+                        jitterLonDeg = 0.0,
+                        createdAtMs = clock.currentMs - 10_000L,
+                        active = true,
+                    ),
+                )
+                saveRide(
+                    Ride(
+                        id = UuidV7.generate(clock.currentMs - 2 * dayMs),
+                        riderId = riderId,
+                        startedAtMs = clock.currentMs - 2 * dayMs,
+                        endedAtMs = clock.currentMs - 2 * dayMs + 3_600_000L,
+                        distanceMeters = 18_000.0,
+                        startH3Res8 = startRes8,
+                        unlockedHexIds = setOf(homeHex, publicHex1),
+                        provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                    ),
+                )
+                saveRide(
+                    Ride(
+                        id = UuidV7.generate(clock.currentMs - dayMs),
+                        riderId = riderId,
+                        startedAtMs = clock.currentMs - dayMs,
+                        endedAtMs = clock.currentMs - dayMs + 3_600_000L,
+                        distanceMeters = 22_000.0,
+                        startH3Res8 = startRes8,
+                        unlockedHexIds = setOf(publicHex2),
+                        provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                    ),
+                )
+                saveRide(
+                    Ride(
+                        id = UuidV7.generate(clock.currentMs),
+                        riderId = riderId,
+                        startedAtMs = clock.currentMs - 1_800_000L,
+                        endedAtMs = clock.currentMs,
+                        distanceMeters = 50_000.0,
+                        startH3Res8 = startRes8,
+                        unlockedHexIds = setOf(hkOnlyHex),
+                        provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+                    ),
+                )
+            }
+
+            val cleanedTmpPaths = mutableListOf<String>()
+            var blockMidEncode = true
+            val encodeGate = CompletableDeferred<Unit>()
+            var capturedPlan: TimeLapseVideoExportPlan? = null
+
+            val exporter = object : TimeLapseVideoExporterPort {
+                override fun allocateTempOutputPath(plan: TimeLapseVideoExportPlan): String =
+                    "/cache/traverse-timelapse-test.mp4.tmp"
+
+                override suspend fun encodeVideo(
+                    plan: TimeLapseVideoExportPlan,
+                    tempOutputPath: String,
+                    onProgressPercent: (Int) -> Unit,
+                ): String {
+                    capturedPlan = plan
+                    onProgressPercent(45)
+                    if (blockMidEncode) {
+                        encodeGate.await()
+                    }
+                    onProgressPercent(100)
+                    return "/cache/traverse-timelapse-test.mp4"
+                }
+
+                override suspend fun cleanupTempFile(tempOutputPath: String) {
+                    cleanedTmpPaths += tempOutputPath
+                }
+            }
+
+            val vm = AtlasTimeLapseViewModel(
+                storagePort = mixedStorage,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                hexCenterResolver = { coords[it] },
+                privacyTrimSeed = 77L,
+                clock = clock,
+                videoExporter = exporter,
+            )
+
+            // Start export -> pauses mid-encode at 45% -> CancelVideoExport -> resets to Idle & cleans up .mp4.tmp!
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_1080P))
+            runCurrent()
+            assertEquals(TimeLapseVideoExportState.Encoding(45), vm.uiState.value.videoExportState)
+
+            vm.onIntent(AtlasTimeLapseIntent.CancelVideoExport)
+            advanceUntilIdle()
+            assertEquals(TimeLapseVideoExportState.Idle, vm.uiState.value.videoExportState)
+            assertEquals(listOf("/cache/traverse-timelapse-test.mp4.tmp"), cleanedTmpPaths)
+
+            // Second run completes cleanly -> Ready + VideoExportReady effect, 0 extra cleanup calls
+            blockMidEncode = false
+            val readyEffect = async { vm.effects.first() }
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_720P))
+            advanceUntilIdle()
+
+            assertEquals(
+                TimeLapseVideoExportState.Ready("/cache/traverse-timelapse-test.mp4"),
+                vm.uiState.value.videoExportState,
+            )
+            assertEquals(
+                AtlasTimeLapseEffect.VideoExportReady("/cache/traverse-timelapse-test.mp4"),
+                readyEffect.await(),
+            )
+            assertEquals(1, cleanedTmpPaths.size)
+
+            val plan = assertNotNull(capturedPlan)
+            assertEquals(TimeLapseVideoResolution.HD_720P, plan.resolution)
+            assertEquals(210, plan.totalFrames)
+            assertEquals(30, plan.fps)
+            assertTrue(plan.hasActivePrivacyZone)
+            assertEquals("Дом скрыт · 500 м", plan.privacyBadgeTextRu)
+            assertEquals("Москва", plan.cityNameRu)
+            val exportedHexIds = plan.timeline.sortedHexes.map { it.hexId }.toSet()
+            assertEquals(setOf(publicHex1, publicHex2), exportedHexIds)
+            assertFalse(homeHex in exportedHexIds)
+            assertFalse(hkOnlyHex in exportedHexIds)
+            // Post-mask camera center must frame publicHex1/publicHex2 (~55.788), NOT homeHex (55.750)!
+            assertTrue(plan.cameraFrame.centerLatDeg > 55.775)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun postRideSummary22FormatsCalmMaintenanceAlertsAt15PercentThresholdWithZero104PercentStrings() = runTest {
+        val clock = FakeClock(1_765_400_000_000L)
+        val storage = BridgedSmartGarageStoragePort()
+        val idGen = UuidV7Generator(clock, Random(303))
+        val bikeId = idGen.next()
+        storage.saveBike(
+            Bike(
+                id = bikeId,
+                name = "Trek Checkpoint",
+                isPrimary = true,
+                cumulativeDistanceMeters = 440_000.0, // 440 km
+                createdAtMs = clock.currentMs - 100 * dayMs,
+            ),
+        )
+
+        // 1. At 400 / 500 km (20% remaining > 15%): NO alert!
+        val okSchedule = MaintenanceSchedule(
+            id = idGen.next(),
+            bikeId = bikeId,
+            componentName = "Цепь",
+            intervalMeters = 500_000.0,
+            lastServicedAtMs = clock.currentMs - 10 * dayMs,
+            lastServicedOdometerMeters = 40_000.0,
+        )
+        assertNull(
+            PostRideSummaryModel.findOverdueMaintenanceAlert(
+                bikeOdometerMeters = 440_000.0,
+                schedules = listOf(okSchedule),
+                nowMs = clock.currentMs,
+            ),
+        )
+
+        // 2. Single sealant component at 80 / 90 days (11% remaining <= 15%): "Пора обновить: Герметик"
+        val sealantSchedule = MaintenanceSchedule(
+            id = idGen.next(),
+            bikeId = bikeId,
+            componentName = "Герметик",
+            intervalDays = 90,
+            lastServicedAtMs = clock.currentMs - 80 * dayMs,
+            lastServicedOdometerMeters = 0.0,
+        )
+        assertEquals(
+            "Пора обновить: Герметик",
+            PostRideSummaryModel.findOverdueMaintenanceAlert(
+                bikeOdometerMeters = 440_000.0,
+                schedules = listOf(sealantSchedule),
+                nowMs = clock.currentMs,
+            ),
+        )
+
+        // 3. Multiple components <= 15% remaining (Chain at 104% wear / 0% remaining + Sealant at 11% + Pads at 14%) via ViewModel
+        val overdueChain = okSchedule.copy(lastServicedOdometerMeters = -80_000.0) // 520 / 500 km = 104% wear -> 0% remaining
+        val duePads = MaintenanceSchedule(
+            id = idGen.next(),
+            bikeId = bikeId,
+            componentName = "Колодки",
+            intervalMeters = 1_000_000.0,
+            lastServicedAtMs = clock.currentMs - 20 * dayMs,
+            lastServicedOdometerMeters = -420_000.0, // 860 / 1000 km -> 14% remaining
+        )
+        storage.saveMaintenanceSchedule(overdueChain)
+        storage.saveMaintenanceSchedule(sealantSchedule)
+        storage.saveMaintenanceSchedule(duePads)
+
+        val rideId = idGen.next()
+        storage.saveRide(
+            Ride(
+                id = rideId,
+                riderId = riderId,
+                bikeId = bikeId,
+                startedAtMs = clock.currentMs - 3_600_000L,
+                endedAtMs = clock.currentMs,
+                distanceMeters = 25_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(HexId(hexBase)),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+
+            val banner = assertNotNull(vm.uiState.value.maintenanceAlertBanner)
+            assertEquals("Пора обслужить: Цепь и ещё 2", banner)
+            assertFalse(banner.contains("104%"))
+            assertFalse(banner.contains("-"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun presentationCorePacksSmartGarageV4R8KeepRulesInMetaInf() {
+        val stream = assertNotNull(
+            javaClass.classLoader.getResourceAsStream("META-INF/proguard/traverse-presentation-core.pro"),
+        )
+        val rules = stream.bufferedReader().use { it.readText() }
+        assertTrue(rules.contains("-keep interface com.traverse.storage.SmartGarageStorage"))
+        assertTrue(rules.contains("-keep class com.traverse.storage.MaintenanceScheduleMetaRecord"))
+        assertTrue(rules.contains("-keep class com.traverse.storage.MaintenanceHistoryRecord"))
+        assertTrue(rules.contains("recordMaintenanceServiceAndHistory"))
+        assertTrue(rules.contains("undoMaintenanceService"))
+    }
+}

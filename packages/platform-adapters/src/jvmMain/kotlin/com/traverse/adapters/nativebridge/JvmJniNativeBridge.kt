@@ -22,6 +22,39 @@ class JvmJniNativeBridge private constructor() {
 
         override fun gridDiskK1(cell: Long): LongArray = gridDiskK1Native(cell)
 
+        override fun cellsToFogInputsBatch(cellIds: LongArray): NativeBatchFogCellsResolved {
+            require(cellIds.size <= MAX_FOG_CELLS) {
+                "Batch H3 cell count (${cellIds.size}) exceeds maximum ($MAX_FOG_CELLS)"
+            }
+            if (cellIds.isEmpty()) {
+                return NativeBatchFogCellsResolved(status = TvRecStatus.OK)
+            }
+            val n = cellIds.size
+            val outRes7 = LongArray(n)
+            val outRes8 = LongArray(n)
+            val outLats = DoubleArray(n)
+            val outLons = DoubleArray(n)
+            val rc = cellsToFogInputsBatchNative(
+                cellIds = cellIds,
+                outRes7Parents = outRes7,
+                outRes8Parents = outRes8,
+                outLatDeg = outLats,
+                outLonDeg = outLons,
+            )
+            val status = TvRecStatus.fromCode(rc)
+            if (status != TvRecStatus.OK) {
+                return NativeBatchFogCellsResolved(status = status)
+            }
+            return NativeBatchFogCellsResolved(
+                status = TvRecStatus.OK,
+                cellIds = cellIds.copyOf(),
+                res7Parents = outRes7,
+                res8Parents = outRes8,
+                latDeg = outLats,
+                lonDeg = outLons,
+            )
+        }
+
         override fun decompressZstd(src: ByteArray, maxOutputBytes: Int): ByteArray {
             require(src.size >= 4 && maxOutputBytes in 1..(64 * 1024 * 1024))
             return zstdDecompressNative(src, maxOutputBytes)
@@ -737,6 +770,188 @@ class JvmJniNativeBridge private constructor() {
         }
     }
 
+    val fogUnion: NativeFogUnionBridge = object : NativeFogUnionBridge {
+        override fun create(defaultStyle: TvFogUnionStyle): Long =
+            fogUnionCreateNative(defaultStyle.code)
+
+        override fun destroy(handle: Long) {
+            if (handle > 0L) {
+                fogUnionDestroyNative(handle)
+            }
+        }
+
+        override fun setStyle(handle: Long, style: TvFogUnionStyle): TvFogStatus {
+            if (handle <= 0L) return TvFogStatus.ERR_INVALID_ARG
+            return TvFogStatus.fromCode(fogUnionSetStyleNative(handle, style.code))
+        }
+
+        override fun setMaxFacets(handle: Long, maxFacets: Int): TvFogStatus {
+            if (handle <= 0L || maxFacets !in 0..NativeFogUnionEngine.MAX_FACETS_CAP) {
+                return TvFogStatus.ERR_INVALID_ARG
+            }
+            return TvFogStatus.fromCode(fogUnionSetMaxFacetsNative(handle, maxFacets))
+        }
+
+        override fun setCells(
+            handle: Long,
+            cellIds: LongArray,
+            res7Parents: LongArray,
+            res8Parents: LongArray,
+            latDeg: DoubleArray,
+            lonDeg: DoubleArray,
+        ): TvFogStatus {
+            val n = cellIds.size
+            if (handle <= 0L ||
+                n > MAX_FOG_CELLS ||
+                res7Parents.size != n ||
+                res8Parents.size != n ||
+                latDeg.size != n ||
+                lonDeg.size != n
+            ) {
+                return TvFogStatus.ERR_INVALID_ARG
+            }
+            for (i in 0 until n) {
+                if (!isValidLatLon(latDeg[i], lonDeg[i])) {
+                    return TvFogStatus.ERR_INVALID_ARG
+                }
+            }
+            return TvFogStatus.fromCode(
+                fogUnionSetCellsNative(
+                    handle = handle,
+                    cellIds = cellIds,
+                    res7Parents = res7Parents,
+                    res8Parents = res8Parents,
+                    latDeg = latDeg,
+                    lonDeg = lonDeg,
+                ),
+            )
+        }
+
+        override fun setPrivacyCircles(
+            handle: Long,
+            effectiveLatDeg: DoubleArray,
+            effectiveLonDeg: DoubleArray,
+            effectiveRadiusMeters: DoubleArray,
+        ): TvFogStatus {
+            val n = effectiveLatDeg.size
+            if (handle <= 0L ||
+                n > MAX_CIRCLES ||
+                effectiveLonDeg.size != n ||
+                effectiveRadiusMeters.size != n
+            ) {
+                return TvFogStatus.ERR_INVALID_ARG
+            }
+            val packed = DoubleArray(n * 3)
+            for (i in 0 until n) {
+                val lat = effectiveLatDeg[i]
+                val lon = effectiveLonDeg[i]
+                val radius = effectiveRadiusMeters[i]
+                if (!isValidLatLon(lat, lon) || !radius.isFinite() || radius <= 0.0) {
+                    return TvFogStatus.ERR_INVALID_ARG
+                }
+                packed[i * 3] = lat
+                packed[i * 3 + 1] = lon
+                packed[i * 3 + 2] = radius
+            }
+            return TvFogStatus.fromCode(fogUnionSetPrivacyCirclesNative(handle, packed))
+        }
+
+        override fun build(
+            handle: Long,
+            query: NativeFogUnionQuery,
+        ): NativeFogUnionResult {
+            if (handle <= 0L ||
+                !isValidLatLon(query.minLat, query.minLon) ||
+                !isValidLatLon(query.maxLat, query.maxLon) ||
+                query.minLat > query.maxLat ||
+                !query.zoom.isFinite() ||
+                query.zoom !in 0.0..24.0
+            ) {
+                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val outMeta = LongArray(FOG_UNION_META_LENGTH)
+            val payload = fogUnionBuildNative(
+                handle = handle,
+                minLat = query.minLat,
+                maxLat = query.maxLat,
+                minLon = query.minLon,
+                maxLon = query.maxLon,
+                zoom = query.zoom,
+                lodOverride = query.lodOverride.code,
+                includeRings = query.includeRings,
+                outMeta = outMeta,
+            )
+            return decodeFogUnionPayload(outMeta, payload)
+        }
+
+        override fun buildExactPolygons(
+            handle: Long,
+            vertexLatsDeg: DoubleArray,
+            vertexLonsDeg: DoubleArray,
+            cellVertexOffsets: IntArray,
+            cellCount: Int,
+            viewport: NativeFogUnionViewportBBox?,
+            includeRings: Boolean,
+        ): NativeFogUnionResult {
+            if (handle <= 0L ||
+                cellCount < 0 ||
+                cellCount > MAX_FOG_CELLS ||
+                vertexLatsDeg.size != vertexLonsDeg.size ||
+                vertexLatsDeg.size > MAX_FOG_CELLS * 16 ||
+                cellVertexOffsets.size < cellCount + 1
+            ) {
+                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val totalVerts = vertexLatsDeg.size
+            for (c in 0 until cellCount) {
+                val off0 = cellVertexOffsets[c]
+                val off1 = cellVertexOffsets[c + 1]
+                if (off0 < 0 || off1 < off0 || off1 > totalVerts || (off1 - off0) !in 3..16) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                for (v in off0 until off1) {
+                    val la = vertexLatsDeg[v]
+                    val lo = vertexLonsDeg[v]
+                    if (!la.isFinite() || la !in -90.0..90.0 || !lo.isFinite() || lo !in -360.0..360.0) {
+                        return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                    }
+                }
+            }
+            val vpArray = if (viewport != null) {
+                if (!isValidLatLon(viewport.minLat, viewport.minLon) ||
+                    !isValidLatLon(viewport.maxLat, viewport.maxLon) ||
+                    viewport.minLat > viewport.maxLat
+                ) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                doubleArrayOf(viewport.minLat, viewport.maxLat, viewport.minLon, viewport.maxLon)
+            } else {
+                null
+            }
+            val outMeta = LongArray(FOG_UNION_META_LENGTH)
+            val payload = fogUnionBuildExactPolygonsNative(
+                handle = handle,
+                vertexLatsDeg = vertexLatsDeg,
+                vertexLonsDeg = vertexLonsDeg,
+                cellVertexOffsets = cellVertexOffsets,
+                cellCount = cellCount,
+                viewportOpt = vpArray,
+                includeRings = includeRings,
+                outMeta = outMeta,
+            )
+            return decodeFogUnionPayload(outMeta, payload)
+        }
+    }
+
+    fun createFogUnionEngine(
+        defaultStyle: TvFogUnionStyle = TvFogUnionStyle.SHARP_HEX,
+        maxFacets: Int = NativeFogUnionEngine.DEFAULT_MAX_FACETS,
+    ): NativeFogUnionEngine = NativeFogUnionEngine(
+        bridge = fogUnion,
+        defaultStyle = defaultStyle,
+        maxFacets = maxFacets,
+    )
+
     fun parseImportDescriptor(fd: Int, formatCode: Int): Int {
         require(fd >= 0) { "Descriptor fd must be non-negative" }
         require(formatCode in 1..3) { "Unsupported import format code" }
@@ -760,6 +975,7 @@ class JvmJniNativeBridge private constructor() {
         private const val ROUTE_V2_METRICS_LENGTH: Int = 14
         private const val ROUTE_V3_METRICS_LENGTH: Int = 6
         private const val MAX_MANEUVERS: Int = 4096
+        internal const val FOG_UNION_META_LENGTH: Int = 6
 
         fun load(libraryName: String = NativeLoaderConfig.PLATFORM_JNI_LIBRARY_NAME): JvmJniNativeBridge {
             require(libraryName.isNotBlank()) { "libraryName must not be blank" }
@@ -871,6 +1087,13 @@ class JvmJniNativeBridge private constructor() {
         @JvmStatic private external fun cellToLatLngNative(cell: Long): DoubleArray
         @JvmStatic private external fun cellToParentNative(cell: Long, resolution: Int): Long
         @JvmStatic private external fun gridDiskK1Native(cell: Long): LongArray
+        @JvmStatic private external fun cellsToFogInputsBatchNative(
+            cellIds: LongArray,
+            outRes7Parents: LongArray,
+            outRes8Parents: LongArray,
+            outLatDeg: DoubleArray,
+            outLonDeg: DoubleArray,
+        ): Int
         @JvmStatic private external fun zstdDecompressNative(src: ByteArray, maxOutputBytes: Int): ByteArray
         @JvmStatic private external fun trackToCellsNative(points: LongArray, resolution: Int, confirmedDescent: Boolean): LongArray
         @JvmStatic private external fun trackToCellsWithElevationNative(
@@ -1093,6 +1316,133 @@ class JvmJniNativeBridge private constructor() {
             )
         }
 
+        internal fun decodeFogUnionPayload(
+            outMeta: LongArray,
+            bytes: ByteArray?,
+        ): NativeFogUnionResult {
+            if (outMeta.size < FOG_UNION_META_LENGTH) {
+                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val status = TvFogStatus.fromCode(outMeta[0].toInt())
+            if (status != TvFogStatus.OK || bytes == null || bytes.size < 13) {
+                return NativeFogUnionResult(status = status)
+            }
+            var offset = 0
+            fun readU32Le(): Long {
+                val v = (bytes[offset].toLong() and 0xFFL) or
+                    ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+                    ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+                    ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+                offset += 4
+                return v
+            }
+            fun readI64Le(): Long {
+                var v = 0L
+                for (b in 0 until 8) {
+                    v = v or ((bytes[offset + b].toLong() and 0xFFL) shl (b * 8))
+                }
+                offset += 8
+                return v
+            }
+
+            val maskLen = readU32Le()
+            if (maskLen < 0L || maskLen > (bytes.size - offset - 9).toLong()) {
+                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val maskLenInt = maskLen.toInt()
+            val maskGeoJson = bytes.decodeToString(offset, offset + maskLenInt)
+            offset += maskLenInt
+
+            val frontierLen = readU32Le()
+            if (frontierLen < 0L || frontierLen > (bytes.size - offset - 5).toLong()) {
+                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val frontierLenInt = frontierLen.toInt()
+            val frontierGeoJson = bytes.decodeToString(offset, offset + frontierLenInt)
+            offset += frontierLenInt
+
+            val facetsLen = readU32Le()
+            if (facetsLen < 0L || facetsLen > (bytes.size - offset - 1).toLong()) {
+                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val facetsLenInt = facetsLen.toInt()
+            val facetsGeoJson = bytes.decodeToString(offset, offset + facetsLenInt)
+            offset += facetsLenInt
+
+            val hasRings = bytes[offset].toInt() and 0xFF
+            offset += 1
+
+            var coordsLatLon = DoubleArray(0)
+            var ringStarts = IntArray(0)
+            var ringCounts = IntArray(0)
+            var ringKinds = ByteArray(0)
+            var facetSegments = DoubleArray(0)
+
+            if (hasRings != 0) {
+                if (offset + 4 > bytes.size) return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                val pairCountLong = readU32Le()
+                if (pairCountLong < 0L || pairCountLong > (MAX_FOG_CELLS.toLong() * 16L)) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                val pairCount = pairCountLong.toInt()
+                val coordBytes = pairCount.toLong() * 16L
+                if (coordBytes > (bytes.size - offset - 4).toLong()) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                coordsLatLon = DoubleArray(pairCount * 2)
+                for (i in coordsLatLon.indices) {
+                    coordsLatLon[i] = Double.fromBits(readI64Le())
+                }
+
+                val ringCountLong = readU32Le()
+                if (ringCountLong < 0L || ringCountLong > MAX_FOG_CELLS.toLong()) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                val rCount = ringCountLong.toInt()
+                val ringMetaBytes = rCount.toLong() * 9L
+                if (ringMetaBytes > (bytes.size - offset - 4).toLong()) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                ringStarts = IntArray(rCount) { readU32Le().toInt() }
+                ringCounts = IntArray(rCount) { readU32Le().toInt() }
+                ringKinds = bytes.copyOfRange(offset, offset + rCount)
+                offset += rCount
+
+                val facetCountLong = readU32Le()
+                if (facetCountLong < 0L || facetCountLong > NativeFogUnionEngine.MAX_FACETS_CAP.toLong()) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                val fCount = facetCountLong.toInt()
+                val facetBytes = fCount.toLong() * 32L
+                if (facetBytes != (bytes.size - offset).toLong()) {
+                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                }
+                facetSegments = DoubleArray(fCount * 4)
+                for (i in facetSegments.indices) {
+                    facetSegments[i] = Double.fromBits(readI64Le())
+                }
+            } else if (offset != bytes.size) {
+                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+
+            return NativeFogUnionResult(
+                status = TvFogStatus.OK,
+                maskGeoJson = maskGeoJson,
+                frontierGeoJson = frontierGeoJson,
+                facetsGeoJson = facetsGeoJson,
+                ringCount = outMeta[1].toInt().coerceAtLeast(0),
+                totalCoordPairs = outMeta[2].toInt().coerceAtLeast(0),
+                facetSegmentCount = outMeta[3].toInt().coerceAtLeast(0),
+                resolvedLod = TvFogUnionLod.fromCode(outMeta[4].toInt()),
+                buildTimeUs = outMeta[5].coerceAtLeast(0L),
+                coordsLatLon = coordsLatLon,
+                ringStartIndices = ringStarts,
+                ringPointCounts = ringCounts,
+                ringKinds = ringKinds,
+                facetSegmentsLatLon = facetSegments,
+            )
+        }
+
         @JvmStatic
         private external fun fogPrepareSyncNative(
             handle: Long,
@@ -1130,6 +1480,59 @@ class JvmJniNativeBridge private constructor() {
             intOptions: IntArray,
             floatOptions: FloatArray,
             outMeta: IntArray,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun fogUnionCreateNative(defaultStyle: Int): Long
+
+        @JvmStatic
+        private external fun fogUnionDestroyNative(handle: Long)
+
+        @JvmStatic
+        private external fun fogUnionSetStyleNative(handle: Long, style: Int): Int
+
+        @JvmStatic
+        private external fun fogUnionSetMaxFacetsNative(handle: Long, maxFacets: Int): Int
+
+        @JvmStatic
+        private external fun fogUnionSetCellsNative(
+            handle: Long,
+            cellIds: LongArray,
+            res7Parents: LongArray,
+            res8Parents: LongArray,
+            latDeg: DoubleArray,
+            lonDeg: DoubleArray,
+        ): Int
+
+        @JvmStatic
+        private external fun fogUnionSetPrivacyCirclesNative(
+            handle: Long,
+            circlesLatLonRadius: DoubleArray,
+        ): Int
+
+        @JvmStatic
+        private external fun fogUnionBuildNative(
+            handle: Long,
+            minLat: Double,
+            maxLat: Double,
+            minLon: Double,
+            maxLon: Double,
+            zoom: Double,
+            lodOverride: Int,
+            includeRings: Boolean,
+            outMeta: LongArray,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun fogUnionBuildExactPolygonsNative(
+            handle: Long,
+            vertexLatsDeg: DoubleArray,
+            vertexLonsDeg: DoubleArray,
+            cellVertexOffsets: IntArray,
+            cellCount: Int,
+            viewportOpt: DoubleArray?,
+            includeRings: Boolean,
+            outMeta: LongArray,
         ): ByteArray?
     }
 }

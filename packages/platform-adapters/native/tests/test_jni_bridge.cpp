@@ -74,6 +74,28 @@ JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativ
     JNIEnv*, jclass, jint, jint, jint);
 JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildDemReliefV2Native(
     JNIEnv*, jclass, jdoubleArray, jshortArray, jdoubleArray, jintArray, jfloatArray, jintArray);
+JNIEXPORT jdoubleArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToLatLngNative(
+    JNIEnv*, jclass, jlong);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToParentNative(
+    JNIEnv*, jclass, jlong, jint);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+    JNIEnv*, jclass, jlongArray, jlongArray, jlongArray, jdoubleArray, jdoubleArray);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionCreateNative(
+    JNIEnv*, jclass, jint);
+JNIEXPORT void JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionDestroyNative(
+    JNIEnv*, jclass, jlong);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetStyleNative(
+    JNIEnv*, jclass, jlong, jint);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetMaxFacetsNative(
+    JNIEnv*, jclass, jlong, jint);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetCellsNative(
+    JNIEnv*, jclass, jlong, jlongArray, jlongArray, jlongArray, jdoubleArray, jdoubleArray);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+    JNIEnv*, jclass, jlong, jdoubleArray);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
+    JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jint, jboolean, jlongArray);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPolygonsNative(
+    JNIEnv*, jclass, jlong, jdoubleArray, jdoubleArray, jintArray, jint, jdoubleArray, jboolean, jlongArray);
 }
 
 namespace {
@@ -1287,6 +1309,294 @@ int run_jni_tests() {
         jni.release_ref(reinterpret_cast<jobject>(dem_iopts));
         jni.release_ref(reinterpret_cast<jobject>(dem_fopts));
         jni.release_ref(reinterpret_cast<jobject>(dem_meta));
+    }
+
+    // 15. v2.2.0 Batch H3 Resolver (12,000 cells parity + empty/invalid/short-array guards)
+    {
+        // Null & short output array guards must throw IAE
+        MockObj* one_id = jni.alloc(MockObjKind::LongArray);
+        one_id->longs = {moscow_cell};
+        MockObj* empty_long = jni.alloc(MockObjKind::LongArray);
+        MockObj* one_dbl = jni.alloc(MockObjKind::DoubleArray);
+        one_dbl->doubles.assign(1u, 0.0);
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+                env, nullptr, nullptr,
+                reinterpret_cast<jlongArray>(one_id),
+                reinterpret_cast<jlongArray>(one_id),
+                reinterpret_cast<jdoubleArray>(one_dbl),
+                reinterpret_cast<jdoubleArray>(one_dbl)) == TV_REC_ERR_INVALID_ARG &&
+                jni.exception_pending,
+            "null cellIds throws IAE"
+        );
+        jni.clear_exception();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+                env, nullptr,
+                reinterpret_cast<jlongArray>(one_id),
+                reinterpret_cast<jlongArray>(empty_long),
+                reinterpret_cast<jlongArray>(one_id),
+                reinterpret_cast<jdoubleArray>(one_dbl),
+                reinterpret_cast<jdoubleArray>(one_dbl)) == TV_REC_ERR_INVALID_ARG &&
+                jni.exception_pending,
+            "undersized outRes7Parents throws IAE"
+        );
+        jni.clear_exception();
+
+        // Empty batch succeeds cleanly with 0 work
+        MockObj* empty_dbl = jni.alloc(MockObjKind::DoubleArray);
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+                env, nullptr,
+                reinterpret_cast<jlongArray>(empty_long),
+                reinterpret_cast<jlongArray>(empty_long),
+                reinterpret_cast<jlongArray>(empty_long),
+                reinterpret_cast<jdoubleArray>(empty_dbl),
+                reinterpret_cast<jdoubleArray>(empty_dbl)) == TV_REC_OK &&
+                !jni.exception_pending,
+            "empty batch H3 succeeds"
+        );
+
+        // Invalid H3 cell returns TV_REC_ERR_INVALID_ARG cleanly without aborting
+        one_id->longs = {0LL};
+        MockObj* out_r7_one = jni.alloc(MockObjKind::LongArray);
+        out_r7_one->longs.assign(1u, 0);
+        MockObj* out_r8_one = jni.alloc(MockObjKind::LongArray);
+        out_r8_one->longs.assign(1u, 0);
+        MockObj* out_lat_one = jni.alloc(MockObjKind::DoubleArray);
+        out_lat_one->doubles.assign(1u, 0.0);
+        MockObj* out_lon_one = jni.alloc(MockObjKind::DoubleArray);
+        out_lon_one->doubles.assign(1u, 0.0);
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+                env, nullptr,
+                reinterpret_cast<jlongArray>(one_id),
+                reinterpret_cast<jlongArray>(out_r7_one),
+                reinterpret_cast<jlongArray>(out_r8_one),
+                reinterpret_cast<jdoubleArray>(out_lat_one),
+                reinterpret_cast<jdoubleArray>(out_lon_one)) == TV_REC_ERR_INVALID_ARG &&
+                !jni.exception_pending,
+            "invalid H3 cell returns TV_REC_ERR_INVALID_ARG"
+        );
+
+        // 12,000 H3 Res 10 cells batch resolution + 1:1 parity against single-cell H3 calls
+        constexpr size_t kScaleCount = 12000u;
+        MockObj* batch_ids = jni.alloc(MockObjKind::LongArray);
+        batch_ids->longs.resize(kScaleCount);
+        for (size_t i = 0u; i < kScaleCount; ++i) {
+            const size_t row_idx = i / 120u;
+            const size_t col_idx = i % 120u;
+            const double lat = 55.60 + static_cast<double>(row_idx) * 0.0022;
+            const double lon = 37.40 + static_cast<double>(col_idx) * 0.0035;
+            uint64_t cid = 0u;
+            CHECK(tv_rec_lat_lng_to_cell(lat, lon, 10, &cid) == TV_REC_OK, "seed 12k H3 cells");
+            batch_ids->longs[i] = static_cast<jlong>(cid);
+        }
+        MockObj* batch_r7 = jni.alloc(MockObjKind::LongArray);
+        batch_r7->longs.assign(kScaleCount, 0);
+        MockObj* batch_r8 = jni.alloc(MockObjKind::LongArray);
+        batch_r8->longs.assign(kScaleCount, 0);
+        MockObj* batch_lat = jni.alloc(MockObjKind::DoubleArray);
+        batch_lat->doubles.assign(kScaleCount, 0.0);
+        MockObj* batch_lon = jni.alloc(MockObjKind::DoubleArray);
+        batch_lon->doubles.assign(kScaleCount, 0.0);
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+                env, nullptr,
+                reinterpret_cast<jlongArray>(batch_ids),
+                reinterpret_cast<jlongArray>(batch_r7),
+                reinterpret_cast<jlongArray>(batch_r8),
+                reinterpret_cast<jdoubleArray>(batch_lat),
+                reinterpret_cast<jdoubleArray>(batch_lon)) == TV_REC_OK &&
+                !jni.exception_pending,
+            "12k batch H3 resolution succeeds"
+        );
+
+        for (size_t idx : {size_t{0}, size_t{17}, size_t{1024}, size_t{6789}, kScaleCount - 1u}) {
+            const jlong cell = batch_ids->longs[idx];
+            const jlong expected_r7 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToParentNative(
+                env, nullptr, cell, 7);
+            const jlong expected_r8 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToParentNative(
+                env, nullptr, cell, 8);
+            jdoubleArray expected_center = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToLatLngNative(
+                env, nullptr, cell);
+            CHECK(expected_center != nullptr && !jni.exception_pending, "single cellToLatLng");
+            const auto& c_pair = reinterpret_cast<MockObj*>(expected_center)->doubles;
+            CHECK(batch_r7->longs[idx] == expected_r7, "batch res7 matches single cellToParent(7)");
+            CHECK(batch_r8->longs[idx] == expected_r8, "batch res8 matches single cellToParent(8)");
+            CHECK(std::abs(batch_lat->doubles[idx] - c_pair[0]) < 1e-12, "batch lat matches single cellToLatLng");
+            CHECK(std::abs(batch_lon->doubles[idx] - c_pair[1]) < 1e-12, "batch lon matches single cellToLatLng");
+            jni.release_ref(expected_center);
+        }
+
+        // 16. v2.2.0 Sharp-Hex Fog Union Engine (SHARP_HEX default, exact polygons, Zoom-LOD, privacy circles, double-close)
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionCreateNative(env, nullptr, 99) == 0 &&
+                jni.exception_pending,
+            "invalid fogUnion style throws IAE"
+        );
+        jni.clear_exception();
+
+        const jlong union_h = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionCreateNative(
+            env, nullptr, static_cast<jint>(TV_FOG_UNION_STYLE_SHARP_HEX));
+        CHECK(union_h > 0 && !jni.exception_pending, "fogUnionCreateNative SHARP_HEX");
+
+        // Exact sharp-hex polygons: 2 adjacent hexagons sharing 1 interior edge -> 1 outer ring (10 vertices -> 11 closed pairs, 0 Chaikin!) + 1 interior facet
+        MockObj* ex_lats = jni.alloc(MockObjKind::DoubleArray);
+        MockObj* ex_lons = jni.alloc(MockObjKind::DoubleArray);
+        // Hex A (CCW): (55.750, 37.600) -> 6 vertices; Hex B shares edge (55.751, 37.602) - (55.752, 37.601)
+        ex_lats->doubles = {
+            55.7500, 55.7500, 55.7510, 55.7520, 55.7520, 55.7510,
+            55.7510, 55.7520, 55.7530, 55.7530, 55.7520, 55.7510,
+        };
+        ex_lons->doubles = {
+            37.6000, 37.6010, 37.6020, 37.6010, 37.6000, 37.5990,
+            37.6020, 37.6010, 37.6020, 37.6030, 37.6040, 37.6030,
+        };
+        MockObj* ex_offs = jni.alloc(MockObjKind::IntArray);
+        ex_offs->ints = {0, 6, 12};
+        MockObj* u_meta = jni.alloc(MockObjKind::LongArray);
+        u_meta->longs.assign(6u, 0);
+
+        // Forged out-of-bounds offset must throw IAE before reading past ex_lats
+        MockObj* bad_offs = jni.alloc(MockObjKind::IntArray);
+        bad_offs->ints = {0, 6, 999};
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPolygonsNative(
+                env, nullptr, union_h,
+                reinterpret_cast<jdoubleArray>(ex_lats),
+                reinterpret_cast<jdoubleArray>(ex_lons),
+                reinterpret_cast<jintArray>(bad_offs),
+                2, nullptr, JNI_TRUE,
+                reinterpret_cast<jlongArray>(u_meta)) == nullptr &&
+                jni.exception_pending,
+            "forged cell_vertex_offsets out-of-bounds throws IAE"
+        );
+        jni.clear_exception();
+        jni.release_ref(reinterpret_cast<jobject>(bad_offs));
+
+        jbyteArray exact_payload = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPolygonsNative(
+            env, nullptr, union_h,
+            reinterpret_cast<jdoubleArray>(ex_lats),
+            reinterpret_cast<jdoubleArray>(ex_lons),
+            reinterpret_cast<jintArray>(ex_offs),
+            2, nullptr, JNI_TRUE,
+            reinterpret_cast<jlongArray>(u_meta));
+        CHECK(exact_payload != nullptr && !jni.exception_pending, "fogUnionBuildExactPolygonsNative succeeds");
+        CHECK(u_meta->longs[0] == TV_FOG_OK, "exact polygon status OK");
+        CHECK(u_meta->longs[1] == 1, "2 adjacent sharp hexes merge into ring_count == 1");
+        CHECK(u_meta->longs[2] == 11, "exact sharp hex union has 10 vertices (11 closed pairs, 0 Chaikin)");
+        CHECK(u_meta->longs[3] == 1, "shared edge emitted as 1 interior facet");
+        jni.release_ref(exact_payload);
+
+        // Session-based setCells (using 7-cell k=1 adjacent cluster in SHARP_HEX default style) -> ring_count == 1, 0 Chaikin
+        jlongArray k1_disk = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gridDiskK1Native(
+            env, nullptr, moscow_cell);
+        CHECK(k1_disk != nullptr, "k1_disk for sharp hex cluster");
+        const auto k1_len = static_cast<size_t>(reinterpret_cast<MockObj*>(k1_disk)->longs.size());
+        CHECK(k1_len == 7u, "7 adjacent H3 cells");
+        MockObj* k1_r7 = jni.alloc(MockObjKind::LongArray);
+        k1_r7->longs.assign(k1_len, 0);
+        MockObj* k1_r8 = jni.alloc(MockObjKind::LongArray);
+        k1_r8->longs.assign(k1_len, 0);
+        MockObj* k1_lat = jni.alloc(MockObjKind::DoubleArray);
+        k1_lat->doubles.assign(k1_len, 0.0);
+        MockObj* k1_lon = jni.alloc(MockObjKind::DoubleArray);
+        k1_lon->doubles.assign(k1_len, 0.0);
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+                env, nullptr, k1_disk,
+                reinterpret_cast<jlongArray>(k1_r7),
+                reinterpret_cast<jlongArray>(k1_r8),
+                reinterpret_cast<jdoubleArray>(k1_lat),
+                reinterpret_cast<jdoubleArray>(k1_lon)) == TV_REC_OK,
+            "resolve k1_disk batch"
+        );
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetCellsNative(
+                env, nullptr, union_h, k1_disk,
+                reinterpret_cast<jlongArray>(k1_r7),
+                reinterpret_cast<jlongArray>(k1_r8),
+                reinterpret_cast<jdoubleArray>(k1_lat),
+                reinterpret_cast<jdoubleArray>(k1_lon)) == TV_FOG_OK,
+            "fogUnionSetCellsNative k1_disk"
+        );
+
+        // Zoom-LOD progression: z=7.0 -> RES7, z=9.5 -> RES8, z=14.0 -> RES10
+        jbyteArray lod7_out = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
+            env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 7.0,
+            static_cast<jint>(TV_FOG_UNION_LOD_AUTO), JNI_FALSE,
+            reinterpret_cast<jlongArray>(u_meta));
+        CHECK(lod7_out != nullptr && u_meta->longs[4] == TV_FOG_UNION_LOD_RES7, "z=7.0 resolves RES7");
+        jni.release_ref(lod7_out);
+
+        jbyteArray lod8_out = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
+            env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 9.5,
+            static_cast<jint>(TV_FOG_UNION_LOD_AUTO), JNI_FALSE,
+            reinterpret_cast<jlongArray>(u_meta));
+        CHECK(lod8_out != nullptr && u_meta->longs[4] == TV_FOG_UNION_LOD_RES8, "z=9.5 resolves RES8");
+        jni.release_ref(lod8_out);
+
+        jbyteArray lod10_out = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
+            env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 14.0,
+            static_cast<jint>(TV_FOG_UNION_LOD_AUTO), JNI_TRUE,
+            reinterpret_cast<jlongArray>(u_meta));
+        CHECK(lod10_out != nullptr && u_meta->longs[4] == TV_FOG_UNION_LOD_RES10, "z=14.0 resolves RES10");
+        CHECK(u_meta->longs[1] == 1, "7-cell k1 cluster produces ring_count == 1 in SHARP_HEX");
+        CHECK(u_meta->longs[3] >= 6, "SHARP_HEX emits interior shared hex facets (0 in Chaikin mode)");
+        jni.release_ref(lod10_out);
+
+        // Privacy circle exclusion: 800m circle around Moscow cell masks the entire k=1 cluster -> ring_count == 0
+        MockObj* priv_circles = jni.alloc(MockObjKind::DoubleArray);
+        priv_circles->doubles = {55.7539, 37.6208, 800.0};
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                env, nullptr, union_h, reinterpret_cast<jdoubleArray>(priv_circles)) == TV_FOG_OK,
+            "fogUnionSetPrivacyCirclesNative succeeds"
+        );
+        jbyteArray masked_out = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
+            env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 14.0,
+            static_cast<jint>(TV_FOG_UNION_LOD_AUTO), JNI_FALSE,
+            reinterpret_cast<jlongArray>(u_meta));
+        CHECK(masked_out != nullptr && u_meta->longs[1] == 0, "privacy circle masks cluster -> ring_count == 0");
+        jni.release_ref(masked_out);
+
+        // Double-destroy safety + stale handle returns ERR_INVALID_ARG cleanly
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionDestroyNative(env, nullptr, union_h);
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionDestroyNative(env, nullptr, union_h);
+        jbyteArray after_close = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
+            env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 14.0,
+            static_cast<jint>(TV_FOG_UNION_LOD_AUTO), JNI_FALSE,
+            reinterpret_cast<jlongArray>(u_meta));
+        CHECK(after_close == nullptr && !jni.exception_pending && u_meta->longs[0] == TV_FOG_ERR_INVALID_ARG,
+              "build after destroy returns ERR_INVALID_ARG cleanly");
+
+        jni.release_ref(reinterpret_cast<jobject>(priv_circles));
+        jni.release_ref(k1_disk);
+        jni.release_ref(reinterpret_cast<jobject>(k1_r7));
+        jni.release_ref(reinterpret_cast<jobject>(k1_r8));
+        jni.release_ref(reinterpret_cast<jobject>(k1_lat));
+        jni.release_ref(reinterpret_cast<jobject>(k1_lon));
+        jni.release_ref(reinterpret_cast<jobject>(ex_lats));
+        jni.release_ref(reinterpret_cast<jobject>(ex_lons));
+        jni.release_ref(reinterpret_cast<jobject>(ex_offs));
+        jni.release_ref(reinterpret_cast<jobject>(u_meta));
+        jni.release_ref(reinterpret_cast<jobject>(batch_ids));
+        jni.release_ref(reinterpret_cast<jobject>(batch_r7));
+        jni.release_ref(reinterpret_cast<jobject>(batch_r8));
+        jni.release_ref(reinterpret_cast<jobject>(batch_lat));
+        jni.release_ref(reinterpret_cast<jobject>(batch_lon));
+        jni.release_ref(reinterpret_cast<jobject>(out_r7_one));
+        jni.release_ref(reinterpret_cast<jobject>(out_r8_one));
+        jni.release_ref(reinterpret_cast<jobject>(out_lat_one));
+        jni.release_ref(reinterpret_cast<jobject>(out_lon_one));
+        jni.release_ref(reinterpret_cast<jobject>(empty_dbl));
+        jni.release_ref(reinterpret_cast<jobject>(one_dbl));
+        jni.release_ref(reinterpret_cast<jobject>(empty_long));
+        jni.release_ref(reinterpret_cast<jobject>(one_id));
     }
 
     // 15. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers

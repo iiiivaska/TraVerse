@@ -324,6 +324,10 @@ void destroy_fog_raw(tv_fog_prep_t* f) noexcept {
     tv_fog_prep_destroy(f);
 }
 
+void destroy_fog_union_raw(tv_fog_union_t* u) noexcept {
+    tv_fog_union_destroy(u);
+}
+
 HandleRegistry<tv_rec_wal_t, close_wal_raw>& wal_registry() {
     static HandleRegistry<tv_rec_wal_t, close_wal_raw> instance;
     return instance;
@@ -336,6 +340,11 @@ HandleRegistry<tv_route_actor_t, close_actor_raw>& actor_registry() {
 
 HandleRegistry<tv_fog_prep_t, destroy_fog_raw>& fog_registry() {
     static HandleRegistry<tv_fog_prep_t, destroy_fog_raw> instance;
+    return instance;
+}
+
+HandleRegistry<tv_fog_union_t, destroy_fog_union_raw>& fog_union_registry() {
+    static HandleRegistry<tv_fog_union_t, destroy_fog_union_raw> instance;
     return instance;
 }
 
@@ -544,6 +553,88 @@ void append_le_u32(std::vector<uint8_t>& out, uint32_t v) {
 void append_le_u64(std::vector<uint8_t>& out, uint64_t v) {
     append_le_u32(out, static_cast<uint32_t>(v & 0xFFFFFFFFu));
     append_le_u32(out, static_cast<uint32_t>((v >> 32u) & 0xFFFFFFFFu));
+}
+
+bool build_fog_union_payload_bytes(
+    const tv_fog_union_view_t& view,
+    const tv_fog_union_facets_view_t& facets,
+    bool include_rings,
+    std::vector<uint8_t>& out_payload
+) {
+    out_payload.clear();
+    const size_t mask_len = (view.mask_geojson_utf8 != nullptr) ? view.mask_geojson_len : 0u;
+    const size_t frontier_len = (view.frontier_geojson_utf8 != nullptr) ? view.frontier_geojson_len : 0u;
+    const size_t facets_len = (facets.facets_geojson_utf8 != nullptr) ? facets.facets_geojson_len : 0u;
+
+    constexpr size_t kBaseHeaderBytes = 13u;
+    const size_t max_jsize = static_cast<size_t>(std::numeric_limits<jsize>::max());
+    if (mask_len > max_jsize - kBaseHeaderBytes ||
+        frontier_len > max_jsize - kBaseHeaderBytes - mask_len ||
+        facets_len > max_jsize - kBaseHeaderBytes - mask_len - frontier_len) {
+        return false;
+    }
+
+    size_t total_bytes = kBaseHeaderBytes + mask_len + frontier_len + facets_len;
+    const size_t pair_count =
+        (include_rings && view.coords_lat_lon != nullptr) ? static_cast<size_t>(view.total_coord_pairs) : 0u;
+    const size_t ring_count =
+        (include_rings && view.ring_start_indices != nullptr && view.ring_point_counts != nullptr && view.ring_kinds != nullptr)
+            ? static_cast<size_t>(view.ring_count)
+            : 0u;
+    const size_t facet_seg_count =
+        (include_rings && facets.facet_segments_lat_lon != nullptr)
+            ? static_cast<size_t>(facets.facet_segment_count)
+            : 0u;
+
+    if (include_rings) {
+        const size_t ring_extra = 12u + pair_count * 16u + ring_count * 9u + facet_seg_count * 32u;
+        if (ring_extra > max_jsize - total_bytes) {
+            return false;
+        }
+        total_bytes += ring_extra;
+    }
+
+    out_payload.reserve(total_bytes);
+    append_le_u32(out_payload, static_cast<uint32_t>(mask_len));
+    if (mask_len > 0u) {
+        const auto* p = reinterpret_cast<const uint8_t*>(view.mask_geojson_utf8);
+        out_payload.insert(out_payload.end(), p, p + mask_len);
+    }
+    append_le_u32(out_payload, static_cast<uint32_t>(frontier_len));
+    if (frontier_len > 0u) {
+        const auto* p = reinterpret_cast<const uint8_t*>(view.frontier_geojson_utf8);
+        out_payload.insert(out_payload.end(), p, p + frontier_len);
+    }
+    append_le_u32(out_payload, static_cast<uint32_t>(facets_len));
+    if (facets_len > 0u) {
+        const auto* p = reinterpret_cast<const uint8_t*>(facets.facets_geojson_utf8);
+        out_payload.insert(out_payload.end(), p, p + facets_len);
+    }
+    out_payload.push_back(include_rings ? 1u : 0u);
+
+    if (include_rings) {
+        append_le_u32(out_payload, static_cast<uint32_t>(pair_count));
+        const size_t coord_doubles = pair_count * 2u;
+        for (size_t i = 0u; i < coord_doubles; ++i) {
+            append_le_u64(out_payload, std::bit_cast<uint64_t>(view.coords_lat_lon[i]));
+        }
+        append_le_u32(out_payload, static_cast<uint32_t>(ring_count));
+        for (size_t i = 0u; i < ring_count; ++i) {
+            append_le_u32(out_payload, view.ring_start_indices[i]);
+        }
+        for (size_t i = 0u; i < ring_count; ++i) {
+            append_le_u32(out_payload, view.ring_point_counts[i]);
+        }
+        if (ring_count > 0u) {
+            out_payload.insert(out_payload.end(), view.ring_kinds, view.ring_kinds + ring_count);
+        }
+        append_le_u32(out_payload, static_cast<uint32_t>(facet_seg_count));
+        const size_t facet_doubles = facet_seg_count * 4u;
+        for (size_t i = 0u; i < facet_doubles; ++i) {
+            append_le_u64(out_payload, std::bit_cast<uint64_t>(facets.facet_segments_lat_lon[i]));
+        }
+    }
+    return true;
 }
 
 size_t bounded_cstr_len(const char* s, size_t max_len) noexcept {
@@ -971,6 +1062,93 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gridDiskK1Native(
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "gridDiskK1 allocation failed");
         return nullptr;
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellsToFogInputsBatchNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlongArray cell_ids,
+    jlongArray out_res7_parents,
+    jlongArray out_res8_parents,
+    jdoubleArray out_lat_deg,
+    jdoubleArray out_lon_deg
+) {
+    try {
+        if (env == nullptr || cell_ids == nullptr || out_res7_parents == nullptr ||
+            out_res8_parents == nullptr || out_lat_deg == nullptr || out_lon_deg == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Batch H3 arrays must not be null");
+            return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        }
+
+        const jsize count = env->GetArrayLength(cell_ids);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        const jsize r7_len = env->GetArrayLength(out_res7_parents);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        const jsize r8_len = env->GetArrayLength(out_res8_parents);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        const jsize lat_len = env->GetArrayLength(out_lat_deg);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        const jsize lon_len = env->GetArrayLength(out_lon_deg);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+
+        if (count < 0 || count > kMaxFogCells ||
+            r7_len < count || r8_len < count || lat_len < count || lon_len < count) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Batch H3 array lengths out of bounds");
+            return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        }
+        if (count == 0) {
+            return static_cast<jint>(TV_REC_OK);
+        }
+
+        const auto n = static_cast<size_t>(count);
+        std::vector<jlong> raw_ids(n);
+        env->GetLongArrayRegion(cell_ids, 0, count, raw_ids.data());
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+
+        std::vector<uint64_t> u64_ids(n);
+        for (size_t i = 0u; i < n; ++i) {
+            u64_ids[i] = static_cast<uint64_t>(raw_ids[i]);
+        }
+
+        std::vector<tv_rec_fog_cell_resolved_t> resolved(n);
+        const tv_rec_status_t st = tv_rec_cells_to_fog_inputs_batch(
+            u64_ids.data(),
+            n,
+            resolved.data()
+        );
+        if (st != TV_REC_OK) {
+            return static_cast<jint>(st);
+        }
+
+        std::vector<jlong> res7(n);
+        std::vector<jlong> res8(n);
+        std::vector<jdouble> lats(n);
+        std::vector<jdouble> lons(n);
+        for (size_t i = 0u; i < n; ++i) {
+            res7[i] = static_cast<jlong>(resolved[i].res7_parent);
+            res8[i] = static_cast<jlong>(resolved[i].res8_parent);
+            lats[i] = resolved[i].center_lat;
+            lons[i] = resolved[i].center_lon;
+        }
+
+        env->SetLongArrayRegion(out_res7_parents, 0, count, res7.data());
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        env->SetLongArrayRegion(out_res8_parents, 0, count, res8.data());
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        env->SetDoubleArrayRegion(out_lat_deg, 0, count, lats.data());
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+        env->SetDoubleArrayRegion(out_lon_deg, 0, count, lons.data());
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
+
+        return static_cast<jint>(TV_REC_OK);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Batch H3 allocation failed");
+        return static_cast<jint>(TV_REC_ERR_OUT_OF_MEMORY);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native batch H3 failure");
+        return static_cast<jint>(TV_REC_ERR_INVALID_ARG);
     }
 }
 
@@ -2458,6 +2636,523 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildDemReliefV2Na
         return nullptr;
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Native DEM relief v2 build failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionCreateNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jint default_style
+) {
+    try {
+        if (default_style < 0 || default_style > static_cast<jint>(TV_FOG_UNION_STYLE_SHARP_HEX)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog union style");
+            return 0;
+        }
+        tv_fog_union_t* raw = nullptr;
+        if (tv_fog_union_create(&raw) != TV_FOG_OK || raw == nullptr) {
+            return 0;
+        }
+        // INVARIANT: enforce caller-requested style immediately (default TV_FOG_UNION_STYLE_SHARP_HEX = 1, 0 Chaikin).
+        if (tv_fog_union_set_style(raw, static_cast<uint32_t>(default_style)) != TV_FOG_OK) {
+            tv_fog_union_destroy(raw);
+            return 0;
+        }
+        return fog_union_registry().insert(raw);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native fog union create failure");
+        return 0;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionDestroyNative(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong handle
+) {
+    try {
+        (void)fog_union_registry().erase_and_close(handle);
+    } catch (...) {
+        return;
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetStyleNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jint style
+) {
+    try {
+        if (style < 0 || style > static_cast<jint>(TV_FOG_UNION_STYLE_SHARP_HEX)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog union style");
+            return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        }
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        return static_cast<jint>(tv_fog_union_set_style(entry->raw, static_cast<uint32_t>(style)));
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native fog union set style failure");
+        return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetMaxFacetsNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jint max_facets
+) {
+    try {
+        constexpr jint kMaxFacetsCap = 200000;
+        if (max_facets < 0 || max_facets > kMaxFacetsCap) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog union maxFacets out of bounds");
+            return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        }
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        return static_cast<jint>(tv_fog_union_set_max_facets(entry->raw, static_cast<uint32_t>(max_facets)));
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native fog union set max facets failure");
+        return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetCellsNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jlongArray cell_ids,
+    jlongArray res7_parents,
+    jlongArray res8_parents,
+    jdoubleArray lat_deg,
+    jdoubleArray lon_deg
+) {
+    try {
+        if (env == nullptr || cell_ids == nullptr || res7_parents == nullptr ||
+            res8_parents == nullptr || lat_deg == nullptr || lon_deg == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog union cell arrays must not be null");
+            return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        }
+        const jsize count = env->GetArrayLength(cell_ids);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        const jsize r7_len = env->GetArrayLength(res7_parents);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        const jsize r8_len = env->GetArrayLength(res8_parents);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        const jsize lat_len = env->GetArrayLength(lat_deg);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        const jsize lon_len = env->GetArrayLength(lon_deg);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+
+        if (count < 0 || count > kMaxFogCells ||
+            r7_len != count || r8_len != count || lat_len != count || lon_len != count) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog union cell array lengths out of bounds");
+            return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        }
+
+        const auto n = static_cast<size_t>(count);
+        std::vector<tv_fog_union_cell_t> native_cells(n);
+        if (n > 0u) {
+            std::vector<jlong> ids(n);
+            std::vector<jlong> r7(n);
+            std::vector<jlong> r8(n);
+            std::vector<jdouble> lats(n);
+            std::vector<jdouble> lons(n);
+
+            env->GetLongArrayRegion(cell_ids, 0, count, ids.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+            env->GetLongArrayRegion(res7_parents, 0, count, r7.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+            env->GetLongArrayRegion(res8_parents, 0, count, r8.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+            env->GetDoubleArrayRegion(lat_deg, 0, count, lats.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+            env->GetDoubleArrayRegion(lon_deg, 0, count, lons.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+
+            for (size_t i = 0u; i < n; ++i) {
+                if (!is_valid_lat_lon(lats[i], lons[i])) {
+                    throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog union cell coordinate");
+                    return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+                }
+                tv_fog_union_cell_t c{};
+                c.cell_id = static_cast<uint64_t>(ids[i]);
+                c.res7_parent = static_cast<uint64_t>(r7[i]);
+                c.res8_parent = static_cast<uint64_t>(r8[i]);
+                c.lat_deg = lats[i];
+                c.lon_deg = lons[i];
+                native_cells[i] = c;
+            }
+        }
+
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        return static_cast<jint>(tv_fog_union_set_cells(
+            entry->raw,
+            native_cells.empty() ? nullptr : native_cells.data(),
+            native_cells.size()
+        ));
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog union cells allocation failed");
+        return static_cast<jint>(TV_FOG_ERR_OUT_OF_MEMORY);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native fog union set cells failure");
+        return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray circles_lat_lon_radius
+) {
+    try {
+        if (env == nullptr || circles_lat_lon_radius == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Privacy circle array must not be null");
+            return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        }
+        const jsize len = env->GetArrayLength(circles_lat_lon_radius);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        if (len < 0 || (len % 3) != 0 || (len / 3) > kMaxCircles) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Privacy circle array length out of bounds");
+            return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        }
+
+        const auto circle_count = static_cast<size_t>(len / 3);
+        std::vector<tv_fog_privacy_circle_t> circles(circle_count);
+        if (circle_count > 0u) {
+            std::vector<jdouble> raw(static_cast<size_t>(len));
+            env->GetDoubleArrayRegion(circles_lat_lon_radius, 0, len, raw.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+
+            for (size_t i = 0u; i < circle_count; ++i) {
+                const double lat = raw[i * 3u];
+                const double lon = raw[i * 3u + 1u];
+                const double radius = raw[i * 3u + 2u];
+                if (!is_valid_lat_lon(lat, lon) || !std::isfinite(radius) || radius <= 0.0) {
+                    throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog union privacy circle");
+                    return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+                }
+                circles[i] = tv_fog_privacy_circle_t{lat, lon, radius};
+            }
+        }
+
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        return static_cast<jint>(tv_fog_union_set_privacy_circles(
+            entry->raw,
+            circles.empty() ? nullptr : circles.data(),
+            circles.size()
+        ));
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog union privacy circles allocation failed");
+        return static_cast<jint>(TV_FOG_ERR_OUT_OF_MEMORY);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native fog union privacy circles failure");
+        return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdouble min_lat,
+    jdouble max_lat,
+    jdouble min_lon,
+    jdouble max_lon,
+    jdouble zoom,
+    jint lod_override,
+    jboolean include_rings,
+    jlongArray out_meta
+) {
+    try {
+        constexpr jsize kMetaLen = 6;
+        if (env == nullptr || out_meta == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog union outMeta must not be null");
+            return nullptr;
+        }
+        const jsize meta_len = env->GetArrayLength(out_meta);
+        if (env->ExceptionCheck()) return nullptr;
+        if (meta_len < kMetaLen ||
+            !is_valid_lat_lon(min_lat, min_lon) || !is_valid_lat_lon(max_lat, max_lon) ||
+            min_lat > max_lat ||
+            !std::isfinite(zoom) || zoom < 0.0 || zoom > 24.0 ||
+            lod_override < 0 || lod_override > static_cast<jint>(TV_FOG_UNION_LOD_RES10)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog union query parameters");
+            return nullptr;
+        }
+
+        jlong meta[kMetaLen] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, 0};
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) {
+            env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+            return nullptr;
+        }
+
+        std::vector<uint8_t> payload;
+        bool payload_ok = false;
+        tv_fog_status_t st = TV_FOG_ERR_INVALID_ARG;
+        {
+            std::lock_guard<std::mutex> lock(entry->op_mu);
+            if (entry->raw != nullptr) {
+                tv_fog_union_query_t q{};
+                q.min_lat = min_lat;
+                q.max_lat = max_lat;
+                q.min_lon = min_lon;
+                q.max_lon = max_lon;
+                q.zoom = zoom;
+                q.lod_override = static_cast<uint32_t>(lod_override);
+                q.emit_geojson = 1u;
+
+                tv_fog_union_view_t view{};
+                st = tv_fog_union_build(entry->raw, &q, &view);
+                tv_fog_union_facets_view_t facets{};
+                if (st == TV_FOG_OK) {
+                    (void)tv_fog_union_get_facets(entry->raw, &facets);
+                    payload_ok = build_fog_union_payload_bytes(
+                        view,
+                        facets,
+                        include_rings == JNI_TRUE,
+                        payload
+                    );
+                }
+                meta[0] = static_cast<jlong>(st);
+                meta[1] = static_cast<jlong>(view.ring_count);
+                meta[2] = static_cast<jlong>(view.total_coord_pairs);
+                meta[3] = static_cast<jlong>(facets.facet_segment_count);
+                meta[4] = static_cast<jlong>(view.resolved_lod);
+                meta[5] = static_cast<jlong>(view.build_time_us);
+            }
+        }
+
+        env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+        if (env->ExceptionCheck() || st != TV_FOG_OK) {
+            return nullptr;
+        }
+        if (!payload_ok) {
+            throw_java_exception(env, "java/lang/IllegalStateException", "Fog union payload size overflow");
+            return nullptr;
+        }
+
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(payload.size()));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (!payload.empty()) {
+            env->SetByteArrayRegion(
+                out,
+                0,
+                static_cast<jsize>(payload.size()),
+                reinterpret_cast<const jbyte*>(payload.data())
+            );
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native fog union build allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native fog union build failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPolygonsNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray vertex_lats_deg,
+    jdoubleArray vertex_lons_deg,
+    jintArray cell_vertex_offsets,
+    jint cell_count,
+    jdoubleArray viewport_opt,
+    jboolean include_rings,
+    jlongArray out_meta
+) {
+    try {
+        constexpr jsize kMetaLen = 6;
+        constexpr size_t kMaxTotalVertices = static_cast<size_t>(kMaxFogCells) * 16u;
+        if (env == nullptr || vertex_lats_deg == nullptr || vertex_lons_deg == nullptr ||
+            cell_vertex_offsets == nullptr || out_meta == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Exact polygon arrays must not be null");
+            return nullptr;
+        }
+        const jsize lats_len = env->GetArrayLength(vertex_lats_deg);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize lons_len = env->GetArrayLength(vertex_lons_deg);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize offsets_len = env->GetArrayLength(cell_vertex_offsets);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize meta_len = env->GetArrayLength(out_meta);
+        if (env->ExceptionCheck()) return nullptr;
+
+        if (cell_count < 0 || cell_count > kMaxFogCells ||
+            lats_len < 0 || lats_len != lons_len ||
+            static_cast<size_t>(lats_len) > kMaxTotalVertices ||
+            offsets_len < cell_count + 1 || meta_len < kMetaLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Exact polygon array lengths out of bounds");
+            return nullptr;
+        }
+
+        tv_fog_viewport_bbox_t vp_bbox{};
+        bool has_vp = false;
+        if (viewport_opt != nullptr) {
+            const jsize vp_len = env->GetArrayLength(viewport_opt);
+            if (env->ExceptionCheck()) return nullptr;
+            if (vp_len < 4) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Viewport bbox length must be >= 4");
+                return nullptr;
+            }
+            jdouble vp_buf[4]{};
+            env->GetDoubleArrayRegion(viewport_opt, 0, 4, vp_buf);
+            if (env->ExceptionCheck()) return nullptr;
+            if (!is_valid_lat_lon(vp_buf[0], vp_buf[2]) || !is_valid_lat_lon(vp_buf[1], vp_buf[3]) ||
+                vp_buf[0] > vp_buf[1]) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid viewport bbox coordinates");
+                return nullptr;
+            }
+            vp_bbox = tv_fog_viewport_bbox_t{vp_buf[0], vp_buf[1], vp_buf[2], vp_buf[3]};
+            has_vp = true;
+        }
+
+        const auto n_offsets = static_cast<size_t>(cell_count) + 1u;
+        std::vector<jint> raw_offsets(n_offsets, 0);
+        env->GetIntArrayRegion(cell_vertex_offsets, 0, static_cast<jsize>(n_offsets), raw_offsets.data());
+        if (env->ExceptionCheck()) return nullptr;
+
+        std::vector<uint32_t> u32_offsets(n_offsets, 0u);
+        for (size_t i = 0u; i < n_offsets; ++i) {
+            if (raw_offsets[i] < 0 || raw_offsets[i] > lats_len) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Cell vertex offset exceeds vertex array length");
+                return nullptr;
+            }
+            u32_offsets[i] = static_cast<uint32_t>(raw_offsets[i]);
+        }
+        for (size_t c = 0u; c < static_cast<size_t>(cell_count); ++c) {
+            if (u32_offsets[c + 1u] < u32_offsets[c]) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Cell vertex offsets must be monotonic");
+                return nullptr;
+            }
+            const uint32_t vcnt = u32_offsets[c + 1u] - u32_offsets[c];
+            if (vcnt < 3u || vcnt > 16u) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Cell vertex count must be in [3, 16]");
+                return nullptr;
+            }
+        }
+
+        const uint32_t used_verts = (cell_count > 0) ? u32_offsets[static_cast<size_t>(cell_count)] : 0u;
+        std::vector<jdouble> lats(static_cast<size_t>(used_verts));
+        std::vector<jdouble> lons(static_cast<size_t>(used_verts));
+        if (used_verts > 0u) {
+            env->GetDoubleArrayRegion(vertex_lats_deg, 0, static_cast<jsize>(used_verts), lats.data());
+            if (env->ExceptionCheck()) return nullptr;
+            env->GetDoubleArrayRegion(vertex_lons_deg, 0, static_cast<jsize>(used_verts), lons.data());
+            if (env->ExceptionCheck()) return nullptr;
+            for (size_t v = 0u; v < static_cast<size_t>(used_verts); ++v) {
+                if (!std::isfinite(lats[v]) || lats[v] < -90.0 || lats[v] > 90.0 ||
+                    !std::isfinite(lons[v]) || lons[v] < -360.0 || lons[v] > 360.0) {
+                    throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid exact polygon vertex coordinate");
+                    return nullptr;
+                }
+            }
+        }
+
+        jlong meta[kMetaLen] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, 0};
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) {
+            env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+            return nullptr;
+        }
+
+        std::vector<uint8_t> payload;
+        bool payload_ok = false;
+        tv_fog_status_t st = TV_FOG_ERR_INVALID_ARG;
+        {
+            std::lock_guard<std::mutex> lock(entry->op_mu);
+            if (entry->raw != nullptr) {
+                tv_fog_union_view_t view{};
+                st = tv_fog_union_build_exact_polygons(
+                    entry->raw,
+                    lats.empty() ? nullptr : lats.data(),
+                    lons.empty() ? nullptr : lons.data(),
+                    u32_offsets.data(),
+                    static_cast<uint32_t>(cell_count),
+                    has_vp ? &vp_bbox : nullptr,
+                    &view
+                );
+                tv_fog_union_facets_view_t facets{};
+                if (st == TV_FOG_OK) {
+                    (void)tv_fog_union_get_facets(entry->raw, &facets);
+                    payload_ok = build_fog_union_payload_bytes(
+                        view,
+                        facets,
+                        include_rings == JNI_TRUE,
+                        payload
+                    );
+                }
+                meta[0] = static_cast<jlong>(st);
+                meta[1] = static_cast<jlong>(view.ring_count);
+                meta[2] = static_cast<jlong>(view.total_coord_pairs);
+                meta[3] = static_cast<jlong>(facets.facet_segment_count);
+                meta[4] = static_cast<jlong>(view.resolved_lod);
+                meta[5] = static_cast<jlong>(view.build_time_us);
+            }
+        }
+
+        env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+        if (env->ExceptionCheck() || st != TV_FOG_OK) {
+            return nullptr;
+        }
+        if (!payload_ok) {
+            throw_java_exception(env, "java/lang/IllegalStateException", "Exact polygon payload size overflow");
+            return nullptr;
+        }
+
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(payload.size()));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (!payload.empty()) {
+            env->SetByteArrayRegion(
+                out,
+                0,
+                static_cast<jsize>(payload.size()),
+                reinterpret_cast<const jbyte*>(payload.data())
+            );
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native exact polygon allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native exact polygon build failure");
         return nullptr;
     }
 }

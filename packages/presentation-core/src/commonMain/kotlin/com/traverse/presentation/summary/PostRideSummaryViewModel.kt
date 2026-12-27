@@ -1,6 +1,8 @@
 package com.traverse.presentation.summary
 
 import androidx.lifecycle.viewModelScope
+import com.traverse.domain.garage.MaintenanceComponentPreset
+import com.traverse.domain.garage.MaintenanceRemainingCalculator
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
@@ -22,6 +24,7 @@ import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
+import com.traverse.presentation.garage.resolveDefaultSmartGaragePort
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -67,19 +70,74 @@ public data class PostRideSummaryModel(
             bikeOdometerMeters: Double,
             schedules: List<MaintenanceSchedule>,
             nowMs: Long,
+        ): String? = findOverdueMaintenanceAlert(
+            bikeOdometerMeters = bikeOdometerMeters,
+            schedules = schedules,
+            nowMs = nowMs,
+            localHealthKitRides = emptyList(),
+            presetByScheduleId = emptyMap(),
+        )
+
+        public fun findOverdueMaintenanceAlert(
+            bikeOdometerMeters: Double,
+            schedules: List<MaintenanceSchedule>,
+            nowMs: Long,
+            localHealthKitRides: List<Ride>,
+            presetByScheduleId: Map<UuidV7, MaintenanceComponentPreset> = emptyMap(),
         ): String? {
-            for (schedule in schedules) {
-                val intervalM = schedule.intervalMeters
-                if (intervalM != null && (bikeOdometerMeters - schedule.lastServicedOdometerMeters) >= intervalM) {
-                    return "Пора обслужить: ${schedule.componentName}"
-                }
-                val intervalDays = schedule.intervalDays
-                val lastAt = schedule.lastServicedAtMs
-                if (intervalDays != null && lastAt != null && (nowMs - lastAt) >= intervalDays.toLong() * MILLIS_PER_DAY) {
-                    return "Пора обслужить: ${schedule.componentName}"
+            if (schedules.isEmpty()) return null
+            data class DueCandidate(
+                val index: Int,
+                val schedule: MaintenanceSchedule,
+                val preset: MaintenanceComponentPreset,
+                val bindingWearFraction: Double,
+            )
+
+            val dueCandidates = ArrayList<DueCandidate>()
+            for ((index, schedule) in schedules.withIndex()) {
+                val localHkAfterService = localHealthKitRides
+                    .filter { hkRide ->
+                        hkRide.bikeId == schedule.bikeId &&
+                            (schedule.lastServicedAtMs == null || hkRide.endedAtMs > schedule.lastServicedAtMs!!)
+                    }
+                    .sumOf { it.distanceMeters.coerceAtLeast(0.0) }
+                val status = MaintenanceRemainingCalculator.evaluate(
+                    schedule = schedule,
+                    backupEligibleBikeOdometerMeters = bikeOdometerMeters,
+                    localHealthKitDistanceAfterLastServiceMeters = localHkAfterService,
+                    nowEpochMs = nowMs,
+                )
+                if (status.remainingPercent <= MaintenanceRemainingCalculator.OVERDUE_MAX_REMAINING_PERCENT) {
+                    val preset = presetByScheduleId[schedule.id]
+                        ?: MaintenanceComponentPreset.inferFromComponentName(schedule.componentName)
+                    dueCandidates.add(
+                        DueCandidate(
+                            index = index,
+                            schedule = schedule,
+                            preset = preset,
+                            bindingWearFraction = status.bindingWearFraction,
+                        ),
+                    )
                 }
             }
-            return null
+            if (dueCandidates.isEmpty()) return null
+
+            dueCandidates.sortWith(
+                compareByDescending<DueCandidate> { it.bindingWearFraction }
+                    .thenBy { it.index },
+            )
+            val primary = dueCandidates.first()
+            val primaryName = primary.schedule.componentName.trim()
+            val extraCount = dueCandidates.size - 1
+            return if (extraCount == 0) {
+                if (primary.preset == MaintenanceComponentPreset.TUBELESS_SEALANT) {
+                    "Пора обновить: $primaryName"
+                } else {
+                    "Пора обслужить: $primaryName"
+                }
+            } else {
+                "Пора обслужить: $primaryName и ещё $extraCount"
+            }
         }
 
         public fun computeAverageSpeedKmh(distanceMeters: Double, activeDurationMs: Long): Double {
@@ -183,6 +241,9 @@ public data class PostRideSummaryUiState(
 ) {
     public val canOverrideDescent: Boolean
         get() = ride != null && (integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED || quarantinedSegmentCount > 0)
+
+    public val maintenanceAlertBanner: String?
+        get() = summaryModel?.overdueMaintenanceAlert
 }
 
 public sealed interface PostRideSummaryIntent {
@@ -333,17 +394,7 @@ public class PostRideSummaryViewModel(
                     val ride = storagePort.getRideById(rideId)
                     val zones = storagePort.getAllPrivacyZones()
                     val overdueAlert = if (ride?.bikeId != null) {
-                        val bike = storagePort.getBikeById(ride.bikeId!!)
-                        val schedules = storagePort.getMaintenanceSchedulesForBike(ride.bikeId!!)
-                        if (bike != null) {
-                            PostRideSummaryModel.findOverdueMaintenanceAlert(
-                                bikeOdometerMeters = bike.cumulativeDistanceMeters,
-                                schedules = schedules,
-                                nowMs = ride.endedAtMs,
-                            )
-                        } else {
-                            null
-                        }
+                        computeBikeMaintenanceAlert(bikeId = ride.bikeId!!, nowMs = ride.endedAtMs)
                     } else {
                         null
                     }
@@ -486,11 +537,16 @@ public class PostRideSummaryViewModel(
                     val refreshedPacks = storagePort.getAllRegionPacks()
                     val socialEligible = updatedRide.provenance.socialVisibilityEligible &&
                         !updatedRide.provenance.sourceProvider.isHealthKit
+                    val refreshedOverdueAlert = if (updatedRide.bikeId != null) {
+                        computeBikeMaintenanceAlert(bikeId = updatedRide.bikeId!!, nowMs = updatedRide.endedAtMs)
+                    } else {
+                        currentState.summaryModel?.overdueMaintenanceAlert
+                    }
                     val refreshedSummary = buildSummaryModelFromStorage(
                         ride = updatedRide,
                         unlockedHexes = refreshedHexes,
                         packs = refreshedPacks,
-                        overdueAlert = currentState.summaryModel?.overdueMaintenanceAlert,
+                        overdueAlert = refreshedOverdueAlert,
                         quarantinedCount = 0,
                         socialEligible = socialEligible,
                         autoPauseEnabled = activeRideAutoPauseEnabled,
@@ -615,6 +671,26 @@ public class PostRideSummaryViewModel(
             return
         }
         tryEmitEffect(PostRideSummaryEffect.ExportReady(preview))
+    }
+
+    private suspend fun computeBikeMaintenanceAlert(
+        bikeId: UuidV7,
+        nowMs: Long,
+    ): String? {
+        val bike = storagePort.getBikeById(bikeId) ?: return null
+        val schedules = storagePort.getMaintenanceSchedulesForBike(bikeId)
+        if (schedules.isEmpty()) return null
+        val hkRides = storagePort.getHealthKitRidesOnly().filter { it.bikeId == bikeId }
+        val metaMap = resolveDefaultSmartGaragePort(storagePort)
+            .listScheduleMetaForBike(bikeId)
+            .associate { it.scheduleId to it.presetKind }
+        return PostRideSummaryModel.findOverdueMaintenanceAlert(
+            bikeOdometerMeters = bike.cumulativeDistanceMeters,
+            schedules = schedules,
+            nowMs = nowMs,
+            localHealthKitRides = hkRides,
+            presetByScheduleId = metaMap,
+        )
     }
 
     private suspend fun buildSummaryModelFromStorage(
