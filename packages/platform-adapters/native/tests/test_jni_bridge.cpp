@@ -70,6 +70,8 @@ JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNati
     JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jfloat, jfloat, jlong, jlongArray, jdoubleArray);
 JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaNative(
     JNIEnv*, jclass, jint, jint, jint);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+    JNIEnv*, jclass, jint, jint, jint, jint, jfloatArray);
 JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRgbaNative(
     JNIEnv*, jclass, jint, jint, jint);
 JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildDemReliefV2Native(
@@ -1613,6 +1615,112 @@ int run_jni_tests() {
         jni.release_ref(reinterpret_cast<jobject>(one_dbl));
         jni.release_ref(reinterpret_cast<jobject>(empty_long));
         jni.release_ref(reinterpret_cast<jobject>(one_id));
+    }
+
+    // 17. Cartography 3.5++ fogBuildCloudTileRgbaV2Native bounds, 20 presets (0..19), 704/448 & exception hygiene
+    {
+        MockObj* valid_tuning = jni.alloc(MockObjKind::FloatArray);
+        valid_tuning->floats = {
+            0.34f, 0.30f, 0.022f, 0.22f, 1.03f, 0.78f, 1.08f,
+            1.12f, 1.12f, 1.35f, 3.5f, 0.74f, 30.0f, 34.0f,
+        };
+        MockObj* short_tuning = jni.alloc(MockObjKind::FloatArray);
+        short_tuning->floats.assign(13u, 0.5f);
+        MockObj* nan_tuning = jni.alloc(MockObjKind::FloatArray);
+        nan_tuning->floats = valid_tuning->floats;
+        nan_tuning->floats[4] = std::numeric_limits<float>::quiet_NaN();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, 20, 3, reinterpret_cast<jfloatArray>(valid_tuning)) == nullptr &&
+                jni.exception_pending,
+            "preset 20 must throw IAE"
+        );
+        jni.clear_exception();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, 0, 4, reinterpret_cast<jfloatArray>(valid_tuning)) == nullptr &&
+                jni.exception_pending,
+            "parallax_layers 4 must throw IAE"
+        );
+        jni.clear_exception();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, 0, 3, reinterpret_cast<jfloatArray>(short_tuning)) == nullptr &&
+                jni.exception_pending,
+            "short tuning array must throw IAE"
+        );
+        jni.clear_exception();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, 0, 3, reinterpret_cast<jfloatArray>(nan_tuning)) == nullptr &&
+                jni.exception_pending,
+            "NaN tuning float must throw IAE"
+        );
+        jni.clear_exception();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, 0, 3, nullptr) == nullptr &&
+                jni.exception_pending,
+            "null tuning array must throw IAE"
+        );
+        jni.clear_exception();
+
+        for (jint preset = 0; preset <= static_cast<jint>(TV_FOG_CLOUD_PRESET_GROUND_SHADOW_SUNLIGHT); ++preset) {
+            jbyteArray tile = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, preset, 3, reinterpret_cast<jfloatArray>(valid_tuning));
+            CHECK(tile != nullptr && !jni.exception_pending, "cloud v2 preset 0..19 must succeed at 64x64");
+            const auto& bytes = reinterpret_cast<MockObj*>(tile)->bytes;
+            CHECK(bytes.size() == 64u * 64u * 4u, "64x64 RGBA byte length");
+            bool any_nonzero = false;
+            for (jbyte b : bytes) {
+                if (b != 0) {
+                    any_nonzero = true;
+                    break;
+                }
+            }
+            const bool is_sunlight = (preset % 4) == 3;
+            if (is_sunlight) {
+                CHECK(!any_nonzero, "SUNLIGHT preset must be strictly zero");
+            } else {
+                CHECK(any_nonzero, "non-SUNLIGHT preset must emit visible pixels");
+            }
+            jni.release_ref(tile);
+        }
+
+        for (jint preset : {
+                 static_cast<jint>(TV_FOG_CLOUD_PRESET_MACRO_ALABASTER),
+                 static_cast<jint>(TV_FOG_CLOUD_PRESET_CROWN_ALABASTER),
+                 static_cast<jint>(TV_FOG_CLOUD_PRESET_GROUND_SHADOW_ALABASTER),
+             }) {
+            jbyteArray tile704 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 704, 0x54563335, preset, 3, reinterpret_cast<jfloatArray>(valid_tuning));
+            CHECK(tile704 != nullptr && !jni.exception_pending, "704x704 v2 tile must succeed");
+            CHECK(reinterpret_cast<MockObj*>(tile704)->bytes.size() == 704u * 704u * 4u, "704x704 byte size");
+            jni.release_ref(tile704);
+        }
+
+        jbyteArray tile448 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+            env, nullptr, 448, 0x54563336, static_cast<jint>(TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN), 3,
+            reinterpret_cast<jfloatArray>(valid_tuning));
+        CHECK(tile448 != nullptr && !jni.exception_pending, "448x448 micro v2 tile must succeed");
+        CHECK(reinterpret_cast<MockObj*>(tile448)->bytes.size() == 448u * 448u * 4u, "448x448 byte size");
+        jni.release_ref(tile448);
+
+        jni.inject_exception_on_set_region = true;
+        jbyteArray fail_tile = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+            env, nullptr, 64, 0x54563335, 0, 3, reinterpret_cast<jfloatArray>(valid_tuning));
+        CHECK(fail_tile == nullptr && jni.exception_pending, "SetByteArrayRegion exception cleans local ref");
+        jni.inject_exception_on_set_region = false;
+        jni.clear_exception();
+
+        jni.release_ref(reinterpret_cast<jobject>(valid_tuning));
+        jni.release_ref(reinterpret_cast<jobject>(short_tuning));
+        jni.release_ref(reinterpret_cast<jobject>(nan_tuning));
     }
 
     // 15. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers

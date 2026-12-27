@@ -2114,6 +2114,8 @@ private fun PostcardLiveMapLibreSnapshot(
             ?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
             ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)
+            ?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
             ?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
@@ -2125,22 +2127,56 @@ private fun PostcardLiveMapLibreSnapshot(
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)
             ?.setProperties(PropertyFactory.visibility("none"))
         loaded.addSource(GeoJsonSource("postcard-route-src", trackGeoJson))
-        loaded.addLayer(
-            LineLayer("postcard-route-casing", "postcard-route-src").withProperties(
-                PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
-                PropertyFactory.lineWidth(9.0f),
-                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-            ),
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+        val xrayOpacity = Cartography35Assets.resolveRouteXrayOpacity(theme)
+        val postcardCasing = LineLayer("postcard-route-casing", "postcard-route-src").withProperties(
+            PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
+            PropertyFactory.lineOpacity(theme.mapFog.routeCasingAlpha),
+            PropertyFactory.lineWidth(9.0f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )
-        loaded.addLayer(
-            LineLayer("postcard-route-line", "postcard-route-src").withProperties(
-                PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
-                PropertyFactory.lineWidth(5.5f),
-                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-            ),
+        val postcardLine = LineLayer("postcard-route-line", "postcard-route-src").withProperties(
+            PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
+            PropertyFactory.lineWidth(5.5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )
+        val postcardCasingHudTop = LineLayer("postcard-route-casing-hud-top", "postcard-route-src").withProperties(
+            PropertyFactory.visibility(if (isSunlightHud) Property.VISIBLE else Property.NONE),
+            PropertyFactory.lineColor(theme.mapFog.routeCasing.toArgb()),
+            PropertyFactory.lineOpacity(if (isSunlightHud) 1.0f else 0.0f),
+            PropertyFactory.lineWidth(9.0f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        val postcardLineXray = LineLayer("postcard-route-xray", "postcard-route-src").withProperties(
+            PropertyFactory.lineColor(theme.mapFog.plannedRoute.toArgb()),
+            PropertyFactory.lineOpacity(xrayOpacity),
+            PropertyFactory.lineWidth(5.5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        val groundedAnchorId = when {
+            loaded.getLayer("buildings-3d") != null -> "buildings-3d"
+            loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID) != null -> SparseFogUnionBuilder.LAYER_FOG_MASK_ID
+            else -> null
+        }
+        if (groundedAnchorId != null) {
+            loaded.addLayerBelow(postcardCasing, groundedAnchorId)
+            loaded.addLayerBelow(postcardLine, groundedAnchorId)
+        } else {
+            loaded.addLayer(postcardCasing)
+            loaded.addLayer(postcardLine)
+        }
+        val xrayUpperAnchorId = if (loaded.getLayer("elevation-scrub-marker") != null) "elevation-scrub-marker" else null
+        if (xrayUpperAnchorId != null) {
+            loaded.addLayerBelow(postcardCasingHudTop, xrayUpperAnchorId)
+            loaded.addLayerBelow(postcardLineXray, xrayUpperAnchorId)
+        } else {
+            loaded.addLayer(postcardCasingHudTop)
+            loaded.addLayer(postcardLineXray)
+        }
         style = loaded
     }
 
@@ -2179,6 +2215,7 @@ private fun PostcardLiveMapLibreSnapshot(
             ?.setGeoJson(fogResult?.third ?: emptyFc)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)

@@ -2414,6 +2414,102 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgba
 }
 
 JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jint size_px,
+    jint seed,
+    jint preset_ordinal,
+    jint parallax_layers,
+    jfloatArray tuning_params
+) {
+    try {
+        constexpr jsize kCloudTuningFloatCount = 14;
+        if (env == nullptr || !is_valid_cloud_tile_size(size_px) ||
+            preset_ordinal < 0 ||
+            preset_ordinal > static_cast<jint>(TV_FOG_CLOUD_PRESET_GROUND_SHADOW_SUNLIGHT) ||
+            parallax_layers < 0 || parallax_layers > 3 ||
+            tuning_params == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid cloud tile v2 arguments");
+            return nullptr;
+        }
+        const jsize param_len = env->GetArrayLength(tuning_params);
+        if (env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (param_len != kCloudTuningFloatCount) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Cloud tuning parameter array must have length 14");
+            return nullptr;
+        }
+        jfloat params[kCloudTuningFloatCount]{};
+        env->GetFloatArrayRegion(tuning_params, 0, kCloudTuningFloatCount, params);
+        if (env->ExceptionCheck()) {
+            return nullptr;
+        }
+        for (jsize i = 0; i < kCloudTuningFloatCount; ++i) {
+            if (!std::isfinite(params[i])) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Cloud tuning parameters must be finite");
+                return nullptr;
+            }
+        }
+        tv_fog_cloud_tuning_t tuning{};
+        tv_fog_cloud_tuning_init_default(&tuning);
+        tuning.struct_size = static_cast<uint32_t>(sizeof(tv_fog_cloud_tuning_t));
+        tuning.parallax_layers = static_cast<uint32_t>(parallax_layers);
+        tuning.clearing_threshold = params[0];
+        tuning.clearing_softness = params[1];
+        tuning.coverage_bias = params[2];
+        tuning.trough_alpha_floor = params[3];
+        tuning.puff_radius_scale = params[4];
+        tuning.canopy_saturation_h = params[5];
+        tuning.puff_contrast = params[6];
+        tuning.underbelly_strength = params[7];
+        tuning.lighting_gain = params[8];
+        tuning.shadow_opacity_scale = params[9];
+        tuning.shadow_offset_cells = params[10];
+        tuning.crown_height_threshold = params[11];
+        tuning.deck_base_height_m = params[12];
+        tuning.deck_thickness_m = params[13];
+
+        const size_t dim = static_cast<size_t>(size_px);
+        const size_t byte_len = dim * dim * static_cast<size_t>(4u);
+        std::vector<uint8_t> rgba(byte_len, 0u);
+        const tv_fog_status_t st = tv_fog_build_cloud_tile_rgba_v2(
+            static_cast<uint32_t>(size_px),
+            static_cast<uint32_t>(seed),
+            static_cast<tv_fog_cloud_preset_t>(preset_ordinal),
+            &tuning,
+            rgba.data(),
+            rgba.size()
+        );
+        if (st != TV_FOG_OK) {
+            return nullptr;
+        }
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(byte_len));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        env->SetByteArrayRegion(
+            out,
+            0,
+            static_cast<jsize>(byte_len),
+            reinterpret_cast<const jbyte*>(rgba.data())
+        );
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(out);
+            return nullptr;
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native cloud tile v2 allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native cloud tile v2 build failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
 Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildStippleTileRgbaNative(
     JNIEnv* env,
     jclass /*clazz*/,

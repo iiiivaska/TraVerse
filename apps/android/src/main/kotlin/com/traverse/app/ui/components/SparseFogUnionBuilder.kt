@@ -116,6 +116,7 @@ internal object SparseFogUnionBuilder {
     const val SOURCE_FOG_MASK_ID: String = "fog-union-mask"
     const val LAYER_FOG_MASK_ID: String = "fog-union-mask"
     const val LAYER_FOG_CLOUD_MACRO_ID: String = Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID
+    const val LAYER_FOG_CLOUD_CROWN_ID: String = Cartography35Assets.LAYER_FOG_CLOUD_CROWN_ID
     const val LAYER_FOG_CLOUD_MICRO_ID: String = Cartography35Assets.LAYER_FOG_CLOUD_MICRO_ID
     const val LAYER_FOG_FRONTIER_MIST_OUTER_ID: String = Cartography35Assets.LAYER_FOG_FRONTIER_MIST_OUTER_ID
     const val SOURCE_FOG_HEX_FACETS_ID: String = "fog-union-hex-facets"

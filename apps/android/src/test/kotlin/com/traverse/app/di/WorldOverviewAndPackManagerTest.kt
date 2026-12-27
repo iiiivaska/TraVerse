@@ -103,12 +103,13 @@ class WorldOverviewAndPackManagerTest {
             val regionalWaterIdx = ids.indexOf("water")
             val buildingsIdx = ids.indexOf("buildings-3d")
             val routeIdx = ids.indexOf("planned-route")
+            val routeXrayIdx = ids.indexOf("planned-route-xray")
 
             assertTrue(overviewWaterIdx > 0 && overviewRoadsIdx > overviewWaterIdx)
             assertTrue(regionalGroundIdx > overviewRoadsIdx)
             assertTrue(regionalWaterIdx > regionalGroundIdx)
-            assertTrue(buildingsIdx > regionalWaterIdx)
-            assertTrue(routeIdx > buildingsIdx)
+            assertTrue(routeIdx > regionalWaterIdx && routeIdx < buildingsIdx)
+            assertTrue(routeXrayIdx > buildingsIdx)
 
             // Overview layers (including overview-places) must have NO maxzoom cap so MapLibre overzooms z6 everywhere
             // outside packBBox and when no regional pack is installed; regional place-city naturally wins inside packBBox.

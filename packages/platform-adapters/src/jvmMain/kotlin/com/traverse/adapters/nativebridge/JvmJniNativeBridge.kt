@@ -641,6 +641,29 @@ class JvmJniNativeBridge private constructor() {
             }
         }
 
+        override fun buildCloudTileRgbaV2(
+            sizePx: Int,
+            seed: Int,
+            presetOrdinal: Int,
+            tuning: NativeCloudTuning,
+        ): ByteArray? {
+            if (!isValidCloudTileSize(sizePx) ||
+                presetOrdinal !in 0..TvFogCloudPreset.GROUND_SHADOW_SUNLIGHT.code ||
+                tuning.parallaxLayers !in 0..3
+            ) {
+                return null
+            }
+            val packed = tuning.toPackedFloatArray()
+            if (packed.size != NativeCloudTuning.FLOAT_PARAM_COUNT || packed.any { !it.isFinite() }) {
+                return null
+            }
+            return try {
+                fogBuildCloudTileRgbaV2Native(sizePx, seed, presetOrdinal, tuning.parallaxLayers, packed)
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+        }
+
         override fun buildStippleTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray? {
             if (!isValidTileSizePot(sizePot) || presetOrdinal !in 0..3) {
                 return null
@@ -1474,6 +1497,15 @@ class JvmJniNativeBridge private constructor() {
             sizePot: Int,
             seed: Int,
             presetOrdinal: Int,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun fogBuildCloudTileRgbaV2Native(
+            sizePx: Int,
+            seed: Int,
+            presetOrdinal: Int,
+            parallaxLayers: Int,
+            tuningParams: FloatArray,
         ): ByteArray?
 
         @JvmStatic

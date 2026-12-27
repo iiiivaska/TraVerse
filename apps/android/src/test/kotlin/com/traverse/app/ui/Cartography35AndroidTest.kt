@@ -1,6 +1,7 @@
 package com.traverse.app.ui
 
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
+import com.traverse.adapters.nativebridge.NativeCloudTuning
 import com.traverse.adapters.nativebridge.NativeDemReliefV2Options
 import com.traverse.adapters.nativebridge.NativeFogCellInput
 import com.traverse.adapters.nativebridge.NativeFogCorridorPoint
@@ -12,6 +13,7 @@ import com.traverse.adapters.nativebridge.TvFogDemPalette
 import com.traverse.adapters.nativebridge.TvFogStatus
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.ui.components.Cartography35Assets
+import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.designsystem.generated.TvTheme
@@ -90,7 +92,7 @@ class Cartography35AndroidTest {
     }
 
     @Test
-    fun offlineStyleCartography35Emits3LayerCloudFogDem3dTerraces315LightAndTactileBasemap() {
+    fun offlineStyleCartography35EmitsTomographic3DCloudsCanonicalZOrderAndDualPassXrayRoute() {
         for (theme in listOf(TvTheme.Alabaster, TvTheme.Alpine, TvTheme.Obsidian)) {
             val styleJson = offlineStyle(
                 overviewTiles = overview,
@@ -110,23 +112,130 @@ class Cartography35AndroidTest {
             val byId = layers.associateBy { it["id"]!!.jsonPrimitive.content }
             val ids = layers.map { it["id"]!!.jsonPrimitive.content }
 
-            // 3 FillLayers sharing SOURCE_FOG_MASK_ID (0 duplicate triangulation)
+            // Canonical 3D Z-order: ALL surface roads, cycleways, bridges, shadows, manual hexes, Pass-1 routes & facets strictly BELOW buildings-3d
+            val b3dIdx = ids.indexOf("buildings-3d")
+            assertTrue(b3dIdx > 0)
+            for (groundId in listOf(
+                "buildings-2d",
+                "tunnel-casing",
+                "tunnel-fill",
+                "rail-base",
+                "rail-dashes",
+                "path-line",
+                "road-service",
+                "roads-casing",
+                "roads",
+                "road-secondary-casing",
+                "road-secondary",
+                "road-primary-casing",
+                "road-primary",
+                "road-motorway-casing",
+                "road-motorway",
+                "cycleway-casing",
+                "cycleways",
+                "bridge-drop-shadow",
+                "bridge-casing",
+                "bridge-fill",
+                "building-shadow",
+                "manual-hex-fill",
+                "manual-hex-stroke",
+                LiveMapHost.LAYER_PLANNED_ROUTE_CASING_ID,
+                LiveMapHost.LAYER_PLANNED_ROUTE_ID,
+                LiveMapHost.LAYER_LIVE_SESSION_TRACK_CASING_ID,
+                LiveMapHost.LAYER_LIVE_SESSION_TRACK_ID,
+                SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID,
+            )) {
+                val idx = ids.indexOf(groundId)
+                assertTrue(idx in 0 until b3dIdx, "Ground layer '$groundId' (idx=$idx) must sit strictly BELOW buildings-3d ($b3dIdx)")
+            }
+
+            // Pass-2 translucent X-ray route & active track strictly ABOVE buildings-3d, 3D clouds & place-city, and BELOW pins/scrub
+            val placeCityIdx = ids.indexOf("place-city")
+            val hudTopIdx = ids.indexOf(LiveMapHost.LAYER_PLANNED_ROUTE_CASING_HUD_TOP_ID)
+            val routeXrayIdx = ids.indexOf(LiveMapHost.LAYER_PLANNED_ROUTE_XRAY_ID)
+            val liveHudTopIdx = ids.indexOf(LiveMapHost.LAYER_LIVE_SESSION_TRACK_CASING_HUD_TOP_ID)
+            val liveXrayIdx = ids.indexOf(LiveMapHost.LAYER_LIVE_SESSION_TRACK_XRAY_ID)
+            val scrubIdx = ids.indexOf("elevation-scrub-marker")
+            val manualPinsIdx = ids.indexOf("manual-hex-pins")
+            val exactPinsIdx = ids.indexOf("exact-waypoint-pins")
+            assertTrue(placeCityIdx > b3dIdx)
+            assertTrue(hudTopIdx > placeCityIdx && routeXrayIdx > hudTopIdx)
+            assertTrue(liveHudTopIdx > routeXrayIdx && liveXrayIdx > liveHudTopIdx)
+            assertTrue(scrubIdx > liveXrayIdx && manualPinsIdx > scrubIdx && exactPinsIdx > manualPinsIdx)
+
+            // Dual-pass X-ray opacities & shared sources (0 geometry duplication, HUD top casing hidden outside SunlightHud)
+            val expectedXrayOpacity = if (theme == TvTheme.Obsidian) 0.42 else 0.38
+            val hudTopLayer = byId[LiveMapHost.LAYER_PLANNED_ROUTE_CASING_HUD_TOP_ID]!!
+            assertEquals("route", hudTopLayer["source"]!!.jsonPrimitive.content)
+            assertEquals("none", hudTopLayer["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+            assertEquals(0.0, hudTopLayer["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+
+            val routeXrayLayer = byId[LiveMapHost.LAYER_PLANNED_ROUTE_XRAY_ID]!!
+            assertEquals("route", routeXrayLayer["source"]!!.jsonPrimitive.content)
+            assertNull(routeXrayLayer["paint"]!!.jsonObject["line-dasharray"])
+            assertEquals(expectedXrayOpacity, routeXrayLayer["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+
+            val liveXrayLayer = byId[LiveMapHost.LAYER_LIVE_SESSION_TRACK_XRAY_ID]!!
+            assertEquals(LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID, liveXrayLayer["source"]!!.jsonPrimitive.content)
+            assertEquals(expectedXrayOpacity, liveXrayLayer["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+
+            // 4 Tomographic 3D cloud layers sharing SOURCE_FOG_MASK_ID (0 duplicate Earcut triangulation)
             val maskBase = assertNotNull(byId[SparseFogUnionBuilder.LAYER_FOG_MASK_ID])
             val cloudMacro = assertNotNull(byId[Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID])
+            val cloudCrown = assertNotNull(byId[Cartography35Assets.LAYER_FOG_CLOUD_CROWN_ID])
             val cloudMicro = assertNotNull(byId[Cartography35Assets.LAYER_FOG_CLOUD_MICRO_ID])
+            assertEquals("fill", maskBase["type"]!!.jsonPrimitive.content)
             assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, maskBase["source"]!!.jsonPrimitive.content)
-            assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, cloudMacro["source"]!!.jsonPrimitive.content)
-            assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, cloudMicro["source"]!!.jsonPrimitive.content)
-            assertEquals(Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512, cloudMacro["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
-            assertNull(cloudMacro["paint"]!!.jsonObject["fill-translate"], "fog-cloud-macro must never shift revealedHoles with fill-translate")
+            assertEquals(Cartography35Assets.IMAGE_FOG_GROUND_SHADOW_704, maskBase["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
+            assertEquals(1.0, maskBase["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+            assertNull(maskBase["paint"]!!.jsonObject["fill-translate"])
+
+            fun assert3DCloudDeck(
+                layerObj: kotlinx.serialization.json.JsonObject,
+                expectedPattern: String,
+                expectedZ13M: Double,
+            ) {
+                assertEquals("fill-extrusion", layerObj["type"]!!.jsonPrimitive.content)
+                assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, layerObj["source"]!!.jsonPrimitive.content)
+                val paint = layerObj["paint"]!!.jsonObject
+                assertEquals(expectedPattern, paint["fill-extrusion-pattern"]!!.jsonPrimitive.content)
+                assertEquals(false, paint["fill-extrusion-vertical-gradient"]!!.jsonPrimitive.booleanOrNull)
+                assertNull(paint["fill-translate"])
+                assertNull(paint["fill-extrusion-translate"])
+
+                val heightArr = paint["fill-extrusion-height"]!!.jsonArray
+                val baseArr = paint["fill-extrusion-base"]!!.jsonArray
+                assertEquals("interpolate", heightArr[0].jsonPrimitive.content)
+                assertEquals("exponential", heightArr[1].jsonArray[0].jsonPrimitive.content)
+                assertEquals(1.75, heightArr[1].jsonArray[1].jsonPrimitive.doubleOrNull!!, 0.0001)
+                assertEquals(heightArr.size, baseArr.size)
+                for (stopIdx in 3 until heightArr.size step 2) {
+                    val zoom = heightArr[stopIdx].jsonPrimitive.doubleOrNull!!
+                    val h = heightArr[stopIdx + 1].jsonPrimitive.doubleOrNull!!
+                    val b = baseArr[stopIdx + 1].jsonPrimitive.doubleOrNull!!
+                    assertEquals(h * 0.996, b, 0.001, "base must equal 0.996 * height at z=$zoom")
+                    if (zoom == 13.0) {
+                        assertEquals(expectedZ13M, h, 0.001, "z13 altitude mismatch")
+                    }
+                }
+            }
+
+            val baseH = theme.mapFog.cloudDeckBaseHeightM.toDouble()
+            val thickH = theme.mapFog.cloudDeckThicknessM.toDouble()
+            assert3DCloudDeck(cloudMacro, Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512, baseH)
             assertEquals(
                 theme.mapFog.fogCloudMacroAlpha.toDouble(),
-                cloudMacro["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!,
+                cloudMacro["paint"]!!.jsonObject["fill-extrusion-opacity"]!!.jsonPrimitive.doubleOrNull!!,
                 0.001,
             )
-            assertEquals(Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256, cloudMicro["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
-            assertNull(cloudMicro["paint"]!!.jsonObject["fill-translate"], "fog-cloud-micro must never shift revealedHoles with fill-translate")
-            val microOpacityArr = cloudMicro["paint"]!!.jsonObject["fill-opacity"]!!.jsonArray
+            assert3DCloudDeck(cloudCrown, Cartography35Assets.IMAGE_FOG_CLOUD_CROWN_704, baseH + 0.52 * thickH)
+            assertEquals(
+                theme.mapFog.cloudCrownOpacity.toDouble(),
+                cloudCrown["paint"]!!.jsonObject["fill-extrusion-opacity"]!!.jsonPrimitive.doubleOrNull!!,
+                0.001,
+            )
+            assert3DCloudDeck(cloudMicro, Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256, baseH + thickH)
+            val microOpacityArr = cloudMicro["paint"]!!.jsonObject["fill-extrusion-opacity"]!!.jsonArray
             assertEquals("interpolate", microOpacityArr[0].jsonPrimitive.content)
             assertEquals(8.5, microOpacityArr[3].jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(0.0, microOpacityArr[4].jsonPrimitive.doubleOrNull!!, 0.001)
@@ -174,7 +283,7 @@ class Cartography35AndroidTest {
     }
 
     @Test
-    fun sunlightHudSuppressesAllCloudsReliefShadowsRimsAndUsesHighContrastFrontier() {
+    fun sunlightHudSuppressesAllClouds3DHeightReliefShadowsAndEnablesOpaqueTopCasedRoute() {
         val styleJson = offlineStyle(
             overviewTiles = overview,
             regionalTiles = regional,
@@ -187,11 +296,35 @@ class Cartography35AndroidTest {
 
         val byId = root["layers"]!!.jsonArray.map { it.jsonObject }.associateBy { it["id"]!!.jsonPrimitive.content }
 
-        // Strictly zeroed decorative layers in Sunlight HUD
+        // Plane 0 uses flat fill-color in Sunlight HUD (no ground shadow pattern)
+        val maskPaint = byId[SparseFogUnionBuilder.LAYER_FOG_MASK_ID]!!["paint"]!!.jsonObject
+        assertNull(maskPaint["fill-pattern"])
+        assertEquals(TvTheme.SunlightHud.mapFog.fogHexRgb, maskPaint["fill-color"]!!.jsonPrimitive.content)
+        assertEquals(TvTheme.SunlightHud.mapFog.fogAlpha.toDouble(), maskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
+
+        // Strictly zeroed 3D cloud decks (0% opacity, 0m height, 0m base) in Sunlight HUD
         assertEquals(0.0f, TvTheme.SunlightHud.mapFog.fogCloudMacroAlpha, 0.0001f)
         assertEquals(0.0f, TvTheme.SunlightHud.mapFog.fogCloudWispAlpha, 0.0001f)
-        assertEquals(0.0, byId[Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID]!!["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
-        assertEquals(0.0, byId[Cartography35Assets.LAYER_FOG_CLOUD_MICRO_ID]!!["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+        for (cloudId in listOf(
+            Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID,
+            Cartography35Assets.LAYER_FOG_CLOUD_CROWN_ID,
+            Cartography35Assets.LAYER_FOG_CLOUD_MICRO_ID,
+        )) {
+            val paint = byId[cloudId]!!["paint"]!!.jsonObject
+            assertEquals(0.0, paint["fill-extrusion-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+            assertEquals(0.0, paint["fill-extrusion-height"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+            assertEquals(0.0, paint["fill-extrusion-base"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+        }
+
+        // Sunlight HUD Pass-2 route is 100% opaque with visible top white casing (>= 12:1 contrast)
+        val hudTopCasing = byId[LiveMapHost.LAYER_PLANNED_ROUTE_CASING_HUD_TOP_ID]!!
+        assertEquals("visible", hudTopCasing["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+        assertEquals(1.0, hudTopCasing["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+        assertEquals(TvTheme.SunlightHud.mapFog.routeCasingHex, hudTopCasing["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
+        assertEquals(1.0, byId[LiveMapHost.LAYER_PLANNED_ROUTE_XRAY_ID]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+        assertEquals("visible", byId[LiveMapHost.LAYER_LIVE_SESSION_TRACK_CASING_HUD_TOP_ID]!!["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+        assertEquals(1.0, byId[LiveMapHost.LAYER_LIVE_SESSION_TRACK_XRAY_ID]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
+
         assertEquals(0.0, byId[Cartography35Assets.LAYER_FOG_FRONTIER_MIST_OUTER_ID]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
         assertEquals(0.0, byId[SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
         assertEquals(0.0, byId[SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
@@ -210,6 +343,33 @@ class Cartography35AndroidTest {
         assertEquals(1.0, frontierPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
         val fw = frontierPaint["line-width"]!!.toString()
         assertTrue(fw.contains("1.3500") && fw.contains("1.7500"), "Expected Sunlight HUD 1.35..1.75 width, got $fw")
+    }
+
+    @Test
+    fun nativeCloudTuningSsotWiresAllDeveloperTokensAndZeroesSunlight() {
+        val dayTuning = Cartography35Assets.resolveCloudTuning(TvTheme.Alabaster)
+        val m = TvTheme.Alabaster.mapFog
+        assertEquals(m.cloudParallaxLayers, dayTuning.parallaxLayers)
+        assertEquals(m.cloudClearingThreshold, dayTuning.clearingThreshold, 0.0001f)
+        assertEquals(m.cloudClearingSoftness, dayTuning.clearingSoftness, 0.0001f)
+        assertEquals(m.cloudCoverageBias, dayTuning.coverageBias, 0.0001f)
+        assertEquals(m.cloudTroughAlphaFloor, dayTuning.troughAlphaFloor, 0.0001f)
+        assertEquals(m.cloudPuffRadiusScale, dayTuning.puffRadiusScale, 0.0001f)
+        assertEquals(m.cloudCanopySaturationH, dayTuning.canopySaturationH, 0.0001f)
+        assertEquals(m.cloudPuffContrast, dayTuning.puffContrast, 0.0001f)
+        assertEquals(m.cloudUnderbellyStrength, dayTuning.underbellyStrength, 0.0001f)
+        assertEquals(m.cloudLightingGain, dayTuning.lightingGain, 0.0001f)
+        assertEquals(m.cloudShadowOpacityScale, dayTuning.shadowOpacityScale, 0.0001f)
+        assertEquals(m.cloudShadowOffsetCells, dayTuning.shadowOffsetCells, 0.0001f)
+        assertEquals(m.cloudCrownHeightThreshold, dayTuning.crownHeightThreshold, 0.0001f)
+        assertEquals(m.cloudDeckBaseHeightM, dayTuning.deckBaseHeightM, 0.0001f)
+        assertEquals(m.cloudDeckThicknessM, dayTuning.deckThicknessM, 0.0001f)
+
+        val sunTuning = Cartography35Assets.resolveCloudTuning(TvTheme.SunlightHud)
+        assertEquals(0, sunTuning.parallaxLayers)
+        assertEquals(0f, sunTuning.shadowOpacityScale, 0.0001f)
+        assertEquals(0f, sunTuning.deckBaseHeightM, 0.0001f)
+        assertEquals(0f, sunTuning.deckThicknessM, 0.0001f)
     }
 
     @Test
@@ -274,6 +434,43 @@ class Cartography35AndroidTest {
             assertPremultipliedNonHalo(Cartography35Assets.CLOUD_MICRO_SIZE_PX, Cartography35Assets.CLOUD_MICRO_SEED, preset, expectNonEmpty = true)
         }
         assertPremultipliedNonHalo(Cartography35Assets.CLOUD_MICRO_SIZE_PX, Cartography35Assets.CLOUD_MICRO_SEED, TvFogCloudPreset.MICRO_SUNLIGHT, expectNonEmpty = false)
+
+        // Verify v2 tomographic presets (GROUND_SHADOW & CROWN 704x704 + MACRO & MICRO) with SSOT NativeCloudTuning
+        val tuning = Cartography35Assets.resolveCloudTuning(TvTheme.Alabaster)
+        for (preset in listOf(
+            TvFogCloudPreset.GROUND_SHADOW_ALABASTER,
+            TvFogCloudPreset.GROUND_SHADOW_ALPINE,
+            TvFogCloudPreset.GROUND_SHADOW_OBSIDIAN,
+            TvFogCloudPreset.CROWN_ALABASTER,
+            TvFogCloudPreset.CROWN_ALPINE,
+            TvFogCloudPreset.CROWN_OBSIDIAN,
+        )) {
+            val straight = assertNotNull(
+                bridge.buildCloudTileRgbaV2(704, Cartography35Assets.CLOUD_MACRO_SEED, preset.code, tuning),
+                "Failed v2 704x704 tile for $preset",
+            )
+            assertEquals(704 * 704 * 4, straight.size)
+            val premul = Cartography35Assets.premultiplyStraightRgba(straight)
+            assertTrue(premul.indices.step(4).any { (premul[it + 3].toInt() and 0xFF) > 0 }, "Expected visible pixels for $preset")
+        }
+        val sunCrown = assertNotNull(
+            bridge.buildCloudTileRgbaV2(
+                704,
+                Cartography35Assets.CLOUD_CROWN_SEED,
+                TvFogCloudPreset.CROWN_SUNLIGHT.code,
+                Cartography35Assets.resolveCloudTuning(TvTheme.SunlightHud),
+            ),
+        )
+        assertTrue(sunCrown.all { it == 0.toByte() }, "CROWN_SUNLIGHT must be strictly zero")
+        val sunGround = assertNotNull(
+            bridge.buildCloudTileRgbaV2(
+                704,
+                Cartography35Assets.CLOUD_GROUND_SHADOW_SEED,
+                TvFogCloudPreset.GROUND_SHADOW_SUNLIGHT.code,
+                Cartography35Assets.resolveCloudTuning(TvTheme.SunlightHud),
+            ),
+        )
+        assertTrue(sunGround.all { it == 0.toByte() }, "GROUND_SHADOW_SUNLIGHT must be strictly zero")
     }
 
     @Test
@@ -374,7 +571,9 @@ class Cartography35AndroidTest {
     @Test
     fun patternCacheSingleFlightDeduplicatesConcurrentCallsOffCallerThread() = runBlocking {
         Cartography35Assets.clearPatternCacheForTest()
+        val groundShadowCalls = AtomicInteger(0)
         val macroCalls = AtomicInteger(0)
+        val crownCalls = AtomicInteger(0)
         val microCalls = AtomicInteger(0)
         val stippleCalls = AtomicInteger(0)
         val callerThreadName = Thread.currentThread().name
@@ -393,11 +592,21 @@ class Cartography35AndroidTest {
             override fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry = error("unused")
             override fun releaseBuffer(handle: Long, slotIndex: Int) = Unit
 
-            override fun buildCloudTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray {
+            override fun buildCloudTileRgbaV2(
+                sizePx: Int,
+                seed: Int,
+                presetOrdinal: Int,
+                tuning: NativeCloudTuning,
+            ): ByteArray {
                 workerThreads.add(Thread.currentThread().name)
-                Thread.sleep(25L)
-                if (presetOrdinal < 4) macroCalls.incrementAndGet() else microCalls.incrementAndGet()
-                return ByteArray(sizePot * sizePot * 4)
+                Thread.sleep(20L)
+                when (presetOrdinal / 4) {
+                    0 -> macroCalls.incrementAndGet()
+                    1 -> microCalls.incrementAndGet()
+                    3 -> crownCalls.incrementAndGet()
+                    4 -> groundShadowCalls.incrementAndGet()
+                }
+                return ByteArray(sizePx * sizePx * 4)
             }
 
             override fun buildStippleTileRgba(sizePot: Int, seed: Int, presetOrdinal: Int): ByteArray {
@@ -415,7 +624,9 @@ class Cartography35AndroidTest {
             }.awaitAll()
 
             assertTrue(results.all { it.themeOrdinal == 0 })
+            assertEquals(1, groundShadowCalls.get(), "Single-flight must build ground shadow tile exactly once")
             assertEquals(1, macroCalls.get(), "Single-flight must build macro cloud tile exactly once")
+            assertEquals(1, crownCalls.get(), "Single-flight must build crown cloud tile exactly once")
             assertEquals(1, microCalls.get(), "Single-flight must build micro cloud tile exactly once")
             assertEquals(1, stippleCalls.get(), "Single-flight must build stipple tile exactly once")
             assertTrue(workerThreads.none { it == callerThreadName }, "Pattern generation must run off caller thread")
@@ -423,14 +634,18 @@ class Cartography35AndroidTest {
             // Warm cache hit invokes zero additional native builds
             val warm = Cartography35Assets.getOrBuildPatternSetAsync(fakeBridge, TvTheme.Alabaster)
             assertEquals(0, warm.themeOrdinal)
+            assertEquals(1, groundShadowCalls.get())
             assertEquals(1, macroCalls.get())
+            assertEquals(1, crownCalls.get())
             assertEquals(1, microCalls.get())
             assertEquals(1, stippleCalls.get())
 
             // AlpineDark resolves to obsidian ordinal (2) and builds independently once
             val dark = Cartography35Assets.getOrBuildPatternSetAsync(fakeBridge, TvTheme.AlpineDark)
             assertEquals(2, dark.themeOrdinal)
+            assertEquals(2, groundShadowCalls.get())
             assertEquals(2, macroCalls.get())
+            assertEquals(2, crownCalls.get())
             assertEquals(2, microCalls.get())
             assertEquals(2, stippleCalls.get())
         } finally {
