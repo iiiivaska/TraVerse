@@ -269,6 +269,34 @@ object AndroidShareExportGateway {
         context.startActivity(chooser)
     }
 
+    fun buildTimeLapseVideoShareIntent(
+        videoUri: Uri,
+        summaryText: String,
+    ): Intent = Intent(Intent.ACTION_SEND).apply {
+        type = "video/mp4"
+        putExtra(Intent.EXTRA_SUBJECT, "TraVerse · Таймлапс 9:16")
+        putExtra(Intent.EXTRA_TEXT, summaryText)
+        putExtra(Intent.EXTRA_STREAM, videoUri)
+        clipData = ClipData.newRawUri("TraVerse Time-Lapse 9:16", videoUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    fun launchTimeLapseVideoSharesheet(
+        context: Context,
+        mp4File: File,
+        summaryText: String,
+    ) {
+        val authority = "${context.packageName}.fileprovider"
+        val contentUri = FileProvider.getUriForFile(context, authority, mp4File)
+        val sendIntent = buildTimeLapseVideoShareIntent(contentUri, summaryText)
+        val chooser = Intent.createChooser(sendIntent, "Поделиться видео таймлапса 9:16").apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
+    }
+
     private fun escapeXml(value: String): String =
         value
             .replace("&", "&amp;")

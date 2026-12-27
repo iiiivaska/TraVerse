@@ -2750,6 +2750,7 @@ private fun MapLayersAndThemeSheet(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LayerSwitchRow(
+                        leadingIcon = TvIcon.Elevation,
                         title = "Рельеф и высоты",
                         subtitle = "Швейцарская светотень и горизонтали",
                         checked = layerVisibility.showRelief,
@@ -2757,18 +2758,21 @@ private fun MapLayersAndThemeSheet(
                     )
                     HorizontalDivider(thickness = theme.hairlineBorder, color = theme.colors.borderSubtle)
                     LayerSwitchRow(
+                        leadingIcon = TvIcon.Layers,
                         title = "Объёмные здания",
                         checked = layerVisibility.showBuildings3d,
                         onCheckedChange = { checked -> onUpdateLayerVisibility { it.copy(showBuildings3d = checked) } },
                     )
                     HorizontalDivider(thickness = theme.hairlineBorder, color = theme.colors.borderSubtle)
                     LayerSwitchRow(
+                        leadingIcon = TvIcon.Cycleway,
                         title = "Велодорожки",
                         checked = layerVisibility.showCycleways,
                         onCheckedChange = { checked -> onUpdateLayerVisibility { it.copy(showCycleways = checked) } },
                     )
                     HorizontalDivider(thickness = theme.hairlineBorder, color = theme.colors.borderSubtle)
                     LayerSwitchRow(
+                        leadingIcon = TvIcon.Hexagon,
                         title = "Туман войны",
                         checked = layerVisibility.showFog,
                         onCheckedChange = { checked -> onUpdateLayerVisibility { it.copy(showFog = checked) } },
@@ -2784,6 +2788,7 @@ private fun LayerSwitchRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    leadingIcon: TvIcon? = null,
     subtitle: String? = null,
 ) {
     val theme = LocalTvTheme.current
@@ -2793,9 +2798,24 @@ private fun LayerSwitchRow(
             .heightIn(min = theme.metrics.touchHudSecondary)
             .clickable { onCheckedChange(!checked) }
             .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leadingIcon != null) {
+            Box(
+                modifier = Modifier
+                    .size(theme.metrics.spacing3xl)
+                    .clip(RoundedCornerShape(theme.metrics.radiusBadgeSm))
+                    .background(if (checked) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken),
+                contentAlignment = Alignment.Center,
+            ) {
+                TvIconView(
+                    icon = leadingIcon,
+                    size = theme.metrics.spacingLg,
+                    tint = if (checked) theme.colors.accentPrimary else theme.colors.inkSecondary,
+                )
+            }
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),

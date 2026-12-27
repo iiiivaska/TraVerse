@@ -6,6 +6,8 @@ import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.domain.entitlements.ProductSku
+import com.traverse.domain.garage.MaintenanceComponentPreset
+import com.traverse.domain.garage.MaintenanceHistoryEntry
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
@@ -47,6 +49,9 @@ import com.traverse.presentation.atlas.AtlasMapUiState
 import com.traverse.presentation.atlas.ManualRouteBuilderStatus
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.garage.BikeGarageUiState
+import com.traverse.presentation.garage.MaintenanceScheduleStatus
+import com.traverse.presentation.garage.ProactiveMaintenanceAlert
+import com.traverse.presentation.garage.UndoBannerState
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.presentation.imports.BulkImportUiState
 import com.traverse.presentation.packs.RegionPackManagerEffect
@@ -777,6 +782,30 @@ data class GarageBikePillItem(
 )
 
 @Immutable
+data class GarageMaintenanceComponentItem(
+    val scheduleId: UuidV7,
+    val title: String,
+    val preset: MaintenanceComponentPreset,
+    val actionLabel: String,
+    val remainingPercent: Int,
+    val wearFraction: Float,
+    val isOverdue: Boolean,
+    val subtitleRu: String,
+    val highlightTarget: GarageWearComponent? = null,
+    val notes: String? = null,
+) {
+    init {
+        require(remainingPercent in 0..100) {
+            "GarageMaintenanceComponentItem.remainingPercent must be in 0..100, got $remainingPercent"
+        }
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact component notes and names from logs.
+    override fun toString(): String =
+        "GarageMaintenanceComponentItem(preset=$preset, remainingPercent=$remainingPercent, isOverdue=$isOverdue)"
+}
+
+@Immutable
 data class GarageDisplayProjection(
     val topBarTitle: String,
     val bikeName: String,
@@ -798,6 +827,11 @@ data class GarageDisplayProjection(
     val activeBikeProfile: BikeValhallaProfile = BikeValhallaProfile.CITY,
     val activeBikeIsPrimary: Boolean = true,
     val activeBikeTotalKm: Double = 0.0,
+    val components: List<GarageMaintenanceComponentItem> = emptyList(),
+    val maintenanceHistory: List<MaintenanceHistoryEntry> = emptyList(),
+    val undoBanner: UndoBannerState? = null,
+    val proactiveAlert: ProactiveMaintenanceAlert? = null,
+    val availablePresets: List<MaintenanceComponentPreset> = MaintenanceComponentPreset.entries,
     val canManageSecondaryBikes: Boolean = false,
     val hasBikes: Boolean = false,
     val bikeOdometerHumanText: String = "0 км за всё время",
@@ -1851,24 +1885,40 @@ object TraVerseUiProjector {
             ?: if (showDemo) BikeValhallaProfile.LIGHT_GRAVEL else BikeValhallaProfile.CITY
         val persistedOffsets = activeItem?.let { wearOffsetsByBikeId[it.bike.id.value] }
 
-        val chainSchedule = activeItem?.maintenanceStatuses?.firstOrNull()
-        val chainLimitKm = (persistedOffsets?.chainLimitKm ?: BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM).roundToInt()
+        val chainSchedule = activeItem?.maintenanceStatuses?.firstOrNull {
+            it.preset == MaintenanceComponentPreset.CHAIN
+        } ?: activeItem?.maintenanceStatuses?.firstOrNull()
+        val chainLimitKm = (
+            chainSchedule?.schedule?.intervalMeters?.div(1000.0)
+                ?: persistedOffsets?.chainLimitKm
+                ?: BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM
+            ).roundToInt().coerceAtLeast(1)
         val chainFraction = chainSliderOverride
+            ?: chainSchedule?.remainingStatus?.bindingWearFraction?.toFloat()?.coerceIn(0f, 1f)
             ?: persistedOffsets?.chainWearFraction(bikeTotalKm)
-            ?: chainSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
             ?: if (showDemo) 0.80f else 0f
         val chainKm = (chainFraction * chainLimitKm.toFloat()).roundToInt().coerceIn(0, chainLimitKm)
         val chainRemainingKm = (chainLimitKm - chainKm).coerceAtLeast(0)
         val chainPct = (chainFraction * 100f).roundToInt().coerceIn(0, 100)
 
-        val padsSchedule = activeItem?.maintenanceStatuses?.getOrNull(1)
-        val padsLimitKm = (persistedOffsets?.padsLimitKm ?: BikeWearOffsets.DEFAULT_PADS_LIMIT_KM).roundToInt()
+        val padsSchedule = activeItem?.maintenanceStatuses?.firstOrNull {
+            it.preset == MaintenanceComponentPreset.BRAKE_PADS
+        } ?: activeItem?.maintenanceStatuses?.getOrNull(1)
+        val padsLimitKm = (
+            padsSchedule?.schedule?.intervalMeters?.div(1000.0)
+                ?: persistedOffsets?.padsLimitKm
+                ?: BikeWearOffsets.DEFAULT_PADS_LIMIT_KM
+            ).roundToInt().coerceAtLeast(1)
         val padsFraction = padsSliderOverride
+            ?: padsSchedule?.remainingStatus?.bindingWearFraction?.toFloat()?.coerceIn(0f, 1f)
             ?: persistedOffsets?.padsWearFraction(bikeTotalKm)
-            ?: padsSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
             ?: if (showDemo) (1100f / 1500f) else 0f
         val padsKm = (padsFraction * padsLimitKm.toFloat()).roundToInt().coerceIn(0, padsLimitKm)
         val padsPct = (padsFraction * 100f).roundToInt().coerceIn(0, 100)
+
+        val projectedComponents = activeItem?.maintenanceStatuses.orEmpty().map { st ->
+            projectMaintenanceComponentItem(st)
+        }
 
         val bikePills = state.bikes.map { item ->
             GarageBikePillItem(
@@ -1881,19 +1931,19 @@ object TraVerseUiProjector {
             )
         }
 
-        val chainRemainingPct = (100 - chainPct).coerceIn(0, 100)
+        val chainRemainingPct = chainSchedule?.remainingPercent ?: (100 - chainPct).coerceIn(0, 100)
         val padsRemainingKm = (padsLimitKm - padsKm).coerceAtLeast(0)
-        val padsRemainingPct = (100 - padsPct).coerceIn(0, 100)
+        val padsRemainingPct = padsSchedule?.remainingPercent ?: (100 - padsPct).coerceIn(0, 100)
         val rawChainKm = persistedOffsets?.chainCurrentKm(bikeTotalKm)?.roundToInt() ?: chainKm
         val rawPadsKm = persistedOffsets?.padsCurrentKm(bikeTotalKm)?.roundToInt() ?: padsKm
         val chainOverdueKm = (rawChainKm - chainLimitKm).coerceAtLeast(0)
         val padsOverdueKm = (rawPadsKm - padsLimitKm).coerceAtLeast(0)
-        val chainStatusSubtitle = when {
+        val chainStatusSubtitle = chainSchedule?.let { formatMaintenanceSubtitleRu(it) } ?: when {
             chainOverdueKm > 0 -> "Пробег превышен на ${formatIntSpaced(chainOverdueKm)} км"
             chainRemainingKm <= 0 -> "Пора смазать цепь"
             else -> "Осталось ${formatIntSpaced(chainRemainingKm)} км"
         }
-        val padsStatusSubtitle = when {
+        val padsStatusSubtitle = padsSchedule?.let { formatMaintenanceSubtitleRu(it) } ?: when {
             padsOverdueKm > 0 -> "Пробег превышен на ${formatIntSpaced(padsOverdueKm)} км"
             padsRemainingKm <= 0 -> "Пора заменить колодки"
             else -> "Осталось ${formatIntSpaced(padsRemainingKm)} км"
@@ -1920,6 +1970,11 @@ object TraVerseUiProjector {
             activeBikeProfile = activeProfile,
             activeBikeIsPrimary = activeItem?.bike?.isPrimary ?: true,
             activeBikeTotalKm = bikeTotalKm,
+            components = projectedComponents,
+            maintenanceHistory = activeItem?.maintenanceHistory.orEmpty(),
+            undoBanner = state.undoBanner,
+            proactiveAlert = state.proactiveMaintenanceAlert,
+            availablePresets = state.availablePresets,
             canManageSecondaryBikes = state.canManageSecondaryBikes,
             hasBikes = activeItem != null,
             bikeOdometerHumanText = "${formatIntSpaced(odometerKm)} км за всё время",
@@ -1934,6 +1989,54 @@ object TraVerseUiProjector {
             padsRemainingPercent = padsRemainingPct,
             padsStatusSubtitleRu = padsStatusSubtitle,
         )
+    }
+
+    internal fun projectMaintenanceComponentItem(
+        status: MaintenanceScheduleStatus,
+    ): GarageMaintenanceComponentItem {
+        val rem = status.remainingStatus
+        val remainingPct = status.remainingPercent.coerceIn(0, 100)
+        val wearFrac = rem.bindingWearFraction.toFloat().coerceIn(0f, 1f)
+        val isOverdue = remainingPct == 0 || rem.isThresholdCrossed
+        val highlight = when (status.preset) {
+            MaintenanceComponentPreset.CHAIN -> GarageWearComponent.CHAIN
+            MaintenanceComponentPreset.BRAKE_PADS -> GarageWearComponent.PADS
+            else -> null
+        }
+        return GarageMaintenanceComponentItem(
+            scheduleId = status.schedule.id,
+            title = status.schedule.componentName,
+            preset = status.preset,
+            actionLabel = status.actionVerbRu,
+            remainingPercent = remainingPct,
+            wearFraction = wearFrac,
+            isOverdue = isOverdue,
+            subtitleRu = formatMaintenanceSubtitleRu(status),
+            highlightTarget = highlight,
+            notes = status.notes,
+        )
+    }
+
+    internal fun formatMaintenanceSubtitleRu(status: MaintenanceScheduleStatus): String {
+        val rem = status.remainingStatus
+        val overdueKm = rem.overdueByKm
+        val overdueDays = rem.overdueByDays
+        return when {
+            overdueKm != null && overdueKm >= 0.5 ->
+                "Пробег превышен на ${formatIntSpaced(overdueKm.roundToInt())} км"
+            overdueDays != null && overdueDays > 0 ->
+                "Просрочено на $overdueDays дн."
+            status.remainingPercent == 0 || rem.isThresholdCrossed ->
+                "Пора: ${status.actionVerbRu.lowercase(Locale("ru", "RU"))}"
+            rem.remainingKm != null && rem.remainingDays != null ->
+                "Осталось ${formatIntSpaced(rem.remainingKm!!.roundToInt())} км · или ${rem.remainingDays} дн."
+            rem.remainingKm != null ->
+                "Осталось ${formatIntSpaced(rem.remainingKm!!.roundToInt())} км"
+            rem.remainingDays != null ->
+                "Осталось ${rem.remainingDays} дн."
+            else ->
+                "Ресурс ${status.remainingPercent}%"
+        }
     }
 
     fun formatDatabaseSize(bytes: Long): String {

@@ -94,6 +94,7 @@ import com.traverse.app.ui.io.AndroidPermissionRequestDecision
 import com.traverse.app.ui.io.AndroidPostcardRenderer
 import com.traverse.app.ui.io.AndroidRuntimePermissionPolicy
 import com.traverse.app.ui.io.AndroidShareExportGateway
+import com.traverse.app.ui.io.AndroidTimeLapseMp4Exporter
 import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.MilestonePostcardLayout
 import com.traverse.app.ui.io.TraVerseRideRecordingService
@@ -212,6 +213,9 @@ fun TraVerseAppRoot(
     debugInitialScrubFraction: Float? = null,
     debugInitialHudMapOverlay: Boolean = false,
     debugInitialSearchQuery: String? = null,
+    debugInitialGarageAddSheet: Boolean = false,
+    debugInitialGarageHistorySheet: Boolean = false,
+    debugAutoStartTimeLapseVideoExport: Boolean = false,
     onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -1344,6 +1348,9 @@ fun TraVerseAppRoot(
                     )
                     appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                     appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                    appGraph.bikeGarageViewModel.onIntent(
+                        BikeGarageIntent.EvaluateProactiveMaintenanceAlerts(isActiveRideInProgress = false),
+                    )
                     appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
                     refreshDatabaseSummary()
                     navState = navState.applyActiveRideEffect(effect)
@@ -1556,6 +1563,11 @@ fun TraVerseAppRoot(
                 if (effect is BulkImportEffect.BatchCompleted) {
                     appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                     appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                    appGraph.bikeGarageViewModel.onIntent(
+                        BikeGarageIntent.EvaluateProactiveMaintenanceAlerts(
+                            isActiveRideInProgress = appGraph.activeRideHudViewModel.uiState.value.isRideActive,
+                        ),
+                    )
                     appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
                     refreshDatabaseSummary()
                     val firstQuarantined = appGraph.bulkImportViewModel.uiState.value.quarantinedRideIds.firstOrNull()
@@ -1847,8 +1859,12 @@ fun TraVerseAppRoot(
     }
     val activeVisualPreset = resolvedPresetAndMode.first
     val activeThemeMode = resolvedPresetAndMode.second
-    val isDarkResolvedAppearance = remember(activeVisualPreset, activeThemeMode) {
-        TvTheme.resolve(activeVisualPreset, activeThemeMode).isDarkAppearance
+    val resolvedActiveTheme = remember(activeVisualPreset, activeThemeMode) {
+        TvTheme.resolve(activeVisualPreset, activeThemeMode)
+    }
+    val isDarkResolvedAppearance = resolvedActiveTheme.isDarkAppearance
+    LaunchedEffect(resolvedActiveTheme) {
+        appGraph.updateActiveTheme(resolvedActiveTheme)
     }
     LaunchedEffect(activeThemeMode, isDarkResolvedAppearance, onActiveThemeChanged) {
         onActiveThemeChanged?.invoke(if (isDarkResolvedAppearance) TvThemeMode.AtlasDark else activeThemeMode)
@@ -2764,6 +2780,9 @@ fun TraVerseAppRoot(
                         }
                         navigateTo(TraVerseDestination.PostRideShareCardPrivacyZone)
                     },
+                    onOpenGarage = {
+                        navState = navState.selectRootTab(RootTab.GARAGE, isDarkTheme = userDarkThemeEnabled)
+                    },
                     onBackToAtlas = {
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
                     },
@@ -2906,6 +2925,17 @@ fun TraVerseAppRoot(
             TraVerseDestination.AtlasTimeLapse -> {
                 val timeLapseState by appGraph.atlasTimeLapseViewModel.uiState.collectAsStateWithLifecycle()
                 val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                LaunchedEffect(debugAutoStartTimeLapseVideoExport, timeLapseState.timeline) {
+                    if (debugAutoStartTimeLapseVideoExport &&
+                        timeLapseState.timeline != null &&
+                        timeLapseState.videoExportState is com.traverse.presentation.timelapse.TimeLapseVideoExportState.Idle
+                    ) {
+                        val resolution = AndroidTimeLapseMp4Exporter.negotiateResolution(context)
+                        appGraph.atlasTimeLapseViewModel.onIntent(
+                            AtlasTimeLapseIntent.StartVideoExport(resolutionPreset = resolution),
+                        )
+                    }
+                }
                 AtlasTimeLapseScreen(
                     state = timeLapseState,
                     regionName = regionName,
@@ -2937,6 +2967,38 @@ fun TraVerseAppRoot(
                     onShareEraPostcard = {
                         timeLapseStatusMessage = null
                         appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.PrepareShareSnapshot)
+                    },
+                    onStartVideoExport = {
+                        timeLapseStatusMessage = null
+                        val resolution = AndroidTimeLapseMp4Exporter.negotiateResolution(context)
+                        appGraph.atlasTimeLapseViewModel.onIntent(
+                            AtlasTimeLapseIntent.StartVideoExport(resolutionPreset = resolution),
+                        )
+                    },
+                    onCancelVideoExport = {
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.CancelVideoExport)
+                    },
+                    onVideoExportReady = { outputPath ->
+                        val mp4File = File(outputPath)
+                        val fileReady = mp4File.isFile && mp4File.length() > 0L
+                        val launchedOk = when {
+                            !fileReady -> false
+                            debugAutoStartTimeLapseVideoExport -> true
+                            else -> runCatching {
+                                AndroidShareExportGateway.launchTimeLapseVideoSharesheet(
+                                    context = context,
+                                    mp4File = mp4File,
+                                    summaryText = "Таймлапс открытий · $regionName · © OpenStreetMap · TraVerse",
+                                )
+                            }.isSuccess
+                        }
+                        if (launchedOk) {
+                            timeLapseStatusTone = TvToastTone.Success
+                            timeLapseStatusMessage = "Видео 9:16 готово к отправке"
+                        } else {
+                            timeLapseStatusTone = TvToastTone.Error
+                            timeLapseStatusMessage = "Не удалось открыть отправку видео"
+                        }
                     },
                     onStartFirstRide = {
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
@@ -3273,13 +3335,55 @@ fun TraVerseAppRoot(
                     garage = garage,
                     undoToastMessage = garageUndoMessage,
                     onUndoMaintenanceAction = {
-                        val snapshot = garageUndoSnapshot
-                        if (snapshot != null) {
-                            appGraph.maintenanceStore?.setWearOffsets(snapshot.first, snapshot.second)
-                            garageUndoSnapshot = null
-                            garageUndoMessage = null
+                        if (garage.undoBanner != null) {
+                            appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.UndoLastMaintenanceService)
+                        } else {
+                            val snapshot = garageUndoSnapshot
+                            if (snapshot != null) {
+                                appGraph.maintenanceStore?.setWearOffsets(snapshot.first, snapshot.second)
+                                garageUndoSnapshot = null
+                                garageUndoMessage = null
+                                appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                            }
                         }
                     },
+                    onRecordComponentServiced = { scheduleId ->
+                        appGraph.bikeGarageViewModel.onIntent(
+                            BikeGarageIntent.RecordComponentServiced(scheduleId = scheduleId),
+                        )
+                    },
+                    onAddCustomComponent = { preset, title, intervalKm, intervalDays, alreadyUsedKm, alreadyElapsedDays, notes ->
+                        val targetBikeId = garage.activeBikeId ?: return@GarageBikeDetailDefaultScreen
+                        appGraph.bikeGarageViewModel.onIntent(
+                            BikeGarageIntent.AddCustomMaintenanceComponent(
+                                bikeId = targetBikeId,
+                                preset = preset,
+                                title = title,
+                                intervalKm = intervalKm,
+                                intervalDays = intervalDays,
+                                alreadyUsedKm = alreadyUsedKm,
+                                alreadyElapsedDays = alreadyElapsedDays,
+                                notes = notes,
+                            ),
+                        )
+                    },
+                    onDeleteComponent = { scheduleId ->
+                        appGraph.bikeGarageViewModel.onIntent(
+                            BikeGarageIntent.DeleteMaintenanceComponent(scheduleId),
+                        )
+                    },
+                    onUpdateHistoryNote = { entryId, notes ->
+                        appGraph.bikeGarageViewModel.onIntent(
+                            BikeGarageIntent.UpdateMaintenanceHistoryNote(entryId = entryId, notes = notes),
+                        )
+                    },
+                    onDeleteHistoryEntry = { entryId ->
+                        appGraph.bikeGarageViewModel.onIntent(
+                            BikeGarageIntent.DeleteMaintenanceHistoryEntry(entryId = entryId),
+                        )
+                    },
+                    debugInitialAddComponentSheet = debugInitialGarageAddSheet,
+                    debugInitialHistorySheet = debugInitialGarageHistorySheet,
                     onSelectBike = { bikeId ->
                         chainWearSliderOverride = null
                         padsWearSliderOverride = null
@@ -3311,6 +3415,7 @@ fun TraVerseAppRoot(
                             )
                             garageUndoMessage = "Интервалы обновлены: цепь ${chainLimitKm.toInt()} км · колодки ${padsLimitKm.toInt()} км"
                             garageUndoSnapshot = targetBikeId to current
+                            appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
                         }
                     },
                     onSelectValhallaProfile = { profile ->
@@ -3326,32 +3431,52 @@ fun TraVerseAppRoot(
                         )
                     },
                     onResetChainLubrication = {
-                        val targetBikeId = garage.activeBikeId
-                        if (targetBikeId != null) {
-                            val previous = appGraph.maintenanceStore?.getWearOffsets(targetBikeId)
-                            if (previous != null) {
-                                garageUndoSnapshot = targetBikeId to previous
-                                garageUndoMessage = "Цепь смазана"
-                            }
-                            appGraph.maintenanceStore?.resetChainLubrication(
-                                bikeId = targetBikeId,
-                                bikeTotalKm = garage.activeBikeTotalKm,
+                        val chainSchedule = garage.components.firstOrNull {
+                            it.preset == com.traverse.domain.garage.MaintenanceComponentPreset.CHAIN
+                        }
+                        if (chainSchedule != null) {
+                            appGraph.bikeGarageViewModel.onIntent(
+                                BikeGarageIntent.RecordComponentServiced(chainSchedule.scheduleId),
                             )
+                        } else {
+                            val targetBikeId = garage.activeBikeId
+                            if (targetBikeId != null) {
+                                val previous = appGraph.maintenanceStore?.getWearOffsets(targetBikeId)
+                                if (previous != null) {
+                                    garageUndoSnapshot = targetBikeId to previous
+                                    garageUndoMessage = "Цепь смазана"
+                                }
+                                appGraph.maintenanceStore?.resetChainLubrication(
+                                    bikeId = targetBikeId,
+                                    bikeTotalKm = garage.activeBikeTotalKm,
+                                )
+                                appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                            }
                         }
                         chainWearSliderOverride = null
                     },
                     onResetPadsWear = {
-                        val targetBikeId = garage.activeBikeId
-                        if (targetBikeId != null) {
-                            val previous = appGraph.maintenanceStore?.getWearOffsets(targetBikeId)
-                            if (previous != null) {
-                                garageUndoSnapshot = targetBikeId to previous
-                                garageUndoMessage = "Колодки обновлены"
-                            }
-                            appGraph.maintenanceStore?.resetPadsWear(
-                                bikeId = targetBikeId,
-                                bikeTotalKm = garage.activeBikeTotalKm,
+                        val padsSchedule = garage.components.firstOrNull {
+                            it.preset == com.traverse.domain.garage.MaintenanceComponentPreset.BRAKE_PADS
+                        }
+                        if (padsSchedule != null) {
+                            appGraph.bikeGarageViewModel.onIntent(
+                                BikeGarageIntent.RecordComponentServiced(padsSchedule.scheduleId),
                             )
+                        } else {
+                            val targetBikeId = garage.activeBikeId
+                            if (targetBikeId != null) {
+                                val previous = appGraph.maintenanceStore?.getWearOffsets(targetBikeId)
+                                if (previous != null) {
+                                    garageUndoSnapshot = targetBikeId to previous
+                                    garageUndoMessage = "Колодки обновлены"
+                                }
+                                appGraph.maintenanceStore?.resetPadsWear(
+                                    bikeId = targetBikeId,
+                                    bikeTotalKm = garage.activeBikeTotalKm,
+                                )
+                                appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                            }
                         }
                         padsWearSliderOverride = null
                     },

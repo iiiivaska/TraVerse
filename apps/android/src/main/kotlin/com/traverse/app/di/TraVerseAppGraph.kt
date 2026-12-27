@@ -20,9 +20,11 @@ import com.traverse.adapters.nativebridge.DemElevationProvider
 import com.traverse.adapters.nativebridge.GazetteerIndexPort
 import com.traverse.adapters.nativebridge.JvmGazetteerIndexFactory
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
+import com.traverse.adapters.nativebridge.NativeBatchFogCellsResolved
 import com.traverse.adapters.nativebridge.NativeCircleClipperAdapter
 import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
 import com.traverse.adapters.nativebridge.NativeFogPrepBridge
+import com.traverse.adapters.nativebridge.NativeFogUnionBridge
 import com.traverse.adapters.nativebridge.NativeGazetteerBridge
 import com.traverse.adapters.nativebridge.NativeGazetteerBuildOutcome
 import com.traverse.adapters.nativebridge.NativeLoaderConfig
@@ -33,6 +35,7 @@ import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.adapters.nativebridge.NativeRoutingBridge
 import com.traverse.adapters.nativebridge.RegionPackDemProvider
 import com.traverse.adapters.nativebridge.TvGazetteerStatus
+import com.traverse.adapters.nativebridge.TvRecStatus
 import com.traverse.adapters.observability.AllowlistPrivacyFirewall
 import com.traverse.adapters.observability.DiagnosticStorageGuard
 import com.traverse.adapters.observability.JvmDiagnosticFileSystem
@@ -55,11 +58,13 @@ import com.traverse.app.observability.AndroidInstallSourceDetector
 import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
 import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.AndroidOfflineVoiceAnnouncer
+import com.traverse.app.ui.io.AndroidTimeLapseMp4Exporter
 import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.NoOpRideVoiceAnnouncer
 import com.traverse.app.ui.io.RideVoiceAnnouncing
 import com.traverse.app.ui.io.RideVoiceGuidanceController
 import com.traverse.app.ui.io.defaultVoiceLocale
+import com.traverse.designsystem.generated.TvTheme
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
@@ -97,6 +102,7 @@ import com.traverse.presentation.ride.StartCellResolverPort
 import com.traverse.presentation.summary.PostRideSummaryViewModel
 import com.traverse.presentation.summary.TrackHexResolverPort
 import com.traverse.presentation.timelapse.AtlasTimeLapseViewModel
+import com.traverse.presentation.timelapse.TimeLapseVideoExporterPort
 import com.traverse.storage.StorageRepository
 import com.traverse.storage.backup.AtlasBackupService
 import com.traverse.storage.backup.JvmZipArchiveCodec
@@ -195,6 +201,7 @@ data class TraVerseNativeBridges(
     val routing: NativeRoutingBridge,
     val fogPrep: NativeFogPrepBridge,
     val gazetteer: NativeGazetteerBridge? = null,
+    val fogUnion: NativeFogUnionBridge? = null,
 )
 
 class TraVerseAppGraph private constructor(
@@ -212,6 +219,7 @@ class TraVerseAppGraph private constructor(
     val atlasBackupService: AtlasBackupService,
     val nativeRecording: NativeRecordingBridge,
     val nativeFogPrepBridge: NativeFogPrepBridge,
+    val nativeFogUnionBridge: NativeFogUnionBridge?,
     val demElevationProvider: DemElevationProvider,
     val regionPackHexIndex: RegionPackHexIndexPort,
     val h3: NativeH3Resolver,
@@ -236,6 +244,7 @@ class TraVerseAppGraph private constructor(
     val rideHistoryViewModel: RideHistoryViewModel,
     val rideDetailViewModel: RideDetailViewModel,
     val atlasTimeLapseViewModel: AtlasTimeLapseViewModel,
+    val timeLapseVideoExporter: AndroidTimeLapseMp4Exporter?,
     val paywallViewModel: PaywallViewModel,
     val regionPackManagerViewModel: RegionPackManagerViewModel,
     val regionPacksRoot: File,
@@ -252,13 +261,122 @@ class TraVerseAppGraph private constructor(
     private val ownsScope: Boolean,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
+    private val activeThemeRef = AtomicReference<TvTheme>(TvTheme.Alabaster)
     private val hexCenterCache = ConcurrentHashMap<Long, GeoCoordinate>()
+
+    fun updateActiveTheme(theme: TvTheme) {
+        activeThemeRef.set(theme)
+    }
+
+    fun currentActiveTheme(): TvTheme = activeThemeRef.get()
+    private val fogCellBatchCacheLock = Any()
+    private val fogCellBatchCache = HashMap<Long, CachedFogCell>()
+
+    private data class CachedFogCell(
+        val cellId: Long,
+        val res7Parent: Long,
+        val res8Parent: Long,
+        val latDeg: Double,
+        val lonDeg: Double,
+    )
 
     fun cachedHexCenter(hexId: HexId): GeoCoordinate? {
         hexCenterCache[hexId.raw]?.let { return it }
         val resolved = runCatching { hexCenterLookup(hexId) }.getOrNull() ?: return null
         hexCenterCache.putIfAbsent(hexId.raw, resolved)
         return resolved
+    }
+
+    /**
+     * Delta batch H3 resolution (`tv_rec_cells_to_fog_inputs_batch`):
+     * resolves all uncached IDs in 1 single JNI call on cold load + delta-only on live unlocks (0 per-frame JNI calls).
+     */
+    fun resolveFogCellsBatch(hexIds: Collection<HexId>): NativeBatchFogCellsResolved {
+        if (hexIds.isEmpty()) {
+            return NativeBatchFogCellsResolved(status = TvRecStatus.OK)
+        }
+        val missingList = ArrayList<Long>()
+        synchronized(fogCellBatchCacheLock) {
+            val seenMissing = HashSet<Long>()
+            for (hex in hexIds) {
+                val raw = hex.raw
+                if (!fogCellBatchCache.containsKey(raw) && seenMissing.add(raw)) {
+                    missingList.add(raw)
+                }
+            }
+        }
+        if (missingList.isNotEmpty()) {
+            val missingArray = LongArray(missingList.size) { missingList[it] }
+            val batch = runCatching { nativeRecording.cellsToFogInputsBatch(missingArray) }.getOrNull()
+            if (batch != null && batch.status == TvRecStatus.OK && batch.count == missingArray.size) {
+                synchronized(fogCellBatchCacheLock) {
+                    for (i in 0 until batch.count) {
+                        val id = batch.cellIds[i]
+                        val lat = batch.latDeg[i]
+                        val lon = batch.lonDeg[i]
+                        if (lat.isFinite() && lon.isFinite()) {
+                            fogCellBatchCache[id] = CachedFogCell(
+                                cellId = id,
+                                res7Parent = batch.res7Parents[i],
+                                res8Parent = batch.res8Parents[i],
+                                latDeg = lat,
+                                lonDeg = lon,
+                            )
+                            hexCenterCache.putIfAbsent(id, GeoCoordinate(lat, lon))
+                        }
+                    }
+                }
+            } else {
+                // Fallback for fake/stub recording bridges without batch H3 support in tests
+                for (raw in missingArray) {
+                    val hexId = HexId(raw)
+                    val center = cachedHexCenter(hexId) ?: continue
+                    val r7 = runCatching { nativeRecording.cellToParent(raw, 7) }.getOrDefault(raw)
+                    val r8 = runCatching { nativeRecording.cellToParent(raw, 8) }.getOrDefault(raw)
+                    synchronized(fogCellBatchCacheLock) {
+                        fogCellBatchCache[raw] = CachedFogCell(
+                            cellId = raw,
+                            res7Parent = r7,
+                            res8Parent = r8,
+                            latDeg = center.latDeg,
+                            lonDeg = center.lonDeg,
+                        )
+                    }
+                }
+            }
+        }
+
+        val resolvedItems = ArrayList<CachedFogCell>(hexIds.size)
+        synchronized(fogCellBatchCacheLock) {
+            val seen = HashSet<Long>(hexIds.size)
+            for (hex in hexIds) {
+                val raw = hex.raw
+                if (!seen.add(raw)) continue
+                fogCellBatchCache[raw]?.let { resolvedItems.add(it) }
+            }
+        }
+        val n = resolvedItems.size
+        val ids = LongArray(n)
+        val res7 = LongArray(n)
+        val res8 = LongArray(n)
+        val lats = DoubleArray(n)
+        val lons = DoubleArray(n)
+        for (i in 0 until n) {
+            val item = resolvedItems[i]
+            ids[i] = item.cellId
+            res7[i] = item.res7Parent
+            res8[i] = item.res8Parent
+            lats[i] = item.latDeg
+            lons[i] = item.lonDeg
+        }
+        return NativeBatchFogCellsResolved(
+            status = TvRecStatus.OK,
+            cellIds = ids,
+            res7Parents = res7,
+            res8Parents = res8,
+            latDeg = lats,
+            lonDeg = lons,
+        )
     }
 
     internal fun hexCenterCacheSize(): Int = hexCenterCache.size
@@ -367,6 +485,7 @@ class TraVerseAppGraph private constructor(
                 routing = jniBridge.routing,
                 fogPrep = jniBridge.fogPrep,
                 gazetteer = jniBridge.gazetteer,
+                fogUnion = jniBridge.fogUnion,
             )
 
             val idGen = UuidV7Generator(clock)
@@ -454,6 +573,7 @@ class TraVerseAppGraph private constructor(
                 localPreferences = resolvedPrefs,
                 storageHandle = storageHandle,
                 nativeBridges = nativeBridges,
+                androidContext = context.applicationContext,
                 revenueCatClient = revenueCatClient ?: liveBillingClient ?: FailOpenOfflineRevenueCatClient,
                 healthKitClient = healthKitClient,
                 billingActions = billingActions ?: liveBillingClient ?: UnconfiguredBillingActionPort,
@@ -539,7 +659,9 @@ class TraVerseAppGraph private constructor(
             riderId: UuidV7,
             storageHandle: TraVerseStorageHandle,
             nativeBridges: TraVerseNativeBridges,
+            androidContext: Context? = null,
             localPreferences: AndroidLocalPreferences = AndroidLocalPreferences.inMemory(),
+            timeLapseVideoExporter: TimeLapseVideoExporterPort? = null,
             revenueCatClient: RevenueCatClient = FailOpenOfflineRevenueCatClient,
             healthKitClient: HealthKitSourceClient = UnavailableHealthKitClient,
             billingActions: BillingActionPort = UnconfiguredBillingActionPort,
@@ -975,6 +1097,40 @@ class TraVerseAppGraph private constructor(
                     )
                 },
             )
+            val defaultTimeLapseExporter = AndroidTimeLapseMp4Exporter(
+                context = androidContext,
+                cacheDir = storageHandle.paths.cacheDbFile.parentFile?.parentFile
+                    ?: storageHandle.paths.cacheDbFile.parentFile
+                    ?: androidContext?.cacheDir
+                    ?: File(System.getProperty("java.io.tmpdir")),
+                recordingBridge = observedRecordingBridge,
+                fogPrepBridge = observedFogPrepBridge,
+                fogUnionBridge = nativeBridges.fogUnion,
+                gazetteerIndex = gazetteerIndex,
+                activePackDirProvider = {
+                    val state = regionPackInstallCoordinator.uiState.value
+                    if (state is RegionPackDownloadUiState.Installed && File(state.packDir, "basemap.pmtiles").isFile) {
+                        state.packDir
+                    } else {
+                        File(regionPacksRoot, localPreferences.activeRegionPackId)
+                            .takeIf { File(it, "basemap.pmtiles").isFile }
+                    }
+                },
+                activePackBBoxProvider = {
+                    val state = regionPackInstallCoordinator.uiState.value
+                    if (state is RegionPackDownloadUiState.Installed && state.bbox != null) {
+                        state.bbox
+                    } else {
+                        regionPackInstallCoordinator.catalog.value
+                            ?.packs
+                            ?.firstOrNull { it.packId == localPreferences.activeRegionPackId }
+                            ?.bbox
+                    }
+                },
+                activeThemeProvider = {
+                    graphRef.get()?.currentActiveTheme() ?: TvTheme.Alabaster
+                },
+            )
             val atlasTimeLapseViewModel = AtlasTimeLapseViewModel(
                 storagePort = storageHandle.repository,
                 redactor = redactor,
@@ -982,6 +1138,8 @@ class TraVerseAppGraph private constructor(
                 hexCenterResolver = cachedHexCenterResolver,
                 privacyTrimSeed = clock.nowEpochMs(),
                 maskPrivacyZonesByDefault = true,
+                clock = clock,
+                videoExporter = timeLapseVideoExporter ?: defaultTimeLapseExporter,
             )
             val paywallViewModel = PaywallViewModel(
                 storagePort = storageHandle.repository,
@@ -1116,6 +1274,7 @@ class TraVerseAppGraph private constructor(
                 atlasBackupService = atlasBackupService,
                 nativeRecording = observedRecordingBridge,
                 nativeFogPrepBridge = observedFogPrepBridge,
+                nativeFogUnionBridge = nativeBridges.fogUnion,
                 demElevationProvider = resolvedDemProvider,
                 regionPackHexIndex = resolvedRegionPackHexIndex,
                 h3 = h3,
@@ -1140,6 +1299,7 @@ class TraVerseAppGraph private constructor(
                 rideHistoryViewModel = rideHistoryViewModel,
                 rideDetailViewModel = rideDetailViewModel,
                 atlasTimeLapseViewModel = atlasTimeLapseViewModel,
+                timeLapseVideoExporter = defaultTimeLapseExporter,
                 paywallViewModel = paywallViewModel,
                 regionPackManagerViewModel = regionPackManagerViewModel,
                 regionPacksRoot = regionPacksRoot,

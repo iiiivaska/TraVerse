@@ -1699,7 +1699,8 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
 
-    LaunchedEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
+    // INVARIANT: Decouple DEM Relief toggle from full styleJSON reload — toggling showRelief dynamically updates ImageSource + contours/terraces with 240ms crossfade and zero camera pitch override.
+    LaunchedEffect(map, theme, tilesFile, overviewTilesFile, packBBox) {
         val active = map ?: return@LaunchedEffect
         style = null
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
@@ -1708,7 +1709,7 @@ internal fun TraVerseLiveMapLibreHost(
             regionalTiles = tilesFile,
             regionalPackBBox = packBBox,
             theme = theme,
-            relief = relief,
+            relief = false,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),
@@ -1759,7 +1760,7 @@ internal fun TraVerseLiveMapLibreHost(
         val loaded = style ?: return@LaunchedEffect
         val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
         if (!relief || isSunlightHud || installedPackDir == null) {
-            Cartography35Assets.applyDemReliefToStyle(
+            Cartography35Assets.applyDemReliefToStyleWithCrossfade(
                 style = loaded,
                 assets = null,
                 showRelief = false,
@@ -1776,7 +1777,7 @@ internal fun TraVerseLiveMapLibreHost(
             recordingBridge = graph.nativeRecording,
             fogBridge = graph.nativeFogPrepBridge,
         )
-        Cartography35Assets.applyDemReliefToStyle(
+        Cartography35Assets.applyDemReliefToStyleWithCrossfade(
             style = loaded,
             assets = assets,
             showRelief = true,
@@ -2307,10 +2308,45 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
 
+    val nativeFogSession = remember(host) {
+        graph.nativeFogUnionBridge?.let { bridge ->
+            NativeSharpHexFogSession(
+                bridge = bridge,
+                batchCellResolver = graph::resolveFogCellsBatch,
+            )
+        }
+    }
+    DisposableEffect(nativeFogSession) {
+        onDispose {
+            nativeFogSession?.close()
+        }
+    }
+
+    var nativeFogGeoJson by remember(host) { mutableStateOf<FogGeoJsonPayload?>(null) }
     var fogUnionGeometry by remember(host) { mutableStateOf(FogUnionGeometry.EMPTY) }
     val liveSessionHexCount = if (activeRide.isRideActive) activeRide.liveSessionHexIds.size else 0
     var lastLiveFogRebuildMs by remember(host) { mutableStateOf(0L) }
-    LaunchedEffect(host, atlas.territory, liveSessionHexCount, previewLine, backdrop) {
+    val fogViewportBounds = remember(viewport, packBBox) {
+        val vp = viewport
+        when {
+            vp != null -> FogViewportBounds(
+                minLat = vp.minLat,
+                maxLat = vp.maxLat,
+                minLon = vp.minLon,
+                maxLon = vp.maxLon,
+                zoom = vp.zoom,
+            )
+            packBBox != null -> FogViewportBounds(
+                minLat = packBBox.minLat,
+                maxLat = packBBox.maxLat,
+                minLon = packBBox.minLon,
+                maxLon = packBBox.maxLon,
+                zoom = LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM,
+            )
+            else -> FogViewportBounds.DEFAULT_WORLD
+        }
+    }
+    LaunchedEffect(host, nativeFogSession, atlas.territory, liveSessionHexCount, previewLine, backdrop, fogViewportBounds) {
         if (activeRide.isRideActive && liveSessionHexCount > 1) {
             val elapsed = System.currentTimeMillis() - lastLiveFogRebuildMs
             val waitMs = LiveMapHost.LIVE_FOG_THROTTLE_MS - elapsed
@@ -2318,7 +2354,7 @@ internal fun TraVerseLiveMapLibreHost(
                 delay(waitMs)
             }
         }
-        fogUnionGeometry = withContext(Dispatchers.Default) {
+        withContext(Dispatchers.Default) {
             val ids = if (LiveMapOverlayPolicy.shouldRenderExploredCells(backdrop)) {
                 atlas.territory.unlockedHexes.mapTo(LinkedHashSet()) { it.id }.apply {
                     if (activeRide.isRideActive) {
@@ -2344,18 +2380,26 @@ internal fun TraVerseLiveMapLibreHost(
                     }
                 }
             }
-            val revision = SparseFogUnionBuilder.computeHexIdsRevision(ids)
-            host.fogUnionCache.getOrCompute(
-                cellsRevision = revision,
-                privacyZonesSignature = 0L,
-            ) {
-                SparseFogUnionBuilder.buildHexUnion(
+            if (nativeFogSession != null) {
+                nativeFogGeoJson = nativeFogSession.buildForViewport(
                     hexIds = ids,
-                    hexCenterResolver = { id -> graph.cachedHexCenter(id) },
-                    neighborResolver = { id -> runCatching { graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                    maskedPrivacyZones = emptyList(),
+                    viewport = fogViewportBounds,
+                )
+            } else {
+                val revision = SparseFogUnionBuilder.computeHexIdsRevision(ids)
+                fogUnionGeometry = host.fogUnionCache.getOrCompute(
                     cellsRevision = revision,
                     privacyZonesSignature = 0L,
-                )
+                ) {
+                    SparseFogUnionBuilder.buildHexUnion(
+                        hexIds = ids,
+                        hexCenterResolver = { id -> graph.cachedHexCenter(id) },
+                        neighborResolver = { id -> runCatching { graph.h3.gridDiskK1(id) }.getOrDefault(emptyList()) },
+                        cellsRevision = revision,
+                        privacyZonesSignature = 0L,
+                    )
+                }
             }
         }
         if (activeRide.isRideActive && liveSessionHexCount > 0) {
@@ -2363,8 +2407,16 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
 
-    LaunchedEffect(style, fogUnionGeometry) {
+    LaunchedEffect(style, nativeFogGeoJson, fogUnionGeometry) {
         val loaded = style ?: return@LaunchedEffect
+        val zeroGcPayload = nativeFogGeoJson
+        if (zeroGcPayload != null) {
+            // INVARIANT: Zero-GC path feeds C++20 GeoJSON strings straight into GeoJsonSource (0 Point/Gson allocations).
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(zeroGcPayload.maskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(zeroGcPayload.facetsGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(zeroGcPayload.frontierGeoJson)
+            return@LaunchedEffect
+        }
         val (maskFc, facetsFc, frontierFc) = withContext(Dispatchers.Default) {
             Triple(
                 SparseFogUnionBuilder.buildMaskFeatureCollection(fogUnionGeometry),
