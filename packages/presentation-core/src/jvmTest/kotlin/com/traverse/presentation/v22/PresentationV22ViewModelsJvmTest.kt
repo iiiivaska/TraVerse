@@ -1035,6 +1035,130 @@ class PresentationV22ViewModelsJvmTest {
     }
 
     @Test
+    fun rapidTripleStartVideoExportChainSerializesTempFileLifecycleUntilFirstCleanupCompletes() = runTest {
+        val clock = FakeClock(1_765_390_000_000L)
+        val publicHex = HexId(hexBase + 56L)
+        val storage = FakeStoragePort().apply {
+            saveRide(
+                Ride(
+                    id = UuidV7.generate(clock.currentMs),
+                    riderId = riderId,
+                    startedAtMs = clock.currentMs - 3_600_000L,
+                    endedAtMs = clock.currentMs,
+                    distanceMeters = 18_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(publicHex),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+        }
+
+        val events = mutableListOf<String>()
+        val liveTmpFiles = linkedSetOf<String>()
+        var allocateAttempt = 0
+        var encodeAttempt = 0
+        val encodeABlock = CompletableDeferred<Unit>()
+        val cleanupAGate = CompletableDeferred<Unit>()
+
+        val exporter = object : TimeLapseVideoExporterPort {
+            override fun allocateTempOutputPath(plan: TimeLapseVideoExportPlan): String {
+                val attempt = ++allocateAttempt
+                events += "allocate_$attempt"
+                return "/cache/shared-abc-chain.mp4.tmp"
+            }
+
+            override suspend fun encodeVideo(
+                plan: TimeLapseVideoExportPlan,
+                tempOutputPath: String,
+                onProgressPercent: (Int) -> Unit,
+            ): String {
+                val attempt = ++encodeAttempt
+                events += "encode_start_$attempt"
+                liveTmpFiles += tempOutputPath
+                onProgressPercent(30)
+                if (attempt == 1) {
+                    encodeABlock.await()
+                } else {
+                    yield()
+                    assertTrue(
+                        tempOutputPath in liveTmpFiles,
+                        "Export C .mp4.tmp must NEVER be deleted by Export A cleanup!",
+                    )
+                }
+                onProgressPercent(100)
+                events += "encode_done_$attempt"
+                return "/cache/abc-chain-$attempt.mp4"
+            }
+
+            override suspend fun cleanupTempFile(tempOutputPath: String) {
+                events += "cleanup_start_1"
+                cleanupAGate.await()
+                liveTmpFiles.remove(tempOutputPath)
+                events += "cleanup_done_1"
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasTimeLapseViewModel(
+                storagePort = storage,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                hexCenterResolver = { GeoCoordinate(55.78, 37.65) },
+                clock = clock,
+                videoExporter = exporter,
+            )
+
+            // Step 1: Start A -> enters encodeVideo and holds videoExportFileMutex
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_1080P))
+            runCurrent()
+            assertEquals(listOf("allocate_1", "encode_start_1"), events)
+
+            // Step 2: Start B -> cancels A; A enters NonCancellable cleanupTempFile and suspends on cleanupAGate
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_720P))
+            runCurrent()
+            assertEquals(listOf("allocate_1", "encode_start_1", "cleanup_start_1"), events)
+
+            // Step 3: Start C immediately while A is STILL suspended in NonCancellable cleanup!
+            // B cancels cleanly, and C MUST block on videoExportFileMutex before touching allocateTempOutputPath or encodeVideo.
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_1080P))
+            runCurrent()
+            assertEquals(
+                listOf("allocate_1", "encode_start_1", "cleanup_start_1"),
+                events,
+                "Export C must NOT allocate or start encoding before Export A finishes NonCancellable cleanup!",
+            )
+
+            // Release A's cleanup -> A finishes cleanup & unlocks mutex -> only then C allocates & encodes cleanly!
+            cleanupAGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(
+                TimeLapseVideoExportState.Ready("/cache/abc-chain-2.mp4"),
+                vm.uiState.value.videoExportState,
+            )
+            assertTrue(
+                "/cache/shared-abc-chain.mp4.tmp" in liveTmpFiles,
+                "Export A cleanup must never delete Export C's active temp file!",
+            )
+            assertEquals(
+                listOf(
+                    "allocate_1",
+                    "encode_start_1",
+                    "cleanup_start_1",
+                    "cleanup_done_1",
+                    "allocate_2",
+                    "encode_start_2",
+                    "encode_done_2",
+                ),
+                events,
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun postRideSummaryAndActiveRideDeduplicateSupersededMainHealthKitRidesAndAcceptInjectedSmartGaragePort() = runTest {
         val clock = FakeClock(1_765_420_000_000L)
         val idGen = UuidV7Generator(clock, Random(404))

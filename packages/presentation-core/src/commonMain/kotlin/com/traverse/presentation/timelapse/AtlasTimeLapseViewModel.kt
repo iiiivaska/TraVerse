@@ -31,6 +31,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 public typealias TimeLapseSpeed = TimeLapsePlaybackSpeed
@@ -216,6 +218,7 @@ public class AtlasTimeLapseViewModel(
     private var loadJob: Job? = null
     private var playbackJob: Job? = null
     private var videoExportJob: Job? = null
+    private val videoExportFileMutex: Mutex = Mutex()
     private var loadGeneration: Long = 0L
     private var videoExportGeneration: Long = 0L
     private var cachedSources: LoadedTimeLapseSources? = null
@@ -619,8 +622,6 @@ public class AtlasTimeLapseViewModel(
 
         val launchedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val currentJob = coroutineContext[Job]
-            var allocatedTempPath: String? = null
-            var exportCompleted = false
             try {
                 // INVARIANT: Join any superseded or cancelled export job BEFORE allocating or writing a new .mp4.tmp so its finally cleanup cannot delete the active job's temp file.
                 previousJob?.cancelAndJoin()
@@ -704,52 +705,72 @@ public class AtlasTimeLapseViewModel(
                             return@launch
                         }
 
-                        val rawTemp = exporter.allocateTempOutputPath(plan).trim()
-                        val tempPath = if (rawTemp.endsWith(".mp4.tmp")) {
-                            rawTemp
-                        } else if (rawTemp.isNotEmpty()) {
-                            "$rawTemp.mp4.tmp"
-                        } else {
-                            "traverse-timelapse-export.mp4.tmp"
-                        }
-                        allocatedTempPath = tempPath
+                        // INVARIANT: Serialize the entire .mp4.tmp lifecycle (allocate -> encode -> NonCancellable cleanup)
+                        // with a Mutex so no subsequent export C can touch the temp path before an earlier export A finishes
+                        // cleanup across any cancellation chain A -> B -> C.
+                        videoExportFileMutex.withLock {
+                            ensureActive()
+                            if (exportGen != videoExportGeneration) return@withLock
 
-                        updateState {
-                            it.copy(
-                                activeVideoExportPlan = plan,
-                                videoExportState = TimeLapseVideoExportState.Encoding(progressPercent = 0),
-                            )
-                        }
+                            var allocatedTempPath: String? = null
+                            var exportCompleted = false
+                            try {
+                                val rawTemp = exporter.allocateTempOutputPath(plan).trim()
+                                val tempPath = if (rawTemp.endsWith(".mp4.tmp")) {
+                                    rawTemp
+                                } else if (rawTemp.isNotEmpty()) {
+                                    "$rawTemp.mp4.tmp"
+                                } else {
+                                    "traverse-timelapse-export.mp4.tmp"
+                                }
+                                allocatedTempPath = tempPath
 
-                        val finalOutputPath = exporter.encodeVideo(
-                            plan = plan,
-                            tempOutputPath = tempPath,
-                            onProgressPercent = { pct ->
-                                if (exportGen == videoExportGeneration) {
-                                    val clamped = pct.coerceIn(0, 100)
-                                    updateState { state ->
-                                        if (state.videoExportState is TimeLapseVideoExportState.Encoding ||
-                                            state.videoExportState is TimeLapseVideoExportState.Preparing
-                                        ) {
-                                            state.copy(
-                                                videoExportState = TimeLapseVideoExportState.Encoding(clamped),
-                                            )
-                                        } else {
-                                            state
+                                updateState {
+                                    it.copy(
+                                        activeVideoExportPlan = plan,
+                                        videoExportState = TimeLapseVideoExportState.Encoding(progressPercent = 0),
+                                    )
+                                }
+
+                                val finalOutputPath = exporter.encodeVideo(
+                                    plan = plan,
+                                    tempOutputPath = tempPath,
+                                    onProgressPercent = { pct ->
+                                        if (exportGen == videoExportGeneration) {
+                                            val clamped = pct.coerceIn(0, 100)
+                                            updateState { state ->
+                                                if (state.videoExportState is TimeLapseVideoExportState.Encoding ||
+                                                    state.videoExportState is TimeLapseVideoExportState.Preparing
+                                                ) {
+                                                    state.copy(
+                                                        videoExportState = TimeLapseVideoExportState.Encoding(clamped),
+                                                    )
+                                                } else {
+                                                    state
+                                                }
+                                            }
                                         }
+                                    },
+                                )
+                                ensureActive()
+                                if (exportGen != videoExportGeneration) return@withLock
+
+                                exportCompleted = true
+                                updateState {
+                                    it.copy(
+                                        activeVideoExportPlan = plan,
+                                        videoExportState = TimeLapseVideoExportState.Ready(finalOutputPath),
+                                    )
+                                }
+                            } finally {
+                                // INVARIANT: Hold videoExportFileMutex across NonCancellable .mp4.tmp cleanup so no new export can race on the temp file.
+                                val tempToCleanup = allocatedTempPath
+                                if (!exportCompleted && tempToCleanup != null) {
+                                    withContext(NonCancellable) {
+                                        runCatching { exporter.cleanupTempFile(tempToCleanup) }
                                     }
                                 }
-                            },
-                        )
-                        ensureActive()
-                        if (exportGen != videoExportGeneration) return@launch
-
-                        exportCompleted = true
-                        updateState {
-                            it.copy(
-                                activeVideoExportPlan = plan,
-                                videoExportState = TimeLapseVideoExportState.Ready(finalOutputPath),
-                            )
+                            }
                         }
                     }
                 }
@@ -774,13 +795,6 @@ public class AtlasTimeLapseViewModel(
                     }
                 }
             } finally {
-                // INVARIANT: Guaranteed cleanup hook for temporary .mp4.tmp on cooperative cancellation or failure.
-                val tempToCleanup = allocatedTempPath
-                if (!exportCompleted && tempToCleanup != null && videoExporter != null) {
-                    withContext(NonCancellable) {
-                        runCatching { videoExporter.cleanupTempFile(tempToCleanup) }
-                    }
-                }
                 if (videoExportJob === currentJob) {
                     videoExportJob = null
                 }
