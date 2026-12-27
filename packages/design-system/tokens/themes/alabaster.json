@@ -336,7 +336,7 @@
     "fog-cloud-wisp": { "$value": "#F4F8FDB8", "$type": "color", "$description": "Secondary offset vapor wisp micro cloud layer opacity tint at 72% opacity" },
     "fog-cloud-rim": { "$value": "#FFFFFF57", "$type": "color", "$description": "Outward cloud bank edge cushion along H3 frontier at 34% opacity" },
     "fog-frontier-bloom": { "$value": "#E05A2224", "$type": "color", "$description": "Soft perimeter frontier bloom at 14% opacity" },
-    "light-sun": { "$value": "#FFF3DC", "$type": "color", "$description": "Directional NW 315-degree warm 3D light color" },
+    "light-sun": { "$value": "#FFF9EE", "$type": "color", "$description": "Directional NW 315-degree warm 3D light color calibrated for crisp sunlit white cloud crowns" },
     "relief-terrace": { "$value": "#E6E1D5", "$type": "color", "$description": "3D maquette topographic terrace extrusion tint" },
     "sky-horizon-top": { "$value": "#EAF0F8D9", "$type": "color", "$description": "3D pitch-reactive porcelain atmospheric horizon gradient top at 85% opacity" },
     "relief-shadow": { "$value": "#5B66781F", "$type": "color", "$description": "Swiss DEM hillshade shadow at 12% opacity" },

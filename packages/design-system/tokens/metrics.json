@@ -241,6 +241,91 @@
         "$value": 2.05,
         "$type": "number",
         "$description": "Cartography 3.5 miter limit preserving sharp 120-degree H3 corners (> 1/sin(60deg))"
+      },
+      "cloud-parallax-layers": {
+        "$value": 3,
+        "$type": "number",
+        "$description": "Cartography 3.5++ volumetric cloud layer count (0 = flat 2D, 2 = Base+Micro 3D, 3 = Base+Crown+Micro 3D; 0 in Sunlight HUD)"
+      },
+      "cloud-clearing-threshold": {
+        "$value": 0.34,
+        "$type": "number",
+        "$description": "Cartography 3.5++ cumulus clearing smoothstep low edge threshold (calibrated to ~14.4% visual clearings)"
+      },
+      "cloud-clearing-softness": {
+        "$value": 0.30,
+        "$type": "number",
+        "$description": "Cartography 3.5++ cumulus clearing smoothstep feather span"
+      },
+      "cloud-coverage-bias": {
+        "$value": 0.022,
+        "$type": "number",
+        "$description": "Cartography 3.5++ additive cumulus canopy density bias"
+      },
+      "cloud-trough-alpha-floor": {
+        "$value": 0.22,
+        "$type": "number",
+        "$description": "Cartography 3.5++ minimum atmospheric mist alpha floor inside cloud troughs"
+      },
+      "cloud-puff-radius-scale": {
+        "$value": 1.03,
+        "$type": "number",
+        "$description": "Cartography 3.5++ metaball cumulus puff radius scale multiplier"
+      },
+      "cloud-canopy-saturation-h": {
+        "$value": 0.78,
+        "$type": "number",
+        "$description": "Cartography 3.5++ upper height saturation knee for plump cumulus domes"
+      },
+      "cloud-puff-contrast": {
+        "$value": 1.08,
+        "$type": "number",
+        "$description": "Cartography 3.5++ dome versus cushion relief contrast multiplier"
+      },
+      "cloud-underbelly-strength": {
+        "$value": 1.12,
+        "$type": "number",
+        "$description": "Cartography 3.5++ shaded southeast cumulus underbelly depth multiplier"
+      },
+      "cloud-lighting-gain": {
+        "$value": 1.12,
+        "$type": "number",
+        "$description": "Cartography 3.5++ 315-degree northwest slope and Beer-Lambert lighting gain"
+      },
+      "cloud-shadow-opacity-scale": {
+        "$value": 1.35,
+        "$type": "number",
+        "$description": "Cartography 3.5++ detached ground-plane cloud shadow opacity multiplier (0.0 in Sunlight HUD)"
+      },
+      "cloud-shadow-offset-cells": {
+        "$value": 3.5,
+        "$type": "number",
+        "$description": "Cartography 3.5++ 135-degree southeast ground shadow shift in 80x80 lattice cells"
+      },
+      "cloud-crown-height-threshold": {
+        "$value": 0.74,
+        "$type": "number",
+        "$description": "Cartography 3.5++ normalized height threshold isolating concentric upper 3D cloud crowns"
+      },
+      "cloud-deck-base-height-m": {
+        "$value": 30.0,
+        "$type": "number",
+        "$description": "Cartography 3.5++ reference z13 lower 3D cloud deck altitude in meters (0.0 in Sunlight HUD)"
+      },
+      "cloud-deck-thickness-m": {
+        "$value": 34.0,
+        "$type": "number",
+        "$description": "Cartography 3.5++ reference z13 vertical 3D cloud stack thickness in meters (0.0 in Sunlight HUD)"
+      },
+      "cloud-crown-opacity": {
+        "$value": 0.90,
+        "$type": "number",
+        "$description": "Cartography 3.5++ upper 3D cumulus crown layer opacity (0.0 in Sunlight HUD)"
+      },
+      "route-xray-opacity": {
+        "$value": 0.38,
+        "$type": "number",
+        "$description": "Cartography 3.5++ translucent peek-through route overlay opacity above 3D buildings (1.0 opaque in Sunlight HUD)"
       }
     }
   }

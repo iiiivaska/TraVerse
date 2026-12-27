@@ -1,5 +1,5 @@
 // DO NOT EDIT — GENERATED FROM tokens/
-// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 277 variables.
+// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 294 variables.
 @file:Suppress("MagicNumber", "LongParameterList")
 
 package com.traverse.designsystem.generated
@@ -259,6 +259,22 @@ class TvColorTokens internal constructor(
 
 @Immutable
 data class TvMetricTokens(
+    val cartographyCloudCanopySaturationH: Float,
+    val cartographyCloudClearingSoftness: Float,
+    val cartographyCloudClearingThreshold: Float,
+    val cartographyCloudCoverageBias: Float,
+    val cartographyCloudCrownHeightThreshold: Float,
+    val cartographyCloudCrownOpacity: Float,
+    val cartographyCloudDeckBaseHeightM: Float,
+    val cartographyCloudDeckThicknessM: Float,
+    val cartographyCloudLightingGain: Float,
+    val cartographyCloudParallaxLayers: Int,
+    val cartographyCloudPuffContrast: Float,
+    val cartographyCloudPuffRadiusScale: Float,
+    val cartographyCloudShadowOffsetCells: Float,
+    val cartographyCloudShadowOpacityScale: Float,
+    val cartographyCloudTroughAlphaFloor: Float,
+    val cartographyCloudUnderbellyStrength: Float,
     val cartographyFrontierMiterLimit: Float,
     val cartographyFrontierWidthSunlightZ10: Dp,
     val cartographyFrontierWidthSunlightZ17: Dp,
@@ -271,6 +287,7 @@ data class TvMetricTokens(
     val cartographyHexFacetOpacity: Float,
     val cartographyHexFacetWidthMax: Dp,
     val cartographyHexFacetWidthMin: Dp,
+    val cartographyRouteXrayOpacity: Float,
     val radiusBadgeSm: Dp,
     val radiusButtonLg: Dp,
     val radiusButtonMd: Dp,
@@ -308,6 +325,22 @@ data class TvMetricTokens(
 ) {
     companion object {
         val Standard = TvMetricTokens(
+            cartographyCloudCanopySaturationH = 0.78f,
+            cartographyCloudClearingSoftness = 0.3f,
+            cartographyCloudClearingThreshold = 0.34f,
+            cartographyCloudCoverageBias = 0.022f,
+            cartographyCloudCrownHeightThreshold = 0.74f,
+            cartographyCloudCrownOpacity = 0.9f,
+            cartographyCloudDeckBaseHeightM = 30.0f,
+            cartographyCloudDeckThicknessM = 34.0f,
+            cartographyCloudLightingGain = 1.12f,
+            cartographyCloudParallaxLayers = 3,
+            cartographyCloudPuffContrast = 1.08f,
+            cartographyCloudPuffRadiusScale = 1.03f,
+            cartographyCloudShadowOffsetCells = 3.5f,
+            cartographyCloudShadowOpacityScale = 1.35f,
+            cartographyCloudTroughAlphaFloor = 0.22f,
+            cartographyCloudUnderbellyStrength = 1.12f,
             cartographyFrontierMiterLimit = 2.05f,
             cartographyFrontierWidthSunlightZ10 = 1.35.dp,
             cartographyFrontierWidthSunlightZ17 = 1.75.dp,
@@ -320,6 +353,7 @@ data class TvMetricTokens(
             cartographyHexFacetOpacity = 0.075f,
             cartographyHexFacetWidthMax = 0.5.dp,
             cartographyHexFacetWidthMin = 0.38.dp,
+            cartographyRouteXrayOpacity = 0.38f,
             radiusBadgeSm = 8.0.dp,
             radiusButtonLg = 16.0.dp,
             radiusButtonMd = 12.0.dp,
@@ -836,6 +870,7 @@ class TvMapFogTokens internal constructor(
     private val alphas: FloatArray,
     private val scalars: FloatArray,
     val routeSolid: Boolean = true,
+    val cloudParallaxLayers: Int = 3,
 ) {
     val fog: Color get() = Color(packedColors[0].toULong())
     val fogHex: String get() = hexStrings[0]
@@ -998,6 +1033,22 @@ class TvMapFogTokens internal constructor(
     val hexFacetMinZoom: Float get() = scalars[10]
     val hexFacetOpacity: Float get() = scalars[11]
     val frontierMiterLimit: Float get() = scalars[12]
+    val cloudClearingThreshold: Float get() = scalars[13]
+    val cloudClearingSoftness: Float get() = scalars[14]
+    val cloudCoverageBias: Float get() = scalars[15]
+    val cloudTroughAlphaFloor: Float get() = scalars[16]
+    val cloudPuffRadiusScale: Float get() = scalars[17]
+    val cloudCanopySaturationH: Float get() = scalars[18]
+    val cloudPuffContrast: Float get() = scalars[19]
+    val cloudUnderbellyStrength: Float get() = scalars[20]
+    val cloudLightingGain: Float get() = scalars[21]
+    val cloudShadowOpacityScale: Float get() = scalars[22]
+    val cloudShadowOffsetCells: Float get() = scalars[23]
+    val cloudCrownHeightThreshold: Float get() = scalars[24]
+    val cloudDeckBaseHeightM: Float get() = scalars[25]
+    val cloudDeckThicknessM: Float get() = scalars[26]
+    val cloudCrownOpacity: Float get() = scalars[27]
+    val routeXrayOpacity: Float get() = scalars[28]
 
     // TraVerse 3.0 canonical Cartography 3.0 aliases
     val land: Color get() = ground
@@ -1017,7 +1068,8 @@ class TvMapFogTokens internal constructor(
                 hexStrings.contentEquals(other.hexStrings) &&
                 alphas.contentEquals(other.alphas) &&
                 scalars.contentEquals(other.scalars) &&
-                routeSolid == other.routeSolid
+                routeSolid == other.routeSolid &&
+                cloudParallaxLayers == other.cloudParallaxLayers
         )
 
     override fun hashCode(): Int {
@@ -1026,6 +1078,7 @@ class TvMapFogTokens internal constructor(
         result = 31 * result + alphas.contentHashCode()
         result = 31 * result + scalars.contentHashCode()
         result = 31 * result + routeSolid.hashCode()
+        result = 31 * result + cloudParallaxLayers
         return result
     }
 }
@@ -1046,7 +1099,7 @@ data class TvTheme(
     companion object {
         const val FIGMA_FILE_ID: String = "qUk9Mi2T6aDBg2O11pd6We"
         const val FIGMA_CHANGELOG_REV: String = "rev-009"
-        const val TOTAL_VARIABLE_COUNT: Int = 277
+        const val TOTAL_VARIABLE_COUNT: Int = 294
 
         val AtlasLight = TvTheme(
             mode = TvThemeMode.AtlasLight,
@@ -1157,7 +1210,7 @@ data class TvTheme(
                     Color(0xFFF5F3EEL).value.toLong(), // mapLand
                     Color(0xFFE7E5DFL).value.toLong(), // mapLanduseIndustrial
                     Color(0xFFEEEBE4L).value.toLong(), // mapLanduseResidential
-                    Color(0xFFFFF3DCL).value.toLong(), // mapLightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // mapLightSun
                     Color(0xFFD1E8D3L).value.toLong(), // mapPark
                     Color(0xFFB8AEA0L).value.toLong(), // mapPath
                     Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
@@ -1258,7 +1311,7 @@ data class TvTheme(
                     Color(0xFFA8B3C2L).value.toLong(), // rail
                     Color(0xFFB4BFCEL).value.toLong(), // bridgeCasing
                     Color(0x24000000L).value.toLong(), // bridgeShadow
-                    Color(0xFFFFF3DCL).value.toLong(), // lightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFE6E1D5L).value.toLong(), // reliefTerrace
                     Color(0xD9EAF0F8L).value.toLong(), // skyHorizonTop
                     Color(0x7A8D99AEL).value.toLong(), // contour
@@ -1321,7 +1374,7 @@ data class TvTheme(
                     "#A8B3C2", // rail
                     "#B4BFCE", // bridgeCasing
                     "#000000", // bridgeShadow
-                    "#FFF3DC", // lightSun
+                    "#FFF9EE", // lightSun
                     "#E6E1D5", // reliefTerrace
                     "#EAF0F8", // skyHorizonTop
                     "#8D99AE", // contour
@@ -1385,8 +1438,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = false,
@@ -1729,8 +1799,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.OBSIDIAN,
             isDarkAppearance = true,
@@ -2073,8 +2160,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.0f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    0.0f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    0.0f, // cloudDeckBaseHeightM
+                    0.0f, // cloudDeckThicknessM
+                    0.0f, // cloudCrownOpacity
+                    1.0f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 0,
             ),
             preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = false,
@@ -2189,7 +2293,7 @@ data class TvTheme(
                     Color(0xFFF5F3EEL).value.toLong(), // mapLand
                     Color(0xFFE7E5DFL).value.toLong(), // mapLanduseIndustrial
                     Color(0xFFEEEBE4L).value.toLong(), // mapLanduseResidential
-                    Color(0xFFFFF3DCL).value.toLong(), // mapLightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // mapLightSun
                     Color(0xFFD1E8D3L).value.toLong(), // mapPark
                     Color(0xFFB8AEA0L).value.toLong(), // mapPath
                     Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
@@ -2290,7 +2394,7 @@ data class TvTheme(
                     Color(0xFFA8B3C2L).value.toLong(), // rail
                     Color(0xFFB4BFCEL).value.toLong(), // bridgeCasing
                     Color(0x24000000L).value.toLong(), // bridgeShadow
-                    Color(0xFFFFF3DCL).value.toLong(), // lightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFE6E1D5L).value.toLong(), // reliefTerrace
                     Color(0xD9EAF0F8L).value.toLong(), // skyHorizonTop
                     Color(0x7A8D99AEL).value.toLong(), // contour
@@ -2353,7 +2457,7 @@ data class TvTheme(
                     "#A8B3C2", // rail
                     "#B4BFCE", // bridgeCasing
                     "#000000", // bridgeShadow
-                    "#FFF3DC", // lightSun
+                    "#FFF9EE", // lightSun
                     "#E6E1D5", // reliefTerrace
                     "#EAF0F8", // skyHorizonTop
                     "#8D99AE", // contour
@@ -2417,8 +2521,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = false,
@@ -2761,8 +2882,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = true,
@@ -3105,8 +3243,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.0f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    0.0f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    0.0f, // cloudDeckBaseHeightM
+                    0.0f, // cloudDeckThicknessM
+                    0.0f, // cloudCrownOpacity
+                    1.0f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 0,
             ),
             preset = TvVisualPreset.ALABASTER,
             isDarkAppearance = false,
@@ -3221,7 +3376,7 @@ data class TvTheme(
                     Color(0xFFF2EFE5L).value.toLong(), // mapLand
                     Color(0xFFE2DDD0L).value.toLong(), // mapLanduseIndustrial
                     Color(0xFFEAE5D8L).value.toLong(), // mapLanduseResidential
-                    Color(0xFFFFF4DEL).value.toLong(), // mapLightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // mapLightSun
                     Color(0xFFC3DFBCL).value.toLong(), // mapPark
                     Color(0xFFA8845AL).value.toLong(), // mapPath
                     Color(0xFFFAFBF9L).value.toLong(), // mapPinBorder
@@ -3322,7 +3477,7 @@ data class TvTheme(
                     Color(0xFF96A59BL).value.toLong(), // rail
                     Color(0xFFA8B7ACL).value.toLong(), // bridgeCasing
                     Color(0x24000000L).value.toLong(), // bridgeShadow
-                    Color(0xFFFFF4DEL).value.toLong(), // lightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFDED8C5L).value.toLong(), // reliefTerrace
                     Color(0xE0E6EFE8L).value.toLong(), // skyHorizonTop
                     Color(0x947B8E82L).value.toLong(), // contour
@@ -3385,7 +3540,7 @@ data class TvTheme(
                     "#96A59B", // rail
                     "#A8B7AC", // bridgeCasing
                     "#000000", // bridgeShadow
-                    "#FFF4DE", // lightSun
+                    "#FFF9EE", // lightSun
                     "#DED8C5", // reliefTerrace
                     "#E6EFE8", // skyHorizonTop
                     "#7B8E82", // contour
@@ -3449,8 +3604,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.ALPINE,
             isDarkAppearance = false,
@@ -3793,8 +3965,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.ALPINE,
             isDarkAppearance = true,
@@ -4137,8 +4326,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.0f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    0.0f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    0.0f, // cloudDeckBaseHeightM
+                    0.0f, // cloudDeckThicknessM
+                    0.0f, // cloudCrownOpacity
+                    1.0f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 0,
             ),
             preset = TvVisualPreset.ALPINE,
             isDarkAppearance = false,
@@ -4253,7 +4459,7 @@ data class TvTheme(
                     Color(0xFFF5F3EEL).value.toLong(), // mapLand
                     Color(0xFFE7E5DFL).value.toLong(), // mapLanduseIndustrial
                     Color(0xFFEEEBE4L).value.toLong(), // mapLanduseResidential
-                    Color(0xFFFFF3DCL).value.toLong(), // mapLightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // mapLightSun
                     Color(0xFFD1E8D3L).value.toLong(), // mapPark
                     Color(0xFFB8AEA0L).value.toLong(), // mapPath
                     Color(0xFFFFFFFFL).value.toLong(), // mapPinBorder
@@ -4354,7 +4560,7 @@ data class TvTheme(
                     Color(0xFFA8B3C2L).value.toLong(), // rail
                     Color(0xFFB4BFCEL).value.toLong(), // bridgeCasing
                     Color(0x24000000L).value.toLong(), // bridgeShadow
-                    Color(0xFFFFF3DCL).value.toLong(), // lightSun
+                    Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFE6E1D5L).value.toLong(), // reliefTerrace
                     Color(0xD9EAF0F8L).value.toLong(), // skyHorizonTop
                     Color(0x7A8D99AEL).value.toLong(), // contour
@@ -4417,7 +4623,7 @@ data class TvTheme(
                     "#A8B3C2", // rail
                     "#B4BFCE", // bridgeCasing
                     "#000000", // bridgeShadow
-                    "#FFF3DC", // lightSun
+                    "#FFF9EE", // lightSun
                     "#E6E1D5", // reliefTerrace
                     "#EAF0F8", // skyHorizonTop
                     "#8D99AE", // contour
@@ -4481,8 +4687,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.OBSIDIAN,
             isDarkAppearance = false,
@@ -4825,8 +5048,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.075f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    1.35f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    30.0f, // cloudDeckBaseHeightM
+                    34.0f, // cloudDeckThicknessM
+                    0.9f, // cloudCrownOpacity
+                    0.38f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 3,
             ),
             preset = TvVisualPreset.OBSIDIAN,
             isDarkAppearance = true,
@@ -5169,8 +5409,25 @@ data class TvTheme(
                     13.5f, // hexFacetMinZoom
                     0.0f, // hexFacetOpacity
                     2.05f, // frontierMiterLimit
+                    0.34f, // cloudClearingThreshold
+                    0.3f, // cloudClearingSoftness
+                    0.022f, // cloudCoverageBias
+                    0.22f, // cloudTroughAlphaFloor
+                    1.03f, // cloudPuffRadiusScale
+                    0.78f, // cloudCanopySaturationH
+                    1.08f, // cloudPuffContrast
+                    1.12f, // cloudUnderbellyStrength
+                    1.12f, // cloudLightingGain
+                    0.0f, // cloudShadowOpacityScale
+                    3.5f, // cloudShadowOffsetCells
+                    0.74f, // cloudCrownHeightThreshold
+                    0.0f, // cloudDeckBaseHeightM
+                    0.0f, // cloudDeckThicknessM
+                    0.0f, // cloudCrownOpacity
+                    1.0f, // routeXrayOpacity
                 ),
                 routeSolid = true,
+                cloudParallaxLayers = 0,
             ),
             preset = TvVisualPreset.OBSIDIAN,
             isDarkAppearance = false,

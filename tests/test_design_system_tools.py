@@ -39,13 +39,13 @@ def _copy_design_system(dst: Path) -> Path:
 class TestDesignSystemTokenSSOT(unittest.TestCase):
     def test_live_tokens_valid_and_zero_drift(self) -> None:
         vt = token_gen.validate_tokens(DS_ROOT)
-        self.assertEqual(vt.variable_count, 277)
+        self.assertEqual(vt.variable_count, 294)
         self.assertEqual(len(vt.primitives), 78)
         self.assertEqual(len(vt.themes), 3)
         for theme in vt.themes.values():
             self.assertEqual(len(theme.tokens), 46)
             self.assertEqual(theme.scalars.get("map.hex-interior-opacity"), 0.0)
-        self.assertEqual(len(vt.metrics), 46)
+        self.assertEqual(len(vt.metrics), 63)
         self.assertEqual(vt.metrics["metrics.cartography.frontier-width-z10"], 0.7)
         self.assertEqual(vt.metrics["metrics.cartography.frontier-width-z12"], 0.9)
         self.assertEqual(vt.metrics["metrics.cartography.frontier-width-z14"], 1.1)
@@ -58,6 +58,23 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(vt.metrics["metrics.cartography.hex-facet-min-zoom"], 13.5)
         self.assertEqual(vt.metrics["metrics.cartography.hex-facet-opacity"], 0.075)
         self.assertEqual(vt.metrics["metrics.cartography.frontier-miter-limit"], 2.05)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-parallax-layers"], 3.0)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-clearing-threshold"], 0.34)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-clearing-softness"], 0.30)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-coverage-bias"], 0.022)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-trough-alpha-floor"], 0.22)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-puff-radius-scale"], 1.03)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-canopy-saturation-h"], 0.78)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-puff-contrast"], 1.08)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-underbelly-strength"], 1.12)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-lighting-gain"], 1.12)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-shadow-opacity-scale"], 1.35)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-shadow-offset-cells"], 3.5)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-crown-height-threshold"], 0.74)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-deck-base-height-m"], 30.0)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-deck-thickness-m"], 34.0)
+        self.assertEqual(vt.metrics["metrics.cartography.cloud-crown-opacity"], 0.90)
+        self.assertEqual(vt.metrics["metrics.cartography.route-xray-opacity"], 0.38)
         self.assertEqual(vt.metrics["metrics.radius.sheet"], 32.0)
         self.assertEqual(vt.metrics["metrics.radius.dock"], 28.0)
         self.assertEqual(vt.metrics["metrics.radius.dock-pill"], 24.0)
@@ -124,7 +141,7 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(alabaster.tokens["map.fog-cloud-rim"].hex_canonical, "#FFFFFF57")
         self.assertEqual(alabaster.tokens["map.fog-frontier-bloom"].hex_canonical, "#E05A2224")
         self.assertEqual(alabaster.tokens["map.bridge-shadow"].hex_canonical, "#00000024")
-        self.assertEqual(alabaster.tokens["map.light-sun"].hex_canonical, "#FFF3DC")
+        self.assertEqual(alabaster.tokens["map.light-sun"].hex_canonical, "#FFF9EE")
         self.assertEqual(alabaster.tokens["map.relief-terrace"].hex_canonical, "#E6E1D5")
         self.assertEqual(alabaster.tokens["map.sky-horizon-top"].hex_canonical, "#EAF0F8D9")
         self.assertEqual(alabaster.tokens["map.relief-contour"].hex_canonical, "#8D99AE7A")
@@ -149,7 +166,7 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(alpine.tokens["map.fog-cloud-macro"].hex_canonical, "#FFFDF7F2")
         self.assertEqual(alpine.tokens["map.fog-cloud-wisp"].hex_canonical, "#F0F5EEB3")
         self.assertEqual(alpine.tokens["map.fog-cloud-rim"].hex_canonical, "#F7FAF552")
-        self.assertEqual(alpine.tokens["map.light-sun"].hex_canonical, "#FFF4DE")
+        self.assertEqual(alpine.tokens["map.light-sun"].hex_canonical, "#FFF9EE")
         self.assertEqual(alpine.tokens["map.relief-terrace"].hex_canonical, "#DED8C5")
         self.assertEqual(alpine.tokens["map.sky-horizon-top"].hex_canonical, "#E6EFE8E0")
 
@@ -175,6 +192,7 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(obsidian.tokens["map.fog-cloud-rim"].hex_canonical, "#46618F52")
         self.assertEqual(obsidian.tokens["map.building-shadow"].hex_canonical, "#02040961")
         self.assertEqual(obsidian.tokens["map.light-sun"].hex_canonical, "#8AB4F8")
+        self.assertEqual(vt.presets[("obsidian", "atlas-light")].tokens["map.light-sun"].hex_canonical, "#FFF9EE")
         self.assertEqual(obsidian.tokens["map.relief-terrace"].hex_canonical, "#182336")
         self.assertEqual(obsidian.tokens["map.sky-horizon-top"].hex_canonical, "#0B1324EB")
 
@@ -340,6 +358,105 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertNotIn("cartographyHexFacetMinZoom = 13.5.dp", kotlin_out)
         self.assertNotIn("cartographyHexFacetOpacity = 0.075.dp", kotlin_out)
         self.assertNotIn("cartographyFrontierMiterLimit = 2.05.dp", kotlin_out)
+        # Cartography 3.5++ developer cloud tuning & route X-ray metrics emit Int/Float (never .dp)
+        self.assertIn("val cartographyCloudParallaxLayers: Int,", kotlin_out)
+        self.assertIn("cartographyCloudParallaxLayers = 3,", kotlin_out)
+        self.assertIn("val cartographyCloudClearingThreshold: Float,", kotlin_out)
+        self.assertIn("cartographyCloudClearingThreshold = 0.34f,", kotlin_out)
+        self.assertIn("val cartographyCloudDeckBaseHeightM: Float,", kotlin_out)
+        self.assertIn("cartographyCloudDeckBaseHeightM = 30.0f,", kotlin_out)
+        self.assertIn("val cartographyCloudCrownOpacity: Float,", kotlin_out)
+        self.assertIn("cartographyCloudCrownOpacity = 0.9f,", kotlin_out)
+        self.assertIn("val cartographyRouteXrayOpacity: Float,", kotlin_out)
+        self.assertIn("cartographyRouteXrayOpacity = 0.38f,", kotlin_out)
+        self.assertNotIn("cartographyCloudParallaxLayers = 3.dp", kotlin_out)
+        self.assertNotIn("cartographyRouteXrayOpacity = 0.38.dp", kotlin_out)
+        # TvMapFogTokens must remain primitive-array backed with < 10 JVM constructor parameters
+        ctor_match = re.search(
+            r"class TvMapFogTokens internal constructor\((.*?)\)",
+            kotlin_out,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(ctor_match)
+        ctor_params = [line.strip() for line in ctor_match.group(1).splitlines() if line.strip()]
+        self.assertEqual(len(ctor_params), 6)
+        self.assertLess(len(ctor_params), 10)
+
+    def test_cartography_35pp_cloud_tuning_map_tokens_sunlight_invariants_and_bounds(self) -> None:
+        map_tokens = json.loads((DS_ROOT / "generated/map-tokens.json").read_text(encoding="utf-8"))
+
+        for mode_slug in ("atlas-light", "atlas-dark"):
+            theme_map = map_tokens["themes"][mode_slug]
+            self.assertEqual(theme_map["cloudParallaxLayers"], 3)
+            self.assertAlmostEqual(theme_map["cloudClearingThreshold"], 0.34)
+            self.assertAlmostEqual(theme_map["cloudClearingSoftness"], 0.30)
+            self.assertAlmostEqual(theme_map["cloudCoverageBias"], 0.022)
+            self.assertAlmostEqual(theme_map["cloudTroughAlphaFloor"], 0.22)
+            self.assertAlmostEqual(theme_map["cloudPuffRadiusScale"], 1.03)
+            self.assertAlmostEqual(theme_map["cloudCanopySaturationH"], 0.78)
+            self.assertAlmostEqual(theme_map["cloudPuffContrast"], 1.08)
+            self.assertAlmostEqual(theme_map["cloudUnderbellyStrength"], 1.12)
+            self.assertAlmostEqual(theme_map["cloudLightingGain"], 1.12)
+            self.assertAlmostEqual(theme_map["cloudShadowOpacityScale"], 1.35)
+            self.assertAlmostEqual(theme_map["cloudShadowOffsetCells"], 3.5)
+            self.assertAlmostEqual(theme_map["cloudCrownHeightThreshold"], 0.74)
+            self.assertAlmostEqual(theme_map["cloudDeckBaseHeightM"], 30.0)
+            self.assertAlmostEqual(theme_map["cloudDeckThicknessM"], 34.0)
+            self.assertAlmostEqual(theme_map["cloudCrownOpacity"], 0.90)
+            self.assertAlmostEqual(theme_map["routeXrayOpacity"], 0.38)
+
+        self.assertEqual(map_tokens["themes"]["atlas-light"]["lightSun"]["hex"], "#FFF9EE")
+        self.assertEqual(map_tokens["themes"]["atlas-dark"]["lightSun"]["hex"], "#8AB4F8")
+        self.assertEqual(map_tokens["themes"]["sunlight-hud"]["lightSun"]["hex"], "#FFFFFF")
+        self.assertEqual(map_tokens["presets"]["alabaster"]["atlas-light"]["lightSun"]["hex"], "#FFF9EE")
+        self.assertEqual(map_tokens["presets"]["alpine"]["atlas-light"]["lightSun"]["hex"], "#FFF9EE")
+        self.assertEqual(map_tokens["presets"]["obsidian"]["atlas-dark"]["lightSun"]["hex"], "#8AB4F8")
+
+        # Sunlight HUD must zero out 3D cloud parallax/altitude/opacity and keep 100% opaque route
+        sunlight_maps = [map_tokens["themes"]["sunlight-hud"]] + [
+            map_tokens["presets"][p]["sunlight-hud"] for p in ("alabaster", "alpine", "obsidian")
+        ]
+        for sun in sunlight_maps:
+            self.assertEqual(sun["cloudParallaxLayers"], 0)
+            self.assertEqual(sun["cloudShadowOpacityScale"], 0.0)
+            self.assertEqual(sun["cloudDeckBaseHeightM"], 0.0)
+            self.assertEqual(sun["cloudDeckThicknessM"], 0.0)
+            self.assertEqual(sun["cloudCrownOpacity"], 0.0)
+            self.assertEqual(sun["routeXrayOpacity"], 1.0)
+            self.assertEqual(sun["lightSun"]["hex"], "#FFFFFF")
+
+        # Bounds enforcement: out-of-range cloud-clearing-threshold rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            metrics_path = copy_root / "tokens/metrics.json"
+            mdata = json.loads(metrics_path.read_text(encoding="utf-8"))
+            mdata["metrics"]["cartography"]["cloud-clearing-threshold"]["$value"] = 0.95
+            metrics_path.write_text(json.dumps(mdata, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("cloud-clearing-threshold", str(ctx.exception))
+
+        # Bounds enforcement: non-integer cloud-parallax-layers rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            metrics_path = copy_root / "tokens/metrics.json"
+            mdata = json.loads(metrics_path.read_text(encoding="utf-8"))
+            mdata["metrics"]["cartography"]["cloud-parallax-layers"]["$value"] = 2.5
+            metrics_path.write_text(json.dumps(mdata, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("cloud-parallax-layers", str(ctx.exception))
+
+        # Manifest parity enforcement: metric drift between metrics.json and figma-sync-manifest.json rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            metrics_path = copy_root / "tokens/metrics.json"
+            mdata = json.loads(metrics_path.read_text(encoding="utf-8"))
+            mdata["metrics"]["cartography"]["route-xray-opacity"]["$value"] = 0.42
+            metrics_path.write_text(json.dumps(mdata, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("metric drift", str(ctx.exception))
 
     def test_zero_domain_leakage_and_zero_parent_path_escapes(self) -> None:
         excluded_dirs = {".build", "build", ".gradle", "__pycache__", ".swiftpm"}

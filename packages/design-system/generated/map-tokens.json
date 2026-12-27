@@ -606,16 +606,16 @@
       },
       "lightSun": {
         "token": "map/light-sun",
-        "hex": "#FFF3DC",
-        "hexRgb": "#FFF3DC",
+        "hex": "#FFF9EE",
+        "hexRgb": "#FFF9EE",
         "r": 1.0,
-        "g": 0.952941,
-        "b": 0.862745,
+        "g": 0.976471,
+        "b": 0.933333,
         "alpha": 1.0,
         "rgbaArray": [
           1.0,
-          0.952941,
-          0.862745,
+          0.976471,
+          0.933333,
           1.0
         ]
       },
@@ -962,7 +962,24 @@
       "hexFacetWidthMax": 0.5,
       "hexFacetMinZoom": 13.5,
       "hexFacetOpacity": 0.075,
-      "frontierMiterLimit": 2.05
+      "frontierMiterLimit": 2.05,
+      "cloudParallaxLayers": 3,
+      "cloudClearingThreshold": 0.34,
+      "cloudClearingSoftness": 0.3,
+      "cloudCoverageBias": 0.022,
+      "cloudTroughAlphaFloor": 0.22,
+      "cloudPuffRadiusScale": 1.03,
+      "cloudCanopySaturationH": 0.78,
+      "cloudPuffContrast": 1.08,
+      "cloudUnderbellyStrength": 1.12,
+      "cloudLightingGain": 1.12,
+      "cloudShadowOpacityScale": 1.35,
+      "cloudShadowOffsetCells": 3.5,
+      "cloudCrownHeightThreshold": 0.74,
+      "cloudDeckBaseHeightM": 30.0,
+      "cloudDeckThicknessM": 34.0,
+      "cloudCrownOpacity": 0.9,
+      "routeXrayOpacity": 0.38
     },
     "atlas-dark": {
       "fog": {
@@ -1923,7 +1940,24 @@
       "hexFacetWidthMax": 0.5,
       "hexFacetMinZoom": 13.5,
       "hexFacetOpacity": 0.075,
-      "frontierMiterLimit": 2.05
+      "frontierMiterLimit": 2.05,
+      "cloudParallaxLayers": 3,
+      "cloudClearingThreshold": 0.34,
+      "cloudClearingSoftness": 0.3,
+      "cloudCoverageBias": 0.022,
+      "cloudTroughAlphaFloor": 0.22,
+      "cloudPuffRadiusScale": 1.03,
+      "cloudCanopySaturationH": 0.78,
+      "cloudPuffContrast": 1.08,
+      "cloudUnderbellyStrength": 1.12,
+      "cloudLightingGain": 1.12,
+      "cloudShadowOpacityScale": 1.35,
+      "cloudShadowOffsetCells": 3.5,
+      "cloudCrownHeightThreshold": 0.74,
+      "cloudDeckBaseHeightM": 30.0,
+      "cloudDeckThicknessM": 34.0,
+      "cloudCrownOpacity": 0.9,
+      "routeXrayOpacity": 0.38
     },
     "sunlight-hud": {
       "fog": {
@@ -2884,7 +2918,24 @@
       "hexFacetWidthMax": 0.5,
       "hexFacetMinZoom": 13.5,
       "hexFacetOpacity": 0.0,
-      "frontierMiterLimit": 2.05
+      "frontierMiterLimit": 2.05,
+      "cloudParallaxLayers": 0,
+      "cloudClearingThreshold": 0.34,
+      "cloudClearingSoftness": 0.3,
+      "cloudCoverageBias": 0.022,
+      "cloudTroughAlphaFloor": 0.22,
+      "cloudPuffRadiusScale": 1.03,
+      "cloudCanopySaturationH": 0.78,
+      "cloudPuffContrast": 1.08,
+      "cloudUnderbellyStrength": 1.12,
+      "cloudLightingGain": 1.12,
+      "cloudShadowOpacityScale": 0.0,
+      "cloudShadowOffsetCells": 3.5,
+      "cloudCrownHeightThreshold": 0.74,
+      "cloudDeckBaseHeightM": 0.0,
+      "cloudDeckThicknessM": 0.0,
+      "cloudCrownOpacity": 0.0,
+      "routeXrayOpacity": 1.0
     }
   },
   "presets": {
@@ -3492,16 +3543,16 @@
         },
         "lightSun": {
           "token": "map/light-sun",
-          "hex": "#FFF3DC",
-          "hexRgb": "#FFF3DC",
+          "hex": "#FFF9EE",
+          "hexRgb": "#FFF9EE",
           "r": 1.0,
-          "g": 0.952941,
-          "b": 0.862745,
+          "g": 0.976471,
+          "b": 0.933333,
           "alpha": 1.0,
           "rgbaArray": [
             1.0,
-            0.952941,
-            0.862745,
+            0.976471,
+            0.933333,
             1.0
           ]
         },
@@ -3848,7 +3899,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.075,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 3,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 1.35,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 30.0,
+        "cloudDeckThicknessM": 34.0,
+        "cloudCrownOpacity": 0.9,
+        "routeXrayOpacity": 0.38
       },
       "atlas-dark": {
         "fog": {
@@ -4809,7 +4877,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.075,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 3,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 1.35,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 30.0,
+        "cloudDeckThicknessM": 34.0,
+        "cloudCrownOpacity": 0.9,
+        "routeXrayOpacity": 0.38
       },
       "sunlight-hud": {
         "fog": {
@@ -5770,7 +5855,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.0,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 0,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 0.0,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 0.0,
+        "cloudDeckThicknessM": 0.0,
+        "cloudCrownOpacity": 0.0,
+        "routeXrayOpacity": 1.0
       }
     },
     "alpine": {
@@ -6377,16 +6479,16 @@
         },
         "lightSun": {
           "token": "map/light-sun",
-          "hex": "#FFF4DE",
-          "hexRgb": "#FFF4DE",
+          "hex": "#FFF9EE",
+          "hexRgb": "#FFF9EE",
           "r": 1.0,
-          "g": 0.956863,
-          "b": 0.870588,
+          "g": 0.976471,
+          "b": 0.933333,
           "alpha": 1.0,
           "rgbaArray": [
             1.0,
-            0.956863,
-            0.870588,
+            0.976471,
+            0.933333,
             1.0
           ]
         },
@@ -6733,7 +6835,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.075,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 3,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 1.35,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 30.0,
+        "cloudDeckThicknessM": 34.0,
+        "cloudCrownOpacity": 0.9,
+        "routeXrayOpacity": 0.38
       },
       "atlas-dark": {
         "fog": {
@@ -7694,7 +7813,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.075,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 3,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 1.35,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 30.0,
+        "cloudDeckThicknessM": 34.0,
+        "cloudCrownOpacity": 0.9,
+        "routeXrayOpacity": 0.38
       },
       "sunlight-hud": {
         "fog": {
@@ -8655,7 +8791,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.0,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 0,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 0.0,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 0.0,
+        "cloudDeckThicknessM": 0.0,
+        "cloudCrownOpacity": 0.0,
+        "routeXrayOpacity": 1.0
       }
     },
     "obsidian": {
@@ -9262,16 +9415,16 @@
         },
         "lightSun": {
           "token": "map/light-sun",
-          "hex": "#FFF3DC",
-          "hexRgb": "#FFF3DC",
+          "hex": "#FFF9EE",
+          "hexRgb": "#FFF9EE",
           "r": 1.0,
-          "g": 0.952941,
-          "b": 0.862745,
+          "g": 0.976471,
+          "b": 0.933333,
           "alpha": 1.0,
           "rgbaArray": [
             1.0,
-            0.952941,
-            0.862745,
+            0.976471,
+            0.933333,
             1.0
           ]
         },
@@ -9618,7 +9771,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.075,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 3,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 1.35,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 30.0,
+        "cloudDeckThicknessM": 34.0,
+        "cloudCrownOpacity": 0.9,
+        "routeXrayOpacity": 0.38
       },
       "atlas-dark": {
         "fog": {
@@ -10579,7 +10749,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.075,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 3,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 1.35,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 30.0,
+        "cloudDeckThicknessM": 34.0,
+        "cloudCrownOpacity": 0.9,
+        "routeXrayOpacity": 0.38
       },
       "sunlight-hud": {
         "fog": {
@@ -11540,7 +11727,24 @@
         "hexFacetWidthMax": 0.5,
         "hexFacetMinZoom": 13.5,
         "hexFacetOpacity": 0.0,
-        "frontierMiterLimit": 2.05
+        "frontierMiterLimit": 2.05,
+        "cloudParallaxLayers": 0,
+        "cloudClearingThreshold": 0.34,
+        "cloudClearingSoftness": 0.3,
+        "cloudCoverageBias": 0.022,
+        "cloudTroughAlphaFloor": 0.22,
+        "cloudPuffRadiusScale": 1.03,
+        "cloudCanopySaturationH": 0.78,
+        "cloudPuffContrast": 1.08,
+        "cloudUnderbellyStrength": 1.12,
+        "cloudLightingGain": 1.12,
+        "cloudShadowOpacityScale": 0.0,
+        "cloudShadowOffsetCells": 3.5,
+        "cloudCrownHeightThreshold": 0.74,
+        "cloudDeckBaseHeightM": 0.0,
+        "cloudDeckThicknessM": 0.0,
+        "cloudCrownOpacity": 0.0,
+        "routeXrayOpacity": 1.0
       }
     }
   }

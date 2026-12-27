@@ -1,5 +1,5 @@
 // DO NOT EDIT — GENERATED FROM tokens/
-// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 277 variables.
+// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 294 variables.
 
 import Foundation
 #if canImport(CoreGraphics)
@@ -105,578 +105,159 @@ public struct TvColorRGBA: Sendable, Equatable, Hashable {
     #endif
 }
 
-// WHY / INVARIANT: Large token aggregates use immutable reference storage so TvTheme and
-// @Environment(\.tvTheme) stay 8-byte pointers and never overflow iOS's 1 MB Debug stack.
+// WHY / INVARIANT: Large token aggregates use immutable reference + array storage so TvTheme,
+// @Environment(\.tvTheme), ==, and hash stay 8-byte pointers with < 16 KB Debug stack frames.
 public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     private final class Storage: Sendable {
-        let surfaceAtlasCard: TvColorRGBA
-        let surfaceAtlasDock: TvColorRGBA
-        let surfaceBase: TvColorRGBA
-        let surfaceCanvas: TvColorRGBA
-        let surfaceCard: TvColorRGBA
-        let surfaceDock: TvColorRGBA
-        let surfaceElevated: TvColorRGBA
-        let surfaceGlass: TvColorRGBA
-        let surfaceGlassBorder: TvColorRGBA
-        let surfaceGlassSpecular: TvColorRGBA
-        let surfaceGlassStroke: TvColorRGBA
-        let surfaceHudBase: TvColorRGBA
-        let surfaceHudCard: TvColorRGBA
-        let surfaceInversePill: TvColorRGBA
-        let surfacePrimary: TvColorRGBA
-        let surfaceScrim: TvColorRGBA
-        let surfaceSunken: TvColorRGBA
-        let borderAtlasSubtle: TvColorRGBA
-        let borderControl: TvColorRGBA
-        let borderFocus: TvColorRGBA
-        let borderSeparator: TvColorRGBA
-        let borderStrong: TvColorRGBA
-        let borderSubtle: TvColorRGBA
-        let inkDisabled: TvColorRGBA
-        let inkInverse: TvColorRGBA
-        let inkMuted: TvColorRGBA
-        let inkOnAccent: TvColorRGBA
-        let inkPrimary: TvColorRGBA
-        let inkSecondary: TvColorRGBA
-        let inkTertiary: TvColorRGBA
-        let accentAmber: TvColorRGBA
-        let accentAmberBorder: TvColorRGBA
-        let accentAmberInk: TvColorRGBA
-        let accentAmberTint: TvColorRGBA
-        let accentCobaltTint: TvColorRGBA
-        let accentCorridor: TvColorRGBA
-        let accentFogFrontier: TvColorRGBA
-        let accentFogGlow: TvColorRGBA
-        let accentPrimary: TvColorRGBA
-        let accentPrimaryPressed: TvColorRGBA
-        let accentPrimarySoft: TvColorRGBA
-        let accentPrimaryTint: TvColorRGBA
-        let accentRecordGreen: TvColorRGBA
-        let accentRecordGreenTint: TvColorRGBA
-        let accentRouteAlt: TvColorRGBA
-        let accentRouteCasing: TvColorRGBA
-        let accentRoutePrimary: TvColorRGBA
-        let accentSecondary: TvColorRGBA
-        let accentSecondarySoft: TvColorRGBA
-        let accentTimerRed: TvColorRGBA
-        let accentTimerRedTint: TvColorRGBA
-        let statusDanger: TvColorRGBA
-        let statusDangerSoft: TvColorRGBA
-        let statusOk: TvColorRGBA
-        let statusOkSoft: TvColorRGBA
-        let statusWarn: TvColorRGBA
-        let statusWarnSoft: TvColorRGBA
-        let hudClimbHigh: TvColorRGBA
-        let hudClimbLow: TvColorRGBA
-        let hudClimbMed: TvColorRGBA
-        let hudManeuverArrow: TvColorRGBA
-        let hudManeuverBg: TvColorRGBA
-        let hudManeuverInk: TvColorRGBA
-        let hudMetricAccent: TvColorRGBA
-        let hudTimerAccent: TvColorRGBA
-        let hudTimerRed: TvColorRGBA
-        let wearOk: TvColorRGBA
-        let wearOkTint: TvColorRGBA
-        let wearOverdue: TvColorRGBA
-        let wearOverdueTint: TvColorRGBA
-        let wearSoon: TvColorRGBA
-        let wearSoonTint: TvColorRGBA
-        let mapBridgeCasing: TvColorRGBA
-        let mapBridgeShadow: TvColorRGBA
-        let mapBuilding: TvColorRGBA
-        let mapBuildingHigh: TvColorRGBA
-        let mapBuildingLow: TvColorRGBA
-        let mapBuildingMid: TvColorRGBA
-        let mapBuildingOutline: TvColorRGBA
-        let mapBuildingShadow: TvColorRGBA
-        let mapContour: TvColorRGBA
-        let mapCorridorStroke: TvColorRGBA
-        let mapCycleway: TvColorRGBA
-        let mapFog: TvColorRGBA
-        let mapFogCloudMacro: TvColorRGBA
-        let mapFogCloudRim: TvColorRGBA
-        let mapFogCloudWisp: TvColorRGBA
-        let mapFogFill: TvColorRGBA
-        let mapFogFrontier: TvColorRGBA
-        let mapFogFrontierBloom: TvColorRGBA
-        let mapForest: TvColorRGBA
-        let mapForestOutline: TvColorRGBA
-        let mapFrontierHalo: TvColorRGBA
-        let mapFrontierStroke: TvColorRGBA
-        let mapGrass: TvColorRGBA
-        let mapGround: TvColorRGBA
-        let mapLabelHalo: TvColorRGBA
-        let mapLabelPark: TvColorRGBA
-        let mapLabelPrimary: TvColorRGBA
-        let mapLabelSecondary: TvColorRGBA
-        let mapLabelTransit: TvColorRGBA
-        let mapLabelWater: TvColorRGBA
-        let mapLand: TvColorRGBA
-        let mapLanduseIndustrial: TvColorRGBA
-        let mapLanduseResidential: TvColorRGBA
-        let mapLightSun: TvColorRGBA
-        let mapPark: TvColorRGBA
-        let mapPath: TvColorRGBA
-        let mapPinBorder: TvColorRGBA
-        let mapPinFill: TvColorRGBA
-        let mapPinInk: TvColorRGBA
-        let mapPlannedRoute: TvColorRGBA
-        let mapPrivacyZone: TvColorRGBA
-        let mapRail: TvColorRGBA
-        let mapReliefContour: TvColorRGBA
-        let mapReliefHighlight: TvColorRGBA
-        let mapReliefShadow: TvColorRGBA
-        let mapReliefTerrace: TvColorRGBA
-        let mapReliefTintHigh: TvColorRGBA
-        let mapRoadCasing: TvColorRGBA
-        let mapRoadFill: TvColorRGBA
-        let mapRoadMajor: TvColorRGBA
-        let mapRoadMinor: TvColorRGBA
-        let mapRoadMinorCasing: TvColorRGBA
-        let mapRoadMotorway: TvColorRGBA
-        let mapRoadMotorwayCasing: TvColorRGBA
-        let mapRoadPrimary: TvColorRGBA
-        let mapRoadPrimaryCasing: TvColorRGBA
-        let mapRoadService: TvColorRGBA
-        let mapRouteCasing: TvColorRGBA
-        let mapRouteHighlight: TvColorRGBA
-        let mapRouteStroke: TvColorRGBA
-        let mapSand: TvColorRGBA
-        let mapSkyHorizonTop: TvColorRGBA
-        let mapTrack: TvColorRGBA
-        let mapTrackActive: TvColorRGBA
-        let mapWater: TvColorRGBA
-        let mapWaterDepthShadow: TvColorRGBA
-        let mapWaterShallowRim: TvColorRGBA
-        let mapWaterStroke: TvColorRGBA
+        let values: [TvColorRGBA]
 
-        init(
-            surfaceAtlasCard: TvColorRGBA,
-            surfaceAtlasDock: TvColorRGBA,
-            surfaceBase: TvColorRGBA,
-            surfaceCanvas: TvColorRGBA,
-            surfaceCard: TvColorRGBA,
-            surfaceDock: TvColorRGBA,
-            surfaceElevated: TvColorRGBA,
-            surfaceGlass: TvColorRGBA,
-            surfaceGlassBorder: TvColorRGBA,
-            surfaceGlassSpecular: TvColorRGBA,
-            surfaceGlassStroke: TvColorRGBA,
-            surfaceHudBase: TvColorRGBA,
-            surfaceHudCard: TvColorRGBA,
-            surfaceInversePill: TvColorRGBA,
-            surfacePrimary: TvColorRGBA,
-            surfaceScrim: TvColorRGBA,
-            surfaceSunken: TvColorRGBA,
-            borderAtlasSubtle: TvColorRGBA,
-            borderControl: TvColorRGBA,
-            borderFocus: TvColorRGBA,
-            borderSeparator: TvColorRGBA,
-            borderStrong: TvColorRGBA,
-            borderSubtle: TvColorRGBA,
-            inkDisabled: TvColorRGBA,
-            inkInverse: TvColorRGBA,
-            inkMuted: TvColorRGBA,
-            inkOnAccent: TvColorRGBA,
-            inkPrimary: TvColorRGBA,
-            inkSecondary: TvColorRGBA,
-            inkTertiary: TvColorRGBA,
-            accentAmber: TvColorRGBA,
-            accentAmberBorder: TvColorRGBA,
-            accentAmberInk: TvColorRGBA,
-            accentAmberTint: TvColorRGBA,
-            accentCobaltTint: TvColorRGBA,
-            accentCorridor: TvColorRGBA,
-            accentFogFrontier: TvColorRGBA,
-            accentFogGlow: TvColorRGBA,
-            accentPrimary: TvColorRGBA,
-            accentPrimaryPressed: TvColorRGBA,
-            accentPrimarySoft: TvColorRGBA,
-            accentPrimaryTint: TvColorRGBA,
-            accentRecordGreen: TvColorRGBA,
-            accentRecordGreenTint: TvColorRGBA,
-            accentRouteAlt: TvColorRGBA,
-            accentRouteCasing: TvColorRGBA,
-            accentRoutePrimary: TvColorRGBA,
-            accentSecondary: TvColorRGBA,
-            accentSecondarySoft: TvColorRGBA,
-            accentTimerRed: TvColorRGBA,
-            accentTimerRedTint: TvColorRGBA,
-            statusDanger: TvColorRGBA,
-            statusDangerSoft: TvColorRGBA,
-            statusOk: TvColorRGBA,
-            statusOkSoft: TvColorRGBA,
-            statusWarn: TvColorRGBA,
-            statusWarnSoft: TvColorRGBA,
-            hudClimbHigh: TvColorRGBA,
-            hudClimbLow: TvColorRGBA,
-            hudClimbMed: TvColorRGBA,
-            hudManeuverArrow: TvColorRGBA,
-            hudManeuverBg: TvColorRGBA,
-            hudManeuverInk: TvColorRGBA,
-            hudMetricAccent: TvColorRGBA,
-            hudTimerAccent: TvColorRGBA,
-            hudTimerRed: TvColorRGBA,
-            wearOk: TvColorRGBA,
-            wearOkTint: TvColorRGBA,
-            wearOverdue: TvColorRGBA,
-            wearOverdueTint: TvColorRGBA,
-            wearSoon: TvColorRGBA,
-            wearSoonTint: TvColorRGBA,
-            mapBridgeCasing: TvColorRGBA,
-            mapBridgeShadow: TvColorRGBA,
-            mapBuilding: TvColorRGBA,
-            mapBuildingHigh: TvColorRGBA,
-            mapBuildingLow: TvColorRGBA,
-            mapBuildingMid: TvColorRGBA,
-            mapBuildingOutline: TvColorRGBA,
-            mapBuildingShadow: TvColorRGBA,
-            mapContour: TvColorRGBA,
-            mapCorridorStroke: TvColorRGBA,
-            mapCycleway: TvColorRGBA,
-            mapFog: TvColorRGBA,
-            mapFogCloudMacro: TvColorRGBA,
-            mapFogCloudRim: TvColorRGBA,
-            mapFogCloudWisp: TvColorRGBA,
-            mapFogFill: TvColorRGBA,
-            mapFogFrontier: TvColorRGBA,
-            mapFogFrontierBloom: TvColorRGBA,
-            mapForest: TvColorRGBA,
-            mapForestOutline: TvColorRGBA,
-            mapFrontierHalo: TvColorRGBA,
-            mapFrontierStroke: TvColorRGBA,
-            mapGrass: TvColorRGBA,
-            mapGround: TvColorRGBA,
-            mapLabelHalo: TvColorRGBA,
-            mapLabelPark: TvColorRGBA,
-            mapLabelPrimary: TvColorRGBA,
-            mapLabelSecondary: TvColorRGBA,
-            mapLabelTransit: TvColorRGBA,
-            mapLabelWater: TvColorRGBA,
-            mapLand: TvColorRGBA,
-            mapLanduseIndustrial: TvColorRGBA,
-            mapLanduseResidential: TvColorRGBA,
-            mapLightSun: TvColorRGBA,
-            mapPark: TvColorRGBA,
-            mapPath: TvColorRGBA,
-            mapPinBorder: TvColorRGBA,
-            mapPinFill: TvColorRGBA,
-            mapPinInk: TvColorRGBA,
-            mapPlannedRoute: TvColorRGBA,
-            mapPrivacyZone: TvColorRGBA,
-            mapRail: TvColorRGBA,
-            mapReliefContour: TvColorRGBA,
-            mapReliefHighlight: TvColorRGBA,
-            mapReliefShadow: TvColorRGBA,
-            mapReliefTerrace: TvColorRGBA,
-            mapReliefTintHigh: TvColorRGBA,
-            mapRoadCasing: TvColorRGBA,
-            mapRoadFill: TvColorRGBA,
-            mapRoadMajor: TvColorRGBA,
-            mapRoadMinor: TvColorRGBA,
-            mapRoadMinorCasing: TvColorRGBA,
-            mapRoadMotorway: TvColorRGBA,
-            mapRoadMotorwayCasing: TvColorRGBA,
-            mapRoadPrimary: TvColorRGBA,
-            mapRoadPrimaryCasing: TvColorRGBA,
-            mapRoadService: TvColorRGBA,
-            mapRouteCasing: TvColorRGBA,
-            mapRouteHighlight: TvColorRGBA,
-            mapRouteStroke: TvColorRGBA,
-            mapSand: TvColorRGBA,
-            mapSkyHorizonTop: TvColorRGBA,
-            mapTrack: TvColorRGBA,
-            mapTrackActive: TvColorRGBA,
-            mapWater: TvColorRGBA,
-            mapWaterDepthShadow: TvColorRGBA,
-            mapWaterShallowRim: TvColorRGBA,
-            mapWaterStroke: TvColorRGBA
-        ) {
-            self.surfaceAtlasCard = surfaceAtlasCard
-            self.surfaceAtlasDock = surfaceAtlasDock
-            self.surfaceBase = surfaceBase
-            self.surfaceCanvas = surfaceCanvas
-            self.surfaceCard = surfaceCard
-            self.surfaceDock = surfaceDock
-            self.surfaceElevated = surfaceElevated
-            self.surfaceGlass = surfaceGlass
-            self.surfaceGlassBorder = surfaceGlassBorder
-            self.surfaceGlassSpecular = surfaceGlassSpecular
-            self.surfaceGlassStroke = surfaceGlassStroke
-            self.surfaceHudBase = surfaceHudBase
-            self.surfaceHudCard = surfaceHudCard
-            self.surfaceInversePill = surfaceInversePill
-            self.surfacePrimary = surfacePrimary
-            self.surfaceScrim = surfaceScrim
-            self.surfaceSunken = surfaceSunken
-            self.borderAtlasSubtle = borderAtlasSubtle
-            self.borderControl = borderControl
-            self.borderFocus = borderFocus
-            self.borderSeparator = borderSeparator
-            self.borderStrong = borderStrong
-            self.borderSubtle = borderSubtle
-            self.inkDisabled = inkDisabled
-            self.inkInverse = inkInverse
-            self.inkMuted = inkMuted
-            self.inkOnAccent = inkOnAccent
-            self.inkPrimary = inkPrimary
-            self.inkSecondary = inkSecondary
-            self.inkTertiary = inkTertiary
-            self.accentAmber = accentAmber
-            self.accentAmberBorder = accentAmberBorder
-            self.accentAmberInk = accentAmberInk
-            self.accentAmberTint = accentAmberTint
-            self.accentCobaltTint = accentCobaltTint
-            self.accentCorridor = accentCorridor
-            self.accentFogFrontier = accentFogFrontier
-            self.accentFogGlow = accentFogGlow
-            self.accentPrimary = accentPrimary
-            self.accentPrimaryPressed = accentPrimaryPressed
-            self.accentPrimarySoft = accentPrimarySoft
-            self.accentPrimaryTint = accentPrimaryTint
-            self.accentRecordGreen = accentRecordGreen
-            self.accentRecordGreenTint = accentRecordGreenTint
-            self.accentRouteAlt = accentRouteAlt
-            self.accentRouteCasing = accentRouteCasing
-            self.accentRoutePrimary = accentRoutePrimary
-            self.accentSecondary = accentSecondary
-            self.accentSecondarySoft = accentSecondarySoft
-            self.accentTimerRed = accentTimerRed
-            self.accentTimerRedTint = accentTimerRedTint
-            self.statusDanger = statusDanger
-            self.statusDangerSoft = statusDangerSoft
-            self.statusOk = statusOk
-            self.statusOkSoft = statusOkSoft
-            self.statusWarn = statusWarn
-            self.statusWarnSoft = statusWarnSoft
-            self.hudClimbHigh = hudClimbHigh
-            self.hudClimbLow = hudClimbLow
-            self.hudClimbMed = hudClimbMed
-            self.hudManeuverArrow = hudManeuverArrow
-            self.hudManeuverBg = hudManeuverBg
-            self.hudManeuverInk = hudManeuverInk
-            self.hudMetricAccent = hudMetricAccent
-            self.hudTimerAccent = hudTimerAccent
-            self.hudTimerRed = hudTimerRed
-            self.wearOk = wearOk
-            self.wearOkTint = wearOkTint
-            self.wearOverdue = wearOverdue
-            self.wearOverdueTint = wearOverdueTint
-            self.wearSoon = wearSoon
-            self.wearSoonTint = wearSoonTint
-            self.mapBridgeCasing = mapBridgeCasing
-            self.mapBridgeShadow = mapBridgeShadow
-            self.mapBuilding = mapBuilding
-            self.mapBuildingHigh = mapBuildingHigh
-            self.mapBuildingLow = mapBuildingLow
-            self.mapBuildingMid = mapBuildingMid
-            self.mapBuildingOutline = mapBuildingOutline
-            self.mapBuildingShadow = mapBuildingShadow
-            self.mapContour = mapContour
-            self.mapCorridorStroke = mapCorridorStroke
-            self.mapCycleway = mapCycleway
-            self.mapFog = mapFog
-            self.mapFogCloudMacro = mapFogCloudMacro
-            self.mapFogCloudRim = mapFogCloudRim
-            self.mapFogCloudWisp = mapFogCloudWisp
-            self.mapFogFill = mapFogFill
-            self.mapFogFrontier = mapFogFrontier
-            self.mapFogFrontierBloom = mapFogFrontierBloom
-            self.mapForest = mapForest
-            self.mapForestOutline = mapForestOutline
-            self.mapFrontierHalo = mapFrontierHalo
-            self.mapFrontierStroke = mapFrontierStroke
-            self.mapGrass = mapGrass
-            self.mapGround = mapGround
-            self.mapLabelHalo = mapLabelHalo
-            self.mapLabelPark = mapLabelPark
-            self.mapLabelPrimary = mapLabelPrimary
-            self.mapLabelSecondary = mapLabelSecondary
-            self.mapLabelTransit = mapLabelTransit
-            self.mapLabelWater = mapLabelWater
-            self.mapLand = mapLand
-            self.mapLanduseIndustrial = mapLanduseIndustrial
-            self.mapLanduseResidential = mapLanduseResidential
-            self.mapLightSun = mapLightSun
-            self.mapPark = mapPark
-            self.mapPath = mapPath
-            self.mapPinBorder = mapPinBorder
-            self.mapPinFill = mapPinFill
-            self.mapPinInk = mapPinInk
-            self.mapPlannedRoute = mapPlannedRoute
-            self.mapPrivacyZone = mapPrivacyZone
-            self.mapRail = mapRail
-            self.mapReliefContour = mapReliefContour
-            self.mapReliefHighlight = mapReliefHighlight
-            self.mapReliefShadow = mapReliefShadow
-            self.mapReliefTerrace = mapReliefTerrace
-            self.mapReliefTintHigh = mapReliefTintHigh
-            self.mapRoadCasing = mapRoadCasing
-            self.mapRoadFill = mapRoadFill
-            self.mapRoadMajor = mapRoadMajor
-            self.mapRoadMinor = mapRoadMinor
-            self.mapRoadMinorCasing = mapRoadMinorCasing
-            self.mapRoadMotorway = mapRoadMotorway
-            self.mapRoadMotorwayCasing = mapRoadMotorwayCasing
-            self.mapRoadPrimary = mapRoadPrimary
-            self.mapRoadPrimaryCasing = mapRoadPrimaryCasing
-            self.mapRoadService = mapRoadService
-            self.mapRouteCasing = mapRouteCasing
-            self.mapRouteHighlight = mapRouteHighlight
-            self.mapRouteStroke = mapRouteStroke
-            self.mapSand = mapSand
-            self.mapSkyHorizonTop = mapSkyHorizonTop
-            self.mapTrack = mapTrack
-            self.mapTrackActive = mapTrackActive
-            self.mapWater = mapWater
-            self.mapWaterDepthShadow = mapWaterDepthShadow
-            self.mapWaterShallowRim = mapWaterShallowRim
-            self.mapWaterStroke = mapWaterStroke
+        init(values: [TvColorRGBA]) {
+            self.values = values
         }
     }
 
     private let storage: Storage
 
-    public var surfaceAtlasCard: TvColorRGBA { storage.surfaceAtlasCard }
-    public var surfaceAtlasDock: TvColorRGBA { storage.surfaceAtlasDock }
-    public var surfaceBase: TvColorRGBA { storage.surfaceBase }
-    public var surfaceCanvas: TvColorRGBA { storage.surfaceCanvas }
-    public var surfaceCard: TvColorRGBA { storage.surfaceCard }
-    public var surfaceDock: TvColorRGBA { storage.surfaceDock }
-    public var surfaceElevated: TvColorRGBA { storage.surfaceElevated }
-    public var surfaceGlass: TvColorRGBA { storage.surfaceGlass }
-    public var surfaceGlassBorder: TvColorRGBA { storage.surfaceGlassBorder }
-    public var surfaceGlassSpecular: TvColorRGBA { storage.surfaceGlassSpecular }
-    public var surfaceGlassStroke: TvColorRGBA { storage.surfaceGlassStroke }
-    public var surfaceHudBase: TvColorRGBA { storage.surfaceHudBase }
-    public var surfaceHudCard: TvColorRGBA { storage.surfaceHudCard }
-    public var surfaceInversePill: TvColorRGBA { storage.surfaceInversePill }
-    public var surfacePrimary: TvColorRGBA { storage.surfacePrimary }
-    public var surfaceScrim: TvColorRGBA { storage.surfaceScrim }
-    public var surfaceSunken: TvColorRGBA { storage.surfaceSunken }
-    public var borderAtlasSubtle: TvColorRGBA { storage.borderAtlasSubtle }
-    public var borderControl: TvColorRGBA { storage.borderControl }
-    public var borderFocus: TvColorRGBA { storage.borderFocus }
-    public var borderSeparator: TvColorRGBA { storage.borderSeparator }
-    public var borderStrong: TvColorRGBA { storage.borderStrong }
-    public var borderSubtle: TvColorRGBA { storage.borderSubtle }
-    public var inkDisabled: TvColorRGBA { storage.inkDisabled }
-    public var inkInverse: TvColorRGBA { storage.inkInverse }
-    public var inkMuted: TvColorRGBA { storage.inkMuted }
-    public var inkOnAccent: TvColorRGBA { storage.inkOnAccent }
-    public var inkPrimary: TvColorRGBA { storage.inkPrimary }
-    public var inkSecondary: TvColorRGBA { storage.inkSecondary }
-    public var inkTertiary: TvColorRGBA { storage.inkTertiary }
-    public var accentAmber: TvColorRGBA { storage.accentAmber }
-    public var accentAmberBorder: TvColorRGBA { storage.accentAmberBorder }
-    public var accentAmberInk: TvColorRGBA { storage.accentAmberInk }
-    public var accentAmberTint: TvColorRGBA { storage.accentAmberTint }
-    public var accentCobaltTint: TvColorRGBA { storage.accentCobaltTint }
-    public var accentCorridor: TvColorRGBA { storage.accentCorridor }
-    public var accentFogFrontier: TvColorRGBA { storage.accentFogFrontier }
-    public var accentFogGlow: TvColorRGBA { storage.accentFogGlow }
-    public var accentPrimary: TvColorRGBA { storage.accentPrimary }
-    public var accentPrimaryPressed: TvColorRGBA { storage.accentPrimaryPressed }
-    public var accentPrimarySoft: TvColorRGBA { storage.accentPrimarySoft }
-    public var accentPrimaryTint: TvColorRGBA { storage.accentPrimaryTint }
-    public var accentRecordGreen: TvColorRGBA { storage.accentRecordGreen }
-    public var accentRecordGreenTint: TvColorRGBA { storage.accentRecordGreenTint }
-    public var accentRouteAlt: TvColorRGBA { storage.accentRouteAlt }
-    public var accentRouteCasing: TvColorRGBA { storage.accentRouteCasing }
-    public var accentRoutePrimary: TvColorRGBA { storage.accentRoutePrimary }
-    public var accentSecondary: TvColorRGBA { storage.accentSecondary }
-    public var accentSecondarySoft: TvColorRGBA { storage.accentSecondarySoft }
-    public var accentTimerRed: TvColorRGBA { storage.accentTimerRed }
-    public var accentTimerRedTint: TvColorRGBA { storage.accentTimerRedTint }
-    public var statusDanger: TvColorRGBA { storage.statusDanger }
-    public var statusDangerSoft: TvColorRGBA { storage.statusDangerSoft }
-    public var statusOk: TvColorRGBA { storage.statusOk }
-    public var statusOkSoft: TvColorRGBA { storage.statusOkSoft }
-    public var statusWarn: TvColorRGBA { storage.statusWarn }
-    public var statusWarnSoft: TvColorRGBA { storage.statusWarnSoft }
-    public var hudClimbHigh: TvColorRGBA { storage.hudClimbHigh }
-    public var hudClimbLow: TvColorRGBA { storage.hudClimbLow }
-    public var hudClimbMed: TvColorRGBA { storage.hudClimbMed }
-    public var hudManeuverArrow: TvColorRGBA { storage.hudManeuverArrow }
-    public var hudManeuverBg: TvColorRGBA { storage.hudManeuverBg }
-    public var hudManeuverInk: TvColorRGBA { storage.hudManeuverInk }
-    public var hudMetricAccent: TvColorRGBA { storage.hudMetricAccent }
-    public var hudTimerAccent: TvColorRGBA { storage.hudTimerAccent }
-    public var hudTimerRed: TvColorRGBA { storage.hudTimerRed }
-    public var wearOk: TvColorRGBA { storage.wearOk }
-    public var wearOkTint: TvColorRGBA { storage.wearOkTint }
-    public var wearOverdue: TvColorRGBA { storage.wearOverdue }
-    public var wearOverdueTint: TvColorRGBA { storage.wearOverdueTint }
-    public var wearSoon: TvColorRGBA { storage.wearSoon }
-    public var wearSoonTint: TvColorRGBA { storage.wearSoonTint }
-    public var mapBridgeCasing: TvColorRGBA { storage.mapBridgeCasing }
-    public var mapBridgeShadow: TvColorRGBA { storage.mapBridgeShadow }
-    public var mapBuilding: TvColorRGBA { storage.mapBuilding }
-    public var mapBuildingHigh: TvColorRGBA { storage.mapBuildingHigh }
-    public var mapBuildingLow: TvColorRGBA { storage.mapBuildingLow }
-    public var mapBuildingMid: TvColorRGBA { storage.mapBuildingMid }
-    public var mapBuildingOutline: TvColorRGBA { storage.mapBuildingOutline }
-    public var mapBuildingShadow: TvColorRGBA { storage.mapBuildingShadow }
-    public var mapContour: TvColorRGBA { storage.mapContour }
-    public var mapCorridorStroke: TvColorRGBA { storage.mapCorridorStroke }
-    public var mapCycleway: TvColorRGBA { storage.mapCycleway }
-    public var mapFog: TvColorRGBA { storage.mapFog }
-    public var mapFogCloudMacro: TvColorRGBA { storage.mapFogCloudMacro }
-    public var mapFogCloudRim: TvColorRGBA { storage.mapFogCloudRim }
-    public var mapFogCloudWisp: TvColorRGBA { storage.mapFogCloudWisp }
-    public var mapFogFill: TvColorRGBA { storage.mapFogFill }
-    public var mapFogFrontier: TvColorRGBA { storage.mapFogFrontier }
-    public var mapFogFrontierBloom: TvColorRGBA { storage.mapFogFrontierBloom }
-    public var mapForest: TvColorRGBA { storage.mapForest }
-    public var mapForestOutline: TvColorRGBA { storage.mapForestOutline }
-    public var mapFrontierHalo: TvColorRGBA { storage.mapFrontierHalo }
-    public var mapFrontierStroke: TvColorRGBA { storage.mapFrontierStroke }
-    public var mapGrass: TvColorRGBA { storage.mapGrass }
-    public var mapGround: TvColorRGBA { storage.mapGround }
-    public var mapLabelHalo: TvColorRGBA { storage.mapLabelHalo }
-    public var mapLabelPark: TvColorRGBA { storage.mapLabelPark }
-    public var mapLabelPrimary: TvColorRGBA { storage.mapLabelPrimary }
-    public var mapLabelSecondary: TvColorRGBA { storage.mapLabelSecondary }
-    public var mapLabelTransit: TvColorRGBA { storage.mapLabelTransit }
-    public var mapLabelWater: TvColorRGBA { storage.mapLabelWater }
-    public var mapLand: TvColorRGBA { storage.mapLand }
-    public var mapLanduseIndustrial: TvColorRGBA { storage.mapLanduseIndustrial }
-    public var mapLanduseResidential: TvColorRGBA { storage.mapLanduseResidential }
-    public var mapLightSun: TvColorRGBA { storage.mapLightSun }
-    public var mapPark: TvColorRGBA { storage.mapPark }
-    public var mapPath: TvColorRGBA { storage.mapPath }
-    public var mapPinBorder: TvColorRGBA { storage.mapPinBorder }
-    public var mapPinFill: TvColorRGBA { storage.mapPinFill }
-    public var mapPinInk: TvColorRGBA { storage.mapPinInk }
-    public var mapPlannedRoute: TvColorRGBA { storage.mapPlannedRoute }
-    public var mapPrivacyZone: TvColorRGBA { storage.mapPrivacyZone }
-    public var mapRail: TvColorRGBA { storage.mapRail }
-    public var mapReliefContour: TvColorRGBA { storage.mapReliefContour }
-    public var mapReliefHighlight: TvColorRGBA { storage.mapReliefHighlight }
-    public var mapReliefShadow: TvColorRGBA { storage.mapReliefShadow }
-    public var mapReliefTerrace: TvColorRGBA { storage.mapReliefTerrace }
-    public var mapReliefTintHigh: TvColorRGBA { storage.mapReliefTintHigh }
-    public var mapRoadCasing: TvColorRGBA { storage.mapRoadCasing }
-    public var mapRoadFill: TvColorRGBA { storage.mapRoadFill }
-    public var mapRoadMajor: TvColorRGBA { storage.mapRoadMajor }
-    public var mapRoadMinor: TvColorRGBA { storage.mapRoadMinor }
-    public var mapRoadMinorCasing: TvColorRGBA { storage.mapRoadMinorCasing }
-    public var mapRoadMotorway: TvColorRGBA { storage.mapRoadMotorway }
-    public var mapRoadMotorwayCasing: TvColorRGBA { storage.mapRoadMotorwayCasing }
-    public var mapRoadPrimary: TvColorRGBA { storage.mapRoadPrimary }
-    public var mapRoadPrimaryCasing: TvColorRGBA { storage.mapRoadPrimaryCasing }
-    public var mapRoadService: TvColorRGBA { storage.mapRoadService }
-    public var mapRouteCasing: TvColorRGBA { storage.mapRouteCasing }
-    public var mapRouteHighlight: TvColorRGBA { storage.mapRouteHighlight }
-    public var mapRouteStroke: TvColorRGBA { storage.mapRouteStroke }
-    public var mapSand: TvColorRGBA { storage.mapSand }
-    public var mapSkyHorizonTop: TvColorRGBA { storage.mapSkyHorizonTop }
-    public var mapTrack: TvColorRGBA { storage.mapTrack }
-    public var mapTrackActive: TvColorRGBA { storage.mapTrackActive }
-    public var mapWater: TvColorRGBA { storage.mapWater }
-    public var mapWaterDepthShadow: TvColorRGBA { storage.mapWaterDepthShadow }
-    public var mapWaterShallowRim: TvColorRGBA { storage.mapWaterShallowRim }
-    public var mapWaterStroke: TvColorRGBA { storage.mapWaterStroke }
+    public var surfaceAtlasCard: TvColorRGBA { storage.values[0] }
+    public var surfaceAtlasDock: TvColorRGBA { storage.values[1] }
+    public var surfaceBase: TvColorRGBA { storage.values[2] }
+    public var surfaceCanvas: TvColorRGBA { storage.values[3] }
+    public var surfaceCard: TvColorRGBA { storage.values[4] }
+    public var surfaceDock: TvColorRGBA { storage.values[5] }
+    public var surfaceElevated: TvColorRGBA { storage.values[6] }
+    public var surfaceGlass: TvColorRGBA { storage.values[7] }
+    public var surfaceGlassBorder: TvColorRGBA { storage.values[8] }
+    public var surfaceGlassSpecular: TvColorRGBA { storage.values[9] }
+    public var surfaceGlassStroke: TvColorRGBA { storage.values[10] }
+    public var surfaceHudBase: TvColorRGBA { storage.values[11] }
+    public var surfaceHudCard: TvColorRGBA { storage.values[12] }
+    public var surfaceInversePill: TvColorRGBA { storage.values[13] }
+    public var surfacePrimary: TvColorRGBA { storage.values[14] }
+    public var surfaceScrim: TvColorRGBA { storage.values[15] }
+    public var surfaceSunken: TvColorRGBA { storage.values[16] }
+    public var borderAtlasSubtle: TvColorRGBA { storage.values[17] }
+    public var borderControl: TvColorRGBA { storage.values[18] }
+    public var borderFocus: TvColorRGBA { storage.values[19] }
+    public var borderSeparator: TvColorRGBA { storage.values[20] }
+    public var borderStrong: TvColorRGBA { storage.values[21] }
+    public var borderSubtle: TvColorRGBA { storage.values[22] }
+    public var inkDisabled: TvColorRGBA { storage.values[23] }
+    public var inkInverse: TvColorRGBA { storage.values[24] }
+    public var inkMuted: TvColorRGBA { storage.values[25] }
+    public var inkOnAccent: TvColorRGBA { storage.values[26] }
+    public var inkPrimary: TvColorRGBA { storage.values[27] }
+    public var inkSecondary: TvColorRGBA { storage.values[28] }
+    public var inkTertiary: TvColorRGBA { storage.values[29] }
+    public var accentAmber: TvColorRGBA { storage.values[30] }
+    public var accentAmberBorder: TvColorRGBA { storage.values[31] }
+    public var accentAmberInk: TvColorRGBA { storage.values[32] }
+    public var accentAmberTint: TvColorRGBA { storage.values[33] }
+    public var accentCobaltTint: TvColorRGBA { storage.values[34] }
+    public var accentCorridor: TvColorRGBA { storage.values[35] }
+    public var accentFogFrontier: TvColorRGBA { storage.values[36] }
+    public var accentFogGlow: TvColorRGBA { storage.values[37] }
+    public var accentPrimary: TvColorRGBA { storage.values[38] }
+    public var accentPrimaryPressed: TvColorRGBA { storage.values[39] }
+    public var accentPrimarySoft: TvColorRGBA { storage.values[40] }
+    public var accentPrimaryTint: TvColorRGBA { storage.values[41] }
+    public var accentRecordGreen: TvColorRGBA { storage.values[42] }
+    public var accentRecordGreenTint: TvColorRGBA { storage.values[43] }
+    public var accentRouteAlt: TvColorRGBA { storage.values[44] }
+    public var accentRouteCasing: TvColorRGBA { storage.values[45] }
+    public var accentRoutePrimary: TvColorRGBA { storage.values[46] }
+    public var accentSecondary: TvColorRGBA { storage.values[47] }
+    public var accentSecondarySoft: TvColorRGBA { storage.values[48] }
+    public var accentTimerRed: TvColorRGBA { storage.values[49] }
+    public var accentTimerRedTint: TvColorRGBA { storage.values[50] }
+    public var statusDanger: TvColorRGBA { storage.values[51] }
+    public var statusDangerSoft: TvColorRGBA { storage.values[52] }
+    public var statusOk: TvColorRGBA { storage.values[53] }
+    public var statusOkSoft: TvColorRGBA { storage.values[54] }
+    public var statusWarn: TvColorRGBA { storage.values[55] }
+    public var statusWarnSoft: TvColorRGBA { storage.values[56] }
+    public var hudClimbHigh: TvColorRGBA { storage.values[57] }
+    public var hudClimbLow: TvColorRGBA { storage.values[58] }
+    public var hudClimbMed: TvColorRGBA { storage.values[59] }
+    public var hudManeuverArrow: TvColorRGBA { storage.values[60] }
+    public var hudManeuverBg: TvColorRGBA { storage.values[61] }
+    public var hudManeuverInk: TvColorRGBA { storage.values[62] }
+    public var hudMetricAccent: TvColorRGBA { storage.values[63] }
+    public var hudTimerAccent: TvColorRGBA { storage.values[64] }
+    public var hudTimerRed: TvColorRGBA { storage.values[65] }
+    public var wearOk: TvColorRGBA { storage.values[66] }
+    public var wearOkTint: TvColorRGBA { storage.values[67] }
+    public var wearOverdue: TvColorRGBA { storage.values[68] }
+    public var wearOverdueTint: TvColorRGBA { storage.values[69] }
+    public var wearSoon: TvColorRGBA { storage.values[70] }
+    public var wearSoonTint: TvColorRGBA { storage.values[71] }
+    public var mapBridgeCasing: TvColorRGBA { storage.values[72] }
+    public var mapBridgeShadow: TvColorRGBA { storage.values[73] }
+    public var mapBuilding: TvColorRGBA { storage.values[74] }
+    public var mapBuildingHigh: TvColorRGBA { storage.values[75] }
+    public var mapBuildingLow: TvColorRGBA { storage.values[76] }
+    public var mapBuildingMid: TvColorRGBA { storage.values[77] }
+    public var mapBuildingOutline: TvColorRGBA { storage.values[78] }
+    public var mapBuildingShadow: TvColorRGBA { storage.values[79] }
+    public var mapContour: TvColorRGBA { storage.values[80] }
+    public var mapCorridorStroke: TvColorRGBA { storage.values[81] }
+    public var mapCycleway: TvColorRGBA { storage.values[82] }
+    public var mapFog: TvColorRGBA { storage.values[83] }
+    public var mapFogCloudMacro: TvColorRGBA { storage.values[84] }
+    public var mapFogCloudRim: TvColorRGBA { storage.values[85] }
+    public var mapFogCloudWisp: TvColorRGBA { storage.values[86] }
+    public var mapFogFill: TvColorRGBA { storage.values[87] }
+    public var mapFogFrontier: TvColorRGBA { storage.values[88] }
+    public var mapFogFrontierBloom: TvColorRGBA { storage.values[89] }
+    public var mapForest: TvColorRGBA { storage.values[90] }
+    public var mapForestOutline: TvColorRGBA { storage.values[91] }
+    public var mapFrontierHalo: TvColorRGBA { storage.values[92] }
+    public var mapFrontierStroke: TvColorRGBA { storage.values[93] }
+    public var mapGrass: TvColorRGBA { storage.values[94] }
+    public var mapGround: TvColorRGBA { storage.values[95] }
+    public var mapLabelHalo: TvColorRGBA { storage.values[96] }
+    public var mapLabelPark: TvColorRGBA { storage.values[97] }
+    public var mapLabelPrimary: TvColorRGBA { storage.values[98] }
+    public var mapLabelSecondary: TvColorRGBA { storage.values[99] }
+    public var mapLabelTransit: TvColorRGBA { storage.values[100] }
+    public var mapLabelWater: TvColorRGBA { storage.values[101] }
+    public var mapLand: TvColorRGBA { storage.values[102] }
+    public var mapLanduseIndustrial: TvColorRGBA { storage.values[103] }
+    public var mapLanduseResidential: TvColorRGBA { storage.values[104] }
+    public var mapLightSun: TvColorRGBA { storage.values[105] }
+    public var mapPark: TvColorRGBA { storage.values[106] }
+    public var mapPath: TvColorRGBA { storage.values[107] }
+    public var mapPinBorder: TvColorRGBA { storage.values[108] }
+    public var mapPinFill: TvColorRGBA { storage.values[109] }
+    public var mapPinInk: TvColorRGBA { storage.values[110] }
+    public var mapPlannedRoute: TvColorRGBA { storage.values[111] }
+    public var mapPrivacyZone: TvColorRGBA { storage.values[112] }
+    public var mapRail: TvColorRGBA { storage.values[113] }
+    public var mapReliefContour: TvColorRGBA { storage.values[114] }
+    public var mapReliefHighlight: TvColorRGBA { storage.values[115] }
+    public var mapReliefShadow: TvColorRGBA { storage.values[116] }
+    public var mapReliefTerrace: TvColorRGBA { storage.values[117] }
+    public var mapReliefTintHigh: TvColorRGBA { storage.values[118] }
+    public var mapRoadCasing: TvColorRGBA { storage.values[119] }
+    public var mapRoadFill: TvColorRGBA { storage.values[120] }
+    public var mapRoadMajor: TvColorRGBA { storage.values[121] }
+    public var mapRoadMinor: TvColorRGBA { storage.values[122] }
+    public var mapRoadMinorCasing: TvColorRGBA { storage.values[123] }
+    public var mapRoadMotorway: TvColorRGBA { storage.values[124] }
+    public var mapRoadMotorwayCasing: TvColorRGBA { storage.values[125] }
+    public var mapRoadPrimary: TvColorRGBA { storage.values[126] }
+    public var mapRoadPrimaryCasing: TvColorRGBA { storage.values[127] }
+    public var mapRoadService: TvColorRGBA { storage.values[128] }
+    public var mapRouteCasing: TvColorRGBA { storage.values[129] }
+    public var mapRouteHighlight: TvColorRGBA { storage.values[130] }
+    public var mapRouteStroke: TvColorRGBA { storage.values[131] }
+    public var mapSand: TvColorRGBA { storage.values[132] }
+    public var mapSkyHorizonTop: TvColorRGBA { storage.values[133] }
+    public var mapTrack: TvColorRGBA { storage.values[134] }
+    public var mapTrackActive: TvColorRGBA { storage.values[135] }
+    public var mapWater: TvColorRGBA { storage.values[136] }
+    public var mapWaterDepthShadow: TvColorRGBA { storage.values[137] }
+    public var mapWaterShallowRim: TvColorRGBA { storage.values[138] }
+    public var mapWaterStroke: TvColorRGBA { storage.values[139] }
 
     public init(
         surfaceAtlasCard: TvColorRGBA,
@@ -820,435 +401,156 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         mapWaterShallowRim: TvColorRGBA,
         mapWaterStroke: TvColorRGBA
     ) {
-        self.storage = Storage(
-            surfaceAtlasCard: surfaceAtlasCard,
-            surfaceAtlasDock: surfaceAtlasDock,
-            surfaceBase: surfaceBase,
-            surfaceCanvas: surfaceCanvas,
-            surfaceCard: surfaceCard,
-            surfaceDock: surfaceDock,
-            surfaceElevated: surfaceElevated,
-            surfaceGlass: surfaceGlass,
-            surfaceGlassBorder: surfaceGlassBorder,
-            surfaceGlassSpecular: surfaceGlassSpecular,
-            surfaceGlassStroke: surfaceGlassStroke,
-            surfaceHudBase: surfaceHudBase,
-            surfaceHudCard: surfaceHudCard,
-            surfaceInversePill: surfaceInversePill,
-            surfacePrimary: surfacePrimary,
-            surfaceScrim: surfaceScrim,
-            surfaceSunken: surfaceSunken,
-            borderAtlasSubtle: borderAtlasSubtle,
-            borderControl: borderControl,
-            borderFocus: borderFocus,
-            borderSeparator: borderSeparator,
-            borderStrong: borderStrong,
-            borderSubtle: borderSubtle,
-            inkDisabled: inkDisabled,
-            inkInverse: inkInverse,
-            inkMuted: inkMuted,
-            inkOnAccent: inkOnAccent,
-            inkPrimary: inkPrimary,
-            inkSecondary: inkSecondary,
-            inkTertiary: inkTertiary,
-            accentAmber: accentAmber,
-            accentAmberBorder: accentAmberBorder,
-            accentAmberInk: accentAmberInk,
-            accentAmberTint: accentAmberTint,
-            accentCobaltTint: accentCobaltTint,
-            accentCorridor: accentCorridor,
-            accentFogFrontier: accentFogFrontier,
-            accentFogGlow: accentFogGlow,
-            accentPrimary: accentPrimary,
-            accentPrimaryPressed: accentPrimaryPressed,
-            accentPrimarySoft: accentPrimarySoft,
-            accentPrimaryTint: accentPrimaryTint,
-            accentRecordGreen: accentRecordGreen,
-            accentRecordGreenTint: accentRecordGreenTint,
-            accentRouteAlt: accentRouteAlt,
-            accentRouteCasing: accentRouteCasing,
-            accentRoutePrimary: accentRoutePrimary,
-            accentSecondary: accentSecondary,
-            accentSecondarySoft: accentSecondarySoft,
-            accentTimerRed: accentTimerRed,
-            accentTimerRedTint: accentTimerRedTint,
-            statusDanger: statusDanger,
-            statusDangerSoft: statusDangerSoft,
-            statusOk: statusOk,
-            statusOkSoft: statusOkSoft,
-            statusWarn: statusWarn,
-            statusWarnSoft: statusWarnSoft,
-            hudClimbHigh: hudClimbHigh,
-            hudClimbLow: hudClimbLow,
-            hudClimbMed: hudClimbMed,
-            hudManeuverArrow: hudManeuverArrow,
-            hudManeuverBg: hudManeuverBg,
-            hudManeuverInk: hudManeuverInk,
-            hudMetricAccent: hudMetricAccent,
-            hudTimerAccent: hudTimerAccent,
-            hudTimerRed: hudTimerRed,
-            wearOk: wearOk,
-            wearOkTint: wearOkTint,
-            wearOverdue: wearOverdue,
-            wearOverdueTint: wearOverdueTint,
-            wearSoon: wearSoon,
-            wearSoonTint: wearSoonTint,
-            mapBridgeCasing: mapBridgeCasing,
-            mapBridgeShadow: mapBridgeShadow,
-            mapBuilding: mapBuilding,
-            mapBuildingHigh: mapBuildingHigh,
-            mapBuildingLow: mapBuildingLow,
-            mapBuildingMid: mapBuildingMid,
-            mapBuildingOutline: mapBuildingOutline,
-            mapBuildingShadow: mapBuildingShadow,
-            mapContour: mapContour,
-            mapCorridorStroke: mapCorridorStroke,
-            mapCycleway: mapCycleway,
-            mapFog: mapFog,
-            mapFogCloudMacro: mapFogCloudMacro,
-            mapFogCloudRim: mapFogCloudRim,
-            mapFogCloudWisp: mapFogCloudWisp,
-            mapFogFill: mapFogFill,
-            mapFogFrontier: mapFogFrontier,
-            mapFogFrontierBloom: mapFogFrontierBloom,
-            mapForest: mapForest,
-            mapForestOutline: mapForestOutline,
-            mapFrontierHalo: mapFrontierHalo,
-            mapFrontierStroke: mapFrontierStroke,
-            mapGrass: mapGrass,
-            mapGround: mapGround,
-            mapLabelHalo: mapLabelHalo,
-            mapLabelPark: mapLabelPark,
-            mapLabelPrimary: mapLabelPrimary,
-            mapLabelSecondary: mapLabelSecondary,
-            mapLabelTransit: mapLabelTransit,
-            mapLabelWater: mapLabelWater,
-            mapLand: mapLand,
-            mapLanduseIndustrial: mapLanduseIndustrial,
-            mapLanduseResidential: mapLanduseResidential,
-            mapLightSun: mapLightSun,
-            mapPark: mapPark,
-            mapPath: mapPath,
-            mapPinBorder: mapPinBorder,
-            mapPinFill: mapPinFill,
-            mapPinInk: mapPinInk,
-            mapPlannedRoute: mapPlannedRoute,
-            mapPrivacyZone: mapPrivacyZone,
-            mapRail: mapRail,
-            mapReliefContour: mapReliefContour,
-            mapReliefHighlight: mapReliefHighlight,
-            mapReliefShadow: mapReliefShadow,
-            mapReliefTerrace: mapReliefTerrace,
-            mapReliefTintHigh: mapReliefTintHigh,
-            mapRoadCasing: mapRoadCasing,
-            mapRoadFill: mapRoadFill,
-            mapRoadMajor: mapRoadMajor,
-            mapRoadMinor: mapRoadMinor,
-            mapRoadMinorCasing: mapRoadMinorCasing,
-            mapRoadMotorway: mapRoadMotorway,
-            mapRoadMotorwayCasing: mapRoadMotorwayCasing,
-            mapRoadPrimary: mapRoadPrimary,
-            mapRoadPrimaryCasing: mapRoadPrimaryCasing,
-            mapRoadService: mapRoadService,
-            mapRouteCasing: mapRouteCasing,
-            mapRouteHighlight: mapRouteHighlight,
-            mapRouteStroke: mapRouteStroke,
-            mapSand: mapSand,
-            mapSkyHorizonTop: mapSkyHorizonTop,
-            mapTrack: mapTrack,
-            mapTrackActive: mapTrackActive,
-            mapWater: mapWater,
-            mapWaterDepthShadow: mapWaterDepthShadow,
-            mapWaterShallowRim: mapWaterShallowRim,
-            mapWaterStroke: mapWaterStroke
-        )
+        self.storage = Storage(values: [
+            surfaceAtlasCard,
+            surfaceAtlasDock,
+            surfaceBase,
+            surfaceCanvas,
+            surfaceCard,
+            surfaceDock,
+            surfaceElevated,
+            surfaceGlass,
+            surfaceGlassBorder,
+            surfaceGlassSpecular,
+            surfaceGlassStroke,
+            surfaceHudBase,
+            surfaceHudCard,
+            surfaceInversePill,
+            surfacePrimary,
+            surfaceScrim,
+            surfaceSunken,
+            borderAtlasSubtle,
+            borderControl,
+            borderFocus,
+            borderSeparator,
+            borderStrong,
+            borderSubtle,
+            inkDisabled,
+            inkInverse,
+            inkMuted,
+            inkOnAccent,
+            inkPrimary,
+            inkSecondary,
+            inkTertiary,
+            accentAmber,
+            accentAmberBorder,
+            accentAmberInk,
+            accentAmberTint,
+            accentCobaltTint,
+            accentCorridor,
+            accentFogFrontier,
+            accentFogGlow,
+            accentPrimary,
+            accentPrimaryPressed,
+            accentPrimarySoft,
+            accentPrimaryTint,
+            accentRecordGreen,
+            accentRecordGreenTint,
+            accentRouteAlt,
+            accentRouteCasing,
+            accentRoutePrimary,
+            accentSecondary,
+            accentSecondarySoft,
+            accentTimerRed,
+            accentTimerRedTint,
+            statusDanger,
+            statusDangerSoft,
+            statusOk,
+            statusOkSoft,
+            statusWarn,
+            statusWarnSoft,
+            hudClimbHigh,
+            hudClimbLow,
+            hudClimbMed,
+            hudManeuverArrow,
+            hudManeuverBg,
+            hudManeuverInk,
+            hudMetricAccent,
+            hudTimerAccent,
+            hudTimerRed,
+            wearOk,
+            wearOkTint,
+            wearOverdue,
+            wearOverdueTint,
+            wearSoon,
+            wearSoonTint,
+            mapBridgeCasing,
+            mapBridgeShadow,
+            mapBuilding,
+            mapBuildingHigh,
+            mapBuildingLow,
+            mapBuildingMid,
+            mapBuildingOutline,
+            mapBuildingShadow,
+            mapContour,
+            mapCorridorStroke,
+            mapCycleway,
+            mapFog,
+            mapFogCloudMacro,
+            mapFogCloudRim,
+            mapFogCloudWisp,
+            mapFogFill,
+            mapFogFrontier,
+            mapFogFrontierBloom,
+            mapForest,
+            mapForestOutline,
+            mapFrontierHalo,
+            mapFrontierStroke,
+            mapGrass,
+            mapGround,
+            mapLabelHalo,
+            mapLabelPark,
+            mapLabelPrimary,
+            mapLabelSecondary,
+            mapLabelTransit,
+            mapLabelWater,
+            mapLand,
+            mapLanduseIndustrial,
+            mapLanduseResidential,
+            mapLightSun,
+            mapPark,
+            mapPath,
+            mapPinBorder,
+            mapPinFill,
+            mapPinInk,
+            mapPlannedRoute,
+            mapPrivacyZone,
+            mapRail,
+            mapReliefContour,
+            mapReliefHighlight,
+            mapReliefShadow,
+            mapReliefTerrace,
+            mapReliefTintHigh,
+            mapRoadCasing,
+            mapRoadFill,
+            mapRoadMajor,
+            mapRoadMinor,
+            mapRoadMinorCasing,
+            mapRoadMotorway,
+            mapRoadMotorwayCasing,
+            mapRoadPrimary,
+            mapRoadPrimaryCasing,
+            mapRoadService,
+            mapRouteCasing,
+            mapRouteHighlight,
+            mapRouteStroke,
+            mapSand,
+            mapSkyHorizonTop,
+            mapTrack,
+            mapTrackActive,
+            mapWater,
+            mapWaterDepthShadow,
+            mapWaterShallowRim,
+            mapWaterStroke
+        ])
     }
 
     public static func == (lhs: TvColorRGBATokens, rhs: TvColorRGBATokens) -> Bool {
-        if lhs.storage === rhs.storage { return true }
-        return lhs.storage.surfaceAtlasCard == rhs.storage.surfaceAtlasCard
-            && lhs.storage.surfaceAtlasDock == rhs.storage.surfaceAtlasDock
-            && lhs.storage.surfaceBase == rhs.storage.surfaceBase
-            && lhs.storage.surfaceCanvas == rhs.storage.surfaceCanvas
-            && lhs.storage.surfaceCard == rhs.storage.surfaceCard
-            && lhs.storage.surfaceDock == rhs.storage.surfaceDock
-            && lhs.storage.surfaceElevated == rhs.storage.surfaceElevated
-            && lhs.storage.surfaceGlass == rhs.storage.surfaceGlass
-            && lhs.storage.surfaceGlassBorder == rhs.storage.surfaceGlassBorder
-            && lhs.storage.surfaceGlassSpecular == rhs.storage.surfaceGlassSpecular
-            && lhs.storage.surfaceGlassStroke == rhs.storage.surfaceGlassStroke
-            && lhs.storage.surfaceHudBase == rhs.storage.surfaceHudBase
-            && lhs.storage.surfaceHudCard == rhs.storage.surfaceHudCard
-            && lhs.storage.surfaceInversePill == rhs.storage.surfaceInversePill
-            && lhs.storage.surfacePrimary == rhs.storage.surfacePrimary
-            && lhs.storage.surfaceScrim == rhs.storage.surfaceScrim
-            && lhs.storage.surfaceSunken == rhs.storage.surfaceSunken
-            && lhs.storage.borderAtlasSubtle == rhs.storage.borderAtlasSubtle
-            && lhs.storage.borderControl == rhs.storage.borderControl
-            && lhs.storage.borderFocus == rhs.storage.borderFocus
-            && lhs.storage.borderSeparator == rhs.storage.borderSeparator
-            && lhs.storage.borderStrong == rhs.storage.borderStrong
-            && lhs.storage.borderSubtle == rhs.storage.borderSubtle
-            && lhs.storage.inkDisabled == rhs.storage.inkDisabled
-            && lhs.storage.inkInverse == rhs.storage.inkInverse
-            && lhs.storage.inkMuted == rhs.storage.inkMuted
-            && lhs.storage.inkOnAccent == rhs.storage.inkOnAccent
-            && lhs.storage.inkPrimary == rhs.storage.inkPrimary
-            && lhs.storage.inkSecondary == rhs.storage.inkSecondary
-            && lhs.storage.inkTertiary == rhs.storage.inkTertiary
-            && lhs.storage.accentAmber == rhs.storage.accentAmber
-            && lhs.storage.accentAmberBorder == rhs.storage.accentAmberBorder
-            && lhs.storage.accentAmberInk == rhs.storage.accentAmberInk
-            && lhs.storage.accentAmberTint == rhs.storage.accentAmberTint
-            && lhs.storage.accentCobaltTint == rhs.storage.accentCobaltTint
-            && lhs.storage.accentCorridor == rhs.storage.accentCorridor
-            && lhs.storage.accentFogFrontier == rhs.storage.accentFogFrontier
-            && lhs.storage.accentFogGlow == rhs.storage.accentFogGlow
-            && lhs.storage.accentPrimary == rhs.storage.accentPrimary
-            && lhs.storage.accentPrimaryPressed == rhs.storage.accentPrimaryPressed
-            && lhs.storage.accentPrimarySoft == rhs.storage.accentPrimarySoft
-            && lhs.storage.accentPrimaryTint == rhs.storage.accentPrimaryTint
-            && lhs.storage.accentRecordGreen == rhs.storage.accentRecordGreen
-            && lhs.storage.accentRecordGreenTint == rhs.storage.accentRecordGreenTint
-            && lhs.storage.accentRouteAlt == rhs.storage.accentRouteAlt
-            && lhs.storage.accentRouteCasing == rhs.storage.accentRouteCasing
-            && lhs.storage.accentRoutePrimary == rhs.storage.accentRoutePrimary
-            && lhs.storage.accentSecondary == rhs.storage.accentSecondary
-            && lhs.storage.accentSecondarySoft == rhs.storage.accentSecondarySoft
-            && lhs.storage.accentTimerRed == rhs.storage.accentTimerRed
-            && lhs.storage.accentTimerRedTint == rhs.storage.accentTimerRedTint
-            && lhs.storage.statusDanger == rhs.storage.statusDanger
-            && lhs.storage.statusDangerSoft == rhs.storage.statusDangerSoft
-            && lhs.storage.statusOk == rhs.storage.statusOk
-            && lhs.storage.statusOkSoft == rhs.storage.statusOkSoft
-            && lhs.storage.statusWarn == rhs.storage.statusWarn
-            && lhs.storage.statusWarnSoft == rhs.storage.statusWarnSoft
-            && lhs.storage.hudClimbHigh == rhs.storage.hudClimbHigh
-            && lhs.storage.hudClimbLow == rhs.storage.hudClimbLow
-            && lhs.storage.hudClimbMed == rhs.storage.hudClimbMed
-            && lhs.storage.hudManeuverArrow == rhs.storage.hudManeuverArrow
-            && lhs.storage.hudManeuverBg == rhs.storage.hudManeuverBg
-            && lhs.storage.hudManeuverInk == rhs.storage.hudManeuverInk
-            && lhs.storage.hudMetricAccent == rhs.storage.hudMetricAccent
-            && lhs.storage.hudTimerAccent == rhs.storage.hudTimerAccent
-            && lhs.storage.hudTimerRed == rhs.storage.hudTimerRed
-            && lhs.storage.wearOk == rhs.storage.wearOk
-            && lhs.storage.wearOkTint == rhs.storage.wearOkTint
-            && lhs.storage.wearOverdue == rhs.storage.wearOverdue
-            && lhs.storage.wearOverdueTint == rhs.storage.wearOverdueTint
-            && lhs.storage.wearSoon == rhs.storage.wearSoon
-            && lhs.storage.wearSoonTint == rhs.storage.wearSoonTint
-            && lhs.storage.mapBridgeCasing == rhs.storage.mapBridgeCasing
-            && lhs.storage.mapBridgeShadow == rhs.storage.mapBridgeShadow
-            && lhs.storage.mapBuilding == rhs.storage.mapBuilding
-            && lhs.storage.mapBuildingHigh == rhs.storage.mapBuildingHigh
-            && lhs.storage.mapBuildingLow == rhs.storage.mapBuildingLow
-            && lhs.storage.mapBuildingMid == rhs.storage.mapBuildingMid
-            && lhs.storage.mapBuildingOutline == rhs.storage.mapBuildingOutline
-            && lhs.storage.mapBuildingShadow == rhs.storage.mapBuildingShadow
-            && lhs.storage.mapContour == rhs.storage.mapContour
-            && lhs.storage.mapCorridorStroke == rhs.storage.mapCorridorStroke
-            && lhs.storage.mapCycleway == rhs.storage.mapCycleway
-            && lhs.storage.mapFog == rhs.storage.mapFog
-            && lhs.storage.mapFogCloudMacro == rhs.storage.mapFogCloudMacro
-            && lhs.storage.mapFogCloudRim == rhs.storage.mapFogCloudRim
-            && lhs.storage.mapFogCloudWisp == rhs.storage.mapFogCloudWisp
-            && lhs.storage.mapFogFill == rhs.storage.mapFogFill
-            && lhs.storage.mapFogFrontier == rhs.storage.mapFogFrontier
-            && lhs.storage.mapFogFrontierBloom == rhs.storage.mapFogFrontierBloom
-            && lhs.storage.mapForest == rhs.storage.mapForest
-            && lhs.storage.mapForestOutline == rhs.storage.mapForestOutline
-            && lhs.storage.mapFrontierHalo == rhs.storage.mapFrontierHalo
-            && lhs.storage.mapFrontierStroke == rhs.storage.mapFrontierStroke
-            && lhs.storage.mapGrass == rhs.storage.mapGrass
-            && lhs.storage.mapGround == rhs.storage.mapGround
-            && lhs.storage.mapLabelHalo == rhs.storage.mapLabelHalo
-            && lhs.storage.mapLabelPark == rhs.storage.mapLabelPark
-            && lhs.storage.mapLabelPrimary == rhs.storage.mapLabelPrimary
-            && lhs.storage.mapLabelSecondary == rhs.storage.mapLabelSecondary
-            && lhs.storage.mapLabelTransit == rhs.storage.mapLabelTransit
-            && lhs.storage.mapLabelWater == rhs.storage.mapLabelWater
-            && lhs.storage.mapLand == rhs.storage.mapLand
-            && lhs.storage.mapLanduseIndustrial == rhs.storage.mapLanduseIndustrial
-            && lhs.storage.mapLanduseResidential == rhs.storage.mapLanduseResidential
-            && lhs.storage.mapLightSun == rhs.storage.mapLightSun
-            && lhs.storage.mapPark == rhs.storage.mapPark
-            && lhs.storage.mapPath == rhs.storage.mapPath
-            && lhs.storage.mapPinBorder == rhs.storage.mapPinBorder
-            && lhs.storage.mapPinFill == rhs.storage.mapPinFill
-            && lhs.storage.mapPinInk == rhs.storage.mapPinInk
-            && lhs.storage.mapPlannedRoute == rhs.storage.mapPlannedRoute
-            && lhs.storage.mapPrivacyZone == rhs.storage.mapPrivacyZone
-            && lhs.storage.mapRail == rhs.storage.mapRail
-            && lhs.storage.mapReliefContour == rhs.storage.mapReliefContour
-            && lhs.storage.mapReliefHighlight == rhs.storage.mapReliefHighlight
-            && lhs.storage.mapReliefShadow == rhs.storage.mapReliefShadow
-            && lhs.storage.mapReliefTerrace == rhs.storage.mapReliefTerrace
-            && lhs.storage.mapReliefTintHigh == rhs.storage.mapReliefTintHigh
-            && lhs.storage.mapRoadCasing == rhs.storage.mapRoadCasing
-            && lhs.storage.mapRoadFill == rhs.storage.mapRoadFill
-            && lhs.storage.mapRoadMajor == rhs.storage.mapRoadMajor
-            && lhs.storage.mapRoadMinor == rhs.storage.mapRoadMinor
-            && lhs.storage.mapRoadMinorCasing == rhs.storage.mapRoadMinorCasing
-            && lhs.storage.mapRoadMotorway == rhs.storage.mapRoadMotorway
-            && lhs.storage.mapRoadMotorwayCasing == rhs.storage.mapRoadMotorwayCasing
-            && lhs.storage.mapRoadPrimary == rhs.storage.mapRoadPrimary
-            && lhs.storage.mapRoadPrimaryCasing == rhs.storage.mapRoadPrimaryCasing
-            && lhs.storage.mapRoadService == rhs.storage.mapRoadService
-            && lhs.storage.mapRouteCasing == rhs.storage.mapRouteCasing
-            && lhs.storage.mapRouteHighlight == rhs.storage.mapRouteHighlight
-            && lhs.storage.mapRouteStroke == rhs.storage.mapRouteStroke
-            && lhs.storage.mapSand == rhs.storage.mapSand
-            && lhs.storage.mapSkyHorizonTop == rhs.storage.mapSkyHorizonTop
-            && lhs.storage.mapTrack == rhs.storage.mapTrack
-            && lhs.storage.mapTrackActive == rhs.storage.mapTrackActive
-            && lhs.storage.mapWater == rhs.storage.mapWater
-            && lhs.storage.mapWaterDepthShadow == rhs.storage.mapWaterDepthShadow
-            && lhs.storage.mapWaterShallowRim == rhs.storage.mapWaterShallowRim
-            && lhs.storage.mapWaterStroke == rhs.storage.mapWaterStroke
+        lhs.storage === rhs.storage || lhs.storage.values == rhs.storage.values
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(storage.surfaceAtlasCard)
-        hasher.combine(storage.surfaceAtlasDock)
-        hasher.combine(storage.surfaceBase)
-        hasher.combine(storage.surfaceCanvas)
-        hasher.combine(storage.surfaceCard)
-        hasher.combine(storage.surfaceDock)
-        hasher.combine(storage.surfaceElevated)
-        hasher.combine(storage.surfaceGlass)
-        hasher.combine(storage.surfaceGlassBorder)
-        hasher.combine(storage.surfaceGlassSpecular)
-        hasher.combine(storage.surfaceGlassStroke)
-        hasher.combine(storage.surfaceHudBase)
-        hasher.combine(storage.surfaceHudCard)
-        hasher.combine(storage.surfaceInversePill)
-        hasher.combine(storage.surfacePrimary)
-        hasher.combine(storage.surfaceScrim)
-        hasher.combine(storage.surfaceSunken)
-        hasher.combine(storage.borderAtlasSubtle)
-        hasher.combine(storage.borderControl)
-        hasher.combine(storage.borderFocus)
-        hasher.combine(storage.borderSeparator)
-        hasher.combine(storage.borderStrong)
-        hasher.combine(storage.borderSubtle)
-        hasher.combine(storage.inkDisabled)
-        hasher.combine(storage.inkInverse)
-        hasher.combine(storage.inkMuted)
-        hasher.combine(storage.inkOnAccent)
-        hasher.combine(storage.inkPrimary)
-        hasher.combine(storage.inkSecondary)
-        hasher.combine(storage.inkTertiary)
-        hasher.combine(storage.accentAmber)
-        hasher.combine(storage.accentAmberBorder)
-        hasher.combine(storage.accentAmberInk)
-        hasher.combine(storage.accentAmberTint)
-        hasher.combine(storage.accentCobaltTint)
-        hasher.combine(storage.accentCorridor)
-        hasher.combine(storage.accentFogFrontier)
-        hasher.combine(storage.accentFogGlow)
-        hasher.combine(storage.accentPrimary)
-        hasher.combine(storage.accentPrimaryPressed)
-        hasher.combine(storage.accentPrimarySoft)
-        hasher.combine(storage.accentPrimaryTint)
-        hasher.combine(storage.accentRecordGreen)
-        hasher.combine(storage.accentRecordGreenTint)
-        hasher.combine(storage.accentRouteAlt)
-        hasher.combine(storage.accentRouteCasing)
-        hasher.combine(storage.accentRoutePrimary)
-        hasher.combine(storage.accentSecondary)
-        hasher.combine(storage.accentSecondarySoft)
-        hasher.combine(storage.accentTimerRed)
-        hasher.combine(storage.accentTimerRedTint)
-        hasher.combine(storage.statusDanger)
-        hasher.combine(storage.statusDangerSoft)
-        hasher.combine(storage.statusOk)
-        hasher.combine(storage.statusOkSoft)
-        hasher.combine(storage.statusWarn)
-        hasher.combine(storage.statusWarnSoft)
-        hasher.combine(storage.hudClimbHigh)
-        hasher.combine(storage.hudClimbLow)
-        hasher.combine(storage.hudClimbMed)
-        hasher.combine(storage.hudManeuverArrow)
-        hasher.combine(storage.hudManeuverBg)
-        hasher.combine(storage.hudManeuverInk)
-        hasher.combine(storage.hudMetricAccent)
-        hasher.combine(storage.hudTimerAccent)
-        hasher.combine(storage.hudTimerRed)
-        hasher.combine(storage.wearOk)
-        hasher.combine(storage.wearOkTint)
-        hasher.combine(storage.wearOverdue)
-        hasher.combine(storage.wearOverdueTint)
-        hasher.combine(storage.wearSoon)
-        hasher.combine(storage.wearSoonTint)
-        hasher.combine(storage.mapBridgeCasing)
-        hasher.combine(storage.mapBridgeShadow)
-        hasher.combine(storage.mapBuilding)
-        hasher.combine(storage.mapBuildingHigh)
-        hasher.combine(storage.mapBuildingLow)
-        hasher.combine(storage.mapBuildingMid)
-        hasher.combine(storage.mapBuildingOutline)
-        hasher.combine(storage.mapBuildingShadow)
-        hasher.combine(storage.mapContour)
-        hasher.combine(storage.mapCorridorStroke)
-        hasher.combine(storage.mapCycleway)
-        hasher.combine(storage.mapFog)
-        hasher.combine(storage.mapFogCloudMacro)
-        hasher.combine(storage.mapFogCloudRim)
-        hasher.combine(storage.mapFogCloudWisp)
-        hasher.combine(storage.mapFogFill)
-        hasher.combine(storage.mapFogFrontier)
-        hasher.combine(storage.mapFogFrontierBloom)
-        hasher.combine(storage.mapForest)
-        hasher.combine(storage.mapForestOutline)
-        hasher.combine(storage.mapFrontierHalo)
-        hasher.combine(storage.mapFrontierStroke)
-        hasher.combine(storage.mapGrass)
-        hasher.combine(storage.mapGround)
-        hasher.combine(storage.mapLabelHalo)
-        hasher.combine(storage.mapLabelPark)
-        hasher.combine(storage.mapLabelPrimary)
-        hasher.combine(storage.mapLabelSecondary)
-        hasher.combine(storage.mapLabelTransit)
-        hasher.combine(storage.mapLabelWater)
-        hasher.combine(storage.mapLand)
-        hasher.combine(storage.mapLanduseIndustrial)
-        hasher.combine(storage.mapLanduseResidential)
-        hasher.combine(storage.mapLightSun)
-        hasher.combine(storage.mapPark)
-        hasher.combine(storage.mapPath)
-        hasher.combine(storage.mapPinBorder)
-        hasher.combine(storage.mapPinFill)
-        hasher.combine(storage.mapPinInk)
-        hasher.combine(storage.mapPlannedRoute)
-        hasher.combine(storage.mapPrivacyZone)
-        hasher.combine(storage.mapRail)
-        hasher.combine(storage.mapReliefContour)
-        hasher.combine(storage.mapReliefHighlight)
-        hasher.combine(storage.mapReliefShadow)
-        hasher.combine(storage.mapReliefTerrace)
-        hasher.combine(storage.mapReliefTintHigh)
-        hasher.combine(storage.mapRoadCasing)
-        hasher.combine(storage.mapRoadFill)
-        hasher.combine(storage.mapRoadMajor)
-        hasher.combine(storage.mapRoadMinor)
-        hasher.combine(storage.mapRoadMinorCasing)
-        hasher.combine(storage.mapRoadMotorway)
-        hasher.combine(storage.mapRoadMotorwayCasing)
-        hasher.combine(storage.mapRoadPrimary)
-        hasher.combine(storage.mapRoadPrimaryCasing)
-        hasher.combine(storage.mapRoadService)
-        hasher.combine(storage.mapRouteCasing)
-        hasher.combine(storage.mapRouteHighlight)
-        hasher.combine(storage.mapRouteStroke)
-        hasher.combine(storage.mapSand)
-        hasher.combine(storage.mapSkyHorizonTop)
-        hasher.combine(storage.mapTrack)
-        hasher.combine(storage.mapTrackActive)
-        hasher.combine(storage.mapWater)
-        hasher.combine(storage.mapWaterDepthShadow)
-        hasher.combine(storage.mapWaterShallowRim)
-        hasher.combine(storage.mapWaterStroke)
+        hasher.combine(storage.values)
     }
 
     public var canvas: TvColorRGBA { surfaceCanvas }
@@ -1423,7 +725,23 @@ public struct TvColorTokens: Sendable, Equatable {
 
 public struct TvMetricTokens: Sendable, Equatable, Hashable {
     private final class Storage: Sendable {
-        let cartographyFrontierMiterLimit: TvDimension
+        let cartographyCloudCanopySaturationH: Double
+        let cartographyCloudClearingSoftness: Double
+        let cartographyCloudClearingThreshold: Double
+        let cartographyCloudCoverageBias: Double
+        let cartographyCloudCrownHeightThreshold: Double
+        let cartographyCloudCrownOpacity: Double
+        let cartographyCloudDeckBaseHeightM: Double
+        let cartographyCloudDeckThicknessM: Double
+        let cartographyCloudLightingGain: Double
+        let cartographyCloudParallaxLayers: Int
+        let cartographyCloudPuffContrast: Double
+        let cartographyCloudPuffRadiusScale: Double
+        let cartographyCloudShadowOffsetCells: Double
+        let cartographyCloudShadowOpacityScale: Double
+        let cartographyCloudTroughAlphaFloor: Double
+        let cartographyCloudUnderbellyStrength: Double
+        let cartographyFrontierMiterLimit: Double
         let cartographyFrontierWidthSunlightZ10: TvDimension
         let cartographyFrontierWidthSunlightZ17: TvDimension
         let cartographyFrontierWidthZ10: TvDimension
@@ -1431,10 +749,11 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         let cartographyFrontierWidthZ14: TvDimension
         let cartographyFrontierWidthZ15: TvDimension
         let cartographyFrontierWidthZ17: TvDimension
-        let cartographyHexFacetMinZoom: TvDimension
-        let cartographyHexFacetOpacity: TvDimension
+        let cartographyHexFacetMinZoom: Double
+        let cartographyHexFacetOpacity: Double
         let cartographyHexFacetWidthMax: TvDimension
         let cartographyHexFacetWidthMin: TvDimension
+        let cartographyRouteXrayOpacity: Double
         let radiusBadgeSm: TvDimension
         let radiusButtonLg: TvDimension
         let radiusButtonMd: TvDimension
@@ -1471,7 +790,23 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         let touchMin: TvDimension
 
         init(
-            cartographyFrontierMiterLimit: TvDimension,
+            cartographyCloudCanopySaturationH: Double,
+            cartographyCloudClearingSoftness: Double,
+            cartographyCloudClearingThreshold: Double,
+            cartographyCloudCoverageBias: Double,
+            cartographyCloudCrownHeightThreshold: Double,
+            cartographyCloudCrownOpacity: Double,
+            cartographyCloudDeckBaseHeightM: Double,
+            cartographyCloudDeckThicknessM: Double,
+            cartographyCloudLightingGain: Double,
+            cartographyCloudParallaxLayers: Int,
+            cartographyCloudPuffContrast: Double,
+            cartographyCloudPuffRadiusScale: Double,
+            cartographyCloudShadowOffsetCells: Double,
+            cartographyCloudShadowOpacityScale: Double,
+            cartographyCloudTroughAlphaFloor: Double,
+            cartographyCloudUnderbellyStrength: Double,
+            cartographyFrontierMiterLimit: Double,
             cartographyFrontierWidthSunlightZ10: TvDimension,
             cartographyFrontierWidthSunlightZ17: TvDimension,
             cartographyFrontierWidthZ10: TvDimension,
@@ -1479,10 +814,11 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
             cartographyFrontierWidthZ14: TvDimension,
             cartographyFrontierWidthZ15: TvDimension,
             cartographyFrontierWidthZ17: TvDimension,
-            cartographyHexFacetMinZoom: TvDimension,
-            cartographyHexFacetOpacity: TvDimension,
+            cartographyHexFacetMinZoom: Double,
+            cartographyHexFacetOpacity: Double,
             cartographyHexFacetWidthMax: TvDimension,
             cartographyHexFacetWidthMin: TvDimension,
+            cartographyRouteXrayOpacity: Double,
             radiusBadgeSm: TvDimension,
             radiusButtonLg: TvDimension,
             radiusButtonMd: TvDimension,
@@ -1518,6 +854,22 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
             touchHudSecondary: TvDimension,
             touchMin: TvDimension
         ) {
+            self.cartographyCloudCanopySaturationH = cartographyCloudCanopySaturationH
+            self.cartographyCloudClearingSoftness = cartographyCloudClearingSoftness
+            self.cartographyCloudClearingThreshold = cartographyCloudClearingThreshold
+            self.cartographyCloudCoverageBias = cartographyCloudCoverageBias
+            self.cartographyCloudCrownHeightThreshold = cartographyCloudCrownHeightThreshold
+            self.cartographyCloudCrownOpacity = cartographyCloudCrownOpacity
+            self.cartographyCloudDeckBaseHeightM = cartographyCloudDeckBaseHeightM
+            self.cartographyCloudDeckThicknessM = cartographyCloudDeckThicknessM
+            self.cartographyCloudLightingGain = cartographyCloudLightingGain
+            self.cartographyCloudParallaxLayers = cartographyCloudParallaxLayers
+            self.cartographyCloudPuffContrast = cartographyCloudPuffContrast
+            self.cartographyCloudPuffRadiusScale = cartographyCloudPuffRadiusScale
+            self.cartographyCloudShadowOffsetCells = cartographyCloudShadowOffsetCells
+            self.cartographyCloudShadowOpacityScale = cartographyCloudShadowOpacityScale
+            self.cartographyCloudTroughAlphaFloor = cartographyCloudTroughAlphaFloor
+            self.cartographyCloudUnderbellyStrength = cartographyCloudUnderbellyStrength
             self.cartographyFrontierMiterLimit = cartographyFrontierMiterLimit
             self.cartographyFrontierWidthSunlightZ10 = cartographyFrontierWidthSunlightZ10
             self.cartographyFrontierWidthSunlightZ17 = cartographyFrontierWidthSunlightZ17
@@ -1530,6 +882,7 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
             self.cartographyHexFacetOpacity = cartographyHexFacetOpacity
             self.cartographyHexFacetWidthMax = cartographyHexFacetWidthMax
             self.cartographyHexFacetWidthMin = cartographyHexFacetWidthMin
+            self.cartographyRouteXrayOpacity = cartographyRouteXrayOpacity
             self.radiusBadgeSm = radiusBadgeSm
             self.radiusButtonLg = radiusButtonLg
             self.radiusButtonMd = radiusButtonMd
@@ -1569,7 +922,23 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
 
     private let storage: Storage
 
-    public var cartographyFrontierMiterLimit: TvDimension { storage.cartographyFrontierMiterLimit }
+    public var cartographyCloudCanopySaturationH: Double { storage.cartographyCloudCanopySaturationH }
+    public var cartographyCloudClearingSoftness: Double { storage.cartographyCloudClearingSoftness }
+    public var cartographyCloudClearingThreshold: Double { storage.cartographyCloudClearingThreshold }
+    public var cartographyCloudCoverageBias: Double { storage.cartographyCloudCoverageBias }
+    public var cartographyCloudCrownHeightThreshold: Double { storage.cartographyCloudCrownHeightThreshold }
+    public var cartographyCloudCrownOpacity: Double { storage.cartographyCloudCrownOpacity }
+    public var cartographyCloudDeckBaseHeightM: Double { storage.cartographyCloudDeckBaseHeightM }
+    public var cartographyCloudDeckThicknessM: Double { storage.cartographyCloudDeckThicknessM }
+    public var cartographyCloudLightingGain: Double { storage.cartographyCloudLightingGain }
+    public var cartographyCloudParallaxLayers: Int { storage.cartographyCloudParallaxLayers }
+    public var cartographyCloudPuffContrast: Double { storage.cartographyCloudPuffContrast }
+    public var cartographyCloudPuffRadiusScale: Double { storage.cartographyCloudPuffRadiusScale }
+    public var cartographyCloudShadowOffsetCells: Double { storage.cartographyCloudShadowOffsetCells }
+    public var cartographyCloudShadowOpacityScale: Double { storage.cartographyCloudShadowOpacityScale }
+    public var cartographyCloudTroughAlphaFloor: Double { storage.cartographyCloudTroughAlphaFloor }
+    public var cartographyCloudUnderbellyStrength: Double { storage.cartographyCloudUnderbellyStrength }
+    public var cartographyFrontierMiterLimit: Double { storage.cartographyFrontierMiterLimit }
     public var cartographyFrontierWidthSunlightZ10: TvDimension { storage.cartographyFrontierWidthSunlightZ10 }
     public var cartographyFrontierWidthSunlightZ17: TvDimension { storage.cartographyFrontierWidthSunlightZ17 }
     public var cartographyFrontierWidthZ10: TvDimension { storage.cartographyFrontierWidthZ10 }
@@ -1577,10 +946,11 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     public var cartographyFrontierWidthZ14: TvDimension { storage.cartographyFrontierWidthZ14 }
     public var cartographyFrontierWidthZ15: TvDimension { storage.cartographyFrontierWidthZ15 }
     public var cartographyFrontierWidthZ17: TvDimension { storage.cartographyFrontierWidthZ17 }
-    public var cartographyHexFacetMinZoom: TvDimension { storage.cartographyHexFacetMinZoom }
-    public var cartographyHexFacetOpacity: TvDimension { storage.cartographyHexFacetOpacity }
+    public var cartographyHexFacetMinZoom: Double { storage.cartographyHexFacetMinZoom }
+    public var cartographyHexFacetOpacity: Double { storage.cartographyHexFacetOpacity }
     public var cartographyHexFacetWidthMax: TvDimension { storage.cartographyHexFacetWidthMax }
     public var cartographyHexFacetWidthMin: TvDimension { storage.cartographyHexFacetWidthMin }
+    public var cartographyRouteXrayOpacity: Double { storage.cartographyRouteXrayOpacity }
     public var radiusBadgeSm: TvDimension { storage.radiusBadgeSm }
     public var radiusButtonLg: TvDimension { storage.radiusButtonLg }
     public var radiusButtonMd: TvDimension { storage.radiusButtonMd }
@@ -1617,7 +987,23 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     public var touchMin: TvDimension { storage.touchMin }
 
     public init(
-        cartographyFrontierMiterLimit: TvDimension,
+        cartographyCloudCanopySaturationH: Double,
+        cartographyCloudClearingSoftness: Double,
+        cartographyCloudClearingThreshold: Double,
+        cartographyCloudCoverageBias: Double,
+        cartographyCloudCrownHeightThreshold: Double,
+        cartographyCloudCrownOpacity: Double,
+        cartographyCloudDeckBaseHeightM: Double,
+        cartographyCloudDeckThicknessM: Double,
+        cartographyCloudLightingGain: Double,
+        cartographyCloudParallaxLayers: Int,
+        cartographyCloudPuffContrast: Double,
+        cartographyCloudPuffRadiusScale: Double,
+        cartographyCloudShadowOffsetCells: Double,
+        cartographyCloudShadowOpacityScale: Double,
+        cartographyCloudTroughAlphaFloor: Double,
+        cartographyCloudUnderbellyStrength: Double,
+        cartographyFrontierMiterLimit: Double,
         cartographyFrontierWidthSunlightZ10: TvDimension,
         cartographyFrontierWidthSunlightZ17: TvDimension,
         cartographyFrontierWidthZ10: TvDimension,
@@ -1625,10 +1011,11 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         cartographyFrontierWidthZ14: TvDimension,
         cartographyFrontierWidthZ15: TvDimension,
         cartographyFrontierWidthZ17: TvDimension,
-        cartographyHexFacetMinZoom: TvDimension,
-        cartographyHexFacetOpacity: TvDimension,
+        cartographyHexFacetMinZoom: Double,
+        cartographyHexFacetOpacity: Double,
         cartographyHexFacetWidthMax: TvDimension,
         cartographyHexFacetWidthMin: TvDimension,
+        cartographyRouteXrayOpacity: Double,
         radiusBadgeSm: TvDimension,
         radiusButtonLg: TvDimension,
         radiusButtonMd: TvDimension,
@@ -1665,6 +1052,22 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         touchMin: TvDimension
     ) {
         self.storage = Storage(
+            cartographyCloudCanopySaturationH: cartographyCloudCanopySaturationH,
+            cartographyCloudClearingSoftness: cartographyCloudClearingSoftness,
+            cartographyCloudClearingThreshold: cartographyCloudClearingThreshold,
+            cartographyCloudCoverageBias: cartographyCloudCoverageBias,
+            cartographyCloudCrownHeightThreshold: cartographyCloudCrownHeightThreshold,
+            cartographyCloudCrownOpacity: cartographyCloudCrownOpacity,
+            cartographyCloudDeckBaseHeightM: cartographyCloudDeckBaseHeightM,
+            cartographyCloudDeckThicknessM: cartographyCloudDeckThicknessM,
+            cartographyCloudLightingGain: cartographyCloudLightingGain,
+            cartographyCloudParallaxLayers: cartographyCloudParallaxLayers,
+            cartographyCloudPuffContrast: cartographyCloudPuffContrast,
+            cartographyCloudPuffRadiusScale: cartographyCloudPuffRadiusScale,
+            cartographyCloudShadowOffsetCells: cartographyCloudShadowOffsetCells,
+            cartographyCloudShadowOpacityScale: cartographyCloudShadowOpacityScale,
+            cartographyCloudTroughAlphaFloor: cartographyCloudTroughAlphaFloor,
+            cartographyCloudUnderbellyStrength: cartographyCloudUnderbellyStrength,
             cartographyFrontierMiterLimit: cartographyFrontierMiterLimit,
             cartographyFrontierWidthSunlightZ10: cartographyFrontierWidthSunlightZ10,
             cartographyFrontierWidthSunlightZ17: cartographyFrontierWidthSunlightZ17,
@@ -1677,6 +1080,7 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
             cartographyHexFacetOpacity: cartographyHexFacetOpacity,
             cartographyHexFacetWidthMax: cartographyHexFacetWidthMax,
             cartographyHexFacetWidthMin: cartographyHexFacetWidthMin,
+            cartographyRouteXrayOpacity: cartographyRouteXrayOpacity,
             radiusBadgeSm: radiusBadgeSm,
             radiusButtonLg: radiusButtonLg,
             radiusButtonMd: radiusButtonMd,
@@ -1716,55 +1120,89 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
 
     public static func == (lhs: TvMetricTokens, rhs: TvMetricTokens) -> Bool {
         if lhs.storage === rhs.storage { return true }
-        return lhs.storage.cartographyFrontierMiterLimit == rhs.storage.cartographyFrontierMiterLimit
-            && lhs.storage.cartographyFrontierWidthSunlightZ10 == rhs.storage.cartographyFrontierWidthSunlightZ10
-            && lhs.storage.cartographyFrontierWidthSunlightZ17 == rhs.storage.cartographyFrontierWidthSunlightZ17
-            && lhs.storage.cartographyFrontierWidthZ10 == rhs.storage.cartographyFrontierWidthZ10
-            && lhs.storage.cartographyFrontierWidthZ12 == rhs.storage.cartographyFrontierWidthZ12
-            && lhs.storage.cartographyFrontierWidthZ14 == rhs.storage.cartographyFrontierWidthZ14
-            && lhs.storage.cartographyFrontierWidthZ15 == rhs.storage.cartographyFrontierWidthZ15
-            && lhs.storage.cartographyFrontierWidthZ17 == rhs.storage.cartographyFrontierWidthZ17
-            && lhs.storage.cartographyHexFacetMinZoom == rhs.storage.cartographyHexFacetMinZoom
-            && lhs.storage.cartographyHexFacetOpacity == rhs.storage.cartographyHexFacetOpacity
-            && lhs.storage.cartographyHexFacetWidthMax == rhs.storage.cartographyHexFacetWidthMax
-            && lhs.storage.cartographyHexFacetWidthMin == rhs.storage.cartographyHexFacetWidthMin
-            && lhs.storage.radiusBadgeSm == rhs.storage.radiusBadgeSm
-            && lhs.storage.radiusButtonLg == rhs.storage.radiusButtonLg
-            && lhs.storage.radiusButtonMd == rhs.storage.radiusButtonMd
-            && lhs.storage.radiusCard == rhs.storage.radiusCard
-            && lhs.storage.radiusChip == rhs.storage.radiusChip
-            && lhs.storage.radiusDock == rhs.storage.radiusDock
-            && lhs.storage.radiusDockPill == rhs.storage.radiusDockPill
-            && lhs.storage.radiusInnerCard == rhs.storage.radiusInnerCard
-            && lhs.storage.radiusLg == rhs.storage.radiusLg
-            && lhs.storage.radiusMd == rhs.storage.radiusMd
-            && lhs.storage.radiusPill == rhs.storage.radiusPill
-            && lhs.storage.radiusSheet == rhs.storage.radiusSheet
-            && lhs.storage.radiusSm == rhs.storage.radiusSm
-            && lhs.storage.radiusXl == rhs.storage.radiusXl
-            && lhs.storage.safeAreaBottom == rhs.storage.safeAreaBottom
-            && lhs.storage.safeAreaSide == rhs.storage.safeAreaSide
-            && lhs.storage.safeAreaTop == rhs.storage.safeAreaTop
-            && lhs.storage.space1 == rhs.storage.space1
-            && lhs.storage.space2 == rhs.storage.space2
-            && lhs.storage.space3 == rhs.storage.space3
-            && lhs.storage.space4 == rhs.storage.space4
-            && lhs.storage.space5 == rhs.storage.space5
-            && lhs.storage.space6 == rhs.storage.space6
-            && lhs.storage.space8 == rhs.storage.space8
-            && lhs.storage.spacing2xl == rhs.storage.spacing2xl
-            && lhs.storage.spacing3xl == rhs.storage.spacing3xl
-            && lhs.storage.spacingLg == rhs.storage.spacingLg
-            && lhs.storage.spacingMd == rhs.storage.spacingMd
-            && lhs.storage.spacingSm == rhs.storage.spacingSm
-            && lhs.storage.spacingXl == rhs.storage.spacingXl
-            && lhs.storage.spacingXs == rhs.storage.spacingXs
-            && lhs.storage.touchHudPrimary == rhs.storage.touchHudPrimary
-            && lhs.storage.touchHudSecondary == rhs.storage.touchHudSecondary
-            && lhs.storage.touchMin == rhs.storage.touchMin
+        if lhs.storage.cartographyCloudCanopySaturationH != rhs.storage.cartographyCloudCanopySaturationH { return false }
+        if lhs.storage.cartographyCloudClearingSoftness != rhs.storage.cartographyCloudClearingSoftness { return false }
+        if lhs.storage.cartographyCloudClearingThreshold != rhs.storage.cartographyCloudClearingThreshold { return false }
+        if lhs.storage.cartographyCloudCoverageBias != rhs.storage.cartographyCloudCoverageBias { return false }
+        if lhs.storage.cartographyCloudCrownHeightThreshold != rhs.storage.cartographyCloudCrownHeightThreshold { return false }
+        if lhs.storage.cartographyCloudCrownOpacity != rhs.storage.cartographyCloudCrownOpacity { return false }
+        if lhs.storage.cartographyCloudDeckBaseHeightM != rhs.storage.cartographyCloudDeckBaseHeightM { return false }
+        if lhs.storage.cartographyCloudDeckThicknessM != rhs.storage.cartographyCloudDeckThicknessM { return false }
+        if lhs.storage.cartographyCloudLightingGain != rhs.storage.cartographyCloudLightingGain { return false }
+        if lhs.storage.cartographyCloudParallaxLayers != rhs.storage.cartographyCloudParallaxLayers { return false }
+        if lhs.storage.cartographyCloudPuffContrast != rhs.storage.cartographyCloudPuffContrast { return false }
+        if lhs.storage.cartographyCloudPuffRadiusScale != rhs.storage.cartographyCloudPuffRadiusScale { return false }
+        if lhs.storage.cartographyCloudShadowOffsetCells != rhs.storage.cartographyCloudShadowOffsetCells { return false }
+        if lhs.storage.cartographyCloudShadowOpacityScale != rhs.storage.cartographyCloudShadowOpacityScale { return false }
+        if lhs.storage.cartographyCloudTroughAlphaFloor != rhs.storage.cartographyCloudTroughAlphaFloor { return false }
+        if lhs.storage.cartographyCloudUnderbellyStrength != rhs.storage.cartographyCloudUnderbellyStrength { return false }
+        if lhs.storage.cartographyFrontierMiterLimit != rhs.storage.cartographyFrontierMiterLimit { return false }
+        if lhs.storage.cartographyFrontierWidthSunlightZ10 != rhs.storage.cartographyFrontierWidthSunlightZ10 { return false }
+        if lhs.storage.cartographyFrontierWidthSunlightZ17 != rhs.storage.cartographyFrontierWidthSunlightZ17 { return false }
+        if lhs.storage.cartographyFrontierWidthZ10 != rhs.storage.cartographyFrontierWidthZ10 { return false }
+        if lhs.storage.cartographyFrontierWidthZ12 != rhs.storage.cartographyFrontierWidthZ12 { return false }
+        if lhs.storage.cartographyFrontierWidthZ14 != rhs.storage.cartographyFrontierWidthZ14 { return false }
+        if lhs.storage.cartographyFrontierWidthZ15 != rhs.storage.cartographyFrontierWidthZ15 { return false }
+        if lhs.storage.cartographyFrontierWidthZ17 != rhs.storage.cartographyFrontierWidthZ17 { return false }
+        if lhs.storage.cartographyHexFacetMinZoom != rhs.storage.cartographyHexFacetMinZoom { return false }
+        if lhs.storage.cartographyHexFacetOpacity != rhs.storage.cartographyHexFacetOpacity { return false }
+        if lhs.storage.cartographyHexFacetWidthMax != rhs.storage.cartographyHexFacetWidthMax { return false }
+        if lhs.storage.cartographyHexFacetWidthMin != rhs.storage.cartographyHexFacetWidthMin { return false }
+        if lhs.storage.cartographyRouteXrayOpacity != rhs.storage.cartographyRouteXrayOpacity { return false }
+        if lhs.storage.radiusBadgeSm != rhs.storage.radiusBadgeSm { return false }
+        if lhs.storage.radiusButtonLg != rhs.storage.radiusButtonLg { return false }
+        if lhs.storage.radiusButtonMd != rhs.storage.radiusButtonMd { return false }
+        if lhs.storage.radiusCard != rhs.storage.radiusCard { return false }
+        if lhs.storage.radiusChip != rhs.storage.radiusChip { return false }
+        if lhs.storage.radiusDock != rhs.storage.radiusDock { return false }
+        if lhs.storage.radiusDockPill != rhs.storage.radiusDockPill { return false }
+        if lhs.storage.radiusInnerCard != rhs.storage.radiusInnerCard { return false }
+        if lhs.storage.radiusLg != rhs.storage.radiusLg { return false }
+        if lhs.storage.radiusMd != rhs.storage.radiusMd { return false }
+        if lhs.storage.radiusPill != rhs.storage.radiusPill { return false }
+        if lhs.storage.radiusSheet != rhs.storage.radiusSheet { return false }
+        if lhs.storage.radiusSm != rhs.storage.radiusSm { return false }
+        if lhs.storage.radiusXl != rhs.storage.radiusXl { return false }
+        if lhs.storage.safeAreaBottom != rhs.storage.safeAreaBottom { return false }
+        if lhs.storage.safeAreaSide != rhs.storage.safeAreaSide { return false }
+        if lhs.storage.safeAreaTop != rhs.storage.safeAreaTop { return false }
+        if lhs.storage.space1 != rhs.storage.space1 { return false }
+        if lhs.storage.space2 != rhs.storage.space2 { return false }
+        if lhs.storage.space3 != rhs.storage.space3 { return false }
+        if lhs.storage.space4 != rhs.storage.space4 { return false }
+        if lhs.storage.space5 != rhs.storage.space5 { return false }
+        if lhs.storage.space6 != rhs.storage.space6 { return false }
+        if lhs.storage.space8 != rhs.storage.space8 { return false }
+        if lhs.storage.spacing2xl != rhs.storage.spacing2xl { return false }
+        if lhs.storage.spacing3xl != rhs.storage.spacing3xl { return false }
+        if lhs.storage.spacingLg != rhs.storage.spacingLg { return false }
+        if lhs.storage.spacingMd != rhs.storage.spacingMd { return false }
+        if lhs.storage.spacingSm != rhs.storage.spacingSm { return false }
+        if lhs.storage.spacingXl != rhs.storage.spacingXl { return false }
+        if lhs.storage.spacingXs != rhs.storage.spacingXs { return false }
+        if lhs.storage.touchHudPrimary != rhs.storage.touchHudPrimary { return false }
+        if lhs.storage.touchHudSecondary != rhs.storage.touchHudSecondary { return false }
+        if lhs.storage.touchMin != rhs.storage.touchMin { return false }
+        return true
     }
 
     public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.cartographyCloudCanopySaturationH)
+        hasher.combine(storage.cartographyCloudClearingSoftness)
+        hasher.combine(storage.cartographyCloudClearingThreshold)
+        hasher.combine(storage.cartographyCloudCoverageBias)
+        hasher.combine(storage.cartographyCloudCrownHeightThreshold)
+        hasher.combine(storage.cartographyCloudCrownOpacity)
+        hasher.combine(storage.cartographyCloudDeckBaseHeightM)
+        hasher.combine(storage.cartographyCloudDeckThicknessM)
+        hasher.combine(storage.cartographyCloudLightingGain)
+        hasher.combine(storage.cartographyCloudParallaxLayers)
+        hasher.combine(storage.cartographyCloudPuffContrast)
+        hasher.combine(storage.cartographyCloudPuffRadiusScale)
+        hasher.combine(storage.cartographyCloudShadowOffsetCells)
+        hasher.combine(storage.cartographyCloudShadowOpacityScale)
+        hasher.combine(storage.cartographyCloudTroughAlphaFloor)
+        hasher.combine(storage.cartographyCloudUnderbellyStrength)
         hasher.combine(storage.cartographyFrontierMiterLimit)
         hasher.combine(storage.cartographyFrontierWidthSunlightZ10)
         hasher.combine(storage.cartographyFrontierWidthSunlightZ17)
@@ -1777,6 +1215,7 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.cartographyHexFacetOpacity)
         hasher.combine(storage.cartographyHexFacetWidthMax)
         hasher.combine(storage.cartographyHexFacetWidthMin)
+        hasher.combine(storage.cartographyRouteXrayOpacity)
         hasher.combine(storage.radiusBadgeSm)
         hasher.combine(storage.radiusButtonLg)
         hasher.combine(storage.radiusButtonMd)
@@ -1814,6 +1253,22 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     }
 
     public static let standard = TvMetricTokens(
+        cartographyCloudCanopySaturationH: 0.78,
+        cartographyCloudClearingSoftness: 0.3,
+        cartographyCloudClearingThreshold: 0.34,
+        cartographyCloudCoverageBias: 0.022,
+        cartographyCloudCrownHeightThreshold: 0.74,
+        cartographyCloudCrownOpacity: 0.9,
+        cartographyCloudDeckBaseHeightM: 30.0,
+        cartographyCloudDeckThicknessM: 34.0,
+        cartographyCloudLightingGain: 1.12,
+        cartographyCloudParallaxLayers: 3,
+        cartographyCloudPuffContrast: 1.08,
+        cartographyCloudPuffRadiusScale: 1.03,
+        cartographyCloudShadowOffsetCells: 3.5,
+        cartographyCloudShadowOpacityScale: 1.35,
+        cartographyCloudTroughAlphaFloor: 0.22,
+        cartographyCloudUnderbellyStrength: 1.12,
         cartographyFrontierMiterLimit: 2.05,
         cartographyFrontierWidthSunlightZ10: 1.35,
         cartographyFrontierWidthSunlightZ17: 1.75,
@@ -1826,6 +1281,7 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         cartographyHexFacetOpacity: 0.075,
         cartographyHexFacetWidthMax: 0.5,
         cartographyHexFacetWidthMin: 0.38,
+        cartographyRouteXrayOpacity: 0.38,
         radiusBadgeSm: 8.0,
         radiusButtonLg: 16.0,
         radiusButtonMd: 12.0,
@@ -2191,41 +1647,42 @@ public struct TvTypographyTokens: Sendable, Equatable, Hashable {
 
     public static func == (lhs: TvTypographyTokens, rhs: TvTypographyTokens) -> Bool {
         if lhs.storage === rhs.storage { return true }
-        return lhs.storage.fontFamilyDisplay == rhs.storage.fontFamilyDisplay
-            && lhs.storage.fontFamilyMono == rhs.storage.fontFamilyMono
-            && lhs.storage.fontFamilyUi == rhs.storage.fontFamilyUi
-            && lhs.storage.fontSizeBody == rhs.storage.fontSizeBody
-            && lhs.storage.fontSizeCapsule == rhs.storage.fontSizeCapsule
-            && lhs.storage.fontSizeH1 == rhs.storage.fontSizeH1
-            && lhs.storage.fontSizeH2 == rhs.storage.fontSizeH2
-            && lhs.storage.fontSizeHero == rhs.storage.fontSizeHero
-            && lhs.storage.fontSizeHudManeuver == rhs.storage.fontSizeHudManeuver
-            && lhs.storage.fontSizeHudSpeed == rhs.storage.fontSizeHudSpeed
-            && lhs.storage.fontSizeMetricMd == rhs.storage.fontSizeMetricMd
-            && lhs.storage.fontSizeMetricXl == rhs.storage.fontSizeMetricXl
-            && lhs.storage.displayHero == rhs.storage.displayHero
-            && lhs.storage.displayHudManeuver == rhs.storage.displayHudManeuver
-            && lhs.storage.monoMetricXl == rhs.storage.monoMetricXl
-            && lhs.storage.monoMetricMd == rhs.storage.monoMetricMd
-            && lhs.storage.monoLabel == rhs.storage.monoLabel
-            && lhs.storage.monoCapsule == rhs.storage.monoCapsule
-            && lhs.storage.headingH1 == rhs.storage.headingH1
-            && lhs.storage.headingH2 == rhs.storage.headingH2
-            && lhs.storage.bodyMedium == rhs.storage.bodyMedium
-            && lhs.storage.bodyRegular == rhs.storage.bodyRegular
-            && lhs.storage.bodyCaption == rhs.storage.bodyCaption
-            && lhs.storage.displayHudSpeed == rhs.storage.displayHudSpeed
-            && lhs.storage.hudSpeedHero == rhs.storage.hudSpeedHero
-            && lhs.storage.hudManeuverDistance == rhs.storage.hudManeuverDistance
-            && lhs.storage.titleLarge == rhs.storage.titleLarge
-            && lhs.storage.titleScreen == rhs.storage.titleScreen
-            && lhs.storage.sectionTitle == rhs.storage.sectionTitle
-            && lhs.storage.bodyPrimary == rhs.storage.bodyPrimary
-            && lhs.storage.buttonLabel == rhs.storage.buttonLabel
-            && lhs.storage.bodySecondary == rhs.storage.bodySecondary
-            && lhs.storage.metricLarge == rhs.storage.metricLarge
-            && lhs.storage.metricInline == rhs.storage.metricInline
-            && lhs.storage.captionMetric == rhs.storage.captionMetric
+        if lhs.storage.fontFamilyDisplay != rhs.storage.fontFamilyDisplay { return false }
+        if lhs.storage.fontFamilyMono != rhs.storage.fontFamilyMono { return false }
+        if lhs.storage.fontFamilyUi != rhs.storage.fontFamilyUi { return false }
+        if lhs.storage.fontSizeBody != rhs.storage.fontSizeBody { return false }
+        if lhs.storage.fontSizeCapsule != rhs.storage.fontSizeCapsule { return false }
+        if lhs.storage.fontSizeH1 != rhs.storage.fontSizeH1 { return false }
+        if lhs.storage.fontSizeH2 != rhs.storage.fontSizeH2 { return false }
+        if lhs.storage.fontSizeHero != rhs.storage.fontSizeHero { return false }
+        if lhs.storage.fontSizeHudManeuver != rhs.storage.fontSizeHudManeuver { return false }
+        if lhs.storage.fontSizeHudSpeed != rhs.storage.fontSizeHudSpeed { return false }
+        if lhs.storage.fontSizeMetricMd != rhs.storage.fontSizeMetricMd { return false }
+        if lhs.storage.fontSizeMetricXl != rhs.storage.fontSizeMetricXl { return false }
+        if lhs.storage.displayHero != rhs.storage.displayHero { return false }
+        if lhs.storage.displayHudManeuver != rhs.storage.displayHudManeuver { return false }
+        if lhs.storage.monoMetricXl != rhs.storage.monoMetricXl { return false }
+        if lhs.storage.monoMetricMd != rhs.storage.monoMetricMd { return false }
+        if lhs.storage.monoLabel != rhs.storage.monoLabel { return false }
+        if lhs.storage.monoCapsule != rhs.storage.monoCapsule { return false }
+        if lhs.storage.headingH1 != rhs.storage.headingH1 { return false }
+        if lhs.storage.headingH2 != rhs.storage.headingH2 { return false }
+        if lhs.storage.bodyMedium != rhs.storage.bodyMedium { return false }
+        if lhs.storage.bodyRegular != rhs.storage.bodyRegular { return false }
+        if lhs.storage.bodyCaption != rhs.storage.bodyCaption { return false }
+        if lhs.storage.displayHudSpeed != rhs.storage.displayHudSpeed { return false }
+        if lhs.storage.hudSpeedHero != rhs.storage.hudSpeedHero { return false }
+        if lhs.storage.hudManeuverDistance != rhs.storage.hudManeuverDistance { return false }
+        if lhs.storage.titleLarge != rhs.storage.titleLarge { return false }
+        if lhs.storage.titleScreen != rhs.storage.titleScreen { return false }
+        if lhs.storage.sectionTitle != rhs.storage.sectionTitle { return false }
+        if lhs.storage.bodyPrimary != rhs.storage.bodyPrimary { return false }
+        if lhs.storage.buttonLabel != rhs.storage.buttonLabel { return false }
+        if lhs.storage.bodySecondary != rhs.storage.bodySecondary { return false }
+        if lhs.storage.metricLarge != rhs.storage.metricLarge { return false }
+        if lhs.storage.metricInline != rhs.storage.metricInline { return false }
+        if lhs.storage.captionMetric != rhs.storage.captionMetric { return false }
+        return true
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -2704,327 +2161,128 @@ public struct TvGlassSurfaceRecipe: Sendable, Equatable, Hashable {
 
 public struct TvMapFogTokens: Sendable, Equatable, Hashable {
     private final class Storage: Sendable {
-        let fog: TvColorRGBA
-        let fogCloudMacro: TvColorRGBA
-        let fogCloudWisp: TvColorRGBA
-        let fogCloudRim: TvColorRGBA
-        let fogFrontierBloom: TvColorRGBA
-        let privacyZone: TvColorRGBA
-        let routeHighlight: TvColorRGBA
-        let corridorStroke: TvColorRGBA
-        let ground: TvColorRGBA
-        let landuseResidential: TvColorRGBA
-        let landuseIndustrial: TvColorRGBA
-        let forest: TvColorRGBA
-        let forestOutline: TvColorRGBA
-        let park: TvColorRGBA
-        let grass: TvColorRGBA
-        let sand: TvColorRGBA
-        let water: TvColorRGBA
-        let waterStroke: TvColorRGBA
-        let waterShallowRim: TvColorRGBA
-        let waterDepthShadow: TvColorRGBA
-        let building: TvColorRGBA
-        let buildingLow: TvColorRGBA
-        let buildingMid: TvColorRGBA
-        let buildingHigh: TvColorRGBA
-        let buildingShadow: TvColorRGBA
-        let buildingOutline: TvColorRGBA
-        let roadMotorway: TvColorRGBA
-        let roadMotorwayCasing: TvColorRGBA
-        let roadPrimary: TvColorRGBA
-        let roadPrimaryCasing: TvColorRGBA
-        let roadFill: TvColorRGBA
-        let roadCasing: TvColorRGBA
-        let roadMinor: TvColorRGBA
-        let roadMinorCasing: TvColorRGBA
-        let roadService: TvColorRGBA
-        let path: TvColorRGBA
-        let cycleway: TvColorRGBA
-        let rail: TvColorRGBA
-        let bridgeCasing: TvColorRGBA
-        let bridgeShadow: TvColorRGBA
-        let lightSun: TvColorRGBA
-        let reliefTerrace: TvColorRGBA
-        let skyHorizonTop: TvColorRGBA
-        let contour: TvColorRGBA
-        let labelPrimary: TvColorRGBA
-        let labelSecondary: TvColorRGBA
-        let labelHalo: TvColorRGBA
-        let labelWater: TvColorRGBA
-        let labelPark: TvColorRGBA
-        let labelTransit: TvColorRGBA
-        let frontierStroke: TvColorRGBA
-        let frontierHalo: TvColorRGBA
-        let reliefShadow: TvColorRGBA
-        let reliefHighlight: TvColorRGBA
-        let reliefTintHigh: TvColorRGBA
-        let track: TvColorRGBA
-        let plannedRoute: TvColorRGBA
-        let routeCasing: TvColorRGBA
-        let routeAlt: TvColorRGBA
-        let pinFill: TvColorRGBA
-        let pinInk: TvColorRGBA
-        let pinBorder: TvColorRGBA
-        let hexInteriorOpacity: Double
-        let routeWidth: Double
-        let routeCasingWidth: Double
+        let colors: [TvColorRGBA]
+        let scalars: [Double]
         let routeSolid: Bool
-        let frontierWidthZ10: Double
-        let frontierWidthZ12: Double
-        let frontierWidthZ14: Double
-        let frontierWidthZ15: Double
-        let frontierWidthZ17: Double
-        let hexFacetWidthMin: Double
-        let hexFacetWidthMax: Double
-        let hexFacetMinZoom: Double
-        let hexFacetOpacity: Double
-        let frontierMiterLimit: Double
+        let cloudParallaxLayers: Int
 
         init(
-            fog: TvColorRGBA,
-            fogCloudMacro: TvColorRGBA,
-            fogCloudWisp: TvColorRGBA,
-            fogCloudRim: TvColorRGBA,
-            fogFrontierBloom: TvColorRGBA,
-            privacyZone: TvColorRGBA,
-            routeHighlight: TvColorRGBA,
-            corridorStroke: TvColorRGBA,
-            ground: TvColorRGBA,
-            landuseResidential: TvColorRGBA,
-            landuseIndustrial: TvColorRGBA,
-            forest: TvColorRGBA,
-            forestOutline: TvColorRGBA,
-            park: TvColorRGBA,
-            grass: TvColorRGBA,
-            sand: TvColorRGBA,
-            water: TvColorRGBA,
-            waterStroke: TvColorRGBA,
-            waterShallowRim: TvColorRGBA,
-            waterDepthShadow: TvColorRGBA,
-            building: TvColorRGBA,
-            buildingLow: TvColorRGBA,
-            buildingMid: TvColorRGBA,
-            buildingHigh: TvColorRGBA,
-            buildingShadow: TvColorRGBA,
-            buildingOutline: TvColorRGBA,
-            roadMotorway: TvColorRGBA,
-            roadMotorwayCasing: TvColorRGBA,
-            roadPrimary: TvColorRGBA,
-            roadPrimaryCasing: TvColorRGBA,
-            roadFill: TvColorRGBA,
-            roadCasing: TvColorRGBA,
-            roadMinor: TvColorRGBA,
-            roadMinorCasing: TvColorRGBA,
-            roadService: TvColorRGBA,
-            path: TvColorRGBA,
-            cycleway: TvColorRGBA,
-            rail: TvColorRGBA,
-            bridgeCasing: TvColorRGBA,
-            bridgeShadow: TvColorRGBA,
-            lightSun: TvColorRGBA,
-            reliefTerrace: TvColorRGBA,
-            skyHorizonTop: TvColorRGBA,
-            contour: TvColorRGBA,
-            labelPrimary: TvColorRGBA,
-            labelSecondary: TvColorRGBA,
-            labelHalo: TvColorRGBA,
-            labelWater: TvColorRGBA,
-            labelPark: TvColorRGBA,
-            labelTransit: TvColorRGBA,
-            frontierStroke: TvColorRGBA,
-            frontierHalo: TvColorRGBA,
-            reliefShadow: TvColorRGBA,
-            reliefHighlight: TvColorRGBA,
-            reliefTintHigh: TvColorRGBA,
-            track: TvColorRGBA,
-            plannedRoute: TvColorRGBA,
-            routeCasing: TvColorRGBA,
-            routeAlt: TvColorRGBA,
-            pinFill: TvColorRGBA,
-            pinInk: TvColorRGBA,
-            pinBorder: TvColorRGBA,
-            hexInteriorOpacity: Double,
-            routeWidth: Double,
-            routeCasingWidth: Double,
+            colors: [TvColorRGBA],
+            scalars: [Double],
             routeSolid: Bool,
-            frontierWidthZ10: Double,
-            frontierWidthZ12: Double,
-            frontierWidthZ14: Double,
-            frontierWidthZ15: Double,
-            frontierWidthZ17: Double,
-            hexFacetWidthMin: Double,
-            hexFacetWidthMax: Double,
-            hexFacetMinZoom: Double,
-            hexFacetOpacity: Double,
-            frontierMiterLimit: Double
+            cloudParallaxLayers: Int
         ) {
-            self.fog = fog
-            self.fogCloudMacro = fogCloudMacro
-            self.fogCloudWisp = fogCloudWisp
-            self.fogCloudRim = fogCloudRim
-            self.fogFrontierBloom = fogFrontierBloom
-            self.privacyZone = privacyZone
-            self.routeHighlight = routeHighlight
-            self.corridorStroke = corridorStroke
-            self.ground = ground
-            self.landuseResidential = landuseResidential
-            self.landuseIndustrial = landuseIndustrial
-            self.forest = forest
-            self.forestOutline = forestOutline
-            self.park = park
-            self.grass = grass
-            self.sand = sand
-            self.water = water
-            self.waterStroke = waterStroke
-            self.waterShallowRim = waterShallowRim
-            self.waterDepthShadow = waterDepthShadow
-            self.building = building
-            self.buildingLow = buildingLow
-            self.buildingMid = buildingMid
-            self.buildingHigh = buildingHigh
-            self.buildingShadow = buildingShadow
-            self.buildingOutline = buildingOutline
-            self.roadMotorway = roadMotorway
-            self.roadMotorwayCasing = roadMotorwayCasing
-            self.roadPrimary = roadPrimary
-            self.roadPrimaryCasing = roadPrimaryCasing
-            self.roadFill = roadFill
-            self.roadCasing = roadCasing
-            self.roadMinor = roadMinor
-            self.roadMinorCasing = roadMinorCasing
-            self.roadService = roadService
-            self.path = path
-            self.cycleway = cycleway
-            self.rail = rail
-            self.bridgeCasing = bridgeCasing
-            self.bridgeShadow = bridgeShadow
-            self.lightSun = lightSun
-            self.reliefTerrace = reliefTerrace
-            self.skyHorizonTop = skyHorizonTop
-            self.contour = contour
-            self.labelPrimary = labelPrimary
-            self.labelSecondary = labelSecondary
-            self.labelHalo = labelHalo
-            self.labelWater = labelWater
-            self.labelPark = labelPark
-            self.labelTransit = labelTransit
-            self.frontierStroke = frontierStroke
-            self.frontierHalo = frontierHalo
-            self.reliefShadow = reliefShadow
-            self.reliefHighlight = reliefHighlight
-            self.reliefTintHigh = reliefTintHigh
-            self.track = track
-            self.plannedRoute = plannedRoute
-            self.routeCasing = routeCasing
-            self.routeAlt = routeAlt
-            self.pinFill = pinFill
-            self.pinInk = pinInk
-            self.pinBorder = pinBorder
-            self.hexInteriorOpacity = hexInteriorOpacity
-            self.routeWidth = routeWidth
-            self.routeCasingWidth = routeCasingWidth
+            self.colors = colors
+            self.scalars = scalars
             self.routeSolid = routeSolid
-            self.frontierWidthZ10 = frontierWidthZ10
-            self.frontierWidthZ12 = frontierWidthZ12
-            self.frontierWidthZ14 = frontierWidthZ14
-            self.frontierWidthZ15 = frontierWidthZ15
-            self.frontierWidthZ17 = frontierWidthZ17
-            self.hexFacetWidthMin = hexFacetWidthMin
-            self.hexFacetWidthMax = hexFacetWidthMax
-            self.hexFacetMinZoom = hexFacetMinZoom
-            self.hexFacetOpacity = hexFacetOpacity
-            self.frontierMiterLimit = frontierMiterLimit
+            self.cloudParallaxLayers = cloudParallaxLayers
         }
     }
 
     private let storage: Storage
 
-    public var fog: TvColorRGBA { storage.fog }
-    public var fogCloudMacro: TvColorRGBA { storage.fogCloudMacro }
-    public var fogCloudWisp: TvColorRGBA { storage.fogCloudWisp }
-    public var fogCloudRim: TvColorRGBA { storage.fogCloudRim }
-    public var fogFrontierBloom: TvColorRGBA { storage.fogFrontierBloom }
-    public var privacyZone: TvColorRGBA { storage.privacyZone }
-    public var routeHighlight: TvColorRGBA { storage.routeHighlight }
-    public var corridorStroke: TvColorRGBA { storage.corridorStroke }
-    public var ground: TvColorRGBA { storage.ground }
-    public var landuseResidential: TvColorRGBA { storage.landuseResidential }
-    public var landuseIndustrial: TvColorRGBA { storage.landuseIndustrial }
-    public var forest: TvColorRGBA { storage.forest }
-    public var forestOutline: TvColorRGBA { storage.forestOutline }
-    public var park: TvColorRGBA { storage.park }
-    public var grass: TvColorRGBA { storage.grass }
-    public var sand: TvColorRGBA { storage.sand }
-    public var water: TvColorRGBA { storage.water }
-    public var waterStroke: TvColorRGBA { storage.waterStroke }
-    public var waterShallowRim: TvColorRGBA { storage.waterShallowRim }
-    public var waterDepthShadow: TvColorRGBA { storage.waterDepthShadow }
-    public var building: TvColorRGBA { storage.building }
-    public var buildingLow: TvColorRGBA { storage.buildingLow }
-    public var buildingMid: TvColorRGBA { storage.buildingMid }
-    public var buildingHigh: TvColorRGBA { storage.buildingHigh }
-    public var buildingShadow: TvColorRGBA { storage.buildingShadow }
-    public var buildingOutline: TvColorRGBA { storage.buildingOutline }
-    public var roadMotorway: TvColorRGBA { storage.roadMotorway }
-    public var roadMotorwayCasing: TvColorRGBA { storage.roadMotorwayCasing }
-    public var roadPrimary: TvColorRGBA { storage.roadPrimary }
-    public var roadPrimaryCasing: TvColorRGBA { storage.roadPrimaryCasing }
-    public var roadFill: TvColorRGBA { storage.roadFill }
-    public var roadCasing: TvColorRGBA { storage.roadCasing }
-    public var roadMinor: TvColorRGBA { storage.roadMinor }
-    public var roadMinorCasing: TvColorRGBA { storage.roadMinorCasing }
-    public var roadService: TvColorRGBA { storage.roadService }
-    public var path: TvColorRGBA { storage.path }
-    public var cycleway: TvColorRGBA { storage.cycleway }
-    public var rail: TvColorRGBA { storage.rail }
-    public var bridgeCasing: TvColorRGBA { storage.bridgeCasing }
-    public var bridgeShadow: TvColorRGBA { storage.bridgeShadow }
-    public var lightSun: TvColorRGBA { storage.lightSun }
-    public var reliefTerrace: TvColorRGBA { storage.reliefTerrace }
-    public var skyHorizonTop: TvColorRGBA { storage.skyHorizonTop }
-    public var contour: TvColorRGBA { storage.contour }
-    public var labelPrimary: TvColorRGBA { storage.labelPrimary }
-    public var labelSecondary: TvColorRGBA { storage.labelSecondary }
-    public var labelHalo: TvColorRGBA { storage.labelHalo }
-    public var labelWater: TvColorRGBA { storage.labelWater }
-    public var labelPark: TvColorRGBA { storage.labelPark }
-    public var labelTransit: TvColorRGBA { storage.labelTransit }
-    public var frontierStroke: TvColorRGBA { storage.frontierStroke }
-    public var frontierHalo: TvColorRGBA { storage.frontierHalo }
-    public var reliefShadow: TvColorRGBA { storage.reliefShadow }
-    public var reliefHighlight: TvColorRGBA { storage.reliefHighlight }
-    public var reliefTintHigh: TvColorRGBA { storage.reliefTintHigh }
-    public var track: TvColorRGBA { storage.track }
-    public var plannedRoute: TvColorRGBA { storage.plannedRoute }
-    public var routeCasing: TvColorRGBA { storage.routeCasing }
-    public var routeAlt: TvColorRGBA { storage.routeAlt }
-    public var pinFill: TvColorRGBA { storage.pinFill }
-    public var pinInk: TvColorRGBA { storage.pinInk }
-    public var pinBorder: TvColorRGBA { storage.pinBorder }
-    public var hexInteriorOpacity: Double { storage.hexInteriorOpacity }
-    public var routeWidth: Double { storage.routeWidth }
-    public var routeCasingWidth: Double { storage.routeCasingWidth }
+    public var fog: TvColorRGBA { storage.colors[0] }
+    public var fogCloudMacro: TvColorRGBA { storage.colors[1] }
+    public var fogCloudWisp: TvColorRGBA { storage.colors[2] }
+    public var fogCloudRim: TvColorRGBA { storage.colors[3] }
+    public var fogFrontierBloom: TvColorRGBA { storage.colors[4] }
+    public var privacyZone: TvColorRGBA { storage.colors[5] }
+    public var routeHighlight: TvColorRGBA { storage.colors[6] }
+    public var corridorStroke: TvColorRGBA { storage.colors[7] }
+    public var ground: TvColorRGBA { storage.colors[8] }
+    public var landuseResidential: TvColorRGBA { storage.colors[9] }
+    public var landuseIndustrial: TvColorRGBA { storage.colors[10] }
+    public var forest: TvColorRGBA { storage.colors[11] }
+    public var forestOutline: TvColorRGBA { storage.colors[12] }
+    public var park: TvColorRGBA { storage.colors[13] }
+    public var grass: TvColorRGBA { storage.colors[14] }
+    public var sand: TvColorRGBA { storage.colors[15] }
+    public var water: TvColorRGBA { storage.colors[16] }
+    public var waterStroke: TvColorRGBA { storage.colors[17] }
+    public var waterShallowRim: TvColorRGBA { storage.colors[18] }
+    public var waterDepthShadow: TvColorRGBA { storage.colors[19] }
+    public var building: TvColorRGBA { storage.colors[20] }
+    public var buildingLow: TvColorRGBA { storage.colors[21] }
+    public var buildingMid: TvColorRGBA { storage.colors[22] }
+    public var buildingHigh: TvColorRGBA { storage.colors[23] }
+    public var buildingShadow: TvColorRGBA { storage.colors[24] }
+    public var buildingOutline: TvColorRGBA { storage.colors[25] }
+    public var roadMotorway: TvColorRGBA { storage.colors[26] }
+    public var roadMotorwayCasing: TvColorRGBA { storage.colors[27] }
+    public var roadPrimary: TvColorRGBA { storage.colors[28] }
+    public var roadPrimaryCasing: TvColorRGBA { storage.colors[29] }
+    public var roadFill: TvColorRGBA { storage.colors[30] }
+    public var roadCasing: TvColorRGBA { storage.colors[31] }
+    public var roadMinor: TvColorRGBA { storage.colors[32] }
+    public var roadMinorCasing: TvColorRGBA { storage.colors[33] }
+    public var roadService: TvColorRGBA { storage.colors[34] }
+    public var path: TvColorRGBA { storage.colors[35] }
+    public var cycleway: TvColorRGBA { storage.colors[36] }
+    public var rail: TvColorRGBA { storage.colors[37] }
+    public var bridgeCasing: TvColorRGBA { storage.colors[38] }
+    public var bridgeShadow: TvColorRGBA { storage.colors[39] }
+    public var lightSun: TvColorRGBA { storage.colors[40] }
+    public var reliefTerrace: TvColorRGBA { storage.colors[41] }
+    public var skyHorizonTop: TvColorRGBA { storage.colors[42] }
+    public var contour: TvColorRGBA { storage.colors[43] }
+    public var labelPrimary: TvColorRGBA { storage.colors[44] }
+    public var labelSecondary: TvColorRGBA { storage.colors[45] }
+    public var labelHalo: TvColorRGBA { storage.colors[46] }
+    public var labelWater: TvColorRGBA { storage.colors[47] }
+    public var labelPark: TvColorRGBA { storage.colors[48] }
+    public var labelTransit: TvColorRGBA { storage.colors[49] }
+    public var frontierStroke: TvColorRGBA { storage.colors[50] }
+    public var frontierHalo: TvColorRGBA { storage.colors[51] }
+    public var reliefShadow: TvColorRGBA { storage.colors[52] }
+    public var reliefHighlight: TvColorRGBA { storage.colors[53] }
+    public var reliefTintHigh: TvColorRGBA { storage.colors[54] }
+    public var track: TvColorRGBA { storage.colors[55] }
+    public var plannedRoute: TvColorRGBA { storage.colors[56] }
+    public var routeCasing: TvColorRGBA { storage.colors[57] }
+    public var routeAlt: TvColorRGBA { storage.colors[58] }
+    public var pinFill: TvColorRGBA { storage.colors[59] }
+    public var pinInk: TvColorRGBA { storage.colors[60] }
+    public var pinBorder: TvColorRGBA { storage.colors[61] }
+    public var hexInteriorOpacity: Double { storage.scalars[0] }
+    public var routeWidth: Double { storage.scalars[1] }
+    public var routeCasingWidth: Double { storage.scalars[2] }
+    public var frontierWidthZ10: Double { storage.scalars[3] }
+    public var frontierWidthZ12: Double { storage.scalars[4] }
+    public var frontierWidthZ14: Double { storage.scalars[5] }
+    public var frontierWidthZ15: Double { storage.scalars[6] }
+    public var frontierWidthZ17: Double { storage.scalars[7] }
+    public var hexFacetWidthMin: Double { storage.scalars[8] }
+    public var hexFacetWidthMax: Double { storage.scalars[9] }
+    public var hexFacetMinZoom: Double { storage.scalars[10] }
+    public var hexFacetOpacity: Double { storage.scalars[11] }
+    public var frontierMiterLimit: Double { storage.scalars[12] }
+    public var cloudClearingThreshold: Double { storage.scalars[13] }
+    public var cloudClearingSoftness: Double { storage.scalars[14] }
+    public var cloudCoverageBias: Double { storage.scalars[15] }
+    public var cloudTroughAlphaFloor: Double { storage.scalars[16] }
+    public var cloudPuffRadiusScale: Double { storage.scalars[17] }
+    public var cloudCanopySaturationH: Double { storage.scalars[18] }
+    public var cloudPuffContrast: Double { storage.scalars[19] }
+    public var cloudUnderbellyStrength: Double { storage.scalars[20] }
+    public var cloudLightingGain: Double { storage.scalars[21] }
+    public var cloudShadowOpacityScale: Double { storage.scalars[22] }
+    public var cloudShadowOffsetCells: Double { storage.scalars[23] }
+    public var cloudCrownHeightThreshold: Double { storage.scalars[24] }
+    public var cloudDeckBaseHeightM: Double { storage.scalars[25] }
+    public var cloudDeckThicknessM: Double { storage.scalars[26] }
+    public var cloudCrownOpacity: Double { storage.scalars[27] }
+    public var routeXrayOpacity: Double { storage.scalars[28] }
     public var routeSolid: Bool { storage.routeSolid }
-    public var frontierWidthZ10: Double { storage.frontierWidthZ10 }
-    public var frontierWidthZ12: Double { storage.frontierWidthZ12 }
-    public var frontierWidthZ14: Double { storage.frontierWidthZ14 }
-    public var frontierWidthZ15: Double { storage.frontierWidthZ15 }
-    public var frontierWidthZ17: Double { storage.frontierWidthZ17 }
-    public var hexFacetWidthMin: Double { storage.hexFacetWidthMin }
-    public var hexFacetWidthMax: Double { storage.hexFacetWidthMax }
-    public var hexFacetMinZoom: Double { storage.hexFacetMinZoom }
-    public var hexFacetOpacity: Double { storage.hexFacetOpacity }
-    public var frontierMiterLimit: Double { storage.frontierMiterLimit }
+    public var cloudParallaxLayers: Int { storage.cloudParallaxLayers }
 
     // TraVerse 3.0 canonical Cartography 3.0 aliases
-    public var land: TvColorRGBA { storage.ground }
-    public var roadMajor: TvColorRGBA { storage.roadFill }
-    public var fogFill: TvColorRGBA { storage.fog }
-    public var fogFrontier: TvColorRGBA { storage.frontierStroke }
-    public var fogGlow: TvColorRGBA { storage.frontierHalo }
-    public var reliefContour: TvColorRGBA { storage.contour }
-    public var routePrimary: TvColorRGBA { storage.plannedRoute }
+    public var land: TvColorRGBA { ground }
+    public var roadMajor: TvColorRGBA { roadFill }
+    public var fogFill: TvColorRGBA { fog }
+    public var fogFrontier: TvColorRGBA { frontierStroke }
+    public var fogGlow: TvColorRGBA { frontierHalo }
+    public var reliefContour: TvColorRGBA { contour }
+    public var routePrimary: TvColorRGBA { plannedRoute }
 
     public init(
         fog: TvColorRGBA,
@@ -3102,245 +2360,139 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         hexFacetWidthMax: Double = 0.50,
         hexFacetMinZoom: Double = 13.5,
         hexFacetOpacity: Double = 0.075,
-        frontierMiterLimit: Double = 2.05
+        frontierMiterLimit: Double = 2.05,
+        cloudParallaxLayers: Int = 3,
+        cloudClearingThreshold: Double = 0.34,
+        cloudClearingSoftness: Double = 0.30,
+        cloudCoverageBias: Double = 0.022,
+        cloudTroughAlphaFloor: Double = 0.22,
+        cloudPuffRadiusScale: Double = 1.03,
+        cloudCanopySaturationH: Double = 0.78,
+        cloudPuffContrast: Double = 1.08,
+        cloudUnderbellyStrength: Double = 1.12,
+        cloudLightingGain: Double = 1.12,
+        cloudShadowOpacityScale: Double = 1.35,
+        cloudShadowOffsetCells: Double = 3.5,
+        cloudCrownHeightThreshold: Double = 0.74,
+        cloudDeckBaseHeightM: Double = 30.0,
+        cloudDeckThicknessM: Double = 34.0,
+        cloudCrownOpacity: Double = 0.90,
+        routeXrayOpacity: Double = 0.38
     ) {
         self.storage = Storage(
-            fog: fog,
-            fogCloudMacro: fogCloudMacro,
-            fogCloudWisp: fogCloudWisp,
-            fogCloudRim: fogCloudRim,
-            fogFrontierBloom: fogFrontierBloom,
-            privacyZone: privacyZone,
-            routeHighlight: routeHighlight,
-            corridorStroke: corridorStroke,
-            ground: ground,
-            landuseResidential: landuseResidential,
-            landuseIndustrial: landuseIndustrial,
-            forest: forest,
-            forestOutline: forestOutline,
-            park: park,
-            grass: grass,
-            sand: sand,
-            water: water,
-            waterStroke: waterStroke,
-            waterShallowRim: waterShallowRim,
-            waterDepthShadow: waterDepthShadow,
-            building: building,
-            buildingLow: buildingLow,
-            buildingMid: buildingMid,
-            buildingHigh: buildingHigh,
-            buildingShadow: buildingShadow,
-            buildingOutline: buildingOutline,
-            roadMotorway: roadMotorway,
-            roadMotorwayCasing: roadMotorwayCasing,
-            roadPrimary: roadPrimary,
-            roadPrimaryCasing: roadPrimaryCasing,
-            roadFill: roadFill,
-            roadCasing: roadCasing,
-            roadMinor: roadMinor,
-            roadMinorCasing: roadMinorCasing,
-            roadService: roadService,
-            path: path,
-            cycleway: cycleway,
-            rail: rail,
-            bridgeCasing: bridgeCasing,
-            bridgeShadow: bridgeShadow,
-            lightSun: lightSun,
-            reliefTerrace: reliefTerrace,
-            skyHorizonTop: skyHorizonTop,
-            contour: contour,
-            labelPrimary: labelPrimary,
-            labelSecondary: labelSecondary,
-            labelHalo: labelHalo,
-            labelWater: labelWater,
-            labelPark: labelPark,
-            labelTransit: labelTransit,
-            frontierStroke: frontierStroke,
-            frontierHalo: frontierHalo,
-            reliefShadow: reliefShadow,
-            reliefHighlight: reliefHighlight,
-            reliefTintHigh: reliefTintHigh,
-            track: track,
-            plannedRoute: plannedRoute,
-            routeCasing: routeCasing,
-            routeAlt: routeAlt,
-            pinFill: pinFill,
-            pinInk: pinInk,
-            pinBorder: pinBorder,
-            hexInteriorOpacity: hexInteriorOpacity,
-            routeWidth: routeWidth,
-            routeCasingWidth: routeCasingWidth,
+            colors: [
+                fog,
+                fogCloudMacro,
+                fogCloudWisp,
+                fogCloudRim,
+                fogFrontierBloom,
+                privacyZone,
+                routeHighlight,
+                corridorStroke,
+                ground,
+                landuseResidential,
+                landuseIndustrial,
+                forest,
+                forestOutline,
+                park,
+                grass,
+                sand,
+                water,
+                waterStroke,
+                waterShallowRim,
+                waterDepthShadow,
+                building,
+                buildingLow,
+                buildingMid,
+                buildingHigh,
+                buildingShadow,
+                buildingOutline,
+                roadMotorway,
+                roadMotorwayCasing,
+                roadPrimary,
+                roadPrimaryCasing,
+                roadFill,
+                roadCasing,
+                roadMinor,
+                roadMinorCasing,
+                roadService,
+                path,
+                cycleway,
+                rail,
+                bridgeCasing,
+                bridgeShadow,
+                lightSun,
+                reliefTerrace,
+                skyHorizonTop,
+                contour,
+                labelPrimary,
+                labelSecondary,
+                labelHalo,
+                labelWater,
+                labelPark,
+                labelTransit,
+                frontierStroke,
+                frontierHalo,
+                reliefShadow,
+                reliefHighlight,
+                reliefTintHigh,
+                track,
+                plannedRoute,
+                routeCasing,
+                routeAlt,
+                pinFill,
+                pinInk,
+                pinBorder
+            ],
+            scalars: [
+                hexInteriorOpacity,
+                routeWidth,
+                routeCasingWidth,
+                frontierWidthZ10,
+                frontierWidthZ12,
+                frontierWidthZ14,
+                frontierWidthZ15,
+                frontierWidthZ17,
+                hexFacetWidthMin,
+                hexFacetWidthMax,
+                hexFacetMinZoom,
+                hexFacetOpacity,
+                frontierMiterLimit,
+                cloudClearingThreshold,
+                cloudClearingSoftness,
+                cloudCoverageBias,
+                cloudTroughAlphaFloor,
+                cloudPuffRadiusScale,
+                cloudCanopySaturationH,
+                cloudPuffContrast,
+                cloudUnderbellyStrength,
+                cloudLightingGain,
+                cloudShadowOpacityScale,
+                cloudShadowOffsetCells,
+                cloudCrownHeightThreshold,
+                cloudDeckBaseHeightM,
+                cloudDeckThicknessM,
+                cloudCrownOpacity,
+                routeXrayOpacity
+            ],
             routeSolid: routeSolid,
-            frontierWidthZ10: frontierWidthZ10,
-            frontierWidthZ12: frontierWidthZ12,
-            frontierWidthZ14: frontierWidthZ14,
-            frontierWidthZ15: frontierWidthZ15,
-            frontierWidthZ17: frontierWidthZ17,
-            hexFacetWidthMin: hexFacetWidthMin,
-            hexFacetWidthMax: hexFacetWidthMax,
-            hexFacetMinZoom: hexFacetMinZoom,
-            hexFacetOpacity: hexFacetOpacity,
-            frontierMiterLimit: frontierMiterLimit
+            cloudParallaxLayers: cloudParallaxLayers
         )
     }
 
     public static func == (lhs: TvMapFogTokens, rhs: TvMapFogTokens) -> Bool {
         if lhs.storage === rhs.storage { return true }
-        return lhs.storage.fog == rhs.storage.fog
-            && lhs.storage.fogCloudMacro == rhs.storage.fogCloudMacro
-            && lhs.storage.fogCloudWisp == rhs.storage.fogCloudWisp
-            && lhs.storage.fogCloudRim == rhs.storage.fogCloudRim
-            && lhs.storage.fogFrontierBloom == rhs.storage.fogFrontierBloom
-            && lhs.storage.privacyZone == rhs.storage.privacyZone
-            && lhs.storage.routeHighlight == rhs.storage.routeHighlight
-            && lhs.storage.corridorStroke == rhs.storage.corridorStroke
-            && lhs.storage.ground == rhs.storage.ground
-            && lhs.storage.landuseResidential == rhs.storage.landuseResidential
-            && lhs.storage.landuseIndustrial == rhs.storage.landuseIndustrial
-            && lhs.storage.forest == rhs.storage.forest
-            && lhs.storage.forestOutline == rhs.storage.forestOutline
-            && lhs.storage.park == rhs.storage.park
-            && lhs.storage.grass == rhs.storage.grass
-            && lhs.storage.sand == rhs.storage.sand
-            && lhs.storage.water == rhs.storage.water
-            && lhs.storage.waterStroke == rhs.storage.waterStroke
-            && lhs.storage.waterShallowRim == rhs.storage.waterShallowRim
-            && lhs.storage.waterDepthShadow == rhs.storage.waterDepthShadow
-            && lhs.storage.building == rhs.storage.building
-            && lhs.storage.buildingLow == rhs.storage.buildingLow
-            && lhs.storage.buildingMid == rhs.storage.buildingMid
-            && lhs.storage.buildingHigh == rhs.storage.buildingHigh
-            && lhs.storage.buildingShadow == rhs.storage.buildingShadow
-            && lhs.storage.buildingOutline == rhs.storage.buildingOutline
-            && lhs.storage.roadMotorway == rhs.storage.roadMotorway
-            && lhs.storage.roadMotorwayCasing == rhs.storage.roadMotorwayCasing
-            && lhs.storage.roadPrimary == rhs.storage.roadPrimary
-            && lhs.storage.roadPrimaryCasing == rhs.storage.roadPrimaryCasing
-            && lhs.storage.roadFill == rhs.storage.roadFill
-            && lhs.storage.roadCasing == rhs.storage.roadCasing
-            && lhs.storage.roadMinor == rhs.storage.roadMinor
-            && lhs.storage.roadMinorCasing == rhs.storage.roadMinorCasing
-            && lhs.storage.roadService == rhs.storage.roadService
-            && lhs.storage.path == rhs.storage.path
-            && lhs.storage.cycleway == rhs.storage.cycleway
-            && lhs.storage.rail == rhs.storage.rail
-            && lhs.storage.bridgeCasing == rhs.storage.bridgeCasing
-            && lhs.storage.bridgeShadow == rhs.storage.bridgeShadow
-            && lhs.storage.lightSun == rhs.storage.lightSun
-            && lhs.storage.reliefTerrace == rhs.storage.reliefTerrace
-            && lhs.storage.skyHorizonTop == rhs.storage.skyHorizonTop
-            && lhs.storage.contour == rhs.storage.contour
-            && lhs.storage.labelPrimary == rhs.storage.labelPrimary
-            && lhs.storage.labelSecondary == rhs.storage.labelSecondary
-            && lhs.storage.labelHalo == rhs.storage.labelHalo
-            && lhs.storage.labelWater == rhs.storage.labelWater
-            && lhs.storage.labelPark == rhs.storage.labelPark
-            && lhs.storage.labelTransit == rhs.storage.labelTransit
-            && lhs.storage.frontierStroke == rhs.storage.frontierStroke
-            && lhs.storage.frontierHalo == rhs.storage.frontierHalo
-            && lhs.storage.reliefShadow == rhs.storage.reliefShadow
-            && lhs.storage.reliefHighlight == rhs.storage.reliefHighlight
-            && lhs.storage.reliefTintHigh == rhs.storage.reliefTintHigh
-            && lhs.storage.track == rhs.storage.track
-            && lhs.storage.plannedRoute == rhs.storage.plannedRoute
-            && lhs.storage.routeCasing == rhs.storage.routeCasing
-            && lhs.storage.routeAlt == rhs.storage.routeAlt
-            && lhs.storage.pinFill == rhs.storage.pinFill
-            && lhs.storage.pinInk == rhs.storage.pinInk
-            && lhs.storage.pinBorder == rhs.storage.pinBorder
-            && lhs.storage.hexInteriorOpacity == rhs.storage.hexInteriorOpacity
-            && lhs.storage.routeWidth == rhs.storage.routeWidth
-            && lhs.storage.routeCasingWidth == rhs.storage.routeCasingWidth
-            && lhs.storage.routeSolid == rhs.storage.routeSolid
-            && lhs.storage.frontierWidthZ10 == rhs.storage.frontierWidthZ10
-            && lhs.storage.frontierWidthZ12 == rhs.storage.frontierWidthZ12
-            && lhs.storage.frontierWidthZ14 == rhs.storage.frontierWidthZ14
-            && lhs.storage.frontierWidthZ15 == rhs.storage.frontierWidthZ15
-            && lhs.storage.frontierWidthZ17 == rhs.storage.frontierWidthZ17
-            && lhs.storage.hexFacetWidthMin == rhs.storage.hexFacetWidthMin
-            && lhs.storage.hexFacetWidthMax == rhs.storage.hexFacetWidthMax
-            && lhs.storage.hexFacetMinZoom == rhs.storage.hexFacetMinZoom
-            && lhs.storage.hexFacetOpacity == rhs.storage.hexFacetOpacity
-            && lhs.storage.frontierMiterLimit == rhs.storage.frontierMiterLimit
+        return lhs.storage.routeSolid == rhs.storage.routeSolid
+            && lhs.storage.cloudParallaxLayers == rhs.storage.cloudParallaxLayers
+            && lhs.storage.scalars == rhs.storage.scalars
+            && lhs.storage.colors == rhs.storage.colors
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(storage.fog)
-        hasher.combine(storage.fogCloudMacro)
-        hasher.combine(storage.fogCloudWisp)
-        hasher.combine(storage.fogCloudRim)
-        hasher.combine(storage.fogFrontierBloom)
-        hasher.combine(storage.privacyZone)
-        hasher.combine(storage.routeHighlight)
-        hasher.combine(storage.corridorStroke)
-        hasher.combine(storage.ground)
-        hasher.combine(storage.landuseResidential)
-        hasher.combine(storage.landuseIndustrial)
-        hasher.combine(storage.forest)
-        hasher.combine(storage.forestOutline)
-        hasher.combine(storage.park)
-        hasher.combine(storage.grass)
-        hasher.combine(storage.sand)
-        hasher.combine(storage.water)
-        hasher.combine(storage.waterStroke)
-        hasher.combine(storage.waterShallowRim)
-        hasher.combine(storage.waterDepthShadow)
-        hasher.combine(storage.building)
-        hasher.combine(storage.buildingLow)
-        hasher.combine(storage.buildingMid)
-        hasher.combine(storage.buildingHigh)
-        hasher.combine(storage.buildingShadow)
-        hasher.combine(storage.buildingOutline)
-        hasher.combine(storage.roadMotorway)
-        hasher.combine(storage.roadMotorwayCasing)
-        hasher.combine(storage.roadPrimary)
-        hasher.combine(storage.roadPrimaryCasing)
-        hasher.combine(storage.roadFill)
-        hasher.combine(storage.roadCasing)
-        hasher.combine(storage.roadMinor)
-        hasher.combine(storage.roadMinorCasing)
-        hasher.combine(storage.roadService)
-        hasher.combine(storage.path)
-        hasher.combine(storage.cycleway)
-        hasher.combine(storage.rail)
-        hasher.combine(storage.bridgeCasing)
-        hasher.combine(storage.bridgeShadow)
-        hasher.combine(storage.lightSun)
-        hasher.combine(storage.reliefTerrace)
-        hasher.combine(storage.skyHorizonTop)
-        hasher.combine(storage.contour)
-        hasher.combine(storage.labelPrimary)
-        hasher.combine(storage.labelSecondary)
-        hasher.combine(storage.labelHalo)
-        hasher.combine(storage.labelWater)
-        hasher.combine(storage.labelPark)
-        hasher.combine(storage.labelTransit)
-        hasher.combine(storage.frontierStroke)
-        hasher.combine(storage.frontierHalo)
-        hasher.combine(storage.reliefShadow)
-        hasher.combine(storage.reliefHighlight)
-        hasher.combine(storage.reliefTintHigh)
-        hasher.combine(storage.track)
-        hasher.combine(storage.plannedRoute)
-        hasher.combine(storage.routeCasing)
-        hasher.combine(storage.routeAlt)
-        hasher.combine(storage.pinFill)
-        hasher.combine(storage.pinInk)
-        hasher.combine(storage.pinBorder)
-        hasher.combine(storage.hexInteriorOpacity)
-        hasher.combine(storage.routeWidth)
-        hasher.combine(storage.routeCasingWidth)
+        hasher.combine(storage.colors)
+        hasher.combine(storage.scalars)
         hasher.combine(storage.routeSolid)
-        hasher.combine(storage.frontierWidthZ10)
-        hasher.combine(storage.frontierWidthZ12)
-        hasher.combine(storage.frontierWidthZ14)
-        hasher.combine(storage.frontierWidthZ15)
-        hasher.combine(storage.frontierWidthZ17)
-        hasher.combine(storage.hexFacetWidthMin)
-        hasher.combine(storage.hexFacetWidthMax)
-        hasher.combine(storage.hexFacetMinZoom)
-        hasher.combine(storage.hexFacetOpacity)
-        hasher.combine(storage.frontierMiterLimit)
+        hasher.combine(storage.cloudParallaxLayers)
     }
 }
 
@@ -3491,9 +2643,26 @@ public struct TvTheme: Sendable, Equatable {
             frontierWidthZ17: isSunlight ? sunZ17 : Double(metrics.cartographyFrontierWidthZ17),
             hexFacetWidthMin: Double(metrics.cartographyHexFacetWidthMin),
             hexFacetWidthMax: Double(metrics.cartographyHexFacetWidthMax),
-            hexFacetMinZoom: Double(metrics.cartographyHexFacetMinZoom),
-            hexFacetOpacity: isSunlight ? 0.0 : Double(metrics.cartographyHexFacetOpacity),
-            frontierMiterLimit: Double(metrics.cartographyFrontierMiterLimit)
+            hexFacetMinZoom: metrics.cartographyHexFacetMinZoom,
+            hexFacetOpacity: isSunlight ? 0.0 : metrics.cartographyHexFacetOpacity,
+            frontierMiterLimit: metrics.cartographyFrontierMiterLimit,
+            cloudParallaxLayers: isSunlight ? 0 : metrics.cartographyCloudParallaxLayers,
+            cloudClearingThreshold: metrics.cartographyCloudClearingThreshold,
+            cloudClearingSoftness: metrics.cartographyCloudClearingSoftness,
+            cloudCoverageBias: metrics.cartographyCloudCoverageBias,
+            cloudTroughAlphaFloor: metrics.cartographyCloudTroughAlphaFloor,
+            cloudPuffRadiusScale: metrics.cartographyCloudPuffRadiusScale,
+            cloudCanopySaturationH: metrics.cartographyCloudCanopySaturationH,
+            cloudPuffContrast: metrics.cartographyCloudPuffContrast,
+            cloudUnderbellyStrength: metrics.cartographyCloudUnderbellyStrength,
+            cloudLightingGain: metrics.cartographyCloudLightingGain,
+            cloudShadowOpacityScale: isSunlight ? 0.0 : metrics.cartographyCloudShadowOpacityScale,
+            cloudShadowOffsetCells: metrics.cartographyCloudShadowOffsetCells,
+            cloudCrownHeightThreshold: metrics.cartographyCloudCrownHeightThreshold,
+            cloudDeckBaseHeightM: isSunlight ? 0.0 : metrics.cartographyCloudDeckBaseHeightM,
+            cloudDeckThicknessM: isSunlight ? 0.0 : metrics.cartographyCloudDeckThicknessM,
+            cloudCrownOpacity: isSunlight ? 0.0 : metrics.cartographyCloudCrownOpacity,
+            routeXrayOpacity: isSunlight ? 1.0 : metrics.cartographyRouteXrayOpacity
         )
         self.storage = Storage(
             preset: resolvedPreset,
@@ -3521,7 +2690,7 @@ public struct TvTheme: Sendable, Equatable {
 
     public static let figmaFileId = "qUk9Mi2T6aDBg2O11pd6We"
     public static let figmaChangelogRev = "rev-009"
-    public static let totalVariableCount = 277
+    public static let totalVariableCount = 294
 
     public static let atlasLight = TvTheme(
         preset: .alabaster,
@@ -3633,7 +2802,7 @@ public struct TvTheme: Sendable, Equatable {
             mapLand: TvColorRGBA(red: 0.960784, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#F5F3EE"),
             mapLanduseIndustrial: TvColorRGBA(red: 0.905882, green: 0.898039, blue: 0.874510, alpha: 1.000000, hex: "#E7E5DF"),
             mapLanduseResidential: TvColorRGBA(red: 0.933333, green: 0.921569, blue: 0.894118, alpha: 1.000000, hex: "#EEEBE4"),
-            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.952941, blue: 0.862745, alpha: 1.000000, hex: "#FFF3DC"),
+            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.976471, blue: 0.933333, alpha: 1.000000, hex: "#FFF9EE"),
             mapPark: TvColorRGBA(red: 0.819608, green: 0.909804, blue: 0.827451, alpha: 1.000000, hex: "#D1E8D3"),
             mapPath: TvColorRGBA(red: 0.721569, green: 0.682353, blue: 0.627451, alpha: 1.000000, hex: "#B8AEA0"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
@@ -4182,7 +3351,7 @@ public struct TvTheme: Sendable, Equatable {
             mapLand: TvColorRGBA(red: 0.960784, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#F5F3EE"),
             mapLanduseIndustrial: TvColorRGBA(red: 0.905882, green: 0.898039, blue: 0.874510, alpha: 1.000000, hex: "#E7E5DF"),
             mapLanduseResidential: TvColorRGBA(red: 0.933333, green: 0.921569, blue: 0.894118, alpha: 1.000000, hex: "#EEEBE4"),
-            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.952941, blue: 0.862745, alpha: 1.000000, hex: "#FFF3DC"),
+            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.976471, blue: 0.933333, alpha: 1.000000, hex: "#FFF9EE"),
             mapPark: TvColorRGBA(red: 0.819608, green: 0.909804, blue: 0.827451, alpha: 1.000000, hex: "#D1E8D3"),
             mapPath: TvColorRGBA(red: 0.721569, green: 0.682353, blue: 0.627451, alpha: 1.000000, hex: "#B8AEA0"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
@@ -4731,7 +3900,7 @@ public struct TvTheme: Sendable, Equatable {
             mapLand: TvColorRGBA(red: 0.949020, green: 0.937255, blue: 0.898039, alpha: 1.000000, hex: "#F2EFE5"),
             mapLanduseIndustrial: TvColorRGBA(red: 0.886275, green: 0.866667, blue: 0.815686, alpha: 1.000000, hex: "#E2DDD0"),
             mapLanduseResidential: TvColorRGBA(red: 0.917647, green: 0.898039, blue: 0.847059, alpha: 1.000000, hex: "#EAE5D8"),
-            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.870588, alpha: 1.000000, hex: "#FFF4DE"),
+            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.976471, blue: 0.933333, alpha: 1.000000, hex: "#FFF9EE"),
             mapPark: TvColorRGBA(red: 0.764706, green: 0.874510, blue: 0.737255, alpha: 1.000000, hex: "#C3DFBC"),
             mapPath: TvColorRGBA(red: 0.658824, green: 0.517647, blue: 0.352941, alpha: 1.000000, hex: "#A8845A"),
             mapPinBorder: TvColorRGBA(red: 0.980392, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FAFBF9"),
@@ -5280,7 +4449,7 @@ public struct TvTheme: Sendable, Equatable {
             mapLand: TvColorRGBA(red: 0.960784, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#F5F3EE"),
             mapLanduseIndustrial: TvColorRGBA(red: 0.905882, green: 0.898039, blue: 0.874510, alpha: 1.000000, hex: "#E7E5DF"),
             mapLanduseResidential: TvColorRGBA(red: 0.933333, green: 0.921569, blue: 0.894118, alpha: 1.000000, hex: "#EEEBE4"),
-            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.952941, blue: 0.862745, alpha: 1.000000, hex: "#FFF3DC"),
+            mapLightSun: TvColorRGBA(red: 1.000000, green: 0.976471, blue: 0.933333, alpha: 1.000000, hex: "#FFF9EE"),
             mapPark: TvColorRGBA(red: 0.819608, green: 0.909804, blue: 0.827451, alpha: 1.000000, hex: "#D1E8D3"),
             mapPath: TvColorRGBA(red: 0.721569, green: 0.682353, blue: 0.627451, alpha: 1.000000, hex: "#B8AEA0"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),

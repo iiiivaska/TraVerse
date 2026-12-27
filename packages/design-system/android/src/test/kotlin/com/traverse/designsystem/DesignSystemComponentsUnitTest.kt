@@ -263,7 +263,7 @@ class DesignSystemComponentsUnitTest {
         assertEquals("#EAE5DA", alabaster.mapFog.buildingLowHex)
         assertEquals("#E2DDD3", alabaster.mapFog.buildingMidHex)
         assertEquals("#F1EEE8", alabaster.mapFog.buildingHighHex)
-        assertEquals("#FFF3DC", alabaster.mapFog.lightSunHex)
+        assertEquals("#FFF9EE", alabaster.mapFog.lightSunHex)
         assertEquals("#E6E1D5", alabaster.mapFog.reliefTerraceHex)
         assertEquals("#EAF0F8", alabaster.mapFog.skyHorizonTopHex)
         assertEquals(0.70f, alabaster.mapFog.frontierWidthZ10, 0.001f)
@@ -286,7 +286,7 @@ class DesignSystemComponentsUnitTest {
         assertEquals(0.701961f, alpine.mapFog.fogCloudWispAlpha, 0.002f)
         assertEquals(0.321569f, alpine.mapFog.fogCloudRimAlpha, 0.002f)
         assertEquals("#D4652238", alpine.mapFog.frontierHaloHex)
-        assertEquals("#FFF4DE", alpine.mapFog.lightSunHex)
+        assertEquals("#FFF9EE", alpine.mapFog.lightSunHex)
 
         val obsidian = TvTheme.resolve(TvVisualPreset.OBSIDIAN, TvThemeMode.AtlasDark)
         assertTrue(obsidian.isDarkAppearance)
@@ -324,6 +324,35 @@ class DesignSystemComponentsUnitTest {
         assertEquals(1.35f, sunlight.mapFog.frontierWidthZ10, 0.001f)
         assertEquals(1.75f, sunlight.mapFog.frontierWidthZ17, 0.001f)
         assertEquals(0f, sunlight.mapFog.hexFacetOpacity, 0.0001f)
+        assertEquals(0, sunlight.mapFog.cloudParallaxLayers)
+        assertEquals(0f, sunlight.mapFog.cloudShadowOpacityScale, 0.0001f)
+        assertEquals(0f, sunlight.mapFog.cloudDeckBaseHeightM, 0.0001f)
+        assertEquals(0f, sunlight.mapFog.cloudDeckThicknessM, 0.0001f)
+        assertEquals(0f, sunlight.mapFog.cloudCrownOpacity, 0.0001f)
+        assertEquals(1.0f, sunlight.mapFog.routeXrayOpacity, 0.0001f)
+        assertEquals("#FFFFFF", sunlight.mapFog.lightSunHex)
+
+        // Cartography 3.5++ developer cloud tuning & translucent route X-ray tokens
+        assertEquals(294, TvTheme.TOTAL_VARIABLE_COUNT)
+        listOf(alabaster, alpine, obsidian).forEach { theme ->
+            assertEquals(3, theme.mapFog.cloudParallaxLayers)
+            assertEquals(0.34f, theme.mapFog.cloudClearingThreshold, 0.0001f)
+            assertEquals(0.30f, theme.mapFog.cloudClearingSoftness, 0.0001f)
+            assertEquals(0.022f, theme.mapFog.cloudCoverageBias, 0.0001f)
+            assertEquals(0.22f, theme.mapFog.cloudTroughAlphaFloor, 0.0001f)
+            assertEquals(1.03f, theme.mapFog.cloudPuffRadiusScale, 0.0001f)
+            assertEquals(0.78f, theme.mapFog.cloudCanopySaturationH, 0.0001f)
+            assertEquals(1.08f, theme.mapFog.cloudPuffContrast, 0.0001f)
+            assertEquals(1.12f, theme.mapFog.cloudUnderbellyStrength, 0.0001f)
+            assertEquals(1.12f, theme.mapFog.cloudLightingGain, 0.0001f)
+            assertEquals(1.35f, theme.mapFog.cloudShadowOpacityScale, 0.0001f)
+            assertEquals(3.5f, theme.mapFog.cloudShadowOffsetCells, 0.0001f)
+            assertEquals(0.74f, theme.mapFog.cloudCrownHeightThreshold, 0.0001f)
+            assertEquals(30.0f, theme.mapFog.cloudDeckBaseHeightM, 0.0001f)
+            assertEquals(34.0f, theme.mapFog.cloudDeckThicknessM, 0.0001f)
+            assertEquals(0.90f, theme.mapFog.cloudCrownOpacity, 0.0001f)
+            assertEquals(0.38f, theme.mapFog.routeXrayOpacity, 0.0001f)
+        }
 
         TvVisualPreset.entries.forEach { preset ->
             TvThemeMode.entries.forEach { mode ->
@@ -349,6 +378,13 @@ class DesignSystemComponentsUnitTest {
                     assertTrue(theme.isOpaqueSurfaceRequired)
                     assertTrue(theme.colors.surfaceGlass.alpha >= 0.98f)
                     assertEquals(1f, theme.colors.surfacePrimary.alpha, 0.0001f)
+                    assertEquals(0, theme.mapFog.cloudParallaxLayers)
+                    assertEquals(0f, theme.mapFog.cloudCrownOpacity, 0.0001f)
+                    assertEquals(0f, theme.mapFog.cloudShadowOpacityScale, 0.0001f)
+                    assertEquals(0f, theme.mapFog.cloudDeckBaseHeightM, 0.0001f)
+                    assertEquals(0f, theme.mapFog.cloudDeckThicknessM, 0.0001f)
+                    assertEquals(1f, theme.mapFog.routeXrayOpacity, 0.0001f)
+                    assertEquals("#FFFFFF", theme.mapFog.lightSunHex)
                 }
             }
         }
