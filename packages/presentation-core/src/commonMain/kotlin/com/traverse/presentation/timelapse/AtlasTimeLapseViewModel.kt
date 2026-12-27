@@ -5,6 +5,7 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.RideSummary
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
@@ -15,12 +16,24 @@ import com.traverse.domain.territory.TimeLapseKeyframe
 import com.traverse.domain.territory.TimeLapsePlaybackSpeed
 import com.traverse.domain.territory.TimeLapseScope
 import com.traverse.domain.territory.TimedHexUnlock
+import com.traverse.domain.timelapse.TimeLapseVideoExportPlan
+import com.traverse.domain.timelapse.TimeLapseVideoExportPlanResult
+import com.traverse.domain.timelapse.TimeLapseVideoExportPlanner
+import com.traverse.domain.timelapse.TimeLapseVideoResolution
 import com.traverse.presentation.core.StateViewModel
 import com.traverse.presentation.core.platformWallClockEpochMs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 public typealias TimeLapseSpeed = TimeLapsePlaybackSpeed
 
@@ -29,6 +42,46 @@ public enum class TimeLapsePeriodFilter {
     THIS_SEASON,
     THIS_YEAR,
     ALL_TIME,
+}
+
+public sealed interface TimeLapseVideoExportState {
+    public data object Idle : TimeLapseVideoExportState
+
+    public data object Preparing : TimeLapseVideoExportState
+
+    public data class Encoding(val progressPercent: Int) : TimeLapseVideoExportState {
+        init {
+            require(progressPercent in 0..100) {
+                "TimeLapseVideoExportState.Encoding.progressPercent must be in 0..100, got $progressPercent"
+            }
+        }
+    }
+
+    public data class Ready(val outputPath: String) : TimeLapseVideoExportState {
+        init {
+            require(outputPath.isNotBlank()) { "outputPath must not be blank" }
+        }
+
+        // INVARIANT: ADR-006 §5.2 — redact filesystem path from logs and crash reports.
+        override fun toString(): String = "TimeLapseVideoExportState.Ready(<redacted>)"
+    }
+
+    public data class Error(val message: String) : TimeLapseVideoExportState {
+        override fun toString(): String = "TimeLapseVideoExportState.Error(<redacted>)"
+    }
+}
+
+public interface TimeLapseVideoExporterPort {
+    public fun allocateTempOutputPath(plan: TimeLapseVideoExportPlan): String =
+        "traverse-timelapse-export.mp4.tmp"
+
+    public suspend fun encodeVideo(
+        plan: TimeLapseVideoExportPlan,
+        tempOutputPath: String,
+        onProgressPercent: (Int) -> Unit,
+    ): String
+
+    public suspend fun cleanupTempFile(tempOutputPath: String)
 }
 
 public data class AtlasTimeLapseShareSnapshot(
@@ -61,6 +114,8 @@ public data class AtlasTimeLapseUiState(
     val growthCurveNormalized: List<Double> = emptyList(),
     val frameDelayMs: Long = REDUCE_MOTION_FRAME_DELAY_MS,
     val shareSnapshot: AtlasTimeLapseShareSnapshot? = null,
+    val videoExportState: TimeLapseVideoExportState = TimeLapseVideoExportState.Idle,
+    val activeVideoExportPlan: TimeLapseVideoExportPlan? = null,
     val errorMessage: String? = null,
 ) {
     public val keyframeCount: Int
@@ -75,6 +130,10 @@ public data class AtlasTimeLapseUiState(
 
     public val isEmpty: Boolean
         get() = timeline?.isEmpty ?: true
+
+    public val isVideoExportInProgress: Boolean
+        get() = videoExportState is TimeLapseVideoExportState.Preparing ||
+            videoExportState is TimeLapseVideoExportState.Encoding
 
     override fun toString(): String =
         "AtlasTimeLapseUiState(isLoading=$isLoading, scope=$scope, isPlaying=$isPlaying, keyframeCount=$keyframeCount)"
@@ -101,6 +160,12 @@ public sealed interface AtlasTimeLapseIntent {
 
     public data object PrepareShareSnapshot : AtlasTimeLapseIntent
 
+    public data class StartVideoExport(
+        val resolutionPreset: TimeLapseVideoResolution = TimeLapseVideoResolution.HD_1080P,
+    ) : AtlasTimeLapseIntent
+
+    public data object CancelVideoExport : AtlasTimeLapseIntent
+
     public data object Dispose : AtlasTimeLapseIntent
 }
 
@@ -118,20 +183,44 @@ public class AtlasTimeLapseViewModel(
     private val privacyTrimSeed: Long = 0L,
     private val maskPrivacyZonesByDefault: Boolean = true,
     private val clock: Clock = Clock { platformWallClockEpochMs() },
+    private val videoExporter: TimeLapseVideoExporterPort? = null,
 ) : StateViewModel<AtlasTimeLapseUiState, AtlasTimeLapseEffect>(
     initialState = AtlasTimeLapseUiState(maskPrivacyZones = maskPrivacyZonesByDefault),
     scope = scope,
 ) {
+    public constructor(
+        storagePort: StoragePort,
+        redactor: RedactorPort,
+        scope: CoroutineScope,
+        hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
+        privacyTrimSeed: Long = 0L,
+        maskPrivacyZonesByDefault: Boolean = true,
+        clock: Clock = Clock { platformWallClockEpochMs() },
+    ) : this(
+        storagePort = storagePort,
+        redactor = redactor,
+        scope = scope,
+        hexCenterResolver = hexCenterResolver,
+        privacyTrimSeed = privacyTrimSeed,
+        maskPrivacyZonesByDefault = maskPrivacyZonesByDefault,
+        clock = clock,
+        videoExporter = null,
+    )
+
     private data class LoadedTimeLapseSources(
         val liveUnlockedHexes: Set<Hex>,
         val shareSafeUnlockedHexes: Set<Hex>,
         val rideSummaries: List<RideSummary>,
         val privacyZones: List<PrivacyZone>,
+        val regionPacks: List<RegionPack> = emptyList(),
     )
 
     private var loadJob: Job? = null
     private var playbackJob: Job? = null
+    private var videoExportJob: Job? = null
+    private val videoExportFileMutex: Mutex = Mutex()
     private var loadGeneration: Long = 0L
+    private var videoExportGeneration: Long = 0L
     private var cachedSources: LoadedTimeLapseSources? = null
 
     public fun onIntent(intent: AtlasTimeLapseIntent) {
@@ -144,6 +233,8 @@ public class AtlasTimeLapseViewModel(
             is AtlasTimeLapseIntent.SetScope -> setScope(intent.scope)
             is AtlasTimeLapseIntent.SetPeriodFilter -> setPeriodFilter(intent.filter)
             AtlasTimeLapseIntent.PrepareShareSnapshot -> prepareShareSnapshot()
+            is AtlasTimeLapseIntent.StartVideoExport -> startVideoExport(intent.resolutionPreset)
+            AtlasTimeLapseIntent.CancelVideoExport -> cancelVideoExport()
             AtlasTimeLapseIntent.Dispose -> dispose()
         }
     }
@@ -223,11 +314,13 @@ public class AtlasTimeLapseViewModel(
                     val shareSafeHexes = storagePort.getShareSafeUnlockedHexes()
                     val summaries = storagePort.getAllRideSummaries()
                     val privacyZones = storagePort.getAllPrivacyZones()
+                    val regionPacks = storagePort.getAllRegionPacks()
                     val sources = LoadedTimeLapseSources(
                         liveUnlockedHexes = liveHexes,
                         shareSafeUnlockedHexes = shareSafeHexes,
                         rideSummaries = summaries,
                         privacyZones = privacyZones,
+                        regionPacks = regionPacks,
                     )
                     val targetScope = currentState.scope
                     val timeline = buildTimelineForScope(
@@ -512,8 +605,231 @@ public class AtlasTimeLapseViewModel(
         )
     }
 
+    private fun startVideoExport(resolutionPreset: TimeLapseVideoResolution) {
+        stopPlayback()
+        val previousJob = videoExportJob
+        previousJob?.cancel()
+        val exportGen = ++videoExportGeneration
+        val activeFilter = currentState.periodFilter
+
+        updateState {
+            it.copy(
+                videoExportState = TimeLapseVideoExportState.Preparing,
+                activeVideoExportPlan = null,
+                errorMessage = null,
+            )
+        }
+
+        val launchedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val currentJob = coroutineContext[Job]
+            try {
+                // INVARIANT: Join any superseded or cancelled export job BEFORE allocating or writing a new .mp4.tmp so its finally cleanup cannot delete the active job's temp file.
+                previousJob?.cancelAndJoin()
+                ensureActive()
+                if (exportGen != videoExportGeneration) return@launch
+
+                val resolver = hexCenterResolver
+                if (resolver == null) {
+                    if (exportGen == videoExportGeneration) {
+                        updateState {
+                            it.copy(
+                                videoExportState = TimeLapseVideoExportState.Error(
+                                    "Не удалось определить координаты открытых гексов для видео.",
+                                ),
+                                activeVideoExportPlan = null,
+                            )
+                        }
+                    }
+                    return@launch
+                }
+
+                // INVARIANT: Apple 5.1.3 — read strictly share-safe non-HealthKit hexes for external 9:16 MP4 export.
+                val shareSafeHexes = storagePort.getShareSafeUnlockedHexes()
+                val summaries = storagePort.getAllRideSummaries()
+                val privacyZones = storagePort.getAllPrivacyZones()
+                val regionPacks = storagePort.getAllRegionPacks()
+                ensureActive()
+
+                val minEpochMs = computePeriodCutoffMs(activeFilter)
+                val filteredHexes = if (minEpochMs == null) {
+                    shareSafeHexes
+                } else {
+                    shareSafeHexes.filterTo(LinkedHashSet()) { it.firstUnlockedAtMs >= minEpochMs }
+                }
+                val filteredSummaries = if (minEpochMs == null) {
+                    summaries
+                } else {
+                    summaries.filter { it.startedAtMs >= minEpochMs }
+                }
+                val activePack = regionPacks.firstOrNull { it.isDownloaded && it.isHomePack }
+                    ?: regionPacks.firstOrNull { it.isDownloaded }
+                    ?: regionPacks.firstOrNull()
+
+                val planResult = TimeLapseVideoExportPlanner.buildPlan(
+                    shareSafeUnlockedHexes = filteredHexes,
+                    rideSummaries = filteredSummaries,
+                    activePrivacyZones = privacyZones,
+                    hexCenterResolver = resolver,
+                    privacyTrimSeed = privacyTrimSeed,
+                    resolution = resolutionPreset,
+                    totalRideableHexCount = activePack?.totalRideableHexCount?.takeIf { it > 0L },
+                    cityNameRu = activePack?.name,
+                    periodLabelRu = periodFilterLabelRu(activeFilter),
+                )
+                ensureActive()
+                if (exportGen != videoExportGeneration) return@launch
+
+                when (planResult) {
+                    is TimeLapseVideoExportPlanResult.Rejected -> {
+                        updateState {
+                            it.copy(
+                                videoExportState = TimeLapseVideoExportState.Error(planResult.messageRu),
+                                activeVideoExportPlan = null,
+                            )
+                        }
+                        return@launch
+                    }
+
+                    is TimeLapseVideoExportPlanResult.Ready -> {
+                        val plan = planResult.plan
+                        val exporter = videoExporter
+                        if (exporter == null) {
+                            updateState {
+                                it.copy(
+                                    videoExportState = TimeLapseVideoExportState.Error(
+                                        "Экспорт видео недоступен на этом устройстве",
+                                    ),
+                                    activeVideoExportPlan = plan,
+                                )
+                            }
+                            return@launch
+                        }
+
+                        // INVARIANT: Serialize the entire .mp4.tmp lifecycle (allocate -> encode -> NonCancellable cleanup)
+                        // with a Mutex so no subsequent export C can touch the temp path before an earlier export A finishes
+                        // cleanup across any cancellation chain A -> B -> C.
+                        videoExportFileMutex.withLock {
+                            ensureActive()
+                            if (exportGen != videoExportGeneration) return@withLock
+
+                            var allocatedTempPath: String? = null
+                            var exportCompleted = false
+                            try {
+                                val rawTemp = exporter.allocateTempOutputPath(plan).trim()
+                                val tempPath = if (rawTemp.endsWith(".mp4.tmp")) {
+                                    rawTemp
+                                } else if (rawTemp.isNotEmpty()) {
+                                    "$rawTemp.mp4.tmp"
+                                } else {
+                                    "traverse-timelapse-export.mp4.tmp"
+                                }
+                                allocatedTempPath = tempPath
+
+                                updateState {
+                                    it.copy(
+                                        activeVideoExportPlan = plan,
+                                        videoExportState = TimeLapseVideoExportState.Encoding(progressPercent = 0),
+                                    )
+                                }
+
+                                val finalOutputPath = exporter.encodeVideo(
+                                    plan = plan,
+                                    tempOutputPath = tempPath,
+                                    onProgressPercent = { pct ->
+                                        if (exportGen == videoExportGeneration) {
+                                            val clamped = pct.coerceIn(0, 100)
+                                            updateState { state ->
+                                                if (state.videoExportState is TimeLapseVideoExportState.Encoding ||
+                                                    state.videoExportState is TimeLapseVideoExportState.Preparing
+                                                ) {
+                                                    state.copy(
+                                                        videoExportState = TimeLapseVideoExportState.Encoding(clamped),
+                                                    )
+                                                } else {
+                                                    state
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                                ensureActive()
+                                if (exportGen != videoExportGeneration) return@withLock
+
+                                exportCompleted = true
+                                updateState {
+                                    it.copy(
+                                        activeVideoExportPlan = plan,
+                                        videoExportState = TimeLapseVideoExportState.Ready(finalOutputPath),
+                                    )
+                                }
+                            } finally {
+                                // INVARIANT: Hold videoExportFileMutex across NonCancellable .mp4.tmp cleanup so no new export can race on the temp file.
+                                val tempToCleanup = allocatedTempPath
+                                if (!exportCompleted && tempToCleanup != null) {
+                                    withContext(NonCancellable) {
+                                        runCatching { exporter.cleanupTempFile(tempToCleanup) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                if (exportGen == videoExportGeneration) {
+                    updateState {
+                        it.copy(
+                            videoExportState = TimeLapseVideoExportState.Idle,
+                            activeVideoExportPlan = null,
+                        )
+                    }
+                }
+                throw cancelled
+            } catch (error: Throwable) {
+                if (exportGen == videoExportGeneration) {
+                    val safeMsg = scrubError(redactor, error, "Не удалось экспортировать видео таймлапса")
+                    updateState {
+                        it.copy(
+                            videoExportState = TimeLapseVideoExportState.Error(safeMsg),
+                            activeVideoExportPlan = null,
+                        )
+                    }
+                }
+            } finally {
+                if (videoExportJob === currentJob) {
+                    videoExportJob = null
+                }
+            }
+        }
+        videoExportJob = launchedJob
+        launchedJob.start()
+    }
+
+    private fun cancelVideoExport() {
+        videoExportGeneration++
+        // INVARIANT: Keep videoExportJob reference until its finally block finishes .mp4.tmp cleanup so an immediate StartVideoExport awaits cancelAndJoin().
+        videoExportJob?.cancel()
+        if (currentState.videoExportState !is TimeLapseVideoExportState.Idle ||
+            currentState.activeVideoExportPlan != null
+        ) {
+            updateState {
+                it.copy(
+                    videoExportState = TimeLapseVideoExportState.Idle,
+                    activeVideoExportPlan = null,
+                )
+            }
+        }
+    }
+
+    private fun periodFilterLabelRu(filter: TimeLapsePeriodFilter): String = when (filter) {
+        TimeLapsePeriodFilter.LAST_30_DAYS -> "30 дней"
+        TimeLapsePeriodFilter.THIS_SEASON -> "Сезон"
+        TimeLapsePeriodFilter.THIS_YEAR -> "Год"
+        TimeLapsePeriodFilter.ALL_TIME -> "Всё время"
+    }
+
     private fun dispose() {
         loadGeneration++
+        cancelVideoExport()
         stopPlayback()
         loadJob?.cancel()
         loadJob = null
@@ -634,6 +950,7 @@ public class AtlasTimeLapseViewModel(
     }
 
     override fun onCleared() {
+        cancelVideoExport()
         stopPlayback()
         loadJob?.cancel()
         super.onCleared()

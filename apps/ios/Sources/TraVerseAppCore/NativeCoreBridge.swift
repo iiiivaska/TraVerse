@@ -392,6 +392,362 @@ public struct NativeRoutingPreferences: Sendable, Equatable, Hashable {
     }
 }
 
+public struct FogCellResolved: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let cellId: UInt64
+    public let res7Parent: UInt64
+    public let res8Parent: UInt64
+    public let centerLat: Double
+    public let centerLon: Double
+
+    public init(
+        cellId: UInt64,
+        res7Parent: UInt64,
+        res8Parent: UInt64,
+        centerLat: Double,
+        centerLon: Double
+    ) {
+        self.cellId = cellId
+        self.res7Parent = res7Parent
+        self.res8Parent = res8Parent
+        self.centerLat = centerLat
+        self.centerLon = centerLon
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never leak explored cell IDs or coordinates into logs/breadcrumbs.
+    public var description: String { "FogCellResolved(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public enum NativeFogUnionStyle: UInt32, Sendable, Equatable, Hashable {
+    case chaikinSmooth = 0
+    // INVARIANT: Founder geometry rule — sharp 120-deg 6-sided hexagons (CHAIKIN = 0) are the mandatory default.
+    case sharpHex = 1
+}
+
+public enum NativeFogUnionLod: UInt32, Sendable, Equatable, Hashable {
+    case auto = 0
+    case res7 = 1
+    case res8 = 2
+    case res10 = 3
+}
+
+public enum NativeFogRingKind: UInt8, Sendable, Equatable, Hashable {
+    case revealedHole = 0
+    case enclosedFogIsland = 1
+}
+
+public struct NativeFogPrivacyCircle: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let effectiveLatDeg: Double
+    public let effectiveLonDeg: Double
+    public let effectiveRadiusMeters: Double
+
+    public init(effectiveLatDeg: Double, effectiveLonDeg: Double, effectiveRadiusMeters: Double) {
+        self.effectiveLatDeg = effectiveLatDeg
+        self.effectiveLonDeg = effectiveLonDeg
+        self.effectiveRadiusMeters = effectiveRadiusMeters
+    }
+
+    public var description: String { "NativeFogPrivacyCircle(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogViewportBBox: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let minLat: Double
+    public let maxLat: Double
+    public let minLon: Double
+    public let maxLon: Double
+
+    public init(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
+        self.minLat = minLat
+        self.maxLat = maxLat
+        self.minLon = minLon
+        self.maxLon = maxLon
+    }
+
+    public var description: String { "NativeFogViewportBBox(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogUnionQuery: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let minLat: Double
+    public let maxLat: Double
+    public let minLon: Double
+    public let maxLon: Double
+    public let zoom: Double
+    public let lodOverride: NativeFogUnionLod
+    public let emitGeoJson: Bool
+
+    public init(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        lodOverride: NativeFogUnionLod = .auto,
+        emitGeoJson: Bool = false
+    ) {
+        self.minLat = minLat
+        self.maxLat = maxLat
+        self.minLon = minLon
+        self.maxLon = maxLon
+        self.zoom = zoom
+        self.lodOverride = lodOverride
+        self.emitGeoJson = emitGeoJson
+    }
+
+    public var description: String { "NativeFogUnionQuery(lod=\(lodOverride.rawValue), emitGeoJson=\(emitGeoJson))" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogFacetSegment: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let latA: Double
+    public let lonA: Double
+    public let latB: Double
+    public let lonB: Double
+
+    public init(latA: Double, lonA: Double, latB: Double, lonB: Double) {
+        self.latA = latA
+        self.lonA = lonA
+        self.latB = latB
+        self.lonB = lonB
+    }
+
+    public var description: String { "NativeFogFacetSegment(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogUnionResult: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let rings: [[(lat: Double, lon: Double)]]
+    public let ringKinds: [NativeFogRingKind]
+    public let resolvedLod: NativeFogUnionLod
+    public let buildTimeUs: UInt64
+    public let interiorFacets: [NativeFogFacetSegment]
+    public let maskGeoJson: String?
+    public let frontierGeoJson: String?
+    public let facetsGeoJson: String?
+
+    public init(
+        rings: [[(lat: Double, lon: Double)]],
+        ringKinds: [NativeFogRingKind],
+        resolvedLod: NativeFogUnionLod,
+        buildTimeUs: UInt64,
+        interiorFacets: [NativeFogFacetSegment] = [],
+        maskGeoJson: String? = nil,
+        frontierGeoJson: String? = nil,
+        facetsGeoJson: String? = nil
+    ) {
+        self.rings = rings
+        self.ringKinds = ringKinds
+        self.resolvedLod = resolvedLod
+        self.buildTimeUs = buildTimeUs
+        self.interiorFacets = interiorFacets
+        self.maskGeoJson = maskGeoJson
+        self.frontierGeoJson = frontierGeoJson
+        self.facetsGeoJson = facetsGeoJson
+    }
+
+    public var description: String {
+        "NativeFogUnionResult(rings=\(rings.count), facets=\(interiorFacets.count), lod=\(resolvedLod.rawValue), us=\(buildTimeUs))"
+    }
+    public var debugDescription: String { description }
+}
+
+public enum NativeDemPalette: UInt32, Sendable, Equatable, Hashable {
+    case neutral = 0
+    case alabaster = 1
+    case alpine = 2
+    case obsidian = 3
+    case sunlight = 4
+}
+
+public struct NativeDemSample: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let latDeg: Double
+    public let lonDeg: Double
+    public let elevationMeters: Int16
+
+    public init(latDeg: Double, lonDeg: Double, elevationMeters: Int16) {
+        self.latDeg = latDeg
+        self.lonDeg = lonDeg
+        self.elevationMeters = elevationMeters
+    }
+
+    public var description: String { "NativeDemSample(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeDemReliefV2Options: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let minLat: Double
+    public let maxLat: Double
+    public let minLon: Double
+    public let maxLon: Double
+    public let maxDimensionPx: UInt32
+    public let minorStepMeters: UInt32
+    public let majorStepMeters: UInt32
+    public let palette: NativeDemPalette
+    public let terraceBandCount: UInt32
+    public let terraceMaxDimensionPx: UInt32
+    public let terraceStepHeightMeters: Float
+    public let minElevationStepMeters: Float
+
+    public init(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        maxDimensionPx: UInt32 = 512,
+        minorStepMeters: UInt32 = 10,
+        majorStepMeters: UInt32 = 50,
+        palette: NativeDemPalette = .alabaster,
+        terraceBandCount: UInt32 = 0,
+        terraceMaxDimensionPx: UInt32 = 0,
+        terraceStepHeightMeters: Float = 0.0,
+        minElevationStepMeters: Float = 0.0
+    ) {
+        self.minLat = minLat
+        self.maxLat = maxLat
+        self.minLon = minLon
+        self.maxLon = maxLon
+        self.maxDimensionPx = maxDimensionPx
+        self.minorStepMeters = minorStepMeters
+        self.majorStepMeters = majorStepMeters
+        self.palette = palette
+        self.terraceBandCount = terraceBandCount
+        self.terraceMaxDimensionPx = terraceMaxDimensionPx
+        self.terraceStepHeightMeters = terraceStepHeightMeters
+        self.minElevationStepMeters = minElevationStepMeters
+    }
+
+    public var description: String {
+        "NativeDemReliefV2Options(palette=\(palette.rawValue), maxDim=\(maxDimensionPx))"
+    }
+    public var debugDescription: String { description }
+}
+
+public struct NativeDemReliefV2Output: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let rgbaPixels: Data
+    public let width: Int
+    public let height: Int
+    public let contoursGeoJson: String
+    public let terracesGeoJson: String
+    public let terraceBandCount: Int
+
+    public init(
+        rgbaPixels: Data,
+        width: Int,
+        height: Int,
+        contoursGeoJson: String,
+        terracesGeoJson: String,
+        terraceBandCount: Int
+    ) {
+        self.rgbaPixels = rgbaPixels
+        self.width = width
+        self.height = height
+        self.contoursGeoJson = contoursGeoJson
+        self.terracesGeoJson = terracesGeoJson
+        self.terraceBandCount = terraceBandCount
+    }
+
+    public var description: String {
+        "NativeDemReliefV2Output(size=\(width)x\(height), bands=\(terraceBandCount))"
+    }
+    public var debugDescription: String { description }
+}
+
+internal final class FogUnionHandleBox: @unchecked Sendable {
+    let id: UInt64
+    let lock = NSLock()
+    var rawHandle: OpaquePointer?
+    var style: NativeFogUnionStyle
+
+    init(id: UInt64, rawHandle: OpaquePointer, style: NativeFogUnionStyle) {
+        self.id = id
+        self.rawHandle = rawHandle
+        self.style = style
+    }
+}
+
+public final class NativeFogUnionSession: @unchecked Sendable {
+    private let bridge: DlopenNativeCoreBridge
+    private let box: FogUnionHandleBox
+
+    internal init(bridge: DlopenNativeCoreBridge, box: FogUnionHandleBox) {
+        self.bridge = bridge
+        self.box = box
+    }
+
+    deinit {
+        close()
+    }
+
+    public var isClosed: Bool {
+        box.lock.lock()
+        defer { box.lock.unlock() }
+        return box.rawHandle == nil
+    }
+
+    public var currentStyle: NativeFogUnionStyle {
+        box.lock.lock()
+        defer { box.lock.unlock() }
+        return box.style
+    }
+
+    public func setStyle(_ style: NativeFogUnionStyle) throws {
+        try bridge.fogUnionSessionSetStyle(box: box, style: style)
+    }
+
+    public func setMaxFacets(_ maxFacets: UInt32) throws {
+        try bridge.fogUnionSessionSetMaxFacets(box: box, maxFacets: maxFacets)
+    }
+
+    public func setCells(_ cells: [FogCellResolved]) throws {
+        try bridge.fogUnionSessionSetCells(box: box, cells: cells)
+    }
+
+    public func setPrivacyCircles(_ circles: [NativeFogPrivacyCircle]) throws {
+        try bridge.fogUnionSessionSetPrivacyCircles(box: box, circles: circles)
+    }
+
+    public func build(query: NativeFogUnionQuery) throws -> NativeFogUnionResult {
+        try bridge.fogUnionSessionBuild(box: box, query: query)
+    }
+
+    public func buildExactSharpHexPolygons(
+        vertexLatsDeg: [Double],
+        vertexLonsDeg: [Double],
+        cellVertexOffsets: [UInt32],
+        viewport: NativeFogViewportBBox? = nil,
+        emitGeoJson: Bool = true
+    ) throws -> NativeFogUnionResult {
+        try bridge.fogUnionSessionBuildExactPolygons(
+            box: box,
+            vertexLatsDeg: vertexLatsDeg,
+            vertexLonsDeg: vertexLonsDeg,
+            cellVertexOffsets: cellVertexOffsets,
+            viewport: viewport,
+            emitGeoJson: emitGeoJson
+        )
+    }
+
+    public func buildExactSharpHexPolygons(
+        cellBoundaries: [[(lat: Double, lon: Double)]],
+        viewport: NativeFogViewportBBox? = nil,
+        emitGeoJson: Bool = true
+    ) throws -> NativeFogUnionResult {
+        let flattened = try DlopenNativeCoreBridge.flattenCellBoundaries(cellBoundaries)
+        return try buildExactSharpHexPolygons(
+            vertexLatsDeg: flattened.lats,
+            vertexLonsDeg: flattened.lons,
+            cellVertexOffsets: flattened.offsets,
+            viewport: viewport,
+            emitGeoJson: emitGeoJson
+        )
+    }
+
+    public func close() {
+        bridge.fogUnionSessionClose(box: box)
+    }
+}
+
 internal struct RoutingActorCacheKey: Equatable, Hashable, Sendable {
     let packDirectoryPath: String
     let routingTarPath: String
@@ -519,6 +875,26 @@ public protocol NativeCoreBridging: Sendable {
     func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws
     func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult
     func closeWal(handle: UInt64) throws
+    func batchResolveFogCells(_ cellIds: [UInt64]) throws -> [FogCellResolved]
+    func makeFogUnionSession(defaultStyle: NativeFogUnionStyle) throws -> NativeFogUnionSession
+    func buildExactSharpHexFogUnion(
+        vertexLatsDeg: [Double],
+        vertexLonsDeg: [Double],
+        cellVertexOffsets: [UInt32],
+        viewport: NativeFogViewportBBox?,
+        maxFacets: UInt32?,
+        emitGeoJson: Bool
+    ) throws -> NativeFogUnionResult
+    func buildExactSharpHexFogUnion(
+        cellBoundaries: [[(lat: Double, lon: Double)]],
+        viewport: NativeFogViewportBBox?,
+        maxFacets: UInt32?,
+        emitGeoJson: Bool
+    ) throws -> NativeFogUnionResult
+    func buildDemReliefV2(
+        samples: [NativeDemSample],
+        options: NativeDemReliefV2Options
+    ) throws -> NativeDemReliefV2Output
     func close()
 }
 
@@ -585,6 +961,61 @@ public extension NativeCoreBridging {
     }
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack { throw NativeCoreBridgeError.unavailable }
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack] { throw NativeCoreBridgeError.unavailable }
+    func batchResolveFogCells(_ cellIds: [UInt64]) throws -> [FogCellResolved] {
+        if cellIds.isEmpty { return [] }
+        throw NativeCoreBridgeError.unavailable
+    }
+    func makeFogUnionSession(defaultStyle: NativeFogUnionStyle = .sharpHex) throws -> NativeFogUnionSession {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func buildExactSharpHexFogUnion(
+        vertexLatsDeg: [Double],
+        vertexLonsDeg: [Double],
+        cellVertexOffsets: [UInt32],
+        viewport: NativeFogViewportBBox? = nil,
+        maxFacets: UInt32? = nil,
+        emitGeoJson: Bool = true
+    ) throws -> NativeFogUnionResult {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func buildExactSharpHexFogUnion(
+        cellBoundaries: [[(lat: Double, lon: Double)]],
+        viewport: NativeFogViewportBBox? = nil,
+        maxFacets: UInt32? = nil,
+        emitGeoJson: Bool = true
+    ) throws -> NativeFogUnionResult {
+        let flattened = try DlopenNativeCoreBridge.flattenCellBoundaries(cellBoundaries)
+        return try buildExactSharpHexFogUnion(
+            vertexLatsDeg: flattened.lats,
+            vertexLonsDeg: flattened.lons,
+            cellVertexOffsets: flattened.offsets,
+            viewport: viewport,
+            maxFacets: maxFacets,
+            emitGeoJson: emitGeoJson
+        )
+    }
+    func buildExactSharpHexFogUnion(
+        cellBoundaries: [[RedactedGeoPoint]],
+        viewport: NativeFogViewportBBox? = nil,
+        maxFacets: UInt32? = nil,
+        emitGeoJson: Bool = true
+    ) throws -> NativeFogUnionResult {
+        let tupleBoundaries = cellBoundaries.map { ring in
+            ring.map { (lat: $0.latDeg, lon: $0.lonDeg) }
+        }
+        return try buildExactSharpHexFogUnion(
+            cellBoundaries: tupleBoundaries,
+            viewport: viewport,
+            maxFacets: maxFacets,
+            emitGeoJson: emitGeoJson
+        )
+    }
+    func buildDemReliefV2(
+        samples: [NativeDemSample],
+        options: NativeDemReliefV2Options
+    ) throws -> NativeDemReliefV2Output {
+        throw NativeCoreBridgeError.unavailable
+    }
 }
 
 public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendable {
@@ -593,8 +1024,11 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     // INVARIANT: ADR-003 §2.3 — readers-writer lock lets concurrent 1Hz WAL fsync, Valhalla routing, and ZIP imports run without mutual exclusion while close() waits for in-flight calls.
     private let rwLock: UnsafeMutablePointer<pthread_rwlock_t>
     private var handle: UnsafeMutableRawPointer?
-    // INVARIANT: Lock ordering is strictly rwLock -> routeActorCache.lock; close() invalidates cached actor before dlclose().
+    // INVARIANT: Lock ordering is strictly rwLock -> routeActorCache.lock / FogUnionHandleBox.lock -> activeFogBoxesLock; close() destroys handles before dlclose().
     private let routeActorCache = RoutingActorCache<OpaquePointer>()
+    private let activeFogBoxesLock = NSLock()
+    private var nextFogBoxId: UInt64 = 1
+    private var activeFogBoxes: [UInt64: FogUnionHandleBox] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
     internal var allowRouteV2Symbol: Bool = true
     internal var allowRouteV3Symbol: Bool = true
@@ -1428,10 +1862,683 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
     #endif
 
+    public func batchResolveFogCells(_ cellIds: [UInt64]) throws -> [FogCellResolved] {
+        if cellIds.isEmpty { return [] }
+        guard cellIds.count <= 2_000_000 else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        // LP64 tv_rec_fog_cell_resolved_t: 5 * 8 = 40 bytes [cell_id, res7_parent, res8_parent, center_lat, center_lon]
+        let strideBytes = 40
+        #if canImport(RecABI)
+        precondition(MemoryLayout<tv_rec_fog_cell_resolved_t>.stride == strideBytes)
+        #endif
+        typealias BatchFn = @convention(c) (
+            UnsafePointer<UInt64>?,
+            Int,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+
+        return try withLibrary { lib in
+            let batchFn = try symbol(lib, "tv_rec_cells_to_fog_inputs_batch", as: BatchFn.self)
+            let rawOut = UnsafeMutableRawBufferPointer.allocate(
+                byteCount: cellIds.count * strideBytes,
+                alignment: 8
+            )
+            defer { rawOut.deallocate() }
+            let status = cellIds.withUnsafeBufferPointer { inBuf in
+                batchFn(inBuf.baseAddress, inBuf.count, rawOut.baseAddress)
+            }
+            try check(status)
+
+            var resolved: [FogCellResolved] = []
+            resolved.reserveCapacity(cellIds.count)
+            for idx in 0..<cellIds.count {
+                let base = idx * strideBytes
+                resolved.append(
+                    FogCellResolved(
+                        cellId: rawOut.load(fromByteOffset: base, as: UInt64.self),
+                        res7Parent: rawOut.load(fromByteOffset: base + 8, as: UInt64.self),
+                        res8Parent: rawOut.load(fromByteOffset: base + 16, as: UInt64.self),
+                        centerLat: rawOut.load(fromByteOffset: base + 24, as: Double.self),
+                        centerLon: rawOut.load(fromByteOffset: base + 32, as: Double.self)
+                    )
+                )
+            }
+            return resolved
+        }
+    }
+
+    public func makeFogUnionSession(defaultStyle: NativeFogUnionStyle = .sharpHex) throws -> NativeFogUnionSession {
+        typealias CreateFn = @convention(c) (UnsafeMutablePointer<OpaquePointer?>?) -> Int32
+        typealias DestroyFn = @convention(c) (OpaquePointer?) -> Void
+        typealias SetStyleFn = @convention(c) (OpaquePointer?, UInt32) -> Int32
+
+        let box: FogUnionHandleBox = try withLibrary { lib in
+            let createFn = try symbol(lib, "tv_fog_union_create", as: CreateFn.self)
+            let destroyFn = try symbol(lib, "tv_fog_union_destroy", as: DestroyFn.self)
+            let setStyleFn = try symbol(lib, "tv_fog_union_set_style", as: SetStyleFn.self)
+
+            var rawHandle: OpaquePointer?
+            try check(createFn(&rawHandle))
+            guard let created = rawHandle else {
+                throw NativeCoreBridgeError.unavailable
+            }
+            // INVARIANT: tv_fog_union_create initializes style=0 (Chaikin); apply requested style (default SHARP_HEX=1) immediately.
+            let styleStatus = setStyleFn(created, defaultStyle.rawValue)
+            if styleStatus != 0 {
+                destroyFn(created)
+                throw NativeCoreBridgeError.nativeStatus(styleStatus)
+            }
+
+            activeFogBoxesLock.lock()
+            let boxId = nextFogBoxId
+            nextFogBoxId += 1
+            let handleBox = FogUnionHandleBox(id: boxId, rawHandle: created, style: defaultStyle)
+            activeFogBoxes[boxId] = handleBox
+            activeFogBoxesLock.unlock()
+            return handleBox
+        }
+        return NativeFogUnionSession(bridge: self, box: box)
+    }
+
+    public func buildExactSharpHexFogUnion(
+        vertexLatsDeg: [Double],
+        vertexLonsDeg: [Double],
+        cellVertexOffsets: [UInt32],
+        viewport: NativeFogViewportBBox? = nil,
+        maxFacets: UInt32? = nil,
+        emitGeoJson: Bool = true
+    ) throws -> NativeFogUnionResult {
+        let session = try makeFogUnionSession(defaultStyle: .sharpHex)
+        defer { session.close() }
+        if let maxFacets {
+            try session.setMaxFacets(maxFacets)
+        }
+        return try session.buildExactSharpHexPolygons(
+            vertexLatsDeg: vertexLatsDeg,
+            vertexLonsDeg: vertexLonsDeg,
+            cellVertexOffsets: cellVertexOffsets,
+            viewport: viewport,
+            emitGeoJson: emitGeoJson
+        )
+    }
+
+    public func buildExactSharpHexFogUnion(
+        cellBoundaries: [[(lat: Double, lon: Double)]],
+        viewport: NativeFogViewportBBox? = nil,
+        maxFacets: UInt32? = nil,
+        emitGeoJson: Bool = true
+    ) throws -> NativeFogUnionResult {
+        let flattened = try Self.flattenCellBoundaries(cellBoundaries)
+        return try buildExactSharpHexFogUnion(
+            vertexLatsDeg: flattened.lats,
+            vertexLonsDeg: flattened.lons,
+            cellVertexOffsets: flattened.offsets,
+            viewport: viewport,
+            maxFacets: maxFacets,
+            emitGeoJson: emitGeoJson
+        )
+    }
+
+    public func buildDemReliefV2(
+        samples: [NativeDemSample],
+        options: NativeDemReliefV2Options
+    ) throws -> NativeDemReliefV2Output {
+        guard samples.count <= 2_000_000,
+              options.minLat.isFinite, options.maxLat.isFinite,
+              options.minLon.isFinite, options.maxLon.isFinite,
+              options.minLat < options.maxLat, options.minLon < options.maxLon else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        typealias BuildFn = @convention(c) (
+            UnsafeRawPointer?,
+            Int,
+            UnsafeRawPointer?,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+        typealias FreeFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+
+        // LP64 tv_fog_dem_sample_t = 24 bytes; tv_fog_dem_v2_options_t = 72 bytes; tv_fog_dem_output_v2_t = 56 bytes.
+        let sampleStride = 24
+        let optionsBytes = 72
+        let outputBytes = 56
+
+        return try withLibrary { lib in
+            let buildFn = try symbol(lib, "tv_fog_dem_build_relief_v2", as: BuildFn.self)
+            let freeFn = try symbol(lib, "tv_fog_dem_output_v2_free", as: FreeFn.self)
+
+            let samplesRaw: UnsafeMutableRawBufferPointer?
+            if samples.isEmpty {
+                samplesRaw = nil
+            } else {
+                let buf = UnsafeMutableRawBufferPointer.allocate(
+                    byteCount: samples.count * sampleStride,
+                    alignment: 8
+                )
+                if let base = buf.baseAddress {
+                    memset(base, 0, buf.count)
+                }
+                for (idx, sample) in samples.enumerated() {
+                    let off = idx * sampleStride
+                    buf.storeBytes(of: sample.latDeg, toByteOffset: off, as: Double.self)
+                    buf.storeBytes(of: sample.lonDeg, toByteOffset: off + 8, as: Double.self)
+                    buf.storeBytes(of: sample.elevationMeters, toByteOffset: off + 16, as: Int16.self)
+                }
+                samplesRaw = buf
+            }
+            defer { samplesRaw?.deallocate() }
+
+            let optsRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: optionsBytes, alignment: 8)
+            defer { optsRaw.deallocate() }
+            if let base = optsRaw.baseAddress {
+                memset(base, 0, optionsBytes)
+            }
+            optsRaw.storeBytes(of: options.minLat, toByteOffset: 0, as: Double.self)
+            optsRaw.storeBytes(of: options.maxLat, toByteOffset: 8, as: Double.self)
+            optsRaw.storeBytes(of: options.minLon, toByteOffset: 16, as: Double.self)
+            optsRaw.storeBytes(of: options.maxLon, toByteOffset: 24, as: Double.self)
+            optsRaw.storeBytes(of: options.maxDimensionPx, toByteOffset: 32, as: UInt32.self)
+            optsRaw.storeBytes(of: options.minorStepMeters, toByteOffset: 36, as: UInt32.self)
+            optsRaw.storeBytes(of: options.majorStepMeters, toByteOffset: 40, as: UInt32.self)
+            optsRaw.storeBytes(of: options.palette.rawValue, toByteOffset: 48, as: UInt32.self)
+            optsRaw.storeBytes(of: options.terraceBandCount, toByteOffset: 52, as: UInt32.self)
+            optsRaw.storeBytes(of: options.terraceMaxDimensionPx, toByteOffset: 56, as: UInt32.self)
+            optsRaw.storeBytes(of: options.terraceStepHeightMeters, toByteOffset: 60, as: Float.self)
+            optsRaw.storeBytes(of: options.minElevationStepMeters, toByteOffset: 64, as: Float.self)
+
+            let outRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: outputBytes, alignment: 8)
+            if let base = outRaw.baseAddress {
+                memset(base, 0, outputBytes)
+            }
+            defer {
+                freeFn(outRaw.baseAddress)
+                outRaw.deallocate()
+            }
+
+            let status = buildFn(
+                samplesRaw?.baseAddress,
+                samples.count,
+                optsRaw.baseAddress,
+                outRaw.baseAddress
+            )
+            try check(status)
+
+            let rgbaPtr = outRaw.load(fromByteOffset: 0, as: UnsafePointer<UInt8>?.self)
+            let width = Int(outRaw.load(fromByteOffset: 8, as: UInt32.self))
+            let height = Int(outRaw.load(fromByteOffset: 12, as: UInt32.self))
+            let contoursPtr = outRaw.load(fromByteOffset: 16, as: UnsafePointer<UInt8>?.self)
+            let contoursLen = outRaw.load(fromByteOffset: 24, as: Int.self)
+            let terracesPtr = outRaw.load(fromByteOffset: 32, as: UnsafePointer<UInt8>?.self)
+            let terracesLen = outRaw.load(fromByteOffset: 40, as: Int.self)
+            let bandCount = Int(outRaw.load(fromByteOffset: 48, as: UInt32.self))
+
+            let pixelByteCount = width * height * 4
+            let rgbaData: Data
+            if let rgbaPtr, pixelByteCount > 0 {
+                rgbaData = Data(bytes: rgbaPtr, count: pixelByteCount)
+            } else {
+                rgbaData = Data()
+            }
+            let contours: String
+            if let contoursPtr, contoursLen > 0 {
+                contours = String(decoding: UnsafeBufferPointer(start: contoursPtr, count: contoursLen), as: UTF8.self)
+            } else {
+                contours = ""
+            }
+            let terraces: String
+            if let terracesPtr, terracesLen > 0 {
+                terraces = String(decoding: UnsafeBufferPointer(start: terracesPtr, count: terracesLen), as: UTF8.self)
+            } else {
+                terraces = ""
+            }
+            return NativeDemReliefV2Output(
+                rgbaPixels: rgbaData,
+                width: width,
+                height: height,
+                contoursGeoJson: contours,
+                terracesGeoJson: terraces,
+                terraceBandCount: bandCount
+            )
+        }
+    }
+
+    internal static func flattenCellBoundaries(
+        _ cellBoundaries: [[(lat: Double, lon: Double)]]
+    ) throws -> (lats: [Double], lons: [Double], offsets: [UInt32]) {
+        if cellBoundaries.isEmpty {
+            return ([], [], [0])
+        }
+        guard cellBoundaries.count <= 500_000 else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        var totalVerts = 0
+        for ring in cellBoundaries {
+            guard (3...16).contains(ring.count) else {
+                throw NativeCoreBridgeError.nativeStatus(1)
+            }
+            totalVerts += ring.count
+        }
+        var lats: [Double] = []
+        var lons: [Double] = []
+        var offsets: [UInt32] = []
+        lats.reserveCapacity(totalVerts)
+        lons.reserveCapacity(totalVerts)
+        offsets.reserveCapacity(cellBoundaries.count + 1)
+        offsets.append(0)
+        for ring in cellBoundaries {
+            for pt in ring {
+                guard pt.lat.isFinite, pt.lon.isFinite else {
+                    throw NativeCoreBridgeError.nativeStatus(1)
+                }
+                lats.append(pt.lat)
+                lons.append(pt.lon)
+            }
+            offsets.append(UInt32(lats.count))
+        }
+        return (lats, lons, offsets)
+    }
+
+    internal static func validateCsrPolygonBuffers(
+        vertexLatsDeg: [Double],
+        vertexLonsDeg: [Double],
+        cellVertexOffsets: [UInt32]
+    ) throws -> UInt32 {
+        guard vertexLatsDeg.count == vertexLonsDeg.count else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        if cellVertexOffsets.count <= 1 {
+            if cellVertexOffsets.count == 1 && cellVertexOffsets[0] != 0 {
+                throw NativeCoreBridgeError.nativeStatus(1)
+            }
+            if !vertexLatsDeg.isEmpty {
+                throw NativeCoreBridgeError.nativeStatus(1)
+            }
+            return 0
+        }
+        let cellCount = cellVertexOffsets.count - 1
+        guard cellCount <= 500_000, cellVertexOffsets[0] == 0 else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        let totalVerts = vertexLatsDeg.count
+        for c in 0..<cellCount {
+            let start = Int(cellVertexOffsets[c])
+            let end = Int(cellVertexOffsets[c + 1])
+            let deg = end - start
+            guard start >= 0, end <= totalVerts, (3...16).contains(deg) else {
+                throw NativeCoreBridgeError.nativeStatus(1)
+            }
+        }
+        guard Int(cellVertexOffsets[cellCount]) == totalVerts else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        return UInt32(cellCount)
+    }
+
+    internal func fogUnionSessionSetStyle(box: FogUnionHandleBox, style: NativeFogUnionStyle) throws {
+        typealias SetStyleFn = @convention(c) (OpaquePointer?, UInt32) -> Int32
+        try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_union_set_style", as: SetStyleFn.self)
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(fn(raw, style.rawValue))
+            box.style = style
+        }
+    }
+
+    internal func fogUnionSessionSetMaxFacets(box: FogUnionHandleBox, maxFacets: UInt32) throws {
+        typealias SetMaxFacetsFn = @convention(c) (OpaquePointer?, UInt32) -> Int32
+        try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_union_set_max_facets", as: SetMaxFacetsFn.self)
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(fn(raw, maxFacets))
+        }
+    }
+
+    internal func fogUnionSessionSetCells(box: FogUnionHandleBox, cells: [FogCellResolved]) throws {
+        guard cells.count <= 2_000_000 else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        typealias SetCellsFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, Int) -> Int32
+        // LP64 tv_fog_union_cell_t = 40 bytes [cell_id, res7_parent, res8_parent, lat_deg, lon_deg]
+        let cellStride = 40
+        try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_union_set_cells", as: SetCellsFn.self)
+            let rawBuf: UnsafeMutableRawBufferPointer?
+            if cells.isEmpty {
+                rawBuf = nil
+            } else {
+                let buf = UnsafeMutableRawBufferPointer.allocate(
+                    byteCount: cells.count * cellStride,
+                    alignment: 8
+                )
+                for (idx, cell) in cells.enumerated() {
+                    let off = idx * cellStride
+                    buf.storeBytes(of: cell.cellId, toByteOffset: off, as: UInt64.self)
+                    buf.storeBytes(of: cell.res7Parent, toByteOffset: off + 8, as: UInt64.self)
+                    buf.storeBytes(of: cell.res8Parent, toByteOffset: off + 16, as: UInt64.self)
+                    buf.storeBytes(of: cell.centerLat, toByteOffset: off + 24, as: Double.self)
+                    buf.storeBytes(of: cell.centerLon, toByteOffset: off + 32, as: Double.self)
+                }
+                rawBuf = buf
+            }
+            defer { rawBuf?.deallocate() }
+
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(fn(raw, rawBuf?.baseAddress, cells.count))
+        }
+    }
+
+    internal func fogUnionSessionSetPrivacyCircles(box: FogUnionHandleBox, circles: [NativeFogPrivacyCircle]) throws {
+        guard circles.count <= 4_096 else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        typealias SetCirclesFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, Int) -> Int32
+        // LP64 tv_fog_privacy_circle_t = 24 bytes [effective_lat_deg, effective_lon_deg, effective_radius_m]
+        let circleStride = 24
+        try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_union_set_privacy_circles", as: SetCirclesFn.self)
+            let rawBuf: UnsafeMutableRawBufferPointer?
+            if circles.isEmpty {
+                rawBuf = nil
+            } else {
+                let buf = UnsafeMutableRawBufferPointer.allocate(
+                    byteCount: circles.count * circleStride,
+                    alignment: 8
+                )
+                for (idx, circle) in circles.enumerated() {
+                    guard circle.effectiveLatDeg.isFinite,
+                          circle.effectiveLonDeg.isFinite,
+                          circle.effectiveRadiusMeters.isFinite,
+                          circle.effectiveRadiusMeters > 0.0 else {
+                        buf.deallocate()
+                        throw NativeCoreBridgeError.nativeStatus(1)
+                    }
+                    let off = idx * circleStride
+                    buf.storeBytes(of: circle.effectiveLatDeg, toByteOffset: off, as: Double.self)
+                    buf.storeBytes(of: circle.effectiveLonDeg, toByteOffset: off + 8, as: Double.self)
+                    buf.storeBytes(of: circle.effectiveRadiusMeters, toByteOffset: off + 16, as: Double.self)
+                }
+                rawBuf = buf
+            }
+            defer { rawBuf?.deallocate() }
+
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(fn(raw, rawBuf?.baseAddress, circles.count))
+        }
+    }
+
+    internal func fogUnionSessionBuild(box: FogUnionHandleBox, query: NativeFogUnionQuery) throws -> NativeFogUnionResult {
+        guard query.minLat.isFinite, query.maxLat.isFinite,
+              query.minLon.isFinite, query.maxLon.isFinite,
+              query.zoom.isFinite else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        typealias BuildFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, UnsafeMutableRawPointer?) -> Int32
+        typealias GetFacetsFn = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?) -> Int32
+
+        return try withLibrary { lib in
+            let buildFn = try symbol(lib, "tv_fog_union_build", as: BuildFn.self)
+            let facetsFn = try symbol(lib, "tv_fog_union_get_facets", as: GetFacetsFn.self)
+
+            let queryRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 48, alignment: 8)
+            defer { queryRaw.deallocate() }
+            queryRaw.storeBytes(of: query.minLat, toByteOffset: 0, as: Double.self)
+            queryRaw.storeBytes(of: query.maxLat, toByteOffset: 8, as: Double.self)
+            queryRaw.storeBytes(of: query.minLon, toByteOffset: 16, as: Double.self)
+            queryRaw.storeBytes(of: query.maxLon, toByteOffset: 24, as: Double.self)
+            queryRaw.storeBytes(of: query.zoom, toByteOffset: 32, as: Double.self)
+            queryRaw.storeBytes(of: query.lodOverride.rawValue, toByteOffset: 40, as: UInt32.self)
+            queryRaw.storeBytes(of: UInt32(query.emitGeoJson ? 1 : 0), toByteOffset: 44, as: UInt32.self)
+
+            let viewRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 88, alignment: 8)
+            defer { viewRaw.deallocate() }
+            if let base = viewRaw.baseAddress { memset(base, 0, 88) }
+
+            let facetsRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 32, alignment: 8)
+            defer { facetsRaw.deallocate() }
+            if let base = facetsRaw.baseAddress { memset(base, 0, 32) }
+
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(buildFn(raw, queryRaw.baseAddress, viewRaw.baseAddress))
+            try check(facetsFn(raw, facetsRaw.baseAddress))
+            return Self.unpackFogUnionResult(viewRaw: viewRaw, facetsRaw: facetsRaw, emitGeoJson: query.emitGeoJson)
+        }
+    }
+
+    internal func fogUnionSessionBuildExactPolygons(
+        box: FogUnionHandleBox,
+        vertexLatsDeg: [Double],
+        vertexLonsDeg: [Double],
+        cellVertexOffsets: [UInt32],
+        viewport: NativeFogViewportBBox?,
+        emitGeoJson: Bool
+    ) throws -> NativeFogUnionResult {
+        let cellCount = try Self.validateCsrPolygonBuffers(
+            vertexLatsDeg: vertexLatsDeg,
+            vertexLonsDeg: vertexLonsDeg,
+            cellVertexOffsets: cellVertexOffsets
+        )
+        if let viewport {
+            guard viewport.minLat.isFinite, viewport.maxLat.isFinite,
+                  viewport.minLon.isFinite, viewport.maxLon.isFinite else {
+                throw NativeCoreBridgeError.nativeStatus(1)
+            }
+        }
+        typealias BuildExactFn = @convention(c) (
+            OpaquePointer?,
+            UnsafePointer<Double>?,
+            UnsafePointer<Double>?,
+            UnsafePointer<UInt32>?,
+            UInt32,
+            UnsafeRawPointer?,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+        typealias GetFacetsFn = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?) -> Int32
+
+        return try withLibrary { lib in
+            let buildExactFn = try symbol(lib, "tv_fog_union_build_exact_polygons", as: BuildExactFn.self)
+            let facetsFn = try symbol(lib, "tv_fog_union_get_facets", as: GetFacetsFn.self)
+
+            let vpRaw: UnsafeMutableRawBufferPointer?
+            if let viewport {
+                let buf = UnsafeMutableRawBufferPointer.allocate(byteCount: 32, alignment: 8)
+                buf.storeBytes(of: viewport.minLat, toByteOffset: 0, as: Double.self)
+                buf.storeBytes(of: viewport.maxLat, toByteOffset: 8, as: Double.self)
+                buf.storeBytes(of: viewport.minLon, toByteOffset: 16, as: Double.self)
+                buf.storeBytes(of: viewport.maxLon, toByteOffset: 24, as: Double.self)
+                vpRaw = buf
+            } else {
+                vpRaw = nil
+            }
+            defer { vpRaw?.deallocate() }
+
+            let viewRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 88, alignment: 8)
+            defer { viewRaw.deallocate() }
+            if let base = viewRaw.baseAddress { memset(base, 0, 88) }
+
+            let facetsRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 32, alignment: 8)
+            defer { facetsRaw.deallocate() }
+            if let base = facetsRaw.baseAddress { memset(base, 0, 32) }
+
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            let status = vertexLatsDeg.withUnsafeBufferPointer { latBuf in
+                vertexLonsDeg.withUnsafeBufferPointer { lonBuf in
+                    cellVertexOffsets.withUnsafeBufferPointer { offBuf in
+                        buildExactFn(
+                            raw,
+                            cellCount == 0 ? nil : latBuf.baseAddress,
+                            cellCount == 0 ? nil : lonBuf.baseAddress,
+                            cellCount == 0 ? nil : offBuf.baseAddress,
+                            cellCount,
+                            vpRaw?.baseAddress,
+                            viewRaw.baseAddress
+                        )
+                    }
+                }
+            }
+            try check(status)
+            try check(facetsFn(raw, facetsRaw.baseAddress))
+            return Self.unpackFogUnionResult(viewRaw: viewRaw, facetsRaw: facetsRaw, emitGeoJson: emitGeoJson)
+        }
+    }
+
+    internal func fogUnionSessionClose(box: FogUnionHandleBox) {
+        typealias DestroyFn = @convention(c) (OpaquePointer?) -> Void
+        pthread_rwlock_rdlock(rwLock)
+        defer { pthread_rwlock_unlock(rwLock) }
+
+        box.lock.lock()
+        let raw = box.rawHandle
+        box.rawHandle = nil
+        box.lock.unlock()
+
+        activeFogBoxesLock.lock()
+        activeFogBoxes.removeValue(forKey: box.id)
+        activeFogBoxesLock.unlock()
+
+        if let raw, let lib = handle, let destroySym = dlsym(lib, "tv_fog_union_destroy") {
+            let destroyFn = unsafeBitCast(destroySym, to: DestroyFn.self)
+            destroyFn(raw)
+        }
+    }
+
+    private static func unpackFogUnionResult(
+        viewRaw: UnsafeMutableRawBufferPointer,
+        facetsRaw: UnsafeMutableRawBufferPointer,
+        emitGeoJson: Bool
+    ) -> NativeFogUnionResult {
+        let coordsPtr = viewRaw.load(fromByteOffset: 0, as: UnsafePointer<Double>?.self)
+        let totalCoordPairs = Int(viewRaw.load(fromByteOffset: 8, as: UInt32.self))
+        let ringStartsPtr = viewRaw.load(fromByteOffset: 16, as: UnsafePointer<UInt32>?.self)
+        let ringCountsPtr = viewRaw.load(fromByteOffset: 24, as: UnsafePointer<UInt32>?.self)
+        let ringKindsPtr = viewRaw.load(fromByteOffset: 32, as: UnsafePointer<UInt8>?.self)
+        let ringCount = Int(viewRaw.load(fromByteOffset: 40, as: UInt32.self))
+        let resolvedLodRaw = viewRaw.load(fromByteOffset: 44, as: UInt32.self)
+        let buildTimeUs = viewRaw.load(fromByteOffset: 48, as: UInt64.self)
+
+        var rings: [[(lat: Double, lon: Double)]] = []
+        var kinds: [NativeFogRingKind] = []
+        if ringCount > 0, let coordsPtr, let ringStartsPtr, let ringCountsPtr, let ringKindsPtr {
+            rings.reserveCapacity(ringCount)
+            kinds.reserveCapacity(ringCount)
+            for r in 0..<ringCount {
+                let startPair = Int(ringStartsPtr[r])
+                let ptCount = Int(ringCountsPtr[r])
+                guard startPair >= 0, ptCount >= 0, startPair + ptCount <= totalCoordPairs else {
+                    continue
+                }
+                var ring: [(lat: Double, lon: Double)] = []
+                ring.reserveCapacity(ptCount)
+                for p in 0..<ptCount {
+                    let base = (startPair + p) * 2
+                    ring.append((lat: coordsPtr[base], lon: coordsPtr[base + 1]))
+                }
+                rings.append(ring)
+                kinds.append(NativeFogRingKind(rawValue: ringKindsPtr[r]) ?? .revealedHole)
+            }
+        }
+
+        let segPtr = facetsRaw.load(fromByteOffset: 0, as: UnsafePointer<Double>?.self)
+        let segCount = Int(facetsRaw.load(fromByteOffset: 8, as: UInt32.self))
+        var facets: [NativeFogFacetSegment] = []
+        if segCount > 0, let segPtr {
+            facets.reserveCapacity(segCount)
+            for idx in 0..<segCount {
+                let base = idx * 4
+                facets.append(
+                    NativeFogFacetSegment(
+                        latA: segPtr[base],
+                        lonA: segPtr[base + 1],
+                        latB: segPtr[base + 2],
+                        lonB: segPtr[base + 3]
+                    )
+                )
+            }
+        }
+
+        let maskGeoJson: String?
+        let frontierGeoJson: String?
+        let facetsGeoJson: String?
+        if emitGeoJson {
+            let maskPtr = viewRaw.load(fromByteOffset: 56, as: UnsafePointer<UInt8>?.self)
+            let maskLen = viewRaw.load(fromByteOffset: 64, as: Int.self)
+            maskGeoJson = (maskPtr != nil && maskLen >= 0)
+                ? String(decoding: UnsafeBufferPointer(start: maskPtr, count: maskLen), as: UTF8.self)
+                : nil
+
+            let frontierPtr = viewRaw.load(fromByteOffset: 72, as: UnsafePointer<UInt8>?.self)
+            let frontierLen = viewRaw.load(fromByteOffset: 80, as: Int.self)
+            frontierGeoJson = (frontierPtr != nil && frontierLen >= 0)
+                ? String(decoding: UnsafeBufferPointer(start: frontierPtr, count: frontierLen), as: UTF8.self)
+                : nil
+
+            let facetsGeoPtr = facetsRaw.load(fromByteOffset: 16, as: UnsafePointer<UInt8>?.self)
+            let facetsGeoLen = facetsRaw.load(fromByteOffset: 24, as: Int.self)
+            facetsGeoJson = (facetsGeoPtr != nil && facetsGeoLen >= 0)
+                ? String(decoding: UnsafeBufferPointer(start: facetsGeoPtr, count: facetsGeoLen), as: UTF8.self)
+                : nil
+        } else {
+            maskGeoJson = nil
+            frontierGeoJson = nil
+            facetsGeoJson = nil
+        }
+
+        return NativeFogUnionResult(
+            rings: rings,
+            ringKinds: kinds,
+            resolvedLod: NativeFogUnionLod(rawValue: resolvedLodRaw) ?? .res10,
+            buildTimeUs: buildTimeUs,
+            interiorFacets: facets,
+            maskGeoJson: maskGeoJson,
+            frontierGeoJson: frontierGeoJson,
+            facetsGeoJson: facetsGeoJson
+        )
+    }
+
     public func close() {
+        typealias DestroyFogFn = @convention(c) (OpaquePointer?) -> Void
         pthread_rwlock_wrlock(rwLock)
-        // INVARIANT: close any cached tv_route_actor_t BEFORE dlclose() unmaps the native library.
+        // INVARIANT: close any cached tv_route_actor_t and open tv_fog_union_t sessions BEFORE dlclose() unmaps the native library.
         routeActorCache.invalidate()
+        activeFogBoxesLock.lock()
+        let remainingBoxes = Array(activeFogBoxes.values)
+        activeFogBoxes.removeAll()
+        activeFogBoxesLock.unlock()
+        if let lib = handle, !remainingBoxes.isEmpty, let destroySym = dlsym(lib, "tv_fog_union_destroy") {
+            let destroyFn = unsafeBitCast(destroySym, to: DestroyFogFn.self)
+            for box in remainingBoxes {
+                box.lock.lock()
+                let raw = box.rawHandle
+                box.rawHandle = nil
+                box.lock.unlock()
+                if let raw {
+                    destroyFn(raw)
+                }
+            }
+        }
         let current = handle
         handle = nil
         pthread_rwlock_unlock(rwLock)

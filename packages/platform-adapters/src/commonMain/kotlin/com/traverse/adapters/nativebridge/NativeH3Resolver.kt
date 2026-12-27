@@ -18,6 +18,9 @@ class NativeH3Resolver(private val bridge: NativeRecordingBridge) {
 
     fun gridDiskK1(cell: HexId): List<HexId> = bridge.gridDiskK1(cell.raw).map(::HexId)
 
+    fun batchResolveFogInputs(cellIds: LongArray): NativeBatchFogCellsResolved =
+        bridge.cellsToFogInputsBatch(cellIds)
+
     fun trackCells(
         segments: List<TrackSegment>,
         elevationProvider: DemElevationProvider? = null,
