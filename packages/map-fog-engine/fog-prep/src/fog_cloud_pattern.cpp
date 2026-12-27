@@ -339,6 +339,7 @@ struct RgbStop {
 
 struct VolumetricPalette {
     RgbStop sunlit_crest;
+    RgbStop crown_crest;
     RgbStop midtone;
     RgbStop underbelly;
     RgbStop cast_shadow;
@@ -352,14 +353,16 @@ struct VolumetricPalette {
 
 // INVARIANT: In 3D mode (elevated_3d == true), MapLibre FillExtrusionPattern multiplies OBSIDIAN
 // elevated cloud RGB by lunar light #8AB4F8 (0.563, 0.734, 1.000). Pre-compensating elevated stops
-// yields calm rendered nocturnal crests #3B5482 (RGB 59,84,130), midtones #1A2640, underbelly #0B1222.
+// yields exact calm post-light targets: CROWN #35496E (53,73,110), midtone #17233B (23,35,59),
+// underbelly #0D1528 (13,21,40).
 inline VolumetricPalette volumetric_palette_for(uint32_t theme_idx, bool elevated_3d) noexcept {
     switch (theme_idx) {
-        case 0u: // ALABASTER
+        case 0u: // ALABASTER: quilted sculptural MACRO body (#D0DFEE..#EDF3FA) + luminous #FFFFFF CROWN peaks
             return VolumetricPalette{
-                {255.0f, 254.0f, 252.0f}, // #FFFEFC
-                {241.0f, 246.0f, 252.0f}, // #F1F6FC
-                {194.0f, 210.0f, 228.0f}, // #C2D2E4
+                {242.0f, 247.0f, 253.0f}, // #F2F7FD sculptural MACRO crest (avoids flat white blowout)
+                {255.0f, 255.0f, 255.0f}, // #FFFFFF sunlit 3D CROWN peak
+                {226.0f, 236.0f, 248.0f}, // #E2ECF8 pillowy midtone
+                {194.0f, 211.0f, 232.0f}, // #C2D3E8 cool sky-blue valley / underbelly
                 {82.0f, 104.0f, 134.0f},  // #526886 soft aerial sky cast shadow
                 {216.0f, 228.0f, 244.0f}, // #D8E4F4 Rayleigh ground veil
                 0.22f,
@@ -368,11 +371,12 @@ inline VolumetricPalette volumetric_palette_for(uint32_t theme_idx, bool elevate
                 0.34f,
                 0.11f,
             };
-        case 1u: // ALPINE
+        case 1u: // ALPINE: sculpted mist body (#C4D5CC..#EBF1EA) + warm #FFFDF7 sunlit CROWN peaks
             return VolumetricPalette{
-                {255.0f, 253.0f, 248.0f}, // #FFFDF8
-                {239.0f, 244.0f, 238.0f}, // #EFF4EE
-                {180.0f, 198.0f, 189.0f}, // #B4C6BD
+                {240.0f, 245.0f, 239.0f}, // #F0F5EF sculptural MACRO crest
+                {255.0f, 253.0f, 247.0f}, // #FFFDF7 sunlit 3D CROWN peak
+                {222.0f, 232.0f, 225.0f}, // #DEE8E1 pillowy alpine midtone
+                {184.0f, 203.0f, 193.0f}, // #B8CBC1 cool alpine pine-mist valley / underbelly
                 {70.0f, 94.0f, 82.0f},    // #465E52 soft alpine mist cast shadow
                 {214.0f, 226.0f, 217.0f}, // #D6E2D9 alpine Rayleigh ground veil
                 0.21f,
@@ -381,33 +385,35 @@ inline VolumetricPalette volumetric_palette_for(uint32_t theme_idx, bool elevate
                 0.33f,
                 0.115f,
             };
-        case 2u: // OBSIDIAN
+        case 2u: // OBSIDIAN: calm lunar hierarchy so explored city + #2DD4BF H3 + #4A90FF route dominate
         default:
             if (elevated_3d) {
                 return VolumetricPalette{
-                    {104.0f, 114.0f, 130.0f}, // -> x(0.563,0.734,1.0) = RGB(59,84,130) #3B5482 lunar crest
-                    {46.0f, 52.0f, 64.0f},    // -> x(0.563,0.734,1.0) = RGB(26,38,64)  #1A2640 midtone
-                    {20.0f, 25.0f, 34.0f},    // -> x(0.563,0.734,1.0) = RGB(11,18,34)  #0B1222 underbelly
-                    {3.0f, 6.0f, 14.0f},      // #03060E deep nocturnal street shadow
+                    {70.0f, 75.0f, 86.0f},    // -> x(0.563,0.734,1.0) = RGB(39,55,86)  #273756 MACRO crest
+                    {94.0f, 99.5f, 110.0f},   // -> x(0.563,0.734,1.0) = RGB(53,73,110) #35496E CROWN crest
+                    {41.0f, 48.0f, 59.0f},    // -> x(0.563,0.734,1.0) = RGB(23,35,59)  #17233B midtone
+                    {23.0f, 29.0f, 40.0f},    // -> x(0.563,0.734,1.0) = RGB(13,21,40)  #0D1528 underbelly
+                    {3.0f, 6.0f, 14.0f},      // #03060E nocturnal street shadow
                     {5.0f, 9.0f, 20.0f},      // #050914 Obsidian ground veil
                     0.38f,
-                    0.68f,
-                    0.62f,
-                    0.23f,
-                    0.20f,
+                    0.64f,
+                    0.52f,
+                    0.21f,
+                    0.1925f,                  // x 1.35 default shadow_opacity_scale = 0.260 peak shadow
                 };
             }
             return VolumetricPalette{
-                {62.0f, 84.0f, 125.0f},   // #3E547D calm lunar slate-indigo (2D flat FillLayer)
-                {26.0f, 38.0f, 64.0f},    // #1A2640 nocturnal indigo
-                {11.0f, 18.0f, 34.0f},    // #0B1222 dissolves into veil
-                {4.0f, 8.0f, 18.0f},      // #040812 whisper night shadow
+                {39.0f, 55.0f, 86.0f},    // #273756 MACRO crest (2D flat FillLayer)
+                {53.0f, 73.0f, 110.0f},   // #35496E CROWN crest
+                {23.0f, 35.0f, 59.0f},    // #17233B midtone
+                {13.0f, 21.0f, 40.0f},    // #0D1528 underbelly
+                {3.0f, 6.0f, 14.0f},      // #03060E nocturnal street shadow
                 {5.0f, 9.0f, 20.0f},      // #050914 Obsidian ground veil
                 0.38f,
-                0.68f,
-                0.62f,
-                0.23f,
-                0.18f,
+                0.64f,
+                0.52f,
+                0.21f,
+                0.1925f,
             };
     }
 }
@@ -439,7 +445,7 @@ inline uint16_t to_u16(float x) noexcept {
     return static_cast<uint16_t>(std::lroundf(clamped));
 }
 
-inline RgbStop eval_volumetric_color(const VolumetricPalette& pal, float light) noexcept {
+inline RgbStop eval_volumetric_color(const VolumetricPalette& pal, float light, bool use_crown_crest = false) noexcept {
     constexpr float kMidPivot = 0.62f;
     if (light < kMidPivot) {
         const float t = smoothstep_f(0.32f, kMidPivot, light);
@@ -449,11 +455,12 @@ inline RgbStop eval_volumetric_color(const VolumetricPalette& pal, float light) 
             pal.underbelly.b + (pal.midtone.b - pal.underbelly.b) * t,
         };
     }
+    const RgbStop& top = use_crown_crest ? pal.crown_crest : pal.sunlit_crest;
     const float t = smoothstep_f(kMidPivot, 0.92f, light);
     return RgbStop{
-        pal.midtone.r + (pal.sunlit_crest.r - pal.midtone.r) * t,
-        pal.midtone.g + (pal.sunlit_crest.g - pal.midtone.g) * t,
-        pal.midtone.b + (pal.sunlit_crest.b - pal.midtone.b) * t,
+        pal.midtone.r + (top.r - pal.midtone.r) * t,
+        pal.midtone.g + (top.g - pal.midtone.g) * t,
+        pal.midtone.b + (top.b - pal.midtone.b) * t,
     };
 }
 
@@ -633,15 +640,15 @@ TV_FOG_NOINLINE void build_canopy_lattice_stage_a(
     uint32_t seed,
     const tv_fog_cloud_tuning_t& tuning
 ) noexcept {
-    const uint32_t s_wu3 = seed ^ UINT32_C(0x9e3779b9);
-    const uint32_t s_wv3 = seed ^ UINT32_C(0x85ebca6b);
-    const uint32_t s_wu6 = seed ^ UINT32_C(0xc2b2ae35);
-    const uint32_t s_wv6 = seed ^ UINT32_C(0x27d4eb2f);
-    const uint32_t s_p3 = seed ^ UINT32_C(0x4cf5ad43);
-    const uint32_t s_p4 = seed ^ UINT32_C(0x94d049bb);
-    const uint32_t s_p6 = seed ^ UINT32_C(0xbf58476d);
-    const uint32_t s_f3 = seed ^ UINT32_C(0x1b873593);
-    const uint32_t s_f5 = seed ^ UINT32_C(0x632be59b);
+    const uint32_t s_wu4 = seed ^ UINT32_C(0x9e3779b9);
+    const uint32_t s_wv4 = seed ^ UINT32_C(0x85ebca6b);
+    const uint32_t s_wu7 = seed ^ UINT32_C(0xc2b2ae35);
+    const uint32_t s_wv7 = seed ^ UINT32_C(0x27d4eb2f);
+    const uint32_t s_p4 = seed ^ UINT32_C(0x4cf5ad43);
+    const uint32_t s_p5 = seed ^ UINT32_C(0x94d049bb);
+    const uint32_t s_p7 = seed ^ UINT32_C(0xbf58476d);
+    const uint32_t s_f4 = seed ^ UINT32_C(0x1b873593);
+    const uint32_t s_f6 = seed ^ UINT32_C(0x632be59b);
     const uint32_t s_f9 = seed ^ UINT32_C(0x8a5cd789);
 
     const float rs = tuning.puff_radius_scale;
@@ -650,12 +657,14 @@ TV_FOG_NOINLINE void build_canopy_lattice_stage_a(
     const float clear_lo = tuning.clearing_threshold;
     const float clear_hi = clear_lo + tuning.clearing_softness;
 
-    PuffField<3u> pf3{};
+    // Pairwise-coprime dome cluster periods (P = 4, 5, 7; zero P = 1..3 landmarks) break up
+    // single repeating L-clearings into 3-5 varied soft misty valleys and 6-8 rounded domes per tile.
     PuffField<4u> pf4{};
-    PuffField<6u> pf6{};
-    pf3.init(0.72f * rs, 1.06f * rs, 0.44f, 1.85f, s_p3);
-    pf4.init(0.68f * rs, 0.98f * rs, 0.42f, 1.75f, s_p4);
-    pf6.init(0.62f * rs, 0.90f * rs, 0.40f, 1.55f, s_p6);
+    PuffField<5u> pf5{};
+    PuffField<7u> pf7{};
+    pf4.init(0.68f * rs, 1.04f * rs, 0.42f, 1.78f, s_p4);
+    pf5.init(0.64f * rs, 0.98f * rs, 0.40f, 1.68f, s_p5);
+    pf7.init(0.58f * rs, 0.90f * rs, 0.38f, 1.50f, s_p7);
 
     constexpr float kInvLat = 1.0f / static_cast<float>(kLatticeDim);
     for (uint32_t gy = 0u; gy < kLatticeDim; ++gy) {
@@ -664,32 +673,29 @@ TV_FOG_NOINLINE void build_canopy_lattice_stage_a(
         for (uint32_t gx = 0u; gx < kLatticeDim; ++gx) {
             const float u = static_cast<float>(gx) * kInvLat;
 
-            const float wu = u + 0.032f * periodic_grad_noise<true>(u + 0.17f, v + 0.43f, 3u, s_wu3) +
-                             0.016f * periodic_grad_noise<false>(u + 0.53f, v + 0.11f, 6u, s_wu6);
-            const float wv = v + 0.032f * periodic_grad_noise<true>(u + 0.61f, v + 0.29f, 3u, s_wv3) +
-                             0.016f * periodic_grad_noise<false>(u + 0.23f, v + 0.71f, 6u, s_wv6);
+            const float wu = u + 0.028f * periodic_grad_noise<true>(u + 0.17f, v + 0.43f, 4u, s_wu4) +
+                             0.014f * periodic_grad_noise<false>(u + 0.53f, v + 0.11f, 7u, s_wu7);
+            const float wv = v + 0.028f * periodic_grad_noise<true>(u + 0.61f, v + 0.29f, 4u, s_wv4) +
+                             0.014f * periodic_grad_noise<false>(u + 0.23f, v + 0.71f, 7u, s_wv7);
 
-            const float domes_lg = pf3.eval(wu + 0.14f, wv + 0.31f);
-            const float domes_md = pf4.eval(wu + 0.41f, wv + 0.67f);
-            const float domes_sm = pf6.eval(wu + 0.73f, wv + 0.19f);
-            const float domes = 0.48f * domes_lg + 0.34f * domes_md + 0.18f * domes_sm;
+            const float domes_lg = pf4.eval(wu + 0.14f, wv + 0.31f);
+            const float domes_md = pf5.eval(wu + 0.41f, wv + 0.67f);
+            const float domes_sm = pf7.eval(wu + 0.73f, wv + 0.19f);
+            const float domes = 0.44f * domes_lg + 0.34f * domes_md + 0.22f * domes_sm;
 
-            const float fb3 = silky_octave(periodic_grad_noise<true>(wu + 0.23f, wv + 0.51f, 3u, s_f3));
-            const float fb5 = silky_octave(periodic_grad_noise<false>(wu + 0.57f, wv + 0.33f, 5u, s_f5));
-            const float fb8 = silky_octave(periodic_grad_noise<true>(wu + 0.79f, wv + 0.87f, 8u, s_f9));
-            const float cushion = 0.50f * fb3 + 0.34f * fb5 + 0.16f * fb8;
+            const float fb4 = silky_octave(periodic_grad_noise<true>(wu + 0.23f, wv + 0.51f, 4u, s_f4));
+            const float fb6 = silky_octave(periodic_grad_noise<false>(wu + 0.57f, wv + 0.33f, 6u, s_f6));
+            const float fb9 = silky_octave(periodic_grad_noise<true>(wu + 0.79f, wv + 0.87f, 9u, s_f9));
+            const float cushion = 0.46f * fb4 + 0.34f * fb6 + 0.20f * fb9;
 
             const float combined = w_domes * domes + w_cushion * cushion + tuning.coverage_bias;
             const float h_lin = smoothstep_f(clear_lo, clear_hi, combined);
             const float h = std::clamp(h_lin * (1.16f - 0.16f * h_lin), 0.0f, 1.0f);
 
             // Preserve unsaturated convex dome relief inside dense cloud plateaus so 315-deg NW shading
-            // sculpts individual billowing cumulus puffs rather than flattening into a uniform white sheet.
-            const float dome_peak = smoothstep_f(0.28f, 0.96f, domes);
-            const float h_relief = std::clamp(
-                h * (0.62f + 0.38f * dome_peak),
-                0.0f,
-                1.0f);
+            // sculpts quilted cumulus pillows and CROWN caps form solid rounded domes with zero donut holes.
+            const float dome_peak = smoothstep_f(0.24f, 0.94f, domes);
+            const float h_relief = std::clamp(h * (0.48f + 0.52f * dome_peak), 0.0f, 1.0f);
 
             LatticeNode& node = lattice[row_off + gx];
             node.h16 = to_u16(h * 65535.0f);
@@ -718,7 +724,7 @@ TV_FOG_NOINLINE void generate_cloud_canopy_slice(
 
     std::array<LatticeNode, kLatticeArea> lattice{};
     std::array<uint16_t, kWispArea> wisp32{};
-    if (!is_ground_shadow) {
+    if (!is_ground_shadow && !is_crown) {
         build_wisp32_lut(wisp32, seed ^ UINT32_C(0x6b2f91a3));
     }
 
@@ -755,21 +761,21 @@ TV_FOG_NOINLINE void generate_cloud_canopy_slice(
                 const float h_nw4 = sample_h_lit(ix - 4, iy - 4);
 
                 const float s_nw = std::clamp(
-                    (0.50f * (h_se1 - h_nw1) + 0.36f * (h_se2 - h_nw2)) * lgain,
+                    (0.62f * (h_se1 - h_nw1) + 0.44f * (h_se2 - h_nw2)) * lgain,
                     -1.0f,
                     1.0f);
 
-                constexpr float kRaySlope = 0.028f;
+                constexpr float kRaySlope = 0.026f;
                 const float d_occ = 1.2f * std::max(0.0f, h_nw1 - (h + 1.0f * kRaySlope)) +
                                     1.0f * std::max(0.0f, h_nw2 - (h + 2.0f * kRaySlope)) +
                                     0.7f * std::max(0.0f, h_nw3 - (h + 3.0f * kRaySlope)) +
                                     0.4f * std::max(0.0f, h_nw4 - (h + 4.0f * kRaySlope));
-                const float t_sun = std::exp(-0.85f * lgain * d_occ);
+                const float t_sun = std::exp(-0.92f * lgain * d_occ);
 
-                const float n_dot_l = std::clamp(0.60f + 0.32f * s_nw, 0.32f, 1.0f);
-                const float direct = n_dot_l * (0.48f + 0.52f * t_sun);
-                const float crown_lift = 0.25f * h * (0.42f + 0.58f * t_sun);
-                const float lee_soft = (0.09f * (1.0f - t_sun) + 0.07f * std::max(0.0f, -s_nw)) * ustr;
+                const float n_dot_l = std::clamp(0.56f + 0.36f * s_nw, 0.32f, 1.0f);
+                const float direct = n_dot_l * (0.45f + 0.55f * t_sun);
+                const float crown_lift = 0.28f * h * (0.40f + 0.60f * t_sun);
+                const float lee_soft = (0.11f * (1.0f - t_sun) + 0.08f * std::max(0.0f, -s_nw)) * ustr;
                 const float light = std::clamp(direct + crown_lift - lee_soft, 0.32f, 1.0f);
 
                 lattice[row_off + gx].light_or_ao = to_u8(light * 255.0f);
@@ -859,28 +865,31 @@ TV_FOG_NOINLINE void generate_cloud_canopy_slice(
     }
 
     const float trough_a = std::min(
-        tuning.trough_alpha_floor * (theme_idx == 2u ? 0.82f : 1.0f),
+        tuning.trough_alpha_floor * (theme_idx == 2u ? 0.72f : 1.0f),
         pal.peak_macro_alpha * 0.95f);
     const float alpha_span = pal.peak_macro_alpha - trough_a;
-    const float crown_edge0 = std::max(0.18f, tuning.crown_height_threshold - 0.02f);
-    const float crown_edge1 = std::max(crown_edge0 + 0.16f, 0.96f);
-    const float crown_skip_h = std::max(0.02f, crown_edge0 - 0.12f);
+    // Monotonic threshold on Gaussian-smoothed h_smooth (Stage B0 shadow_a) -> plump rounded domes,
+    // zero donut holes and zero detached specks.
+    const float crown_edge0 = std::clamp(tuning.crown_height_threshold - 0.19f, 0.15f, 0.78f);
+    const float crown_edge1 = std::clamp(tuning.crown_height_threshold + 0.04f, crown_edge0 + 0.14f, 0.96f);
     const float lat_step = kLatScale * inv_size;
 
     // 768-byte packed RGB LUT over [0..255] illumination index eliminates per-pixel smoothstep/branching.
     std::array<uint8_t, static_cast<size_t>(256u) * 3u> rgb_lut{};
     for (size_t i = 0u; i < 256u; ++i) {
         const float l_in = static_cast<float>(i) * kInv255;
-        const float l_eval = is_crown ? std::clamp(l_in * 1.08f + 0.08f, 0.64f, 1.0f) : l_in;
-        const RgbStop c = eval_volumetric_color(pal, l_eval);
+        const float l_eval = is_crown ? std::clamp(l_in * 1.10f + 0.12f, 0.66f, 1.0f) : l_in;
+        const RgbStop c = eval_volumetric_color(pal, l_eval, is_crown);
         rgb_lut[i * 3u + 0u] = to_u8(c.r);
         rgb_lut[i * 3u + 1u] = to_u8(c.g);
         rgb_lut[i * 3u + 2u] = to_u8(c.b);
     }
 
     if (is_crown) {
+        // Extra gentle 3x3 smooth pass on h_smooth (shadow_a) ensures ultra-clean convex dome caps
+        // with zero isolated specks or ring cutouts.
+        blur_shadow_channel_3x3(lattice);
         for (uint32_t y = 0u; y < size_px; ++y) {
-            const float v = static_cast<float>(y) * inv_size;
             const float lfy = static_cast<float>(y) * lat_step;
             uint32_t ly0 = static_cast<uint32_t>(lfy);
             if (ly0 >= kLatticeDim) {
@@ -913,25 +922,16 @@ TV_FOG_NOINLINE void generate_cloud_canopy_slice(
                 const LatticeNode& n01 = lattice[r1 + lx0];
                 const LatticeNode& n11 = lattice[r1 + lx1];
 
-                const float h_base = (w00 * static_cast<float>(n00.h16) +
-                                      w10 * static_cast<float>(n10.h16) +
-                                      w01 * static_cast<float>(n01.h16) +
-                                      w11 * static_cast<float>(n11.h16)) * kInv65535;
+                const float h_smooth = (w00 * static_cast<float>(n00.shadow_a) +
+                                        w10 * static_cast<float>(n10.shadow_a) +
+                                        w01 * static_cast<float>(n01.shadow_a) +
+                                        w11 * static_cast<float>(n11.shadow_a)) * kInv255;
                 const float light255 = w00 * static_cast<float>(n00.light_or_ao) +
                                        w10 * static_cast<float>(n10.light_or_ao) +
                                        w01 * static_cast<float>(n01.light_or_ao) +
                                        w11 * static_cast<float>(n11.light_or_ao);
 
-                float h_final = h_base;
-                if (h_base > crown_skip_h && h_base < 0.80f) {
-                    const float u = static_cast<float>(x) * inv_size;
-                    const float wisp = sample_wisp32_bilinear(wisp32, u * 6.0f + v * 1.0f, v * 6.0f - u * 1.0f);
-                    const float margin_band = smoothstep_f(0.02f, 0.24f, h_base) *
-                                              (1.0f - smoothstep_f(0.42f, 0.80f, h_base));
-                    h_final = std::clamp(h_base + margin_band * (wisp - 0.50f) * 0.20f, 0.0f, 1.0f);
-                }
-                const float h_dome = h_final * (0.64f + 0.36f * (light255 * kInv255));
-                const float alpha_c = pal.peak_crown_alpha * smoothstep_f(crown_edge0, crown_edge1, h_dome);
+                const float alpha_c = pal.peak_crown_alpha * smoothstep_f(crown_edge0, crown_edge1, h_smooth);
                 const size_t li = static_cast<size_t>(to_u8(light255)) * 3u;
 
                 uint8_t* px = row + static_cast<size_t>(x) * 4u;
@@ -1228,7 +1228,7 @@ TV_FOG_NOINLINE void generate_cloud_micro(
             }
 
             const float alpha_c = pal.peak_micro_alpha * smoothstep_f(0.03f, 0.82f, h_final);
-            const RgbStop cc = eval_volumetric_color(pal, light);
+            const RgbStop cc = eval_volumetric_color(pal, light, true);
 
             uint8_t* px = row + static_cast<size_t>(x) * 4u;
             px[0] = to_u8(cc.r);

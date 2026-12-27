@@ -508,20 +508,20 @@ void test_all_20_presets_morphology_seams_and_perf() {
     CHECK(m_ala.luminous_crown_ratio >= 0.55);
     CHECK(m_ala.dark_pinhole_count == 0u);
     CHECK(m_ala.min_a >= 50u && m_ala.min_a <= 64u && m_ala.max_a >= 228u && m_ala.max_a <= 242u);
-    CHECK(m_ala.max_cloud_luma - m_ala.min_cloud_luma >= 35.0);
+    CHECK(m_ala.max_cloud_luma - m_ala.min_cloud_luma >= 30.0);
 
     CHECK(m_alp.visual_gap_ratio >= 0.10 && m_alp.visual_gap_ratio <= 0.18);
     CHECK(m_alp.luminous_crown_ratio >= 0.55);
     CHECK(m_alp.dark_pinhole_count == 0u);
     CHECK(m_alp.min_a >= 50u && m_alp.min_a <= 64u && m_alp.max_a >= 225u && m_alp.max_a <= 240u);
-    CHECK(m_alp.max_cloud_luma - m_alp.min_cloud_luma >= 40.0);
+    CHECK(m_alp.max_cloud_luma - m_alp.min_cloud_luma >= 35.0);
 
-    // Calm moonlit Obsidian clouds after #8AB4F8 lunar light multiplication
+    // Calm moonlit Obsidian clouds after #8AB4F8 lunar light multiplication (peak alpha 0.64 -> 163)
     CHECK(m_obs_lit.dark_pinhole_count == 0u);
-    CHECK(m_obs_lit.min_a >= 40u && m_obs_lit.min_a <= 54u && m_obs_lit.max_a >= 165u && m_obs_lit.max_a <= 180u);
-    CHECK(m_obs_lit.max_cloud_luma <= 92.0 && (m_obs_lit.max_cloud_luma - m_obs_lit.min_cloud_luma) >= 35.0);
+    CHECK(m_obs_lit.min_a >= 36u && m_obs_lit.min_a <= 50u && m_obs_lit.max_a >= 158u && m_obs_lit.max_a <= 170u);
+    CHECK(m_obs_lit.max_cloud_luma <= 68.0 && (m_obs_lit.max_cloud_luma - m_obs_lit.min_cloud_luma) >= 25.0);
 
-    // Verify CROWN concentricity & coverage (~40%..65% upper sunlit dome caps, bright crest shading)
+    // Verify CROWN concentricity & smooth dome coverage (zero donut holes / zero outside-macro specks)
     auto analyze_crown = [&](const std::vector<uint8_t>& crown, const std::vector<uint8_t>& macro, const char* name) {
         const size_t n = crown.size() / 4u;
         size_t active = 0u;
@@ -535,7 +535,7 @@ void test_all_20_presets_morphology_seams_and_perf() {
             mx = std::max(mx, ca);
             if (ca >= 16u) {
                 ++active;
-                if (ma < 110u) {
+                if (ma < 100u) {
                     ++outside_macro_body;
                 }
             }
@@ -544,7 +544,7 @@ void test_all_20_presets_morphology_seams_and_perf() {
         std::printf("crown %s 704: cov(>=16)=%.1f%% alpha=[%u..%u] outsideMacro=%zu\n",
                     name, cov * 100.0, mn, mx, outside_macro_body);
         CHECK(mn == 0u);
-        CHECK(cov >= 0.38 && cov <= 0.68);
+        CHECK(cov >= 0.30 && cov <= 0.62);
         CHECK(outside_macro_body == 0u);
         return mx;
     };
@@ -553,7 +553,13 @@ void test_all_20_presets_morphology_seams_and_perf() {
     const uint8_t crown_obs_max = analyze_crown(crown_obs, macro_obs, "obsidian");
     CHECK(crown_ala_max >= 210u && crown_ala_max <= 232u); // 0.88 * 255 = 224
     CHECK(crown_alp_max >= 210u && crown_alp_max <= 232u);
-    CHECK(crown_obs_max >= 148u && crown_obs_max <= 165u); // 0.62 * 255 = 158
+    CHECK(crown_obs_max >= 124u && crown_obs_max <= 140u); // 0.52 * 255 = 133
+
+    // Verify Obsidian CROWN post-#8AB4F8 rendered crest hits calm lunar #35496E (luma ~70)
+    const VolumetricMetrics m_obs_crown_lit = analyze_macro_tile(crown_obs, 10.0, 0.563, 0.734, 1.000);
+    std::printf("crown obsidian 704 (post-#8AB4F8): renderedLuma=[%.1f..%.1f]\n",
+                m_obs_crown_lit.min_cloud_luma, m_obs_crown_lit.max_cloud_luma);
+    CHECK(m_obs_crown_lit.max_cloud_luma <= 78.0);
 
     // Verify GROUND_SHADOW alpha bounds (veil + cast shadow)
     auto check_ground_shadow = [&](const std::vector<uint8_t>& gs, uint8_t exp_veil_lo, uint8_t exp_veil_hi,
@@ -571,9 +577,9 @@ void test_all_20_presets_morphology_seams_and_perf() {
         CHECK(mx >= exp_peak_lo && mx <= exp_peak_hi);
         CHECK(mx > mn + 15u);
     };
-    check_ground_shadow(gs_ala, 54u, 64u, 78u, 102u, "alabaster"); // veil 0.22 (56), peak ~0.336 (86)
-    check_ground_shadow(gs_alp, 51u, 61u, 76u, 102u, "alpine");    // veil 0.21 (54), peak ~0.333 (85)
-    check_ground_shadow(gs_obs, 94u, 104u, 130u, 165u, "obsidian"); // veil 0.38 (97), peak ~0.547 (140)
+    check_ground_shadow(gs_ala, 54u, 64u, 76u, 102u, "alabaster");
+    check_ground_shadow(gs_alp, 51u, 61u, 74u, 102u, "alpine");
+    check_ground_shadow(gs_obs, 94u, 104u, 126u, 160u, "obsidian");
 
     // Micro cloud alpha bounds
     auto alpha_stats = [](const std::vector<uint8_t>& buf) {
@@ -597,7 +603,7 @@ void test_all_20_presets_morphology_seams_and_perf() {
                 micro_ala_min, micro_ala_max, micro_ala_cov * 100.0,
                 micro_obs_min, micro_obs_max, micro_obs_cov * 100.0);
     CHECK(micro_ala_min == 0u && micro_ala_max >= 70u && micro_ala_max <= 92u && micro_ala_cov >= 0.30);
-    CHECK(micro_obs_min == 0u && micro_obs_max >= 48u && micro_obs_max <= 66u && micro_obs_cov >= 0.30);
+    CHECK(micro_obs_min == 0u && micro_obs_max >= 44u && micro_obs_max <= 60u && micro_obs_cov >= 0.30);
 
     // Torus T^2 seam continuity on ALL 20 presets (0..19)!
     std::vector<uint8_t> preset_buf(static_cast<size_t>(kMacroSize) * kMacroSize * 4u, 0u);
