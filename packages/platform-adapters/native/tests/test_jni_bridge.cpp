@@ -1629,6 +1629,17 @@ int run_jni_tests() {
         MockObj* nan_tuning = jni.alloc(MockObjKind::FloatArray);
         nan_tuning->floats = valid_tuning->floats;
         nan_tuning->floats[4] = std::numeric_limits<float>::quiet_NaN();
+        MockObj* inf_tuning = jni.alloc(MockObjKind::FloatArray);
+        inf_tuning->floats = valid_tuning->floats;
+        inf_tuning->floats[9] = std::numeric_limits<float>::infinity();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, -1, 3, reinterpret_cast<jfloatArray>(valid_tuning)) == nullptr &&
+                jni.exception_pending,
+            "preset -1 must throw IAE"
+        );
+        jni.clear_exception();
 
         CHECK(
             Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
@@ -1640,11 +1651,29 @@ int run_jni_tests() {
 
         CHECK(
             Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, 0, -1, reinterpret_cast<jfloatArray>(valid_tuning)) == nullptr &&
+                jni.exception_pending,
+            "parallax_layers -1 must throw IAE"
+        );
+        jni.clear_exception();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
                 env, nullptr, 64, 0x54563335, 0, 4, reinterpret_cast<jfloatArray>(valid_tuning)) == nullptr &&
                 jni.exception_pending,
             "parallax_layers 4 must throw IAE"
         );
         jni.clear_exception();
+
+        for (jint bad_size : {0, -64, 300}) {
+            CHECK(
+                Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                    env, nullptr, bad_size, 0x54563335, 0, 3, reinterpret_cast<jfloatArray>(valid_tuning)) == nullptr &&
+                    jni.exception_pending,
+                "invalid size_px must throw IAE"
+            );
+            jni.clear_exception();
+        }
 
         CHECK(
             Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
@@ -1664,6 +1693,14 @@ int run_jni_tests() {
 
         CHECK(
             Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
+                env, nullptr, 64, 0x54563335, 0, 3, reinterpret_cast<jfloatArray>(inf_tuning)) == nullptr &&
+                jni.exception_pending,
+            "+Inf tuning float must throw IAE"
+        );
+        jni.clear_exception();
+
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
                 env, nullptr, 64, 0x54563335, 0, 3, nullptr) == nullptr &&
                 jni.exception_pending,
             "null tuning array must throw IAE"
@@ -1675,7 +1712,7 @@ int run_jni_tests() {
                 env, nullptr, 64, 0x54563335, preset, 3, reinterpret_cast<jfloatArray>(valid_tuning));
             CHECK(tile != nullptr && !jni.exception_pending, "cloud v2 preset 0..19 must succeed at 64x64");
             const auto& bytes = reinterpret_cast<MockObj*>(tile)->bytes;
-            CHECK(bytes.size() == 64u * 64u * 4u, "64x64 RGBA byte length");
+            CHECK(bytes.size() == static_cast<size_t>(64u) * 64u * 4u, "64x64 RGBA byte length");
             bool any_nonzero = false;
             for (jbyte b : bytes) {
                 if (b != 0) {
@@ -1700,7 +1737,10 @@ int run_jni_tests() {
             jbyteArray tile704 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildCloudTileRgbaV2Native(
                 env, nullptr, 704, 0x54563335, preset, 3, reinterpret_cast<jfloatArray>(valid_tuning));
             CHECK(tile704 != nullptr && !jni.exception_pending, "704x704 v2 tile must succeed");
-            CHECK(reinterpret_cast<MockObj*>(tile704)->bytes.size() == 704u * 704u * 4u, "704x704 byte size");
+            CHECK(
+                reinterpret_cast<MockObj*>(tile704)->bytes.size() == static_cast<size_t>(704u) * 704u * 4u,
+                "704x704 byte size"
+            );
             jni.release_ref(tile704);
         }
 
@@ -1708,7 +1748,10 @@ int run_jni_tests() {
             env, nullptr, 448, 0x54563336, static_cast<jint>(TV_FOG_CLOUD_PRESET_MICRO_OBSIDIAN), 3,
             reinterpret_cast<jfloatArray>(valid_tuning));
         CHECK(tile448 != nullptr && !jni.exception_pending, "448x448 micro v2 tile must succeed");
-        CHECK(reinterpret_cast<MockObj*>(tile448)->bytes.size() == 448u * 448u * 4u, "448x448 byte size");
+        CHECK(
+            reinterpret_cast<MockObj*>(tile448)->bytes.size() == static_cast<size_t>(448u) * 448u * 4u,
+            "448x448 byte size"
+        );
         jni.release_ref(tile448);
 
         jni.inject_exception_on_set_region = true;
@@ -1721,6 +1764,7 @@ int run_jni_tests() {
         jni.release_ref(reinterpret_cast<jobject>(valid_tuning));
         jni.release_ref(reinterpret_cast<jobject>(short_tuning));
         jni.release_ref(reinterpret_cast<jobject>(nan_tuning));
+        jni.release_ref(reinterpret_cast<jobject>(inf_tuning));
     }
 
     // 15. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
