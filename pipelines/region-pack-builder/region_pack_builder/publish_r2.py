@@ -22,6 +22,7 @@ from region_pack_builder.catalog import (
     write_catalog_json,
 )
 from region_pack_builder.epoch import sha256_file
+from region_pack_builder.manifest import write_manifest_json
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 DEFAULT_CATALOG_TTL_SECONDS = 300
@@ -252,6 +253,16 @@ def _upload_item(
     if unchanged:
         return "skipped", item.as_dict(action="skipped")
 
+    if existing is not None and item.phase in ("artifact", "manifest"):
+        # INVARIANT (N-02 / immutable CDN): never overwrite a published immutable artifact or
+        # manifest.json in place when sha256/content_length differs; bump pack_version instead.
+        raise R2PublishError(
+            f"Refusing to overwrite immutable {item.phase} key '{item.key}' "
+            f"(remote sha256={existing.get('sha256')!r}, bytes={existing.get('content_length')!r} "
+            f"!= local sha256={item.sha256!r}, bytes={item.bytes}); "
+            "bump pack_version before re-publishing changed artifacts or manifest"
+        )
+
     try:
         transport.put_object(
             bucket=bucket,
@@ -283,6 +294,7 @@ def publish_region_packs_to_r2(
     catalog_ttl_seconds: int = DEFAULT_CATALOG_TTL_SECONDS,
     merge_remote_catalog_url: str | None = None,
     remote_catalog_fetcher: Callable[[str], Mapping[str, Any]] | None = None,
+    skip_routing_zst: bool = False,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     if isinstance(catalog_ttl_seconds, bool) or catalog_ttl_seconds < 0:
@@ -337,6 +349,7 @@ def publish_region_packs_to_r2(
         # INVARIANT (#135): upload artifacts first, then manifest.json, and catalog.json strictly LAST for atomic client cutover.
         artifact_uploads: list[_PlannedUpload] = []
         manifest_uploads: list[_PlannedUpload] = []
+        effective_local_entries: list[dict[str, Any]] = []
 
         for entry, pack_dir, manifest in entries_with_dirs:
             manifest_key = entry["manifest_path"]
@@ -345,6 +358,8 @@ def publish_region_packs_to_r2(
             resolved_pack_dir = pack_dir.resolve()
             seen_filenames: set[str] = set()
             for art_key_name, art_meta in sorted(artifacts_map.items(), key=lambda kv: str(kv[1].get("filename", ""))):
+                if skip_routing_zst and art_key_name == "routing_tar_zst":
+                    continue
                 if not isinstance(art_meta, Mapping):
                     raise R2PublishError(f"Invalid artifact metadata for '{art_key_name}'")
                 raw_filename = art_meta.get("filename")
@@ -378,14 +393,40 @@ def publish_region_packs_to_r2(
                     )
                 )
 
-            manifest_file = pack_dir / "manifest.json"
+            effective_entry = dict(entry)
+            if skip_routing_zst and "routing_tar_zst" in artifacts_map:
+                # INVARIANT (D-05): when routing.tar.zst is omitted from R2 upload, publish a
+                # consistent manifest.json without artifacts.routing_tar_zst and update catalog digests/bytes.
+                sanitized_manifest = dict(manifest)
+                sanitized_artifacts = dict(artifacts_map)
+                sanitized_artifacts.pop("routing_tar_zst", None)
+                sanitized_manifest["artifacts"] = sanitized_artifacts
+                manifest_file = write_manifest_json(
+                    sanitized_manifest,
+                    Path(tmp_dir) / "manifests" / entry["pack_id"] / "manifest.json",
+                )
+                manifest_sha = sha256_file(manifest_file)
+                manifest_size = manifest_file.stat().st_size
+                effective_entry["manifest_sha256"] = manifest_sha
+                effective_entry["total_bytes"] = (
+                    int(sanitized_artifacts["basemap_pmtiles"]["bytes"])
+                    + int(sanitized_artifacts["routing_tar"]["bytes"])
+                    + int(sanitized_artifacts["hex_index_bin_zst"]["bytes"])
+                    + manifest_size
+                )
+            else:
+                manifest_file = pack_dir / "manifest.json"
+                manifest_sha = entry["manifest_sha256"]
+                manifest_size = manifest_file.stat().st_size
+
+            effective_local_entries.append(effective_entry)
             manifest_uploads.append(
                 _PlannedUpload(
                     phase="manifest",
                     key=manifest_key,
                     local_path=manifest_file,
-                    bytes=manifest_file.stat().st_size,
-                    sha256=entry["manifest_sha256"],
+                    bytes=manifest_size,
+                    sha256=manifest_sha,
                     content_type=_content_type_for("manifest.json"),
                     cache_control=IMMUTABLE_CACHE_CONTROL,
                 )
@@ -394,12 +435,12 @@ def publish_region_packs_to_r2(
         def _stage_catalog(remote_source: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[str], _PlannedUpload]:
             if remote_source is not None:
                 catalog_packs, preserved_ids = merge_catalog_packs(
-                    local_entries,
+                    effective_local_entries,
                     remote_source,
                     require_non_empty_remote=(merge_remote_catalog_url is not None),
                 )
             else:
-                catalog_packs, preserved_ids = local_entries, []
+                catalog_packs, preserved_ids = effective_local_entries, []
             built_catalog = validate_catalog_dict(
                 {
                     "schema_version": CATALOG_SCHEMA_VERSION,
@@ -427,6 +468,7 @@ def publish_region_packs_to_r2(
             return {
                 "status": "DRY_RUN",
                 "dry_run": True,
+                "skip_routing_zst": skip_routing_zst,
                 "bucket": resolved_bucket,
                 "pack_count": len(catalog_dict["packs"]),
                 "local_pack_count": len(entries_with_dirs),
@@ -439,6 +481,26 @@ def publish_region_packs_to_r2(
             }
 
         assert resolved_transport is not None
+        # INVARIANT (N-05): pre-check existing immutable manifests BEFORE uploading any phase-1
+        # artifact so a rejected re-publish with changed content never uploads orphan artifacts.
+        for manifest_item in manifest_uploads:
+            try:
+                existing_manifest = resolved_transport.head_object(resolved_bucket, manifest_item.key)
+            except Exception as exc:
+                raise R2PublishError(
+                    f"HEAD failed during manifest pre-check for '{manifest_item.key}': {exc}"
+                ) from exc
+            if existing_manifest is not None and not (
+                existing_manifest.get("sha256") == manifest_item.sha256
+                and int(existing_manifest.get("content_length", -1)) == manifest_item.bytes
+            ):
+                raise R2PublishError(
+                    f"Refusing to overwrite immutable manifest key '{manifest_item.key}' "
+                    f"(remote sha256={existing_manifest.get('sha256')!r}, bytes={existing_manifest.get('content_length')!r} "
+                    f"!= local sha256={manifest_item.sha256!r}, bytes={manifest_item.bytes}); "
+                    "bump pack_version before re-publishing changed artifacts or manifest"
+                )
+
         uploaded_count = 0
         skipped_count = 0
         executed_plan: list[dict[str, Any]] = []
@@ -469,6 +531,7 @@ def publish_region_packs_to_r2(
         return {
             "status": "PUBLISHED",
             "dry_run": False,
+            "skip_routing_zst": skip_routing_zst,
             "bucket": resolved_bucket,
             "pack_count": len(catalog_dict["packs"]),
             "local_pack_count": len(entries_with_dirs),

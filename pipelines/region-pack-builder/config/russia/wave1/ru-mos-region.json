@@ -1,0 +1,34 @@
+{
+  "pack_id": "ru-mos-region",
+  "display_name": "Москва и Подмосковье",
+  "epoch_name": "mos-region",
+  "wave": 1,
+  "federal_district": "central-fed-district",
+  "bbox": [
+    36.25,
+    54.75,
+    40.25,
+    56.75
+  ],
+  "checkpoints_lat_lon": {
+    "moscow_center": [
+      55.7558,
+      37.6173
+    ],
+    "kolomna": [
+      55.0938,
+      38.7683
+    ],
+    "sergiev_posad": [
+      56.31,
+      38.1333
+    ],
+    "zvenigorod": [
+      55.7308,
+      36.8548
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-vgg-volgograd",
+  "display_name": "Волгоградская область",
+  "epoch_name": "volgograd",
+  "wave": 1,
+  "federal_district": "south-fed-district",
+  "bbox": [
+    42.5,
+    48.0,
+    46.5,
+    50.75
+  ],
+  "checkpoints_lat_lon": {
+    "volgograd": [
+      48.708,
+      44.5133
+    ],
+    "volzhsky": [
+      48.7854,
+      44.7759
+    ],
+    "kamyshin": [
+      50.0983,
+      45.4166
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/south-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

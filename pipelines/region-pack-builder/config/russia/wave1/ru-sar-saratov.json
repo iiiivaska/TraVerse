@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-sar-saratov",
+  "display_name": "Саратов и Энгельс",
+  "epoch_name": "saratov",
+  "wave": 1,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    45.0,
+    50.75,
+    48.5,
+    52.5
+  ],
+  "checkpoints_lat_lon": {
+    "saratov": [
+      51.5336,
+      46.0343
+    ],
+    "engels": [
+      51.4989,
+      46.1251
+    ],
+    "balakovo": [
+      52.0278,
+      47.7957
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

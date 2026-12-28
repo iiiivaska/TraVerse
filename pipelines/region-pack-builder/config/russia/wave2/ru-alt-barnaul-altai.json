@@ -1,0 +1,39 @@
+{
+  "pack_id": "ru-alt-barnaul-altai",
+  "display_name": "Барнаул, Новокузнецк и Горный Алтай",
+  "epoch_name": "alt-barnaul-altai",
+  "wave": 2,
+  "federal_district": "siberian-fed-district",
+  "bbox": [
+    80.5,
+    49.5,
+    95.0,
+    54.25
+  ],
+  "checkpoints_lat_lon": {
+    "barnaul": [
+      53.3548,
+      83.7698
+    ],
+    "novoaltaysk": [
+      53.4,
+      83.9333
+    ],
+    "gorno_altaysk": [
+      51.9578,
+      85.9606
+    ],
+    "novokuznetsk": [
+      53.7575,
+      87.136
+    ],
+    "abakan": [
+      53.7212,
+      91.4424
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/siberian-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/siberian-fed-district.poly"
+}

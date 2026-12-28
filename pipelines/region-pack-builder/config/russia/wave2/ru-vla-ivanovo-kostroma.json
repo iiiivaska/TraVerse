@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-vla-ivanovo-kostroma",
+  "display_name": "Владимир, Иваново и Кострома",
+  "epoch_name": "vla-ivanovo-kostroma",
+  "wave": 2,
+  "federal_district": "central-fed-district",
+  "bbox": [
+    40.25,
+    55.25,
+    42.5,
+    58.5
+  ],
+  "checkpoints_lat_lon": {
+    "vladimir": [
+      56.129,
+      40.4066
+    ],
+    "ivanovo": [
+      57.0004,
+      40.9739
+    ],
+    "kostroma": [
+      57.7679,
+      40.9269
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

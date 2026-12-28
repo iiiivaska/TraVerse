@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-per-perm",
+  "display_name": "Пермь и Пермский край",
+  "epoch_name": "perm",
+  "wave": 1,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    54.5,
+    57.0,
+    58.25,
+    59.5
+  ],
+  "checkpoints_lat_lon": {
+    "perm": [
+      58.0105,
+      56.2502
+    ],
+    "kungur": [
+      57.4307,
+      56.9442
+    ],
+    "berezniki": [
+      59.4091,
+      56.8035
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

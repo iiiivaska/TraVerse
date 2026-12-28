@@ -1,0 +1,35 @@
+{
+  "pack_id": "ru-irk-baikal-buryatia",
+  "display_name": "Иркутск, Байкал и Бурятия",
+  "epoch_name": "irk-baikal-buryatia",
+  "wave": 2,
+  "federal_district": "siberian-fed-district",
+  "bbox": [
+    102.0,
+    50.5,
+    114.0,
+    54.5
+  ],
+  "checkpoints_lat_lon": {
+    "irkutsk": [
+      52.2869,
+      104.305
+    ],
+    "listvyanka": [
+      51.8535,
+      104.8693
+    ],
+    "ulan_ude": [
+      51.8335,
+      107.5841
+    ],
+    "chita": [
+      52.0336,
+      113.501
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/siberian-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/siberian-fed-district.poly"
+}

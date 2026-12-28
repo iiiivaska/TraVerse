@@ -1,0 +1,35 @@
+{
+  "pack_id": "ru-sta-caucasus",
+  "display_name": "Ставрополь, КМВ и Северный Кавказ",
+  "epoch_name": "sta-caucasus",
+  "wave": 2,
+  "federal_district": "north-caucasus-fed-district",
+  "bbox": [
+    41.25,
+    41.75,
+    48.25,
+    45.5
+  ],
+  "checkpoints_lat_lon": {
+    "stavropol": [
+      45.0445,
+      41.9691
+    ],
+    "pyatigorsk": [
+      44.0486,
+      43.0594
+    ],
+    "vladikavkaz": [
+      43.0246,
+      44.6818
+    ],
+    "makhachkala": [
+      42.9849,
+      47.5047
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/north-caucasus-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/north-caucasus-fed-district.poly"
+}

@@ -1,0 +1,39 @@
+{
+  "pack_id": "ru-kha-amur-sakhalin-kamchatka",
+  "display_name": "Хабаровск, Благовещенск, Сахалин и Камчатка",
+  "epoch_name": "kha-amur-sakhalin-kamchatka",
+  "wave": 2,
+  "federal_district": "far-eastern-fed-district",
+  "bbox": [
+    126.5,
+    46.5,
+    159.5,
+    54.0
+  ],
+  "checkpoints_lat_lon": {
+    "khabarovsk": [
+      48.4802,
+      135.0719
+    ],
+    "khekhtsir": [
+      48.273,
+      135.025
+    ],
+    "blagoveshchensk": [
+      50.2907,
+      127.5272
+    ],
+    "yuzhno_sakhalinsk": [
+      46.9591,
+      142.738
+    ],
+    "petropavlovsk_kamchatsky": [
+      53.0245,
+      158.6435
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/far-eastern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/far-eastern-fed-district.poly"
+}

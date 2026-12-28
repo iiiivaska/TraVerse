@@ -18,6 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PIPELINE = ROOT / "pipelines/region-pack-builder"
 sys.path.insert(0, str(PIPELINE))
 from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
+from region_pack_builder.pre2014_borders import (
+    Pre2014BorderError,
+    config_requires_planetiler,
+    validate_pack_config,
+)
 from region_pack_builder.routing_tar import CanonicalTile, owned_l2_tiles_for_bbox
 
 FIXTURE = PIPELINE / "tests/fixtures/moscow/inputs.zip"
@@ -80,9 +85,40 @@ def main():
         type=Path,
         default=OUTPUT_ROOT / ".moscow-cache",
     )
+    parser.add_argument(
+        "--basemap-source",
+        choices=("openfreemap", "planetiler"),
+        default="openfreemap",
+        help="Vector basemap backend (default: openfreemap; use planetiler for bulk pre-2014 regional builds)",
+    )
+    parser.add_argument(
+        "--planetiler-jar",
+        type=Path,
+        default=None,
+        help="Optional path to planetiler.jar (default: ~/.cache/traverse-pack-builder/bin/planetiler.jar)",
+    )
+    parser.add_argument(
+        "--java-bin",
+        type=Path,
+        default=None,
+        help="Optional path to Java 21+ binary for --basemap-source planetiler",
+    )
+    parser.add_argument(
+        "--strict-pre2014",
+        action="store_true",
+        help="Run cli.py validate --strict-pre2014 (including intermediate clipped roads.osm.pbf in live mode)",
+    )
     args = parser.parse_args()
     config_path = args.config.resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
+    validate_pack_config(config)
+    if not args.offline_fixture and args.basemap_source == "openfreemap":
+        needs_planetiler, reason = config_requires_planetiler(config)
+        if needs_planetiler:
+            raise Pre2014BorderError(
+                f"Pack {config.get('pack_id')!r} requires --basemap-source planetiler ({reason}); "
+                "openfreemap bbox-only extraction is forbidden on .poly-clipped or border-adjacent packs"
+            )
     prepare = None if args.offline_fixture else live_preparer()
     output = (args.output_dir if args.output_dir is not None else OUTPUT_ROOT / config["pack_id"]).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -108,7 +144,15 @@ def main():
                     "Rebuild Moscow fixture tiles for the current graph.lua"
                 )
         else:
-            timestamp, fingerprint = prepare(config, args.cache_dir.resolve(), work)
+            timestamp, fingerprint = prepare(
+                config,
+                args.cache_dir.resolve(),
+                work,
+                basemap_source=args.basemap_source,
+                planetiler_jar=args.planetiler_jar,
+                java_bin=args.java_bin,
+                config_base_dir=config_path.parent,
+            )
             mode = "live"
         tiles = sorted((work / "tiles").rglob("*.gph"))
         graph_digest = hashlib.sha256(
@@ -177,7 +221,12 @@ def main():
             + ([] if args.offline_fixture else ["--codec", "zstd"]),
             check=True,
         )
-        subprocess.run(cli + ["validate", "--pack-dir", bundle], check=True)
+        validate_cmd = cli + ["validate", "--pack-dir", bundle]
+        if args.strict_pre2014:
+            validate_cmd.append("--strict-pre2014")
+            if not args.offline_fixture and (work / "roads.osm.pbf").is_file():
+                validate_cmd.extend(["--roads-pbf", str(work / "roads.osm.pbf")])
+        subprocess.run(validate_cmd, check=True)
         output.mkdir(exist_ok=True)
         fd = os.open(output, os.O_RDONLY)
         try:

@@ -1,0 +1,34 @@
+{
+  "pack_id": "ru-nvs-novosibirsk",
+  "display_name": "Новосибирск, Томск и Кемерово",
+  "epoch_name": "novosibirsk",
+  "wave": 1,
+  "federal_district": "siberian-fed-district",
+  "bbox": [
+    81.5,
+    54.25,
+    87.5,
+    56.75
+  ],
+  "checkpoints_lat_lon": {
+    "novosibirsk": [
+      55.0084,
+      82.9357
+    ],
+    "akademgorodok": [
+      54.8435,
+      83.1066
+    ],
+    "tomsk": [
+      56.4846,
+      84.9476
+    ],
+    "kemerovo": [
+      55.3547,
+      86.0873
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/siberian-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

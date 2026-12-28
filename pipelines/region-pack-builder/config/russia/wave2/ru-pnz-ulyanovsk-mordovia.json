@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-pnz-ulyanovsk-mordovia",
+  "display_name": "Пенза, Ульяновск и Саранск",
+  "epoch_name": "pnz-ulyanovsk-mordovia",
+  "wave": 2,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    43.25,
+    52.5,
+    49.0,
+    54.75
+  ],
+  "checkpoints_lat_lon": {
+    "penza": [
+      53.1951,
+      45.0183
+    ],
+    "saransk": [
+      54.1874,
+      45.1839
+    ],
+    "ulyanovsk": [
+      54.3142,
+      48.4031
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

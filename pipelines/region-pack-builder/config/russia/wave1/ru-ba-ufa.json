@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-ba-ufa",
+  "display_name": "Уфа и Башкортостан",
+  "epoch_name": "ufa",
+  "wave": 1,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    54.25,
+    53.5,
+    58.75,
+    55.75
+  ],
+  "checkpoints_lat_lon": {
+    "ufa": [
+      54.7388,
+      55.9721
+    ],
+    "sterlitamak": [
+      53.6304,
+      55.9308
+    ],
+    "beloretsk": [
+      53.963,
+      58.4071
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

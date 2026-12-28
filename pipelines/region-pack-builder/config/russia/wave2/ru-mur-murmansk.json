@@ -1,0 +1,35 @@
+{
+  "pack_id": "ru-mur-murmansk",
+  "display_name": "Мурманск и Кольский",
+  "epoch_name": "murmansk",
+  "wave": 2,
+  "federal_district": "northwestern-fed-district",
+  "bbox": [
+    29.0,
+    66.5,
+    37.5,
+    69.75
+  ],
+  "checkpoints_lat_lon": {
+    "murmansk": [
+      68.9585,
+      33.0827
+    ],
+    "kola": [
+      68.8809,
+      33.0169
+    ],
+    "apatity": [
+      67.5675,
+      33.3933
+    ],
+    "kandalaksha": [
+      67.157,
+      32.4117
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/northwestern-fed-district.poly"
+}

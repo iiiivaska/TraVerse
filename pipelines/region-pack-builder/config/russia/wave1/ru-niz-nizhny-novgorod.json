@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-niz-nizhny-novgorod",
+  "display_name": "Нижний Новгород и область",
+  "epoch_name": "nizhny-novgorod",
+  "wave": 1,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    42.5,
+    55.25,
+    46.25,
+    57.0
+  ],
+  "checkpoints_lat_lon": {
+    "nizhny_novgorod": [
+      56.3269,
+      44.0059
+    ],
+    "dzerzhinsk": [
+      56.2431,
+      43.4578
+    ],
+    "gorodets": [
+      56.6458,
+      43.4706
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

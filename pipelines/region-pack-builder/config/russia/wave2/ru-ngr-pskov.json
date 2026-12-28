@@ -1,0 +1,35 @@
+{
+  "pack_id": "ru-ngr-pskov",
+  "display_name": "Великий Новгород и Псков",
+  "epoch_name": "ngr-pskov",
+  "wave": 2,
+  "federal_district": "northwestern-fed-district",
+  "bbox": [
+    27.25,
+    56.0,
+    31.5,
+    58.75
+  ],
+  "checkpoints_lat_lon": {
+    "veliky_novgorod": [
+      58.5228,
+      31.2698
+    ],
+    "staraya_russa": [
+      57.9912,
+      31.3563
+    ],
+    "pskov": [
+      57.8194,
+      28.3318
+    ],
+    "velikiye_luki": [
+      56.3439,
+      30.5253
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/northwestern-fed-district.poly"
+}

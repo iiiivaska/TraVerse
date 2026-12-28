@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-pri-vladivostok",
+  "display_name": "Владивосток и Приморье",
+  "epoch_name": "vladivostok",
+  "wave": 1,
+  "federal_district": "far-eastern-fed-district",
+  "bbox": [
+    130.5,
+    42.4,
+    136.0,
+    45.75
+  ],
+  "checkpoints_lat_lon": {
+    "vladivostok": [
+      43.1155,
+      131.8855
+    ],
+    "nakhodka": [
+      42.824,
+      132.8928
+    ],
+    "ussuriysk": [
+      43.7972,
+      131.9517
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/far-eastern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/far-eastern-fed-district.poly"
+}

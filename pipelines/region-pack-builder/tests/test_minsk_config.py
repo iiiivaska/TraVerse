@@ -169,10 +169,15 @@ class TestMinskConfigAndWorkflow(unittest.TestCase):
         wf_path = _REPO_ROOT / ".github/workflows/region-pack-publish-r2.yml"
         doc = _load_yaml(wf_path)
         on_block = doc.get("on") or doc.get(True) or doc.get("true")
-        options = on_block["workflow_dispatch"]["inputs"]["config_file"]["options"]
-        self.assertIn("pipelines/region-pack-builder/config/minsk.json", options)
-        self.assertIn("pipelines/region-pack-builder/config/moscow.json", options)
-        self.assertIn("pipelines/region-pack-builder/config/saint-petersburg.json", options)
+        cfg_input = on_block["workflow_dispatch"]["inputs"]["config_file"]
+        self.assertEqual(cfg_input["type"], "string")
+        self.assertEqual(cfg_input["default"], "pipelines/region-pack-builder/config/moscow.json")
+        for rel in (
+            "pipelines/region-pack-builder/config/minsk.json",
+            "pipelines/region-pack-builder/config/moscow.json",
+            "pipelines/region-pack-builder/config/saint-petersburg.json",
+        ):
+            self.assertTrue((_REPO_ROOT / rel).is_file())
 
     def test_clip_roads_sidepath_footways_opt_in_and_safety_exclusions(self) -> None:
         try:

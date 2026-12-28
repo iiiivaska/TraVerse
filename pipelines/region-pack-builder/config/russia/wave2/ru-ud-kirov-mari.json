@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-ud-kirov-mari",
+  "display_name": "Ижевск, Киров и Йошкар-Ола",
+  "epoch_name": "ud-kirov-mari",
+  "wave": 2,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    46.25,
+    56.0,
+    54.0,
+    59.0
+  ],
+  "checkpoints_lat_lon": {
+    "izhevsk": [
+      56.8527,
+      53.2115
+    ],
+    "votkinsk": [
+      57.0486,
+      53.9872
+    ],
+    "kirov": [
+      58.6036,
+      49.668
+    ],
+    "yoshkar_ola": [
+      56.6316,
+      47.8862
+    ],
+    "cheboksary": [
+      56.1439,
+      47.2489
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}
