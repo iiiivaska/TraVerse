@@ -12,6 +12,8 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.territory.AtlasTimeLapseEngine
 import com.traverse.domain.territory.TimeLapsePlaybackSpeed
 import com.traverse.domain.territory.TimeLapseScope
+import com.traverse.domain.timelapse.TimeLapseVideoExportPlan
+import com.traverse.domain.timelapse.TimeLapseVideoResolution
 import com.traverse.presentation.testsupport.FakeRedactorPort
 import com.traverse.presentation.testsupport.FakeStoragePort
 import kotlinx.coroutines.CoroutineScope
@@ -364,6 +366,86 @@ class AtlasTimeLapseViewModelTest {
             assertEquals(TimeLapseScope.PERSONAL_ALL_SOURCES, vm.uiState.value.scope)
             assertEquals(1, vm.uiState.value.visibleHexes.size)
             assertNull(vm.uiState.value.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun startVideoExportFailsClosedByDefaultOnHealthKitOnlyAndSucceedsWhenExplicitlyOptedIn() = runTest {
+        val homeHkHex = hex(20)
+        val outerHkHex = hex(21)
+        val centerMap = mapOf(
+            homeHkHex to GeoCoordinate(55.7500, 37.6000),
+            outerHkHex to GeoCoordinate(55.9000, 37.8000),
+        )
+        val storage = FakeStoragePort().apply {
+            savePrivacyZone(
+                PrivacyZone(
+                    id = UuidV7.generate(baseEpoch),
+                    name = "Home",
+                    kind = PrivacyZoneKind.HOME,
+                    centerLatDeg = 55.7500,
+                    centerLonDeg = 37.6000,
+                    radiusMeters = 500.0,
+                    jitterLatDeg = 0.0,
+                    jitterLonDeg = 0.0,
+                    createdAtMs = baseEpoch,
+                    active = true,
+                ),
+            )
+            saveRide(
+                ride(
+                    idx = 1,
+                    endedAtMs = baseEpoch + dayMs,
+                    hexIds = setOf(homeHkHex, outerHkHex),
+                    sourceProvider = SourceProvider.APPLE_HEALTHKIT,
+                ),
+            )
+        }
+        val fakeExporter = object : TimeLapseVideoExporterPort {
+            override fun allocateTempOutputPath(plan: TimeLapseVideoExportPlan): String =
+                "/cache/TraVerseShareTemp/hk-test.mp4.tmp"
+
+            override suspend fun encodeVideo(
+                plan: TimeLapseVideoExportPlan,
+                tempOutputPath: String,
+                onProgressPercent: (Int) -> Unit,
+            ): String {
+                onProgressPercent(100)
+                return "/cache/TraVerseShareTemp/hk-test.mp4"
+            }
+
+            override suspend fun cleanupTempFile(tempOutputPath: String) = Unit
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasTimeLapseViewModel(
+                storagePort = storage,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                hexCenterResolver = { centerMap[it] },
+                videoExporter = fakeExporter,
+            )
+
+            // Default (allowOnDeviceHealthVisualExport = false): fails closed
+            vm.onIntent(AtlasTimeLapseIntent.StartVideoExport(TimeLapseVideoResolution.HD_720P))
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.videoExportState is TimeLapseVideoExportState.Error)
+
+            // Explicit opt-in (allowOnDeviceHealthVisualExport = true): succeeds with Home masked
+            vm.onIntent(
+                AtlasTimeLapseIntent.StartVideoExport(
+                    resolutionPreset = TimeLapseVideoResolution.HD_720P,
+                    allowOnDeviceHealthVisualExport = true,
+                ),
+            )
+            advanceUntilIdle()
+            val readyState = vm.uiState.value.videoExportState
+            assertEquals(TimeLapseVideoExportState.Ready("/cache/TraVerseShareTemp/hk-test.mp4"), readyState)
+            val plan = assertNotNull(vm.uiState.value.activeVideoExportPlan)
+            assertEquals(setOf(outerHkHex), plan.timeline.sortedHexes.map { it.hexId }.toSet())
+            assertTrue(plan.hasActivePrivacyZone)
         } finally {
             scope.cancel()
         }

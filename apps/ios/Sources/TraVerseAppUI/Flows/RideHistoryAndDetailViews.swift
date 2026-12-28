@@ -902,9 +902,14 @@ private struct RideDetailShareSheetItem: Identifiable {
 #if canImport(UIKit)
 private struct RideDetailActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    var onComplete: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            onComplete?()
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
@@ -920,6 +925,7 @@ public struct RideDetailView: View {
     @State private var draftTitle = ""
     @State private var draftBikeId: String? = nil
     @State private var isDeleteAlertPresented = false
+    @State private var isHealthKitConsentPresented = false
     @State private var shareSheetItem: RideDetailShareSheetItem?
 
     public init(store: TraVerseUiStore, rideId: String) {
@@ -1044,17 +1050,31 @@ public struct RideDetailView: View {
                 .background(theme.colors.surfaceBase)
                 #if DEBUG
                 .onAppear {
-                    guard detail.ride != nil,
-                          ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                        scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                    guard detail.ride != nil else { return }
+                    let args = ProcessInfo.processInfo.arguments
+                    if args.contains("--qa-scroll-export") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                        }
+                    }
+                    if args.contains("--qa-hk-consent-sheet") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                            isHealthKitConsentPresented = true
+                        }
                     }
                 }
                 .onChange(of: detail.ride?.id) { loadedId in
-                    guard loadedId != nil,
-                          ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                        scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                    guard loadedId != nil else { return }
+                    let args = ProcessInfo.processInfo.arguments
+                    if args.contains("--qa-scroll-export") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                        }
+                    }
+                    if args.contains("--qa-hk-consent-sheet") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                            isHealthKitConsentPresented = true
+                        }
                     }
                 }
                 #endif
@@ -1074,9 +1094,39 @@ public struct RideDetailView: View {
                     : "Поездка будет удалена из журнала, пробег велосипеда обновится, а уникальные участки снова скроет туман."
             )
         }
+        .sheet(isPresented: $isHealthKitConsentPresented) {
+            HealthKitVisualExportConsentSheet(
+                exportKind: .rideDetailPostcard,
+                activePrivacyZoneCount: store.rideDetail.activePrivacyZoneCount,
+                activePrivacyRadiusMeters: store.rideDetail.activePrivacyRadiusMeters,
+                onConfirm: {
+                    isHealthKitConsentPresented = false
+                    if let currentRide = store.rideDetail.ride {
+                        let title = RideHistoryUiFormatter.formatRideTitle(
+                            title: currentRide.title,
+                            startedAtMs: currentRide.startedAtMs
+                        )
+                        exportRidePostcard(
+                            ride: currentRide,
+                            detail: store.rideDetail,
+                            displayTitle: title,
+                            includeHealthKitVisualsOnDevice: true
+                        )
+                    }
+                },
+                onCancel: {
+                    isHealthKitConsentPresented = false
+                }
+            )
+            .tvTheme(theme)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
         #if canImport(UIKit)
         .sheet(item: $shareSheetItem) { item in
-            RideDetailActivityShareSheet(items: [item.fileURL])
+            RideDetailActivityShareSheet(items: [item.fileURL]) {
+                TraVerseShareTempStorage.cleanupExportedFile(at: item.fileURL)
+            }
         }
         #endif
     }
@@ -1228,12 +1278,19 @@ public struct RideDetailView: View {
         detail: RideDetailUiSnapshot,
         displayTitle: String
     ) -> some View {
-        let canShare = detail.isExternalShareAllowed && !ride.provenance.sourceProvider.isHealthKit
+        let isHealthKitRide = ride.provenance.sourceProvider.isHealthKit
+        let canShareGpxAndRepeat = detail.isExternalShareAllowed && !isHealthKitRide
+        let canExportPostcard = canShareGpxAndRepeat || isHealthKitRide
         let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            // INVARIANT: Apple 5.1.3(i) — APPLE_HEALTHKIT rides hard-disable external 9:16 PNG and .gpx export.
-            if !canShare {
+            if isHealthKitRide {
+                TvStatusBanner(
+                    title: "Поездка из Apple Health",
+                    message: RideDetailUiSnapshot.healthKitGpxAndRepeatBlockedNoteRu,
+                    tone: .info
+                )
+            } else if !canShareGpxAndRepeat {
                 TvStatusBanner(
                     title: "Ограничение Apple Health",
                     message: detail.shareBlockedReason ?? RideDetailUiSnapshot.healthKitShareBlockedMessageRu,
@@ -1250,21 +1307,16 @@ public struct RideDetailView: View {
 
             HStack(spacing: theme.metrics.spacingSm) {
                 Button {
-                    guard let maskedSegments = store.prepareMaskedSegmentsForExternalRideExport() else { return }
-                    if let pngURL = Self.renderRideDetailPostcardPng(
-                        ride: ride,
-                        displayTitle: displayTitle,
-                        maskedSegments: maskedSegments,
-                        elevationProfile: detail.elevationProfile,
-                        activePrivacyZoneCount: detail.activePrivacyZoneCount,
-                        activePrivacyRadiusMeters: detail.activePrivacyRadiusMeters,
-                        theme: theme
-                    ) {
-                        store.rideDetail.errorMessage = nil
-                        store.rideDetail.statusMessage = "Открытка 9:16 готова к отправке"
-                        shareSheetItem = RideDetailShareSheetItem(fileURL: pngURL)
+                    if isHealthKitRide {
+                        TvHaptics.trigger(.lightImpact)
+                        isHealthKitConsentPresented = true
                     } else {
-                        store.rideDetail.errorMessage = "Не удалось подготовить открытку 9:16."
+                        exportRidePostcard(
+                            ride: ride,
+                            detail: detail,
+                            displayTitle: displayTitle,
+                            includeHealthKitVisualsOnDevice: false
+                        )
                     }
                 } label: {
                     HStack(spacing: theme.metrics.spacingXs) {
@@ -1276,10 +1328,10 @@ public struct RideDetailView: View {
                             .minimumScaleFactor(0.85)
                     }
                     .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
-                    .background(canShare ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: ctaShape)
+                    .background(canExportPostcard ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: ctaShape)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canShare || detail.isLoading || detail.isPreparingExport)
+                .disabled(!canExportPostcard || detail.isLoading || detail.isPreparingExport)
 
                 Button {
                     Task {
@@ -1290,18 +1342,18 @@ public struct RideDetailView: View {
                 } label: {
                     Text("Экспорт GPX")
                         .tvTextStyle(theme.typography.buttonLabel)
-                        .foregroundStyle(canShare && !detail.isLoading ? theme.colors.inkPrimary : theme.colors.inkTertiary)
+                        .foregroundStyle(canShareGpxAndRepeat && !detail.isLoading ? theme.colors.inkPrimary : theme.colors.inkTertiary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
                         .background(theme.colors.surfaceElevated, in: ctaShape)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canShare || detail.isLoading || detail.isPreparingExport)
+                .disabled(!canShareGpxAndRepeat || detail.isLoading || detail.isPreparingExport)
             }
 
             // INVARIANT: Apple 5.1.3 — "Повторить маршрут" blocks APPLE_HEALTHKIT rides from saving into main.sqlite saved_routes.
-            if !ride.provenance.sourceProvider.isHealthKit {
+            if !isHealthKitRide {
                 Button {
                     TvHaptics.trigger(.selection)
                     _ = store.repeatRideAsRoute(ride, saveToLibrary: true)
@@ -1321,6 +1373,33 @@ public struct RideDetailView: View {
         }
     }
 
+    private func exportRidePostcard(
+        ride: PersistedRideDetail,
+        detail: RideDetailUiSnapshot,
+        displayTitle: String,
+        includeHealthKitVisualsOnDevice: Bool
+    ) {
+        guard let maskedSegments = store.prepareMaskedSegmentsForExternalRideExport(
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice
+        ) else { return }
+        if let pngURL = Self.renderRideDetailPostcardPng(
+            ride: ride,
+            displayTitle: displayTitle,
+            maskedSegments: maskedSegments,
+            elevationProfile: detail.elevationProfile,
+            activePrivacyZoneCount: detail.activePrivacyZoneCount,
+            activePrivacyRadiusMeters: detail.activePrivacyRadiusMeters,
+            theme: theme,
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice
+        ) {
+            store.rideDetail.errorMessage = nil
+            store.rideDetail.statusMessage = "Открытка 9:16 готова к отправке"
+            shareSheetItem = RideDetailShareSheetItem(fileURL: pngURL)
+        } else {
+            store.rideDetail.errorMessage = "Не удалось подготовить открытку 9:16."
+        }
+    }
+
     @MainActor
     public static func renderRideDetailPostcardPng(
         ride: PersistedRideDetail,
@@ -1329,10 +1408,14 @@ public struct RideDetailView: View {
         elevationProfile: RideElevationProfileSnapshot,
         activePrivacyZoneCount: Int,
         activePrivacyRadiusMeters: Int? = nil,
-        theme: TvTheme
+        theme: TvTheme,
+        includeHealthKitVisualsOnDevice: Bool = false
     ) -> URL? {
-        // INVARIANT: Apple 5.1.3(i) defense-in-depth — never render an external PNG for APPLE_HEALTHKIT rides.
-        guard !ride.provenance.sourceProvider.isHealthKit && ride.isExternalShareAllowed else {
+        // INVARIANT: Apple 5.1.3(i) defense-in-depth — default path rejects APPLE_HEALTHKIT rides;
+        // only explicit on-device visual opt-in (includeHealthKitVisualsOnDevice == true) renders a zero-biometric PNG.
+        let isAllowed = (!ride.provenance.sourceProvider.isHealthKit && ride.isExternalShareAllowed)
+            || (includeHealthKitVisualsOnDevice && ride.provenance.sourceProvider.isHealthKit)
+        guard isAllowed else {
             return nil
         }
 
@@ -1349,7 +1432,7 @@ public struct RideDetailView: View {
         renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
         renderer.scale = 2.0
 
-        let fileURL = FileManager.default.temporaryDirectory
+        let fileURL = TraVerseShareTempStorage.shareTempDirectory()
             .appendingPathComponent("traverse-ride-detail-9x16.png")
 
         #if canImport(UIKit)

@@ -323,11 +323,15 @@ public enum AtlasTimeLapseEngine {
         hexCenterResolver: ((UInt64) -> RedactedGeoPoint?)? = nil,
         privacyTrimSeed: UInt64 = 0,
         forExternalShare: Bool = false,
+        allowOnDeviceHealthVisualExport: Bool = false,
         focusRide: PersistedRideDetail? = nil,
         hasFocusTrackVertices: Bool = false
     ) -> AtlasTimeLapseTimeline {
-        // INVARIANT: Apple 5.1.3 & ADR-003 §2.5 — external share ALWAYS enforces shareSafeNonHealthKit + PrivacyZone masking.
-        let effectiveScope: TimeLapseScope = forExternalShare ? .shareSafeNonHealthKit : scope
+        // INVARIANT: Apple 5.1.3 & ADR-003 §2.5 — external share ALWAYS enforces PrivacyZone masking, and enforces
+        // shareSafeNonHealthKit unless allowOnDeviceHealthVisualExport == true after explicit user opt-in (zero biometrics).
+        let effectiveScope: TimeLapseScope = (forExternalShare && !allowOnDeviceHealthVisualExport)
+            ? .shareSafeNonHealthKit
+            : scope
         let effectiveMaskPrivacy = maskPrivacyZones || forExternalShare
         let activeZones = effectiveMaskPrivacy ? activePrivacyZones.filter(\.active) : []
         let cutoffMs = periodFilter.cutoffEpochMs(nowEpochMs: nowEpochMs)
@@ -868,6 +872,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     public var activePrivacyZoneCount: Int
     public var activePrivacyRadiusMeters: Int?
     public var hasHealthKitData: Bool
+    public var includeHealthKitVisualsOnDevice: Bool
     public var hasAnyPersonalData: Bool
     public var currentKeyframeIndex: Int
     public var timeline: AtlasTimeLapseTimeline
@@ -914,6 +919,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         activePrivacyZoneCount: Int = 0,
         activePrivacyRadiusMeters: Int? = nil,
         hasHealthKitData: Bool = false,
+        includeHealthKitVisualsOnDevice: Bool = false,
         hasAnyPersonalData: Bool = false,
         currentKeyframeIndex: Int = 0,
         timeline: AtlasTimeLapseTimeline = .empty,
@@ -932,6 +938,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
         self.activePrivacyRadiusMeters = activePrivacyRadiusMeters
         self.hasHealthKitData = hasHealthKitData
+        self.includeHealthKitVisualsOnDevice = includeHealthKitVisualsOnDevice
         self.hasAnyPersonalData = hasAnyPersonalData
         self.currentKeyframeIndex = max(0, currentKeyframeIndex)
         self.timeline = timeline
@@ -945,6 +952,117 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     public static let empty = AtlasTimeLapseUiSnapshot()
 }
 
+// MARK: - Explicit Apple Health On-Device Visual Export Opt-In Copy & Consent Sheet (Option B)
+
+public enum HealthKitVisualExportCopy {
+    public static let optInToggleLabelRu = "Включить поездки из Apple Health"
+    public static let honestHelperCaptionRu =
+        "Открытка и видео создаются локально на устройстве без пульса и биометрии; зона «Дом» скрыта. TraVerse не отправляет данные на сервер."
+    public static let sheetTitleRu = "Локальный экспорт с Apple Health"
+}
+
+public enum HealthKitVisualExportKind: String, Identifiable, Sendable, Equatable {
+    case timeLapsePostcard
+    case timeLapseVideo
+    case rideDetailPostcard
+
+    public var id: String { rawValue }
+
+    public var confirmButtonTitleRu: String {
+        switch self {
+        case .timeLapsePostcard, .rideDetailPostcard:
+            return "Создать открытку локально"
+        case .timeLapseVideo:
+            return "Создать видео 9:16 локально"
+        }
+    }
+}
+
+public struct HealthKitVisualExportConsentSheet: View {
+    @Environment(\.tvTheme) private var theme
+    public let exportKind: HealthKitVisualExportKind
+    public let activePrivacyZoneCount: Int
+    public let activePrivacyRadiusMeters: Int?
+    public let onConfirm: () -> Void
+    public let onCancel: () -> Void
+
+    public init(
+        exportKind: HealthKitVisualExportKind,
+        activePrivacyZoneCount: Int,
+        activePrivacyRadiusMeters: Int? = nil,
+        onConfirm: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.exportKind = exportKind
+        self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
+        self.activePrivacyRadiusMeters = activePrivacyRadiusMeters
+        self.onConfirm = onConfirm
+        self.onCancel = onCancel
+    }
+
+    public var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let privacyLine: String = {
+            guard activePrivacyZoneCount > 0 else {
+                return "Зона «Дом» не настроена — при желании задайте её в Настройках"
+            }
+            let radiusText = activePrivacyRadiusMeters.map { PrivacyZoneUiSnapshot.formatRadiusRu(Double($0)) } ?? "500 м"
+            return "Зона «Дом» скрыта (\(radiusText))"
+        }()
+
+        VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+            HStack(spacing: theme.metrics.spacingSm) {
+                TvIconView(.shield, size: theme.metrics.spacingXl, color: theme.colors.wearOk, weight: .semibold)
+                Text(HealthKitVisualExportCopy.sheetTitleRu)
+                    .tvTextStyle(theme.typography.titleScreen)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                Text(HealthKitVisualExportCopy.optInToggleLabelRu)
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.colors.inkPrimary)
+
+                Text(HealthKitVisualExportCopy.honestHelperCaptionRu)
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: theme.metrics.spacingXs) {
+                    TvIconView(
+                        .shield,
+                        size: theme.metrics.spacingMd,
+                        color: activePrivacyZoneCount > 0 ? theme.colors.wearOk : theme.colors.inkSecondary
+                    )
+                    Text(privacyLine)
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(theme.metrics.spacingMd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceElevated, in: cardShape)
+
+            VStack(spacing: theme.metrics.spacingSm) {
+                TvPrimaryButton(title: exportKind.confirmButtonTitleRu) {
+                    TvHaptics.trigger(.mediumImpact)
+                    onConfirm()
+                }
+                TvSecondaryButton(title: "Отмена") {
+                    TvHaptics.trigger(.lightImpact)
+                    onCancel()
+                }
+            }
+        }
+        .padding(theme.metrics.spacingLg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.colors.surfaceBase)
+    }
+}
+
 // MARK: - Full-Screen Interactive Atlas Time-Lapse View (v1.3-K)
 
 private struct TimeLapseShareItem: Identifiable {
@@ -955,9 +1073,14 @@ private struct TimeLapseShareItem: Identifiable {
 #if canImport(UIKit)
 private struct TimeLapseActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    var onComplete: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            onComplete?()
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
@@ -1132,6 +1255,7 @@ public struct AtlasTimeLapseView: View {
     @ObservedObject private var store: TraVerseUiStore
 
     @State private var shareItem: TimeLapseShareItem?
+    @State private var pendingHealthKitConsent: HealthKitVisualExportKind?
 
     public init(store: TraVerseUiStore) {
         self.store = store
@@ -1363,6 +1487,34 @@ public struct AtlasTimeLapseView: View {
                         }
                     }
 
+                    if tl.hasHealthKitData {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                            HStack(spacing: theme.metrics.spacingSm) {
+                                Text(HealthKitVisualExportCopy.optInToggleLabelRu)
+                                    .tvTextStyle(theme.typography.bodySecondary)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.colors.inkPrimary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Toggle("", isOn: Binding(
+                                    get: { tl.includeHealthKitVisualsOnDevice },
+                                    set: { store.setTimeLapseIncludeHealthKitVisualsOnDevice($0) }
+                                ))
+                                .labelsHidden()
+                                .tint(theme.colors.accentPrimary)
+                                .accessibilityLabel(HealthKitVisualExportCopy.optInToggleLabelRu)
+                            }
+                            Text(HealthKitVisualExportCopy.honestHelperCaptionRu)
+                                .tvTextStyle(theme.typography.captionMetric)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(theme.metrics.spacingSm)
+                        .background(
+                            theme.colors.surfaceElevated,
+                            in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+                        )
+                    }
+
                     if let errorMessage = tl.errorMessage {
                         TvToast(message: errorMessage, tone: .error)
                     } else if let statusMessage = tl.statusMessage {
@@ -1371,10 +1523,8 @@ public struct AtlasTimeLapseView: View {
 
                     TimeLapseVideoExportBarView(
                         exportState: tl.videoExportState,
-                        onExportPostcard: { shareEraPostcard() },
-                        onStartVideoExport: {
-                            store.startTimeLapseVideoExport(theme: theme)
-                        },
+                        onExportPostcard: { handleExportPostcardTap() },
+                        onStartVideoExport: { handleStartVideoExportTap() },
                         onCancelVideoExport: {
                             store.cancelTimeLapseVideoExport()
                         }
@@ -1394,6 +1544,13 @@ public struct AtlasTimeLapseView: View {
         }
         .onAppear {
             store.loadAtlasTimeLapse(reduceMotion: reduceMotion)
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--qa-hk-consent-sheet") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                    pendingHealthKitConsent = .timeLapsePostcard
+                }
+            }
+            #endif
         }
         .onDisappear {
             store.stopTimeLapsePlayback()
@@ -1406,16 +1563,84 @@ public struct AtlasTimeLapseView: View {
                 store.consumeReadyTimeLapseVideoExport()
             }
         }
+        .sheet(item: $pendingHealthKitConsent) { kind in
+            HealthKitVisualExportConsentSheet(
+                exportKind: kind,
+                activePrivacyZoneCount: store.timeLapse.activePrivacyZoneCount,
+                activePrivacyRadiusMeters: store.timeLapse.activePrivacyRadiusMeters,
+                onConfirm: {
+                    pendingHealthKitConsent = nil
+                    store.setTimeLapseIncludeHealthKitVisualsOnDevice(true)
+                    switch kind {
+                    case .timeLapsePostcard:
+                        shareEraPostcard(includeHealthKitVisualsOnDevice: true)
+                    case .timeLapseVideo:
+                        store.startTimeLapseVideoExport(
+                            theme: theme,
+                            includeHealthKitVisualsOnDevice: true
+                        )
+                    case .rideDetailPostcard:
+                        break
+                    }
+                },
+                onCancel: {
+                    pendingHealthKitConsent = nil
+                }
+            )
+            .tvTheme(theme)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
         #if canImport(UIKit)
         .sheet(item: $shareItem) { item in
-            TimeLapseActivityShareSheet(items: [item.fileURL])
+            TimeLapseActivityShareSheet(items: [item.fileURL]) {
+                TraVerseShareTempStorage.cleanupExportedFile(at: item.fileURL)
+            }
         }
         #endif
     }
 
-    private func shareEraPostcard() {
-        // INVARIANT: Apple 5.1.3 strict share lock — ALWAYS build share postcard strictly from main.sqlite (shareSafeNonHealthKit) + PrivacyZone masking.
-        guard let shareTimeline = store.buildShareSafeTimeLapseTimelineForExport() else {
+    private func handleExportPostcardTap() {
+        if store.timeLapse.includeHealthKitVisualsOnDevice {
+            shareEraPostcard(includeHealthKitVisualsOnDevice: true)
+            return
+        }
+        if store.requiresHealthKitOptInForTimeLapseExport {
+            store.timeLapse.errorMessage = nil
+            pendingHealthKitConsent = .timeLapsePostcard
+            return
+        }
+        shareEraPostcard(includeHealthKitVisualsOnDevice: false)
+    }
+
+    private func handleStartVideoExportTap() {
+        if store.timeLapse.includeHealthKitVisualsOnDevice {
+            store.startTimeLapseVideoExport(
+                theme: theme,
+                includeHealthKitVisualsOnDevice: true
+            )
+            return
+        }
+        if store.requiresHealthKitOptInForTimeLapseExport {
+            store.timeLapse.errorMessage = nil
+            pendingHealthKitConsent = .timeLapseVideo
+            return
+        }
+        store.startTimeLapseVideoExport(
+            theme: theme,
+            includeHealthKitVisualsOnDevice: false
+        )
+    }
+
+    private func shareEraPostcard(includeHealthKitVisualsOnDevice: Bool = false) {
+        guard let shareTimeline = store.buildTimeLapseTimelineForExport(
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice
+        ) else {
+            if !includeHealthKitVisualsOnDevice && store.timeLapse.hasHealthKitData {
+                store.timeLapse.errorMessage = nil
+                pendingHealthKitConsent = .timeLapsePostcard
+                return
+            }
             store.timeLapse.errorMessage = "Нет поездок, доступных для открытки. Данные Apple Health не экспортируются."
             return
         }
@@ -1467,7 +1692,7 @@ public struct AtlasTimeLapseView: View {
         let renderer = ImageRenderer(content: content)
         renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
         renderer.scale = 2.0
-        let fileURL = FileManager.default.temporaryDirectory
+        let fileURL = TraVerseShareTempStorage.shareTempDirectory()
             .appendingPathComponent("traverse-timelapse-9x16.png")
 
         #if canImport(UIKit)

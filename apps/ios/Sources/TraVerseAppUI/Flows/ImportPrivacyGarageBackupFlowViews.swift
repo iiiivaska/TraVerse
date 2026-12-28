@@ -253,9 +253,14 @@ private struct MilestonePostcardShareItem: Identifiable {
 #if canImport(UIKit)
 private struct MilestonePostcardActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    var onComplete: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            onComplete?()
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
@@ -418,22 +423,21 @@ public struct DataMilestoneShareCardView: View {
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let activeZones = (store.onActivePrivacyZones?() ?? []).filter(\.active)
         let hasConfiguredZone = !activeZones.isEmpty
-        let effectiveZones = (hasConfiguredZone && isHideHomeEnabled) ? activeZones : []
+        let includeHk = store.includeHealthKitInMilestonePostcard
+        let effectiveHideHome = hasConfiguredZone && (isHideHomeEnabled || includeHk)
         // INVARIANT: Always rebuild MilestonePostcardSpec against live activeZones so Privacy Zone
         // edits/additions/deletions reflect immediately on both preview and exported 9:16 PNG.
         let spec: MilestonePostcardSpec = {
-            let liveSpec = TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
-                dashboard: store.territoryDashboard,
-                shareableHexIds: store.onShareableUnlockedHexIds?() ?? [],
-                activePrivacyZones: effectiveZones,
-                hexCenterResolver: store.onResolveH3Center ?? { _ in nil },
-                neighborsOf: store.onResolveH3Neighbors ?? { [$0] }
+            let liveSpec = store.buildLiveMilestonePostcardSpec(
+                includeHealthKitVisualsOnDevice: includeHk,
+                maskPrivacyZones: effectiveHideHome
             )
-            if liveSpec.dots.isEmpty,
+            if !includeHk,
+               liveSpec.dots.isEmpty,
                let cached = store.milestonePostcardSpec,
                !cached.dots.isEmpty,
-               cached.showPrivacyZoneChip == (hasConfiguredZone && isHideHomeEnabled),
-               cached.privacyRadiusMeters == (hasConfiguredZone && isHideHomeEnabled ? activeZones.map { Int($0.radiusMeters.rounded()) }.max() : nil) {
+               cached.showPrivacyZoneChip == effectiveHideHome,
+               cached.privacyRadiusMeters == (effectiveHideHome ? activeZones.map { Int($0.radiusMeters.rounded()) }.max() : nil) {
                 return cached
             }
             return liveSpec
@@ -503,14 +507,39 @@ public struct DataMilestoneShareCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 if hasConfiguredZone {
-                    Toggle("", isOn: $isHideHomeEnabled)
-                        .labelsHidden()
-                        .tint(theme.colors.accentPrimary)
-                        .accessibilityLabel(spec.privacyStatusLabelRu)
+                    Toggle("", isOn: Binding(
+                        get: { effectiveHideHome },
+                        set: { isHideHomeEnabled = $0 }
+                    ))
+                    .labelsHidden()
+                    .tint(theme.colors.accentPrimary)
+                    .disabled(includeHk)
+                    .accessibilityLabel(spec.privacyStatusLabelRu)
                 }
             }
             .padding(theme.metrics.spacingLg)
             .background(theme.colors.surfaceCard, in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous))
+
+            if store.hasHealthKitHexesForMilestonePostcard {
+                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                    HStack(spacing: theme.metrics.spacingMd) {
+                        Text(HealthKitVisualExportCopy.optInToggleLabelRu)
+                            .tvTextStyle(theme.typography.bodyPrimary)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Toggle("", isOn: $store.includeHealthKitInMilestonePostcard)
+                            .labelsHidden()
+                            .tint(theme.colors.accentPrimary)
+                            .accessibilityLabel(HealthKitVisualExportCopy.optInToggleLabelRu)
+                    }
+                    Text(HealthKitVisualExportCopy.honestHelperCaptionRu)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(theme.metrics.spacingLg)
+                .background(theme.colors.surfaceCard, in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous))
+            }
 
             if let errorMessage = store.milestoneShareErrorMessage {
                 TvToast(message: errorMessage, tone: .error)
@@ -530,7 +559,9 @@ public struct DataMilestoneShareCardView: View {
         }
         #if canImport(UIKit)
         .sheet(item: $shareItem) { item in
-            MilestonePostcardActivityShareSheet(items: [item.fileURL])
+            MilestonePostcardActivityShareSheet(items: [item.fileURL]) {
+                TraVerseShareTempStorage.cleanupExportedFile(at: item.fileURL)
+            }
         }
         #endif
     }
@@ -545,7 +576,7 @@ public struct DataMilestoneShareCardView: View {
         renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
         renderer.scale = 2.0
 
-        let fileURL = FileManager.default.temporaryDirectory
+        let fileURL = TraVerseShareTempStorage.shareTempDirectory()
             .appendingPathComponent("traverse-milestone-9x16.png")
 
         #if canImport(UIKit)

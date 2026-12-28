@@ -14,6 +14,37 @@ import UIKit
 import MapLibre
 #endif
 
+// MARK: - Ephemeral On-Device Share Storage (Caches/TraVerseShareTemp/, Excluded from iCloud Backup)
+
+public enum TraVerseShareTempStorage {
+    public static let directoryName = "TraVerseShareTemp"
+
+    /// Returns `Caches/TraVerseShareTemp/` (excluded from iCloud Backup, never in Documents),
+    /// falling back to `temporaryDirectory/TraVerseShareTemp/` when Caches is unavailable.
+    public static func shareTempDirectory(fileManager: FileManager = .default) -> URL {
+        let baseDir = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? fileManager.temporaryDirectory
+        let dir = baseDir.appendingPathComponent(directoryName, isDirectory: true)
+        if !fileManager.fileExists(atPath: dir.path) {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        var mutableDir = dir
+        try? mutableDir.setResourceValues(resourceValues)
+        return dir
+    }
+
+    /// Removes an exported temporary visual file if it lives inside `TraVerseShareTemp`.
+    public static func cleanupExportedFile(at url: URL?, fileManager: FileManager = .default) {
+        guard let url else { return }
+        let standardized = url.standardizedFileURL.path
+        let tempRoot = shareTempDirectory(fileManager: fileManager).standardizedFileURL.path
+        guard standardized.hasPrefix(tempRoot + "/") else { return }
+        try? fileManager.removeItem(at: url)
+    }
+}
+
 // MARK: - v2.2 Time-Lapse 9:16 MP4 Video Export State & Models (Mirror of KMP AtlasTimeLapseViewModel 2.2)
 
 public enum TimeLapseVideoExportState: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
@@ -348,10 +379,14 @@ public enum TimeLapseVideoExportPlanner {
         privacyTrimSeed: UInt64 = UInt64.random(in: 1...UInt64.max),
         resolution: TimeLapseVideoResolutionPreset = .hd1080p,
         totalRideableHexCount: Int? = nil,
-        cityNameRu: String = "Москва"
+        cityNameRu: String = "Москва",
+        includeHealthKitVisualsOnDevice: Bool = false
     ) -> TimeLapseVideoExportPlanResult {
-        // INVARIANT: Apple 5.1.3 — external 9:16 MP4 export strictly rejects HealthKit-only data before encoder init.
-        let eligibleHexes = shareSafeUnlockedHexes.filter(\.isSocialAndBackupEligible)
+        // INVARIANT: Apple 5.1.3 — external 9:16 MP4 export rejects HealthKit-only data by default unless
+        // includeHealthKitVisualsOnDevice == true after explicit user opt-in (100% on-device, zero biometrics, PrivacyZone mandatory).
+        let eligibleHexes = includeHealthKitVisualsOnDevice
+            ? shareSafeUnlockedHexes
+            : shareSafeUnlockedHexes.filter(\.isSocialAndBackupEligible)
         let preFilteredHkCount = shareSafeUnlockedHexes.count - eligibleHexes.count
         guard !eligibleHexes.isEmpty else {
             return .rejected(
@@ -366,14 +401,15 @@ public enum TimeLapseVideoExportPlanner {
             AtlasTimeLapseEngine.buildTimeline(
                 unlockedHexes: eligibleHexes,
                 rideSummaries: rideSummaries,
-                scope: .shareSafeNonHealthKit,
+                scope: includeHealthKitVisualsOnDevice ? .personalAllSources : .shareSafeNonHealthKit,
                 periodFilter: periodFilter,
                 nowEpochMs: nowEpochMs,
                 activePrivacyZones: activeZones,
                 maskPrivacyZones: true,
                 hexCenterResolver: escapingResolver,
                 privacyTrimSeed: privacyTrimSeed,
-                forExternalShare: true
+                forExternalShare: true,
+                allowOnDeviceHealthVisualExport: includeHealthKitVisualsOnDevice
             )
         }
         let totalExcludedHk = preFilteredHkCount + timeline.excludedHealthKitHexCount
@@ -661,7 +697,7 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
         baseMapImage: CGImage?,
         gazetteerEntries: [GazetteerEntry] = [],
         nativeCore: (any NativeCoreBridging)? = nil,
-        outputDirectory: URL = FileManager.default.temporaryDirectory,
+        outputDirectory: URL = TraVerseShareTempStorage.shareTempDirectory(),
         onProgressPercent: @escaping @Sendable (Int) -> Void = { _ in }
     ) async throws -> URL {
         let uuid = UUID().uuidString.lowercased()

@@ -162,6 +162,7 @@ public sealed interface AtlasTimeLapseIntent {
 
     public data class StartVideoExport(
         val resolutionPreset: TimeLapseVideoResolution = TimeLapseVideoResolution.HD_1080P,
+        val allowOnDeviceHealthVisualExport: Boolean = false,
     ) : AtlasTimeLapseIntent
 
     public data object CancelVideoExport : AtlasTimeLapseIntent
@@ -233,7 +234,10 @@ public class AtlasTimeLapseViewModel(
             is AtlasTimeLapseIntent.SetScope -> setScope(intent.scope)
             is AtlasTimeLapseIntent.SetPeriodFilter -> setPeriodFilter(intent.filter)
             AtlasTimeLapseIntent.PrepareShareSnapshot -> prepareShareSnapshot()
-            is AtlasTimeLapseIntent.StartVideoExport -> startVideoExport(intent.resolutionPreset)
+            is AtlasTimeLapseIntent.StartVideoExport -> startVideoExport(
+                resolutionPreset = intent.resolutionPreset,
+                allowOnDeviceHealthVisualExport = intent.allowOnDeviceHealthVisualExport,
+            )
             AtlasTimeLapseIntent.CancelVideoExport -> cancelVideoExport()
             AtlasTimeLapseIntent.Dispose -> dispose()
         }
@@ -605,7 +609,10 @@ public class AtlasTimeLapseViewModel(
         )
     }
 
-    private fun startVideoExport(resolutionPreset: TimeLapseVideoResolution) {
+    private fun startVideoExport(
+        resolutionPreset: TimeLapseVideoResolution,
+        allowOnDeviceHealthVisualExport: Boolean = false,
+    ) {
         stopPlayback()
         val previousJob = videoExportJob
         previousJob?.cancel()
@@ -643,8 +650,13 @@ public class AtlasTimeLapseViewModel(
                     return@launch
                 }
 
-                // INVARIANT: Apple 5.1.3 — read strictly share-safe non-HealthKit hexes for external 9:16 MP4 export.
-                val shareSafeHexes = storagePort.getShareSafeUnlockedHexes()
+                // INVARIANT: Apple 5.1.3 — read share-safe non-HealthKit hexes by default; only include live personal
+                // hexes for 100% on-device visual rendering when allowOnDeviceHealthVisualExport == true after explicit user opt-in.
+                val sourceHexes = if (allowOnDeviceHealthVisualExport) {
+                    storagePort.getLiveUnlockedHexes()
+                } else {
+                    storagePort.getShareSafeUnlockedHexes()
+                }
                 val summaries = storagePort.getAllRideSummaries()
                 val privacyZones = storagePort.getAllPrivacyZones()
                 val regionPacks = storagePort.getAllRegionPacks()
@@ -652,9 +664,9 @@ public class AtlasTimeLapseViewModel(
 
                 val minEpochMs = computePeriodCutoffMs(activeFilter)
                 val filteredHexes = if (minEpochMs == null) {
-                    shareSafeHexes
+                    sourceHexes
                 } else {
-                    shareSafeHexes.filterTo(LinkedHashSet()) { it.firstUnlockedAtMs >= minEpochMs }
+                    sourceHexes.filterTo(LinkedHashSet()) { it.firstUnlockedAtMs >= minEpochMs }
                 }
                 val filteredSummaries = if (minEpochMs == null) {
                     summaries
@@ -675,6 +687,7 @@ public class AtlasTimeLapseViewModel(
                     totalRideableHexCount = activePack?.totalRideableHexCount?.takeIf { it > 0L },
                     cityNameRu = activePack?.name,
                     periodLabelRu = periodFilterLabelRu(activeFilter),
+                    allowOnDeviceHealthVisualExport = allowOnDeviceHealthVisualExport,
                 )
                 ensureActive()
                 if (exportGen != videoExportGeneration) return@launch

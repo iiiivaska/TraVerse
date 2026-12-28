@@ -145,3 +145,20 @@ flowchart TD
 
 - **Positive**: Eliminates silent GPS loss (`T-1`), fully complies with Apple 5.1.3(i)–(ii) without sacrificing user data recovery (`D-47 A` `v1.0` manual `.zip` backup), removes all Garmin FIT SDK / `Profile.xlsx` legal exposure, defends C++ parsers via CI fuzzing, and closes geometric home-address leakage.
 - **Trade-offs Accepted**: Dual SQLite databases (`main.sqlite` + `hk.sqlite`) add slight query/rebuild coordination in `packages/storage`, cleanly encapsulated behind `StoragePort` and verified by the CI full-rebuild equivalence test. Clean-room C++20 FIT parsing requires comprehensive fixture coverage (Garmin/Wahoo/Hammerhead/Zwift/Strava test corpus + fuzzing) during Walking Skeleton.
+
+---
+
+## 5. Addendum (`2026-12-28`, Founder Decision Item 62 — Option B): Apple Health On-Device Visual Export Boundary
+
+To serve Apple Watch / Apple Health cyclists without weakening any `Apple 5.1.3(i)–(ii)` boundary, we codify a strict separation between **prohibited storage/raw-data/third-party disclosure** and **explicit user-initiated, privacy-masked, zero-biometric on-device visual rendering**:
+
+1. **Unchanged Hard Red Lines (Fail-Closed)**:
+   - `Application Support/TraVerseHealthKit/hk.sqlite` remains physically isolated with directory-level `URLResourceValues.isExcludedFromBackup = true` (zero iCloud Backup).
+   - Manual `.zip` Atlas Backup strictly excludes `hk.sqlite` (0 bytes of HK data).
+   - `main.sqlite` (`rides`, `saved_routes`, share-safe `unlocked_hexes`) stays 100% HK-free (`repeatRideAsRoute` remains blocked for `APPLE_HEALTHKIT`).
+   - Raw `.gpx` export of `APPLE_HEALTHKIT` rides remains strictly blocked (prevents raw workout GPS/timestamps from entering iCloud Drive).
+   - Sentry EU, RevenueCat, analytics, crash logs, and `Redactor` remain 100% HK-free.
+   - All export planners (`TimeLapseVideoExportPlanner`, `AtlasTimeLapseEngine`, `TraVerseUiStore`, `RideDetailView`) remain **fail-closed by default** (`includeHealthKitVisualsOnDevice == false` / `allowOnDeviceHealthVisualExport == false`).
+2. **Permitted Explicit Opt-In On-Device Visual Export**:
+   - Only after an explicit per-session user opt-in (toggle **«Включить поездки из Apple Health»** or confirmation sheet disclosing local-only rendering, zero biometrics, and Privacy Zone masking), iOS may render a `9:16` Postcard PNG (Time-Lapse, Ride Detail, or Territory Milestone) or `9:16` Time-Lapse MP4 locally on-device.
+   - Every opted-in visual export MUST enforce: **0 network requests**, **0 third-party SDKs**, **0 biometrics or HealthKit workout identifiers**, **mandatory `Privacy Zone` masking** (including post-mask Web-Mercator camera framing and compositor clipping regardless of local preview toggles), ephemeral output strictly inside `Caches/TraVerseShareTemp/` (`isExcludedFromBackup = true`, never `Documents`/iCloud) deleted immediately on `UIActivityViewController` completion, and honest `NSHealthShareUsageDescription` + App Review Notes (`docs/product/gtm/store-readiness-v1.md` §4.1).

@@ -181,9 +181,15 @@ object AtlasTimeLapseEngine {
         hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
         privacyTrimSeed: Long = 0L,
         forExternalShare: Boolean = false,
+        allowOnDeviceHealthVisualExport: Boolean = false,
     ): AtlasTimeLapseTimeline {
-        // INVARIANT: Apple 5.1.3 & ADR-003 §2.5 — external share ALWAYS enforces SHARE_SAFE_NON_HEALTHKIT + PrivacyZone masking.
-        val effectiveScope = if (forExternalShare) TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT else scope
+        // INVARIANT: Apple 5.1.3 & ADR-003 §2.5 — external share ALWAYS enforces PrivacyZone masking, and rejects HealthKit
+        // unless allowOnDeviceHealthVisualExport == true after explicit user opt-in for on-device visual export (zero biometrics).
+        val effectiveScope = if (forExternalShare && !allowOnDeviceHealthVisualExport) {
+            TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT
+        } else {
+            scope
+        }
         val effectiveMaskPrivacy = maskPrivacyZones || forExternalShare
 
         val activeZones = if (effectiveMaskPrivacy) {

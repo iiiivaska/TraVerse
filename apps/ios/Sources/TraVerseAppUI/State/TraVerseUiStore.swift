@@ -58,6 +58,7 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var rideHistory: RideHistoryUiSnapshot = .previewDefault
     @Published public var rideDetail: RideDetailUiSnapshot = .empty
     @Published public var milestonePostcardSpec: MilestonePostcardSpec?
+    @Published public var includeHealthKitInMilestonePostcard: Bool = false
     @Published public var milestoneShareStatusMessage: String?
     @Published public var milestoneShareErrorMessage: String?
 
@@ -5270,6 +5271,8 @@ public final class TraVerseUiStore: ObservableObject {
         // INVARIANT: Personal Time-Lapse ALWAYS opens in .personalAllSources + .allTime so neither HK nor global history opens trapped in a stale empty filter.
         timeLapse.scope = .personalAllSources
         timeLapse.periodFilter = .allTime
+        // INVARIANT: Apple 5.1.3 Option B — HealthKit on-device visual export opt-in resets to OFF on every session.
+        timeLapse.includeHealthKitVisualsOnDevice = false
         timeLapse.errorMessage = nil
         timeLapse.statusMessage = nil
         // INVARIANT: Never reuse a Frame-1 summary preview stub (isLoading == true or track == nil) as a hydrated focused ride,
@@ -5514,6 +5517,24 @@ public final class TraVerseUiStore: ObservableObject {
         rebuildTimeLapseTimeline(reduceMotion: reduceMotion, autoStartIfAllowed: false)
     }
 
+    public func setTimeLapseIncludeHealthKitVisualsOnDevice(_ enabled: Bool) {
+        timeLapse.includeHealthKitVisualsOnDevice = enabled
+        if enabled {
+            timeLapse.errorMessage = nil
+        }
+    }
+
+    public var requiresHealthKitOptInForTimeLapseExport: Bool {
+        guard !timeLapse.includeHealthKitVisualsOnDevice, timeLapse.hasHealthKitData else { return false }
+        let cutoffMs = timeLapse.periodFilter.cutoffEpochMs(nowEpochMs: voiceClockEpochMs())
+        let hasShareSafeInPeriod = cachedShareSafeHexTimeline.contains { item in
+            guard item.isSocialAndBackupEligible else { return false }
+            if let cutoffMs, item.unlockedAtMs > 0, item.unlockedAtMs < cutoffMs { return false }
+            return true
+        }
+        return !hasShareSafeInPeriod
+    }
+
     public func scrubTimeLapse(progress: Double) {
         stopTimeLapsePlayback()
         guard let kf = timeLapse.timeline.keyframeAtProgress(progress) else { return }
@@ -5550,7 +5571,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func startTimeLapseVideoExport(
         theme: TvTheme,
-        resolution: TimeLapseVideoResolutionPreset = .hd1080p
+        resolution: TimeLapseVideoResolutionPreset = .hd1080p,
+        includeHealthKitVisualsOnDevice: Bool = false
     ) {
         guard !timeLapse.videoExportState.isInProgress else { return }
         stopTimeLapsePlayback()
@@ -5566,15 +5588,20 @@ public final class TraVerseUiStore: ObservableObject {
             packId: atlasMap.activePackName,
             fallback: atlasMap.locationTitle
         )
+        let sourceHexes = includeHealthKitVisualsOnDevice
+            ? (!cachedPersonalHexTimeline.isEmpty ? cachedPersonalHexTimeline : cachedShareSafeHexTimeline)
+            : cachedShareSafeHexTimeline
         let planResult = TimeLapseVideoExportPlanner.buildPlan(
-            shareSafeUnlockedHexes: cachedShareSafeHexTimeline,
+            shareSafeUnlockedHexes: sourceHexes,
             rideSummaries: rideHistory.allSummaries,
             activePrivacyZones: activeZones,
             periodFilter: timeLapse.periodFilter,
+            nowEpochMs: voiceClockEpochMs(),
             hexCenterResolver: centerResolver,
             resolution: resolution,
             totalRideableHexCount: activeRegionPackTotalHexCount,
-            cityNameRu: cityName
+            cityNameRu: cityName,
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice
         )
 
         let plan: TimeLapseVideoExportPlan
@@ -5696,20 +5723,34 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
-    // INVARIANT: Apple 5.1.3 strict share lock — ALWAYS reads cachedShareSafeHexTimeline (main.sqlite ONLY) + enforces PrivacyZone masking.
+    // INVARIANT: Apple 5.1.3 strict share lock — default path ALWAYS reads cachedShareSafeHexTimeline (main.sqlite ONLY) + enforces PrivacyZone masking.
     public func buildShareSafeTimeLapseTimelineForExport() -> AtlasTimeLapseTimeline? {
+        buildTimeLapseTimelineForExport(includeHealthKitVisualsOnDevice: false)
+    }
+
+    // INVARIANT: Apple 5.1.3 Option B — personal HK hexes are allowed ONLY when includeHealthKitVisualsOnDevice == true
+    // after explicit user opt-in, with mandatory PrivacyZone masking and 100% on-device rendering (zero biometrics).
+    public func buildTimeLapseTimelineForExport(
+        includeHealthKitVisualsOnDevice: Bool = false
+    ) -> AtlasTimeLapseTimeline? {
         let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
-        let shareSafeTimeline = AtlasTimeLapseEngine.buildTimeline(
-            unlockedHexes: cachedShareSafeHexTimeline,
+        let sourceHexes = includeHealthKitVisualsOnDevice
+            ? (!cachedPersonalHexTimeline.isEmpty ? cachedPersonalHexTimeline : cachedShareSafeHexTimeline)
+            : cachedShareSafeHexTimeline
+        let timeline = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes: sourceHexes,
             rideSummaries: rideHistory.allSummaries,
-            scope: .shareSafeNonHealthKit,
+            scope: includeHealthKitVisualsOnDevice ? .personalAllSources : .shareSafeNonHealthKit,
+            periodFilter: timeLapse.periodFilter,
+            nowEpochMs: voiceClockEpochMs(),
             activePrivacyZones: activeZones,
             maskPrivacyZones: true,
             hexCenterResolver: onResolveH3Center,
             privacyTrimSeed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970 * 1_000.0)),
-            forExternalShare: true
+            forExternalShare: true,
+            allowOnDeviceHealthVisualExport: includeHealthKitVisualsOnDevice
         )
-        return shareSafeTimeline.isEmpty ? nil : shareSafeTimeline
+        return timeline.isEmpty ? nil : timeline
     }
 
     private func rebuildTimeLapseTimeline(reduceMotion: Bool, autoStartIfAllowed: Bool) {
@@ -5822,9 +5863,15 @@ public final class TraVerseUiStore: ObservableObject {
         appGraph?.bikeGarage.recalculateMileage()
     }
 
-    public func refreshTerritoryDashboard() {
-        // INVARIANT: Apple 5.1.3 — strictly use shareable (non-APPLE_HEALTHKIT) hexes from main.sqlite.
-        let shareableIds = onShareableUnlockedHexIds?() ?? []
+    public var hasHealthKitHexesForMilestonePostcard: Bool {
+        if let allIds = onUnlockedHexIds?(), let shareIds = onShareableUnlockedHexIds?(),
+           !allIds.subtracting(shareIds).isEmpty {
+            return true
+        }
+        return rideHistory.allSummaries.contains { $0.provenance.sourceProvider.isHealthKit }
+    }
+
+    private func evaluateTerritoryDashboardSnapshot(forHexIds hexIds: Set<UInt64>) -> TerritoryDashboardSnapshot {
         let regionName = atlasMap.activePackName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? atlasMap.locationTitle
             : atlasMap.activePackName
@@ -5853,7 +5900,7 @@ public final class TraVerseUiStore: ObservableObject {
             let packProgress = TerritoryMilestoneEvaluator.buildRegionPackExplorationProgress(
                 installedPacks: installedPacks,
                 activePackId: activePackId,
-                shareableHexIds: shareableIds,
+                shareableHexIds: hexIds,
                 countInPackHexIndex: { [weak self] packId, ids in
                     self?.onCountHexesInPack?(packId, ids)
                 },
@@ -5861,21 +5908,20 @@ public final class TraVerseUiStore: ObservableObject {
                     self?.onResolveH3Center?(cellId)
                 }
             )
-            territoryDashboard = TerritoryMilestoneEvaluator.evaluateDashboard(
-                shareableHexIds: shareableIds,
+            return TerritoryMilestoneEvaluator.evaluateDashboard(
+                shareableHexIds: hexIds,
                 regionName: regionName,
                 activePackTotalRideableHexCount: totalRideable,
                 regionPacks: packProgress,
                 completedQuestsCount: completedQuests,
                 neighborsOf: neighborsProvider
             )
-            return
         }
 
         let activeInPackCount: Int?
         let exploredPacks: Int
         if let bbox = onActivePackBBox?(), let centerResolver = onResolveH3Center {
-            let matched = shareableIds.reduce(into: 0) { count, cellId in
+            let matched = hexIds.reduce(into: 0) { count, cellId in
                 guard let center = centerResolver(cellId) else { return }
                 if center.lonDeg >= bbox.minLon, center.lonDeg <= bbox.maxLon,
                    center.latDeg >= bbox.minLat, center.latDeg <= bbox.maxLat {
@@ -5886,11 +5932,11 @@ public final class TraVerseUiStore: ObservableObject {
             exploredPacks = matched > 0 ? 1 : 0
         } else {
             activeInPackCount = nil
-            exploredPacks = shareableIds.isEmpty ? 0 : 1
+            exploredPacks = hexIds.isEmpty ? 0 : 1
         }
 
-        territoryDashboard = TerritoryMilestoneEvaluator.evaluateDashboard(
-            shareableHexIds: shareableIds,
+        return TerritoryMilestoneEvaluator.evaluateDashboard(
+            shareableHexIds: hexIds,
             regionName: regionName,
             activePackTotalRideableHexCount: totalRideable,
             activePackUnlockedShareableHexCount: activeInPackCount,
@@ -5900,18 +5946,47 @@ public final class TraVerseUiStore: ObservableObject {
         )
     }
 
-    @discardableResult
-    public func prepareMilestonePostcard() -> MilestonePostcardSpec {
+    public func refreshTerritoryDashboard() {
+        // INVARIANT: Apple 5.1.3 — strictly use shareable (non-APPLE_HEALTHKIT) hexes from main.sqlite.
         let shareableIds = onShareableUnlockedHexIds?() ?? []
-        let zones = onActivePrivacyZones?() ?? []
+        territoryDashboard = evaluateTerritoryDashboardSnapshot(forHexIds: shareableIds)
+    }
+
+    public func buildLiveMilestonePostcardSpec(
+        includeHealthKitVisualsOnDevice: Bool = false,
+        maskPrivacyZones: Bool = true
+    ) -> MilestonePostcardSpec {
+        let hexIds: Set<UInt64>
+        let effectiveDashboard: TerritoryDashboardSnapshot
+        if includeHealthKitVisualsOnDevice {
+            let personalIds = onUnlockedHexIds?() ?? onShareableUnlockedHexIds?() ?? []
+            hexIds = personalIds
+            effectiveDashboard = evaluateTerritoryDashboardSnapshot(forHexIds: personalIds)
+        } else {
+            hexIds = onShareableUnlockedHexIds?() ?? []
+            effectiveDashboard = territoryDashboard
+        }
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        // INVARIANT: Apple 5.1.3 Option B — Privacy Zone masking is ALWAYS forced when HealthKit hexes are included.
+        let effectiveZones = (maskPrivacyZones || includeHealthKitVisualsOnDevice) ? activeZones : []
         let centerResolver = onResolveH3Center ?? { _ in nil }
         let neighborsProvider = onResolveH3Neighbors ?? { [$0] }
-        let spec = TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
-            dashboard: territoryDashboard,
-            shareableHexIds: shareableIds,
-            activePrivacyZones: zones,
+        return TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
+            dashboard: effectiveDashboard,
+            shareableHexIds: hexIds,
+            activePrivacyZones: effectiveZones,
             hexCenterResolver: centerResolver,
             neighborsOf: neighborsProvider
+        )
+    }
+
+    @discardableResult
+    public func prepareMilestonePostcard(
+        includeHealthKitVisualsOnDevice: Bool = false
+    ) -> MilestonePostcardSpec {
+        let spec = buildLiveMilestonePostcardSpec(
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice,
+            maskPrivacyZones: true
         )
         milestonePostcardSpec = spec
         return spec
@@ -5920,8 +5995,9 @@ public final class TraVerseUiStore: ObservableObject {
     public func openMilestonePostcard() {
         milestoneShareStatusMessage = nil
         milestoneShareErrorMessage = nil
+        includeHealthKitInMilestonePostcard = false
         refreshTerritoryDashboard()
-        _ = prepareMilestonePostcard()
+        _ = prepareMilestonePostcard(includeHealthKitVisualsOnDevice: false)
         navigate(to: .dataMilestoneShareCard)
     }
 
@@ -6418,13 +6494,18 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
-    public func prepareMaskedSegmentsForExternalRideExport() -> [PersistedTrackSegment]? {
+    public func prepareMaskedSegmentsForExternalRideExport(
+        includeHealthKitVisualsOnDevice: Bool = false
+    ) -> [PersistedTrackSegment]? {
         guard let ride = rideDetail.ride else {
             rideDetail.errorMessage = "Сначала загрузите заезд для экспорта."
             return nil
         }
-        // INVARIANT: Apple 5.1.3(i) hard lock — APPLE_HEALTHKIT rides must NEVER export 9:16 postcards or .gpx files.
-        if ride.provenance.sourceProvider.isHealthKit || !ride.isExternalShareAllowed {
+        // INVARIANT: Apple 5.1.3(i) — default external share & raw .gpx export strictly reject APPLE_HEALTHKIT rides.
+        // Only explicit opt-in on-device visual postcard rendering (includeHealthKitVisualsOnDevice == true) is allowed,
+        // with mandatory PrivacyZone masking and zero biometrics.
+        let isHealthKitAllowedOnDevice = includeHealthKitVisualsOnDevice && ride.provenance.sourceProvider.isHealthKit
+        if !isHealthKitAllowedOnDevice && (ride.provenance.sourceProvider.isHealthKit || !ride.isExternalShareAllowed) {
             rideDetail.isExternalShareAllowed = false
             rideDetail.shareBlockedReason = RideDetailUiSnapshot.healthKitShareBlockedMessageRu
             rideDetail.errorMessage = RideDetailUiSnapshot.healthKitShareBlockedMessageRu
@@ -6445,8 +6526,9 @@ public final class TraVerseUiStore: ObservableObject {
         rideDetail.errorMessage = nil
         rideDetail.statusMessage = nil
 
+        // INVARIANT: Apple 5.1.3(ii) — raw .gpx export of APPLE_HEALTHKIT rides MUST stay strictly blocked.
         guard let ride = rideDetail.ride,
-              let maskedSegments = prepareMaskedSegmentsForExternalRideExport() else {
+              let maskedSegments = prepareMaskedSegmentsForExternalRideExport(includeHealthKitVisualsOnDevice: false) else {
             return nil
         }
         let nonEmptyPoints = maskedSegments.flatMap(\.points)

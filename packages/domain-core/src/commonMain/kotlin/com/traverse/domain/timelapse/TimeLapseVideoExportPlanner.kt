@@ -166,9 +166,15 @@ object TimeLapseVideoExportPlanner {
         totalRideableHexCount: Long? = null,
         cityNameRu: String? = null,
         periodLabelRu: String? = null,
+        allowOnDeviceHealthVisualExport: Boolean = false,
     ): TimeLapseVideoExportPlanResult {
-        // INVARIANT: Apple 5.1.3 — external 9:16 MP4 video export strictly rejects HealthKit-only data.
-        val eligibleHexes = shareSafeUnlockedHexes.filter { it.isSocialAndBackupEligible }
+        // INVARIANT: Apple 5.1.3 — external 9:16 MP4 video export rejects HealthKit-only data by default unless
+        // allowOnDeviceHealthVisualExport == true after explicit user opt-in (100% on-device, zero biometrics, PrivacyZone mandatory).
+        val eligibleHexes = if (allowOnDeviceHealthVisualExport) {
+            shareSafeUnlockedHexes.toList()
+        } else {
+            shareSafeUnlockedHexes.filter { it.isSocialAndBackupEligible }
+        }
         val preFilteredHkHexCount = shareSafeUnlockedHexes.size - eligibleHexes.size
         if (eligibleHexes.isEmpty()) {
             return TimeLapseVideoExportPlanResult.Rejected(
@@ -199,12 +205,17 @@ object TimeLapseVideoExportPlanner {
         val timeline = AtlasTimeLapseEngine.buildTimeline(
             unlockedHexes = eligibleHexes,
             rideSummaries = rideSummaries,
-            scope = TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT,
+            scope = if (allowOnDeviceHealthVisualExport) {
+                TimeLapseScope.PERSONAL_ALL_SOURCES
+            } else {
+                TimeLapseScope.SHARE_SAFE_NON_HEALTHKIT
+            },
             activePrivacyZones = activeZones,
             maskPrivacyZones = true,
             hexCenterResolver = hexCenterResolver,
             privacyTrimSeed = privacyTrimSeed,
             forExternalShare = true,
+            allowOnDeviceHealthVisualExport = allowOnDeviceHealthVisualExport,
         )
 
         val totalExcludedHk = preFilteredHkHexCount + timeline.excludedHealthKitHexCount
