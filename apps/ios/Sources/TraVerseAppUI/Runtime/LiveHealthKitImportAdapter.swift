@@ -141,6 +141,15 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
         return HealthKitImportResult(importedRideCount: rides, unlockedHexCount: opened)
     }
 
+    // INVARIANT: CoreLocation reports negative verticalAccuracy when altitude is invalid (often 0.0m);
+    // return .nan so buildTrackSegments omits altitudeMeters and RideDetail falls back to RegionPackDemProvider.
+    public static func sanitizedAltitudeMeters(altitude: Double, verticalAccuracy: Double) -> Float {
+        guard verticalAccuracy.isFinite, verticalAccuracy >= 0.0, altitude.isFinite else {
+            return .nan
+        }
+        return Float(altitude)
+    }
+
     private static func encodeTrackPoint(_ p: NativeTrackPoint) -> [String: Any] {
         var obj: [String: Any] = [
             "latDeg": p.lat,
@@ -252,7 +261,10 @@ public struct HealthKitCyclingStore: CyclingWorkoutReading {
                     timestampMs: Int64(location.timestamp.timeIntervalSince1970 * 1000),
                     lat: location.coordinate.latitude,
                     lon: location.coordinate.longitude,
-                    altitude: Float(location.altitude),
+                    altitude: LiveHealthKitImportAdapter.sanitizedAltitudeMeters(
+                        altitude: location.altitude,
+                        verticalAccuracy: location.verticalAccuracy
+                    ),
                     accuracy: Float(max(0, location.horizontalAccuracy)),
                     speed: location.speed >= 0 ? Float(location.speed) : .nan,
                     segment: UInt32(index)

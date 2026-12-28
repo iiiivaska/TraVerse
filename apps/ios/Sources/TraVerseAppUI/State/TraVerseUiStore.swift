@@ -211,6 +211,7 @@ public final class TraVerseUiStore: ObservableObject {
     private var maintenanceUndoTask: Task<Void, Never>?
     private var lastMaintenanceUndoSnapshot: (bikeId: String, component: BikeMaintenanceFocus, previousOffset: Double)?
     private var timeLapseLoadTask: Task<Void, Never>?
+    private var timeLapseLoadGeneration: UInt64 = 0
     private var timeLapsePlaybackTask: Task<Void, Never>?
     private var timeLapseVideoExportTask: Task<Void, Never>?
     private var timeLapseVideoEncodingTask: Task<URL, Error>?
@@ -5273,11 +5274,16 @@ public final class TraVerseUiStore: ObservableObject {
         }
         timeLapse.errorMessage = nil
         timeLapse.statusMessage = nil
-        if let focusRideId, rideDetail.ride?.id == focusRideId {
-            timeLapseFocusRide = rideDetail.ride
+        // INVARIANT: Never reuse a Frame-1 summary preview stub (isLoading == true or track == nil) as a hydrated focused ride.
+        if let focusRideId,
+           !rideDetail.isLoading,
+           let detail = rideDetail.ride,
+           detail.id == focusRideId,
+           detail.track != nil {
+            timeLapseFocusRide = detail
             timeLapse.focusRideTitle = RideHistoryUiFormatter.formatRideTitle(
-                title: rideDetail.ride?.title,
-                startedAtMs: rideDetail.ride?.startedAtMs ?? 0
+                title: detail.title,
+                startedAtMs: detail.startedAtMs
             )
             timeLapse.focusTrackSegments = rideDetail.mapDisplaySegments.isEmpty
                 ? rideDetail.displaySegments
@@ -5291,12 +5297,12 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func loadAtlasTimeLapse(reduceMotion: Bool) {
+        timeLapseLoadGeneration &+= 1
+        let generation = timeLapseLoadGeneration
         timeLapseLoadTask?.cancel()
         stopTimeLapsePlayback()
         timeLapse.isLoading = true
         timeLapse.errorMessage = nil
-        // INVARIANT: Keep personal Time-Lapse in .personalAllSources on open/load (never stuck in .shareSafeNonHealthKit).
-        timeLapse.scope = .personalAllSources
 
         let zonesProviderBox = UncheckedSendableClosure(value: onActivePrivacyZones)
         let centerResolverBox = UncheckedSendableClosure(value: onResolveH3Center)
@@ -5309,13 +5315,18 @@ public final class TraVerseUiStore: ObservableObject {
         let needsSummaries = rideHistory.allSummaries.isEmpty
         let existingSummaries = rideHistory.allSummaries
         let existingShareableFallback = onShareableUnlockedHexIds
-        let currentPeriodFilter = timeLapse.periodFilter
-        let currentMaskEnabled = timeLapse.isMaskPrivacyZonesEnabled
+        let initialScope = timeLapse.scope
+        let initialPeriodFilter = timeLapse.periodFilter
+        let initialMaskEnabled = timeLapse.isMaskPrivacyZonesEnabled
         let nowMs = voiceClockEpochMs()
 
         timeLapseLoadTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.timeLapse.isLoading = false }
+            defer {
+                if self.timeLapseLoadGeneration == generation {
+                    self.timeLapse.isLoading = false
+                }
+            }
             do {
                 async let shareSafeTask: [PersistedTimedHexUnlock] = {
                     if let shareSafeLoader {
@@ -5337,7 +5348,7 @@ public final class TraVerseUiStore: ObservableObject {
                 }()
                 async let focusRideTask: PersistedRideDetail? = {
                     guard let focusRideId else { return nil }
-                    if let existingFocusRide, existingFocusRide.id == focusRideId {
+                    if let existingFocusRide, existingFocusRide.id == focusRideId, existingFocusRide.track != nil {
                         return existingFocusRide
                     }
                     return try? await detailLoader?(focusRideId)
@@ -5347,7 +5358,7 @@ public final class TraVerseUiStore: ObservableObject {
                 let personalHexes = (try await personalTask) ?? shareSafeHexes
                 let loadedSummaries = await summariesTask
                 let resolvedFocusRide = await focusRideTask
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.timeLapseLoadGeneration == generation else { return }
 
                 let allSummaries: [PersistedRideSummary]
                 if let loadedSummaries {
@@ -5366,15 +5377,21 @@ public final class TraVerseUiStore: ObservableObject {
                     || (resolvedFocusRide?.provenance.sourceProvider.isHealthKit == true)
                 let hasHkHexes = personalHexes.contains { !$0.isSocialAndBackupEligible }
                 self.timeLapse.hasHealthKitData = hasHkRides || hasHkHexes
-                self.timeLapse.scope = .personalAllSources
 
-                let existingFocusSegments = self.timeLapse.focusTrackSegments
+                // Capture live user selections in case user toggled scope/period/privacy while loaders were in flight.
+                let effectiveScope = self.timeLapse.scope
+                let effectivePeriodFilter = self.timeLapse.periodFilter
+                let effectiveMaskEnabled = self.timeLapse.isMaskPrivacyZonesEnabled
+                let sourceHexes = (effectiveScope == .shareSafeNonHealthKit) ? shareSafeHexes : personalHexes
+                let existingFocusSegments = (effectiveMaskEnabled == initialMaskEnabled) ? self.timeLapse.focusTrackSegments : []
+
                 let built = await Task.detached(priority: .userInitiated) { () -> (
                     zones: [PersistedPrivacyZone],
                     focusSegments: [PersistedTrackSegment],
                     timeline: AtlasTimeLapseTimeline
                 ) in
                     let activeZones = (zonesProviderBox.value?() ?? []).filter(\.active)
+                    let maskActive = effectiveMaskEnabled && !activeZones.isEmpty
                     let focusSegments: [PersistedTrackSegment]
                     if !existingFocusSegments.isEmpty {
                         focusSegments = existingFocusSegments
@@ -5382,24 +5399,26 @@ public final class TraVerseUiStore: ObservableObject {
                         let rawMasked = RideDetailTrackGeometry.computeDisplaySegments(
                             track: focusTrack,
                             activePrivacyZones: activeZones,
-                            maskPrivacyZones: currentMaskEnabled && !activeZones.isEmpty
+                            maskPrivacyZones: maskActive
                         )
                         focusSegments = RideDetailTrackGeometry.simplifyForMapDisplay(
                             rawMasked,
-                            maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices
+                            maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices,
+                            activePrivacyZones: activeZones,
+                            maskPrivacyZones: maskActive
                         )
                     } else {
                         focusSegments = []
                     }
                     let hasTrackVertices = focusSegments.contains { $0.points.count >= 2 }
                     let timeline = AtlasTimeLapseEngine.buildTimeline(
-                        unlockedHexes: personalHexes,
+                        unlockedHexes: sourceHexes,
                         rideSummaries: allSummaries,
-                        scope: .personalAllSources,
-                        periodFilter: currentPeriodFilter,
+                        scope: effectiveScope,
+                        periodFilter: effectivePeriodFilter,
                         nowEpochMs: nowMs,
                         activePrivacyZones: activeZones,
-                        maskPrivacyZones: currentMaskEnabled && !activeZones.isEmpty,
+                        maskPrivacyZones: maskActive,
                         hexCenterResolver: centerResolverBox.value,
                         privacyTrimSeed: 42,
                         forExternalShare: false,
@@ -5409,7 +5428,7 @@ public final class TraVerseUiStore: ObservableObject {
                     return (activeZones, focusSegments, timeline)
                 }.value
 
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.timeLapseLoadGeneration == generation else { return }
                 self.cachedTimeLapseActivePrivacyZones = built.zones
                 self.timeLapse.activePrivacyZoneCount = built.zones.count
                 self.timeLapse.activePrivacyRadiusMeters = built.zones.map { Int($0.radiusMeters.rounded()) }.max()
@@ -5418,11 +5437,25 @@ public final class TraVerseUiStore: ObservableObject {
                         title: resolvedFocusRide.title,
                         startedAtMs: resolvedFocusRide.startedAtMs
                     )
-                    self.timeLapse.focusTrackSegments = built.focusSegments
+                }
+
+                // If user changed scope/period/privacy while detached timeline build was running, honor live state cleanly.
+                if self.timeLapse.scope != effectiveScope
+                    || self.timeLapse.periodFilter != effectivePeriodFilter
+                    || self.timeLapse.isMaskPrivacyZonesEnabled != effectiveMaskEnabled {
+                    self.rebuildTimeLapseTimeline(reduceMotion: reduceMotion, autoStartIfAllowed: false)
+                    return
+                }
+
+                if resolvedFocusRide != nil {
+                    self.timeLapse.focusTrackSegments = built.timeline.isEmpty ? [] : built.focusSegments
                 }
                 self.timeLapse.timeline = built.timeline
                 self.timeLapse.currentKeyframeIndex = built.timeline.initialKeyframeIndex(reduceMotion: reduceMotion)
-                if built.timeline.shouldAutoPlayOnOpen(reduceMotion: reduceMotion) {
+                let userToggledDuringLoad = (self.timeLapse.scope != initialScope
+                    || self.timeLapse.periodFilter != initialPeriodFilter
+                    || self.timeLapse.isMaskPrivacyZonesEnabled != initialMaskEnabled)
+                if !userToggledDuringLoad && built.timeline.shouldAutoPlayOnOpen(reduceMotion: reduceMotion) {
                     self.startTimeLapsePlayback(reduceMotion: reduceMotion)
                 } else {
                     self.timeLapse.isPlaying = false
@@ -5430,6 +5463,7 @@ public final class TraVerseUiStore: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
+                guard self.timeLapseLoadGeneration == generation else { return }
                 self.timeLapse.errorMessage = "Не удалось загрузить историю для таймлапса."
             }
         }
@@ -5667,18 +5701,24 @@ public final class TraVerseUiStore: ObservableObject {
         let sourceHexes = (timeLapse.scope == .shareSafeNonHealthKit)
             ? cachedShareSafeHexTimeline
             : cachedPersonalHexTimeline
+        let maskActive = timeLapse.isMaskPrivacyZonesEnabled && !activeZones.isEmpty
+        var candidateFocusSegments: [PersistedTrackSegment] = []
         if let focusTrack = timeLapseFocusRide?.track {
             let masked = RideDetailTrackGeometry.computeDisplaySegments(
                 track: focusTrack,
                 activePrivacyZones: activeZones,
-                maskPrivacyZones: timeLapse.isMaskPrivacyZonesEnabled && !activeZones.isEmpty
+                maskPrivacyZones: maskActive
             )
-            timeLapse.focusTrackSegments = RideDetailTrackGeometry.simplifyForMapDisplay(
+            candidateFocusSegments = RideDetailTrackGeometry.simplifyForMapDisplay(
                 masked,
-                maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices
+                maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices,
+                activePrivacyZones: activeZones,
+                maskPrivacyZones: maskActive
             )
+        } else {
+            candidateFocusSegments = timeLapse.focusTrackSegments
         }
-        let hasTrackVertices = timeLapse.focusTrackSegments.contains { $0.points.count >= 2 }
+        let hasTrackVertices = candidateFocusSegments.contains { $0.points.count >= 2 }
         let timeline = AtlasTimeLapseEngine.buildTimeline(
             unlockedHexes: sourceHexes,
             rideSummaries: rideHistory.allSummaries,
@@ -5686,13 +5726,14 @@ public final class TraVerseUiStore: ObservableObject {
             periodFilter: timeLapse.periodFilter,
             nowEpochMs: voiceClockEpochMs(),
             activePrivacyZones: activeZones,
-            maskPrivacyZones: timeLapse.isMaskPrivacyZonesEnabled && !activeZones.isEmpty,
+            maskPrivacyZones: maskActive,
             hexCenterResolver: onResolveH3Center,
             privacyTrimSeed: 42,
             forExternalShare: false,
             focusRide: timeLapseFocusRide,
             hasFocusTrackVertices: hasTrackVertices
         )
+        timeLapse.focusTrackSegments = timeline.isEmpty ? [] : candidateFocusSegments
         timeLapse.timeline = timeline
         timeLapse.currentKeyframeIndex = timeline.initialKeyframeIndex(reduceMotion: reduceMotion)
         if autoStartIfAllowed && timeline.shouldAutoPlayOnOpen(reduceMotion: reduceMotion) {
@@ -6096,7 +6137,9 @@ public final class TraVerseUiStore: ObservableObject {
         )
         let mapDisplaySegments = RideDetailTrackGeometry.simplifyForMapDisplay(
             displaySegments,
-            maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices
+            maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices,
+            activePrivacyZones: activeZones,
+            maskPrivacyZones: maskOnPreview
         )
         let (scrubberEntries, scrubberTotalMeters) = buildRideDetailElevationScrubberEntries(from: displaySegments)
         return PreparedRideDetailPayload(
@@ -6128,7 +6171,9 @@ public final class TraVerseUiStore: ObservableObject {
         rideDetail.displaySegments = updatedSegments
         rideDetail.mapDisplaySegments = RideDetailTrackGeometry.simplifyForMapDisplay(
             updatedSegments,
-            maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices
+            maxVertices: RideDetailTrackGeometry.maxMapDisplayVertices,
+            activePrivacyZones: activeZones,
+            maskPrivacyZones: nextMask
         )
         rebuildRideDetailElevationScrubber(from: updatedSegments)
         rideDetail.elevationScrubFraction = nil

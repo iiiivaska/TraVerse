@@ -1457,10 +1457,10 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
             nil
         ) == SQLITE_OK, let handle else {
-            if let handle { sqlite3_close(handle) }
+            if let handle { sqlite3_close_v2(handle) }
             throw CocoaError(.fileReadUnknown)
         }
-        defer { sqlite3_close(handle) }
+        defer { sqlite3_close_v2(handle) }
         sqlite3_busy_timeout(handle, 1_500)
         return try body(handle)
     }
@@ -2443,10 +2443,10 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
             nil
         ) == SQLITE_OK, let handle else {
-            if let handle { sqlite3_close(handle) }
+            if let handle { sqlite3_close_v2(handle) }
             return []
         }
-        defer { sqlite3_close(handle) }
+        defer { sqlite3_close_v2(handle) }
         sqlite3_busy_timeout(handle, 1_000)
         // INVARIANT: Canonical HealthKitDatabase.sq table is `hk_hex_witness`; keep `hk_ride_hex_witness` strictly as legacy fallback.
         let witnessTable: String?

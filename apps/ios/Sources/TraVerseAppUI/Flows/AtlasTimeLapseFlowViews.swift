@@ -490,7 +490,9 @@ public enum AtlasTimeLapseEngine {
                 sortedHexes: survivingHexes,
                 hasFocusTrackVertices: effectiveHasTrack
             )
-        } else if keyframes.isEmpty && effectiveHasTrack, let focus = effectiveFocusRide {
+        } else if keyframes.isEmpty && effectiveHasTrack && !survivingRides.isEmpty,
+                  let focus = effectiveFocusRide,
+                  survivingRides.contains(where: { $0.id == focus.id }) {
             let syntheticBase = AtlasTimeLapseKeyframe(
                 index: 0,
                 epochMs: focus.endedAtMs,

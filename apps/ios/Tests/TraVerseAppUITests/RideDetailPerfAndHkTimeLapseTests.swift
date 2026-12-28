@@ -726,4 +726,355 @@ final class RideDetailPerfAndHkTimeLapseTests: XCTestCase {
         XCTAssertEqual(TimeLapsePeriodFilter.year.cutoffEpochMs(nowEpochMs: nowMs), expectedYearStartMs)
         XCTAssertNil(TimeLapsePeriodFilter.allTime.cutoffEpochMs(nowEpochMs: nowMs))
     }
+
+    // MARK: - Round 1 QA & Codex Regression Tests (DEF-1 .. DEF-5)
+
+    func testHealthKitNegativeVerticalAccuracyOmitsZeroAltitudeInTrackSegments() async throws {
+        // DEF-1: CoreLocation verticalAccuracy < 0 with altitude 0.0 MUST map to .nan and be omitted from JSON.
+        XCTAssertTrue(LiveHealthKitImportAdapter.sanitizedAltitudeMeters(altitude: 0.0, verticalAccuracy: -1.0).isNaN)
+        XCTAssertTrue(LiveHealthKitImportAdapter.sanitizedAltitudeMeters(altitude: .nan, verticalAccuracy: 3.0).isNaN)
+        XCTAssertEqual(LiveHealthKitImportAdapter.sanitizedAltitudeMeters(altitude: 158.5, verticalAccuracy: 4.0), 158.5, accuracy: 0.01)
+
+        let storage = CapturingAtlasRideStorage()
+        let riderId = TraVerseUuidV7Generator.generate()
+        let invalidAlt = LiveHealthKitImportAdapter.sanitizedAltitudeMeters(altitude: 0.0, verticalAccuracy: -1.0)
+        let validAlt = LiveHealthKitImportAdapter.sanitizedAltitudeMeters(altitude: 142.25, verticalAccuracy: 5.0)
+        let workout = CyclingWorkout(
+            id: UUID(),
+            startMs: 1_750_100_000_000,
+            endMs: 1_750_101_800_000,
+            distance: 9_200.0,
+            sourceBundleID: "com.apple.workout"
+        ) {
+            [
+                NativeTrackPoint(timestampMs: 1_750_100_000_000, lat: 55.7558, lon: 37.6173, altitude: invalidAlt, accuracy: 4.0, speed: 6.0, segment: 0),
+                NativeTrackPoint(timestampMs: 1_750_100_005_000, lat: 55.7564, lon: 37.6181, altitude: validAlt, accuracy: 4.0, speed: 6.5, segment: 0),
+            ]
+        }
+
+        let adapter = LiveHealthKitImportAdapter(
+            store: FakeHealthKitStore(workouts: [workout]),
+            storage: storage,
+            nativeCore: H3StubNativeCore(),
+            riderID: riderId
+        )
+        let result = try await adapter.requestAuthorizationAndImportRides()
+        XCTAssertEqual(result.importedRideCount, 1)
+
+        let rawData = Data(try XCTUnwrap(storage.ingestedPayloads.first).utf8)
+        let jsonObj = try XCTUnwrap(JSONSerialization.jsonObject(with: rawData) as? [String: Any])
+        let track = try XCTUnwrap(jsonObj["track"] as? [String: Any])
+        let segments = try XCTUnwrap(track["segments"] as? [[String: Any]])
+        let points = try XCTUnwrap(segments.first?["points"] as? [[String: Any]])
+        XCTAssertEqual(points.count, 2)
+        XCTAssertNil(points[0]["altitudeMeters"], "Invalid verticalAccuracy < 0 MUST omit altitudeMeters instead of writing 0.0")
+        XCTAssertEqual(try XCTUnwrap(points[1]["altitudeMeters"] as? Double), 142.25, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testOpenAtlasTimeLapseDuringRideDetailPreviewStubInvokesDetailLoaderAndBuildsTimeline() async throws {
+        // DEF-2 (Codex discussion_r5070864859): Preview stub (isLoading == true, track == nil) must NEVER bypass detailLoader.
+        let startMs: Int64 = 1_750_000_000_000
+        let rideId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
+        let riderId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
+        let hexes: [UInt64] = (0..<6).compactMap { i in
+            H3CellGeometry.latLngToCell(lat: 55.750 + Double(i) * 0.002, lon: 37.610, resolution: 10)
+        }
+        let points = (0..<30).map { i in
+            PersistedTrackPoint(
+                latDeg: 55.750 + Double(i) * 0.0004,
+                lonDeg: 37.610,
+                timestampMs: startMs + Int64(i) * 10_000,
+                altitudeMeters: 150.0
+            )
+        }
+        let summary = PersistedRideSummary(
+            id: rideId,
+            riderId: riderId,
+            title: "HK Preview Race",
+            startedAtMs: startMs,
+            endedAtMs: startMs + 300_000,
+            distanceMeters: 8_400.0,
+            unlockedHexCount: hexes.count,
+            provenance: PersistedRideProvenance(
+                sourceProvider: .appleHealthKit,
+                externalSourceId: "hk-preview-race",
+                integrityFlag: .clean,
+                socialVisibilityEligible: false
+            )
+        )
+        let hydratedRide = PersistedRideDetail(
+            id: rideId,
+            riderId: riderId,
+            title: summary.title,
+            startedAtMs: summary.startedAtMs,
+            endedAtMs: summary.endedAtMs,
+            distanceMeters: summary.distanceMeters,
+            unlockedHexIds: hexes,
+            track: PersistedTrack(
+                id: TraVerseUuidV7Generator.generate(),
+                rideId: rideId,
+                segments: [PersistedTrackSegment(index: 0, points: points)]
+            ),
+            provenance: summary.provenance
+        )
+
+        let callCounterLock = NSLock()
+        var detailLoaderCalls = 0
+
+        let store = TraVerseUiStore(initialRoute: .dataHub)
+        store.voiceClockEpochMs = { startMs + 600_000 }
+        store.rideHistory.allSummaries = [summary]
+        store.onLoadShareSafeHexUnlockTimeline = { [] }
+        store.onLoadPersonalHexUnlockTimeline = {
+            hexes.map { PersistedTimedHexUnlock(hexId: $0, unlockedAtMs: startMs, isSocialAndBackupEligible: false) }
+        }
+        store.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
+        store.onLoadRideDetail = { id in
+            guard id == rideId else { return nil }
+            let callNum = callCounterLock.withLock { () -> Int in
+                detailLoaderCalls += 1
+                return detailLoaderCalls
+            }
+            if callNum == 1 {
+                // Slow initial RideDetail load so preview stub stays active while user opens Time-Lapse
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+            return hydratedRide
+        }
+
+        // Start RideDetail load -> synchronously hydrates Frame-1 preview stub (isLoading == true, track == nil)
+        store.loadRideDetail(rideId: rideId)
+        XCTAssertTrue(store.rideDetail.isLoading)
+        XCTAssertEqual(store.rideDetail.ride?.id, rideId)
+        XCTAssertNil(store.rideDetail.ride?.track)
+
+        // Immediately open Time-Lapse while RideDetail is still loading
+        store.openAtlasTimeLapse(focusRideId: rideId)
+        store.loadAtlasTimeLapse(reduceMotion: true)
+        await store.waitForTimeLapseLoad()
+
+        let finalDetailCalls = callCounterLock.withLock { detailLoaderCalls }
+        XCTAssertGreaterThanOrEqual(finalDetailCalls, 2, "loadAtlasTimeLapse MUST invoke detailLoader instead of reusing Frame-1 preview stub")
+        XCTAssertFalse(store.timeLapse.timeline.isEmpty)
+        XCTAssertEqual(store.timeLapse.timeline.totalHexCount, hexes.count)
+        XCTAssertGreaterThanOrEqual(store.timeLapse.timeline.keyframes.count, 12)
+        XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
+    }
+
+    func testSimplifyForMapDisplayNeverCreatesChordCrossingPrivacyZone() {
+        // DEF-3 (Codex discussion_r5070864865): 1,501+ point track curving around a circular Privacy Zone.
+        let centerLat = 55.7500
+        let centerLon = 37.6100
+        let metersPerDegLat = 111_320.0
+        let cosLat = cos(centerLat * .pi / 180.0)
+        func pointOffset(dxMeters: Double, dyMeters: Double, ts: Int64) -> PersistedTrackPoint {
+            PersistedTrackPoint(
+                latDeg: centerLat + dyMeters / metersPerDegLat,
+                lonDeg: centerLon + dxMeters / (metersPerDegLat * cosLat),
+                timestampMs: ts
+            )
+        }
+
+        let zone = PersistedPrivacyZone(
+            id: TraVerseUuidV7Generator.generate(),
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: centerLat,
+            centerLonDeg: centerLon,
+            radiusMeters: 200.0,
+            jitterLatDeg: 0.0,
+            jitterLonDeg: 0.0,
+            createdAtMs: 1_750_000_000_000,
+            active: true
+        )
+
+        // Construct 1,501 points:
+        // - 0..<750 approach along y = 0 from x = -4000m to x = -350m (outside 200m radius)
+        // - index 750 is the single detour apex at (0, +350m): legs (-350,0)->(0,350) and (0,350)->(350,0) have
+        //   closest distance 350/sqrt(2) ≈ 247.5m > 200m (strictly outside circle!), whereas dropping index 750
+        //   creates chord (-350,0)->(+350,0) cutting directly through center (0,0)!
+        var points: [PersistedTrackPoint] = []
+        points.reserveCapacity(1_501)
+        for i in 0..<750 {
+            let t = Double(i) / 749.0
+            let x = -4_000.0 + t * 3_650.0 // -4000m .. -350m
+            points.append(pointOffset(dxMeters: x, dyMeters: 0.0, ts: Int64(i) * 1_000))
+        }
+        points.append(pointOffset(dxMeters: 0.0, dyMeters: 350.0, ts: 750_000))
+        for i in 0..<750 {
+            let t = Double(i) / 749.0
+            let x = 350.0 + t * 3_650.0 // +350m .. +4000m
+            points.append(pointOffset(dxMeters: x, dyMeters: 0.0, ts: Int64(751 + i) * 1_000))
+        }
+
+        let track = PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: TraVerseUuidV7Generator.generate(),
+            segments: [PersistedTrackSegment(index: 0, points: points)]
+        )
+        let masked = RideDetailTrackGeometry.computeDisplaySegments(
+            track: track,
+            activePrivacyZones: [zone],
+            maskPrivacyZones: true
+        )
+        XCTAssertEqual(masked.count, 1, "Detour stays strictly outside the 200m circle")
+
+        let simplified = RideDetailTrackGeometry.simplifyForMapDisplay(
+            masked,
+            maxVertices: 1_500,
+            activePrivacyZones: [zone],
+            maskPrivacyZones: true
+        )
+        XCTAssertFalse(simplified.isEmpty)
+
+        // Verify ZERO simplified chords intersect the 200m Privacy Zone circle
+        for seg in simplified {
+            guard seg.points.count >= 2 else { continue }
+            for i in 1..<seg.points.count {
+                let a = seg.points[i - 1]
+                let b = seg.points[i]
+                let ax = (a.lonDeg - centerLon) * metersPerDegLat * cosLat
+                let ay = (a.latDeg - centerLat) * metersPerDegLat
+                let bx = (b.lonDeg - centerLon) * metersPerDegLat * cosLat
+                let by = (b.latDeg - centerLat) * metersPerDegLat
+                let dx = bx - ax
+                let dy = by - ay
+                let lenSq = dx * dx + dy * dy
+                let t = lenSq > 1e-9 ? min(max(-(ax * dx + ay * dy) / lenSq, 0.0), 1.0) : 0.0
+                let cx = ax + t * dx
+                let cy = ay + t * dy
+                let dist = hypot(cx, cy)
+                XCTAssertGreaterThan(dist, zone.radiusMeters, "Simplified chord \(i - 1)->\(i) crossed Privacy Zone (dist=\(dist)m <= \(zone.radiusMeters)m)")
+            }
+        }
+    }
+
+    @MainActor
+    func testTimeLapseInFlightUserFilterAndScopeTogglesAreNotClobberedByLoadCompletion() async throws {
+        // DEF-4: Toggling periodFilter and scope while loadAtlasTimeLapse is in flight must be honored.
+        let nowMs: Int64 = 1_750_000_000_000
+        let dayMs: Int64 = 86_400_000
+        let recentMainHex = H3CellGeometry.latLngToCell(lat: 55.751, lon: 37.611, resolution: 10) ?? 0x8a11aa6306cffff
+        let oldMainHex = H3CellGeometry.latLngToCell(lat: 55.761, lon: 37.621, resolution: 10) ?? 0x8a11aa6306dffff
+        let recentHkHex = H3CellGeometry.latLngToCell(lat: 55.771, lon: 37.631, resolution: 10) ?? 0x8a11aa6306effff
+
+        let shareSafeHexes = [
+            PersistedTimedHexUnlock(hexId: oldMainHex, unlockedAtMs: nowMs - 60 * dayMs, isSocialAndBackupEligible: true),
+            PersistedTimedHexUnlock(hexId: recentMainHex, unlockedAtMs: nowMs - 5 * dayMs, isSocialAndBackupEligible: true),
+        ]
+        let personalHexes = shareSafeHexes + [
+            PersistedTimedHexUnlock(hexId: recentHkHex, unlockedAtMs: nowMs - 2 * dayMs, isSocialAndBackupEligible: false),
+        ]
+
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.voiceClockEpochMs = { nowMs }
+        store.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
+        store.onLoadShareSafeHexUnlockTimeline = {
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            return shareSafeHexes
+        }
+        store.onLoadPersonalHexUnlockTimeline = {
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            return personalHexes
+        }
+
+        store.openAtlasTimeLapse()
+        store.loadAtlasTimeLapse(reduceMotion: true)
+        XCTAssertTrue(store.timeLapse.isLoading)
+
+        // User toggles periodFilter and scope while async loaders are in flight
+        store.setTimeLapsePeriodFilter(.last30Days, reduceMotion: true)
+        store.setTimeLapseScope(.shareSafeNonHealthKit, reduceMotion: true)
+
+        await store.waitForTimeLapseLoad()
+
+        XCTAssertEqual(store.timeLapse.periodFilter, .last30Days, "In-flight periodFilter selection must not be overwritten")
+        XCTAssertEqual(store.timeLapse.scope, .shareSafeNonHealthKit, "In-flight scope selection must not be clobbered back to .personalAllSources")
+        XCTAssertTrue(store.timeLapse.hasHealthKitData)
+        XCTAssertEqual(store.timeLapse.timeline.scope, .shareSafeNonHealthKit)
+        XCTAssertEqual(store.timeLapse.timeline.sortedHexes.map(\.hexId), [recentMainHex], "Timeline must reflect user's in-flight .last30Days + .shareSafeNonHealthKit choices")
+    }
+
+    @MainActor
+    func testFocusedRideOlderThan30DaysProducesEmptyTimelineUnderLast30DaysFilter() async {
+        // DEF-5: A 60-day-old focused ride MUST produce an empty timeline under .last30Days (never synthesize 12 frames).
+        let nowMs: Int64 = 1_750_000_000_000
+        let dayMs: Int64 = 86_400_000
+        let oldStartMs = nowMs - 60 * dayMs
+        let oldEndMs = oldStartMs + 1_800_000
+        let rideId = TraVerseUuidV7Generator.generate(timestampMs: oldStartMs)
+        let riderId = TraVerseUuidV7Generator.generate(timestampMs: oldStartMs)
+        let hexes: [UInt64] = (0..<6).compactMap { i in
+            H3CellGeometry.latLngToCell(lat: 55.750 + Double(i) * 0.002, lon: 37.610, resolution: 10)
+        }
+        let points = (0..<25).map { i in
+            PersistedTrackPoint(
+                latDeg: 55.750 + Double(i) * 0.0005,
+                lonDeg: 37.610,
+                timestampMs: oldStartMs + Int64(i) * 10_000,
+                altitudeMeters: 140.0
+            )
+        }
+        let oldRide = PersistedRideDetail(
+            id: rideId,
+            riderId: riderId,
+            title: "Старая поездка 60 дн назад",
+            startedAtMs: oldStartMs,
+            endedAtMs: oldEndMs,
+            distanceMeters: 15_000.0,
+            unlockedHexIds: hexes,
+            track: PersistedTrack(
+                id: TraVerseUuidV7Generator.generate(),
+                rideId: rideId,
+                segments: [PersistedTrackSegment(index: 0, points: points)]
+            ),
+            provenance: PersistedRideProvenance(
+                sourceProvider: .appleHealthKit,
+                externalSourceId: "hk-old-60d",
+                integrityFlag: .clean,
+                socialVisibilityEligible: false
+            )
+        )
+        let unlocks = hexes.map { PersistedTimedHexUnlock(hexId: $0, unlockedAtMs: oldStartMs, isSocialAndBackupEligible: false) }
+
+        let timeline30d = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes: unlocks,
+            rideSummaries: [],
+            scope: .personalAllSources,
+            periodFilter: .last30Days,
+            nowEpochMs: nowMs,
+            maskPrivacyZones: false,
+            hexCenterResolver: { H3CellGeometry.cellToLatLng($0) },
+            forExternalShare: false,
+            focusRide: oldRide,
+            hasFocusTrackVertices: true
+        )
+        XCTAssertTrue(timeline30d.isEmpty, "60-day-old focused ride MUST yield empty timeline under .last30Days")
+        XCTAssertTrue(timeline30d.keyframes.isEmpty)
+        XCTAssertTrue(timeline30d.sortedHexes.isEmpty)
+
+        // End-to-end store check: switching period from .allTime -> .last30Days clears focusTrackSegments and timeline,
+        // and switching back to .allTime restores full 12+ frame focused playback.
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.voiceClockEpochMs = { nowMs }
+        store.onLoadShareSafeHexUnlockTimeline = { [] }
+        store.onLoadPersonalHexUnlockTimeline = { unlocks }
+        store.onLoadRideDetail = { id in id == rideId ? oldRide : nil }
+        store.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
+
+        store.openAtlasTimeLapse(focusRideId: rideId)
+        store.loadAtlasTimeLapse(reduceMotion: true)
+        await store.waitForTimeLapseLoad()
+        XCTAssertGreaterThanOrEqual(store.timeLapse.timeline.keyframes.count, 12)
+        XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
+
+        store.setTimeLapsePeriodFilter(.last30Days, reduceMotion: true)
+        XCTAssertTrue(store.timeLapse.timeline.isEmpty)
+        XCTAssertTrue(store.timeLapse.focusTrackSegments.isEmpty)
+
+        store.setTimeLapsePeriodFilter(.allTime, reduceMotion: true)
+        XCTAssertGreaterThanOrEqual(store.timeLapse.timeline.keyframes.count, 12)
+        XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
+    }
 }

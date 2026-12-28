@@ -448,6 +448,9 @@ private final class TraVerseAppController: ObservableObject {
             return RedactedGeoPoint(latDeg: pair.lat, lonDeg: pair.lon)
         }
         uiStore.onResolveElevationMeters = retainedElevationProvider
+        uiStore.onResolveElevationMetersBatch = { points in
+            demProvider.elevationMetersBatch(points: points)
+        }
         uiStore.onActivePackBBox = { [weak self] in
             guard let bbox = self?.activePackBBox else { return nil }
             return RegionPackCatalogBBox(
