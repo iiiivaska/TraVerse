@@ -181,6 +181,27 @@ object ExactWaypointRoutePlanner {
         return (metersPerPoint * touchRadiusPoints).coerceIn(MIN_HIT_RADIUS_METERS, MAX_HIT_RADIUS_METERS)
     }
 
+    fun isCoordinateCoveredByPacks(
+        coordinate: GeoCoordinate,
+        activePackBBox: RegionBBox? = null,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
+    ): Boolean {
+        val effective = resolveEffectivePackBBoxes(activePackBBox, installedPackBBoxes)
+        if (effective.isEmpty()) return true
+        return effective.any { it.contains(coordinate) }
+    }
+
+    private fun resolveEffectivePackBBoxes(
+        activePackBBox: RegionBBox?,
+        installedPackBBoxes: List<RegionBBox>,
+    ): List<RegionBBox> = when {
+        installedPackBBoxes.isEmpty() && activePackBBox == null -> emptyList()
+        installedPackBBoxes.isEmpty() -> listOf(activePackBBox!!)
+        activePackBBox == null -> installedPackBBoxes
+        activePackBBox in installedPackBBoxes -> installedPackBBoxes
+        else -> installedPackBBoxes + activePackBBox
+    }
+
     fun tapMap(
         latDeg: Double,
         lonDeg: Double,
@@ -202,15 +223,51 @@ object ExactWaypointRoutePlanner {
     }
 
     fun tapMap(
+        latDeg: Double,
+        lonDeg: Double,
+        current: List<PlannedWaypoint>,
+        installedPackBBoxes: List<RegionBBox>,
+        hitRadiusMeters: Double = DEFAULT_HIT_RADIUS_METERS,
+        label: String? = null,
+        nextId: () -> UuidV7,
+    ): WaypointEditOutcome {
+        if (!isValidWgs84(latDeg, lonDeg)) return WaypointEditOutcome.InvalidCoordinate
+        return tapMap(
+            tap = GeoCoordinate(latDeg = latDeg, lonDeg = lonDeg),
+            current = current,
+            installedPackBBoxes = installedPackBBoxes,
+            hitRadiusMeters = hitRadiusMeters,
+            label = label,
+            nextId = nextId,
+        )
+    }
+
+    fun tapMap(
         tap: GeoCoordinate,
         current: List<PlannedWaypoint>,
         activePackBBox: RegionBBox?,
         hitRadiusMeters: Double = DEFAULT_HIT_RADIUS_METERS,
         label: String? = null,
         nextId: () -> UuidV7,
+    ): WaypointEditOutcome = tapMap(
+        tap = tap,
+        current = current,
+        installedPackBBoxes = activePackBBox?.let(::listOf) ?: emptyList(),
+        hitRadiusMeters = hitRadiusMeters,
+        label = label,
+        nextId = nextId,
+    )
+
+    fun tapMap(
+        tap: GeoCoordinate,
+        current: List<PlannedWaypoint>,
+        installedPackBBoxes: List<RegionBBox>,
+        hitRadiusMeters: Double = DEFAULT_HIT_RADIUS_METERS,
+        label: String? = null,
+        nextId: () -> UuidV7,
     ): WaypointEditOutcome {
         if (!isValidWgs84(tap.latDeg, tap.lonDeg)) return WaypointEditOutcome.InvalidCoordinate
-        if (activePackBBox != null && !activePackBBox.contains(tap)) {
+        if (!isCoordinateCoveredByPacks(tap, activePackBBox = null, installedPackBBoxes = installedPackBBoxes)) {
             return WaypointEditOutcome.OutsideRegionPack
         }
 
@@ -253,6 +310,7 @@ object ExactWaypointRoutePlanner {
         newLonDeg: Double,
         current: List<PlannedWaypoint>,
         activePackBBox: RegionBBox?,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): WaypointEditOutcome {
         if (!isValidWgs84(newLatDeg, newLonDeg)) return WaypointEditOutcome.InvalidCoordinate
         return moveWaypoint(
@@ -260,6 +318,7 @@ object ExactWaypointRoutePlanner {
             newCoordinate = GeoCoordinate(latDeg = newLatDeg, lonDeg = newLonDeg),
             current = current,
             activePackBBox = activePackBBox,
+            installedPackBBoxes = installedPackBBoxes,
         )
     }
 
@@ -268,11 +327,12 @@ object ExactWaypointRoutePlanner {
         newCoordinate: GeoCoordinate,
         current: List<PlannedWaypoint>,
         activePackBBox: RegionBBox?,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): WaypointEditOutcome {
         if (!isValidWgs84(newCoordinate.latDeg, newCoordinate.lonDeg)) {
             return WaypointEditOutcome.InvalidCoordinate
         }
-        if (activePackBBox != null && !activePackBBox.contains(newCoordinate)) {
+        if (!isCoordinateCoveredByPacks(newCoordinate, activePackBBox, installedPackBBoxes)) {
             return WaypointEditOutcome.OutsideRegionPack
         }
         var found = false
@@ -319,16 +379,17 @@ object ExactWaypointRoutePlanner {
         activePackBBox: RegionBBox? = null,
         returnToOrigin: Boolean = false,
         viewportOrigin: GeoCoordinate? = null,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): List<GeoCoordinate> {
         if (waypoints.isEmpty()) return emptyList()
 
         val inPackRiderOrigin = riderOrigin?.takeIf { origin ->
             isValidWgs84(origin.latDeg, origin.lonDeg) &&
-                (activePackBBox == null || activePackBBox.contains(origin))
+                isCoordinateCoveredByPacks(origin, activePackBBox, installedPackBBoxes)
         }
         val inPackViewportOrigin = viewportOrigin?.takeIf { origin ->
             isValidWgs84(origin.latDeg, origin.lonDeg) &&
-                (activePackBBox == null || activePackBBox.contains(origin))
+                isCoordinateCoveredByPacks(origin, activePackBBox, installedPackBBoxes)
         }
 
         val effectiveOrigin: GeoCoordinate
@@ -435,6 +496,7 @@ object ExactWaypointRoutePlanner {
         alreadyUnlockedHexIds: Set<HexId>,
         hexCenterResolver: (HexId) -> GeoCoordinate?,
         activePackBBox: RegionBBox? = null,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): FogCorridorViaDetour? {
         if (valhallaWaypoints.size < 2 || rideableSnapshot.isEmpty) return null
 
@@ -497,7 +559,7 @@ object ExactWaypointRoutePlanner {
                 val hexId = HexId(raw)
                 if (hexId !in alreadyUnlockedHexIds) {
                     val center = hexCenterResolver(hexId)
-                    if (center != null && (activePackBBox == null || activePackBBox.contains(center))) {
+                    if (center != null && isCoordinateCoveredByPacks(center, activePackBBox, installedPackBBoxes)) {
                         val cx = normalizeDeltaLon(center.lonDeg - midLon) * cosMidLat * METERS_PER_DEG_LAT
                         val cy = (center.latDeg - midLat) * METERS_PER_DEG_LAT
                         val s = cx * ux + cy * uy
@@ -746,6 +808,7 @@ object ExactWaypointRoutePlanner {
         hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
         cellResolver: ((Double, Double) -> HexId?)? = null,
         elevationResolver: ((Double, Double) -> Double?)? = null,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): ExactWaypointRouteEvaluation? {
         val valhallaWaypoints = buildValhallaWaypoints(
             waypoints = waypoints,
@@ -753,6 +816,7 @@ object ExactWaypointRoutePlanner {
             activePackBBox = activePackBBox,
             returnToOrigin = returnToOrigin,
             viewportOrigin = viewportOrigin,
+            installedPackBBoxes = installedPackBBoxes,
         )
         if (valhallaWaypoints.size < 2) return null
 
@@ -780,6 +844,7 @@ object ExactWaypointRoutePlanner {
                 alreadyUnlockedHexIds = alreadyUnlockedHexIds,
                 hexCenterResolver = hexCenterResolver,
                 activePackBBox = activePackBBox,
+                installedPackBBoxes = installedPackBBoxes,
             )
             if (detour != null) {
                 val detourWaypoints = ArrayList<GeoCoordinate>(valhallaWaypoints.size + 1)

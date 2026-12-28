@@ -2,6 +2,7 @@ package com.traverse.domain.search
 
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.navigation.RouteManeuverExtractor
+import com.traverse.domain.quest.RegionBBox
 import kotlinx.serialization.Serializable
 import kotlin.math.PI
 import kotlin.math.cos
@@ -32,6 +33,8 @@ data class GazetteerEntry(
     val coordinate: GeoCoordinate,
     val nameRu: String,
     val nameAlt: String? = null,
+    val regionLabel: String? = null,
+    val packId: String? = null,
 ) {
     // INVARIANT: ADR-006 §5.2 — never leak street/place names or coordinates into logs/breadcrumbs.
     override fun toString(): String = "GazetteerEntry(<redacted>)"
@@ -89,13 +92,21 @@ object OfflineGazetteerParser {
     private const val MAGIC_2: Byte = 0x47 // 'G'
     private const val MAGIC_3: Byte = 0x5A // 'Z'
 
-    fun parse(bytes: ByteArray): List<GazetteerEntry> =
-        when (val res = parseResult(bytes)) {
+    fun parse(
+        bytes: ByteArray,
+        packId: String? = null,
+        regionLabel: String? = null,
+    ): List<GazetteerEntry> =
+        when (val res = parseResult(bytes, packId = packId, regionLabel = regionLabel)) {
             is GazetteerParseResult.Success -> res.entries
             is GazetteerParseResult.Failure -> emptyList()
         }
 
-    fun parseResult(bytes: ByteArray): GazetteerParseResult {
+    fun parseResult(
+        bytes: ByteArray,
+        packId: String? = null,
+        regionLabel: String? = null,
+    ): GazetteerParseResult {
         if (bytes.size < HEADER_SIZE_BYTES) {
             return GazetteerParseResult.Failure(GazetteerParseError.TRUNCATED_HEADER)
         }
@@ -166,6 +177,8 @@ object OfflineGazetteerParser {
                     coordinate = GeoCoordinate(latDeg = latDeg, lonDeg = lonDeg),
                     nameRu = nameRu,
                     nameAlt = nameAlt,
+                    regionLabel = regionLabel,
+                    packId = packId,
                 ),
             )
         }
@@ -436,5 +449,156 @@ class OfflineGazetteerSearchEngine(
             if (lowered.isLetterOrDigit()) return lowered
             return '\u0000'
         }
+    }
+}
+
+data class PackGazetteerSource(
+    val packId: String,
+    val regionLabel: String,
+    val bbox: RegionBBox,
+    val entries: List<GazetteerEntry>,
+) {
+    // INVARIANT: ADR-006 §5.2 — never leak pack labels, bounding boxes, or street/place entries in logs.
+    override fun toString(): String = "PackGazetteerSource(<redacted>)"
+}
+
+/**
+ * Two-tier multi-pack offline gazetteer merger (Spec §3.3):
+ * - Tier 1: Global `PLACE_CITY` & `PLACE_DISTRICT` across ALL installed packs.
+ * - Tier 2: Local `STREET`, `PARK`, `WATER` from the nearest `<= MAX_LOCAL_PACKS` (8) packs to [cameraCenter].
+ * Preserves proximity ranking and `ё -> е` normalization via [OfflineGazetteerSearchEngine].
+ */
+object MultiPackGazetteerMerger {
+    const val MAX_LOCAL_PACKS: Int = 8
+
+    private val GLOBAL_PLACE_KINDS: Set<GazetteerKind> = setOf(
+        GazetteerKind.PLACE_CITY,
+        GazetteerKind.PLACE_DISTRICT,
+    )
+
+    fun isGlobalTierKind(kind: GazetteerKind): Boolean = kind in GLOBAL_PLACE_KINDS
+
+    fun selectNearestPackIds(
+        packs: List<PackGazetteerSource>,
+        cameraCenter: GeoCoordinate?,
+        maxLocalPacks: Int = MAX_LOCAL_PACKS,
+    ): List<String> {
+        if (packs.isEmpty() || maxLocalPacks <= 0) return emptyList()
+        return orderPacksByProximity(packs, cameraCenter)
+            .take(maxLocalPacks)
+            .map { it.packId }
+    }
+
+    fun mergeEntries(
+        packs: List<PackGazetteerSource>,
+        cameraCenter: GeoCoordinate? = null,
+        maxLocalPacks: Int = MAX_LOCAL_PACKS,
+    ): List<GazetteerEntry> {
+        if (packs.isEmpty()) return emptyList()
+        val orderedPacks = orderPacksByProximity(packs, cameraCenter)
+        val localPackIds = orderedPacks
+            .take(maxLocalPacks.coerceAtLeast(0))
+            .mapTo(HashSet()) { it.packId }
+
+        val merged = ArrayList<GazetteerEntry>()
+        val seenKeys = HashSet<String>()
+
+        for (source in orderedPacks) {
+            val includeLocalTier = source.packId in localPackIds
+            for (rawEntry in source.entries) {
+                val isGlobal = isGlobalTierKind(rawEntry.kind)
+                if (!isGlobal && !includeLocalTier) continue
+
+                val tagged = if (rawEntry.packId != null && rawEntry.regionLabel != null) {
+                    rawEntry
+                } else {
+                    rawEntry.copy(
+                        packId = rawEntry.packId ?: source.packId,
+                        regionLabel = rawEntry.regionLabel ?: source.regionLabel,
+                    )
+                }
+                val dedupKey = dedupKeyFor(tagged)
+                if (seenKeys.add(dedupKey)) {
+                    merged.add(tagged)
+                }
+            }
+        }
+        return merged
+    }
+
+    fun buildEngine(
+        packs: List<PackGazetteerSource>,
+        cameraCenter: GeoCoordinate? = null,
+        maxLocalPacks: Int = MAX_LOCAL_PACKS,
+    ): OfflineGazetteerSearchEngine = OfflineGazetteerSearchEngine(
+        mergeEntries(
+            packs = packs,
+            cameraCenter = cameraCenter,
+            maxLocalPacks = maxLocalPacks,
+        ),
+    )
+
+    fun search(
+        query: String,
+        packs: List<PackGazetteerSource>,
+        cameraCenter: GeoCoordinate? = null,
+        limit: Int = OfflineGazetteerSearchEngine.DEFAULT_MAX_RESULTS,
+        maxLocalPacks: Int = MAX_LOCAL_PACKS,
+        exploredResolver: ((GeoCoordinate) -> Boolean?)? = null,
+    ): List<GazetteerSearchResult> {
+        if (packs.isEmpty() || OfflineGazetteerSearchEngine.normalize(query).isEmpty()) return emptyList()
+        return buildEngine(
+            packs = packs,
+            cameraCenter = cameraCenter,
+            maxLocalPacks = maxLocalPacks,
+        ).search(
+            query = query,
+            cameraCenter = cameraCenter,
+            limit = limit,
+            exploredResolver = exploredResolver,
+        )
+    }
+
+    private fun orderPacksByProximity(
+        packs: List<PackGazetteerSource>,
+        cameraCenter: GeoCoordinate?,
+    ): List<PackGazetteerSource> {
+        if (cameraCenter == null) {
+            return packs.sortedWith(
+                compareBy<PackGazetteerSource> { it.bbox.areaDeg2 }
+                    .thenBy { it.packId },
+            )
+        }
+        return packs.sortedWith(
+            compareBy<PackGazetteerSource> { distanceToBBoxMeters(cameraCenter, it.bbox) }
+                .thenBy { it.bbox.areaDeg2 }
+                .thenBy {
+                    RouteManeuverExtractor.haversineMeters(
+                        cameraCenter.latDeg,
+                        cameraCenter.lonDeg,
+                        it.bbox.center.latDeg,
+                        it.bbox.center.lonDeg,
+                    )
+                }
+                .thenBy { it.packId },
+        )
+    }
+
+    private fun distanceToBBoxMeters(point: GeoCoordinate, bbox: RegionBBox): Double {
+        if (bbox.contains(point)) return 0.0
+        val clamped = bbox.clamp(point)
+        return RouteManeuverExtractor.haversineMeters(
+            point.latDeg,
+            point.lonDeg,
+            clamped.latDeg,
+            clamped.lonDeg,
+        )
+    }
+
+    private fun dedupKeyFor(entry: GazetteerEntry): String {
+        val normName = OfflineGazetteerSearchEngine.normalize(entry.nameRu)
+        val latBucket = (entry.coordinate.latDeg * 10_000.0).roundToInt()
+        val lonBucket = (entry.coordinate.lonDeg * 10_000.0).roundToInt()
+        return "${entry.kind.code}|$normName|$latBucket|$lonBucket"
     }
 }
