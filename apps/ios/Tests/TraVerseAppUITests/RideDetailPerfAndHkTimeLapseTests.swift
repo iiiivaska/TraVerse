@@ -1468,4 +1468,101 @@ final class RideDetailPerfAndHkTimeLapseTests: XCTestCase {
         XCTAssertEqual(profile.elevationGainMeters, 720.0, accuracy: 2.0)
         XCTAssertEqual(profile.maxGradePercent, 6.0, accuracy: 0.2)
     }
+
+    // MARK: - Round 4 QA & Codex Regression Test (DEF-R4-1)
+
+    func testMixedGpsAndNilSegmentUsesGpsAnchorsWithZeroSawtoothAndExactElevationGain() throws {
+        // DEF-R4-1 (Codex discussion_r5072731465):
+        // Case A: 4,001-point track over smooth hills (25 full sine cycles, 25 m amplitude -> 50 m gain per cycle = 1,250 m total)
+        // with alternating valid GPS elevation and nil every other point (2,000 nil points > 128).
+        // Must interpolate between adjacent GPS altitudes with ZERO sawtooth and ZERO wasted DEM calls.
+        let startLat = 55.7000
+        let lon = 37.6000
+        let metersPerDegLat = 111_320.0
+        let stepMeters = 10.0 // 40,000 m total, 1,600 m per hill cycle
+        let cycles = 25.0
+        let amplitude = 25.0
+
+        func hillAltitude(index: Int) -> Double {
+            let phase = (Double(index) / 4_000.0) * cycles * 2.0 * .pi
+            return 150.0 + amplitude * (1.0 - cos(phase)) // 150m -> 200m -> 150m per cycle (+50m gain × 25 = 1,250m)
+        }
+
+        var alternatingPoints: [PersistedTrackPoint] = []
+        alternatingPoints.reserveCapacity(4_001)
+        for i in 0...4_000 {
+            let dist = Double(i) * stepMeters
+            let alt: Double? = (i % 2 == 0) ? hillAltitude(index: i) : nil
+            alternatingPoints.append(
+                PersistedTrackPoint(
+                    latDeg: startLat + dist / metersPerDegLat,
+                    lonDeg: lon,
+                    timestampMs: 1_750_000_000_000 + Int64(i) * 1_000,
+                    altitudeMeters: alt
+                )
+            )
+        }
+        let altTrack = PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: TraVerseUuidV7Generator.generate(),
+            segments: [PersistedTrackSegment(index: 0, points: alternatingPoints)]
+        )
+
+        let demCallsA = NSLock()
+        var demQueryCountA = 0
+        let enrichedA = try XCTUnwrap(
+            RideElevationProfileSnapshot.enrichTrackWithAnchorDemElevations(
+                track: altTrack,
+                elevationResolver: nil,
+                batchElevationResolver: { pts in
+                    demCallsA.withLock { demQueryCountA += pts.count }
+                    return pts.map { _ in 999.0 } // Deliberately huge offset to catch any spurious DEM injection!
+                },
+                maxDemAnchors: 128
+            )
+        )
+        XCTAssertEqual(demCallsA.withLock { demQueryCountA }, 0, "Short <=150m bracketed GPS dropouts must not issue DEM queries")
+        let profileA = RideElevationProfileSnapshot.computeFromPreResolvedTrack(enrichedA)
+        XCTAssertEqual(profileA.elevationGainMeters, 1_250.0, accuracy: 5.0, "Alternating GPS/nil hills must preserve exact 1,250m gain with zero sawtooth")
+
+        // Case B: 7,200-point hill track with 10% intermittent nil dropouts (720 nil points) where DEM has a +25 m datum offset from GPS.
+        var dropoutPoints: [PersistedTrackPoint] = []
+        dropoutPoints.reserveCapacity(7_200)
+        for i in 0..<7_200 {
+            let dist = Double(i) * 5.0 // 36 km total
+            let phase = (Double(i) / 7_199.0) * 10.0 * 2.0 * .pi // 10 hills × 40m gain = 400m total gain
+            let gpsElev = 120.0 + 20.0 * (1.0 - cos(phase))
+            // 10% intermittent dropouts (indices ending in 5) — each bracketed by GPS 10 m apart (<= 150 m)
+            let alt: Double? = (i > 0 && i < 7_199 && i % 10 == 5) ? nil : gpsElev
+            dropoutPoints.append(
+                PersistedTrackPoint(
+                    latDeg: startLat + dist / metersPerDegLat,
+                    lonDeg: lon,
+                    timestampMs: 1_750_000_000_000 + Int64(i) * 1_000,
+                    altitudeMeters: alt
+                )
+            )
+        }
+        let dropoutTrack = PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: TraVerseUuidV7Generator.generate(),
+            segments: [PersistedTrackSegment(index: 0, points: dropoutPoints)]
+        )
+        let enrichedB = try XCTUnwrap(
+            RideElevationProfileSnapshot.enrichTrackWithAnchorDemElevations(
+                track: dropoutTrack,
+                elevationResolver: nil,
+                batchElevationResolver: { pts in
+                    pts.map { pt in
+                        let dist = max(0.0, (pt.lat - startLat) * metersPerDegLat)
+                        let phase = (dist / (7_199.0 * 5.0)) * 10.0 * 2.0 * .pi
+                        return 120.0 + 20.0 * (1.0 - cos(phase)) + 25.0 // +25 m constant DEM-vs-GPS offset
+                    }
+                },
+                maxDemAnchors: 128
+            )
+        )
+        let profileB = RideElevationProfileSnapshot.computeFromPreResolvedTrack(enrichedB)
+        XCTAssertEqual(profileB.elevationGainMeters, 400.0, accuracy: 3.0, "10% intermittent dropouts with +25m DEM offset must have zero sawtooth inflation")
+    }
 }
