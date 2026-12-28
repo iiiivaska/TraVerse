@@ -53,7 +53,7 @@ jobs:
       - name: Run release-please
         id: release
         if: github.event_name == 'push' || inputs.promote_tag == ''
-        uses: googleapis/release-please-action@v4
+        uses: googleapis/release-please-action@v5
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
