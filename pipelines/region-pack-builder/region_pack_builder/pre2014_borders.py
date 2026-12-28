@@ -5,6 +5,7 @@ import json
 import math
 import os
 import posixpath
+import re
 import shutil
 import struct
 import subprocess
@@ -78,6 +79,16 @@ ALLOWED_RUSSIA_POLY_URLS: frozenset[str] = frozenset(
     for district in ALLOWED_RUSSIA_GEOFABRIK_DISTRICTS
 )
 
+_DISTRICT_ALT = "|".join(re.escape(d) for d in ALLOWED_RUSSIA_GEOFABRIK_DISTRICTS)
+# Geofabrik serves canonical `-latest.osm.pbf` via 301 -> /<district>/<district>-latest.osm.pbf
+# and 307 -> /<district>/<district>-YYMMDD.osm.pbf (and 301 -> /<district>/<district>.poly).
+_ALLOWED_RUSSIA_GEOFABRIK_OSM_PATH_RE = re.compile(
+    rf"^/russia/(?:(?P<d1>{_DISTRICT_ALT})|(?P<d2>{_DISTRICT_ALT})/(?P=d2))-(?:latest|\d{{6}}|\d{{8}})\.osm\.pbf$"
+)
+_ALLOWED_RUSSIA_GEOFABRIK_POLY_PATH_RE = re.compile(
+    rf"^/russia/(?:(?P<d1>{_DISTRICT_ALT})|(?P<d2>{_DISTRICT_ALT})/(?P=d2))\.poly$"
+)
+
 _FORBIDDEN_URL_TOKENS: tuple[str, ...] = (
     "russia-latest.osm.pbf",
     "russia-latest.",
@@ -148,6 +159,7 @@ def _check_forbidden_url_tokens(url: str, parsed: Any, field_name: str) -> str:
         url.lower(),
         _iterative_unquote(url).lower(),
         norm_path.lower(),
+        f"{norm_path.rstrip('/')}/".lower(),
         f"{norm_path}?{decoded_query}#{decoded_fragment}".lower(),
     )
     for hay in candidates:
@@ -159,7 +171,65 @@ def _check_forbidden_url_tokens(url: str, parsed: Any, field_name: str) -> str:
     return norm_path
 
 
-def validate_osm_source_url(raw_url: Any, *, pack_id: str | None = None) -> str:
+def validate_osm_mirror_base_url(raw_url: Any) -> str:
+    url, parsed = _validate_https_url_base(raw_url, "osm_mirror_base_url")
+    _check_forbidden_url_tokens(url, parsed, "osm_mirror_base_url")
+    if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
+        raise Pre2014BorderError(
+            f"osm_mirror_base_url must not contain percent-encoding or dot-segments: {url!r}"
+        )
+    if parsed.query or parsed.fragment:
+        raise Pre2014BorderError(
+            f"osm_mirror_base_url must not contain query/fragment parameters: {url!r}"
+        )
+    return url.rstrip("/")
+
+
+def _extract_mirror_geofabrik_path(parsed: Any, mirror_base_url: str) -> str | None:
+    validated_base = validate_osm_mirror_base_url(mirror_base_url)
+    m_parsed = urlparse(validated_base)
+    if (
+        parsed.scheme != m_parsed.scheme
+        or (parsed.hostname or "").lower() != (m_parsed.hostname or "").lower()
+        or (parsed.port or 443) != (m_parsed.port or 443)
+    ):
+        return None
+    base_path = m_parsed.path.rstrip("/")
+    req_path = parsed.path or ""
+    if base_path:
+        if not req_path.startswith(base_path + "/"):
+            return None
+        rel_path = req_path[len(base_path) :]
+    else:
+        rel_path = req_path
+    if base_path.endswith("/russia") and not rel_path.startswith("/russia/"):
+        rel_path = "/russia" + rel_path
+    return rel_path
+
+
+def _is_allowed_russia_geofabrik_url(
+    parsed: Any,
+    path_re: re.Pattern[str],
+    *,
+    mirror_base_url: str | None = None,
+) -> bool:
+    host = (parsed.hostname or "").lower()
+    if host == "download.geofabrik.de" and parsed.port in (None, 443):
+        if path_re.match(parsed.path or ""):
+            return True
+    if mirror_base_url:
+        mirror_rel = _extract_mirror_geofabrik_path(parsed, mirror_base_url)
+        if mirror_rel is not None and path_re.match(mirror_rel):
+            return True
+    return False
+
+
+def validate_osm_source_url(
+    raw_url: Any,
+    *,
+    pack_id: str | None = None,
+    mirror_base_url: str | None = None,
+) -> str:
     url, parsed = _validate_https_url_base(raw_url, "osm_source")
     norm_path = _check_forbidden_url_tokens(url, parsed, "osm_source")
 
@@ -169,8 +239,12 @@ def validate_osm_source_url(raw_url: Any, *, pack_id: str | None = None) -> str:
     is_geofabrik_russia = host == "download.geofabrik.de" and (
         path_lower.startswith("/russia/") or path_lower.startswith("/russia-")
     )
+    mirror_rel = _extract_mirror_geofabrik_path(parsed, mirror_base_url) if mirror_base_url else None
+    is_mirror_russia = mirror_rel is not None and (
+        mirror_rel.lower().startswith("/russia/") or mirror_rel.lower().startswith("/russia-")
+    )
 
-    if is_russian_pack or is_geofabrik_russia:
+    if is_russian_pack or is_geofabrik_russia or is_mirror_russia:
         if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
             raise Pre2014BorderError(
                 f"Russian osm_source URL must not contain percent-encoding or dot-segments: {url!r}"
@@ -179,14 +253,21 @@ def validate_osm_source_url(raw_url: Any, *, pack_id: str | None = None) -> str:
             raise Pre2014BorderError(
                 f"Russian osm_source URL must not contain query/fragment parameters: {url!r}"
             )
-        if url not in ALLOWED_RUSSIA_OSM_SOURCES:
+        if url not in ALLOWED_RUSSIA_OSM_SOURCES and not _is_allowed_russia_geofabrik_url(
+            parsed, _ALLOWED_RUSSIA_GEOFABRIK_OSM_PATH_RE, mirror_base_url=mirror_base_url
+        ):
             raise Pre2014BorderError(
                 f"Russian osm_source URL is not in the pre-2014 Federal District allowlist: {url!r}"
             )
     return url
 
 
-def validate_poly_url(raw_url: Any, *, pack_id: str | None = None) -> str:
+def validate_poly_url(
+    raw_url: Any,
+    *,
+    pack_id: str | None = None,
+    mirror_base_url: str | None = None,
+) -> str:
     url, parsed = _validate_https_url_base(raw_url, "poly_url")
     norm_path = _check_forbidden_url_tokens(url, parsed, "poly_url")
 
@@ -196,8 +277,14 @@ def validate_poly_url(raw_url: Any, *, pack_id: str | None = None) -> str:
     is_geofabrik_russia = host == "download.geofabrik.de" and (
         path_lower.startswith("/russia/") or path_lower == "/russia.poly" or path_lower.startswith("/russia-")
     )
+    mirror_rel = _extract_mirror_geofabrik_path(parsed, mirror_base_url) if mirror_base_url else None
+    is_mirror_russia = mirror_rel is not None and (
+        mirror_rel.lower().startswith("/russia/")
+        or mirror_rel.lower() == "/russia.poly"
+        or mirror_rel.lower().startswith("/russia-")
+    )
 
-    if is_russian_pack or is_geofabrik_russia:
+    if is_russian_pack or is_geofabrik_russia or is_mirror_russia:
         if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
             raise Pre2014BorderError(
                 f"Russian poly_url must not contain percent-encoding or dot-segments: {url!r}"
@@ -206,11 +293,46 @@ def validate_poly_url(raw_url: Any, *, pack_id: str | None = None) -> str:
             raise Pre2014BorderError(
                 f"Russian poly_url must not contain query/fragment parameters: {url!r}"
             )
-        if url not in ALLOWED_RUSSIA_POLY_URLS:
+        if url not in ALLOWED_RUSSIA_POLY_URLS and not _is_allowed_russia_geofabrik_url(
+            parsed, _ALLOWED_RUSSIA_GEOFABRIK_POLY_PATH_RE, mirror_base_url=mirror_base_url
+        ):
             raise Pre2014BorderError(
                 f"Russian poly_url is not in the pre-2014 Federal District allowlist: {url!r}"
             )
     return url
+
+
+def resolve_osm_mirror_url(
+    source_url: str,
+    mirror_base_url: str | None,
+    *,
+    pack_id: str | None = None,
+    kind: str = "osm",
+) -> str | None:
+    """Build a pre-2014-validated fallback mirror URL for a Geofabrik source or poly URL."""
+    if not mirror_base_url or not mirror_base_url.strip():
+        return None
+    if kind not in ("osm", "poly"):
+        raise ValueError(f"Unsupported mirror kind: {kind!r}")
+
+    validated_base = validate_osm_mirror_base_url(mirror_base_url)
+    validator = validate_osm_source_url if kind == "osm" else validate_poly_url
+    validated_source = validator(source_url, pack_id=pack_id)
+    src_parsed = urlparse(validated_source)
+    if (src_parsed.hostname or "").lower() != "download.geofabrik.de":
+        return None
+
+    m_parsed = urlparse(validated_base)
+    base_path = m_parsed.path.rstrip("/")
+    src_path = src_parsed.path or ""
+    if base_path.endswith("/russia"):
+        if not src_path.startswith("/russia/"):
+            return None
+        mirror_url = validated_base + src_path[len("/russia") :]
+    else:
+        mirror_url = validated_base + src_path
+
+    return validator(mirror_url, pack_id=pack_id, mirror_base_url=validated_base)
 
 
 def validate_download_redirect_url(

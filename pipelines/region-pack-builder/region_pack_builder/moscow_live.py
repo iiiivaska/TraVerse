@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import http.client
@@ -10,15 +11,17 @@ import math
 import os
 import re
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 import h3
 from mapbox_vector_tile.Mapbox import vector_tile_pb2
@@ -38,12 +41,18 @@ from region_pack_builder.dem import (
 from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
 from region_pack_builder.overview_basemap import PMTilesV3Reader, _decompress_internal
 from region_pack_builder.pre2014_borders import (
+    DEFAULT_FORBIDDEN_GEOJSON_PATH,
     EXCLUDED_BASEMAP_LAYERS,
+    ForbiddenTerritoryIndex,
     PolyClipper,
     Pre2014BorderError,
     _iter_pmtiles_tile_entries,
+    _tile_bounds_lon_lat,
+    _tile_pixel_to_lat_lon,
     config_requires_planetiler,
+    resolve_osm_mirror_url,
     resolve_poly_clipper,
+    tileid_to_zxy,
     validate_download_redirect_url,
     validate_osm_source_url,
     validate_pack_config,
@@ -53,12 +62,140 @@ from region_pack_builder.routing_tar import CanonicalTile
 
 DEFAULT_PLANETILER_JAR = Path.home() / ".cache/traverse-pack-builder/bin/planetiler.jar"
 PLANETILER_VERSION = "v0.12.0"
+PLANETILER_MIN_JAVA_MAJOR = 25
 PLANETILER_DOWNLOAD_URL = (
     f"https://github.com/onthegomap/planetiler/releases/download/{PLANETILER_VERSION}/planetiler.jar"
 )
 PLANETILER_SHA256 = "ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352"
 SUPPORTED_BASEMAP_SOURCES = ("openfreemap", "planetiler")
 _JAVA_VERSION_RE = re.compile(r'version\s+"(\d+)(?:\.(\d+))?')
+
+
+def _prefer_ipv4_enabled() -> bool:
+    raw = os.environ.get("TRAVERSE_PREFER_IPV4", "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _create_connection_ipv4_first(
+    address: tuple[str, int],
+    timeout: float | object | None = socket._GLOBAL_DEFAULT_TIMEOUT,
+    source_address: tuple[str, int] | None = None,
+    *,
+    prefer_ipv4: bool | None = None,
+) -> socket.socket:
+    """Connect preferring AF_INET over AF_INET6 and surfacing every per-address error on failure."""
+    host, port = address
+    addrinfos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not addrinfos:
+        raise OSError(f"getaddrinfo returned an empty list for {host}:{port}")
+
+    use_ipv4_first = _prefer_ipv4_enabled() if prefer_ipv4 is None else prefer_ipv4
+    if use_ipv4_first:
+        ordered = [ai for ai in addrinfos if ai[0] == socket.AF_INET] + [
+            ai for ai in addrinfos if ai[0] != socket.AF_INET
+        ]
+    else:
+        ordered = list(addrinfos)
+
+    errors: list[tuple[int, str, OSError]] = []
+    for af, socktype, proto, _canonname, sa in ordered:
+        sock = None
+        try:
+            sock = socket.socket(af, socktype, proto)
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)  # type: ignore[arg-type]
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sa)
+            return sock
+        except OSError as exc:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            errors.append((af, str(sa[0]), exc))
+
+    # INVARIANT (GitHub Actions Azure IPv6): Python 3.12 socket.create_connection raises only
+    # exceptions[0] (often IPv6 ENETUNREACH), hiding real IPv4 failures; surface every attempt.
+    details: list[str] = []
+    seen_details: set[str] = set()
+    for af, ip, exc in errors:
+        fam = "IPv4" if af == socket.AF_INET else ("IPv6" if af == socket.AF_INET6 else f"AF({af})")
+        entry = f"{fam} {ip}: {exc}"
+        if entry not in seen_details:
+            seen_details.add(entry)
+            details.append(entry)
+
+    primary_exc = next((exc for af, _ip, exc in errors if af == socket.AF_INET), errors[0][2])
+    summary = f"Failed to connect to {host}:{port} ({len(errors)} address(es) tried): {'; '.join(details)}"
+    if primary_exc.errno is not None:
+        raise OSError(primary_exc.errno, summary) from primary_exc
+    raise OSError(summary) from primary_exc
+
+
+class _IPv4PreferredHTTPConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        self.sock = _create_connection_ipv4_first(
+            (self.host, self.port),
+            self.timeout,
+            self.source_address,
+        )
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError as exc:
+            if exc.errno != errno.ENOPROTOOPT:
+                raise
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _IPv4PreferredHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        sock = _create_connection_ipv4_first(
+            (self.host, self.port),
+            self.timeout,
+            self.source_address,
+        )
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError as exc:
+            if exc.errno != errno.ENOPROTOOPT:
+                sock.close()
+                raise
+        try:
+            self.sock = sock
+            if self._tunnel_host:
+                self._tunnel()
+                server_hostname = self._tunnel_host
+            else:
+                server_hostname = self.host
+            self.sock = self._context.wrap_socket(
+                self.sock,
+                server_hostname=server_hostname,
+            )
+        except Exception:
+            if self.sock is not None:
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+                self.sock = None
+            raise
+
+
+class _IPv4PreferredHTTPHandler(HTTPHandler):
+    def http_open(self, req):  # type: ignore[override]
+        return self.do_open(_IPv4PreferredHTTPConnection, req)
+
+
+class _IPv4PreferredHTTPSHandler(HTTPSHandler):
+    def https_open(self, req):  # type: ignore[override]
+        return self.do_open(
+            _IPv4PreferredHTTPSConnection,
+            req,
+            context=self._context,
+        )
 
 
 class _SafeRedirectHandler(HTTPRedirectHandler):
@@ -74,20 +211,57 @@ class _SafeRedirectHandler(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, resolved)
 
 
-def download(url, path, *, retries=3, url_validator: Callable[[str], str] | None = None):
-    if not path.is_file():
-        if url_validator is not None:
-            url_validator(url)
-        path.parent.mkdir(parents=True, exist_ok=True)
+def download(
+    url,
+    path,
+    *,
+    retries=3,
+    url_validator: Callable[[str], str] | None = None,
+    fallback_urls: Sequence[str] = (),
+    quiet: bool = False,
+):
+    if path.is_file():
+        if not quiet:
+            size_mib = path.stat().st_size / (1024 * 1024)
+            print(f"[download] cache hit: {path} ({size_mib:.1f} MiB)", flush=True)
+        return path
+
+    candidates: list[str] = [url]
+    for fb in fallback_urls:
+        if fb and fb not in candidates:
+            candidates.append(fb)
+
+    if url_validator is not None:
+        for candidate in candidates:
+            url_validator(candidate)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    opener = build_opener(
+        _IPv4PreferredHTTPHandler(),
+        _IPv4PreferredHTTPSHandler(),
+        _SafeRedirectHandler(url_validator=url_validator),
+    )
+    last_exc: Exception | None = None
+    for idx, candidate_url in enumerate(candidates):
+        if idx > 0 and not quiet:
+            print(
+                f"[download] primary failed; falling back to mirror {candidate_url}",
+                file=sys.stderr,
+                flush=True,
+            )
         request = Request(
-            url,
+            candidate_url,
             headers={
                 "User-Agent": "TraVerse-RegionPackBuilder/2 (github.com/iiiivaska/TraVerse)"
             },
         )
-        opener = build_opener(_SafeRedirectHandler(url_validator=url_validator))
-        last_exc = None
         for attempt in range(retries):
+            if not quiet:
+                print(
+                    f"Downloading {candidate_url} -> {path} (attempt {attempt + 1}/{retries})...",
+                    flush=True,
+                )
+            started = time.monotonic()
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
                 tmp_path = Path(tmp.name)
                 try:
@@ -98,22 +272,42 @@ def download(url, path, *, retries=3, url_validator: Callable[[str], str] | None
                         os.link(tmp.name, path)
                     except FileExistsError:
                         pass
+                    if not quiet:
+                        elapsed = time.monotonic() - started
+                        size_mib = path.stat().st_size / (1024 * 1024)
+                        print(
+                            f"Downloaded {candidate_url} -> {path} ({size_mib:.1f} MiB in {elapsed:.1f}s)",
+                            flush=True,
+                        )
                     return path
                 except Pre2014BorderError:
                     raise
                 except HTTPError as exc:
                     last_exc = exc
+                    if not quiet:
+                        print(
+                            f"[download] HTTP {exc.code} for {candidate_url} (attempt {attempt + 1}/{retries}): {exc}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                     if 400 <= exc.code < 500 and exc.code != 429:
+                        if idx + 1 < len(candidates):
+                            break
                         raise
                 except (URLError, TimeoutError, http.client.HTTPException, OSError) as exc:
                     last_exc = exc
+                    if not quiet:
+                        print(
+                            f"[download] attempt {attempt + 1}/{retries} failed for {candidate_url}: {exc}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                 finally:
                     tmp_path.unlink(missing_ok=True)
             if attempt + 1 < retries:
                 time.sleep(1.5 * (attempt + 1))
-        assert last_exc is not None
-        raise last_exc
-    return path
+    assert last_exc is not None
+    raise last_exc
 
 
 def xyz(lat, lon, zoom):
@@ -134,7 +328,7 @@ def _parse_java_major_version(version_output: str) -> int | None:
     return major
 
 
-def _is_working_java(java_path: Path, *, min_major: int = 21) -> bool:
+def _is_working_java(java_path: Path, *, min_major: int = PLANETILER_MIN_JAVA_MAJOR) -> bool:
     if not java_path.is_file() or not os.access(java_path, os.X_OK):
         return False
     try:
@@ -155,7 +349,7 @@ def _is_working_java(java_path: Path, *, min_major: int = 21) -> bool:
 
 
 def discover_java_bin(explicit: str | Path | None = None) -> Path:
-    """Locate a working Java 21+ binary, checking TraVerse cache and Homebrew before PATH."""
+    """Locate a working Java 25+ binary (required by Planetiler v0.12.0)."""
     candidates: list[Path] = []
     if explicit:
         candidates.append(Path(explicit).expanduser())
@@ -166,10 +360,12 @@ def discover_java_bin(explicit: str | Path | None = None) -> Path:
     home = Path.home()
     candidates.extend(
         [
-            home / ".cache/traverse/tooling/jdk-21/Contents/Home/bin/java",
-            home / ".cache/traverse/tooling/jdk-21/bin/java",
-            Path("/opt/homebrew/opt/openjdk@21/bin/java"),
-            Path("/usr/local/opt/openjdk@21/bin/java"),
+            home / ".cache/traverse/tooling/jdk-25/Contents/Home/bin/java",
+            home / ".cache/traverse/tooling/jdk-25/bin/java",
+            Path("/opt/homebrew/opt/openjdk@25/bin/java"),
+            Path("/opt/homebrew/opt/openjdk/bin/java"),
+            Path("/usr/local/opt/openjdk@25/bin/java"),
+            Path("/usr/local/opt/openjdk/bin/java"),
         ]
     )
     java_home = os.environ.get("JAVA_HOME")
@@ -189,8 +385,10 @@ def discover_java_bin(explicit: str | Path | None = None) -> Path:
             return cand
 
     raise RuntimeError(
-        "Java 21 runtime not found for --basemap-source planetiler. "
-        "Install with `brew install openjdk@21`, set JAVA_HOME, or pass --java-bin."
+        f"Java {PLANETILER_MIN_JAVA_MAJOR}+ runtime not found for --basemap-source planetiler "
+        f"(Planetiler {PLANETILER_VERSION} requires Java {PLANETILER_MIN_JAVA_MAJOR}+). "
+        "Install Temurin 25 (e.g. ~/.cache/traverse/tooling/jdk-25 or `brew install openjdk`), "
+        "set JAVA_HOME, or pass --java-bin."
     )
 
 
@@ -198,9 +396,18 @@ def discover_planetiler_jar(
     cache: Path,
     explicit: str | Path | None = None,
 ) -> Path:
-    candidates: list[Path] = []
     if explicit:
-        candidates.append(Path(explicit).expanduser())
+        cand = Path(explicit).expanduser()
+        if cand.is_file():
+            return cand.resolve()
+        raise FileNotFoundError(
+            f"planetiler.jar not found at explicit path {cand}. "
+            f"Download pinned {PLANETILER_VERSION} and verify SHA-256 via:\n"
+            "  mkdir -p ~/.cache/traverse-pack-builder/bin && "
+            f"curl -fSL -o ~/.cache/traverse-pack-builder/bin/planetiler.jar {PLANETILER_DOWNLOAD_URL} && "
+            f"echo '{PLANETILER_SHA256}  '\"$HOME/.cache/traverse-pack-builder/bin/planetiler.jar\" | shasum -a 256 -c -"
+        )
+    candidates: list[Path] = []
     env_jar = os.environ.get("TRAVERSE_PLANETILER_JAR")
     if env_jar:
         candidates.append(Path(env_jar).expanduser())
@@ -248,10 +455,47 @@ def build_planetiler_command(
         "--download",
         f"--download-dir={download_dir}",
         "--force",
-        "--nodemap-type=sparsearray",
+        "--nodemap-type=compact",
         "--storage=ram",
         f"--exclude-layers={excluded_csv}",
     ]
+
+
+def _feature_hits_forbidden_territory(
+    feature,
+    z: int,
+    x: int,
+    y: int,
+    extent: int,
+    forbidden_index: ForbiddenTerritoryIndex,
+) -> bool:
+    geom = feature.geometry
+    g_len = len(geom)
+    idx = 0
+    cx = 0
+    cy = 0
+    while idx < g_len:
+        cmd_int = geom[idx]
+        idx += 1
+        cmd_id = cmd_int & 0x7
+        cmd_count = cmd_int >> 3
+        if cmd_id in (1, 2):
+            for _ in range(cmd_count):
+                if idx + 1 >= g_len:
+                    return False
+                raw_dx = geom[idx]
+                raw_dy = geom[idx + 1]
+                idx += 2
+                cx += (raw_dx >> 1) ^ -(raw_dx & 1)
+                cy += (raw_dy >> 1) ^ -(raw_dy & 1)
+                lat, lon = _tile_pixel_to_lat_lon(z, x, y, cx, cy, extent)
+                if forbidden_index.find_territory(lat, lon) is not None:
+                    return True
+        elif cmd_id == 7:
+            continue
+        else:
+            break
+    return False
 
 
 def strip_excluded_layers_pmtiles(
@@ -260,27 +504,96 @@ def strip_excluded_layers_pmtiles(
     config: dict,
     *,
     excluded_layers: frozenset[str] = EXCLUDED_BASEMAP_LAYERS,
+    forbidden_index: ForbiddenTerritoryIndex | None = None,
 ) -> Path:
-    """Post-filter PMTiles v3 to guarantee the 6 excluded layers are absent and metadata matches TraVerse."""
+    """Post-filter PMTiles v3: strip 6 excluded layers and any forbidden-territory place labels."""
     reader = PMTilesV3Reader(raw_pmtiles)
     raw_meta = reader.read_metadata()
     west, south, east, north = config["bbox"]
 
+    active_forbidden = forbidden_index
+    if (
+        active_forbidden is None
+        and str(config.get("pack_id", "")).startswith("ru-")
+        and DEFAULT_FORBIDDEN_GEOJSON_PATH.is_file()
+    ):
+        active_forbidden = ForbiddenTerritoryIndex(DEFAULT_FORBIDDEN_GEOJSON_PATH)
+
     tiles_to_write: dict[int, bytes] = {}
+    stripped_place_features = 0
+    stripped_place_tiles = 0
+
     for base_tile_id, offset, length, run_length in _iter_pmtiles_tile_entries(reader):
         start = reader.tile_data_offset + offset
         end = start + length
         raw_payload = _decompress_internal(reader._data[start:end], reader.tile_compression)
         if not raw_payload or not raw_payload.startswith(b"\x1a"):
             stripped_payload = gzip.compress(raw_payload, mtime=0)
-        else:
-            tile = vector_tile_pb2.tile.FromString(raw_payload)
-            for layer in list(tile.layers):
-                if layer.name in excluded_layers:
-                    tile.layers.remove(layer)
-            stripped_payload = gzip.compress(tile.SerializeToString(), mtime=0)
+            for delta in range(run_length):
+                tiles_to_write[base_tile_id + delta] = stripped_payload
+            continue
+
+        base_tile = vector_tile_pb2.tile.FromString(raw_payload)
+        for layer in list(base_tile.layers):
+            if layer.name in excluded_layers:
+                base_tile.layers.remove(layer)
+
+        has_place = any(layer.name == "place" for layer in base_tile.layers)
+        if active_forbidden is None or not has_place:
+            stripped_payload = gzip.compress(base_tile.SerializeToString(), mtime=0)
+            for delta in range(run_length):
+                tiles_to_write[base_tile_id + delta] = stripped_payload
+            continue
+
+        default_payload: bytes | None = None
         for delta in range(run_length):
-            tiles_to_write[base_tile_id + delta] = stripped_payload
+            tid = base_tile_id + delta
+            z, x, y = tileid_to_zxy(tid)
+            tw, ts, te, tn = _tile_bounds_lon_lat(z, x, y)
+            # INVARIANT (Pre-2014 borders): Planetiler emits low-zoom and buffered place labels
+            # beyond --polygon; scrub forbidden-territory place features using a 50% tile margin.
+            pad_x = max(0.1, (te - tw) * 0.50)
+            pad_y = max(0.1, (tn - ts) * 0.50)
+            if not active_forbidden.intersects_bbox(tw - pad_x, ts - pad_y, te + pad_x, tn + pad_y):
+                if default_payload is None:
+                    default_payload = gzip.compress(base_tile.SerializeToString(), mtime=0)
+                tiles_to_write[tid] = default_payload
+                continue
+
+            tile_copy = vector_tile_pb2.tile()
+            tile_copy.CopyFrom(base_tile)
+            removed_here = 0
+            for layer in tile_copy.layers:
+                if layer.name != "place":
+                    continue
+                extent = layer.extent if layer.extent > 0 else 4096
+                kept = [
+                    feat
+                    for feat in layer.features
+                    if not _feature_hits_forbidden_territory(
+                        feat, z, x, y, extent, active_forbidden
+                    )
+                ]
+                if len(kept) != len(layer.features):
+                    removed_here += len(layer.features) - len(kept)
+                    del layer.features[:]
+                    layer.features.extend(kept)
+
+            if removed_here > 0:
+                stripped_place_features += removed_here
+                stripped_place_tiles += 1
+                tiles_to_write[tid] = gzip.compress(tile_copy.SerializeToString(), mtime=0)
+            else:
+                if default_payload is None:
+                    default_payload = gzip.compress(base_tile.SerializeToString(), mtime=0)
+                tiles_to_write[tid] = default_payload
+
+    if stripped_place_features > 0:
+        print(
+            f"[planetiler] stripped {stripped_place_features} forbidden-territory place feature(s) "
+            f"across {stripped_place_tiles} tile(s)",
+            flush=True,
+        )
 
     out_pmtiles.parent.mkdir(parents=True, exist_ok=True)
     with write(out_pmtiles) as writer:
@@ -353,7 +666,12 @@ def basemap_planetiler(
         download_dir=download_dir,
     )
     subprocess.run(cmd, cwd=work, check=True)
-    return strip_excluded_layers_pmtiles(raw_out, out, config)
+    return strip_excluded_layers_pmtiles(
+        raw_out,
+        out,
+        config,
+        forbidden_index=clipper._forbidden_index,
+    )
 
 
 def basemap(config, cache, out):
@@ -377,7 +695,7 @@ def basemap(config, cache, out):
         tile_id, rel = item
         z, x, y = rel.removesuffix(".pbf").split("/")
         data = download(
-            template.format(z=z, x=x, y=y), cache / cache_key / rel
+            template.format(z=z, x=x, y=y), cache / cache_key / rel, quiet=True
         ).read_bytes()
         if data.startswith(b"\x1f\x8b"):
             data = gzip.decompress(data)
@@ -565,17 +883,38 @@ def prepare(
             f"Pack {pack_id!r} requires --basemap-source planetiler ({reason}); "
             "openfreemap bbox-only extraction is forbidden on .poly-clipped or border-adjacent packs"
         )
+    mirror_base_url = os.environ.get("TRAVERSE_OSM_MIRROR_BASE_URL", "").strip() or None
+    osm_mirror_url = resolve_osm_mirror_url(
+        config["osm_source"], mirror_base_url, pack_id=pack_id, kind="osm"
+    )
     source = download(
         config["osm_source"],
         osm_source_cache_path(config["osm_source"], cache),
-        url_validator=lambda u: validate_osm_source_url(u, pack_id=pack_id),
+        url_validator=lambda u: validate_osm_source_url(
+            u, pack_id=pack_id, mirror_base_url=mirror_base_url
+        ),
+        fallback_urls=(osm_mirror_url,) if osm_mirror_url else (),
     )
     with osmium.io.Reader(source) as reader:
         timestamp = reader.header().get("osmosis_replication_timestamp")
+
+    def _download_poly(target_url: str, dest: Path) -> Path:
+        poly_mirror = resolve_osm_mirror_url(
+            target_url, mirror_base_url, pack_id=pack_id, kind="poly"
+        )
+        return download(
+            target_url,
+            dest,
+            url_validator=lambda target: validate_poly_url(
+                target, pack_id=pack_id, mirror_base_url=mirror_base_url
+            ),
+            fallback_urls=(poly_mirror,) if poly_mirror else (),
+        )
+
     clipper = resolve_poly_clipper(
         config,
         cache,
-        lambda u, p: download(u, p, url_validator=lambda target: validate_poly_url(target, pack_id=pack_id)),
+        _download_poly,
         config_base_dir=config_base_dir,
     )
     cropped = work / "roads.osm.pbf"

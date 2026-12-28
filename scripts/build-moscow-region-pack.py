@@ -101,7 +101,7 @@ def main():
         "--java-bin",
         type=Path,
         default=None,
-        help="Optional path to Java 21+ binary for --basemap-source planetiler",
+        help="Optional path to Java 25+ binary for --basemap-source planetiler",
     )
     parser.add_argument(
         "--strict-pre2014",

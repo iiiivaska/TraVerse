@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import gzip
 import http.server
 import json
 import math
 import os
 import shutil
+import socket
 import stat
 import struct
 import subprocess
@@ -55,7 +57,10 @@ from region_pack_builder.pre2014_borders import (
     _extract_tar_tiles,
     config_requires_planetiler,
     parse_osmosis_poly,
+    resolve_osm_mirror_url,
     tileid_to_zxy,
+    validate_download_redirect_url,
+    validate_osm_mirror_base_url,
     validate_osm_source_url,
     validate_pack_config,
     validate_poly_url,
@@ -379,6 +384,213 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
             self.assertEqual(validate_poly_url(url, pack_id="ru-test-pack"), url)
         belarus = "https://download.geofabrik.de/europe/belarus-latest.osm.pbf"
         self.assertEqual(validate_osm_source_url(belarus, pack_id="by-hm-minsk"), belarus)
+
+    def test_geofabrik_two_hop_dated_redirects_and_mirror_allowlist(self) -> None:
+        """All 8 Federal Districts + Kaliningrad 2-hop dated redirects pass; forbidden redirects fail closed."""
+        self.assertGreaterEqual(len(ALLOWED_RUSSIA_GEOFABRIK_DISTRICTS), 9)
+        osm_validator = lambda u: validate_osm_source_url(u, pack_id="ru-test-pack")
+        poly_validator = lambda u: validate_poly_url(u, pack_id="ru-test-pack")
+
+        for district in ALLOWED_RUSSIA_GEOFABRIK_DISTRICTS:
+            base_osm = f"https://download.geofabrik.de/russia/{district}-latest.osm.pbf"
+            hop1_osm = f"https://download.geofabrik.de/russia/{district}/{district}-latest.osm.pbf"
+            hop2_osm = f"https://download.geofabrik.de/russia/{district}/{district}-261227.osm.pbf"
+            self.assertEqual(
+                validate_download_redirect_url(base_osm, hop1_osm, url_validator=osm_validator),
+                hop1_osm,
+            )
+            self.assertEqual(
+                validate_download_redirect_url(hop1_osm, hop2_osm, url_validator=osm_validator),
+                hop2_osm,
+            )
+
+            base_poly = f"https://download.geofabrik.de/russia/{district}.poly"
+            hop1_poly = f"https://download.geofabrik.de/russia/{district}/{district}.poly"
+            self.assertEqual(
+                validate_download_redirect_url(base_poly, hop1_poly, url_validator=poly_validator),
+                hop1_poly,
+            )
+
+        forbidden_redirects = [
+            "https://download.geofabrik.de/russia-latest.osm.pbf",
+            "https://download.geofabrik.de/russia/russia-261227.osm.pbf",
+            "https://download.geofabrik.de/russia/crimean-fed-district-latest.osm.pbf",
+            "https://download.geofabrik.de/russia/crimean-fed-district/crimean-fed-district-latest.osm.pbf",
+            "https://download.geofabrik.de/russia/crimean-fed-district/crimean-fed-district-261227.osm.pbf",
+            "https://download.geofabrik.de/russia/northwestern-fed-district/south-fed-district-261227.osm.pbf",
+            "https://download.geofabrik.de/russia/northwestern-fed-district/northwestern-fed-district-261227.osm.pbf?token=1",
+            "http://download.geofabrik.de/russia/northwestern-fed-district/northwestern-fed-district-261227.osm.pbf",
+        ]
+        orig = "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf"
+        for target in forbidden_redirects:
+            with self.assertRaises(Pre2014BorderError, msg=f"Expected redirect rejection: {target}"):
+                validate_download_redirect_url(orig, target, url_validator=osm_validator)
+
+        for mirror_base in (
+            "https://mirror.example.org/geofabrik",
+            "https://mirror.example.org/geofabrik/russia",
+        ):
+            self.assertEqual(validate_osm_mirror_base_url(mirror_base + "/"), mirror_base)
+            m_osm = resolve_osm_mirror_url(orig, mirror_base, pack_id="ru-spe-saint-petersburg", kind="osm")
+            self.assertIsNotNone(m_osm)
+            assert m_osm is not None
+            self.assertTrue(m_osm.endswith("/northwestern-fed-district-latest.osm.pbf"))
+            m_dated = m_osm.replace(
+                "/northwestern-fed-district-latest.osm.pbf",
+                "/northwestern-fed-district/northwestern-fed-district-261227.osm.pbf",
+            )
+            m_validator = lambda u, mb=mirror_base: validate_osm_source_url(
+                u, pack_id="ru-spe-saint-petersburg", mirror_base_url=mb
+            )
+            self.assertEqual(
+                validate_download_redirect_url(m_osm, m_dated, url_validator=m_validator),
+                m_dated,
+            )
+
+            m_poly = resolve_osm_mirror_url(
+                "https://download.geofabrik.de/russia/south-fed-district.poly",
+                mirror_base,
+                pack_id="ru-kda-krasnodar-sochi",
+                kind="poly",
+            )
+            self.assertIsNotNone(m_poly)
+            assert m_poly is not None
+            self.assertTrue(m_poly.endswith("/south-fed-district.poly"))
+
+            for bad_mirror_target in (
+                f"{mirror_base}/russia-latest.osm.pbf",
+                f"{mirror_base}/crimean-fed-district-latest.osm.pbf",
+                f"{mirror_base}/crimean-fed-district/crimean-fed-district-261227.osm.pbf",
+                f"{mirror_base}/unknown-fed-district-latest.osm.pbf",
+            ):
+                with self.assertRaises(Pre2014BorderError, msg=f"Expected mirror rejection: {bad_mirror_target}"):
+                    validate_osm_source_url(
+                        bad_mirror_target,
+                        pack_id="ru-spe-saint-petersburg",
+                        mirror_base_url=mirror_base,
+                    )
+
+        for bad_base in (
+            "http://mirror.example.org/geofabrik",
+            "https://mirror.example.org/crimea",
+            "https://mirror.example.org/geofabrik?foo=1",
+            "https://mirror.example.org/geofabrik/../russia",
+        ):
+            with self.assertRaises(Pre2014BorderError):
+                validate_osm_mirror_base_url(bad_base)
+
+    def test_ipv4_preferred_connect_beats_unreachable_ipv6_and_reports_all_errors(self) -> None:
+        """GitHub Actions Azure IPv6 regression: try AF_INET first and surface every address error."""
+        try:
+            from region_pack_builder.moscow_live import (
+                _create_connection_ipv4_first,
+                download,
+            )
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Live OSM input dependencies unavailable ({exc.name})")
+
+        orig_getaddrinfo = socket.getaddrinfo
+        fake_addrs = [
+            (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("2a01:4f9:3b:2b94::2", 443, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("95.216.197.163", 443)),
+        ]
+        tried: list[tuple[int, str]] = []
+
+        class _FakeSocket:
+            def __init__(self, af: int, socktype: int, proto: int) -> None:
+                self.af = af
+                self.closed = False
+                self.connected_sa: Any = None
+
+            def settimeout(self, timeout: Any) -> None:
+                return
+
+            def bind(self, sa: Any) -> None:
+                return
+
+            def connect(self, sa: Any) -> None:
+                tried.append((self.af, sa[0]))
+                if self.af == socket.AF_INET6:
+                    raise OSError(errno.ENETUNREACH, "Network is unreachable")
+                self.connected_sa = sa
+
+            def close(self) -> None:
+                self.closed = True
+
+        # 1) IPv6 listed first and unreachable -> IPv4 tried first and succeeds immediately.
+        with (
+            patch("socket.getaddrinfo", return_value=fake_addrs),
+            patch("socket.socket", side_effect=_FakeSocket),
+        ):
+            sock = _create_connection_ipv4_first(("download.geofabrik.de", 443), timeout=5.0, prefer_ipv4=True)
+            self.assertEqual(sock.af, socket.AF_INET)
+            self.assertEqual(tried, [(socket.AF_INET, "95.216.197.163")])
+
+        # 2) When EVERY address fails, surface BOTH IPv4 and IPv6 errors (not only IPv6 Errno 101).
+        tried.clear()
+
+        class _AlwaysFailSocket(_FakeSocket):
+            def connect(self, sa: Any) -> None:
+                tried.append((self.af, sa[0]))
+                if self.af == socket.AF_INET6:
+                    raise OSError(errno.ENETUNREACH, "Network is unreachable")
+                raise OSError(errno.ETIMEDOUT, "Connection timed out")
+
+        with (
+            patch("socket.getaddrinfo", return_value=fake_addrs),
+            patch("socket.socket", side_effect=_AlwaysFailSocket),
+        ):
+            with self.assertRaises(OSError) as ctx:
+                _create_connection_ipv4_first(("download.geofabrik.de", 443), timeout=5.0, prefer_ipv4=True)
+            msg = str(ctx.exception)
+            self.assertEqual(ctx.exception.errno, errno.ETIMEDOUT)
+            self.assertIn("IPv4 95.216.197.163", msg)
+            self.assertIn("IPv6 2a01:4f9:3b:2b94::2", msg)
+            self.assertIn("Connection timed out", msg)
+            self.assertIn("Network is unreachable", msg)
+            self.assertEqual(tried[0][0], socket.AF_INET)
+
+        # 3) Global socket.getaddrinfo remains untouched (zero global monkeypatch).
+        self.assertIs(socket.getaddrinfo, orig_getaddrinfo)
+
+        # 4) download() falls back cleanly from primary 503 to fallback URL.
+        class _FallbackServerHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path == "/primary":
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                if self.path == "/mirror":
+                    payload = b"ok-from-mirror"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FallbackServerHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "out.bin"
+                download(
+                    f"http://127.0.0.1:{port}/primary",
+                    dest,
+                    retries=1,
+                    fallback_urls=(f"http://127.0.0.1:{port}/mirror",),
+                    quiet=True,
+                )
+                self.assertEqual(dest.read_bytes(), b"ok-from-mirror")
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_download_blocks_http_302_redirect_to_forbidden_url(self) -> None:
         """D-04 regression: HTTP 302 redirect to russia-latest/crimea must be rejected before following."""
@@ -849,7 +1061,7 @@ class TestPlanetilerAndLayerStripping(unittest.TestCase):
             self.assertIn(PLANETILER_VERSION, str(ctx.exception))
             self.assertIn(PLANETILER_SHA256, str(ctx.exception))
 
-            # D-09: JDK 11 must be rejected; JDK 21 must be accepted.
+            # D-09 & Planetiler v0.12.0: JDK 11 and JDK 21 must be rejected; JDK 25 must be accepted.
             fake_jdk11 = tdir / "fake-java11"
             fake_jdk11.write_text('#!/bin/sh\necho \'openjdk version "11.0.24" 2024-07-16\' >&2\nexit 0\n', encoding="utf-8")
             fake_jdk11.chmod(fake_jdk11.stat().st_mode | stat.S_IXUSR)
@@ -858,8 +1070,13 @@ class TestPlanetilerAndLayerStripping(unittest.TestCase):
             fake_jdk21 = tdir / "fake-java21"
             fake_jdk21.write_text('#!/bin/sh\necho \'openjdk version "21.0.5" 2024-10-15\' >&2\nexit 0\n', encoding="utf-8")
             fake_jdk21.chmod(fake_jdk21.stat().st_mode | stat.S_IXUSR)
-            self.assertTrue(_is_working_java(fake_jdk21))
-            self.assertEqual(discover_java_bin(fake_jdk21), fake_jdk21)
+            self.assertFalse(_is_working_java(fake_jdk21))
+
+            fake_jdk25 = tdir / "fake-java25"
+            fake_jdk25.write_text('#!/bin/sh\necho \'openjdk version "25.0.5.1" 2026-11-17 LTS\' >&2\nexit 0\n', encoding="utf-8")
+            fake_jdk25.chmod(fake_jdk25.stat().st_mode | stat.S_IXUSR)
+            self.assertTrue(_is_working_java(fake_jdk25))
+            self.assertEqual(discover_java_bin(fake_jdk25), fake_jdk25)
 
             # D-06: prepare() rejects openfreemap on border/.poly configs immediately (no network).
             kda_cfg = json.loads(
@@ -869,7 +1086,7 @@ class TestPlanetilerAndLayerStripping(unittest.TestCase):
                 prepare(kda_cfg, tdir / "cache", tdir / "work", basemap_source="openfreemap")
 
             cmd = build_planetiler_command(
-                java_bin=fake_jdk21,
+                java_bin=fake_jdk25,
                 planetiler_jar=fake_jar,
                 osm_pbf=tdir / "fd.osm.pbf",
                 clip_poly=tdir / "clip.poly",
@@ -915,6 +1132,39 @@ class TestPlanetilerAndLayerStripping(unittest.TestCase):
             self.assertTrue(set(layers.keys()).isdisjoint(EXCLUDED_BASEMAP_LAYERS))
             self.assertIn("place", layers)
             self.assertIn("water", layers)
+
+            # Border-tile place scrubbing: strip Abkhazia place label in Psou tile while keeping Adler/Sochi.
+            adler_tx, adler_ty, adler_px, adler_py = _lat_lon_to_tile_xy_px(43.4280, 39.9200, 10)
+            # Psou Abkhazia lies inside the same z10 tile (or its buffer) relative to (adler_tx, adler_ty).
+            n = float(1 << 10)
+            psou_fx = ((40.0320 + 180.0) / 360.0) * n
+            psou_fy = (1.0 - math.asinh(math.tan(math.radians(43.3760))) / math.pi) * 0.5 * n
+            psou_px = int(round((psou_fx - adler_tx) * 4096))
+            psou_py = int(round((psou_fy - adler_ty) * 4096))
+            border_raw = _write_single_tile_pmtiles_v3(
+                tdir / "border-raw.pmtiles",
+                bbox=BBox.from_values(36.65, 43.38, 41.25, 46.5),
+                z=10,
+                x=adler_tx,
+                y=adler_ty,
+                mvt_raw=_encode_mvt_place_tile([(adler_px, adler_py), (psou_px, psou_py)]),
+                vector_layer_ids=["place"],
+            )
+            border_clean = tdir / "border-clean.pmtiles"
+            strip_excluded_layers_pmtiles(
+                border_raw,
+                border_clean,
+                {"pack_id": "ru-kda-krasnodar-sochi", "bbox": [36.65, 43.38, 41.25, 46.5]},
+            )
+            from region_pack_builder.pre2014_borders import extract_mvt_place_points
+
+            clean_reader = PMTilesV3Reader(border_clean)
+            clean_tile = clean_reader.get_tile(10, adler_tx, adler_ty)
+            self.assertIsNotNone(clean_tile)
+            assert clean_tile is not None
+            remaining_pts = extract_mvt_place_points(clean_tile, 10, adler_tx, adler_ty)
+            self.assertEqual(len(remaining_pts), 1)
+            self.assertIsNone(ForbiddenTerritoryIndex().find_territory(*remaining_pts[0]))
 
 
 class TestBorderGateVerification(unittest.TestCase):
@@ -1306,6 +1556,13 @@ class TestPublishR2SkipRoutingZstAndWorkflow(unittest.TestCase):
         # D-06 & D-11: openfreemap border guard + strict regex whitelist!
         self.assertIn("config_requires_planetiler", raw)
         self.assertIn("SAFE_TOKEN_RE", raw)
+        # IPv4-first hardening, diagnostic probe, download cache, Java 25, and mirror support.
+        self.assertIn("TRAVERSE_PREFER_IPV4", raw)
+        self.assertIn("TRAVERSE_OSM_MIRROR_BASE_URL", raw)
+        self.assertIn("curl -4 -sI --max-time 15", raw)
+        self.assertIn("actions/cache@v6", raw)
+        self.assertIn("actions/setup-java@v6", raw)
+        self.assertIn('java-version: "25"', raw)
 
         steps = doc["jobs"]["build-and-publish"]["steps"]
         border_idx = next(
