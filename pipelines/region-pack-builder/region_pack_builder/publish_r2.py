@@ -481,6 +481,26 @@ def publish_region_packs_to_r2(
             }
 
         assert resolved_transport is not None
+        # INVARIANT (N-05): pre-check existing immutable manifests BEFORE uploading any phase-1
+        # artifact so a rejected re-publish with changed content never uploads orphan artifacts.
+        for manifest_item in manifest_uploads:
+            try:
+                existing_manifest = resolved_transport.head_object(resolved_bucket, manifest_item.key)
+            except Exception as exc:
+                raise R2PublishError(
+                    f"HEAD failed during manifest pre-check for '{manifest_item.key}': {exc}"
+                ) from exc
+            if existing_manifest is not None and not (
+                existing_manifest.get("sha256") == manifest_item.sha256
+                and int(existing_manifest.get("content_length", -1)) == manifest_item.bytes
+            ):
+                raise R2PublishError(
+                    f"Refusing to overwrite immutable manifest key '{manifest_item.key}' "
+                    f"(remote sha256={existing_manifest.get('sha256')!r}, bytes={existing_manifest.get('content_length')!r} "
+                    f"!= local sha256={manifest_item.sha256!r}, bytes={manifest_item.bytes}); "
+                    "bump pack_version before re-publishing changed artifacts or manifest"
+                )
+
         uploaded_count = 0
         skipped_count = 0
         executed_plan: list[dict[str, Any]] = []

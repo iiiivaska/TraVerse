@@ -15,13 +15,13 @@
       53.1951,
       45.0183
     ],
-    "ulyanovsk": [
-      54.3142,
-      48.4031
-    ],
     "saransk": [
       54.1874,
       45.1839
+    ],
+    "ulyanovsk": [
+      54.3142,
+      48.4031
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

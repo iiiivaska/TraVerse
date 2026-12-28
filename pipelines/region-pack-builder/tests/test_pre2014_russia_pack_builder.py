@@ -555,7 +555,15 @@ class TestFortyRussiaConfigs(unittest.TestCase):
                 self.assertGreaterEqual(len(checkpoints), 2, f"{pack_id} needs >= 2 checkpoints")
                 cp_list = list(checkpoints.values())
                 straight_m = _haversine_m(cp_list[0][0], cp_list[0][1], cp_list[1][0], cp_list[1][1])
-                self.assertGreater(straight_m, 500.0, f"{pack_id} first two checkpoints too close")
+                straight_km = straight_m / 1000.0
+                # N-04: every pack's smoke checkpoint pair must stay within [2.0, 150.0] km so
+                # road distance stays strictly below Valhalla's 500 km bicycle max_distance limit.
+                self.assertGreaterEqual(
+                    straight_km, 2.0, f"{pack_id} cp0->cp1={straight_km:.1f} km < 2.0 km"
+                )
+                self.assertLessEqual(
+                    straight_km, 150.0, f"{pack_id} cp0->cp1={straight_km:.1f} km > 150.0 km"
+                )
                 # D-02: dynamic upper bound max(50000, straight_m * 3.0) accommodates every pack.
                 self.assertLessEqual(straight_m * 1.8, max(50000.0, straight_m * 3.0))
 
@@ -1229,9 +1237,10 @@ class TestPublishR2SkipRoutingZstAndWorkflow(unittest.TestCase):
             )
             self.assertEqual(cat_entry["total_bytes"], expected_total)
 
-            # N-02 regression: flipping --skip-routing-zst for the same (pack_id, pack_version)
-            # MUST raise R2PublishError instead of overwriting the immutable manifest.json in place.
+            # N-02 & N-05 regression: flipping --skip-routing-zst for the same (pack_id, pack_version)
+            # MUST raise R2PublishError BEFORE uploading any phase-1 artifact (0 puts, no orphan files).
             manifest_bytes_before = transport.objects[("traverse-test", manifest_key)]
+            put_count_before = len(transport.put_keys)
             with self.assertRaises(R2PublishError) as ctx:
                 publish_region_packs_to_r2(
                     packs_dir=Path(tmp) / "packs",
@@ -1243,6 +1252,8 @@ class TestPublishR2SkipRoutingZstAndWorkflow(unittest.TestCase):
                 )
             self.assertIn("bump pack_version", str(ctx.exception))
             self.assertEqual(transport.objects[("traverse-test", manifest_key)], manifest_bytes_before)
+            self.assertEqual(len(transport.put_keys), put_count_before)
+            self.assertFalse(any(k.endswith("/routing.tar.zst") for k in transport.put_keys))
 
             # Re-publishing identically with skip_routing_zst=True remains idempotent (skipped, no overwrite).
             idemp_report = publish_region_packs_to_r2(

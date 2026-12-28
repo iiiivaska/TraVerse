@@ -15,13 +15,13 @@
       46.3497,
       48.0408
     ],
-    "elista": [
-      46.3078,
-      44.2558
-    ],
     "kamyzyak": [
       46.1103,
       48.0736
+    ],
+    "elista": [
+      46.3078,
+      44.2558
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",
