@@ -9,9 +9,12 @@ import com.traverse.app.ui.components.FogUnionGeometryCache
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LiveMapOverlayPolicy
 import com.traverse.app.ui.components.SparseFogUnionBuilder
+import com.traverse.app.ui.components.StudioBikeWearInput
 import com.traverse.app.ui.components.bikeWearColorByRemainingResource
 import com.traverse.app.ui.components.bikeWearStatusBadgeByRemainingRu
-import com.traverse.app.ui.components.detectBike3DComponentTap
+import com.traverse.app.ui.components.computeTurntableContentRect
+import com.traverse.app.ui.components.hitTestStudioWearPins
+import com.traverse.app.ui.components.resolveStudioWearPins
 import com.traverse.app.ui.components.rootTabDisplayLabelRu
 import com.traverse.app.ui.components.rootTabTvIcon
 import com.traverse.app.ui.flows.AtlasTimeLapseUiFormatter
@@ -33,9 +36,8 @@ import com.traverse.designsystem.components.TvIcon
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvVisualPreset
 import com.traverse.domain.entitlements.AccessState
-import com.traverse.domain.garage.Bike3DCameraPreset
-import com.traverse.domain.garage.Bike3DComponentRole
-import com.traverse.domain.garage.ProceduralBike3DModel
+import com.traverse.domain.garage.GarageBikeAnchorKey
+import com.traverse.domain.garage.GarageBikeManifest
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
@@ -412,34 +414,46 @@ class TraVerse20LogbookGarageSettingsTest {
         assertEquals("Пора на ТО", bikeWearStatusBadgeByRemainingRu(0.88f))
         assertEquals(listOf("Гравел", "Шоссе", "Город", "MTB"), GARAGE_PROFILE_SEGMENTS.map { it.second })
 
-        // Verify tap-to-focus hit-test on 3D bike chain vs brake rotors
-        val segments = ProceduralBike3DModel.projectRig(
+        // Verify tap-to-focus hit-test on Studio 3D bike turntable wear pins (drive-side chain vs non-drive brake pads)
+        val cwd = File(".").canonicalFile
+        val manifestFile = listOf(
+            File(cwd, "assets/garage-bikes/manifest.json"),
+            File(cwd, "../../assets/garage-bikes/manifest.json").canonicalFile,
+        ).first { it.isFile }
+        val manifest = assertNotNull(GarageBikeManifest.parseManifestJson(manifestFile.readText()))
+        val rect = computeTurntableContentRect(stageWidthPx = 800.0, stageHeightPx = 440.0, frameWidth = manifest.width, frameHeight = manifest.height)
+        val wornInputs = listOf(
+            StudioBikeWearInput(GarageBikeAnchorKey.CHAIN, "Цепь", wearRatio = 0.95, remainingPercent = 5),
+            StudioBikeWearInput(GarageBikeAnchorKey.BRAKE_PADS, "Колодки", wearRatio = 0.72, remainingPercent = 28),
+        )
+        val drivePins = resolveStudioWearPins(
+            manifest = manifest,
             profile = BikeValhallaProfile.LIGHT_GRAVEL,
-            yawRadians = Bike3DCameraPreset.THREE_QUARTER.yawRadians,
-            pitchRadians = Bike3DCameraPreset.THREE_QUARTER.pitchRadians,
+            frameIndex = manifest.defaultHeroFrame,
+            wearInputs = wornInputs,
+            selectedAnchorKey = null,
+            contentRect = rect,
         )
-        val width = 800f
-        val height = 440f
-        val scale = min((width * 0.86f) / 1.92f, (height * 0.72f) / 1.18f)
-        val cx = width * 0.50f
-        val cy = height * 0.54f
-
-        val chainSeg = assertNotNull(segments.firstOrNull { it.role == Bike3DComponentRole.CHAIN_DRIVETRAIN })
-        val chainTapX = cx + ((chainSeg.startX + chainSeg.endX) * 0.5f) * scale
-        val chainTapY = cy + ((chainSeg.startY + chainSeg.endY) * 0.5f) * scale
+        val chainPin = assertNotNull(drivePins.firstOrNull { it.anchorKey == GarageBikeAnchorKey.CHAIN })
         assertEquals(
-            GarageWearComponent.CHAIN,
-            detectBike3DComponentTap(chainTapX, chainTapY, width, height, segments),
+            GarageBikeAnchorKey.CHAIN,
+            hitTestStudioWearPins(chainPin.projected.x, chainPin.projected.y, drivePins, minHitRadiusPx = 22.0),
         )
+        assertNull(hitTestStudioWearPins(10.0, 10.0, drivePins, minHitRadiusPx = 22.0))
 
-        val brakeSeg = assertNotNull(segments.firstOrNull { it.role == Bike3DComponentRole.BRAKE_CALIPERS_ROTORS })
-        val brakeTapX = cx + ((brakeSeg.startX + brakeSeg.endX) * 0.5f) * scale
-        val brakeTapY = cy + ((brakeSeg.startY + brakeSeg.endY) * 0.5f) * scale
-        assertEquals(
-            GarageWearComponent.PADS,
-            detectBike3DComponentTap(brakeTapX, brakeTapY, width, height, segments),
+        val nonDrivePins = resolveStudioWearPins(
+            manifest = manifest,
+            profile = BikeValhallaProfile.LIGHT_GRAVEL,
+            frameIndex = 20,
+            wearInputs = wornInputs,
+            selectedAnchorKey = null,
+            contentRect = rect,
         )
-        assertNull(detectBike3DComponentTap(10f, 10f, width, height, segments))
+        val padsPin = assertNotNull(nonDrivePins.firstOrNull { it.anchorKey == GarageBikeAnchorKey.BRAKE_PADS })
+        assertEquals(
+            GarageBikeAnchorKey.BRAKE_PADS,
+            hitTestStudioWearPins(padsPin.projected.x, padsPin.projected.y, nonDrivePins, minHitRadiusPx = 22.0),
+        )
     }
 
     @Test

@@ -2,11 +2,7 @@ package com.traverse.app.ui.components
 
 import android.animation.ValueAnimator
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,16 +33,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -80,25 +71,19 @@ import com.traverse.designsystem.components.TvHapticCue
 import com.traverse.designsystem.components.TvHaptics
 import com.traverse.designsystem.components.TvIcon
 import com.traverse.designsystem.components.TvIconView
-import com.traverse.designsystem.components.TvMotion
 import com.traverse.designsystem.components.TvOverlayBadge
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvColorTokens
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.designsystem.generated.TvVisualPreset
-import com.traverse.domain.garage.Bike3DCameraPreset
-import com.traverse.domain.garage.Bike3DComponentRole
-import com.traverse.domain.garage.BikeWearSeverity
-import com.traverse.domain.garage.ProceduralBike3DModel
-import com.traverse.domain.garage.Projected3DSegment
+import com.traverse.domain.garage.GarageWearHighlightPolicy
+import com.traverse.domain.garage.MaintenanceResourceStatus
 import com.traverse.domain.quest.BikeValhallaProfile
-import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal val TvTheme.hairlineBorder: Dp
@@ -964,117 +949,15 @@ fun TraVerseGarageThumbSlot() {
     }
 }
 
-internal data class Bike3DShowcaseState(
-    val preset: Bike3DCameraPreset = Bike3DCameraPreset.THREE_QUARTER,
-    val yawRadians: Float = Bike3DCameraPreset.THREE_QUARTER.yawRadians,
-    val pitchRadians: Float = Bike3DCameraPreset.THREE_QUARTER.pitchRadians,
-    val showPresetLabel: Boolean = false,
-) {
-    val pillLabel: String
-        get() = if (showPresetLabel) "3D · ${preset.shortLabelRu}" else "3D · 360°"
-}
-
-internal val Bike3DCameraPreset.shortLabelRu: String
-    get() = when (this) {
-        Bike3DCameraPreset.THREE_QUARTER -> "3/4"
-        Bike3DCameraPreset.SIDE -> "Бок"
-        Bike3DCameraPreset.FRONT -> "Спереди"
-        Bike3DCameraPreset.DRIVE_SIDE -> "Трансмиссия"
-    }
-
-internal fun nextBike3DCameraPreset(current: Bike3DCameraPreset): Bike3DCameraPreset = when (current) {
-    Bike3DCameraPreset.THREE_QUARTER -> Bike3DCameraPreset.SIDE
-    Bike3DCameraPreset.SIDE -> Bike3DCameraPreset.FRONT
-    Bike3DCameraPreset.FRONT -> Bike3DCameraPreset.DRIVE_SIDE
-    Bike3DCameraPreset.DRIVE_SIDE -> Bike3DCameraPreset.THREE_QUARTER
-}
-
-internal fun bike3DShowcaseCyclePreset(state: Bike3DShowcaseState): Bike3DShowcaseState {
-    val next = nextBike3DCameraPreset(state.preset)
-    return Bike3DShowcaseState(
-        preset = next,
-        yawRadians = next.yawRadians,
-        pitchRadians = next.pitchRadians,
-        showPresetLabel = true,
-    )
-}
-
-internal fun bike3DShowcaseApplyHorizontalDrag(
-    state: Bike3DShowcaseState,
-    dragDeltaPx: Float,
-    slotWidthPx: Float,
-): Bike3DShowcaseState {
-    val safeWidth = slotWidthPx.coerceAtLeast(1f)
-    val deltaYaw = (dragDeltaPx / safeWidth) * ProceduralBike3DModel.TWO_PI
-    return state.copy(
-        yawRadians = ProceduralBike3DModel.normalizeYawRadians(state.yawRadians + deltaYaw),
-        showPresetLabel = false,
-    )
-}
-
-internal fun bike3DShortestAngularDelta(fromRadians: Float, toRadians: Float): Float {
-    val twoPi = ProceduralBike3DModel.TWO_PI
-    val raw = ((toRadians - fromRadians) % twoPi + twoPi) % twoPi
-    return if (raw > PI.toFloat()) raw - twoPi else raw
-}
-
-internal fun bike3DShouldAnimateTransition(reduceMotion: Boolean): Boolean = !reduceMotion
-
-internal fun bike3DResolveInertiaDeltaYaw(
-    velocityRadPerSec: Float,
-    reduceMotion: Boolean,
-): Float {
-    if (reduceMotion || !velocityRadPerSec.isFinite()) return 0f
-    val clamped = velocityRadPerSec.coerceIn(-4.5f, 4.5f)
-    return if (abs(clamped) < 0.25f) 0f else clamped * 0.22f
-}
-
-internal fun bikeWearSeverityColor(
-    severity: BikeWearSeverity,
-    colors: TvColorTokens,
-): Color = when (severity) {
-    BikeWearSeverity.OK -> colors.accentRecordGreen
-    BikeWearSeverity.DUE_SOON -> colors.accentAmber
-    BikeWearSeverity.OVERDUE -> colors.hudTimerRed
-}
-
-internal fun bikeWearColorForFraction(
-    wearFraction: Float,
-    colors: TvColorTokens,
-): Color = bikeWearSeverityColor(ProceduralBike3DModel.wearSeverity(wearFraction), colors)
-
-internal fun bikeWearStatusLabelRu(severity: BikeWearSeverity): String = when (severity) {
-    BikeWearSeverity.OK -> "норма"
-    BikeWearSeverity.DUE_SOON -> "скоро ТО"
-    BikeWearSeverity.OVERDUE -> "требуется замена"
-}
-
-internal fun bike3DRoleBaseColor(
-    role: Bike3DComponentRole,
-    colors: TvColorTokens,
-    chainWearFraction: Float,
-    padsWearFraction: Float,
-): Color = when (role) {
-    Bike3DComponentRole.GROUND_SHADOW -> colors.borderAtlasSubtle
-    Bike3DComponentRole.FRAME -> colors.inkPrimary
-    Bike3DComponentRole.TIRE -> colors.inkPrimary
-    Bike3DComponentRole.RIM -> colors.inkSecondary
-    Bike3DComponentRole.SPOKE -> colors.inkMuted
-    Bike3DComponentRole.CONTACT_POINTS -> colors.inkSecondary
-    Bike3DComponentRole.CHAIN_DRIVETRAIN -> bikeWearColorForFraction(chainWearFraction, colors)
-    Bike3DComponentRole.BRAKE_CALIPERS_ROTORS -> bikeWearColorForFraction(padsWearFraction, colors)
-}
-
 internal fun bikeWearColorByRemainingResource(
     wearFraction: Float,
     colors: TvColorTokens,
 ): Color {
-    val clampedWear = if (wearFraction.isFinite()) wearFraction.coerceIn(0f, 1f) else 0f
-    val remainingPercent = (1f - clampedWear) * 100f
-    return when {
-        remainingPercent > 40f -> colors.wearOk
-        remainingPercent > 15f -> colors.wearSoon
-        else -> colors.wearOverdue
+    val safeWear = if (wearFraction.isFinite()) wearFraction.toDouble().coerceAtLeast(0.0) else 0.0
+    return when (GarageWearHighlightPolicy.toResourceStatus(safeWear)) {
+        MaintenanceResourceStatus.OK -> colors.wearOk
+        MaintenanceResourceStatus.DUE_SOON -> colors.wearSoon
+        MaintenanceResourceStatus.OVERDUE -> colors.wearOverdue
     }
 }
 
@@ -1082,83 +965,22 @@ internal fun bikeWearTintByRemainingResource(
     wearFraction: Float,
     colors: TvColorTokens,
 ): Color {
-    val clampedWear = if (wearFraction.isFinite()) wearFraction.coerceIn(0f, 1f) else 0f
-    val remainingPercent = (1f - clampedWear) * 100f
-    return when {
-        remainingPercent > 40f -> colors.wearOkTint
-        remainingPercent > 15f -> colors.wearSoonTint
-        else -> colors.wearOverdueTint
+    val safeWear = if (wearFraction.isFinite()) wearFraction.toDouble().coerceAtLeast(0.0) else 0.0
+    return when (GarageWearHighlightPolicy.toResourceStatus(safeWear)) {
+        MaintenanceResourceStatus.OK -> colors.wearOkTint
+        MaintenanceResourceStatus.DUE_SOON -> colors.wearSoonTint
+        MaintenanceResourceStatus.OVERDUE -> colors.wearOverdueTint
     }
 }
 
 internal fun bikeWearStatusBadgeByRemainingRu(wearFraction: Float): String {
-    val clampedWear = if (wearFraction.isFinite()) wearFraction.coerceIn(0f, 1f) else 0f
-    val remainingPct = ((1f - clampedWear) * 100f).toInt().coerceIn(0, 100)
-    return when {
-        remainingPct > 40 -> "$remainingPct%"
-        remainingPct > 15 -> "Скоро ТО"
-        else -> "Пора на ТО"
+    val safeWear = if (wearFraction.isFinite()) wearFraction.toDouble().coerceAtLeast(0.0) else 0.0
+    val remainingPct = ((1.0 - safeWear.coerceIn(0.0, 1.0)) * 100.0).roundToInt().coerceIn(0, 100)
+    return when (GarageWearHighlightPolicy.toResourceStatus(safeWear)) {
+        MaintenanceResourceStatus.OK -> "$remainingPct%"
+        MaintenanceResourceStatus.DUE_SOON -> "Скоро ТО"
+        MaintenanceResourceStatus.OVERDUE -> "Пора на ТО"
     }
-}
-
-internal fun detectBike3DComponentTap(
-    tapX: Float,
-    tapY: Float,
-    widthPx: Float,
-    heightPx: Float,
-    segments: List<Projected3DSegment>,
-): GarageWearComponent? {
-    if (widthPx <= 1f || heightPx <= 1f || segments.isEmpty()) return null
-    val drawW = widthPx * 0.86f
-    val drawH = heightPx * 0.72f
-    val scale = min(drawW / 1.92f, drawH / 1.18f)
-    val centerX = widthPx * 0.50f
-    val centerY = heightPx * 0.54f
-    val hitRadius = min(widthPx, heightPx) * 0.20f
-
-    var bestChainDist = Float.POSITIVE_INFINITY
-    var bestPadsDist = Float.POSITIVE_INFINITY
-
-    for (seg in segments) {
-        val role = seg.role
-        if (role != Bike3DComponentRole.CHAIN_DRIVETRAIN &&
-            role != Bike3DComponentRole.BRAKE_CALIPERS_ROTORS
-        ) {
-            continue
-        }
-        val sx = centerX + seg.startX * scale
-        val sy = centerY + seg.startY * scale
-        val ex = centerX + seg.endX * scale
-        val ey = centerY + seg.endY * scale
-        val dist = distancePointToSegment(tapX, tapY, sx, sy, ex, ey)
-        if (role == Bike3DComponentRole.CHAIN_DRIVETRAIN && dist < bestChainDist) {
-            bestChainDist = dist
-        } else if (role == Bike3DComponentRole.BRAKE_CALIPERS_ROTORS && dist < bestPadsDist) {
-            bestPadsDist = dist
-        }
-    }
-
-    val minDist = min(bestChainDist, bestPadsDist)
-    if (minDist > hitRadius) return null
-    return if (bestChainDist <= bestPadsDist) GarageWearComponent.CHAIN else GarageWearComponent.PADS
-}
-
-private fun distancePointToSegment(
-    px: Float,
-    py: Float,
-    ax: Float,
-    ay: Float,
-    bx: Float,
-    by: Float,
-): Float {
-    val dx = bx - ax
-    val dy = by - ay
-    val lenSq = dx * dx + dy * dy
-    if (lenSq <= 1e-4f) return hypot((px - ax).toDouble(), (py - ay).toDouble()).toFloat()
-    val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0f, 1f)
-    val projX = ax + t * dx
-    val projY = ay + t * dy
-    return hypot((px - projX).toDouble(), (py - projY).toDouble()).toFloat()
 }
 
 @Composable
@@ -1192,354 +1014,33 @@ fun BikeShowcaseSlot3DReady(
     modifier: Modifier = Modifier,
     chainWearFraction: Float = 0f,
     padsWearFraction: Float = 0f,
+    wearInputs: List<StudioBikeWearInput>? = null,
     focusedComponent: GarageWearComponent? = null,
+    onFocusedComponentChanged: ((GarageWearComponent?) -> Unit)? = null,
     onComponentTapped: ((GarageWearComponent) -> Unit)? = null,
-    initialPreset: Bike3DCameraPreset = Bike3DCameraPreset.THREE_QUARTER,
     reduceMotionOverride: Boolean? = null,
 ) {
-    val theme = LocalTvTheme.current
-    // 220dp airy studio showroom height (64*3 + 20 + 8 = 220dp, 100% tokenized).
-    val slotHeight = theme.metrics.touchHudPrimary * 3 + theme.metrics.spacingXl + theme.metrics.spacingSm
-    val reduceMotion = rememberAndroidReduceMotion(reduceMotionOverride)
-    val coroutineScope = rememberCoroutineScope()
-    val view = LocalView.current
-
-    var showcaseState by remember(initialPreset) {
-        mutableStateOf(
-            Bike3DShowcaseState(
-                preset = initialPreset,
-                yawRadians = initialPreset.yawRadians,
-                pitchRadians = initialPreset.pitchRadians,
-                showPresetLabel = false,
-            ),
+    val resolvedWearInputs = remember(wearInputs, chainWearFraction, padsWearFraction) {
+        wearInputs ?: buildStudioBikeWearInputs(
+            components = emptyList(),
+            fallbackChainWearFraction = chainWearFraction,
+            fallbackPadsWearFraction = padsWearFraction,
         )
     }
-    var hasDraggedOnce by remember { mutableStateOf(false) }
-    var fromProfile by remember { mutableStateOf(profile) }
-    var targetProfile by remember { mutableStateOf(profile) }
-    val latestOnComponentTapped by rememberUpdatedState(onComponentTapped)
-
-    val yawAnimatable = remember(initialPreset) { Animatable(initialPreset.yawRadians) }
-    val pitchAnimatable = remember(initialPreset) { Animatable(initialPreset.pitchRadians) }
-    val morphAnimatable = remember { Animatable(1f) }
-    val hintAlpha by animateFloatAsState(
-        targetValue = if (hasDraggedOnce) 0f else 0.72f,
-        animationSpec = TvMotion.resolvedTimingSpec(TvMotion.themeCrossfade, reduceMotion),
-        label = "rotate3dHintFade",
-    )
-
-    LaunchedEffect(profile, reduceMotion) {
-        if (profile != targetProfile) {
-            fromProfile = targetProfile
-            targetProfile = profile
-            if (bike3DShouldAnimateTransition(reduceMotion)) {
-                morphAnimatable.snapTo(0f)
-                morphAnimatable.animateTo(
-                    targetValue = 1f,
-                    animationSpec = TvMotion.profileMorph.toSpringSpec(),
-                )
-            } else {
-                fromProfile = profile
-                morphAnimatable.snapTo(1f)
-            }
-        }
-    }
-
-    val highlightToken = if (theme.isDarkAppearance) {
-        theme.colors.surfaceInversePill
-    } else {
-        theme.colors.inkInverse
-    }
-    val sceneDescription = "3D-модель велосипеда $bikeName. Проведите пальцем, чтобы повернуть, или нажмите на цепь и тормоза для перехода к износу."
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(slotHeight)
-            .semantics { contentDescription = sceneDescription },
-        shape = RoundedCornerShape(theme.metrics.radiusXl),
-        color = theme.colors.surfaceCard,
-        border = if (theme.isDarkAppearance) {
-            BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
-        } else {
-            null
+    StudioBike3DTurntableCanvas(
+        bikeName = bikeName,
+        profile = profile,
+        wearInputs = resolvedWearInputs,
+        modifier = modifier,
+        selectedAnchorKey = focusedComponent?.toAnchorKey(),
+        onSelectedAnchorChanged = onFocusedComponentChanged?.let { callback ->
+            { anchor -> callback(anchor?.toWearComponent()) }
         },
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(targetProfile, latestOnComponentTapped) {
-                    detectTapGestures { offset ->
-                        val segments = ProceduralBike3DModel.projectRig(
-                            profile = targetProfile,
-                            yawRadians = yawAnimatable.value,
-                            pitchRadians = pitchAnimatable.value,
-                        )
-                        val tapped = detectBike3DComponentTap(
-                            tapX = offset.x,
-                            tapY = offset.y,
-                            widthPx = size.width.toFloat(),
-                            heightPx = size.height.toFloat(),
-                            segments = segments,
-                        )
-                        if (tapped != null) {
-                            TvHaptics.perform(view, TvHapticCue.Selection)
-                            latestOnComponentTapped?.invoke(tapped)
-                        }
-                    }
-                }
-                .pointerInput(reduceMotion) {
-                    var smoothedVelocityRadPerSec = 0f
-                    var lastEventTimeNanos = 0L
-                    var activeDragYaw = yawAnimatable.value
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            hasDraggedOnce = true
-                            smoothedVelocityRadPerSec = 0f
-                            lastEventTimeNanos = 0L
-                            activeDragYaw = yawAnimatable.value
-                            coroutineScope.launch {
-                                yawAnimatable.stop()
-                                pitchAnimatable.stop()
-                            }
-                        },
-                        onDragEnd = {
-                            val inertiaDelta = bike3DResolveInertiaDeltaYaw(
-                                velocityRadPerSec = smoothedVelocityRadPerSec,
-                                reduceMotion = reduceMotion,
-                            )
-                            if (inertiaDelta != 0f) {
-                                val targetYaw = activeDragYaw + inertiaDelta
-                                coroutineScope.launch {
-                                    yawAnimatable.animateTo(
-                                        targetValue = targetYaw,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessLow,
-                                        ),
-                                    )
-                                    showcaseState = showcaseState.copy(
-                                        yawRadians = ProceduralBike3DModel.normalizeYawRadians(yawAnimatable.value),
-                                    )
-                                }
-                            } else {
-                                showcaseState = showcaseState.copy(
-                                    yawRadians = ProceduralBike3DModel.normalizeYawRadians(activeDragYaw),
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            smoothedVelocityRadPerSec = 0f
-                            showcaseState = showcaseState.copy(
-                                yawRadians = ProceduralBike3DModel.normalizeYawRadians(activeDragYaw),
-                            )
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        val slotWidthPx = size.width.toFloat().coerceAtLeast(1f)
-                        val deltaYaw = (dragAmount / slotWidthPx) * ProceduralBike3DModel.TWO_PI
-                        val nowNanos = change.uptimeMillis * 1_000_000L
-                        if (lastEventTimeNanos > 0L && nowNanos > lastEventTimeNanos) {
-                            val dtSec = ((nowNanos - lastEventTimeNanos) / 1_000_000_000f).coerceAtLeast(0.004f)
-                            val instantVel = deltaYaw / dtSec
-                            smoothedVelocityRadPerSec = smoothedVelocityRadPerSec * 0.65f + instantVel * 0.35f
-                        }
-                        lastEventTimeNanos = nowNanos
-                        activeDragYaw += deltaYaw
-                        val snapYaw = activeDragYaw
-                        coroutineScope.launch {
-                            yawAnimatable.snapTo(snapYaw)
-                        }
-                    }
-                },
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val w = size.width
-                        val h = size.height
-                        val colors = theme.colors
-                        val drawW = w * 0.86f
-                        val drawH = h * 0.72f
-                        val scale = min(drawW / 1.92f, drawH / 1.18f)
-                        val centerX = w * 0.50f
-                        val centerY = h * 0.54f
-                        val unitStrokePx = (scale * 0.0185f).coerceIn(1.4f, 3.8f)
-
-                        onDrawBehind {
-                            val currentYaw = yawAnimatable.value
-                            val currentPitch = pitchAnimatable.value
-                            val morphProgress = morphAnimatable.value
-                            val segments = if (fromProfile == targetProfile || morphProgress >= 0.999f) {
-                                ProceduralBike3DModel.projectRig(
-                                    profile = targetProfile,
-                                    yawRadians = currentYaw,
-                                    pitchRadians = currentPitch,
-                                )
-                            } else {
-                                ProceduralBike3DModel.projectMorphedRig(
-                                    from = fromProfile,
-                                    to = targetProfile,
-                                    progress = morphProgress,
-                                    yawRadians = currentYaw,
-                                    pitchRadians = currentPitch,
-                                )
-                            }
-
-                            var shadowMinX = Float.POSITIVE_INFINITY
-                            var shadowMaxX = Float.NEGATIVE_INFINITY
-                            var shadowMinY = Float.POSITIVE_INFINITY
-                            var shadowMaxY = Float.NEGATIVE_INFINITY
-                            for (seg in segments) {
-                                if (seg.role != Bike3DComponentRole.GROUND_SHADOW) break
-                                val sx = centerX + seg.startX * scale
-                                val sy = centerY + seg.startY * scale
-                                val ex = centerX + seg.endX * scale
-                                val ey = centerY + seg.endY * scale
-                                shadowMinX = min(shadowMinX, min(sx, ex))
-                                shadowMaxX = maxOf(shadowMaxX, sx, ex)
-                                shadowMinY = min(shadowMinY, min(sy, ey))
-                                shadowMaxY = maxOf(shadowMaxY, sy, ey)
-                            }
-                            if (shadowMinX.isFinite() && shadowMaxX > shadowMinX) {
-                                val padX = (shadowMaxX - shadowMinX) * 0.08f
-                                val ovalW = (shadowMaxX - shadowMinX) + padX * 2f
-                                val ovalH = ((shadowMaxY - shadowMinY) + unitStrokePx * 4.5f).coerceAtLeast(unitStrokePx * 5.5f)
-                                val topLeft = Offset(
-                                    x = shadowMinX - padX,
-                                    y = (shadowMinY + shadowMaxY) * 0.5f - ovalH * 0.5f,
-                                )
-                                drawOval(
-                                    color = colors.inkPrimary.copy(alpha = 0.045f),
-                                    topLeft = topLeft,
-                                    size = Size(ovalW, ovalH),
-                                )
-                                drawOval(
-                                    color = colors.inkPrimary.copy(alpha = 0.025f),
-                                    topLeft = Offset(topLeft.x + ovalW * 0.14f, topLeft.y + ovalH * 0.18f),
-                                    size = Size(ovalW * 0.72f, ovalH * 0.64f),
-                                )
-                            }
-
-                            for (seg in segments) {
-                                val start = Offset(centerX + seg.startX * scale, centerY + seg.startY * scale)
-                                val end = Offset(centerX + seg.endX * scale, centerY + seg.endY * scale)
-                                val strokePx = (unitStrokePx * seg.thicknessFactor).coerceAtLeast(0.8f)
-                                val light = seg.normalLightFactor
-
-                                when (seg.role) {
-                                    Bike3DComponentRole.GROUND_SHADOW -> {
-                                        drawLine(
-                                            color = colors.borderSeparator.copy(alpha = 0.14f),
-                                            start = start,
-                                            end = end,
-                                            strokeWidth = (strokePx * 0.50f).coerceAtLeast(0.6f),
-                                            cap = StrokeCap.Round,
-                                        )
-                                    }
-
-                                    Bike3DComponentRole.SPOKE -> {
-                                        drawLine(
-                                            color = colors.inkTertiary.copy(alpha = 0.30f + 0.28f * light),
-                                            start = start,
-                                            end = end,
-                                            strokeWidth = strokePx,
-                                            cap = StrokeCap.Round,
-                                        )
-                                    }
-
-                                    Bike3DComponentRole.CHAIN_DRIVETRAIN,
-                                    Bike3DComponentRole.BRAKE_CALIPERS_ROTORS,
-                                    -> {
-                                        val isChain = seg.role == Bike3DComponentRole.CHAIN_DRIVETRAIN
-                                        val isFocused = (isChain && focusedComponent == GarageWearComponent.CHAIN) ||
-                                            (!isChain && focusedComponent == GarageWearComponent.PADS)
-                                        val wearColor = bikeWearColorByRemainingResource(
-                                            wearFraction = if (isChain) chainWearFraction else padsWearFraction,
-                                            colors = colors,
-                                        )
-                                        // Elevated diegetic wear glow so chain & brake nodes stand out cleanly and invite tap-to-focus.
-                                        drawLine(
-                                            color = wearColor.copy(alpha = if (isFocused) 0.48f else 0.32f),
-                                            start = start,
-                                            end = end,
-                                            strokeWidth = strokePx * if (isFocused) 3.1f else 2.4f,
-                                            cap = StrokeCap.Round,
-                                        )
-                                        drawLine(
-                                            color = wearColor.copy(alpha = 0.88f + 0.12f * light),
-                                            start = start,
-                                            end = end,
-                                            strokeWidth = strokePx * 1.25f,
-                                            cap = StrokeCap.Round,
-                                        )
-                                        val ridgeShift = strokePx * 0.16f
-                                        drawLine(
-                                            color = highlightToken.copy(alpha = 0.22f + 0.22f * light),
-                                            start = Offset(start.x - ridgeShift, start.y - ridgeShift),
-                                            end = Offset(end.x - ridgeShift, end.y - ridgeShift),
-                                            strokeWidth = (strokePx * 0.36f).coerceAtLeast(0.65f),
-                                            cap = StrokeCap.Round,
-                                        )
-                                    }
-
-                                    Bike3DComponentRole.FRAME,
-                                    Bike3DComponentRole.TIRE,
-                                    Bike3DComponentRole.RIM,
-                                    Bike3DComponentRole.CONTACT_POINTS,
-                                    -> {
-                                        val baseColor = bike3DRoleBaseColor(
-                                            role = seg.role,
-                                            colors = colors,
-                                            chainWearFraction = chainWearFraction,
-                                            padsWearFraction = padsWearFraction,
-                                        )
-                                        drawLine(
-                                            color = baseColor.copy(alpha = 0.64f + 0.36f * light),
-                                            start = start,
-                                            end = end,
-                                            strokeWidth = strokePx,
-                                            cap = StrokeCap.Round,
-                                        )
-                                        val ridgeShift = strokePx * 0.16f
-                                        val ridgeAlpha = if (theme.isDarkAppearance) {
-                                            0.18f + 0.36f * light
-                                        } else {
-                                            0.12f + 0.26f * light
-                                        }
-                                        drawLine(
-                                            color = highlightToken.copy(alpha = ridgeAlpha),
-                                            start = Offset(start.x - ridgeShift, start.y - ridgeShift),
-                                            end = Offset(end.x - ridgeShift, end.y - ridgeShift),
-                                            strokeWidth = (strokePx * 0.34f).coerceAtLeast(0.6f),
-                                            cap = StrokeCap.Round,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
-            )
-
-            // Single quiet rotate_3d hint icon in top-right, fading out cleanly after the first drag.
-            if (hintAlpha > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(theme.metrics.spacingLg)
-                        .alpha(hintAlpha),
-                ) {
-                    TvIconView(
-                        icon = TvIcon.Rotate3d,
-                        size = theme.metrics.spacingLg,
-                        tint = theme.colors.inkTertiary,
-                        contentDescription = "Повернуть модель велосипеда",
-                    )
-                }
-            }
-        }
-    }
+        onWearPinTapped = onComponentTapped?.let { callback ->
+            { anchor -> callback(anchor.toWearComponent()) }
+        },
+        reduceMotionOverride = reduceMotionOverride,
+    )
 }
 
 @Composable
