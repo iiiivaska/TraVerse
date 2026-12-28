@@ -56,10 +56,22 @@ def _build_scene_for_profile(
 
 
 def _encode_optimized_webp(
-    scene: bpy.types.Scene, png_path: str, webp_path: str, quality: int = 76, alpha_quality: int = 72
+    scene: bpy.types.Scene,
+    png_path: str,
+    webp_path: str,
+    quality: int = 76,
+    alpha_quality: int = 72,
+    allow_blender_webp: bool = False,
 ) -> int:
     """Clean <3/255 alpha dust, 3-pass smooth soft shadow-catcher alpha ramp, and encode straight-alpha WebP."""
     import shutil
+
+    cwebp = shutil.which("cwebp")
+    if not cwebp and not allow_blender_webp:
+        raise RuntimeError(
+            "cwebp not found in PATH. Install with 'brew install webp' to meet the <= 5.5 MiB Gate 3 "
+            "lossy-alpha WebP budget, or pass --allow-blender-webp explicitly."
+        )
 
     img = bpy.data.images.load(png_path)
     w, h = img.size
@@ -93,7 +105,6 @@ def _encode_optimized_webp(
     arr[:, :, 3] = a
     img.pixels.foreach_set(arr.ravel())
 
-    cwebp = shutil.which("cwebp")
     if cwebp:
         clean_png = png_path + ".clean.png"
         img.filepath_raw = clean_png
@@ -825,9 +836,22 @@ def render_poc_sheets(output_dir: str, samples: int = 128) -> dict:
 
 
 def build_all_turntables(
-    output_dir: str, frame_count: int = 48, samples: int = 128, quality: int = 76, alpha_quality: int = 72
+    output_dir: str,
+    frame_count: int = 48,
+    samples: int = 128,
+    quality: int = 76,
+    alpha_quality: int = 72,
+    allow_blender_webp: bool = False,
 ) -> dict:
     """Render full 4x48 production 800x480 RGBA WebP turntables + manifest.json with 3D->2D anchors."""
+    import shutil
+
+    if not shutil.which("cwebp") and not allow_blender_webp:
+        raise RuntimeError(
+            "cwebp not found in PATH. Install with 'brew install webp' to meet the <= 5.5 MiB Gate 3 "
+            "lossy-alpha WebP budget, or pass --allow-blender-webp explicitly."
+        )
+
     os.makedirs(output_dir, exist_ok=True)
     t_start = time.perf_counter()
     manifest: dict = {
@@ -858,7 +882,12 @@ def build_all_turntables(
                 out_file = os.path.join(prof_dir, f"frame_{fi:02d}.webp")
                 _render_frame(scene, rig, yaw, tmp_png)
                 sz = _encode_optimized_webp(
-                    scene, tmp_png, out_file, quality=quality, alpha_quality=alpha_quality
+                    scene,
+                    tmp_png,
+                    out_file,
+                    quality=quality,
+                    alpha_quality=alpha_quality,
+                    allow_blender_webp=allow_blender_webp,
                 )
                 prof_bytes += sz
                 min_b = min(min_b, sz)
@@ -933,6 +962,9 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
     worst_margin = 1.0
     worst_desc = ""
     checked = 0
+    total_anchors = 0
+    visible_anchors = 0
+    visible_hits = 0
 
     for prof in BIKE_PROFILES:
         p_entry = manifest["profiles"][prof]
@@ -941,8 +973,10 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
             anchors = p_entry["frames"][fi]
             assert set(anchors.keys()) == expected_zones, f"{prof} f{fi}: bad anchors {anchors.keys()}"
             for zk, za in anchors.items():
+                assert math.isfinite(za["u"]) and math.isfinite(za["v"]) and math.isfinite(za["radius"])
                 assert 0.04 <= za["u"] <= 0.96 and 0.04 <= za["v"] <= 0.96, f"{prof} f{fi} {zk} out of bounds"
                 assert za["radius"] > 0.0 and isinstance(za["visible"], bool)
+                total_anchors += 1
 
             fpath = os.path.join(output_dir, prof, f"frame_{fi:02d}.webp")
             if not os.path.exists(fpath):
@@ -976,12 +1010,28 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
             if m_min < 0.05:
                 print(f"[FAIL] Alpha edge clipping in {fpath}: min_border={m_min*100:.2f}% (<5%)")
                 return 1
+
+            # Verify visible anchors land on opaque bike pixels (within local hit patch)
+            for zk, za in anchors.items():
+                if za["visible"]:
+                    visible_anchors += 1
+                    px = int(round(za["u"] * (w - 1)))
+                    py_bl = int(round((1.0 - za["v"]) * (h - 1)))  # Blender pixel row 0 is bottom
+                    r_px = max(6, int(round(za["radius"] * h * 0.45)))
+                    y0, y1 = max(0, py_bl - r_px), min(h, py_bl + r_px + 1)
+                    x0, x1 = max(0, px - r_px), min(w, px + r_px + 1)
+                    if np.any(alpha[y0:y1, x0:x1] > 0.25):
+                        visible_hits += 1
             checked += 1
 
     total_mib = total_bytes / (1024 * 1024)
     print(f"[VerifyPack] Checked {checked}/192 RGBA WebP frames (800x480)")
+    print(f"[VerifyPack] Anchors: {total_anchors}/960 finite in [0.04..0.96]; visible pixel hits: {visible_hits}/{visible_anchors}")
     print(f"[VerifyPack] Worst alpha border margin: {worst_margin*100:.2f}% at {worst_desc} (req >= 5.0%)")
     print(f"[VerifyPack] Exact total pack size: {total_bytes:,} bytes ({total_mib:.3f} MiB, limit <= {max_mib:.2f} MiB)")
+    if visible_hits != visible_anchors:
+        print(f"[FAIL] Missed visible anchor pixel hits: {visible_hits}/{visible_anchors}")
+        return 1
     if total_mib > max_mib:
         print(f"[FAIL] Pack size {total_mib:.3f} MiB exceeds Gate 3 budget {max_mib:.2f} MiB")
         return 1
@@ -1001,6 +1051,11 @@ def main() -> int:
     parser.add_argument("--frames", type=int, default=48, help="Turntable frame count for --build-all")
     parser.add_argument("--quality", type=int, default=76, help="WebP quality (0..100)")
     parser.add_argument("--alpha-quality", type=int, default=72, help="WebP lossy alpha quality (0..100)")
+    parser.add_argument(
+        "--allow-blender-webp",
+        action="store_true",
+        help="Allow fallback to Blender built-in lossless-alpha WebP when cwebp is missing",
+    )
     args = parser.parse_args(user_args)
 
     if args.poc_sheets:
@@ -1012,6 +1067,7 @@ def main() -> int:
             samples=args.samples,
             quality=args.quality,
             alpha_quality=args.alpha_quality,
+            allow_blender_webp=args.allow_blender_webp,
         )
     elif args.verify_pack:
         return verify_asset_pack(args.output_dir)

@@ -14,6 +14,7 @@ import bpy
 import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -118,34 +119,146 @@ def check_ground_contact(bike_objs: Sequence[bpy.types.Object], depsgraph: bpy.t
     return ok, f"front.min_z={f_min.z:.5f}m, rear.min_z={r_min.z:.5f}m (tol <0.001m)"
 
 
-def check_connectivity(bike_objs: Sequence[bpy.types.Object], depsgraph: bpy.types.Depsgraph) -> Tuple[bool, str]:
-    """Verify zero floating disconnected parts via bbox contact graph rooted at bike_frame."""
+def _extract_mesh_islands(
+    obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph
+) -> List[dict]:
+    """Split evaluated mesh object into vertex-connected islands with world-space BVHTrees and bboxes."""
+    eval_obj = obj.evaluated_get(depsgraph)
+    mesh = eval_obj.to_mesh()
+    mat_w = eval_obj.matrix_world
+    n_verts = len(mesh.vertices)
+    if n_verts == 0:
+        eval_obj.to_mesh_clear()
+        return []
+
+    world_verts = [mat_w @ v.co for v in mesh.vertices]
+    adj: List[List[int]] = [[] for _ in range(n_verts)]
+    for e in mesh.edges:
+        v0, v1 = e.vertices[0], e.vertices[1]
+        adj[v0].append(v1)
+        adj[v1].append(v0)
+
+    vert_island = [-1] * n_verts
+    island_vert_lists: List[List[int]] = []
+    for start in range(n_verts):
+        if vert_island[start] != -1:
+            continue
+        iid = len(island_vert_lists)
+        comp: List[int] = []
+        q = deque([start])
+        vert_island[start] = iid
+        while q:
+            u = q.popleft()
+            comp.append(u)
+            for nb in adj[u]:
+                if vert_island[nb] == -1:
+                    vert_island[nb] = iid
+                    q.append(nb)
+        island_vert_lists.append(comp)
+
+    island_polys: List[List[Tuple[int, ...]]] = [[] for _ in island_vert_lists]
+    for p in mesh.polygons:
+        if len(p.vertices) >= 3:
+            iid = vert_island[p.vertices[0]]
+            island_polys[iid].append(tuple(p.vertices))
+
+    islands: List[dict] = []
+    for iid, v_indices in enumerate(island_vert_lists):
+        if not island_polys[iid]:
+            continue
+        local_map = {orig_idx: loc_idx for loc_idx, orig_idx in enumerate(v_indices)}
+        verts_loc = [world_verts[idx] for idx in v_indices]
+        polys_loc = [tuple(local_map[vi] for vi in poly) for poly in island_polys[iid]]
+        xs = [p.x for p in verts_loc]
+        ys = [p.y for p in verts_loc]
+        zs = [p.z for p in verts_loc]
+        bvh = BVHTree.FromPolygons(verts_loc, polys_loc, all_triangles=False)
+        islands.append(
+            {
+                "label": f"{obj.name}#island{iid}",
+                "obj_name": obj.name,
+                "verts": verts_loc,
+                "bvh": bvh,
+                "bmin": Vector((min(xs), min(ys), min(zs))),
+                "bmax": Vector((max(xs), max(ys), max(zs))),
+                "n_verts": len(verts_loc),
+            }
+        )
+
+    eval_obj.to_mesh_clear()
+    return islands
+
+
+def _islands_within_surface_gap(isl_a: dict, isl_b: dict, max_gap: float = 0.002) -> bool:
+    """True if two mesh islands overlap or have surface-to-surface distance <= max_gap (2.0mm)."""
+    if not _bbox_overlaps(isl_a["bmin"], isl_a["bmax"], isl_b["bmin"], isl_b["bmax"], tol=max_gap):
+        return False
+    if isl_a["bvh"].overlap(isl_b["bvh"]):
+        return True
+    # Check nearest surface distance from vertices of smaller island to BVH of larger island and vice versa
+    bvh_b = isl_b["bvh"]
+    for v in isl_a["verts"]:
+        _, _, _, dist = bvh_b.find_nearest(v, max_gap)
+        if dist is not None and dist <= max_gap:
+            return True
+    bvh_a = isl_a["bvh"]
+    for v in isl_b["verts"]:
+        _, _, _, dist = bvh_a.find_nearest(v, max_gap)
+        if dist is not None and dist <= max_gap:
+            return True
+    return False
+
+
+def check_connectivity(
+    bike_objs: Sequence[bpy.types.Object], depsgraph: bpy.types.Depsgraph, max_gap: float = 0.002
+) -> Tuple[bool, str]:
+    """Verify 0 floating mesh islands across ALL objects via exact BVHTree surface distance <= 2.0mm."""
     mesh_objs = [o for o in bike_objs if o.type == "MESH"]
-    bboxes = {o.name: _world_bbox(o, depsgraph) for o in mesh_objs}
-    names = list(bboxes.keys())
+    islands: List[dict] = []
+    for obj in mesh_objs:
+        islands.extend(_extract_mesh_islands(obj, depsgraph))
 
-    adj: Dict[str, List[str]] = {n: [] for n in names}
-    for i in range(len(names)):
-        for j in range(i + 1, len(names)):
-            na, nb = names[i], names[j]
-            if _bbox_overlaps(bboxes[na][0], bboxes[na][1], bboxes[nb][0], bboxes[nb][1], tol=0.006):
-                adj[na].append(nb)
-                adj[nb].append(na)
+    if not islands:
+        return False, "no mesh islands found"
 
-    root_name = "bike_frame"
-    visited = {root_name}
-    q = deque([root_name])
-    while q:
+    # Root BFS at the largest bike_frame island
+    frame_indices = [i for i, isl in enumerate(islands) if isl["obj_name"] == "bike_frame"]
+    if not frame_indices:
+        return False, "missing bike_frame island"
+    root_idx = max(frame_indices, key=lambda idx: islands[idx]["n_verts"])
+
+    visited = {root_idx}
+    q = deque([root_idx])
+    unvisited = set(range(len(islands))) - visited
+
+    while q and unvisited:
         cur = q.popleft()
-        for nxt in adj[cur]:
-            if nxt not in visited:
-                visited.add(nxt)
-                q.append(nxt)
+        cur_isl = islands[cur]
+        newly_reached = []
+        for cand in list(unvisited):
+            if _islands_within_surface_gap(cur_isl, islands[cand], max_gap=max_gap):
+                newly_reached.append(cand)
+        for idx in newly_reached:
+            unvisited.remove(idx)
+            visited.add(idx)
+            q.append(idx)
 
-    floating = sorted(set(names) - visited)
-    ok = len(floating) == 0
-    detail = f"{len(visited)}/{len(names)} parts connected" if ok else f"FLOATING parts: {floating}"
-    return ok, detail
+    if unvisited:
+        # Measure exact min gap to connected structure for clear diagnostic reporting
+        floating_report = []
+        for idx in sorted(unvisited):
+            isl = islands[idx]
+            min_d = 999.0
+            for v_idx in visited:
+                bvh_v = islands[v_idx]["bvh"]
+                for pt in isl["verts"][:: max(1, len(isl["verts"]) // 32)]:
+                    _, _, _, d = bvh_v.find_nearest(pt)
+                    if d is not None and d < min_d:
+                        min_d = d
+            floating_report.append(f"{isl['label']} (gap={min_d*1000:.2f}mm)")
+        return False, f"{len(unvisited)}/{len(islands)} FLOATING islands (>{max_gap*1000:.1f}mm): {floating_report[:8]}"
+
+    return True, f"{len(visited)}/{len(islands)} mesh islands connected across {len(mesh_objs)} objects (BVHTree <= {max_gap*1000:.1f}mm)"
 
 
 def check_tire_clearance(
@@ -154,13 +267,13 @@ def check_tire_clearance(
     bike_objs: Sequence[bpy.types.Object],
     depsgraph: bpy.types.Depsgraph,
 ) -> Tuple[bool, str]:
-    """Verify >= 8mm clearance between tires and frame/fork structural surfaces."""
+    """Verify >= 8mm clearance between tires and frame/fork/front+rear fender structural surfaces."""
     r_out = spec.tire_outer_radius
     half_tw = spec.tire_width * 0.5
     front_ax = Vector(kp.front_axle)
     rear_ax = Vector(kp.rear_axle)
 
-    def _min_clearance_for_obj(obj_name: str, axle: Vector) -> float:
+    def _min_clearance_for_obj(obj_name: str, axle: Vector, x_pred=None) -> float:
         obj = next((o for o in bike_objs if o.name == obj_name), None)
         if obj is None:
             return 1.0
@@ -170,6 +283,8 @@ def check_tire_clearance(
         min_clr = 1.0
         for v in mesh.vertices:
             p = mat_w @ v.co
+            if x_pred is not None and not x_pred(p.x):
+                continue
             dx = p.x - axle.x
             dz = p.z - axle.z
             r_xz = math.hypot(dx, dz)
@@ -196,15 +311,16 @@ def check_tire_clearance(
     clr_frame_front = _min_clearance_for_obj("bike_frame", front_ax)
     fork_names = [o.name for o in bike_objs if o.name.startswith("part_fork") or o.name.startswith("fork_")]
     clr_fork = min((_min_clearance_for_obj(fn, front_ax) for fn in fork_names), default=1.0)
-    clr_fender = _min_clearance_for_obj("city_fenders", rear_ax) if spec.has_fenders else 1.0
+    clr_fender_rear = _min_clearance_for_obj("city_fenders", rear_ax, lambda x: x < 0.0) if spec.has_fenders else 1.0
+    clr_fender_front = _min_clearance_for_obj("city_fenders", front_ax, lambda x: x >= 0.0) if spec.has_fenders else 1.0
 
-    min_overall = min(clr_frame_rear, clr_frame_front, clr_fork, clr_fender)
+    min_overall = min(clr_frame_rear, clr_frame_front, clr_fork, clr_fender_rear, clr_fender_front)
     ok = min_overall >= 0.008
     detail = (
         f"min={min_overall*1000:.1f}mm "
         f"(frame_rear={clr_frame_rear*1000:.1f}mm, frame_front={clr_frame_front*1000:.1f}mm, "
         f"fork={clr_fork*1000:.1f}mm"
-        + (f", fender={clr_fender*1000:.1f}mm)" if spec.has_fenders else ")")
+        + (f", fender_rear={clr_fender_rear*1000:.1f}mm, fender_front={clr_fender_front*1000:.1f}mm)" if spec.has_fenders else ")")
     )
     return ok, detail
 

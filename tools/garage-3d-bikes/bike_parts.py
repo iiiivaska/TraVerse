@@ -579,6 +579,7 @@ def build_frame(
     # 6. Curved Chainstays & Seatstays clearing tire cleanly (>= 14mm radial & lateral clearance!)
     dropout_y = 0.074 if spec.profile == "mtb" else 0.068
     tire_clear_y = spec.tire_width * 0.5 + (0.038 if spec.profile == "mtb" else 0.032)
+    ss_curves: Dict[float, List[Vector]] = {}
     for side in (-1.0, 1.0):
         # Chainstay yoke flares quickly past rear tire then tapers cleanly to rear dropout
         cs_p0 = bb + Vector((-0.008, side * 0.026, -0.004))
@@ -600,6 +601,7 @@ def build_frame(
         ss_p2 = ss_junc.lerp(rear_axle, 0.62) + Vector((0.010, side * max(tire_clear_y, dropout_y - 0.002), 0.014))
         ss_p3 = rear_axle + Vector((0.006, side * dropout_y, 0.008))
         ss_pts = _sample_cubic_bezier(ss_p0, ss_p1, ss_p2, ss_p3, 14)
+        ss_curves[side] = ss_pts
         ss_rads = []
         for i in range(len(ss_pts)):
             t = i / (len(ss_pts) - 1)
@@ -630,19 +632,23 @@ def build_frame(
             0.016,
         )
 
-    # Seatstay bridge cleanly above rear tire (for stiffness & city fender mount)
-    bridge_z = rear_axle.z + spec.tire_outer_radius + (0.032 if spec.has_fenders else 0.026)
-    t_bridge = (bridge_z - rear_axle.z) / max(0.05, ss_junc.z - rear_axle.z)
-    t_bridge = max(0.25, min(0.75, 1.0 - t_bridge))
-    bridge_x = ss_junc.x + (rear_axle.x - ss_junc.x) * t_bridge
-    _add_cylinder_between(
-        bm,
-        Vector((bridge_x, -tire_clear_y * 0.92, bridge_z)),
-        Vector((bridge_x, tire_clear_y * 0.92, bridge_z)),
-        0.0060,
-        0.0060,
-        segs=14,
-    )
+    # Fender-mount seatstay bridge ONLY on city bike, strictly anchored between exact points on left/right seatstays
+    if spec.has_fenders:
+        min_bridge_r = spec.tire_outer_radius + 0.028  # clears tire + rear fender (>= 12mm radial clearance)
+        chosen_idx = None
+        for idx in range(2, len(ss_curves[1.0]) - 2):
+            pt = ss_curves[1.0][idx]
+            if math.hypot(pt.x - rear_axle.x, pt.z - rear_axle.z) >= min_bridge_r:
+                chosen_idx = idx
+        if chosen_idx is not None:
+            _add_cylinder_between(
+                bm,
+                ss_curves[-1.0][chosen_idx],
+                ss_curves[1.0][chosen_idx],
+                0.0058,
+                0.0058,
+                segs=14,
+            )
 
     objs.append(_create_mesh_obj("bike_frame", bm, collection, parent, mats["frame"], smooth=True))
 
@@ -1353,11 +1359,20 @@ def build_drivetrain(
             [(0.011, 0.0025), (0.010, 0.0025)],
             radial_segs=10,
         )
-    # Two toothed jockey pulleys
+    # Two toothed jockey pulleys + solid pivot axle pins connecting outer & inner cage plates
     r_pulley_u = 0.020
     r_pulley_l = 0.022
-    _add_toothed_ring_y(bm_rd, upper_pulley, r_pulley_u, 0.005, 0.0025, 11, tooth_h=0.0028)
-    _add_toothed_ring_y(bm_rd, lower_pulley, r_pulley_l, 0.005, 0.0025, 13, tooth_h=0.0028)
+    _add_toothed_ring_y(bm_rd, upper_pulley, r_pulley_u, 0.004, 0.0025, 11, tooth_h=0.0028)
+    _add_toothed_ring_y(bm_rd, lower_pulley, r_pulley_l, 0.004, 0.0025, 13, tooth_h=0.0028)
+    for pulley_c in (upper_pulley, lower_pulley):
+        _add_cylinder_between(
+            bm_rd,
+            pulley_c + Vector((0.0, -0.0095, 0.0)),
+            pulley_c + Vector((0.0, 0.0095, 0.0)),
+            0.0052,
+            0.0052,
+            segs=12,
+        )
     objs.append(_create_mesh_obj("drivetrain_derailleur", bm_rd, collection, parent, mats["dark_alloy"], smooth=True))
 
     # 5. Continuous Sculpted Roller Chain (`part_chain`) following exact tangent wrap!
