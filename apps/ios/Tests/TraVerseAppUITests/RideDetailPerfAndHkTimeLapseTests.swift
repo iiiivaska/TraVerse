@@ -1077,4 +1077,251 @@ final class RideDetailPerfAndHkTimeLapseTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(store.timeLapse.timeline.keyframes.count, 12)
         XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
     }
+
+    // MARK: - Round 2 QA & Codex Regression Tests (DEF-R2-1 .. DEF-R2-4)
+
+    func testElevationMetersBatchMatchesSinglePointTangentPlaneWithin1e9InsideSameH3Cell() throws {
+        // DEF-R2-1 (Codex discussion_r5071000054): Multiple distinct points inside the SAME H3 Res 10 cell on a slope
+        // MUST evaluate the exact tangent plane at each (lat, lon) and match elevationMeters within 1e-9 m.
+        let core = H3StubNativeCore()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dem-r2-slope-\(UUID().uuidString)")
+        let packDir = root.appendingPathComponent("ru-mow-moscow-center", isDirectory: true)
+        try FileManager.default.createDirectory(at: packDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let baseLat = 55.7539
+        let baseLon = 37.6208
+        let originCell = try core.latLngToCell(lat: baseLat, lon: baseLon, resolution: 10)
+        let center = try core.cellToLatLng(originCell)
+        let ringCells = try core.gridDiskK1(originCell)
+
+        // Build a clearly sloped DEM across the 1-ring neighborhood (steep east-west + north-south gradient)
+        var demCells: [UInt64: Int16] = [:]
+        for cell in ringCells {
+            let c = try core.cellToLatLng(cell)
+            let elev = 180.0 + (c.lat - center.lat) * 40_000.0 + (c.lon - center.lon) * 25_000.0
+            demCells[cell] = Int16(elev.rounded())
+        }
+        try buildTvhxData(demCells).write(to: packDir.appendingPathComponent(RegionPackDemProvider.hexIndexFilename))
+
+        // Pick 5 distinct points strictly inside the SAME H3 Res 10 cell
+        let offsets: [(Double, Double)] = [
+            (-0.00025, -0.00025),
+            (-0.00012, -0.00010),
+            (0.0, 0.0),
+            (0.00012, 0.00010),
+            (0.00025, 0.00025),
+        ]
+        let samplePoints: [(lat: Double, lng: Double)] = offsets.map { (center.lat + $0.0, center.lon + $0.1) }
+        for pt in samplePoints {
+            XCTAssertEqual(
+                try core.latLngToCell(lat: pt.lat, lon: pt.lng, resolution: 10),
+                originCell,
+                "All test points must lie inside the same H3 Res 10 cell"
+            )
+        }
+
+        let provider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        let batchElevations = provider.elevationMetersBatch(points: samplePoints)
+        XCTAssertEqual(batchElevations.count, samplePoints.count)
+        XCTAssertEqual(provider.directoryScanCount, 1)
+
+        var resolvedValues: [Double] = []
+        for (idx, pt) in samplePoints.enumerated() {
+            let single = try XCTUnwrap(provider.elevationMeters(latitude: pt.lat, longitude: pt.lng))
+            let batched = try XCTUnwrap(batchElevations[idx])
+            XCTAssertEqual(batched, single, accuracy: 1e-9, "Batch elevation must match single-point tangent plane within 1e-9 m")
+            resolvedValues.append(batched)
+        }
+        let spread = (resolvedValues.max() ?? 0.0) - (resolvedValues.min() ?? 0.0)
+        XCTAssertGreaterThan(spread, 1.0, "Sloped H3 cell must produce continuous varying elevations, not a flat stair-step")
+    }
+
+    @MainActor
+    func testTimeLapseEmptyStateKeepsFilterControlsVisibleAndGlobalOpenResetsStalePeriodFilter() {
+        // DEF-R2-2: Filter/scope controls stay accessible on filtered-empty states; opening global Time-Lapse resets periodFilter to .allTime.
+        let filteredByPeriod = AtlasTimeLapseUiSnapshot(
+            scope: .personalAllSources,
+            periodFilter: .last30Days,
+            hasHealthKitData: false,
+            hasAnyPersonalData: true,
+            timeline: .empty
+        )
+        XCTAssertTrue(filteredByPeriod.showsFilterControlsWhenEmpty)
+
+        let filteredByScope = AtlasTimeLapseUiSnapshot(
+            scope: .shareSafeNonHealthKit,
+            periodFilter: .allTime,
+            hasHealthKitData: true,
+            hasAnyPersonalData: true,
+            timeline: .empty
+        )
+        XCTAssertTrue(filteredByScope.showsFilterControlsWhenEmpty)
+
+        let trulyEmpty = AtlasTimeLapseUiSnapshot(
+            scope: .personalAllSources,
+            periodFilter: .allTime,
+            hasHealthKitData: false,
+            hasAnyPersonalData: false,
+            timeline: .empty
+        )
+        XCTAssertFalse(trulyEmpty.showsFilterControlsWhenEmpty)
+
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.setTimeLapsePeriodFilter(.last30Days, reduceMotion: true)
+        store.setTimeLapseScope(.shareSafeNonHealthKit, reduceMotion: true)
+        XCTAssertEqual(store.timeLapse.periodFilter, .last30Days)
+        XCTAssertEqual(store.timeLapse.scope, .shareSafeNonHealthKit)
+
+        store.openAtlasTimeLapse(focusRideId: nil)
+        XCTAssertEqual(store.timeLapse.periodFilter, .allTime, "Global openAtlasTimeLapse(focusRideId: nil) must reset stale periodFilter to .allTime")
+        XCTAssertEqual(store.timeLapse.scope, .personalAllSources)
+    }
+
+    @MainActor
+    func testOpenAtlasTimeLapseRecomputesFocusSegmentsWhenPrivacyMaskDiffersFromRideDetail() async {
+        // DEF-R2-3: When RideDetail has privacy preview OFF (unmasked) and Time-Lapse has mask ON,
+        // openAtlasTimeLapse must NOT leak unmasked rideDetail.mapDisplaySegments into Time-Lapse.
+        let startMs: Int64 = 1_750_000_000_000
+        let rideId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
+        let riderId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
+        let homeZone = PersistedPrivacyZone(
+            id: TraVerseUuidV7Generator.generate(),
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: 55.7500,
+            centerLonDeg: 37.6100,
+            radiusMeters: 600.0,
+            jitterLatDeg: 0.0,
+            jitterLonDeg: 0.0,
+            createdAtMs: startMs - 10_000,
+            active: true
+        )
+        // Points start inside the 600m home zone (55.7500, 37.6100) and ride 2km north outside it
+        let points = (0..<30).map { i in
+            PersistedTrackPoint(
+                latDeg: 55.7500 + Double(i) * 0.0008,
+                lonDeg: 37.6100,
+                timestampMs: startMs + Int64(i) * 10_000,
+                altitudeMeters: 150.0
+            )
+        }
+        let hexes: [UInt64] = points.compactMap { H3CellGeometry.latLngToCell(lat: $0.latDeg, lon: $0.lonDeg, resolution: 10) }
+        let ride = PersistedRideDetail(
+            id: rideId,
+            riderId: riderId,
+            title: "От дома на север",
+            startedAtMs: startMs,
+            endedAtMs: startMs + 300_000,
+            distanceMeters: 2_600.0,
+            unlockedHexIds: Array(Set(hexes)),
+            track: PersistedTrack(
+                id: TraVerseUuidV7Generator.generate(),
+                rideId: rideId,
+                segments: [PersistedTrackSegment(index: 0, points: points)]
+            ),
+            provenance: PersistedRideProvenance(sourceProvider: .nativeGps)
+        )
+
+        let store = TraVerseUiStore(initialRoute: .dataHub)
+        store.voiceClockEpochMs = { startMs + 600_000 }
+        store.onActivePrivacyZones = { [homeZone] }
+        store.onLoadRideDetail = { id in id == rideId ? ride : nil }
+        store.onLoadShareSafeHexUnlockTimeline = {
+            ride.unlockedHexIds.map { PersistedTimedHexUnlock(hexId: $0, unlockedAtMs: startMs, isSocialAndBackupEligible: true) }
+        }
+        store.onLoadPersonalHexUnlockTimeline = store.onLoadShareSafeHexUnlockTimeline
+        store.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
+
+        store.loadRideDetail(rideId: rideId)
+        await store.waitForRideDetailLoad()
+        // Toggle RideDetail preview to unmasked ("Полный трек") while Time-Lapse keeps isMaskPrivacyZonesEnabled == true
+        store.toggleRideDetailPrivacyPreview()
+        XCTAssertFalse(store.rideDetail.isMaskPrivacyZonesOnPreview)
+        XCTAssertTrue(store.timeLapse.isMaskPrivacyZonesEnabled)
+        XCTAssertEqual(store.rideDetail.mapDisplaySegments.first?.points.count, 30)
+
+        store.openAtlasTimeLapse(focusRideId: rideId)
+        XCTAssertTrue(store.timeLapse.focusTrackSegments.isEmpty, "Must not reuse unmasked rideDetail segments when Time-Lapse privacy mask is ON")
+
+        store.loadAtlasTimeLapse(reduceMotion: true)
+        await store.waitForTimeLapseLoad()
+        XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
+        for pt in store.timeLapse.focusTrackSegments.flatMap(\.points) {
+            let d = LiveLocationFixFilter.haversineMeters(
+                lat1: pt.latDeg, lon1: pt.lonDeg,
+                lat2: homeZone.centerLatDeg, lon2: homeZone.centerLonDeg
+            )
+            XCTAssertGreaterThan(d, homeZone.radiusMeters, "Time-Lapse focusTrackSegments must mask Privacy Zone when mask toggle is ON")
+        }
+    }
+
+    @MainActor
+    func testTimeLapseShareSafeScopeClearsHealthKitFocusTrackSegments() async {
+        // DEF-R2-4: Switching to .shareSafeNonHealthKit when focusRide is APPLE_HEALTHKIT MUST clear focusTrackSegments
+        // even when other non-HK share-safe hexes make the timeline non-empty.
+        let nowMs: Int64 = 1_750_000_000_000
+        let hkRideId = TraVerseUuidV7Generator.generate(timestampMs: nowMs - 10_000)
+        let riderId = TraVerseUuidV7Generator.generate(timestampMs: nowMs - 20_000)
+        let hkHex = H3CellGeometry.latLngToCell(lat: 55.751, lon: 37.611, resolution: 10) ?? 0x8a11aa6306cffff
+        let mainHex = H3CellGeometry.latLngToCell(lat: 55.771, lon: 37.631, resolution: 10) ?? 0x8a11aa6306effff
+        let hkPoints = (0..<20).map { i in
+            PersistedTrackPoint(
+                latDeg: 55.751 + Double(i) * 0.0003,
+                lonDeg: 37.611,
+                timestampMs: nowMs - 10_000 + Int64(i) * 1_000,
+                altitudeMeters: 145.0
+            )
+        }
+        let hkRide = PersistedRideDetail(
+            id: hkRideId,
+            riderId: riderId,
+            title: "HK Ride",
+            startedAtMs: nowMs - 10_000,
+            endedAtMs: nowMs - 5_000,
+            distanceMeters: 6_000.0,
+            unlockedHexIds: [hkHex],
+            track: PersistedTrack(
+                id: TraVerseUuidV7Generator.generate(),
+                rideId: hkRideId,
+                segments: [PersistedTrackSegment(index: 0, points: hkPoints)]
+            ),
+            provenance: PersistedRideProvenance(
+                sourceProvider: .appleHealthKit,
+                externalSourceId: "hk-scope-clear",
+                integrityFlag: .clean,
+                socialVisibilityEligible: false
+            )
+        )
+
+        let store = TraVerseUiStore(initialRoute: .dataHub)
+        store.voiceClockEpochMs = { nowMs }
+        store.onLoadRideDetail = { id in id == hkRideId ? hkRide : nil }
+        store.onLoadShareSafeHexUnlockTimeline = {
+            [PersistedTimedHexUnlock(hexId: mainHex, unlockedAtMs: nowMs - 50_000, isSocialAndBackupEligible: true)]
+        }
+        store.onLoadPersonalHexUnlockTimeline = {
+            [
+                PersistedTimedHexUnlock(hexId: mainHex, unlockedAtMs: nowMs - 50_000, isSocialAndBackupEligible: true),
+                PersistedTimedHexUnlock(hexId: hkHex, unlockedAtMs: nowMs - 10_000, isSocialAndBackupEligible: false),
+            ]
+        }
+        store.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
+
+        store.loadRideDetail(rideId: hkRideId)
+        await store.waitForRideDetailLoad()
+        store.openAtlasTimeLapse(focusRideId: hkRideId)
+        store.loadAtlasTimeLapse(reduceMotion: true)
+        await store.waitForTimeLapseLoad()
+        XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
+
+        // Switching to share-safe preview MUST clear the HK focus track even though mainHex keeps the timeline non-empty
+        store.setTimeLapseScope(.shareSafeNonHealthKit, reduceMotion: true)
+        XCTAssertFalse(store.timeLapse.timeline.isEmpty)
+        XCTAssertTrue(store.timeLapse.focusTrackSegments.isEmpty, "APPLE_HEALTHKIT focus track MUST be cleared under .shareSafeNonHealthKit")
+
+        // Switching back to .personalAllSources restores the HK focus track cleanly
+        store.setTimeLapseScope(.personalAllSources, reduceMotion: true)
+        XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
+    }
 }

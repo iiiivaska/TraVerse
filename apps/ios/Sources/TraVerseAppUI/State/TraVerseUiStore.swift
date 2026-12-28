@@ -5267,14 +5267,13 @@ public final class TraVerseUiStore: ObservableObject {
     public func openAtlasTimeLapse(focusRideId: String? = nil) {
         stopTimeLapsePlayback()
         timeLapseFocusRideId = focusRideId
-        // INVARIANT: Personal Time-Lapse ALWAYS opens in .personalAllSources so Apple Health rides play out of the box.
+        // INVARIANT: Personal Time-Lapse ALWAYS opens in .personalAllSources + .allTime so neither HK nor global history opens trapped in a stale empty filter.
         timeLapse.scope = .personalAllSources
-        if focusRideId != nil {
-            timeLapse.periodFilter = .allTime
-        }
+        timeLapse.periodFilter = .allTime
         timeLapse.errorMessage = nil
         timeLapse.statusMessage = nil
-        // INVARIANT: Never reuse a Frame-1 summary preview stub (isLoading == true or track == nil) as a hydrated focused ride.
+        // INVARIANT: Never reuse a Frame-1 summary preview stub (isLoading == true or track == nil) as a hydrated focused ride,
+        // and only reuse rideDetail display segments when privacy mask toggles match.
         if let focusRideId,
            !rideDetail.isLoading,
            let detail = rideDetail.ride,
@@ -5285,15 +5284,30 @@ public final class TraVerseUiStore: ObservableObject {
                 title: detail.title,
                 startedAtMs: detail.startedAtMs
             )
-            timeLapse.focusTrackSegments = rideDetail.mapDisplaySegments.isEmpty
-                ? rideDetail.displaySegments
-                : rideDetail.mapDisplaySegments
+            if rideDetail.isMaskPrivacyZonesOnPreview == timeLapse.isMaskPrivacyZonesEnabled {
+                timeLapse.focusTrackSegments = rideDetail.mapDisplaySegments.isEmpty
+                    ? rideDetail.displaySegments
+                    : rideDetail.mapDisplaySegments
+            } else {
+                timeLapse.focusTrackSegments = []
+            }
         } else {
             timeLapseFocusRide = nil
             timeLapse.focusRideTitle = nil
             timeLapse.focusTrackSegments = []
         }
         navigate(to: .atlasTimeLapse)
+    }
+
+    private nonisolated static func isFocusRideEligibleForScope(
+        _ focusRide: PersistedRideDetail?,
+        scope: TimeLapseScope
+    ) -> Bool {
+        guard let focusRide else { return false }
+        if scope == .shareSafeNonHealthKit {
+            return !focusRide.provenance.sourceProvider.isHealthKit && focusRide.provenance.socialVisibilityEligible
+        }
+        return true
     }
 
     public func loadAtlasTimeLapse(reduceMotion: Bool) {
@@ -5377,13 +5391,17 @@ public final class TraVerseUiStore: ObservableObject {
                     || (resolvedFocusRide?.provenance.sourceProvider.isHealthKit == true)
                 let hasHkHexes = personalHexes.contains { !$0.isSocialAndBackupEligible }
                 self.timeLapse.hasHealthKitData = hasHkRides || hasHkHexes
+                self.timeLapse.hasAnyPersonalData = !personalHexes.isEmpty || !allSummaries.isEmpty || resolvedFocusRide != nil
 
                 // Capture live user selections in case user toggled scope/period/privacy while loaders were in flight.
                 let effectiveScope = self.timeLapse.scope
                 let effectivePeriodFilter = self.timeLapse.periodFilter
                 let effectiveMaskEnabled = self.timeLapse.isMaskPrivacyZonesEnabled
                 let sourceHexes = (effectiveScope == .shareSafeNonHealthKit) ? shareSafeHexes : personalHexes
-                let existingFocusSegments = (effectiveMaskEnabled == initialMaskEnabled) ? self.timeLapse.focusTrackSegments : []
+                let focusEligibleForScope = Self.isFocusRideEligibleForScope(resolvedFocusRide, scope: effectiveScope)
+                let existingFocusSegments: [PersistedTrackSegment] = (focusEligibleForScope && effectiveMaskEnabled == initialMaskEnabled)
+                    ? self.timeLapse.focusTrackSegments
+                    : []
 
                 let built = await Task.detached(priority: .userInitiated) { () -> (
                     zones: [PersistedPrivacyZone],
@@ -5393,7 +5411,9 @@ public final class TraVerseUiStore: ObservableObject {
                     let activeZones = (zonesProviderBox.value?() ?? []).filter(\.active)
                     let maskActive = effectiveMaskEnabled && !activeZones.isEmpty
                     let focusSegments: [PersistedTrackSegment]
-                    if !existingFocusSegments.isEmpty {
+                    if !focusEligibleForScope {
+                        focusSegments = []
+                    } else if !existingFocusSegments.isEmpty {
                         focusSegments = existingFocusSegments
                     } else if let focusTrack = resolvedFocusRide?.track {
                         let rawMasked = RideDetailTrackGeometry.computeDisplaySegments(
@@ -5448,7 +5468,7 @@ public final class TraVerseUiStore: ObservableObject {
                 }
 
                 if resolvedFocusRide != nil {
-                    self.timeLapse.focusTrackSegments = built.timeline.isEmpty ? [] : built.focusSegments
+                    self.timeLapse.focusTrackSegments = (focusEligibleForScope && !built.timeline.isEmpty) ? built.focusSegments : []
                 }
                 self.timeLapse.timeline = built.timeline
                 self.timeLapse.currentKeyframeIndex = built.timeline.initialKeyframeIndex(reduceMotion: reduceMotion)
@@ -5702,8 +5722,11 @@ public final class TraVerseUiStore: ObservableObject {
             ? cachedShareSafeHexTimeline
             : cachedPersonalHexTimeline
         let maskActive = timeLapse.isMaskPrivacyZonesEnabled && !activeZones.isEmpty
+        let focusEligibleForScope = Self.isFocusRideEligibleForScope(timeLapseFocusRide, scope: timeLapse.scope)
         var candidateFocusSegments: [PersistedTrackSegment] = []
-        if let focusTrack = timeLapseFocusRide?.track {
+        if !focusEligibleForScope {
+            candidateFocusSegments = []
+        } else if let focusTrack = timeLapseFocusRide?.track {
             let masked = RideDetailTrackGeometry.computeDisplaySegments(
                 track: focusTrack,
                 activePrivacyZones: activeZones,
@@ -5733,7 +5756,7 @@ public final class TraVerseUiStore: ObservableObject {
             focusRide: timeLapseFocusRide,
             hasFocusTrackVertices: hasTrackVertices
         )
-        timeLapse.focusTrackSegments = timeline.isEmpty ? [] : candidateFocusSegments
+        timeLapse.focusTrackSegments = (focusEligibleForScope && !timeline.isEmpty) ? candidateFocusSegments : []
         timeLapse.timeline = timeline
         timeLapse.currentKeyframeIndex = timeline.initialKeyframeIndex(reduceMotion: reduceMotion)
         if autoStartIfAllowed && timeline.shouldAutoPlayOnOpen(reduceMotion: reduceMotion) {

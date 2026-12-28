@@ -868,6 +868,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     public var activePrivacyZoneCount: Int
     public var activePrivacyRadiusMeters: Int?
     public var hasHealthKitData: Bool
+    public var hasAnyPersonalData: Bool
     public var currentKeyframeIndex: Int
     public var timeline: AtlasTimeLapseTimeline
     public var focusRideTitle: String?
@@ -899,6 +900,10 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
             : "Показан полный атлас"
     }
 
+    public var showsFilterControlsWhenEmpty: Bool {
+        periodFilter != .allTime || scope != .personalAllSources || hasHealthKitData || hasAnyPersonalData
+    }
+
     public init(
         isLoading: Bool = false,
         scope: TimeLapseScope = .personalAllSources,
@@ -909,6 +914,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         activePrivacyZoneCount: Int = 0,
         activePrivacyRadiusMeters: Int? = nil,
         hasHealthKitData: Bool = false,
+        hasAnyPersonalData: Bool = false,
         currentKeyframeIndex: Int = 0,
         timeline: AtlasTimeLapseTimeline = .empty,
         focusRideTitle: String? = nil,
@@ -926,6 +932,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
         self.activePrivacyRadiusMeters = activePrivacyRadiusMeters
         self.hasHealthKitData = hasHealthKitData
+        self.hasAnyPersonalData = hasAnyPersonalData
         self.currentKeyframeIndex = max(0, currentKeyframeIndex)
         self.timeline = timeline
         self.focusRideTitle = focusRideTitle
@@ -1206,46 +1213,55 @@ public struct AtlasTimeLapseView: View {
                     Text("Готовим историю открытий…")
                         .tvTextStyle(theme.typography.bodySecondary)
                         .foregroundStyle(theme.colors.inkSecondary)
-                } else if tl.timeline.isEmpty && tl.focusTrackSegments.isEmpty {
-                    VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                        Text("Пока нет открытых участков")
-                            .tvTextStyle(theme.typography.titleScreen)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                        Text("Запишите первую поездку или импортируйте GPX/FIT, чтобы увидеть таймлапс открытия карты.")
+                } else {
+                    let isFilteredEmpty = tl.timeline.isEmpty && tl.focusTrackSegments.isEmpty
+                    if !isFilteredEmpty || tl.showsFilterControlsWhenEmpty {
+                        TimeLapsePeriodFilterBar(selected: tl.periodFilter) { period in
+                            store.setTimeLapsePeriodFilter(period, reduceMotion: reduceMotion)
+                        }
+
+                        if tl.hasHealthKitData || tl.scope != .personalAllSources {
+                            HStack(spacing: theme.metrics.spacingXs) {
+                                ForEach(TimeLapseScope.allCases) { scope in
+                                    let selected = tl.scope == scope
+                                    Button {
+                                        TvHaptics.trigger(.selection)
+                                        store.setTimeLapseScope(scope, reduceMotion: reduceMotion)
+                                    } label: {
+                                        Text(scope.labelRu)
+                                            .tvTextStyle(theme.typography.bodySecondary)
+                                            .fontWeight(selected ? .semibold : .regular)
+                                            .foregroundStyle(selected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
+                                            .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                                            .background(
+                                                selected ? theme.colors.surfaceCard : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                                }
+                            }
+                            .padding(theme.metrics.spacingXs)
+                            .background(theme.colors.surfaceElevated, in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous))
+                        }
+                    }
+
+                    if isFilteredEmpty {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                            Text(tl.showsFilterControlsWhenEmpty ? "Нет участков за выбранный период" : "Пока нет открытых участков")
+                                .tvTextStyle(theme.typography.titleScreen)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                            Text(
+                                tl.showsFilterControlsWhenEmpty
+                                    ? "Выберите «Всё время» или «Личный», чтобы увидеть историю открытий."
+                                    : "Запишите первую поездку или импортируйте GPX/FIT, чтобы увидеть таймлапс открытия карты."
+                            )
                             .tvTextStyle(theme.typography.bodySecondary)
                             .foregroundStyle(theme.colors.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    TimeLapsePeriodFilterBar(selected: tl.periodFilter) { period in
-                        store.setTimeLapsePeriodFilter(period, reduceMotion: reduceMotion)
-                    }
-
-                    if tl.hasHealthKitData {
-                        HStack(spacing: theme.metrics.spacingXs) {
-                            ForEach(TimeLapseScope.allCases) { scope in
-                                let selected = tl.scope == scope
-                                Button {
-                                    TvHaptics.trigger(.selection)
-                                    store.setTimeLapseScope(scope, reduceMotion: reduceMotion)
-                                } label: {
-                                    Text(scope.labelRu)
-                                        .tvTextStyle(theme.typography.bodySecondary)
-                                        .fontWeight(selected ? .semibold : .regular)
-                                        .foregroundStyle(selected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
-                                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                                        .background(
-                                            selected ? theme.colors.surfaceCard : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(selected ? [.isSelected] : [])
-                            }
                         }
-                        .padding(theme.metrics.spacingXs)
-                        .background(theme.colors.surfaceElevated, in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous))
-                    }
+                    } else {
 
                     // Subtle 48-point territory growth curve + timeline scrubber
                     VStack(spacing: theme.metrics.spacingSm) {
@@ -1363,6 +1379,7 @@ public struct AtlasTimeLapseView: View {
                             store.cancelTimeLapseVideoExport()
                         }
                     )
+                    }
                 }
             }
             .padding(theme.metrics.spacingLg)
