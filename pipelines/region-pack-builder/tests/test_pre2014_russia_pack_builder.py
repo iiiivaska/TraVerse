@@ -62,7 +62,7 @@ from region_pack_builder.pre2014_borders import (
     verify_pack_pre2014_borders,
     write_osmosis_poly,
 )
-from region_pack_builder.publish_r2 import publish_region_packs_to_r2
+from region_pack_builder.publish_r2 import R2PublishError, publish_region_packs_to_r2
 from region_pack_builder.routing_tar import CanonicalTile, build_routing_tar, owned_l2_tiles_for_bbox
 from test_offline_routing_core_compat import _build_routing_core_shared_lib
 import verify_pre2014_borders
@@ -617,6 +617,37 @@ class TestFortyRussiaConfigs(unittest.TestCase):
             self.assertIn("poly_url", by_id[pid], f"Border pack {pid} missing required poly_url")
             needs_pl, _reason = config_requires_planetiler(by_id[pid])
             self.assertTrue(needs_pl, f"Border pack {pid} must require planetiler")
+
+        # N-03: verify every named Siberia/Ural city in display_name actually lies inside its pack bbox.
+        named_cities_lat_lon: dict[str, tuple[float, float]] = {
+            "Омск": (54.9885, 73.3242),
+            "Новосибирск": (55.0084, 82.9357),
+            "Томск": (56.4846, 84.9476),
+            "Кемерово": (55.3547, 86.0873),
+            "Новокузнецк": (53.7575, 87.1360),
+            "Барнаул": (53.3548, 83.7698),
+            "Тюмень": (57.1522, 65.5272),
+            "Тобольск": (58.1981, 68.2546),
+            "Курган": (55.4410, 65.3411),
+            "Сургут": (61.2540, 73.3962),
+            "Ханты-Мансийск": (61.0032, 69.0189),
+        }
+        for pid in (
+            "ru-oms-tomsk-kemerovo",
+            "ru-khm-yugra-kurgan",
+            "ru-nvs-novosibirsk",
+            "ru-alt-barnaul-altai",
+            "ru-tyu-tyumen",
+        ):
+            cfg = by_id[pid]
+            bbox = BBox.from_values(*cfg["bbox"])
+            dname = cfg["display_name"]
+            for city_ru, (lat, lon) in named_cities_lat_lon.items():
+                if city_ru in dname:
+                    self.assertTrue(
+                        bbox.min_lon < lon < bbox.max_lon and bbox.min_lat < lat < bbox.max_lat,
+                        f"N-03 mismatch: {pid} display_name={dname!r} names {city_ru} ({lat},{lon}) outside {cfg['bbox']}",
+                    )
 
 
 class TestLongDistanceRouteSmokeCpp(unittest.TestCase):
@@ -1198,6 +1229,33 @@ class TestPublishR2SkipRoutingZstAndWorkflow(unittest.TestCase):
             )
             self.assertEqual(cat_entry["total_bytes"], expected_total)
 
+            # N-02 regression: flipping --skip-routing-zst for the same (pack_id, pack_version)
+            # MUST raise R2PublishError instead of overwriting the immutable manifest.json in place.
+            manifest_bytes_before = transport.objects[("traverse-test", manifest_key)]
+            with self.assertRaises(R2PublishError) as ctx:
+                publish_region_packs_to_r2(
+                    packs_dir=Path(tmp) / "packs",
+                    bucket="traverse-test",
+                    transport=transport,
+                    dry_run=False,
+                    skip_routing_zst=False,
+                    generated_at="2026-12-28T00:05:00Z",
+                )
+            self.assertIn("bump pack_version", str(ctx.exception))
+            self.assertEqual(transport.objects[("traverse-test", manifest_key)], manifest_bytes_before)
+
+            # Re-publishing identically with skip_routing_zst=True remains idempotent (skipped, no overwrite).
+            idemp_report = publish_region_packs_to_r2(
+                packs_dir=Path(tmp) / "packs",
+                bucket="traverse-test",
+                transport=transport,
+                dry_run=False,
+                skip_routing_zst=True,
+                generated_at="2026-12-28T00:00:00Z",
+            )
+            self.assertEqual(idemp_report["uploaded_count"], 0)
+            self.assertGreaterEqual(idemp_report["skipped_count"], 5)
+
             # CLI --skip-routing-zst --dry-run works cleanly too.
             proc = subprocess.run(
                 [
@@ -1247,9 +1305,14 @@ class TestPublishR2SkipRoutingZstAndWorkflow(unittest.TestCase):
         )
         self.assertLess(border_idx, publish_idx, "verify_pre2014_borders.py MUST run before publish-r2")
 
-        # D-09: PR CI workflow runs full uv live-deps unittest suite.
-        ci_raw = (_REPO_ROOT / ".github/workflows/region-pack-builder-ci.yml").read_text(encoding="utf-8")
-        self.assertIn("requirements-moscow-live.txt", ci_raw)
+        # N-01 & D-09: PR CI workflow MUST parse cleanly as valid YAML and run uv live-deps unittest suite.
+        ci_path = _REPO_ROOT / ".github/workflows/region-pack-builder-ci.yml"
+        ci_doc = _load_yaml(ci_path)
+        ci_steps = ci_doc["jobs"]["region-pack-builder-tests"]["steps"]
+        self.assertTrue(
+            any("requirements-moscow-live.txt" in str(step.get("run", "")) for step in ci_steps),
+            "region-pack-builder-ci.yml must run live-deps tests via requirements-moscow-live.txt",
+        )
 
 
 if __name__ == "__main__":

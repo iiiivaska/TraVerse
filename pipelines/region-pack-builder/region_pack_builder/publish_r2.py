@@ -253,6 +253,16 @@ def _upload_item(
     if unchanged:
         return "skipped", item.as_dict(action="skipped")
 
+    if existing is not None and item.phase in ("artifact", "manifest"):
+        # INVARIANT (N-02 / immutable CDN): never overwrite a published immutable artifact or
+        # manifest.json in place when sha256/content_length differs; bump pack_version instead.
+        raise R2PublishError(
+            f"Refusing to overwrite immutable {item.phase} key '{item.key}' "
+            f"(remote sha256={existing.get('sha256')!r}, bytes={existing.get('content_length')!r} "
+            f"!= local sha256={item.sha256!r}, bytes={item.bytes}); "
+            "bump pack_version before re-publishing changed artifacts or manifest"
+        )
+
     try:
         transport.put_object(
             bucket=bucket,

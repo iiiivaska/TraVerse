@@ -42,7 +42,7 @@ jobs:
       - name: Run unit, CLI E2E, and C++20 offline-routing-core integration tests (stdlib)
         run: python3 -m unittest discover -s pipelines/region-pack-builder/tests -v
 
-      - name: Run full live-deps unit tests via uv (0 skipped: h3, shapely, osmium, pyvalhalla, pmtiles)
+      - name: "Run full live-deps unit tests via uv (0 skipped: h3, shapely, osmium, pyvalhalla, pmtiles)"
         run: |
           set -euo pipefail
           curl -LsSf https://astral.sh/uv/install.sh | sh
