@@ -1184,6 +1184,12 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
     public var editingBikeIsCreating: Bool = false
     public var focusedMaintenanceComponent: BikeMaintenanceFocus? = nil
     public var pendingMaintenanceUndoMessage: String? = nil
+    public var componentStatuses: [SmartGarageComponentStatus] = []
+    public var maintenanceHistory: [PersistedMaintenanceHistoryEntry] = []
+    public var pendingUndoState: MaintenanceServiceUndoState? = nil
+    public var isAddComponentSheetPresented: Bool = false
+    public var isHistorySheetPresented: Bool = false
+    public var editingHistoryEntryForNote: PersistedMaintenanceHistoryEntry? = nil
 
     public var chainRemainingPercent: Int {
         max(0, min(100, Int(((1.0 - chainWearFraction) * 100.0).rounded())))

@@ -1055,6 +1055,11 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     @MainActor
     public func attach(store: TraVerseUiStore) {
         lock.withLock { self.store = store }
+        if store.onLoadSmartGarageHealthKitInputs == nil {
+            store.onLoadSmartGarageHealthKitInputs = { [weak self] bikeId in
+                self?.loadSmartGarageHealthKitInputs(forBikeId: bikeId) ?? ([], [])
+            }
+        }
     }
 
     public func makeScreenBundle() -> PresentationScreenBundle {
@@ -2005,6 +2010,152 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return "Не удалось сохранить подтверждение спуска в main.sqlite: недостаточно места на устройстве. Повторите попытку."
         }
         return "Не удалось сохранить подтверждение спуска в main.sqlite. Повторите попытку."
+    }
+
+    // MARK: - Smart Garage 2.2 Persistence (Backed by SQLDelight v4 IosAtlasStorage / main.sqlite)
+
+    public func loadSmartGarageData(
+        forBikeId bikeId: String
+    ) -> (schedules: [PersistedMaintenanceSchedule], meta: [PersistedMaintenanceScheduleMeta], history: [PersistedMaintenanceHistoryEntry], backupEligibleOdometerMeters: Double) {
+        let schedules = (try? persistence.listMaintenanceSchedulesSync(bikeId: bikeId)) ?? []
+        let meta = (try? persistence.listMaintenanceScheduleMetaSync(bikeId: bikeId)) ?? []
+        let history = (try? persistence.listMaintenanceHistorySync(bikeId: bikeId)) ?? []
+        let bikes = (try? persistence.listBikesWithMileageSync()) ?? lock.withLock { cachedBikes }
+        let odometerMeters = bikes.first(where: { $0.id == bikeId })?.totalDistanceMeters ?? 0.0
+        return (schedules, meta, history, odometerMeters)
+    }
+
+    public func loadSmartGarageHealthKitInputs(
+        forBikeId bikeId: String
+    ) -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+        (try? persistence.smartGarageHealthKitMileageInputsSync(bikeId: bikeId)) ?? ([], [])
+    }
+
+    @discardableResult
+    public func addCustomMaintenanceComponent(
+        bikeId: String,
+        preset: MaintenanceComponentPreset,
+        title: String,
+        intervalKm: Int?,
+        intervalDays: Int?,
+        alreadyUsedKm: Double,
+        alreadyElapsedDays: Int,
+        notes: String?
+    ) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = trimmed.isEmpty ? preset.fullDefaultTitleRu : trimmed
+        let intervalMeters = intervalKm.flatMap { $0 >= 10 ? Double($0) * 1_000.0 : nil }
+        let safeDays = intervalDays.flatMap { $0 >= 7 ? $0 : nil }
+        guard intervalMeters != nil || safeDays != nil else { return false }
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let bikes = (try? persistence.listBikesWithMileageSync()) ?? lock.withLock { cachedBikes }
+        let backupEligibleOdo = bikes.first(where: { $0.id == bikeId })?.totalDistanceMeters ?? 0.0
+        let safeUsedMeters = alreadyUsedKm.isFinite ? max(0.0, alreadyUsedKm) * 1_000.0 : 0.0
+        let lastServicedOdo = backupEligibleOdo - safeUsedMeters
+        let lastServicedAtMs = max(0, nowMs - Int64(max(0, alreadyElapsedDays)) * SmartGarage22Evaluator.millisPerDay)
+
+        let schedule = PersistedMaintenanceSchedule(
+            id: TraVerseUuidV7Generator.generate(),
+            bikeId: bikeId,
+            componentName: resolvedTitle,
+            intervalMeters: intervalMeters,
+            intervalDays: safeDays,
+            lastServicedAtMs: lastServicedAtMs,
+            lastServicedOdometerMeters: lastServicedOdo
+        )
+        let meta = PersistedMaintenanceScheduleMeta(
+            scheduleId: schedule.id,
+            presetKind: preset.rawValue,
+            notes: notes,
+            lastAlertedCycleToken: nil,
+            createdAtMs: nowMs
+        )
+        do {
+            try persistence.saveMaintenanceScheduleSync(schedule)
+            try persistence.upsertMaintenanceScheduleMetaSync(meta)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func recordComponentServiced(
+        bikeId: String,
+        scheduleId: String,
+        notes: String? = nil
+    ) -> MaintenanceServiceUndoState? {
+        guard let schedules = try? persistence.listMaintenanceSchedulesSync(bikeId: bikeId),
+              let schedule = schedules.first(where: { $0.id == scheduleId }) else {
+            return nil
+        }
+        let metas = (try? persistence.listMaintenanceScheduleMetaSync(bikeId: bikeId)) ?? []
+        let meta = metas.first(where: { $0.scheduleId == scheduleId })
+        let preset = meta?.preset ?? MaintenanceComponentPreset.infer(fromComponentName: schedule.componentName)
+        let bikes = (try? persistence.listBikesWithMileageSync()) ?? lock.withLock { cachedBikes }
+        // INVARIANT: Apple 5.1.3 — persist strictly backup-eligible (non-HealthKit) odometer in main.sqlite & maintenance_history.
+        let backupEligibleOdo = bikes.first(where: { $0.id == bikeId })?.totalDistanceMeters ?? 0.0
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let entry = PersistedMaintenanceHistoryEntry(
+            id: TraVerseUuidV7Generator.generate(),
+            bikeId: bikeId,
+            scheduleId: scheduleId,
+            componentName: SmartGarage22Evaluator.displayComponentName(schedule.componentName, preset: preset),
+            presetKind: preset.rawValue,
+            actionLabel: preset.actionVerbRu,
+            servicedAtMs: nowMs,
+            odometerMeters: backupEligibleOdo,
+            notes: notes
+        )
+        do {
+            let saved = try persistence.recordMaintenanceServiceAndHistorySync(entry: entry, newAlertCycleToken: nil)
+            let updatedBikes = (try? persistence.listBikesWithMileageSync()) ?? bikes
+            lock.withLock { cachedBikes = updatedBikes }
+            return MaintenanceServiceUndoState(
+                historyEntryId: saved.id,
+                bikeId: bikeId,
+                scheduleId: scheduleId,
+                componentName: saved.componentName,
+                previousServicedAtMs: schedule.lastServicedAtMs,
+                previousServicedOdometerMeters: schedule.lastServicedOdometerMeters,
+                previousAlertCycleToken: meta?.lastAlertedCycleToken
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func undoMaintenanceService(_ undoState: MaintenanceServiceUndoState) -> Bool {
+        do {
+            let undone = try persistence.undoMaintenanceServiceSync(undoState)
+            if undone, let updatedBikes = try? persistence.listBikesWithMileageSync() {
+                lock.withLock { cachedBikes = updatedBikes }
+            }
+            return undone
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    public func deleteMaintenanceComponent(scheduleId: String) -> Bool {
+        (try? persistence.deleteMaintenanceScheduleSync(scheduleId: scheduleId)) ?? false
+    }
+
+    @discardableResult
+    public func updateMaintenanceHistoryNote(entryId: String, notes: String?) -> Bool {
+        (try? persistence.updateMaintenanceHistoryNoteSync(entryId: entryId, notes: notes)) ?? false
+    }
+
+    @discardableResult
+    public func deleteMaintenanceHistoryEntry(entryId: String) -> Bool {
+        (try? persistence.deleteMaintenanceHistoryEntrySync(entryId: entryId)) ?? false
+    }
+
+    public func stampMaintenanceAlertCycleTokens(_ tokensByScheduleId: [String: String]) {
+        guard !tokensByScheduleId.isEmpty else { return }
+        try? persistence.stampMaintenanceAlertCycleTokensSync(tokensByScheduleId)
     }
 
     public func selectPaywallSku(_ sku: TraVersePaywallSku) {}

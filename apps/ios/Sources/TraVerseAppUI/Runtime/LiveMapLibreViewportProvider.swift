@@ -10,16 +10,90 @@ public enum FogViewportCoveragePolicy {
     public static let lodZoomThreshold: Double = 10.0
     public static let zoomRefreshDelta: Double = 1.25
 
-    public static func expandedBounds(for visible: GeoBoundingBox) -> GeoBoundingBox {
-        let latSpan = max(0.002, visible.maxLat - visible.minLat)
-        let lonSpan = max(0.002, visible.maxLon - visible.minLon)
+    public static func normalizedLon(_ lon: Double) -> Double {
+        guard lon.isFinite else { return 0.0 }
+        if (-180.0...180.0).contains(lon) { return lon }
+        let wrapped = ((lon + 180.0).truncatingRemainder(dividingBy: 360.0) + 360.0)
+            .truncatingRemainder(dividingBy: 360.0) - 180.0
+        return (wrapped == -180.0 && lon > 0.0) ? 180.0 : wrapped
+    }
+
+    public static func wrappedLonSpan(minLon: Double, maxLon: Double) -> Double {
+        if minLon <= maxLon {
+            return max(0.0, maxLon - minLon)
+        }
+        return max(0.0, (180.0 - minLon) + (maxLon + 180.0))
+    }
+
+    // Matches C++20 fog_union.cpp antimeridian longitude test (minLon > maxLon splits into [minLon, 180] U [-180, maxLon]).
+    public static func containsLongitude(_ lon: Double, minLon: Double, maxLon: Double) -> Bool {
+        if minLon <= maxLon {
+            return lon >= minLon && lon <= maxLon
+        }
+        return lon >= minLon || lon <= maxLon
+    }
+
+    // Exact directed-arc containment on S^1: returns true iff arc [minLon, maxLon] is fully inside [inMinLon, inMaxLon].
+    public static func containsLongitudeInterval(
+        minLon: Double,
+        maxLon: Double,
+        inMinLon: Double,
+        inMaxLon: Double
+    ) -> Bool {
+        let coveredSpan = wrappedLonSpan(minLon: inMinLon, maxLon: inMaxLon)
+        if coveredSpan >= 359.999_999 {
+            return true
+        }
+        let visibleSpan = wrappedLonSpan(minLon: minLon, maxLon: maxLon)
+        let eastOffset = ((minLon - inMinLon).truncatingRemainder(dividingBy: 360.0) + 360.0)
+            .truncatingRemainder(dividingBy: 360.0)
+        return eastOffset + visibleSpan <= coveredSpan + 1e-6
+    }
+
+    /// Expands a possibly antimeridian-crossing viewport (`minLon > maxLon`) into a `NativeFogViewportBBox`
+    /// without swapping `minLon`/`maxLon` (unlike `GeoBoundingBox.init` which clamps `minLon <= maxLon`).
+    public static func expandedViewportBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double
+    ) -> NativeFogViewportBBox {
+        let loLat = min(minLat, maxLat)
+        let hiLat = max(minLat, maxLat)
+        let latSpan = max(0.002, hiLat - loLat)
+        let lonSpan = max(0.002, wrappedLonSpan(minLon: minLon, maxLon: maxLon))
         let latPad = latSpan * overscanSpanMultiplier
         let lonPad = lonSpan * overscanSpanMultiplier
+        let outMinLat = max(-85.0, loLat - latPad)
+        let outMaxLat = min(85.0, hiLat + latPad)
+        if lonSpan + 2.0 * lonPad >= 360.0 {
+            return NativeFogViewportBBox(minLat: outMinLat, maxLat: outMaxLat, minLon: -180.0, maxLon: 180.0)
+        }
+        return NativeFogViewportBBox(
+            minLat: outMinLat,
+            maxLat: outMaxLat,
+            minLon: normalizedLon(minLon - lonPad),
+            maxLon: normalizedLon(maxLon + lonPad)
+        )
+    }
+
+    public static func expandedBounds(for visible: GeoBoundingBox) -> GeoBoundingBox {
+        let expanded = expandedViewportBounds(
+            minLat: visible.minLat,
+            maxLat: visible.maxLat,
+            minLon: visible.minLon,
+            maxLon: visible.maxLon
+        )
+        // GeoBoundingBox enforces minLon <= maxLon in init; when expansion wraps across ±180°,
+        // widen longitude to full [-180, 180] instead of letting GeoBoundingBox invert to the complement.
+        if expanded.minLon > expanded.maxLon {
+            return GeoBoundingBox(minLat: expanded.minLat, maxLat: expanded.maxLat, minLon: -180.0, maxLon: 180.0)
+        }
         return GeoBoundingBox(
-            minLat: max(-85.0, visible.minLat - latPad),
-            maxLat: min(85.0, visible.maxLat + latPad),
-            minLon: max(-180.0, visible.minLon - lonPad),
-            maxLon: min(180.0, visible.maxLon + lonPad)
+            minLat: expanded.minLat,
+            maxLat: expanded.maxLat,
+            minLon: expanded.minLon,
+            maxLon: expanded.maxLon
         )
     }
 
@@ -29,6 +103,27 @@ public enum FogViewportCoveragePolicy {
         coveredBounds: GeoBoundingBox?,
         lastZoom: Double?
     ) -> Bool {
+        shouldSubmitDuringGesture(
+            visible: NativeFogViewportBBox(
+                minLat: visible.minLat,
+                maxLat: visible.maxLat,
+                minLon: visible.minLon,
+                maxLon: visible.maxLon
+            ),
+            zoom: zoom,
+            coveredBounds: coveredBounds.map {
+                NativeFogViewportBBox(minLat: $0.minLat, maxLat: $0.maxLat, minLon: $0.minLon, maxLon: $0.maxLon)
+            },
+            lastZoom: lastZoom
+        )
+    }
+
+    public static func shouldSubmitDuringGesture(
+        visible: NativeFogViewportBBox,
+        zoom: Double,
+        coveredBounds: NativeFogViewportBBox?,
+        lastZoom: Double?
+    ) -> Bool {
         guard let coveredBounds, let lastZoom else { return true }
         if (zoom < lodZoomThreshold) != (lastZoom < lodZoomThreshold) {
             return true
@@ -36,10 +131,15 @@ public enum FogViewportCoveragePolicy {
         if abs(zoom - lastZoom) >= zoomRefreshDelta {
             return true
         }
+        let lonUncovered = !containsLongitudeInterval(
+            minLon: visible.minLon,
+            maxLon: visible.maxLon,
+            inMinLon: coveredBounds.minLon,
+            inMaxLon: coveredBounds.maxLon
+        )
         return visible.minLat < coveredBounds.minLat
             || visible.maxLat > coveredBounds.maxLat
-            || visible.minLon < coveredBounds.minLon
-            || visible.maxLon > coveredBounds.maxLon
+            || lonUncovered
     }
 }
 
@@ -53,9 +153,10 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
     public let syncExactWaypoints: Bool
     public let syncElevationScrub: Bool
     public let syncLiveRideOverlay: Bool
+    public let syncDemRelief: Bool
 
     public var needsAnyOverlaySync: Bool {
-        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes || syncExactWaypoints || syncElevationScrub || syncLiveRideOverlay
+        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes || syncExactWaypoints || syncElevationScrub || syncLiveRideOverlay || syncDemRelief
     }
 
     public init(
@@ -67,7 +168,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncManualHexes: Bool = false,
         syncExactWaypoints: Bool = false,
         syncElevationScrub: Bool = false,
-        syncLiveRideOverlay: Bool = false
+        syncLiveRideOverlay: Bool = false,
+        syncDemRelief: Bool = false
     ) {
         self.reloadStyle = reloadStyle
         self.syncFog = syncFog
@@ -78,6 +180,7 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         self.syncExactWaypoints = syncExactWaypoints
         self.syncElevationScrub = syncElevationScrub
         self.syncLiveRideOverlay = syncLiveRideOverlay
+        self.syncDemRelief = syncDemRelief
     }
 
     public static let allOverlays = MapOverlaySyncPlan(
@@ -89,16 +192,25 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncManualHexes: true,
         syncExactWaypoints: true,
         syncElevationScrub: true,
-        syncLiveRideOverlay: true
+        syncLiveRideOverlay: true,
+        syncDemRelief: true
     )
 
+    // INVARIANT: v2.2 — Contours and DEM Relief toggle dynamically on MLNStyle with 240 ms crossfade
+    // without reloading styleJSON; only basemap vector layers (cycleways / 3D buildings) require style reload.
     public static func layersVisibilityChanged(
         previous: TraVerseMapViewportContext,
         current: TraVerseMapViewportContext
     ) -> Bool {
         previous.isCyclewaysVisible != current.isCyclewaysVisible
             || previous.isBuildings3DVisible != current.isBuildings3DVisible
-            || previous.isContoursVisible != current.isContoursVisible
+    }
+
+    public static func contoursVisibilityChanged(
+        previous: TraVerseMapViewportContext,
+        current: TraVerseMapViewportContext
+    ) -> Bool {
+        previous.isContoursVisible != current.isContoursVisible
     }
 
     public static func compute(
@@ -120,9 +232,10 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         exactWaypointsRevisionChanged: Bool = false,
         elevationScrubRevisionChanged: Bool = false,
         liveOverlayRevisionChanged: Bool = false,
-        demReliefChanged: Bool = false
+        demReliefChanged: Bool = false,
+        contoursVisibilityChanged: Bool = false
     ) -> MapOverlaySyncPlan {
-        let reloadStyle = themePresetChanged || themeModeChanged || reliefModeChanged || layersVisibilityChanged || providerChanged || basemapChanged || demReliefChanged
+        let reloadStyle = themePresetChanged || themeModeChanged || layersVisibilityChanged || providerChanged || basemapChanged
         if reloadStyle {
             return MapOverlaySyncPlan(
                 reloadStyle: true,
@@ -133,7 +246,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
                 syncManualHexes: false,
                 syncExactWaypoints: false,
                 syncElevationScrub: false,
-                syncLiveRideOverlay: false
+                syncLiveRideOverlay: false,
+                syncDemRelief: false
             )
         }
         let syncFog = fogVisibilityChanged || revisionChanged || styleChanged || privacyZoneMaskedChanged
@@ -144,6 +258,7 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         let syncExactWaypoints = styleChanged || exactWaypointsRevisionChanged
         let syncElevationScrub = styleChanged || elevationScrubRevisionChanged
         let syncLiveRideOverlay = styleChanged || liveOverlayRevisionChanged || privacyZoneMaskedChanged
+        let syncDemRelief = reliefModeChanged || demReliefChanged || contoursVisibilityChanged
         return MapOverlaySyncPlan(
             reloadStyle: false,
             syncFog: syncFog,
@@ -153,7 +268,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
             syncManualHexes: syncManualHexes,
             syncExactWaypoints: syncExactWaypoints,
             syncElevationScrub: syncElevationScrub,
-            syncLiveRideOverlay: syncLiveRideOverlay
+            syncLiveRideOverlay: syncLiveRideOverlay,
+            syncDemRelief: syncDemRelief
         )
     }
 }
@@ -749,6 +865,225 @@ public enum FogUnionContourBuilder {
     }
 }
 
+// INVARIANT: v2.2 C++20 Sharp-Hex Fog Union Runner — always enforces TV_FOG_UNION_STYLE_SHARP_HEX (CHAIKIN = 0),
+// zero per-frame H3 FFI calls, reusable NativeFogUnionSession arena, and overscan + 450 m viewport windowing.
+public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
+    public static let streetExactPolygonThresholdCount: Int = 2_500
+    public static let streetDetailMinZoom: Double = 11.0
+    public static let guardBandMeters: Double = 450.0
+
+    private let lock = NSLock()
+    private weak var boundBridgeObject: AnyObject?
+    private var session: NativeFogUnionSession?
+    private var syncedCellsSignature: UInt64 = 0
+    private var syncedPrivacySignature: UInt64 = 0
+
+    public init() {}
+
+    deinit {
+        close()
+    }
+
+    public func close() {
+        lock.lock()
+        let existing = session
+        session = nil
+        boundBridgeObject = nil
+        syncedCellsSignature = 0
+        syncedPrivacySignature = 0
+        lock.unlock()
+        existing?.close()
+    }
+
+    public static func convertNativeResult(_ result: NativeFogUnionResult) -> FogUnionGeometry {
+        var holes: [[RedactedGeoPoint]] = []
+        var islands: [[RedactedGeoPoint]] = []
+        var frontiers: [[RedactedGeoPoint]] = []
+        holes.reserveCapacity(result.rings.count)
+        frontiers.reserveCapacity(result.rings.count)
+
+        for idx in 0..<result.rings.count {
+            let rawRing = result.rings[idx]
+            guard rawRing.count >= 4 else { continue }
+            let pts = rawRing.map { RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon) }
+            let kind = idx < result.ringKinds.count ? result.ringKinds[idx] : .revealedHole
+            switch kind {
+            case .revealedHole:
+                holes.append(pts)
+            case .enclosedFogIsland:
+                islands.append(pts)
+            }
+            frontiers.append(pts)
+        }
+
+        let facets: [[RedactedGeoPoint]] = result.interiorFacets.map { seg in
+            [
+                RedactedGeoPoint(latDeg: seg.latA, lonDeg: seg.lonA),
+                RedactedGeoPoint(latDeg: seg.latB, lonDeg: seg.lonB),
+            ]
+        }
+
+        return FogUnionGeometry(
+            revealedHoles: holes,
+            enclosedFogIslands: islands,
+            frontierRings: frontiers,
+            internalFacetSegments: facets
+        )
+    }
+
+    public static func expandedViewportWithGuardBand(
+        _ visible: GeoBoundingBox?
+    ) -> NativeFogViewportBBox {
+        guard let visible else {
+            return NativeFogViewportBBox(minLat: -85.0, maxLat: 85.0, minLon: -180.0, maxLon: 180.0)
+        }
+        return expandedViewportWithGuardBand(
+            rawViewport: NativeFogViewportBBox(
+                minLat: visible.minLat,
+                maxLat: visible.maxLat,
+                minLon: visible.minLon,
+                maxLon: visible.maxLon
+            )
+        )
+    }
+
+    public static func expandedViewportWithGuardBand(
+        rawViewport: NativeFogViewportBBox?
+    ) -> NativeFogViewportBBox {
+        guard let rawViewport else {
+            return NativeFogViewportBBox(minLat: -85.0, maxLat: 85.0, minLon: -180.0, maxLon: 180.0)
+        }
+        let overscanned = FogViewportCoveragePolicy.expandedViewportBounds(
+            minLat: rawViewport.minLat,
+            maxLat: rawViewport.maxLat,
+            minLon: rawViewport.minLon,
+            maxLon: rawViewport.maxLon
+        )
+        let centerLat = (overscanned.minLat + overscanned.maxLat) * 0.5
+        let cosLat = max(0.05, cos(centerLat * .pi / 180.0))
+        let latGuard = guardBandMeters / 111_320.0
+        let lonGuard = guardBandMeters / (111_320.0 * cosLat)
+        let minLat = max(-85.0, overscanned.minLat - latGuard)
+        let maxLat = min(85.0, overscanned.maxLat + latGuard)
+        let overscannedLonSpan = FogViewportCoveragePolicy.wrappedLonSpan(
+            minLon: overscanned.minLon,
+            maxLon: overscanned.maxLon
+        )
+        if overscannedLonSpan + 2.0 * lonGuard >= 360.0 {
+            return NativeFogViewportBBox(minLat: minLat, maxLat: maxLat, minLon: -180.0, maxLon: 180.0)
+        }
+        return NativeFogViewportBBox(
+            minLat: minLat,
+            maxLat: maxLat,
+            minLon: FogViewportCoveragePolicy.normalizedLon(overscanned.minLon - lonGuard),
+            maxLon: FogViewportCoveragePolicy.normalizedLon(overscanned.maxLon + lonGuard)
+        )
+    }
+
+    /// Runs the C++20 sharp-hex (`TV_FOG_UNION_STYLE_SHARP_HEX`, `CHAIKIN = 0`) union engine.
+    /// Returns `nil` cleanly when `nativeCore` does not expose `tv_fog_union_*` (e.g. `FakeNativeCoreBridge`).
+    public func build(
+        nativeCore: any NativeCoreBridging,
+        resolvedCells: [FogCellResolved],
+        privacyCircles: [NativeFogPrivacyCircle],
+        visibleBounds: GeoBoundingBox?,
+        rawViewportBounds: NativeFogViewportBBox? = nil,
+        zoom: Double,
+        cellsSignature: UInt64,
+        privacySignature: UInt64
+    ) -> (geometry: FogUnionGeometry, resolvedLod: NativeFogUnionLod, buildTimeUs: UInt64)? {
+        guard !resolvedCells.isEmpty else {
+            return (.empty, .res10, 0)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+
+        let bridgeObj = nativeCore as AnyObject
+        if session == nil || session?.isClosed == true || boundBridgeObject !== bridgeObj {
+            session?.close()
+            guard let created = try? nativeCore.makeFogUnionSession(defaultStyle: .sharpHex) else {
+                session = nil
+                boundBridgeObject = nil
+                return nil
+            }
+            session = created
+            boundBridgeObject = bridgeObj
+            syncedCellsSignature = 0
+            syncedPrivacySignature = 0
+        }
+        guard let activeSession = session else { return nil }
+
+        let hasViewportFilter = (rawViewportBounds != nil) || (visibleBounds != nil)
+        let viewport: NativeFogViewportBBox = rawViewportBounds != nil
+            ? Self.expandedViewportWithGuardBand(rawViewport: rawViewportBounds)
+            : Self.expandedViewportWithGuardBand(visibleBounds)
+
+        // Path A: Street Detail (z >= 11) with manageable visible hexes & no active privacy circle cutouts ->
+        // exact H3 v4 cellToBoundary sharp 120-deg polygons in C++20 (0 Chaikin, exact vertices!).
+        if zoom >= Self.streetDetailMinZoom && privacyCircles.isEmpty {
+            var visibleCellIds: [UInt64] = []
+            visibleCellIds.reserveCapacity(min(resolvedCells.count, Self.streetExactPolygonThresholdCount + 1))
+            for cell in resolvedCells {
+                if hasViewportFilter {
+                    if cell.centerLat < viewport.minLat || cell.centerLat > viewport.maxLat
+                        || !FogViewportCoveragePolicy.containsLongitude(cell.centerLon, minLon: viewport.minLon, maxLon: viewport.maxLon) {
+                        continue
+                    }
+                }
+                visibleCellIds.append(cell.cellId)
+                if visibleCellIds.count > Self.streetExactPolygonThresholdCount {
+                    break
+                }
+            }
+            if visibleCellIds.isEmpty {
+                return (.empty, .res10, 0)
+            }
+            if visibleCellIds.count <= Self.streetExactPolygonThresholdCount {
+                var boundaries: [[(lat: Double, lon: Double)]] = []
+                boundaries.reserveCapacity(visibleCellIds.count)
+                for id in visibleCellIds {
+                    if let ring = H3CellGeometry.cellToBoundary(id), ring.count >= 3 {
+                        boundaries.append(ring.map { (lat: $0.latDeg, lon: $0.lonDeg) })
+                    }
+                }
+                if !boundaries.isEmpty,
+                   let exactResult = try? activeSession.buildExactSharpHexPolygons(
+                       cellBoundaries: boundaries,
+                       viewport: hasViewportFilter ? viewport : nil,
+                       emitGeoJson: false
+                   ) {
+                    return (Self.convertNativeResult(exactResult), exactResult.resolvedLod, exactResult.buildTimeUs)
+                }
+            }
+        }
+
+        // Path B: Macro/City LOD or dense 10k-50k+ hexes or privacy-circle masking ->
+        // flat open-addressing C++20 sharp-hex arena (TV_FOG_UNION_STYLE_SHARP_HEX, CHAIKIN = 0, < 6 ms!).
+        if syncedCellsSignature != cellsSignature || syncedCellsSignature == 0 {
+            guard (try? activeSession.setCells(resolvedCells)) != nil else { return nil }
+            syncedCellsSignature = cellsSignature
+        }
+        if syncedPrivacySignature != privacySignature || syncedPrivacySignature == 0 {
+            guard (try? activeSession.setPrivacyCircles(privacyCircles)) != nil else { return nil }
+            syncedPrivacySignature = privacySignature
+        }
+
+        let query = NativeFogUnionQuery(
+            minLat: viewport.minLat,
+            maxLat: viewport.maxLat,
+            minLon: viewport.minLon,
+            maxLon: viewport.maxLon,
+            zoom: zoom,
+            lodOverride: .auto,
+            emitGeoJson: false
+        )
+        guard let result = try? activeSession.build(query: query) else {
+            return nil
+        }
+        return (Self.convertNativeResult(result), result.resolvedLod, result.buildTimeUs)
+    }
+}
+
 @MainActor
 public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
     public nonisolated static let defaultOverviewCenter = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
@@ -782,6 +1117,14 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var liveCameraPitchDeg: Double = 0.0
     @Published public private(set) var hasObservedLiveCameraPitch: Bool = false
     private var demProvider: RegionPackDemProvider?
+    private var nativeCore: (any NativeCoreBridging)?
+    private let nativeFogUnionRunner = SharpHexNativeFogUnionRunner()
+    private var resolvedCellsById: [UInt64: FogCellResolved] = [:]
+    private var resolvedCellsOrdered: [FogCellResolved] = []
+    public private(set) var lastBatchResolveCallCount: Int = 0
+    public private(set) var lastBatchResolvedDeltaCount: Int = 0
+    public private(set) var lastFogUnionUsedNativeEngine: Bool = false
+    public private(set) var lastFogUnionBuildTimeUs: UInt64 = 0
     private var demReliefBuildTask: Task<Void, Never>?
     private var lastRequestedDemKey: String?
     public var onRouteBuilderTapWithHitRadius: (@MainActor (_ coordinate: RedactedGeoPoint, _ hitRadiusMeters: Double) -> Void)?
@@ -999,6 +1342,14 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         demProvider = provider
     }
 
+    public func attachNativeCore(_ bridge: (any NativeCoreBridging)?) {
+        nativeCore = bridge
+    }
+
+    public var attachedNativeCore: (any NativeCoreBridging)? {
+        nativeCore
+    }
+
     public func ensureDemReliefIfNeeded(theme: TvTheme, reliefEnabled: Bool) {
         guard reliefEnabled, theme.mode != .sunlightHud else {
             demReliefBuildTask?.cancel()
@@ -1022,6 +1373,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             return
         }
         lastRequestedDemKey = requestKey
+        let coreRef = nativeCore
         demReliefBuildTask?.cancel()
         demReliefBuildTask = Task { @MainActor [weak self] in
             let descriptor = await Task.detached(priority: .userInitiated) {
@@ -1029,7 +1381,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
                     packDirectory: packDirectory,
                     packBBox: packBBox,
                     theme: theme,
-                    demProvider: demProvider
+                    demProvider: demProvider,
+                    nativeCore: coreRef
                 )
             }.value
             guard !Task.isCancelled,
@@ -1608,28 +1961,164 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     }
 
     func reloadExploredCells(nativeCore: any NativeCoreBridging, readIDs: @escaping @Sendable () async throws -> [UInt64]) async throws {
+        self.nativeCore = nativeCore
         reloadID &+= 1
         let request = reloadID
         let zonesSnapshot = maskedPrivacyZones
         let targetPrivacyRev = privacyZonesRevision
-        let computed = try await Task.detached(priority: .userInitiated) {
-            let updated: [FogCellInput] = try await readIDs().map { id in
-                let center = try nativeCore.cellToLatLng(id)
-                let parent = try nativeCore.cellToParent(id, resolution: 7)
-                return FogCellInput(cellId: id, parentBucketId: parent, centerLat: center.lat, centerLon: center.lon)
+        let existingCache = resolvedCellsById
+        let runner = nativeFogUnionRunner
+        let nextCellsSig = cellsRevision &+ 1
+        let privacySig = privacyZonesRevision &+ 1
+
+        struct ReloadComputed {
+            let updatedInputs: [FogCellInput]
+            let newlyResolved: [FogCellResolved]
+            let orderedResolved: [FogCellResolved]
+            let batchCallCount: Int
+            let deltaCount: Int
+            let unmaskedUnion: FogUnionGeometry
+            let maskedUnion: FogUnionGeometry?
+            let usedNativeFogUnion: Bool
+            let buildTimeUs: UInt64
+        }
+
+        let computed = try await Task.detached(priority: .userInitiated) { () throws -> ReloadComputed in
+            let rawIds = try await readIDs()
+            var seenIds = Set<UInt64>()
+            seenIds.reserveCapacity(rawIds.count)
+            var dedupIds: [UInt64] = []
+            dedupIds.reserveCapacity(rawIds.count)
+            var missingIds: [UInt64] = []
+            for id in rawIds where seenIds.insert(id).inserted {
+                dedupIds.append(id)
+                if existingCache[id] == nil {
+                    missingIds.append(id)
+                }
             }
-            let maskedForShare = LiveMapLibreViewportProvider.filterCells(updated, excluding: zonesSnapshot)
-            let unmaskedUnion = FogUnionContourBuilder.build(cells: updated)
-            let maskedUnion: FogUnionGeometry? = zonesSnapshot.isEmpty
-                ? nil
-                : FogUnionContourBuilder.build(cells: maskedForShare)
-            return (updated, maskedForShare, unmaskedUnion, maskedUnion)
+
+            var mergedCache = existingCache
+            var newlyResolved: [FogCellResolved] = []
+            var batchCalls = 0
+            if !missingIds.isEmpty {
+                do {
+                    let batch = try nativeCore.batchResolveFogCells(missingIds)
+                    batchCalls = 1
+                    newlyResolved = batch
+                    mergedCache.reserveCapacity(mergedCache.count + batch.count)
+                    for item in batch {
+                        mergedCache[item.cellId] = item
+                    }
+                } catch NativeCoreBridgeError.unavailable, NativeCoreBridgeError.missingSymbol {
+                    // Fallback strictly for unit tests using FakeNativeCoreBridge without live native dylib.
+                    newlyResolved.reserveCapacity(missingIds.count)
+                    for id in missingIds {
+                        let center = try nativeCore.cellToLatLng(id)
+                        let res7 = try nativeCore.cellToParent(id, resolution: 7)
+                        let res8 = (try? nativeCore.cellToParent(id, resolution: 8)) ?? res7
+                        let item = FogCellResolved(
+                            cellId: id,
+                            res7Parent: res7,
+                            res8Parent: res8,
+                            centerLat: center.lat,
+                            centerLon: center.lon
+                        )
+                        newlyResolved.append(item)
+                        mergedCache[id] = item
+                    }
+                }
+            }
+
+            var updatedInputs: [FogCellInput] = []
+            var orderedResolved: [FogCellResolved] = []
+            updatedInputs.reserveCapacity(dedupIds.count)
+            orderedResolved.reserveCapacity(dedupIds.count)
+            for id in dedupIds {
+                guard let resolved = mergedCache[id] else { continue }
+                orderedResolved.append(resolved)
+                updatedInputs.append(
+                    FogCellInput(
+                        cellId: resolved.cellId,
+                        parentBucketId: resolved.res7Parent,
+                        centerLat: resolved.centerLat,
+                        centerLon: resolved.centerLon
+                    )
+                )
+            }
+
+            var usedNative = false
+            var buildUs: UInt64 = 0
+            let unmaskedUnion: FogUnionGeometry
+            if let nativeBuilt = runner.build(
+                nativeCore: nativeCore,
+                resolvedCells: orderedResolved,
+                privacyCircles: [],
+                visibleBounds: nil,
+                zoom: 14.0,
+                cellsSignature: nextCellsSig,
+                privacySignature: 1
+            ) {
+                unmaskedUnion = nativeBuilt.geometry
+                usedNative = true
+                buildUs = nativeBuilt.buildTimeUs
+            } else {
+                unmaskedUnion = FogUnionContourBuilder.build(cells: updatedInputs)
+            }
+
+            let maskedUnion: FogUnionGeometry?
+            if zonesSnapshot.isEmpty {
+                maskedUnion = nil
+            } else {
+                let trim = LiveMapLibreViewportProvider.resolvePerExportTrimMeters()
+                let nativeCircles = zonesSnapshot.map {
+                    NativeFogPrivacyCircle(
+                        effectiveLatDeg: $0.lat,
+                        effectiveLonDeg: $0.lon,
+                        effectiveRadiusMeters: $0.radiusMeters + trim
+                    )
+                }
+                if let nativeMasked = runner.build(
+                    nativeCore: nativeCore,
+                    resolvedCells: orderedResolved,
+                    privacyCircles: nativeCircles,
+                    visibleBounds: nil,
+                    zoom: 14.0,
+                    cellsSignature: nextCellsSig,
+                    privacySignature: privacySig &+ 17
+                ) {
+                    maskedUnion = nativeMasked.geometry
+                } else {
+                    let maskedForShare = LiveMapLibreViewportProvider.filterCells(updatedInputs, excluding: zonesSnapshot, extraTrimMeters: trim)
+                    maskedUnion = FogUnionContourBuilder.build(cells: maskedForShare)
+                }
+            }
+
+            return ReloadComputed(
+                updatedInputs: updatedInputs,
+                newlyResolved: newlyResolved,
+                orderedResolved: orderedResolved,
+                batchCallCount: batchCalls,
+                deltaCount: missingIds.count,
+                unmaskedUnion: unmaskedUnion,
+                maskedUnion: maskedUnion,
+                usedNativeFogUnion: usedNative,
+                buildTimeUs: buildUs
+            )
         }.value
-        guard request == reloadID, computed.0 != cells else { return }
-        cells = computed.0
+        guard request == reloadID else { return }
+        for item in computed.newlyResolved {
+            resolvedCellsById[item.cellId] = item
+        }
+        lastBatchResolveCallCount = computed.batchCallCount
+        lastBatchResolvedDeltaCount = computed.deltaCount
+        lastFogUnionUsedNativeEngine = computed.usedNativeFogUnion
+        lastFogUnionBuildTimeUs = computed.buildTimeUs
+        guard computed.updatedInputs != cells else { return }
+        cells = computed.updatedInputs
+        resolvedCellsOrdered = computed.orderedResolved
         cellsRevision &+= 1
-        cachedUnmaskedFogUnion = (cellsRevision, computed.2)
-        if let maskedUnion = computed.3, privacyZonesRevision == targetPrivacyRev {
+        cachedUnmaskedFogUnion = (cellsRevision, computed.unmaskedUnion)
+        if let maskedUnion = computed.maskedUnion, privacyZonesRevision == targetPrivacyRev {
             cachedMaskedFogUnion = (cellsRevision, targetPrivacyRev, maskedUnion)
         } else {
             cachedMaskedFogUnion = nil
@@ -1642,6 +2131,103 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             cachedCombinedLiveFogUnion = nil
         }
         revision &+= 1
+    }
+
+    /// Resolves persisted and live-session fog cells with accurate res7 AND res8 parents (delta-cached via `batchResolveFogCells`)
+    /// so live cells in distinct res8 tiles inside the same res7 parent never collapse at zoom 8.5..11.
+    internal func resolvedFogCellsForViewport(
+        nativeCore: any NativeCoreBridging,
+        maskPrivacyZones: Bool,
+        includeLiveSessionCells: Bool
+    ) -> [FogCellResolved] {
+        var inputCells = resolvedCellsOrdered
+        guard !maskPrivacyZones && includeLiveSessionCells && !liveSessionCells.isEmpty else {
+            return inputCells
+        }
+        var seen = Set(inputCells.map(\.cellId))
+        var pendingLive: [FogCellInput] = []
+        pendingLive.reserveCapacity(liveSessionCells.count)
+        for live in liveSessionCells where seen.insert(live.cellId).inserted {
+            pendingLive.append(live)
+        }
+        guard !pendingLive.isEmpty else { return inputCells }
+
+        let missingIds = pendingLive.map(\.cellId).filter { resolvedCellsById[$0] == nil }
+        if !missingIds.isEmpty, let batchResolved = try? nativeCore.batchResolveFogCells(missingIds) {
+            for item in batchResolved {
+                resolvedCellsById[item.cellId] = item
+            }
+        }
+
+        for live in pendingLive {
+            if let cached = resolvedCellsById[live.cellId] {
+                inputCells.append(cached)
+            } else {
+                let res8Parent = (try? nativeCore.cellToParent(live.cellId, resolution: 8)) ?? live.parentBucketId
+                let res7Parent = (try? nativeCore.cellToParent(live.cellId, resolution: 7)) ?? live.parentBucketId
+                let resolved = FogCellResolved(
+                    cellId: live.cellId,
+                    res7Parent: res7Parent,
+                    res8Parent: res8Parent,
+                    centerLat: live.centerLat,
+                    centerLon: live.centerLon
+                )
+                resolvedCellsById[live.cellId] = resolved
+                inputCells.append(resolved)
+            }
+        }
+        return inputCells
+    }
+
+    /// Viewport-windowed sharp-hex (`TV_FOG_UNION_STYLE_SHARP_HEX`, `CHAIKIN = 0`) union query for 10k-50k+ hexes
+    /// with 0 per-frame H3 FFI calls.
+    public func buildViewportSharpHexFogUnion(
+        visibleBounds: GeoBoundingBox?,
+        rawViewportBounds: NativeFogViewportBBox? = nil,
+        zoom: Double,
+        maskPrivacyZones: Bool,
+        includeLiveSessionCells: Bool
+    ) -> FogUnionGeometry {
+        if let nativeCore, (!resolvedCellsOrdered.isEmpty || (!maskPrivacyZones && includeLiveSessionCells && !liveSessionCells.isEmpty)) {
+            let inputCells = resolvedFogCellsForViewport(
+                nativeCore: nativeCore,
+                maskPrivacyZones: maskPrivacyZones,
+                includeLiveSessionCells: includeLiveSessionCells
+            )
+            let circles: [NativeFogPrivacyCircle]
+            if maskPrivacyZones && !maskedPrivacyZones.isEmpty {
+                let trim = Self.resolvePerExportTrimMeters()
+                circles = maskedPrivacyZones.map {
+                    NativeFogPrivacyCircle(
+                        effectiveLatDeg: $0.lat,
+                        effectiveLonDeg: $0.lon,
+                        effectiveRadiusMeters: $0.radiusMeters + trim
+                    )
+                }
+            } else {
+                circles = []
+            }
+            let sig = cellsRevision &* 31 &+ (includeLiveSessionCells ? liveSessionCellsRevision : 0) &+ 1
+            let pSig = maskPrivacyZones ? (privacyZonesRevision &+ 101) : 1
+            if let built = nativeFogUnionRunner.build(
+                nativeCore: nativeCore,
+                resolvedCells: inputCells,
+                privacyCircles: circles,
+                visibleBounds: visibleBounds,
+                rawViewportBounds: rawViewportBounds,
+                zoom: zoom,
+                cellsSignature: sig,
+                privacySignature: pSig
+            ) {
+                lastFogUnionUsedNativeEngine = true
+                lastFogUnionBuildTimeUs = built.buildTimeUs
+                return built.geometry
+            }
+        }
+        return cachedOrBuildFogUnionGeometry(
+            maskPrivacyZones: maskPrivacyZones,
+            includeLiveSessionCells: includeLiveSessionCells
+        )
     }
 
     func makeController(excludesPrivacyZones: Bool = false) throws -> MapFogEngineController {
@@ -2643,7 +3229,8 @@ private struct AtlasMapView: UIViewRepresentable {
         let previous = delegate.view
         let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
         let layersChanged = MapOverlaySyncPlan.layersVisibilityChanged(previous: previous.settings, current: settings)
-        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme preset/mode, relief/layer visibility, or provider identity changes.
+        let contoursChanged = MapOverlaySyncPlan.contoursVisibilityChanged(previous: previous.settings, current: settings)
+        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; DEM relief and contours toggle dynamically with 240 ms crossfade without style reload or camera pitch override.
         let syncPlan = MapOverlaySyncPlan.compute(
             themeModeChanged: previous.theme.mode != theme.mode,
             reliefModeChanged: previous.settings.isReliefMode != settings.isReliefMode,
@@ -2663,7 +3250,8 @@ private struct AtlasMapView: UIViewRepresentable {
             exactWaypointsRevisionChanged: previous.exactWaypointsRevision != exactWaypointsRevision,
             elevationScrubRevisionChanged: previous.elevationScrubRevision != elevationScrubRevision,
             liveOverlayRevisionChanged: previous.liveOverlayRevision != liveOverlayRevision,
-            demReliefChanged: previous.demReliefRevision != demReliefRevision || previous.activeDemRelief != activeDemRelief
+            demReliefChanged: previous.demReliefRevision != demReliefRevision || previous.activeDemRelief != activeDemRelief,
+            contoursVisibilityChanged: contoursChanged
         )
         provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
         let recenterRequested = previous.recenterRevision != recenterRevision
@@ -2864,6 +3452,14 @@ private struct AtlasMapView: UIViewRepresentable {
         var isProgrammaticPrivacyCentering = false
         private var cachedDirectionalPuckStyleId: ObjectIdentifier?
         private var cachedDirectionalPuckThemeKey: String?
+        private var coveredFogBounds: NativeFogViewportBBox?
+        private var lastFogZoom: Double?
+        private var appliedDemDescriptorKey: String?
+        private var demReliefFadeOutTask: Task<Void, Never>?
+
+        deinit {
+            demReliefFadeOutTask?.cancel()
+        }
         private static var directionalPuckImageCache: [String: UIImage] = [:]
 
         init(_ view: AtlasMapView) {
@@ -3000,6 +3596,47 @@ private struct AtlasMapView: UIViewRepresentable {
                     view.provider.onPrivacyZoneCameraCenterChanged?(geo)
                 }
             }
+            if view.settings.isFogOverlayVisible,
+               view.settings.style != .coldStartFog,
+               let style = map.style {
+                let rawViewport = visibleNativeViewport(of: map)
+                let zoom = map.zoomLevel
+                if FogViewportCoveragePolicy.shouldSubmitDuringGesture(
+                    visible: rawViewport,
+                    zoom: zoom,
+                    coveredBounds: coveredFogBounds,
+                    lastZoom: lastFogZoom
+                ) {
+                    syncFogOverlay(on: map, style: style)
+                }
+            }
+        }
+
+        private func visibleNativeViewport(of map: MLNMapView) -> NativeFogViewportBBox {
+            let bounds = map.visibleCoordinateBounds
+            let minLat = max(-85.0, min(bounds.sw.latitude, bounds.ne.latitude))
+            let maxLat = min(85.0, max(bounds.sw.latitude, bounds.ne.latitude))
+            // Preserve sw.longitude -> ne.longitude ordering so antimeridian-crossing viewports keep minLon > maxLon.
+            return NativeFogViewportBBox(
+                minLat: minLat,
+                maxLat: maxLat,
+                minLon: FogViewportCoveragePolicy.normalizedLon(bounds.sw.longitude),
+                maxLon: FogViewportCoveragePolicy.normalizedLon(bounds.ne.longitude)
+            )
+        }
+
+        private func visibleGeoBounds(of map: MLNMapView) -> GeoBoundingBox {
+            let bounds = map.visibleCoordinateBounds
+            let minLat = min(bounds.sw.latitude, bounds.ne.latitude)
+            let maxLat = max(bounds.sw.latitude, bounds.ne.latitude)
+            let minLon = min(bounds.sw.longitude, bounds.ne.longitude)
+            let maxLon = max(bounds.sw.longitude, bounds.ne.longitude)
+            return GeoBoundingBox(
+                minLat: max(-85.0, minLat),
+                maxLat: min(85.0, maxLat),
+                minLon: max(-180.0, minLon),
+                maxLon: min(180.0, maxLon)
+            )
         }
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
@@ -3069,6 +3706,9 @@ private struct AtlasMapView: UIViewRepresentable {
             plan: MapOverlaySyncPlan = .allOverlays
         ) {
             guard let style = overrideStyle ?? map.style else { return }
+            if plan.syncDemRelief {
+                syncDemReliefOverlay(on: map, style: style)
+            }
             if plan.syncFog || plan.syncLiveRideOverlay {
                 syncFogOverlay(on: map, style: style)
             }
@@ -3477,6 +4117,227 @@ private struct AtlasMapView: UIViewRepresentable {
             return renderer.uiImage
         }
 
+        private func syncDemReliefOverlay(on map: MLNMapView, style: MLNStyle) {
+            let isSunlight = view.theme.mode == .sunlightHud
+            let shouldShowRelief = view.settings.isReliefMode && !isSunlight
+            let shouldShowContours = shouldShowRelief && view.settings.isContoursVisible
+            let crossfade = MLNTransition(duration: 0.24, delay: 0.0)
+
+            let expectedPackId = view.basemap?.deletingLastPathComponent().lastPathComponent
+            let expectedPresetKey = Cartography35PatternAtlas.themeCacheKey(for: view.theme)
+            let matchedDem: Cartography35DemReliefDescriptor? = {
+                guard let dem = view.activeDemRelief,
+                      dem.packId == expectedPackId,
+                      dem.presetKey == expectedPresetKey else { return nil }
+                return dem
+            }()
+
+            if !shouldShowRelief {
+                demReliefFadeOutTask?.cancel()
+                if let hillshade = style.layer(withIdentifier: Cartography35DemReliefCache.hillshadeLayerId) as? MLNRasterStyleLayer {
+                    hillshade.rasterOpacityTransition = crossfade
+                    hillshade.rasterOpacity = NSExpression(forConstantValue: 0.0)
+                }
+                if let terraces = style.layer(withIdentifier: Cartography35DemReliefCache.terracesLayerId) as? MLNFillExtrusionStyleLayer {
+                    terraces.fillExtrusionOpacityTransition = crossfade
+                    terraces.fillExtrusionOpacity = NSExpression(forConstantValue: 0.0)
+                }
+                if let contoursLine = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLineLayerId) as? MLNLineStyleLayer {
+                    contoursLine.lineOpacityTransition = crossfade
+                    contoursLine.lineOpacity = NSExpression(forConstantValue: 0.0)
+                }
+                if let contoursLabel = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLabelLayerId) as? MLNSymbolStyleLayer {
+                    contoursLabel.textOpacityTransition = crossfade
+                    contoursLabel.textOpacity = NSExpression(forConstantValue: 0.0)
+                }
+                // Let the 240 ms opacity fade-out complete before hiding DEM layers (cancelled if toggled back ON mid-fade).
+                demReliefFadeOutTask = Task { @MainActor [weak self, weak style] in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled, let self, let currentStyle = style else { return }
+                    for layerId in [
+                        Cartography35DemReliefCache.hillshadeLayerId,
+                        Cartography35DemReliefCache.terracesLayerId,
+                        Cartography35DemReliefCache.contoursLineLayerId,
+                        Cartography35DemReliefCache.contoursLabelLayerId,
+                    ] {
+                        currentStyle.layer(withIdentifier: layerId)?.isVisible = false
+                    }
+                    self.demReliefFadeOutTask = nil
+                }
+                return
+            }
+
+            demReliefFadeOutTask?.cancel()
+            demReliefFadeOutTask = nil
+
+            guard let dem = matchedDem else { return }
+            let descriptorKey = "\(dem.packId)::\(dem.presetKey)::\(dem.hillshadeImageURL.path)"
+
+            // If DEM descriptor changed (e.g., first lazy generation or pack switch), rebuild DEM sources/layers dynamically below water.
+            if appliedDemDescriptorKey != descriptorKey
+                || style.source(withIdentifier: Cartography35DemReliefCache.hillshadeSourceId) == nil {
+                for layerId in [
+                    Cartography35DemReliefCache.contoursLabelLayerId,
+                    Cartography35DemReliefCache.contoursLineLayerId,
+                    Cartography35DemReliefCache.terracesLayerId,
+                    Cartography35DemReliefCache.hillshadeLayerId,
+                ] {
+                    if let existing = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existing)
+                    }
+                }
+                for sourceId in [
+                    Cartography35DemReliefCache.contoursSourceId,
+                    Cartography35DemReliefCache.terracesSourceId,
+                    Cartography35DemReliefCache.hillshadeSourceId,
+                ] {
+                    if let existing = style.source(withIdentifier: sourceId) {
+                        style.removeSource(existing)
+                    }
+                }
+
+                let b = dem.bbox
+                let quad = MLNCoordinateQuad(
+                    topLeft: CLLocationCoordinate2D(latitude: b.maxLat, longitude: b.minLon),
+                    bottomLeft: CLLocationCoordinate2D(latitude: b.minLat, longitude: b.minLon),
+                    bottomRight: CLLocationCoordinate2D(latitude: b.minLat, longitude: b.maxLon),
+                    topRight: CLLocationCoordinate2D(latitude: b.maxLat, longitude: b.maxLon)
+                )
+                let hillshadeSource = MLNImageSource(
+                    identifier: Cartography35DemReliefCache.hillshadeSourceId,
+                    coordinateQuad: quad,
+                    url: dem.hillshadeImageURL
+                )
+                let terracesSource = MLNShapeSource(
+                    identifier: Cartography35DemReliefCache.terracesSourceId,
+                    url: dem.terracesGeoJsonURL,
+                    options: nil
+                )
+                let contoursSource = MLNShapeSource(
+                    identifier: Cartography35DemReliefCache.contoursSourceId,
+                    url: dem.contoursGeoJsonURL,
+                    options: nil
+                )
+                style.addSource(hillshadeSource)
+                style.addSource(terracesSource)
+                style.addSource(contoursSource)
+
+                // INVARIANT: Strict Z-Order — DEM relief & contours sit ABOVE landcover-wood/park-stipple and STRICTLY BELOW waterways/water/roads/buildings-3d/3D clouds.
+                let waterAnchor: MLNStyleLayer? = style.layer(withIdentifier: "waterways")
+                    ?? style.layer(withIdentifier: "waterways-tunnel")
+                    ?? style.layer(withIdentifier: "water")
+                let m = view.theme.mapFog
+                let contourColor: UIColor = .init(m.contour.color)
+                let terraceColor: UIColor = .init(m.reliefTerrace.color)
+                let haloColor: UIColor = .init(m.labelHalo.color)
+
+                let hillshadeLayer = MLNRasterStyleLayer(
+                    identifier: Cartography35DemReliefCache.hillshadeLayerId,
+                    source: hillshadeSource
+                )
+                hillshadeLayer.rasterResamplingMode = NSExpression(forConstantValue: "linear")
+                hillshadeLayer.rasterOpacityTransition = crossfade
+                hillshadeLayer.rasterOpacity = NSExpression(forConstantValue: 0.88)
+
+                let terracesLayer = MLNFillExtrusionStyleLayer(
+                    identifier: Cartography35DemReliefCache.terracesLayerId,
+                    source: terracesSource
+                )
+                terracesLayer.minimumZoomLevel = 10.5
+                terracesLayer.maximumZoomLevel = 15.6
+                terracesLayer.fillExtrusionColor = NSExpression(forConstantValue: terraceColor)
+                terracesLayer.fillExtrusionBase = NSExpression(forKeyPath: "base_m")
+                terracesLayer.fillExtrusionHeight = NSExpression(forKeyPath: "height_m")
+                terracesLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: true)
+                terracesLayer.fillExtrusionOpacityTransition = crossfade
+                terracesLayer.fillExtrusionOpacity = NSExpression(
+                    forMLNInterpolating: .zoomLevelVariable,
+                    curveType: .linear,
+                    parameters: nil,
+                    stops: NSExpression(forConstantValue: [10.5: 0.0, 11.5: 0.34, 14.5: 0.24, 15.5: 0.0])
+                )
+
+                let contoursLine = MLNLineStyleLayer(
+                    identifier: Cartography35DemReliefCache.contoursLineLayerId,
+                    source: contoursSource
+                )
+                contoursLine.minimumZoomLevel = 11.0
+                contoursLine.lineCap = NSExpression(forConstantValue: "round")
+                contoursLine.lineJoin = NSExpression(forConstantValue: "round")
+                contoursLine.lineColor = NSExpression(forConstantValue: contourColor)
+                contoursLine.lineWidth = NSExpression(
+                    format: "TERNARY(major == 1, 1.15, 0.65)"
+                )
+                contoursLine.lineOpacityTransition = crossfade
+                contoursLine.lineOpacity = NSExpression(
+                    format: "TERNARY(major == 1, 0.52, 0.28)"
+                )
+                contoursLine.isVisible = shouldShowContours
+
+                let contoursLabel = MLNSymbolStyleLayer(
+                    identifier: Cartography35DemReliefCache.contoursLabelLayerId,
+                    source: contoursSource
+                )
+                contoursLabel.minimumZoomLevel = 12.5
+                contoursLabel.predicate = NSPredicate(format: "major == 1")
+                contoursLabel.symbolPlacement = NSExpression(forConstantValue: "line")
+                contoursLabel.symbolSpacing = NSExpression(forConstantValue: 320)
+                contoursLabel.text = NSExpression(mglJSONObject: ["concat", ["to-string", ["get", "ele"]], " м"])
+                contoursLabel.textFontNames = NSExpression(forConstantValue: [OfflineAtlasStyle.fontRegular])
+                contoursLabel.textFontSize = NSExpression(forConstantValue: 10.0)
+                contoursLabel.maximumTextAngle = NSExpression(forConstantValue: 30)
+                contoursLabel.textColor = NSExpression(forConstantValue: contourColor)
+                contoursLabel.textOpacityTransition = crossfade
+                contoursLabel.textOpacity = NSExpression(forConstantValue: 0.82)
+                contoursLabel.textHaloColor = NSExpression(forConstantValue: haloColor)
+                contoursLabel.textHaloWidth = NSExpression(forConstantValue: 1.4)
+                contoursLabel.textHaloBlur = NSExpression(forConstantValue: 0.3)
+                contoursLabel.isVisible = shouldShowContours
+
+                if let waterAnchor {
+                    style.insertLayer(hillshadeLayer, below: waterAnchor)
+                    style.insertLayer(terracesLayer, above: hillshadeLayer)
+                    style.insertLayer(contoursLine, above: terracesLayer)
+                    style.insertLayer(contoursLabel, above: contoursLine)
+                } else {
+                    style.addLayer(hillshadeLayer)
+                    style.addLayer(terracesLayer)
+                    style.addLayer(contoursLine)
+                    style.addLayer(contoursLabel)
+                }
+                appliedDemDescriptorKey = descriptorKey
+                return
+            }
+
+            if let hillshade = style.layer(withIdentifier: Cartography35DemReliefCache.hillshadeLayerId) as? MLNRasterStyleLayer {
+                hillshade.isVisible = true
+                hillshade.rasterOpacityTransition = crossfade
+                hillshade.rasterOpacity = NSExpression(forConstantValue: 0.88)
+            }
+            if let terraces = style.layer(withIdentifier: Cartography35DemReliefCache.terracesLayerId) as? MLNFillExtrusionStyleLayer {
+                terraces.isVisible = true
+                terraces.fillExtrusionOpacityTransition = crossfade
+                terraces.fillExtrusionOpacity = NSExpression(
+                    forMLNInterpolating: .zoomLevelVariable,
+                    curveType: .linear,
+                    parameters: nil,
+                    stops: NSExpression(forConstantValue: [10.5: 0.0, 11.5: 0.34, 14.5: 0.24, 15.5: 0.0])
+                )
+            }
+            if let contoursLine = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLineLayerId) as? MLNLineStyleLayer {
+                contoursLine.isVisible = shouldShowContours
+                contoursLine.lineOpacityTransition = crossfade
+                contoursLine.lineOpacity = shouldShowContours
+                    ? NSExpression(format: "TERNARY(major == 1, 0.52, 0.28)")
+                    : NSExpression(forConstantValue: 0.0)
+            }
+            if let contoursLabel = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLabelLayerId) as? MLNSymbolStyleLayer {
+                contoursLabel.isVisible = shouldShowContours
+                contoursLabel.textOpacityTransition = crossfade
+                contoursLabel.textOpacity = NSExpression(forConstantValue: shouldShowContours ? 0.82 : 0.0)
+            }
+        }
+
         private func syncFogOverlay(on map: MLNMapView, style: MLNStyle) {
             if let legacyFog = style.layer(withIdentifier: Self.fogLayerId) {
                 style.removeLayer(legacyFog)
@@ -3520,14 +4381,27 @@ private struct AtlasMapView: UIViewRepresentable {
                 style: view.settings.style,
                 privacyZoneMasked: view.settings.privacyZoneMasked
             )
-            // INVARIANT: Build fog mask, frontier rings, and facets from the single deduplicated historical+live H3 cell union
-            // so an enclosed courtyard in one set can never re-fog a revealed cell in the other.
+            // INVARIANT: Build sharp 120-deg H3 fog mask, frontier rings, and facets via C++20 NativeFogUnionSession
+            // (TV_FOG_UNION_STYLE_SHARP_HEX, CHAIKIN = 0, zoom-LOD + overscan window, 0 per-frame H3 FFI calls).
+            let visible = visibleGeoBounds(of: map)
+            let rawViewport = visibleNativeViewport(of: map)
+            let zoom = map.zoomLevel
             let fogGeo: FogUnionGeometry = isColdOnboarding
                 ? .empty
-                : view.provider.cachedOrBuildFogUnionGeometry(
+                : view.provider.buildViewportSharpHexFogUnion(
+                    visibleBounds: visible,
+                    rawViewportBounds: rawViewport,
+                    zoom: zoom,
                     maskPrivacyZones: shouldMaskPrivacy,
                     includeLiveSessionCells: !shouldMaskPrivacy
                 )
+            coveredFogBounds = FogViewportCoveragePolicy.expandedViewportBounds(
+                minLat: rawViewport.minLat,
+                maxLat: rawViewport.maxLat,
+                minLon: rawViewport.minLon,
+                maxLon: rawViewport.maxLon
+            )
+            lastFogZoom = zoom
             Cartography35FogStyleApplier.applyFogLayers(
                 on: style,
                 fogGeo: fogGeo,

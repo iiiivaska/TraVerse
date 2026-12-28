@@ -507,6 +507,7 @@ enum OfflineAtlasStyle {
                 "source": Cartography35DemReliefCache.hillshadeSourceId,
                 "paint": [
                     "raster-opacity": 0.88,
+                    "raster-opacity-transition": ["duration": 240, "delay": 0],
                     "raster-resampling": "linear",
                 ],
             ],
@@ -522,6 +523,7 @@ enum OfflineAtlasStyle {
                     "fill-extrusion-height": ["get", "height_m"] as [Any],
                     "fill-extrusion-vertical-gradient": true,
                     "fill-extrusion-opacity": terraceOpacity,
+                    "fill-extrusion-opacity-transition": ["duration": 240, "delay": 0],
                 ],
             ],
             [
@@ -534,6 +536,7 @@ enum OfflineAtlasStyle {
                     "line-color": rgbHex(m.contour),
                     "line-width": contourWidth,
                     "line-opacity": contourOpacity,
+                    "line-opacity-transition": ["duration": 240, "delay": 0],
                 ],
             ],
             [
@@ -546,6 +549,7 @@ enum OfflineAtlasStyle {
                 "paint": [
                     "text-color": rgbHex(m.contour),
                     "text-opacity": 0.82,
+                    "text-opacity-transition": ["duration": 240, "delay": 0],
                     "text-halo-color": cssColor(m.labelHalo),
                     "text-halo-width": 1.4,
                     "text-halo-blur": 0.3,
@@ -672,11 +676,12 @@ enum OfflineAtlasStyle {
         buildingsVisible: Bool,
         floorMinZoom: Double?
     ) -> [[String: Any]] {
-        let buildings3dVisible = buildingsVisible || relief
+        // INVARIANT: v2.2 — DEM Relief ("Рельеф и высоты") is 100% decoupled from 3D buildings and camera tilt.
+        _ = relief
+        let buildings3dVisible = buildingsVisible
         let baseHeight: [Any] = ["coalesce", ["get", "render_min_height"], 0]
         let rawHeight: [Any] = ["coalesce", ["get", "render_height"], 6]
-        let scaledHeight: [Any] = relief ? ["*", rawHeight, 1.25] : rawHeight
-        let clampedHeight: [Any] = ["min", scaledHeight, 180]
+        let clampedHeight: [Any] = ["min", rawHeight, 180]
         let buildingTierColor: [Any] = [
             "step",
             rawHeight,
@@ -684,7 +689,7 @@ enum OfflineAtlasStyle {
             10.01, rgbHex(m.buildingMid),
             26.0, rgbHex(m.buildingHigh),
         ]
-        let max3dOpacity: Double = isSunlight ? 0.72 : (relief ? 0.88 : 0.86)
+        let max3dOpacity: Double = isSunlight ? 0.72 : 0.86
         let opacity3d: [Any] = ["interpolate", ["linear"], ["zoom"], 13.8, 0.0, 14.8, max3dOpacity]
         return [
             vectorLayer(

@@ -1,3 +1,7 @@
+#if DEBUG
+import AVFoundation
+import CoreMedia
+#endif
 import Combine
 import Foundation
 import MapFogEngine
@@ -236,6 +240,7 @@ private final class TraVerseAppController: ObservableObject {
         }
         self.mapProvider = provider
         provider.attachDemProvider(demProvider)
+        provider.attachNativeCore(nativeCore)
 
         let riderID = Self.loadOrCreateLocalRiderID()
         let bridge = TraVerseLiveRuntimeBridge(
@@ -548,6 +553,10 @@ private final class TraVerseAppController: ObservableObject {
                 bridge.ensureGazetteerEngine().entryCount > 0
             }.value
         }
+        uiStore.onLoadGazetteerMacroEntries = { [weak bridge] in
+            guard let bridge else { return [] }
+            return bridge.ensureGazetteerEngine().macroPlaceEntries()
+        }
         uiStore.onSearchOfflineGazetteer = { [weak bridge, weak nativeCore] query, cameraCenter in
             guard let bridge else { return [] }
             let engine = bridge.ensureGazetteerEngine()
@@ -604,6 +613,39 @@ private final class TraVerseAppController: ObservableObject {
         bridge.setAutoPauseEnabled(uiStore.activeRide.isAutoPauseEnabled)
         uiStore.onSelectActiveGarageBike = { [weak bridge] bikeId in
             bridge?.setSelectedBikeId(bikeId)
+        }
+        uiStore.onLoadSmartGarageForBike = { [weak bridge] bikeId in
+            bridge?.loadSmartGarageData(forBikeId: bikeId) ?? ([], [], [], 0.0)
+        }
+        uiStore.onAddCustomMaintenanceComponent = { [weak bridge] bikeId, preset, title, intervalKm, intervalDays, usedKm, elapsedDays, notes in
+            bridge?.addCustomMaintenanceComponent(
+                bikeId: bikeId,
+                preset: preset,
+                title: title,
+                intervalKm: intervalKm,
+                intervalDays: intervalDays,
+                alreadyUsedKm: usedKm,
+                alreadyElapsedDays: elapsedDays,
+                notes: notes
+            ) ?? false
+        }
+        uiStore.onRecordComponentServiced = { [weak bridge] bikeId, scheduleId, notes in
+            bridge?.recordComponentServiced(bikeId: bikeId, scheduleId: scheduleId, notes: notes)
+        }
+        uiStore.onUndoMaintenanceService = { [weak bridge] undoState in
+            bridge?.undoMaintenanceService(undoState) ?? false
+        }
+        uiStore.onDeleteMaintenanceComponent = { [weak bridge] scheduleId in
+            bridge?.deleteMaintenanceComponent(scheduleId: scheduleId) ?? false
+        }
+        uiStore.onUpdateMaintenanceHistoryNote = { [weak bridge] entryId, notes in
+            bridge?.updateMaintenanceHistoryNote(entryId: entryId, notes: notes) ?? false
+        }
+        uiStore.onDeleteMaintenanceHistoryEntry = { [weak bridge] entryId in
+            bridge?.deleteMaintenanceHistoryEntry(entryId: entryId) ?? false
+        }
+        uiStore.onStampMaintenanceAlertCycleTokens = { [weak bridge] tokens in
+            bridge?.stampMaintenanceAlertCycleTokens(tokens)
         }
         syncRegionPackManagerState(for: uiStore)
 
@@ -903,6 +945,29 @@ private final class TraVerseAppController: ObservableObject {
                 store.navigate(to: .postRideShareCard)
             case "garage":
                 store.selectTab(.garage)
+            case "garage-22":
+                seedDebugSmartGarage22FixtureIfNeeded(store: store)
+                store.selectTab(.garage)
+                store.refreshSelectedBikeSmartGarage()
+                if let firstSched = store.bikeGarage.componentStatuses.first(where: { $0.preset == .tires })?.schedule.id {
+                    store.recordComponentServiced(scheduleId: firstSched, notes: "Continental Terra Speed 40 мм")
+                }
+            case "garage-add-component":
+                seedDebugSmartGarage22FixtureIfNeeded(store: store)
+                store.selectTab(.garage)
+                store.refreshSelectedBikeSmartGarage()
+                store.bikeGarage.isAddComponentSheetPresented = true
+            case "garage-history":
+                seedDebugSmartGarage22FixtureIfNeeded(store: store)
+                store.selectTab(.garage)
+                store.refreshSelectedBikeSmartGarage()
+                store.bikeGarage.isHistorySheetPresented = true
+            case "timelapse-exporting":
+                store.selectTab(.data)
+                store.openAtlasTimeLapse()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    store.timeLapse.videoExportState = .encoding(progressPercent: 45)
+                }
             case "garage-edit":
                 store.selectTab(.garage)
                 store.openEditBikeScreen()
@@ -945,11 +1010,41 @@ private final class TraVerseAppController: ObservableObject {
                 break
             }
         }
+        if let latIdx = args.firstIndex(of: "--qa-lat"), latIdx + 1 < args.count,
+           let lonIdx = args.firstIndex(of: "--qa-lon"), lonIdx + 1 < args.count,
+           let lat = Double(args[latIdx + 1]), let lon = Double(args[lonIdx + 1]) {
+            let zoom: Double = {
+                if let zIdx = args.firstIndex(of: "--qa-zoom"), zIdx + 1 < args.count, let z = Double(args[zIdx + 1]) {
+                    return z
+                }
+                return 13.8
+            }()
+            mapProvider?.debugInitialZoomLevel = zoom
+            let focusPt = RedactedGeoPoint(latDeg: lat, lonDeg: lon)
+            if let packDir = activePackDirectory {
+                try? mapProvider?.mountInstalledPack(packDir, center: focusPt)
+            }
+        }
         if args.contains("--qa-relief") {
             store.setReliefModeEnabled(true)
         }
         if args.contains("--qa-3d") && store.atlasMap.cameraPitchDeg < 20.0 {
             store.toggleMap3DPitch()
+        }
+        if let mp4FrameIdx = args.firstIndex(of: "--qa-export-mp4-frame"), mp4FrameIdx + 1 < args.count {
+            let outName = args[mp4FrameIdx + 1]
+            let capturedProvider = mapProvider
+            let capturedNativeCore = appGraph?.nativeCore
+            Task { @MainActor [weak self, weak store] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, let store else { return }
+                await self.exportDebugRealMp4Frame(
+                    store: store,
+                    mapProvider: capturedProvider,
+                    nativeCore: capturedNativeCore,
+                    outputFilename: outName
+                )
+            }
         }
         if args.contains("--qa-manual-builder") {
             mapProvider?.debugInitialZoomLevel = 13.4
@@ -964,6 +1059,191 @@ private final class TraVerseAppController: ObservableObject {
             }
             if args.contains("--qa-manual-loop") {
                 store.toggleExactRouteLoop()
+            }
+        }
+    }
+
+    private func exportDebugRealMp4Frame(
+        store: TraVerseUiStore,
+        mapProvider: LiveMapLibreViewportProvider?,
+        nativeCore: (any NativeCoreBridging)?,
+        outputFilename: String
+    ) async {
+        let tmpDir = FileManager.default.temporaryDirectory
+        let outURL = tmpDir.appendingPathComponent(outputFilename, isDirectory: false)
+        let doneURL = tmpDir.appendingPathComponent("\(outputFilename).done", isDirectory: false)
+        try? FileManager.default.removeItem(at: outURL)
+        try? FileManager.default.removeItem(at: doneURL)
+
+        let bridge = runtimeBridge
+        let hexEvents = (try? bridge?.shareSafeHexUnlockTimeline()) ?? []
+        let rides = (try? bridge?.allRideSummaries()) ?? []
+        let zones = bridge?.persistedZonesSnapshot() ?? []
+        let gazetteer = bridge?.ensureGazetteerEngine().macroPlaceEntries() ?? []
+        let theme = store.resolvedTheme
+        let planResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes: hexEvents,
+            rideSummaries: rides,
+            activePrivacyZones: zones,
+            periodFilter: .allTime,
+            hexCenterResolver: { hexId in
+                if let pt = try? nativeCore?.cellToLatLng(hexId) {
+                    return RedactedGeoPoint(latDeg: pt.lat, lonDeg: pt.lon)
+                }
+                return H3CellGeometry.cellToLatLng(hexId)
+            },
+            resolution: .hd1080p,
+            totalRideableHexCount: activePackTotalHexCount ?? 22_000,
+            cityNameRu: "Москва"
+        )
+        guard case .ready(let plan) = planResult else {
+            try? "PLAN_ERROR".write(to: doneURL, atomically: true, encoding: .utf8)
+            return
+        }
+        let baseMapImage: CGImage?
+        if let mapProvider {
+            baseMapImage = await mapProvider.captureCleanTimeLapseBaseSnapshotAsync(
+                theme: theme,
+                cameraFrame: plan.cameraFrame
+            )
+        } else {
+            baseMapImage = nil
+        }
+        do {
+            let exporter = TimeLapseMp4Exporter()
+            let mp4URL = try await exporter.exportMp4(
+                plan: plan,
+                theme: theme,
+                baseMapImage: baseMapImage,
+                gazetteerEntries: gazetteer,
+                nativeCore: nativeCore,
+                outputDirectory: tmpDir,
+                onProgressPercent: { _ in }
+            )
+            let asset = AVURLAsset(url: mp4URL)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = CMTime.zero
+            generator.requestedTimeToleranceAfter = CMTime(value: 2, timescale: 30)
+            let cgImage = try generator.copyCGImage(at: CMTime(seconds: 4.5, preferredTimescale: 600), actualTime: nil)
+            #if canImport(UIKit)
+            if let png = UIImage(cgImage: cgImage).pngData() {
+                try png.write(to: outURL, options: .atomic)
+            }
+            #endif
+            try? "OK:\(cgImage.width)x\(cgImage.height):\(mp4URL.lastPathComponent)".write(to: doneURL, atomically: true, encoding: .utf8)
+        } catch {
+            try? "ERROR:\(error)".write(to: doneURL, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func seedDebugSmartGarage22FixtureIfNeeded(store: TraVerseUiStore) {
+        guard let bridge = runtimeBridge else { return }
+        if let firstBike = bridge.persistedBikesWithMileageSnapshot().first {
+            _ = bridge.saveBike(
+                id: firstBike.bike.id,
+                name: "Canyon Grail CF",
+                profile: .lightGravel,
+                chainKmOffset: firstBike.totalDistanceKm - 340.0,
+                chainKmLimit: 300.0,
+                padsKmOffset: firstBike.totalDistanceKm - 1170.0,
+                padsKmLimit: 1500.0,
+                isDefault: true
+            )
+            store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        } else {
+            _ = bridge.saveBike(
+                id: nil,
+                name: "Canyon Grail CF",
+                profile: .lightGravel,
+                chainKmOffset: -340.0,
+                chainKmLimit: 300.0,
+                padsKmOffset: -1170.0,
+                padsKmLimit: 1500.0,
+                isDefault: true
+            )
+            store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        }
+        guard let bikeId = store.bikeGarage.selectedBikeId ?? store.bikeGarage.bikes.first?.id else { return }
+        let existing = bridge.loadSmartGarageData(forBikeId: bikeId)
+        if !existing.schedules.contains(where: { $0.componentName.contains("Герметик") }) {
+            _ = bridge.addCustomMaintenanceComponent(
+                bikeId: bikeId,
+                preset: .tubelessSealant,
+                title: "Герметик",
+                intervalKm: nil,
+                intervalDays: 90,
+                alreadyUsedKm: 0,
+                alreadyElapsedDays: 95,
+                notes: "Stan's NoTubes"
+            )
+        }
+        if !existing.schedules.contains(where: { $0.componentName.contains("Покрышки") }) {
+            _ = bridge.addCustomMaintenanceComponent(
+                bikeId: bikeId,
+                preset: .tires,
+                title: "Покрышки",
+                intervalKm: 4000,
+                intervalDays: nil,
+                alreadyUsedKm: 1850,
+                alreadyElapsedDays: 0,
+                notes: nil
+            )
+        }
+        if existing.history.isEmpty {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+            let dayMs: Int64 = 86_400_000
+            let schedules = bridge.loadSmartGarageData(forBikeId: bikeId).schedules
+            let chainId = schedules.first(where: { $0.componentName.contains("Цеп") || $0.componentName.contains("цеп") })?.id
+            let sealantId = schedules.first(where: { $0.componentName.contains("Герметик") })?.id
+            let entries = [
+                PersistedMaintenanceHistoryEntry(
+                    bikeId: bikeId,
+                    scheduleId: chainId,
+                    componentName: "Цепь",
+                    presetKind: MaintenanceComponentPreset.chain.rawValue,
+                    actionLabel: "Смазал",
+                    servicedAtMs: nowMs - 4 * dayMs,
+                    odometerMeters: 1_420_000,
+                    notes: "Парафиновая смазка Squirt"
+                ),
+                PersistedMaintenanceHistoryEntry(
+                    bikeId: bikeId,
+                    scheduleId: sealantId,
+                    componentName: "Герметик",
+                    presetKind: MaintenanceComponentPreset.tubelessSealant.rawValue,
+                    actionLabel: "Обновил",
+                    servicedAtMs: nowMs - 38 * dayMs,
+                    odometerMeters: 1_180_000,
+                    notes: "60 мл в каждое колесо"
+                ),
+                PersistedMaintenanceHistoryEntry(
+                    bikeId: bikeId,
+                    scheduleId: nil,
+                    componentName: "ТО вилки",
+                    presetKind: MaintenanceComponentPreset.forkService.rawValue,
+                    actionLabel: "Обслужил",
+                    servicedAtMs: nowMs - 72 * dayMs,
+                    odometerMeters: 940_000,
+                    notes: "Замена масла в штанах"
+                ),
+            ]
+            for entry in entries {
+                _ = try? atlasStorage?.recordMaintenanceServiceAndHistorySync(entry: entry, newAlertCycleToken: nil)
+                if entry.scheduleId == nil, let storage = atlasStorage {
+                    let fallbackEntry = PersistedMaintenanceHistoryEntry(
+                        id: entry.id,
+                        bikeId: entry.bikeId,
+                        scheduleId: chainId,
+                        componentName: entry.componentName,
+                        presetKind: entry.presetKind,
+                        actionLabel: entry.actionLabel,
+                        servicedAtMs: entry.servicedAtMs,
+                        odometerMeters: entry.odometerMeters,
+                        notes: entry.notes
+                    )
+                    _ = try? storage.recordMaintenanceServiceAndHistorySync(entry: fallbackEntry, newAlertCycleToken: nil)
+                }
             }
         }
     }

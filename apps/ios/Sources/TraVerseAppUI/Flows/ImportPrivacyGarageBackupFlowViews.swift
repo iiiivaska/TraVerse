@@ -1339,7 +1339,7 @@ public struct GarageBikeDetailView: View {
         let padsSeverity = ProceduralBike3DModel.wearSeverity(Float(store.bikeGarage.padsWearFraction))
 
         ScrollViewReader { scrollProxy in
-            TraVerseScrollableColumn(bottomInsetExtra: theme.metrics.spacingLg) {
+            TraVerseScrollableColumn(bottomInsetExtra: theme.metrics.touchHudPrimary + theme.metrics.spacing2xl) {
                 HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                     Text("Гараж")
                         .font(theme.typography.symbolFont(size: theme.typography.titleLarge.fontSize, weight: .bold))
@@ -1420,7 +1420,7 @@ public struct GarageBikeDetailView: View {
                         }
                     }
 
-                    // Section: Уход и износ (100% -> 0% remaining bars, inner 4x44pt rounded red capsule at 0%, 1-tap + 5s Undo)
+                    // Section: Уход и износ (24pt top spacing, 100% -> 0% remaining bars, История when >= 1 entry, + Компонент, 5s Undo banner)
                     VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                         HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                             Text("Уход и износ")
@@ -1429,23 +1429,25 @@ public struct GarageBikeDetailView: View {
 
                             Spacer(minLength: theme.metrics.spacingXs)
 
-                            Button {
-                                TvHaptics.trigger(.selection)
-                                store.selectTab(.data)
-                            } label: {
-                                Text("История")
-                                    .tvTextStyle(theme.typography.captionMetric)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(theme.colors.inkSecondary)
-                                    .padding(.horizontal, theme.metrics.spacingSm)
-                                    .frame(minHeight: theme.metrics.touchMin)
+                            if !store.bikeGarage.maintenanceHistory.isEmpty {
+                                Button {
+                                    TvHaptics.trigger(.selection)
+                                    store.bikeGarage.isHistorySheetPresented = true
+                                } label: {
+                                    Text("История")
+                                        .tvTextStyle(theme.typography.captionMetric)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(theme.colors.inkSecondary)
+                                        .padding(.horizontal, theme.metrics.spacingSm)
+                                        .frame(minHeight: theme.metrics.touchMin)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("История обслуживания ТО")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("История обслуживания и поездок")
 
                             Button {
                                 TvHaptics.trigger(.selection)
-                                store.openEditBikeScreen()
+                                store.bikeGarage.isAddComponentSheetPresented = true
                             } label: {
                                 Text("+ Компонент")
                                     .tvTextStyle(theme.typography.captionMetric)
@@ -1455,104 +1457,146 @@ public struct GarageBikeDetailView: View {
                                     .frame(minHeight: theme.metrics.touchMin)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Добавить или настроить компонент велосипеда")
+                            .accessibilityLabel("Добавить компонент велосипеда")
                         }
-                        .padding(.top, theme.metrics.spacingMd)
+                        .padding(.top, theme.metrics.spacingXl)
 
-                        let chainOverdueKm = max(0, store.bikeGarage.chainKmCurrent - store.bikeGarage.chainKmLimit)
-                        let padsOverdueKm = max(0, store.bikeGarage.padsKmCurrent - store.bikeGarage.padsKmLimit)
-                        let chainSubtitle: String = {
-                            if store.bikeGarage.chainRemainingPercent == 0 {
-                                return chainOverdueKm > 0
-                                    ? "Пробег превышен на \(TraVerseUiStore.formatGroupedInt(chainOverdueKm)) км"
-                                    : "Пора смазать цепь"
-                            }
-                            return "Осталось \(TraVerseUiStore.formatGroupedInt(store.bikeGarage.chainRemainingKm)) км"
-                        }()
-                        let padsSubtitle: String = {
-                            if store.bikeGarage.padsRemainingPercent == 0 {
-                                return padsOverdueKm > 0
-                                    ? "Пробег превышен на \(TraVerseUiStore.formatGroupedInt(padsOverdueKm)) км"
-                                    : "Пора заменить колодки"
-                            }
-                            return "Осталось \(TraVerseUiStore.formatGroupedInt(store.bikeGarage.padsRemainingKm)) км"
-                        }()
+                        if !store.bikeGarage.componentStatuses.isEmpty {
+                            VStack(spacing: 0) {
+                                ForEach(Array(store.bikeGarage.componentStatuses.enumerated()), id: \.element.id) { idx, status in
+                                    let rowFocused = (status.preset == .chain && store.bikeGarage.focusedMaintenanceComponent == .chain)
+                                        || (status.preset == .brakePads && store.bikeGarage.focusedMaintenanceComponent == .pads)
+                                    let rowAnchorId = status.preset == .chain
+                                        ? "garage-wear-chain"
+                                        : (status.preset == .brakePads ? "garage-wear-pads" : "garage-wear-\(status.id)")
 
-                        VStack(spacing: 0) {
-                            maintenanceWearRow(
-                                id: "garage-wear-chain",
-                                icon: .link,
-                                title: "Цепь",
-                                subtitle: chainSubtitle,
-                                remainingPercent: max(0, min(100, store.bikeGarage.chainRemainingPercent)),
-                                severity: chainSeverity,
-                                actionTitle: "Смазал",
-                                isFocused: store.bikeGarage.focusedMaintenanceComponent == .chain,
-                                sizing: sizing
-                            ) {
-                                withAnimation(TvMotion.resolved(TvMotion.maintenanceReset, reduceMotion: reduceMotion)) {
-                                    store.resetChainLubrication()
+                                    GarageComponentRowView(
+                                        status: status,
+                                        isFocused: rowFocused,
+                                        onService: {
+                                            withAnimation(TvMotion.resolved(TvMotion.maintenanceReset, reduceMotion: reduceMotion)) {
+                                                store.recordComponentServiced(scheduleId: status.schedule.id)
+                                            }
+                                        },
+                                        onDelete: {
+                                            _ = store.deleteMaintenanceComponent(scheduleId: status.schedule.id)
+                                        }
+                                    )
+                                    .id(rowAnchorId)
+
+                                    if idx < store.bikeGarage.componentStatuses.count - 1 {
+                                        Rectangle()
+                                            .fill(theme.colors.borderSubtle)
+                                            .frame(height: sizing.hairline)
+                                            .padding(.leading, theme.metrics.spacingLg)
+                                    }
                                 }
                             }
+                            .clipShape(cardShape)
+                            .background(theme.colors.surfacePrimary, in: cardShape)
+                            .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+                        } else {
+                            let chainOverdueKm = max(0, store.bikeGarage.chainKmCurrent - store.bikeGarage.chainKmLimit)
+                            let padsOverdueKm = max(0, store.bikeGarage.padsKmCurrent - store.bikeGarage.padsKmLimit)
+                            let chainSubtitle: String = {
+                                if store.bikeGarage.chainRemainingPercent == 0 {
+                                    return chainOverdueKm > 0
+                                        ? "Пробег превышен на \(TraVerseUiStore.formatGroupedInt(chainOverdueKm)) км"
+                                        : "Пора смазать цепь"
+                                }
+                                return "Осталось \(TraVerseUiStore.formatGroupedInt(store.bikeGarage.chainRemainingKm)) км"
+                            }()
+                            let padsSubtitle: String = {
+                                if store.bikeGarage.padsRemainingPercent == 0 {
+                                    return padsOverdueKm > 0
+                                        ? "Пробег превышен на \(TraVerseUiStore.formatGroupedInt(padsOverdueKm)) км"
+                                        : "Пора заменить колодки"
+                                }
+                                return "Осталось \(TraVerseUiStore.formatGroupedInt(store.bikeGarage.padsRemainingKm)) км"
+                            }()
 
-                            Rectangle()
-                                .fill(theme.colors.borderSubtle)
-                                .frame(height: sizing.hairline)
-                                .padding(.leading, theme.metrics.spacingLg)
+                            VStack(spacing: 0) {
+                                maintenanceWearRow(
+                                    id: "garage-wear-chain",
+                                    icon: .link,
+                                    title: "Цепь",
+                                    subtitle: chainSubtitle,
+                                    remainingPercent: max(0, min(100, store.bikeGarage.chainRemainingPercent)),
+                                    severity: chainSeverity,
+                                    actionTitle: "Смазал",
+                                    isFocused: store.bikeGarage.focusedMaintenanceComponent == .chain,
+                                    sizing: sizing
+                                ) {
+                                    withAnimation(TvMotion.resolved(TvMotion.maintenanceReset, reduceMotion: reduceMotion)) {
+                                        store.resetChainLubrication()
+                                    }
+                                }
 
-                            maintenanceWearRow(
-                                id: "garage-wear-pads",
-                                icon: .wrench,
-                                title: "Тормозные колодки",
-                                subtitle: padsSubtitle,
-                                remainingPercent: max(0, min(100, store.bikeGarage.padsRemainingPercent)),
-                                severity: padsSeverity,
-                                actionTitle: "Заменил",
-                                isFocused: store.bikeGarage.focusedMaintenanceComponent == .pads,
-                                sizing: sizing
-                            ) {
-                                withAnimation(TvMotion.resolved(TvMotion.maintenanceReset, reduceMotion: reduceMotion)) {
-                                    store.resetBrakePads()
+                                Rectangle()
+                                    .fill(theme.colors.borderSubtle)
+                                    .frame(height: sizing.hairline)
+                                    .padding(.leading, theme.metrics.spacingLg)
+
+                                maintenanceWearRow(
+                                    id: "garage-wear-pads",
+                                    icon: .wrench,
+                                    title: "Тормозные колодки",
+                                    subtitle: padsSubtitle,
+                                    remainingPercent: max(0, min(100, store.bikeGarage.padsRemainingPercent)),
+                                    severity: padsSeverity,
+                                    actionTitle: "Заменил",
+                                    isFocused: store.bikeGarage.focusedMaintenanceComponent == .pads,
+                                    sizing: sizing
+                                ) {
+                                    withAnimation(TvMotion.resolved(TvMotion.maintenanceReset, reduceMotion: reduceMotion)) {
+                                        store.resetBrakePads()
+                                    }
                                 }
                             }
+                            .clipShape(cardShape)
+                            .background(theme.colors.surfacePrimary, in: cardShape)
+                            .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
                         }
-                        .clipShape(cardShape)
-                        .background(theme.colors.surfacePrimary, in: cardShape)
-                        .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
-                    }
-
-                    if let undoMessage = store.bikeGarage.pendingMaintenanceUndoMessage {
-                        let toastShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-                        VStack(spacing: 0) {
-                            HStack(spacing: theme.metrics.spacingMd) {
-                                TvIconView(.check, size: theme.metrics.spacingLg, color: theme.colors.statusOk, weight: .semibold)
-                                Text(undoMessage)
-                                    .tvTextStyle(theme.typography.bodySecondary)
-                                    .foregroundStyle(theme.colors.inkPrimary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Button("Отменить") {
-                                    store.undoLastMaintenanceReset()
-                                }
-                                .tvTextStyle(theme.typography.bodySecondary)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(theme.colors.accentPrimary)
-                                .frame(minHeight: theme.metrics.touchMin)
-                            }
-                            .padding(.horizontal, theme.metrics.spacingLg)
-
-                            Rectangle()
-                                .fill(theme.colors.accentPrimary)
-                                .frame(height: sizing.borderStrong)
-                        }
-                        .clipShape(toastShape)
-                        .background(theme.colors.surfaceElevated, in: toastShape)
-                        .overlay(toastShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
                     }
                 }
 
                 if let errorMessage = store.bikeGarage.errorMessage {
                     TvToast(message: errorMessage, tone: .error)
                 }
+            }
+            .overlay(alignment: .bottom) {
+                if let undoMessage = store.bikeGarage.pendingMaintenanceUndoMessage {
+                    GarageMaintenanceUndoBannerView(
+                        message: undoMessage,
+                        canEditNote: store.bikeGarage.pendingUndoState != nil,
+                        onEditNote: {
+                            store.openNoteEditorForPendingUndo()
+                        },
+                        onUndo: {
+                            store.undoLastMaintenanceReset()
+                        }
+                    )
+                    .padding(.horizontal, theme.metrics.spacingLg)
+                    .padding(.bottom, theme.metrics.touchHudPrimary + theme.metrics.spacing2xl)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .sheet(isPresented: $store.bikeGarage.isAddComponentSheetPresented) {
+                GarageAddComponentSheetView(store: store)
+            }
+            .sheet(isPresented: $store.bikeGarage.isHistorySheetPresented) {
+                GarageMaintenanceHistorySheetView(store: store)
+            }
+            .sheet(
+                item: $store.bikeGarage.editingHistoryEntryForNote,
+                onDismiss: {
+                    store.resumeSmartGarageUndoTimerIfNeeded()
+                }
+            ) { entry in
+                GarageHistoryNoteEditSheetView(store: store, entry: entry, isPresentedAsSheet: true)
+            }
+            .onAppear {
+                store.refreshSelectedBikeSmartGarage()
             }
         }
     }

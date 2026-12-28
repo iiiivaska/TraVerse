@@ -978,7 +978,7 @@ final class Cartography20IosTests: XCTestCase {
         let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
         let baseline = store.makeMapViewportContext(for: .atlasCorridor)
 
-        // Toggling relief mode MUST trigger reloadStyle.
+        // v2.2: Toggling relief mode MUST update DEM layers dynamically (syncDemRelief == true) WITHOUT reloading styleJSON.
         store.setReliefModeEnabled(!baseline.isReliefMode)
         let afterRelief = store.makeMapViewportContext(for: .atlasCorridor)
         let reliefPlan = MapOverlaySyncPlan.compute(
@@ -994,15 +994,17 @@ final class Cartography20IosTests: XCTestCase {
             privacyRadiusChanged: false,
             userLocationChanged: false,
             locationAuthorizedChanged: false,
-            layersVisibilityChanged: MapOverlaySyncPlan.layersVisibilityChanged(previous: baseline, current: afterRelief)
+            layersVisibilityChanged: MapOverlaySyncPlan.layersVisibilityChanged(previous: baseline, current: afterRelief),
+            contoursVisibilityChanged: MapOverlaySyncPlan.contoursVisibilityChanged(previous: baseline, current: afterRelief)
         )
-        XCTAssertTrue(reliefPlan.reloadStyle)
+        XCTAssertFalse(reliefPlan.reloadStyle)
+        XCTAssertTrue(reliefPlan.syncDemRelief)
 
-        // Toggling contours alone MUST also trigger reloadStyle via layersVisibilityChanged.
+        // v2.2: Toggling contours alone also updates DEM contour layers dynamically WITHOUT forcing full style reload.
         let beforeContours = store.makeMapViewportContext(for: .atlasCorridor)
         store.setContoursLayerVisible(!beforeContours.isContoursVisible)
         let afterContours = store.makeMapViewportContext(for: .atlasCorridor)
-        XCTAssertTrue(MapOverlaySyncPlan.layersVisibilityChanged(previous: beforeContours, current: afterContours))
+        XCTAssertTrue(MapOverlaySyncPlan.contoursVisibilityChanged(previous: beforeContours, current: afterContours))
         let contoursPlan = MapOverlaySyncPlan.compute(
             themeModeChanged: false,
             reliefModeChanged: beforeContours.isReliefMode != afterContours.isReliefMode,
@@ -1016,9 +1018,11 @@ final class Cartography20IosTests: XCTestCase {
             privacyRadiusChanged: false,
             userLocationChanged: false,
             locationAuthorizedChanged: false,
-            layersVisibilityChanged: MapOverlaySyncPlan.layersVisibilityChanged(previous: beforeContours, current: afterContours)
+            layersVisibilityChanged: MapOverlaySyncPlan.layersVisibilityChanged(previous: beforeContours, current: afterContours),
+            contoursVisibilityChanged: MapOverlaySyncPlan.contoursVisibilityChanged(previous: beforeContours, current: afterContours)
         )
-        XCTAssertTrue(contoursPlan.reloadStyle)
+        XCTAssertFalse(contoursPlan.reloadStyle)
+        XCTAssertTrue(contoursPlan.syncDemRelief)
 
         // Toggling Fog of War updates fog overlay without forcing full style reload.
         let beforeFog = store.makeMapViewportContext(for: .atlasCorridor)

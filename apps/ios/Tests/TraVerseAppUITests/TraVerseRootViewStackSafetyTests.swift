@@ -42,5 +42,12 @@ final class TraVerseRootViewStackSafetyTests: XCTestCase {
         XCTAssertLessThanOrEqual(MemoryLayout<OnboardingRegionPackDownloadingView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<TraVerseBottomTabBar>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<TraVerseDevProBadge>.size, 256)
+        // v2.2 compact views & sheets
+        XCTAssertLessThanOrEqual(MemoryLayout<TimeLapseVideoExportBarView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<GarageComponentRowView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<GarageMaintenanceUndoBannerView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<GarageAddComponentSheetView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<GarageMaintenanceHistorySheetView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<GarageHistoryNoteEditSheetView>.size, 256)
     }
 }
