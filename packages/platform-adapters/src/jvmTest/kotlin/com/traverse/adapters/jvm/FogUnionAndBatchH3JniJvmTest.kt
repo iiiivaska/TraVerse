@@ -1,6 +1,7 @@
 package com.traverse.adapters.jvm
 
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
+import com.traverse.adapters.nativebridge.NativeAmphitheaterGeoJsonPayload
 import com.traverse.adapters.nativebridge.NativeBatchFogCellsResolved
 import com.traverse.adapters.nativebridge.NativeFogPrivacyCircle
 import com.traverse.adapters.nativebridge.NativeFogUnionBridge
@@ -90,6 +91,27 @@ class FogUnionAndBatchH3JniJvmTest {
             facetSegmentCount = (cellCount - 1).coerceAtLeast(0),
             resolvedLod = TvFogUnionLod.RES10,
         )
+
+        override fun fogUnionBuildAmphitheater(
+            handle: Long,
+            minLat: Double,
+            maxLat: Double,
+            minLon: Double,
+            maxLon: Double,
+            zoom: Double,
+            lodOverride: TvFogUnionLod,
+            insetMacroM: Double,
+            insetUpperM: Double,
+        ): NativeAmphitheaterGeoJsonPayload = NativeAmphitheaterGeoJsonPayload(
+            status = TvFogStatus.OK,
+            collarGeoJson = if (zoom < 8.5 || insetMacroM == 0.0) {
+                NativeFogUnionResult.EMPTY_FEATURE_COLLECTION
+            } else {
+                """{"type":"FeatureCollection","features":[{"type":"Feature"}]}"""
+            },
+            resolvedLod = if (zoom < 8.5) TvFogUnionLod.RES7 else TvFogUnionLod.RES10,
+            buildTimeUs = 120L,
+        )
     }
 
     @Test
@@ -165,6 +187,24 @@ class FogUnionAndBatchH3JniJvmTest {
         assertEquals(TvFogStatus.OK, engine.setCells(resolved))
         assertEquals(1, engine.buildGeoJson(55.70, 55.80, 37.55, 37.70, zoom = 14.0).ringCount)
 
+        // Amphitheater validation guards (negative inset, upper < macro, NaN)
+        assertEquals(
+            TvFogStatus.ERR_INVALID_ARG,
+            engine.fogUnionBuildAmphitheater(55.70, 55.80, 37.55, 37.70, zoom = 15.6, insetMacroM = -5.0, insetUpperM = 96.0).status,
+        )
+        assertEquals(
+            TvFogStatus.ERR_INVALID_ARG,
+            engine.fogUnionBuildAmphitheater(55.70, 55.80, 37.55, 37.70, zoom = 15.6, insetMacroM = 96.0, insetUpperM = 68.0).status,
+        )
+        assertEquals(
+            TvFogStatus.ERR_INVALID_ARG,
+            engine.fogUnionBuildAmphitheater(55.70, 55.80, 37.55, 37.70, zoom = 15.6, insetMacroM = Double.NaN, insetUpperM = 96.0).status,
+        )
+        val amphOk = engine.fogUnionBuildAmphitheater(55.70, 55.80, 37.55, 37.70, zoom = 15.6)
+        assertEquals(TvFogStatus.OK, amphOk.status)
+        assertEquals(TvFogUnionLod.RES10, amphOk.resolvedLod)
+        assertFalse(amphOk.toString().contains("FeatureCollection"))
+
         // Double-close safety: destroy invoked strictly once, subsequent operations fail closed
         engine.close()
         engine.close()
@@ -174,6 +214,49 @@ class FogUnionAndBatchH3JniJvmTest {
         assertEquals(
             TvFogStatus.ERR_INVALID_ARG,
             engine.buildGeoJson(55.70, 55.80, 37.55, 37.70, zoom = 14.0).status,
+        )
+        assertEquals(
+            TvFogStatus.ERR_INVALID_ARG,
+            engine.fogUnionBuildAmphitheater(55.70, 55.80, 37.55, 37.70, zoom = 15.6).status,
+        )
+    }
+
+    @Test
+    fun decodeAmphitheaterPayloadDecodesAllSixGeoJsonFramesAndRejectsTruncation() {
+        val parts = listOf(
+            """{"type":"FeatureCollection","features":[{"id":"m0"}]}""",
+            """{"type":"FeatureCollection","features":[{"id":"frontier"}]}""",
+            """{"type":"FeatureCollection","features":[{"id":"collar"}]}""",
+            """{"type":"FeatureCollection","features":[{"id":"m1"}]}""",
+            """{"type":"FeatureCollection","features":[{"id":"m2"}]}""",
+            """{"type":"FeatureCollection","features":[{"id":"facets"}]}""",
+        )
+        val out = ByteArrayOutputStream()
+        for (p in parts) {
+            val b = p.encodeToByteArray()
+            out.write(b.size and 0xFF)
+            out.write((b.size ushr 8) and 0xFF)
+            out.write((b.size ushr 16) and 0xFF)
+            out.write((b.size ushr 24) and 0xFF)
+            out.write(b)
+        }
+        val bytes = out.toByteArray()
+        val meta = longArrayOf(0L, TvFogUnionLod.RES10.code.toLong(), 310L)
+        val decoded = JvmJniNativeBridge.decodeAmphitheaterPayload(meta, bytes)
+        assertEquals(TvFogStatus.OK, decoded.status)
+        assertEquals(parts[0], decoded.maskGeoJson)
+        assertEquals(parts[1], decoded.frontierGeoJson)
+        assertEquals(parts[2], decoded.collarGeoJson)
+        assertEquals(parts[3], decoded.macroGeoJson)
+        assertEquals(parts[4], decoded.upperGeoJson)
+        assertEquals(parts[5], decoded.facetsGeoJson)
+        assertEquals(TvFogUnionLod.RES10, decoded.resolvedLod)
+        assertEquals(310L, decoded.buildTimeUs)
+        assertFalse(decoded.toString().contains("collar"))
+
+        assertEquals(
+            TvFogStatus.ERR_INVALID_ARG,
+            JvmJniNativeBridge.decodeAmphitheaterPayload(meta, bytes.copyOf(bytes.size - 2)).status,
         )
     }
 
@@ -374,6 +457,40 @@ class FogUnionAndBatchH3JniJvmTest {
             assertEquals(1, lod10.ringCount)
             assertTrue(lod10.facetSegmentCount >= 6, "SHARP_HEX must emit interior facets on adjacent cluster")
 
+            // 3b2. Live Stepped Amphitheater (RES10, RES8, RES7) via JNI
+            val amph10 = engine.fogUnionBuildAmphitheater(
+                minLat = 55.70,
+                maxLat = 55.80,
+                minLon = 37.55,
+                maxLon = 37.70,
+                zoom = 15.6,
+                lodOverride = TvFogUnionLod.RES10,
+                insetMacroM = 68.0,
+                insetUpperM = 96.0,
+            )
+            assertEquals(TvFogStatus.OK, amph10.status)
+            assertEquals(TvFogUnionLod.RES10, amph10.resolvedLod)
+            assertTrue(amph10.maskGeoJson.contains("\"Polygon\""))
+            assertTrue(amph10.frontierGeoJson.contains("\"LineString\""))
+            assertTrue(amph10.collarGeoJson.contains("\"Polygon\""))
+            assertTrue(amph10.macroGeoJson.contains("\"Polygon\""))
+            assertTrue(amph10.upperGeoJson.contains("\"Polygon\""))
+            assertTrue(amph10.facetsGeoJson.contains("\"LineString\""))
+
+            val amph7 = engine.fogUnionBuildAmphitheater(
+                minLat = 55.0,
+                maxLat = 56.5,
+                minLon = 36.5,
+                maxLon = 38.5,
+                zoom = 7.0,
+                lodOverride = TvFogUnionLod.RES7,
+                insetMacroM = 68.0,
+                insetUpperM = 96.0,
+            )
+            assertEquals(TvFogStatus.OK, amph7.status)
+            assertEquals(TvFogUnionLod.RES7, amph7.resolvedLod)
+            assertEquals(NativeFogUnionResult.EMPTY_FEATURE_COLLECTION, amph7.collarGeoJson)
+
             // 3c. Privacy circle masks cluster cleanly
             assertEquals(
                 TvFogStatus.OK,
@@ -382,6 +499,9 @@ class FogUnionAndBatchH3JniJvmTest {
             val masked = engine.buildGeoJson(55.70, 55.80, 37.55, 37.70, zoom = 14.0)
             assertEquals(TvFogStatus.OK, masked.status)
             assertEquals(0, masked.ringCount)
+            val maskedAmph = engine.fogUnionBuildAmphitheater(55.70, 55.80, 37.55, 37.70, zoom = 15.6)
+            assertEquals(TvFogStatus.OK, maskedAmph.status)
+            assertEquals(NativeFogUnionResult.EMPTY_FEATURE_COLLECTION, maskedAmph.collarGeoJson)
         } finally {
             engine.close()
             engine.close()

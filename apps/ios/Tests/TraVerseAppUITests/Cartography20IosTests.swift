@@ -1716,8 +1716,8 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(Double(cAlabaster.shadow_opacity_scale), TvTheme.alabaster.mapFog.cloudShadowOpacityScale, accuracy: 1e-5)
         XCTAssertEqual(Double(cAlabaster.shadow_offset_cells), TvTheme.alabaster.mapFog.cloudShadowOffsetCells, accuracy: 1e-5)
         XCTAssertEqual(Double(cAlabaster.crown_height_threshold), TvTheme.alabaster.mapFog.cloudCrownHeightThreshold, accuracy: 1e-5)
-        XCTAssertEqual(Double(cAlabaster.deck_base_height_m), 30.0, accuracy: 1e-5)
-        XCTAssertEqual(Double(cAlabaster.deck_thickness_m), 34.0, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.deck_base_height_m), 58.0, accuracy: 1e-5)
+        XCTAssertEqual(Double(cAlabaster.deck_thickness_m), 24.0, accuracy: 1e-5)
         XCTAssertTrue(alabasterTuning.is3DCloudStackEnabled)
         XCTAssertTrue(alabasterTuning.isCrownDeckEnabled)
         XCTAssertEqual(VectorFogLayerPolicy.cloudCrownOpacity(for: .alabaster), 0.90, accuracy: 0.0001)
@@ -1732,9 +1732,9 @@ final class Cartography20IosTests: XCTestCase {
         )
 
         // 2. Verify zoom-adaptive 3D cloud deck altitudes and exact base == 0.996 * height thin-cap invariant
-        XCTAssertEqual(alabasterTuning.macroHeightAtZ13M, 30.0, accuracy: 0.0001)
-        XCTAssertEqual(alabasterTuning.crownHeightAtZ13M, 30.0 + 0.52 * 34.0, accuracy: 0.0001)
-        XCTAssertEqual(alabasterTuning.microHeightAtZ13M, 64.0, accuracy: 0.0001)
+        XCTAssertEqual(alabasterTuning.macroHeightAtZ13M, 58.0, accuracy: 0.0001)
+        XCTAssertEqual(alabasterTuning.crownHeightAtZ13M, 58.0 + 0.52 * 24.0, accuracy: 0.0001)
+        XCTAssertEqual(alabasterTuning.microHeightAtZ13M, 82.0, accuracy: 0.0001)
         XCTAssertLessThan(alabasterTuning.macroHeightAtZ13M, alabasterTuning.crownHeightAtZ13M)
         XCTAssertLessThan(alabasterTuning.crownHeightAtZ13M, alabasterTuning.microHeightAtZ13M)
 

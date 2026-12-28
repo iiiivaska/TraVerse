@@ -162,6 +162,44 @@ class NativeFogUnionEngine(
         bridge.build(h, query)
     }
 
+    fun fogUnionBuildAmphitheater(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        lodOverride: TvFogUnionLod = TvFogUnionLod.AUTO,
+        insetMacroM: Double = DEFAULT_AMPHITHEATER_INSET_MACRO_M,
+        insetUpperM: Double = DEFAULT_AMPHITHEATER_INSET_UPPER_M,
+    ): NativeAmphitheaterGeoJsonPayload = lock.withLock {
+        val h = handle
+        if (h <= 0L) return@withLock NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+        if (!isValidLatLon(minLat, minLon) ||
+            !isValidLatLon(maxLat, maxLon) ||
+            minLat > maxLat ||
+            !zoom.isFinite() ||
+            zoom !in 0.0..24.0 ||
+            !insetMacroM.isFinite() ||
+            !insetUpperM.isFinite() ||
+            insetMacroM < 0.0 ||
+            insetUpperM < insetMacroM ||
+            insetUpperM > MAX_AMPHITHEATER_INSET_M
+        ) {
+            return@withLock NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+        }
+        bridge.fogUnionBuildAmphitheater(
+            handle = h,
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            zoom = zoom,
+            lodOverride = lodOverride,
+            insetMacroM = insetMacroM,
+            insetUpperM = insetUpperM,
+        )
+    }
+
     fun buildExactPolygons(
         vertexLatsDeg: DoubleArray,
         vertexLonsDeg: DoubleArray,
@@ -249,5 +287,8 @@ class NativeFogUnionEngine(
         const val MAX_FACETS_CAP: Int = 200_000
         const val MAX_FOG_CELLS: Int = 200_000
         const val MAX_PRIVACY_CIRCLES: Int = 32
+        const val DEFAULT_AMPHITHEATER_INSET_MACRO_M: Double = 68.0
+        const val DEFAULT_AMPHITHEATER_INSET_UPPER_M: Double = 96.0
+        const val MAX_AMPHITHEATER_INSET_M: Double = 2_000.0
     }
 }

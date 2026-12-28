@@ -552,6 +552,120 @@ public struct NativeFogUnionResult: Sendable, CustomStringConvertible, CustomDeb
     public var debugDescription: String { description }
 }
 
+public struct NativeFogAmphitheaterQuery: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let base: NativeFogUnionQuery
+    public let insetMacroMeters: Double
+    public let insetUpperMeters: Double
+
+    public init(
+        base: NativeFogUnionQuery,
+        insetMacroMeters: Double = 68.0,
+        insetUpperMeters: Double = 96.0
+    ) {
+        self.base = base
+        self.insetMacroMeters = insetMacroMeters
+        self.insetUpperMeters = insetUpperMeters
+    }
+
+    public init(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        lodOverride: NativeFogUnionLod = .auto,
+        emitGeoJson: Bool = false,
+        insetMacroMeters: Double = 68.0,
+        insetUpperMeters: Double = 96.0
+    ) {
+        self.base = NativeFogUnionQuery(
+            minLat: minLat,
+            maxLat: maxLat,
+            minLon: minLon,
+            maxLon: maxLon,
+            zoom: zoom,
+            lodOverride: lodOverride,
+            emitGeoJson: emitGeoJson
+        )
+        self.insetMacroMeters = insetMacroMeters
+        self.insetUpperMeters = insetUpperMeters
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never leak camera query coordinates in logs.
+    public var description: String {
+        "NativeFogAmphitheaterQuery(lod=\(base.lodOverride.rawValue), emitGeoJson=\(base.emitGeoJson), b1=\(insetMacroMeters), b2=\(insetUpperMeters))"
+    }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogRingLayer: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let rings: [[(lat: Double, lon: Double)]]
+    public let ringKinds: [NativeFogRingKind]
+
+    public init(
+        rings: [[(lat: Double, lon: Double)]],
+        ringKinds: [NativeFogRingKind]
+    ) {
+        self.rings = rings
+        self.ringKinds = ringKinds
+    }
+
+    public var description: String { "NativeFogRingLayer(rings=\(rings.count))" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogAmphitheaterResult: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let baseMask: NativeFogRingLayer
+    public let collarMask: NativeFogRingLayer
+    public let macroMask: NativeFogRingLayer
+    public let upperMask: NativeFogRingLayer
+    public let interiorFacets: [NativeFogFacetSegment]
+    public let resolvedLod: NativeFogUnionLod
+    public let buildTimeUs: UInt64
+    public let maskGeoJson: String?
+    public let frontierGeoJson: String?
+    public let collarGeoJson: String?
+    public let macroGeoJson: String?
+    public let upperGeoJson: String?
+    public let facetsGeoJson: String?
+
+    public init(
+        baseMask: NativeFogRingLayer,
+        collarMask: NativeFogRingLayer,
+        macroMask: NativeFogRingLayer,
+        upperMask: NativeFogRingLayer,
+        interiorFacets: [NativeFogFacetSegment] = [],
+        resolvedLod: NativeFogUnionLod,
+        buildTimeUs: UInt64,
+        maskGeoJson: String? = nil,
+        frontierGeoJson: String? = nil,
+        collarGeoJson: String? = nil,
+        macroGeoJson: String? = nil,
+        upperGeoJson: String? = nil,
+        facetsGeoJson: String? = nil
+    ) {
+        self.baseMask = baseMask
+        self.collarMask = collarMask
+        self.macroMask = macroMask
+        self.upperMask = upperMask
+        self.interiorFacets = interiorFacets
+        self.resolvedLod = resolvedLod
+        self.buildTimeUs = buildTimeUs
+        self.maskGeoJson = maskGeoJson
+        self.frontierGeoJson = frontierGeoJson
+        self.collarGeoJson = collarGeoJson
+        self.macroGeoJson = macroGeoJson
+        self.upperGeoJson = upperGeoJson
+        self.facetsGeoJson = facetsGeoJson
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact GeoJSON and coordinates from logs.
+    public var description: String {
+        "NativeFogAmphitheaterResult(m0=\(baseMask.rings.count), collar=\(collarMask.rings.count), m1=\(macroMask.rings.count), m2=\(upperMask.rings.count), facets=\(interiorFacets.count), lod=\(resolvedLod.rawValue), us=\(buildTimeUs))"
+    }
+    public var debugDescription: String { description }
+}
+
 public enum NativeDemPalette: UInt32, Sendable, Equatable, Hashable {
     case neutral = 0
     case alabaster = 1
@@ -709,6 +823,10 @@ public final class NativeFogUnionSession: @unchecked Sendable {
 
     public func build(query: NativeFogUnionQuery) throws -> NativeFogUnionResult {
         try bridge.fogUnionSessionBuild(box: box, query: query)
+    }
+
+    public func buildAmphitheater(query: NativeFogAmphitheaterQuery) throws -> NativeFogAmphitheaterResult {
+        try bridge.fogUnionSessionBuildAmphitheater(box: box, query: query)
     }
 
     public func buildExactSharpHexPolygons(
@@ -2324,6 +2442,67 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         }
     }
 
+    internal func fogUnionSessionBuildAmphitheater(
+        box: FogUnionHandleBox,
+        query: NativeFogAmphitheaterQuery
+    ) throws -> NativeFogAmphitheaterResult {
+        let base = query.base
+        guard base.minLat.isFinite, base.maxLat.isFinite,
+              base.minLon.isFinite, base.maxLon.isFinite,
+              base.minLat >= -90.0, base.maxLat <= 90.0, base.minLat <= base.maxLat,
+              base.minLon >= -180.0, base.minLon <= 180.0,
+              base.maxLon >= -180.0, base.maxLon <= 180.0,
+              base.zoom.isFinite, base.zoom >= 0.0, base.zoom <= 24.0,
+              query.insetMacroMeters.isFinite, query.insetUpperMeters.isFinite,
+              query.insetMacroMeters >= 0.0,
+              query.insetUpperMeters >= query.insetMacroMeters,
+              query.insetUpperMeters <= 2000.0 else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        typealias BuildAmphFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, UnsafeMutableRawPointer?) -> Int32
+        typealias GetFacetsFn = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?) -> Int32
+
+        return try withLibrary { lib in
+            let buildFn = try symbol(lib, "tv_fog_union_build_amphitheater", as: BuildAmphFn.self)
+            let facetsFn = try symbol(lib, "tv_fog_union_get_facets", as: GetFacetsFn.self)
+
+            // LP64 tv_fog_amphitheater_query_t = 64 bytes
+            let queryRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 64, alignment: 8)
+            defer { queryRaw.deallocate() }
+            queryRaw.storeBytes(of: base.minLat, toByteOffset: 0, as: Double.self)
+            queryRaw.storeBytes(of: base.maxLat, toByteOffset: 8, as: Double.self)
+            queryRaw.storeBytes(of: base.minLon, toByteOffset: 16, as: Double.self)
+            queryRaw.storeBytes(of: base.maxLon, toByteOffset: 24, as: Double.self)
+            queryRaw.storeBytes(of: base.zoom, toByteOffset: 32, as: Double.self)
+            queryRaw.storeBytes(of: base.lodOverride.rawValue, toByteOffset: 40, as: UInt32.self)
+            queryRaw.storeBytes(of: UInt32(base.emitGeoJson ? 1 : 0), toByteOffset: 44, as: UInt32.self)
+            queryRaw.storeBytes(of: query.insetMacroMeters, toByteOffset: 48, as: Double.self)
+            queryRaw.storeBytes(of: query.insetUpperMeters, toByteOffset: 56, as: Double.self)
+
+            // LP64 tv_fog_amphitheater_view_t = 256 bytes
+            let viewRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 256, alignment: 8)
+            defer { viewRaw.deallocate() }
+            if let basePtr = viewRaw.baseAddress { memset(basePtr, 0, 256) }
+
+            let facetsRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 32, alignment: 8)
+            defer { facetsRaw.deallocate() }
+            if let basePtr = facetsRaw.baseAddress { memset(basePtr, 0, 32) }
+
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(buildFn(raw, queryRaw.baseAddress, viewRaw.baseAddress))
+            try check(facetsFn(raw, facetsRaw.baseAddress))
+            return Self.unpackAmphitheaterResult(
+                viewRaw: viewRaw,
+                facetsRaw: facetsRaw,
+                emitGeoJson: base.emitGeoJson
+            )
+        }
+    }
+
     internal func fogUnionSessionBuildExactPolygons(
         box: FogUnionHandleBox,
         vertexLatsDeg: [Double],
@@ -2514,6 +2693,105 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             interiorFacets: facets,
             maskGeoJson: maskGeoJson,
             frontierGeoJson: frontierGeoJson,
+            facetsGeoJson: facetsGeoJson
+        )
+    }
+
+    private static func unpackRingLayer(
+        viewRaw: UnsafeMutableRawBufferPointer,
+        byteOffset: Int
+    ) -> NativeFogRingLayer {
+        // LP64 tv_fog_ring_layer_view_t (40 bytes):
+        //   +0  coords_lat_lon, +8 total_coord_pairs, +12 ring_count,
+        //   +16 ring_start_indices, +24 ring_point_counts, +32 ring_kinds
+        let coordsPtr = viewRaw.load(fromByteOffset: byteOffset + 0, as: UnsafePointer<Double>?.self)
+        let totalCoordPairs = Int(viewRaw.load(fromByteOffset: byteOffset + 8, as: UInt32.self))
+        let ringCount = Int(viewRaw.load(fromByteOffset: byteOffset + 12, as: UInt32.self))
+        let ringStartsPtr = viewRaw.load(fromByteOffset: byteOffset + 16, as: UnsafePointer<UInt32>?.self)
+        let ringCountsPtr = viewRaw.load(fromByteOffset: byteOffset + 24, as: UnsafePointer<UInt32>?.self)
+        let ringKindsPtr = viewRaw.load(fromByteOffset: byteOffset + 32, as: UnsafePointer<UInt8>?.self)
+
+        var rings: [[(lat: Double, lon: Double)]] = []
+        var kinds: [NativeFogRingKind] = []
+        if ringCount > 0, let coordsPtr, let ringStartsPtr, let ringCountsPtr, let ringKindsPtr {
+            rings.reserveCapacity(ringCount)
+            kinds.reserveCapacity(ringCount)
+            for r in 0..<ringCount {
+                let startPair = Int(ringStartsPtr[r])
+                let ptCount = Int(ringCountsPtr[r])
+                guard startPair >= 0, ptCount >= 0, startPair + ptCount <= totalCoordPairs else {
+                    continue
+                }
+                var ring: [(lat: Double, lon: Double)] = []
+                ring.reserveCapacity(ptCount)
+                for p in 0..<ptCount {
+                    let base = (startPair + p) * 2
+                    ring.append((lat: coordsPtr[base], lon: coordsPtr[base + 1]))
+                }
+                rings.append(ring)
+                kinds.append(NativeFogRingKind(rawValue: ringKindsPtr[r]) ?? .revealedHole)
+            }
+        }
+        return NativeFogRingLayer(rings: rings, ringKinds: kinds)
+    }
+
+    private static func unpackAmphitheaterResult(
+        viewRaw: UnsafeMutableRawBufferPointer,
+        facetsRaw: UnsafeMutableRawBufferPointer,
+        emitGeoJson: Bool
+    ) -> NativeFogAmphitheaterResult {
+        let baseMask = unpackRingLayer(viewRaw: viewRaw, byteOffset: 0)
+        let collarMask = unpackRingLayer(viewRaw: viewRaw, byteOffset: 40)
+        let macroMask = unpackRingLayer(viewRaw: viewRaw, byteOffset: 80)
+        let upperMask = unpackRingLayer(viewRaw: viewRaw, byteOffset: 120)
+        let resolvedLodRaw = viewRaw.load(fromByteOffset: 160, as: UInt32.self)
+        let buildTimeUs = viewRaw.load(fromByteOffset: 168, as: UInt64.self)
+
+        let segPtr = facetsRaw.load(fromByteOffset: 0, as: UnsafePointer<Double>?.self)
+        let segCount = Int(facetsRaw.load(fromByteOffset: 8, as: UInt32.self))
+        var facets: [NativeFogFacetSegment] = []
+        if segCount > 0, let segPtr {
+            facets.reserveCapacity(segCount)
+            for idx in 0..<segCount {
+                let base = idx * 4
+                facets.append(
+                    NativeFogFacetSegment(
+                        latA: segPtr[base],
+                        lonA: segPtr[base + 1],
+                        latB: segPtr[base + 2],
+                        lonB: segPtr[base + 3]
+                    )
+                )
+            }
+        }
+
+        func loadUtf8(ptrOffset: Int, lenOffset: Int, raw: UnsafeMutableRawBufferPointer) -> String? {
+            let ptr = raw.load(fromByteOffset: ptrOffset, as: UnsafePointer<UInt8>?.self)
+            let len = raw.load(fromByteOffset: lenOffset, as: Int.self)
+            guard let ptr, len >= 0 else { return nil }
+            return String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        }
+
+        let maskGeoJson = emitGeoJson ? loadUtf8(ptrOffset: 176, lenOffset: 184, raw: viewRaw) : nil
+        let frontierGeoJson = emitGeoJson ? loadUtf8(ptrOffset: 192, lenOffset: 200, raw: viewRaw) : nil
+        let collarGeoJson = emitGeoJson ? loadUtf8(ptrOffset: 208, lenOffset: 216, raw: viewRaw) : nil
+        let macroGeoJson = emitGeoJson ? loadUtf8(ptrOffset: 224, lenOffset: 232, raw: viewRaw) : nil
+        let upperGeoJson = emitGeoJson ? loadUtf8(ptrOffset: 240, lenOffset: 248, raw: viewRaw) : nil
+        let facetsGeoJson = emitGeoJson ? loadUtf8(ptrOffset: 16, lenOffset: 24, raw: facetsRaw) : nil
+
+        return NativeFogAmphitheaterResult(
+            baseMask: baseMask,
+            collarMask: collarMask,
+            macroMask: macroMask,
+            upperMask: upperMask,
+            interiorFacets: facets,
+            resolvedLod: NativeFogUnionLod(rawValue: resolvedLodRaw) ?? .res10,
+            buildTimeUs: buildTimeUs,
+            maskGeoJson: maskGeoJson,
+            frontierGeoJson: frontierGeoJson,
+            collarGeoJson: collarGeoJson,
+            macroGeoJson: macroGeoJson,
+            upperGeoJson: upperGeoJson,
             facetsGeoJson: facetsGeoJson
         )
     }

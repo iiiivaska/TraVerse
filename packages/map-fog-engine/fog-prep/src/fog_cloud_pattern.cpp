@@ -63,8 +63,8 @@ inline tv_fog_cloud_tuning_t default_cloud_tuning() noexcept {
     t.shadow_opacity_scale = 1.35f;
     t.shadow_offset_cells = 3.5f;
     t.crown_height_threshold = 0.74f;
-    t.deck_base_height_m = 30.0f;
-    t.deck_thickness_m = 34.0f;
+    t.deck_base_height_m = 58.0f;
+    t.deck_thickness_m = 24.0f;
     return t;
 }
 
