@@ -556,7 +556,11 @@ final class LivePortsTests: XCTestCase {
         let tvhxVoid = buildTvhxData(voidMap)
         try encodeTvz1Data(tvhxVoid).write(to: target)
 
-        let provider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        let provider = RegionPackDemProvider(
+            regionPacksDirectory: root,
+            nativeCore: core,
+            freshnessCheckIntervalSeconds: 0.0
+        )
         XCTAssertEqual(try XCTUnwrap(provider.elevationMeters(latitude: originLat, longitude: originLon)), 172.0, accuracy: 0.5)
         XCTAssertNil(provider.elevationMeters(latitude: 48.1372, longitude: 11.5756))
 
@@ -627,7 +631,11 @@ final class LivePortsTests: XCTestCase {
         try encodeTvz1Data(buildTvhxData(Dictionary(uniqueKeysWithValues: moscowDisk.map { ($0, Int16(180)) }))).write(to: validFile)
         try Data("CORRUPT_UNFINISHED_PACK".utf8).write(to: corruptFile)
 
-        let provider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        let provider = RegionPackDemProvider(
+            regionPacksDirectory: root,
+            nativeCore: core,
+            freshnessCheckIntervalSeconds: 0.0
+        )
         for _ in 0..<20 {
             let elev = try XCTUnwrap(provider.elevationMeters(latitude: moscowLat, longitude: moscowLon))
             XCTAssertEqual(elev, 180.0, accuracy: 0.1)
@@ -642,6 +650,7 @@ final class LivePortsTests: XCTestCase {
         let stage = corruptPackDir.appendingPathComponent(".repaired.tmp")
         try encodeTvz1Data(buildTvhxData(Dictionary(uniqueKeysWithValues: berlinDisk.map { ($0, Int16(42)) }))).write(to: stage)
         _ = try FileManager.default.replaceItemAt(corruptFile, withItemAt: stage)
+        provider.invalidateSnapshot()
 
         let berlinElev = try XCTUnwrap(provider.elevationMeters(latitude: berlinLat, longitude: berlinLon))
         XCTAssertEqual(berlinElev, 42.0, accuracy: 0.1)

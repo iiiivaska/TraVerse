@@ -58,6 +58,7 @@ public struct RideableHexSnapshot: Sendable, Equatable, CustomStringConvertible,
 public final class RegionPackDemProvider: @unchecked Sendable {
     public static let hexIndexFilename = "hex_index.bin.zst"
     public static let srtmVoidElevationMeters: Int16 = -32768
+    public static let defaultFreshnessCheckIntervalSeconds: TimeInterval = 5.0
 
     private static let minValidElevationMeters: Int16 = -500
     private static let maxValidElevationMeters: Int16 = 9000
@@ -153,11 +154,15 @@ public final class RegionPackDemProvider: @unchecked Sendable {
 
     private let regionPacksDirectory: URL
     private let nativeCore: any NativeCoreBridging
+    private let freshnessCheckIntervalSeconds: TimeInterval
     private let lock = NSLock()
     private let reloadLock = NSLock()
     private var cachedSnapshot = DemSnapshot(fingerprints: [], tables: [], tablesByPackId: [:])
+    private var hasCheckedFilesystem = false
+    private var lastFreshnessCheckTime: CFAbsoluteTime = -.infinity
     private var _reloadCount = 0
     private var _fileReadCount = 0
+    private var _directoryScanCount = 0
 
     public var reloadCount: Int {
         lock.lock()
@@ -171,9 +176,27 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         return _fileReadCount
     }
 
-    public init(regionPacksDirectory: URL, nativeCore: any NativeCoreBridging) {
+    public var directoryScanCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _directoryScanCount
+    }
+
+    public init(
+        regionPacksDirectory: URL,
+        nativeCore: any NativeCoreBridging,
+        freshnessCheckIntervalSeconds: TimeInterval = RegionPackDemProvider.defaultFreshnessCheckIntervalSeconds
+    ) {
         self.regionPacksDirectory = regionPacksDirectory
         self.nativeCore = nativeCore
+        self.freshnessCheckIntervalSeconds = max(0.0, freshnessCheckIntervalSeconds)
+    }
+
+    public func invalidateSnapshot() {
+        lock.lock()
+        hasCheckedFilesystem = false
+        lastFreshnessCheckTime = -.infinity
+        lock.unlock()
     }
 
     public var elevationProvider: NativeElevationProvider {
@@ -225,6 +248,51 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         guard let originCell = try? nativeCore.latLngToCell(lat: latDeg, lon: lonDeg, resolution: Self.h3Res10) else {
             return nil
         }
+        return resolveElevation(latitude: latDeg, longitude: lonDeg, originCell: originCell, snapshot: snapshot)
+    }
+
+    public func elevationMetersBatch(points: [(lat: Double, lng: Double)]) -> [Double?] {
+        guard !points.isEmpty else { return [] }
+        let snapshot = loadSnapshotIfNeeded()
+        guard !snapshot.tables.isEmpty else {
+            return [Double?](repeating: nil, count: points.count)
+        }
+        var results = [Double?](repeating: nil, count: points.count)
+        var lastCellId: UInt64?
+        var lastElevationMeters: Double?
+        for (idx, pt) in points.enumerated() {
+            let latDeg = pt.lat
+            let lonDeg = pt.lng
+            guard latDeg.isFinite, lonDeg.isFinite,
+                  (-90.0...90.0).contains(latDeg), (-180.0...180.0).contains(lonDeg) else {
+                continue
+            }
+            guard let originCell = try? nativeCore.latLngToCell(lat: latDeg, lon: lonDeg, resolution: Self.h3Res10) else {
+                continue
+            }
+            if originCell == lastCellId {
+                results[idx] = lastElevationMeters
+                continue
+            }
+            let elev = resolveElevation(
+                latitude: latDeg,
+                longitude: lonDeg,
+                originCell: originCell,
+                snapshot: snapshot
+            )
+            lastCellId = originCell
+            lastElevationMeters = elev
+            results[idx] = elev
+        }
+        return results
+    }
+
+    private func resolveElevation(
+        latitude latDeg: Double,
+        longitude lonDeg: Double,
+        originCell: UInt64,
+        snapshot: DemSnapshot
+    ) -> Double? {
         let originElev = snapshot.lookupValidElevation(originCell)
         let ringCells = (try? nativeCore.gridDiskK1(originCell)) ?? [originCell]
 
@@ -265,11 +333,11 @@ public final class RegionPackDemProvider: @unchecked Sendable {
     }
 
     private func loadSnapshotIfNeeded() -> DemSnapshot {
-        let files = discoverHexIndexFiles()
-        let currentFingerprints = files.compactMap { Self.fingerprint(for: $0) }
-
+        let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
-        if cachedSnapshot.fingerprints == currentFingerprints {
+        if hasCheckedFilesystem,
+           freshnessCheckIntervalSeconds > 0.0,
+           (now - lastFreshnessCheckTime) < freshnessCheckIntervalSeconds {
             let snap = cachedSnapshot
             lock.unlock()
             return snap
@@ -279,6 +347,18 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         reloadLock.lock()
         defer { reloadLock.unlock() }
 
+        let nowInReload = CFAbsoluteTimeGetCurrent()
+        lock.lock()
+        if hasCheckedFilesystem,
+           freshnessCheckIntervalSeconds > 0.0,
+           (nowInReload - lastFreshnessCheckTime) < freshnessCheckIntervalSeconds {
+            let snap = cachedSnapshot
+            lock.unlock()
+            return snap
+        }
+        _directoryScanCount += 1
+        lock.unlock()
+
         let latestFiles = discoverHexIndexFiles()
         let latestPairs: [(URL, FileFingerprint)] = latestFiles.compactMap { url in
             Self.fingerprint(for: url).map { (url, $0) }
@@ -287,6 +367,8 @@ public final class RegionPackDemProvider: @unchecked Sendable {
 
         lock.lock()
         if cachedSnapshot.fingerprints == latestFingerprints {
+            hasCheckedFilesystem = true
+            lastFreshnessCheckTime = CFAbsoluteTimeGetCurrent()
             let snap = cachedSnapshot
             lock.unlock()
             return snap
@@ -313,6 +395,8 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         let next = DemSnapshot(fingerprints: fingerprints, tables: tables, tablesByPackId: tablesByPackId)
         lock.lock()
         cachedSnapshot = next
+        hasCheckedFilesystem = true
+        lastFreshnessCheckTime = CFAbsoluteTimeGetCurrent()
         lock.unlock()
         return next
     }

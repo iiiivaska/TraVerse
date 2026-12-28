@@ -105,6 +105,60 @@ public enum RideDetailTrackGeometry {
         return result
     }
 
+    public static let maxMapDisplayVertices: Int = 1_500
+
+    /// Downsamples display segments to at most `maxVertices` total vertices for MapLibre rendering while
+    /// preserving segment boundaries (Privacy Zone / pause gaps) and endpoints exactly.
+    public static func simplifyForMapDisplay(
+        _ segments: [PersistedTrackSegment],
+        maxVertices: Int = maxMapDisplayVertices
+    ) -> [PersistedTrackSegment] {
+        let totalPoints = segments.reduce(0) { $0 + $1.points.count }
+        guard totalPoints > maxVertices, maxVertices >= 2 else { return segments }
+
+        let safeLimit = max(maxVertices, segments.count * 2)
+        var result: [PersistedTrackSegment] = []
+        result.reserveCapacity(segments.count)
+        var remainingBudget = safeLimit
+        var remainingSourcePoints = totalPoints
+
+        for (segPos, seg) in segments.enumerated() {
+            let pts = seg.points
+            let segCount = pts.count
+            remainingSourcePoints -= segCount
+            guard segCount > 2 else {
+                result.append(seg)
+                remainingBudget = max(0, remainingBudget - segCount)
+                continue
+            }
+            let remainingSegs = segments.count - segPos - 1
+            let reservedForRest = remainingSegs * 2
+            let proportional = Int((Double(segCount) / Double(max(1, segCount + remainingSourcePoints)) * Double(remainingBudget)).rounded())
+            let segBudget = min(segCount, max(2, min(remainingBudget - reservedForRest, proportional)))
+            remainingBudget = max(0, remainingBudget - segBudget)
+
+            if segCount <= segBudget {
+                result.append(seg)
+                continue
+            }
+            var sampled: [PersistedTrackPoint] = []
+            sampled.reserveCapacity(segBudget)
+            let lastIdx = segCount - 1
+            for i in 0..<segBudget {
+                let srcIdx = min(max(Int((Double(i) / Double(segBudget - 1) * Double(lastIdx)).rounded()), 0), lastIdx)
+                sampled.append(pts[srcIdx])
+            }
+            result.append(
+                PersistedTrackSegment(
+                    index: seg.index,
+                    points: sampled,
+                    suspectedMotorized: seg.suspectedMotorized
+                )
+            )
+        }
+        return result
+    }
+
     public static func computeBounds(displaySegments: [PersistedTrackSegment]) -> RideDetailTrackBounds? {
         var minLat = Double.infinity
         var maxLat = -Double.infinity
@@ -806,7 +860,7 @@ public struct RideDetailView: View {
                             // 1. 42% Live MapLibre map with solid 2-layer route + floating glass Таймлапс button
                             RideDetailTrackMapHero(
                                 provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
-                                displaySegments: detail.displaySegments,
+                                displaySegments: detail.mapDisplaySegments,
                                 scrubCoordinate: store.rideDetailScrubCoordinate(for: detail.elevationScrubFraction),
                                 height: mapHeight,
                                 parentBackLabel: store.backParentTitle,
@@ -937,7 +991,8 @@ public struct RideDetailView: View {
             rideBikeId: ride.bikeId,
             availableBikes: store.bikeGarage.bikes
         )
-        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianNewHexPhrase(for: ride.unlockedHexIds.count))"
+        let displayedHexCount = detail.displayedUnlockedHexCount
+        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(displayedHexCount)) \(TraVerseUiStore.russianNewHexPhrase(for: displayedHexCount))"
         let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let isDeletedBike = RideHistoryUiFormatter.isRideBikeDeleted(
             rideBikeId: ride.bikeId,
@@ -1428,7 +1483,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-            Cartography35PatternAtlas.registerImages(on: style, theme: parent.theme)
+            Cartography35PatternAtlas.registerBotanicalStippleOnly(on: style, theme: parent.theme)
             syncTrackOverlay(on: mapView, style: style)
             syncScrubMarker(on: style)
             needsCameraFit = true

@@ -34,8 +34,24 @@ import com.traverse.storage.db.main.Saved_routes
 import com.traverse.storage.db.main.SelectAllRideSummaries
 import com.traverse.storage.backup.AtlasBackupService
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+@Serializable
+data class PersonalTimedHexUnlock(
+    val hexId: Long,
+    val unlockedAtMs: Long,
+    val isSocialAndBackupEligible: Boolean,
+) : Comparable<PersonalTimedHexUnlock> {
+    override fun compareTo(other: PersonalTimedHexUnlock): Int {
+        val tsCmp = unlockedAtMs.compareTo(other.unlockedAtMs)
+        return if (tsCmp != 0) tsCmp else hexId.toULong().compareTo(other.hexId.toULong())
+    }
+
+    // INVARIANT: ADR-006 §5.2 — prevent accidental H3 cell or unlock timestamp leaks in logs/exceptions.
+    override fun toString(): String = "PersonalTimedHexUnlock(<redacted>)"
+}
 
 data class AtlasDatabaseSummary(
     val mainRideCount: Int,
@@ -214,6 +230,25 @@ class StorageRepository(
             .map { hex -> TimedHexUnlock(hexId = hex.id, unlockedAtMs = hex.firstUnlockedAtMs) }
             .sorted()
         BRIDGE_JSON.encodeToString(timeline)
+    }
+
+    // INVARIANT: Apple 5.1.3 — personal on-device timeline merges main.sqlite + hk.sqlite witnesses,
+    // preserving isSocialAndBackupEligible=false for HK-only hexes without touching main.sqlite or backups.
+    fun personalUnlockedHexTimelineJson(): String = personalUnlockedHexTimelineJsonBlocking()
+
+    internal fun personalUnlockedHexTimelineJsonBlocking(): String = mainDb.transactionWithResult {
+        hkDb.transactionWithResult {
+            val timeline = computeExpectedUnlockedHexesFromWitnesses()
+                .map { hex ->
+                    PersonalTimedHexUnlock(
+                        hexId = hex.id.raw,
+                        unlockedAtMs = hex.firstUnlockedAtMs,
+                        isSocialAndBackupEligible = hex.isSocialAndBackupEligible,
+                    )
+                }
+                .sorted()
+            BRIDGE_JSON.encodeToString(timeline)
+        }
     }
 
     internal fun rideByIdJsonBlocking(rideId: String): String? {

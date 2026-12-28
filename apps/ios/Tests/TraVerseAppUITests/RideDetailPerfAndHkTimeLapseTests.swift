@@ -1,0 +1,729 @@
+import Compression
+import Foundation
+import MapFogEngine
+import SQLite3
+import TraVerseAppCore
+@testable import TraVerseAppUI
+import TraVerseDesignSystem
+import XCTest
+
+final class RideDetailPerfAndHkTimeLapseTests: XCTestCase {
+
+    // MARK: - Helpers
+
+    private struct FakeHealthKitStore: CyclingWorkoutReading {
+        let workouts: [CyclingWorkout]
+        func authorizedCyclingWorkouts() async throws -> [CyclingWorkout] { workouts }
+    }
+
+    private final class CapturingAtlasRideStorage: AtlasRideStorage, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _ingestedPayloads: [String] = []
+        var ingestedPayloads: [String] { lock.withLock { _ingestedPayloads } }
+
+        func hasExternalWorkout(_ id: UUID) async throws -> Bool { false }
+        func ingestHealthKitRide(json: String) async throws -> Int? {
+            lock.withLock { _ingestedPayloads.append(json) }
+            return 1
+        }
+        func exportAtlasEntries(from mainDatabase: URL) async throws -> [String: String] { [:] }
+        func restoreAtlasEntries(_ entries: [String: String], into mainDatabase: URL) async throws -> Int { 0 }
+    }
+
+    private struct H3StubNativeCore: NativeCoreBridging {
+        func abiSnapshot() throws -> NativeCoreABISnapshot {
+            NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+        }
+
+        func classifyTrack(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> NativeTrackClassification {
+            NativeTrackClassification(
+                integrityFlag: .clean,
+                segments: [
+                    NativeClassifiedSegment(
+                        startIndex: 0,
+                        endIndex: points.count,
+                        classification: .clean,
+                        maxSpeedKmh: 25.0,
+                        avgGradePct: 1.0,
+                        distanceMeters: 1_000.0
+                    ),
+                ],
+                pointDiscarded: [Bool](repeating: false, count: points.count),
+                suspectedMotorizedCount: 0,
+                teleportBreakCount: 0,
+                unverifiedNoTimestampCount: 0
+            )
+        }
+
+        func trackToCells(_ points: [NativeTrackPoint], resolution: Int32, confirmedDescent: Bool, elevationProvider: NativeElevationProvider?) throws -> [UInt64] {
+            var cells = Set<UInt64>()
+            for pt in points {
+                if let cell = H3CellGeometry.latLngToCell(lat: pt.lat, lon: pt.lon, resolution: resolution) {
+                    cells.insert(cell)
+                }
+            }
+            return cells.sorted()
+        }
+
+        func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+            H3CellGeometry.latLngToCell(lat: lat, lon: lon, resolution: resolution) ?? 0
+        }
+
+        func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) {
+            guard let pt = H3CellGeometry.cellToLatLng(cell) else { return (0.0, 0.0) }
+            return (pt.latDeg, pt.lonDeg)
+        }
+
+        func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 {
+            guard let pt = H3CellGeometry.cellToLatLng(cell) else { return cell }
+            return H3CellGeometry.latLngToCell(lat: pt.latDeg, lon: pt.lonDeg, resolution: resolution) ?? cell
+        }
+
+        func gridDiskK1(_ cell: UInt64) throws -> [UInt64] {
+            H3CellGeometry.gridDiskK1(cell)
+        }
+
+        func decompressZstd(_ data: Data, maxOutputBytes: Int) throws -> Data { data }
+        func close() {}
+    }
+
+    private func buildTvhxData(_ cells: [UInt64: Int16]) -> Data {
+        let sorted = cells.keys.sorted()
+        var body = Data(capacity: sorted.count * 12)
+        for h3 in sorted {
+            var leH3 = h3.littleEndian
+            withUnsafeBytes(of: &leH3) { body.append(contentsOf: $0) }
+            var leElev = UInt16(bitPattern: cells[h3]!).littleEndian
+            withUnsafeBytes(of: &leElev) { body.append(contentsOf: $0) }
+            body.append(contentsOf: [0, 0])
+        }
+        let crc = crc32IEEE(body)
+        var out = Data(capacity: 24 + body.count)
+        out.append(contentsOf: [0x54, 0x56, 0x48, 0x58])
+        var version = UInt16(1).littleEndian
+        withUnsafeBytes(of: &version) { out.append(contentsOf: $0) }
+        out.append(10)
+        out.append(0)
+        var count = UInt32(sorted.count).littleEndian
+        withUnsafeBytes(of: &count) { out.append(contentsOf: $0) }
+        out.append(contentsOf: [UInt8](repeating: 0, count: 8))
+        var leCrc = crc.littleEndian
+        withUnsafeBytes(of: &leCrc) { out.append(contentsOf: $0) }
+        out.append(body)
+        return out
+    }
+
+    private func crc32IEEE(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                let mask = UInt32(bitPattern: -Int32(crc & 1))
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+            }
+        }
+        return ~crc
+    }
+
+    private func createHealthKitDatabaseWithCanonicalSchema(
+        at url: URL,
+        rides: [(id: String, riderId: String, title: String?, startedAtMs: Int64, endedAtMs: Int64, distanceMeters: Double, trackJson: String?, hexIds: [UInt64])]
+    ) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let handle = db else {
+            if let db { sqlite3_close(db) }
+            throw CocoaError(.fileWriteUnknown)
+        }
+        defer { sqlite3_close(handle) }
+
+        let ddl = """
+            PRAGMA journal_mode = WAL;
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS hk_rides (
+                id TEXT NOT NULL PRIMARY KEY,
+                rider_id TEXT NOT NULL,
+                bike_id TEXT,
+                quest_id TEXT,
+                title TEXT,
+                started_at_ms INTEGER NOT NULL,
+                ended_at_ms INTEGER NOT NULL,
+                distance_meters REAL NOT NULL,
+                start_h3_res8 INTEGER NOT NULL,
+                h3_library_version INTEGER NOT NULL,
+                hex_set_format_version INTEGER NOT NULL,
+                track_json TEXT,
+                source_provider TEXT NOT NULL CHECK (source_provider = 'APPLE_HEALTHKIT'),
+                device_manufacturer TEXT,
+                device_model TEXT,
+                external_source_id TEXT,
+                external_source_bundle_id TEXT,
+                integrity_flag TEXT NOT NULL,
+                social_visibility_eligible INTEGER NOT NULL CHECK (social_visibility_eligible = 0),
+                imported_at_ms INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS hk_hex_witness (
+                ride_id TEXT NOT NULL,
+                h3_res10 INTEGER NOT NULL,
+                unlocked_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (ride_id, h3_res10),
+                FOREIGN KEY (ride_id) REFERENCES hk_rides(id) ON DELETE CASCADE
+            );
+            """
+        guard sqlite3_exec(handle, ddl, nil, nil, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for r in rides {
+            var rideStmt: OpaquePointer?
+            defer { sqlite3_finalize(rideStmt) }
+            let insertRide = """
+                INSERT INTO hk_rides (
+                    id, rider_id, bike_id, quest_id, title, started_at_ms, ended_at_ms,
+                    distance_meters, start_h3_res8, h3_library_version, hex_set_format_version,
+                    track_json, source_provider, external_source_id, external_source_bundle_id,
+                    integrity_flag, social_visibility_eligible, imported_at_ms
+                ) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, 613036919424548863, 4, 1, ?, 'APPLE_HEALTHKIT', ?, 'com.apple.workout', 'CLEAN', 0, ?);
+                """
+            guard sqlite3_prepare_v2(handle, insertRide, -1, &rideStmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            sqlite3_bind_text(rideStmt, 1, r.id, -1, transient)
+            sqlite3_bind_text(rideStmt, 2, r.riderId, -1, transient)
+            if let title = r.title {
+                sqlite3_bind_text(rideStmt, 3, title, -1, transient)
+            } else {
+                sqlite3_bind_null(rideStmt, 3)
+            }
+            sqlite3_bind_int64(rideStmt, 4, r.startedAtMs)
+            sqlite3_bind_int64(rideStmt, 5, r.endedAtMs)
+            sqlite3_bind_double(rideStmt, 6, r.distanceMeters)
+            if let trackJson = r.trackJson {
+                sqlite3_bind_text(rideStmt, 7, trackJson, -1, transient)
+            } else {
+                sqlite3_bind_null(rideStmt, 7)
+            }
+            sqlite3_bind_text(rideStmt, 8, "ext-\(r.id)", -1, transient)
+            sqlite3_bind_int64(rideStmt, 9, r.endedAtMs)
+            guard sqlite3_step(rideStmt) == SQLITE_DONE else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+
+            var hexStmt: OpaquePointer?
+            defer { sqlite3_finalize(hexStmt) }
+            guard sqlite3_prepare_v2(handle, "INSERT INTO hk_hex_witness (ride_id, h3_res10, unlocked_at_ms) VALUES (?, ?, ?);", -1, &hexStmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            for cell in r.hexIds {
+                sqlite3_reset(hexStmt)
+                sqlite3_clear_bindings(hexStmt)
+                sqlite3_bind_text(hexStmt, 1, r.id, -1, transient)
+                sqlite3_bind_int64(hexStmt, 2, Int64(bitPattern: cell))
+                sqlite3_bind_int64(hexStmt, 3, r.startedAtMs)
+                guard sqlite3_step(hexStmt) == SQLITE_DONE else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+        }
+    }
+
+    // MARK: - Part 1 Perf Regression Tests
+
+    @MainActor
+    func testRideDetail7200PointHkTrackPrepUnder150msWithSingleDemScanAndZeroScrubZoneQueries() async throws {
+        let core = H3StubNativeCore()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dem-perf-\(UUID().uuidString)")
+        let packDir = root.appendingPathComponent("ru-mow-moscow-center", isDirectory: true)
+        try FileManager.default.createDirectory(at: packDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Build a 7,200-point 2-hour 1Hz Apple Health track with altitudeMeters == nil
+        let pointCount = 7_200
+        let startMs: Int64 = 1_750_000_000_000
+        var points: [PersistedTrackPoint] = []
+        points.reserveCapacity(pointCount)
+        var demCells: [UInt64: Int16] = [:]
+        for i in 0..<pointCount {
+            let lat = 55.7000 + Double(i) * 0.000015
+            let lon = 37.6000 + Double(i) * 0.000010
+            points.append(PersistedTrackPoint(
+                latDeg: lat,
+                lonDeg: lon,
+                timestampMs: startMs + Int64(i) * 1_000,
+                altitudeMeters: nil
+            ))
+            if i % 40 == 0 || i == pointCount - 1 {
+                let cell = try core.latLngToCell(lat: lat, lon: lon, resolution: 10)
+                let elev = Int16(130 + Int(sin(Double(i) / 400.0) * 40.0))
+                for ringCell in try core.gridDiskK1(cell) {
+                    demCells[ringCell] = elev
+                }
+            }
+        }
+        // Fill exact cells for every anchor so DEM lookup hits real values
+        for i in stride(from: 0, to: pointCount, by: 10) {
+            let cell = try core.latLngToCell(lat: points[i].latDeg, lon: points[i].lonDeg, resolution: 10)
+            if demCells[cell] == nil {
+                let elev = Int16(130 + Int(sin(Double(i) / 400.0) * 40.0))
+                demCells[cell] = elev
+            }
+        }
+        let target = packDir.appendingPathComponent(RegionPackDemProvider.hexIndexFilename)
+        try buildTvhxData(demCells).write(to: target)
+
+        let demProvider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+
+        // Direct batched API check over all 7,200 points: <= 1 directory scan
+        let batchPoints = points.map { (lat: $0.latDeg, lng: $0.lonDeg) }
+        let batchResult = demProvider.elevationMetersBatch(points: batchPoints)
+        XCTAssertEqual(batchResult.count, pointCount)
+        XCTAssertGreaterThan(batchResult.compactMap { $0 }.count, pointCount / 2)
+        XCTAssertEqual(demProvider.directoryScanCount, 1, "Batch lookup must perform at most 1 filesystem scan")
+        XCTAssertEqual(demProvider.reloadCount, 1)
+
+        // Fresh provider for end-to-end RideDetail load benchmark
+        let detailDemProvider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        let rideId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
+        let riderId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
+        let summary = PersistedRideSummary(
+            id: rideId,
+            riderId: riderId,
+            title: "Утренний заезд Apple Health",
+            startedAtMs: startMs,
+            endedAtMs: startMs + Int64(pointCount) * 1_000,
+            distanceMeters: 42_500.0,
+            unlockedHexCount: 88,
+            provenance: PersistedRideProvenance(
+                sourceProvider: .appleHealthKit,
+                externalSourceId: "hk-7200",
+                externalSourceBundleId: "com.apple.workout",
+                integrityFlag: .clean,
+                socialVisibilityEligible: false
+            )
+        )
+        let fullRide = PersistedRideDetail(
+            id: rideId,
+            riderId: riderId,
+            title: summary.title,
+            startedAtMs: summary.startedAtMs,
+            endedAtMs: summary.endedAtMs,
+            distanceMeters: summary.distanceMeters,
+            unlockedHexIds: Array(demCells.keys.prefix(88)),
+            track: PersistedTrack(
+                id: TraVerseUuidV7Generator.generate(),
+                rideId: rideId,
+                segments: [PersistedTrackSegment(index: 0, points: points)]
+            ),
+            provenance: summary.provenance
+        )
+
+        let homeZone = PersistedPrivacyZone(
+            id: TraVerseUuidV7Generator.generate(),
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: 55.7000,
+            centerLonDeg: 37.6000,
+            radiusMeters: 500.0,
+            jitterLatDeg: 0.0,
+            jitterLonDeg: 0.0,
+            createdAtMs: startMs - 10_000,
+            active: true
+        )
+
+        let zoneQueryLock = NSLock()
+        var activeZoneQueries = 0
+
+        let store = TraVerseUiStore(initialRoute: .dataHub)
+        store.rideHistory.allSummaries = [summary]
+        store.onActivePrivacyZones = {
+            zoneQueryLock.withLock { activeZoneQueries += 1 }
+            return [homeZone]
+        }
+        store.onResolveElevationMeters = detailDemProvider.elevationProvider
+        store.onResolveElevationMetersBatch = { pts in
+            detailDemProvider.elevationMetersBatch(points: pts)
+        }
+        store.onLoadRideDetail = { id in
+            id == rideId ? fullRide : nil
+        }
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        store.loadRideDetail(rideId: rideId)
+
+        // Frame 1 instant hydration check (< 16 ms): header summary available synchronously before background prep finishes
+        XCTAssertEqual(store.rideDetail.ride?.id, rideId)
+        XCTAssertEqual(store.rideDetail.ride?.title, "Утренний заезд Apple Health")
+        XCTAssertEqual(store.rideDetail.displayedUnlockedHexCount, 88)
+        XCTAssertTrue(store.rideDetail.isLoading)
+
+        await store.waitForRideDetailLoad()
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1_000.0
+
+        XCTAssertFalse(store.rideDetail.isLoading)
+        XCTAssertLessThan(elapsedMs, 150.0, "7,200-point RideDetail background prep must finish in < 150 ms (was \(elapsedMs) ms)")
+        XCTAssertLessThanOrEqual(detailDemProvider.directoryScanCount, 1, "DEM directory scans must be <= 1 across 7,200 points")
+        XCTAssertTrue(store.rideDetail.elevationProfile.hasElevationData)
+        XCTAssertEqual(store.rideDetail.elevationProfile.elevationProfileMeters.count, 48)
+        XCTAssertEqual(store.rideDetail.ride?.track?.segments.first?.points.count, pointCount, "Raw track preserved intact")
+        let mapVertices = store.rideDetail.mapDisplaySegments.reduce(0) { $0 + $1.points.count }
+        XCTAssertLessThanOrEqual(mapVertices, 1_500, "MapLibre display segments must be simplified to <= 1,500 vertices")
+        XCTAssertGreaterThanOrEqual(mapVertices, 2)
+
+        // 60 Hz chart scrubbing MUST perform 0 calls to onActivePrivacyZones
+        let queriesBeforeScrub = zoneQueryLock.withLock { activeZoneQueries }
+        for step in 0..<60 {
+            let frac = Double(step) / 59.0
+            _ = store.rideDetailScrubCoordinate(for: frac)
+        }
+        let queriesAfterScrub = zoneQueryLock.withLock { activeZoneQueries }
+        XCTAssertEqual(queriesAfterScrub - queriesBeforeScrub, 0, "rideDetailScrubCoordinate MUST perform 0 onActivePrivacyZones queries during 60Hz scrubbing")
+
+        // Verify invalidateSnapshot() forces immediate reload on next lookup
+        detailDemProvider.invalidateSnapshot()
+        _ = detailDemProvider.elevationMeters(latitude: points[0].latDeg, longitude: points[0].lonDeg)
+        XCTAssertEqual(detailDemProvider.directoryScanCount, 2)
+    }
+
+    @MainActor
+    func testRideDetailRapidSwitchDiscardsStaleRideResult() async {
+        let rideA = TraVerseUuidV7Generator.generate(timestampMs: 1_750_000_100_000)
+        let rideB = TraVerseUuidV7Generator.generate(timestampMs: 1_750_000_200_000)
+        let riderId = TraVerseUuidV7Generator.generate(timestampMs: 1_750_000_000_000)
+
+        let store = TraVerseUiStore(initialRoute: .dataHub)
+        store.onLoadRideDetail = { id in
+            if id == rideA {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                return PersistedRideDetail(
+                    id: rideA, riderId: riderId, title: "Ride A",
+                    startedAtMs: 1_750_000_100_000, endedAtMs: 1_750_000_200_000,
+                    distanceMeters: 5_000, unlockedHexIds: [], track: nil,
+                    provenance: PersistedRideProvenance(sourceProvider: .nativeGps)
+                )
+            }
+            return PersistedRideDetail(
+                id: rideB, riderId: riderId, title: "Ride B",
+                startedAtMs: 1_750_000_200_000, endedAtMs: 1_750_000_300_000,
+                distanceMeters: 12_000, unlockedHexIds: [], track: nil,
+                provenance: PersistedRideProvenance(sourceProvider: .nativeGps)
+            )
+        }
+
+        store.loadRideDetail(rideId: rideA)
+        store.loadRideDetail(rideId: rideB)
+        await store.waitForRideDetailLoad()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(store.rideDetail.ride?.id, rideB)
+        XCTAssertEqual(store.rideDetail.ride?.title, "Ride B")
+    }
+
+    func testLiveHealthKitImportAdapterPreservesAltitudeAccuracyAndSpeed() async throws {
+        let storage = CapturingAtlasRideStorage()
+        let riderId = TraVerseUuidV7Generator.generate()
+        let workout = CyclingWorkout(
+            id: UUID(),
+            startMs: 1_750_000_000_000,
+            endMs: 1_750_003_600_000,
+            distance: 18_400.0,
+            sourceBundleID: "com.apple.workout"
+        ) {
+            [
+                NativeTrackPoint(timestampMs: 1_750_000_000_000, lat: 55.7558, lon: 37.6173, altitude: 156.5, accuracy: 4.5, speed: 6.2, segment: 0),
+                NativeTrackPoint(timestampMs: 1_750_000_005_000, lat: 55.7565, lon: 37.6180, altitude: 162.0, accuracy: 3.8, speed: 7.1, segment: 0),
+                NativeTrackPoint(timestampMs: 1_750_000_010_000, lat: 55.7572, lon: 37.6188, altitude: .nan, accuracy: 5.0, speed: .nan, segment: 0),
+            ]
+        }
+
+        let adapter = LiveHealthKitImportAdapter(
+            store: FakeHealthKitStore(workouts: [workout]),
+            storage: storage,
+            nativeCore: H3StubNativeCore(),
+            riderID: riderId
+        )
+        let result = try await adapter.requestAuthorizationAndImportRides()
+        XCTAssertEqual(result.importedRideCount, 1)
+        XCTAssertEqual(storage.ingestedPayloads.count, 1)
+
+        let rawData = Data(storage.ingestedPayloads[0].utf8)
+        let jsonObj = try XCTUnwrap(JSONSerialization.jsonObject(with: rawData) as? [String: Any])
+        let provenance = try XCTUnwrap(jsonObj["provenance"] as? [String: Any])
+        XCTAssertEqual(provenance["sourceProvider"] as? String, "APPLE_HEALTHKIT")
+        XCTAssertEqual(provenance["socialVisibilityEligible"] as? Bool, false)
+
+        let track = try XCTUnwrap(jsonObj["track"] as? [String: Any])
+        let segments = try XCTUnwrap(track["segments"] as? [[String: Any]])
+        let points = try XCTUnwrap(segments.first?["points"] as? [[String: Any]])
+        XCTAssertEqual(points.count, 3)
+        XCTAssertEqual(try XCTUnwrap(points[0]["altitudeMeters"] as? Double), 156.5, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(points[0]["horizontalAccuracyMeters"] as? Double), 4.5, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(points[0]["speedMps"] as? Double), 6.2, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(points[1]["altitudeMeters"] as? Double), 162.0, accuracy: 0.01)
+        XCTAssertNil(points[2]["altitudeMeters"], "Non-finite altitude must be omitted cleanly")
+    }
+
+    func testLoadRideSilhouettesDoesNotBlockConcurrentRideByIdSyncAndCachesResults() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sil-lock-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mainURL = dir.appendingPathComponent("main.sqlite")
+        let hkURL = dir.appendingPathComponent("hk.sqlite")
+        let riderId = TraVerseUuidV7Generator.generate()
+        let hkRideId = TraVerseUuidV7Generator.generate()
+
+        let trackPts = (0..<400).map { i in
+            PersistedTrackPoint(
+                latDeg: 55.75 + Double(i) * 0.0001,
+                lonDeg: 37.61 + Double(i) * 0.0001,
+                timestampMs: 1_750_000_000_000 + Int64(i) * 1_000,
+                altitudeMeters: 150.0 + Double(i) * 0.05
+            )
+        }
+        let track = PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: hkRideId,
+            segments: [PersistedTrackSegment(index: 0, points: trackPts)]
+        )
+        let trackJson = String(decoding: try JSONEncoder().encode(track), as: UTF8.self)
+        let hex1 = H3CellGeometry.latLngToCell(lat: 55.75, lon: 37.61, resolution: 10) ?? 0x8a11aa6306cffff
+        try createHealthKitDatabaseWithCanonicalSchema(
+            at: hkURL,
+            rides: [(
+                id: hkRideId,
+                riderId: riderId,
+                title: "HK Concurrent Ride",
+                startedAtMs: 1_750_000_000_000,
+                endedAtMs: 1_750_000_400_000,
+                distanceMeters: 11_200.0,
+                trackJson: trackJson,
+                hexIds: [hex1]
+            )]
+        )
+
+        let store = try SqliteAtlasMainStore(mainSqliteURL: mainURL, hkSqliteURL: hkURL)
+        defer { store.close() }
+
+        let group = DispatchGroup()
+        let resultLock = NSLock()
+        var errors: [String] = []
+        var fetchedDetails: [PersistedRideDetail] = []
+        var fetchedSilhouettes: [[String: [NormalizedSilhouettePoint]]] = []
+
+        for _ in 0..<4 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { group.leave() }
+                do {
+                    let s = try store.loadRideSilhouettesSync()
+                    resultLock.withLock { fetchedSilhouettes.append(s) }
+                } catch {
+                    resultLock.withLock { errors.append("silhouettes: \(error)") }
+                }
+            }
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { group.leave() }
+                do {
+                    if let d = try store.rideByIdSync(rideId: hkRideId) {
+                        resultLock.withLock { fetchedDetails.append(d) }
+                    }
+                } catch {
+                    resultLock.withLock { errors.append("rideById: \(error)") }
+                }
+            }
+        }
+
+        XCTAssertEqual(group.wait(timeout: .now() + 10), .success)
+        XCTAssertTrue(errors.isEmpty, "Concurrent silhouettes + rideById must never error: \(errors)")
+        XCTAssertEqual(fetchedDetails.count, 4)
+        XCTAssertTrue(fetchedDetails.allSatisfy { $0.provenance.sourceProvider == .appleHealthKit && $0.track?.segments.first?.points.count == 400 })
+        XCTAssertEqual(fetchedSilhouettes.count, 4)
+        XCTAssertTrue(fetchedSilhouettes.allSatisfy { ($0[hkRideId]?.count ?? 0) >= 2 })
+    }
+
+    // MARK: - Part 2 Apple Health Personal Time-Lapse Regression Tests
+
+    @MainActor
+    func testAppleHealthCanonicalHkHexWitnessUnblocksMultiRideAndSingleRideTimeLapseWhilePreserving513Guards() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hk-tl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mainURL = dir.appendingPathComponent("main.sqlite")
+        let hkURL = dir.appendingPathComponent("hk.sqlite")
+        let riderId = TraVerseUuidV7Generator.generate()
+
+        // 0 rides in main.sqlite; 2 real Apple Health rides in hk.sqlite with canonical `hk_hex_witness` table
+        let ride1Id = TraVerseUuidV7Generator.generate(timestampMs: 1_750_000_000_000)
+        let ride2Id = TraVerseUuidV7Generator.generate(timestampMs: 1_750_500_000_000)
+
+        let ride1Hexes: [UInt64] = (0..<8).compactMap { i in
+            H3CellGeometry.latLngToCell(lat: 55.750 + Double(i) * 0.002, lon: 37.610, resolution: 10)
+        }
+        let ride2Hexes: [UInt64] = (0..<6).compactMap { i in
+            H3CellGeometry.latLngToCell(lat: 55.770 + Double(i) * 0.002, lon: 37.620, resolution: 10)
+        }
+        let ride1Points = (0..<40).map { i in
+            PersistedTrackPoint(
+                latDeg: 55.750 + Double(i) * 0.0004,
+                lonDeg: 37.610,
+                timestampMs: 1_750_000_000_000 + Int64(i) * 15_000,
+                altitudeMeters: 145.0 + Double(i) * 0.2
+            )
+        }
+        let ride1Track = PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: ride1Id,
+            segments: [PersistedTrackSegment(index: 0, points: ride1Points)]
+        )
+        let ride1TrackJson = String(decoding: try JSONEncoder().encode(ride1Track), as: UTF8.self)
+
+        try createHealthKitDatabaseWithCanonicalSchema(
+            at: hkURL,
+            rides: [
+                (
+                    id: ride1Id,
+                    riderId: riderId,
+                    title: "HK Поездка 1",
+                    startedAtMs: 1_750_000_000_000,
+                    endedAtMs: 1_750_001_800_000,
+                    distanceMeters: 14_500.0,
+                    trackJson: ride1TrackJson,
+                    hexIds: ride1Hexes
+                ),
+                (
+                    id: ride2Id,
+                    riderId: riderId,
+                    title: "HK Поездка 2",
+                    startedAtMs: 1_750_500_000_000,
+                    endedAtMs: 1_750_502_400_000,
+                    distanceMeters: 19_200.0,
+                    trackJson: nil,
+                    hexIds: ride2Hexes
+                ),
+            ]
+        )
+
+        let dbStore = try SqliteAtlasMainStore(mainSqliteURL: mainURL, hkSqliteURL: hkURL)
+        defer { dbStore.close() }
+
+        // 1. Storage-level verification: real `hk_hex_witness` yields all HK hexes; share-safe stays empty (Apple 5.1.3)
+        let shareSafe = try dbStore.shareSafeHexUnlockTimelineSync()
+        let personal = try dbStore.personalHexUnlockTimelineSync()
+        XCTAssertTrue(shareSafe.isEmpty, "Share-safe timeline must exclude all Apple Health hexes")
+        XCTAssertEqual(Set(personal.map(\.hexId)), Set(ride1Hexes + ride2Hexes))
+        XCTAssertTrue(personal.allSatisfy { !$0.isSocialAndBackupEligible })
+
+        // 2. Default AtlasTimeLapseUiSnapshot scope is .personalAllSources
+        XCTAssertEqual(AtlasTimeLapseUiSnapshot().scope, .personalAllSources)
+
+        // 3. Multi-ride HK Time-Lapse opened from Atlas (with empty rideHistory.allSummaries -> auto-loads summaries!)
+        let uiStore = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        uiStore.voiceClockEpochMs = { 1_750_600_000_000 }
+        uiStore.onLoadShareSafeHexUnlockTimeline = { try dbStore.shareSafeHexUnlockTimelineSync() }
+        uiStore.onLoadPersonalHexUnlockTimeline = { try dbStore.personalHexUnlockTimelineSync() }
+        uiStore.onLoadRideSummaries = { try dbStore.allRideSummariesSync() }
+        uiStore.onLoadRideDetail = { id in try dbStore.rideByIdSync(rideId: id) }
+        uiStore.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
+
+        XCTAssertTrue(uiStore.rideHistory.allSummaries.isEmpty)
+        uiStore.openAtlasTimeLapse()
+        uiStore.loadAtlasTimeLapse(reduceMotion: true)
+        await uiStore.waitForTimeLapseLoad()
+
+        XCTAssertEqual(uiStore.timeLapse.scope, .personalAllSources)
+        XCTAssertTrue(uiStore.timeLapse.hasHealthKitData)
+        XCTAssertFalse(uiStore.rideHistory.allSummaries.isEmpty, "loadAtlasTimeLapse must hydrate summaries when rideHistory is empty")
+        XCTAssertEqual(uiStore.timeLapse.timeline.totalHexCount, Set(ride1Hexes + ride2Hexes).count)
+        XCTAssertEqual(uiStore.timeLapse.timeline.totalRideCount, 2)
+        XCTAssertGreaterThan(uiStore.timeLapse.timeline.keyframes.count, 1)
+
+        // Pre-resolved FogCellInput must use real H3 cell IDs (not synthetic 1, 2, 3...)
+        let allFogCells = uiStore.timeLapse.timeline.fogCellsAtKeyframe(uiStore.timeLapse.timeline.keyframes.count - 1)
+        XCTAssertEqual(Set(allFogCells.map(\.cellId)), Set(ride1Hexes + ride2Hexes))
+
+        // Scrubbing, Restart, Speed, Play/Pause on multi-ride HK timeline
+        uiStore.scrubTimeLapse(progress: 0.0)
+        XCTAssertEqual(uiStore.timeLapse.progressFraction, 0.0, accuracy: 0.001)
+        uiStore.scrubTimeLapse(progress: 1.0)
+        XCTAssertEqual(uiStore.timeLapse.progressFraction, 1.0, accuracy: 0.001)
+
+        XCTAssertEqual(uiStore.timeLapse.speed, .normal1x)
+        uiStore.cycleTimeLapseSpeed()
+        XCTAssertEqual(uiStore.timeLapse.speed, .fast2x)
+        uiStore.cycleTimeLapseSpeed()
+        XCTAssertEqual(uiStore.timeLapse.speed, .normal1x)
+
+        uiStore.restartTimeLapse(reduceMotion: false)
+        XCTAssertTrue(uiStore.timeLapse.isPlaying)
+        XCTAssertEqual(uiStore.timeLapse.currentKeyframeIndex, 0)
+        uiStore.toggleTimeLapsePlayback(reduceMotion: false)
+        XCTAssertFalse(uiStore.timeLapse.isPlaying)
+
+        // Apple 5.1.3 external share guards remain 100% locked on HK-only data!
+        XCTAssertNil(uiStore.buildShareSafeTimeLapseTimelineForExport())
+        uiStore.startTimeLapseVideoExport(theme: .alabaster)
+        if case .error(let msg) = uiStore.timeLapse.videoExportState {
+            XCTAssertTrue(msg.contains("Apple Health"))
+        } else {
+            XCTFail("Expected Apple 5.1.3 video export rejection on HK-only data")
+        }
+
+        // 4. Single-ride HK focusRideId Time-Lapse opened from RideDetailView
+        uiStore.loadRideDetail(rideId: ride1Id)
+        await uiStore.waitForRideDetailLoad()
+        XCTAssertFalse(uiStore.rideDetail.isExternalShareAllowed)
+        XCTAssertNil(uiStore.prepareMaskedSegmentsForExternalRideExport())
+
+        uiStore.openAtlasTimeLapse(focusRideId: ride1Id)
+        uiStore.loadAtlasTimeLapse(reduceMotion: false)
+        await uiStore.waitForTimeLapseLoad()
+
+        XCTAssertEqual(uiStore.timeLapse.scope, .personalAllSources)
+        XCTAssertGreaterThanOrEqual(uiStore.timeLapse.timeline.keyframes.count, 12, "Single HK ride with focus track must synthesize >= 12 progressive frames")
+        XCTAssertTrue(uiStore.timeLapse.isPlaying, "Single HK ride Time-Lapse must auto-play when reduceMotion is false")
+
+        // Slider scrubbing advances progressFraction smoothly across single HK ride
+        uiStore.scrubTimeLapse(progress: 0.0)
+        XCTAssertEqual(uiStore.timeLapse.progressFraction, 0.0, accuracy: 0.001)
+        let firstHexCount = uiStore.timeLapse.currentKeyframe?.cumulativeHexCount ?? 0
+        uiStore.scrubTimeLapse(progress: 0.5)
+        XCTAssertGreaterThan(uiStore.timeLapse.progressFraction, 0.35)
+        XCTAssertLessThan(uiStore.timeLapse.progressFraction, 0.65)
+        uiStore.scrubTimeLapse(progress: 1.0)
+        XCTAssertEqual(uiStore.timeLapse.progressFraction, 1.0, accuracy: 0.001)
+        XCTAssertEqual(uiStore.timeLapse.currentKeyframe?.cumulativeHexCount, ride1Hexes.count)
+        XCTAssertLessThanOrEqual(firstHexCount, ride1Hexes.count)
+
+        // Play -> advances automatically -> Pause
+        uiStore.scrubTimeLapse(progress: 0.0)
+        uiStore.cycleTimeLapseSpeed() // 2x for fast frame delay
+        uiStore.toggleTimeLapsePlayback(reduceMotion: false)
+        XCTAssertTrue(uiStore.timeLapse.isPlaying)
+        try await Task.sleep(nanoseconds: 650_000_000)
+        XCTAssertGreaterThan(uiStore.timeLapse.currentKeyframeIndex, 0, "Play must advance keyframe index on single HK ride")
+        XCTAssertGreaterThan(uiStore.timeLapse.progressFraction, 0.0)
+        uiStore.toggleTimeLapsePlayback(reduceMotion: false)
+        XCTAssertFalse(uiStore.timeLapse.isPlaying)
+        uiStore.stopTimeLapsePlayback()
+    }
+
+    func testCalendarSeasonAndYearPeriodFilterMatchesKmpSemantics() {
+        // 2026-04-15T12:00:00Z -> Spring season starts 2026-03-01T00:00:00Z, Year starts 2026-01-01T00:00:00Z
+        var comps = DateComponents(timeZone: TimeZone(secondsFromGMT: 0), year: 2026, month: 4, day: 15, hour: 12)
+        let calendar = Calendar(identifier: .gregorian)
+        let nowMs = Int64(calendar.date(from: comps)!.timeIntervalSince1970 * 1_000.0)
+
+        comps.month = 3; comps.day = 1; comps.hour = 0
+        let expectedSpringStartMs = Int64(calendar.date(from: comps)!.timeIntervalSince1970 * 1_000.0)
+        comps.month = 1; comps.day = 1; comps.hour = 0
+        let expectedYearStartMs = Int64(calendar.date(from: comps)!.timeIntervalSince1970 * 1_000.0)
+
+        XCTAssertEqual(TimeLapsePeriodFilter.season.cutoffEpochMs(nowEpochMs: nowMs), expectedSpringStartMs)
+        XCTAssertEqual(TimeLapsePeriodFilter.year.cutoffEpochMs(nowEpochMs: nowMs), expectedYearStartMs)
+        XCTAssertNil(TimeLapsePeriodFilter.allTime.cutoffEpochMs(nowEpochMs: nowMs))
+    }
+}

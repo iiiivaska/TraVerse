@@ -1509,6 +1509,8 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
         !elevationProfileMeters.isEmpty
     }
 
+    public static let maxDemAnchorSamples: Int = 128
+
     public init(
         elevationGainMeters: Double = 0.0,
         maxGradePercent: Double = 0.0,
@@ -1521,10 +1523,141 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
         self.elevationProfileMeters = elevationProfileMeters.filter(\.isFinite)
     }
 
+    /// Resolves missing `altitudeMeters` across a track in a single pass using at most `maxDemAnchors`
+    /// evenly-spaced DEM anchor samples + linear interpolation between adjacent anchors.
+    /// Does not mutate the persisted track; returns an ephemeral enriched copy for profile/scrubber computation.
+    public static func enrichTrackWithAnchorDemElevations(
+        track: PersistedTrack?,
+        elevationResolver: NativeElevationProvider?,
+        batchElevationResolver: (@Sendable ([(lat: Double, lng: Double)]) -> [Double?])? = nil,
+        maxDemAnchors: Int = maxDemAnchorSamples
+    ) -> PersistedTrack? {
+        guard let track, !track.segments.isEmpty else { return track }
+        guard elevationResolver != nil || batchElevationResolver != nil else { return track }
+
+        struct PointRef {
+            let segmentIndex: Int
+            let pointIndex: Int
+            let lat: Double
+            let lon: Double
+        }
+
+        var missingRefs: [PointRef] = []
+        for (sIdx, segment) in track.segments.enumerated() {
+            for (pIdx, pt) in segment.points.enumerated() {
+                if let alt = pt.altitudeMeters, alt.isFinite { continue }
+                guard pt.latDeg.isFinite, pt.lonDeg.isFinite else { continue }
+                missingRefs.append(PointRef(segmentIndex: sIdx, pointIndex: pIdx, lat: pt.latDeg, lon: pt.lonDeg))
+            }
+        }
+        guard !missingRefs.isEmpty else { return track }
+
+        let anchorLimit = max(2, maxDemAnchors)
+        var anchorPositions: [Int] = []
+        if missingRefs.count <= anchorLimit {
+            anchorPositions = Array(0..<missingRefs.count)
+        } else {
+            anchorPositions.reserveCapacity(anchorLimit)
+            let lastPos = missingRefs.count - 1
+            for i in 0..<anchorLimit {
+                let pos = min(max(Int((Double(i) / Double(anchorLimit - 1) * Double(lastPos)).rounded()), 0), lastPos)
+                if anchorPositions.last != pos {
+                    anchorPositions.append(pos)
+                }
+            }
+            if anchorPositions.last != lastPos {
+                anchorPositions.append(lastPos)
+            }
+        }
+
+        let anchorCoords: [(lat: Double, lng: Double)] = anchorPositions.map { pos in
+            let ref = missingRefs[pos]
+            return (lat: ref.lat, lng: ref.lon)
+        }
+        let anchorValues: [Double?]
+        if let batchResolver = batchElevationResolver {
+            let batch = batchResolver(anchorCoords)
+            anchorValues = (0..<anchorCoords.count).map { idx in
+                guard idx < batch.count, let v = batch[idx], v.isFinite else { return nil }
+                return v
+            }
+        } else if let pointResolver = elevationResolver {
+            anchorValues = anchorCoords.map { pt in
+                guard let v = pointResolver(pt.lat, pt.lng), v.isFinite else { return nil }
+                return v
+            }
+        } else {
+            return track
+        }
+
+        var resolvedMissing = [Double?](repeating: nil, count: missingRefs.count)
+        var validAnchors: [(pos: Int, segIdx: Int, elev: Double)] = []
+        validAnchors.reserveCapacity(anchorPositions.count)
+        for (i, pos) in anchorPositions.enumerated() {
+            if let elev = anchorValues[i], elev.isFinite {
+                resolvedMissing[pos] = elev
+                validAnchors.append((pos: pos, segIdx: missingRefs[pos].segmentIndex, elev: elev))
+            }
+        }
+
+        if validAnchors.count >= 2 {
+            for idx in 0..<(validAnchors.count - 1) {
+                let left = validAnchors[idx]
+                let right = validAnchors[idx + 1]
+                guard left.segIdx == right.segIdx, right.pos > left.pos + 1 else { continue }
+                let span = Double(right.pos - left.pos)
+                for p in (left.pos + 1)..<right.pos {
+                    if missingRefs[p].segmentIndex != left.segIdx { continue }
+                    let t = Double(p - left.pos) / span
+                    resolvedMissing[p] = left.elev + (right.elev - left.elev) * t
+                }
+            }
+        }
+
+        var enrichedPointArrays: [[PersistedTrackPoint]] = track.segments.map(\.points)
+        for (missingIdx, ref) in missingRefs.enumerated() {
+            if let elev = resolvedMissing[missingIdx], elev.isFinite {
+                let orig = enrichedPointArrays[ref.segmentIndex][ref.pointIndex]
+                enrichedPointArrays[ref.segmentIndex][ref.pointIndex] = PersistedTrackPoint(
+                    latDeg: orig.latDeg,
+                    lonDeg: orig.lonDeg,
+                    timestampMs: orig.timestampMs,
+                    altitudeMeters: elev,
+                    horizontalAccuracyMeters: orig.horizontalAccuracyMeters,
+                    speedMps: orig.speedMps
+                )
+            }
+        }
+
+        let enrichedSegments = track.segments.enumerated().map { idx, seg in
+            PersistedTrackSegment(
+                index: seg.index,
+                points: enrichedPointArrays[idx],
+                suspectedMotorized: seg.suspectedMotorized
+            )
+        }
+        return PersistedTrack(
+            id: track.id,
+            rideId: track.rideId,
+            formatVersion: track.formatVersion,
+            segments: enrichedSegments
+        )
+    }
+
     public static func compute(
         track: PersistedTrack?,
-        elevationResolver: NativeElevationProvider?
+        elevationResolver: NativeElevationProvider?,
+        batchElevationResolver: (@Sendable ([(lat: Double, lng: Double)]) -> [Double?])? = nil
     ) -> RideElevationProfileSnapshot {
+        let resolvedTrack = enrichTrackWithAnchorDemElevations(
+            track: track,
+            elevationResolver: elevationResolver,
+            batchElevationResolver: batchElevationResolver
+        )
+        return computeFromPreResolvedTrack(resolvedTrack)
+    }
+
+    public static func computeFromPreResolvedTrack(_ track: PersistedTrack?) -> RideElevationProfileSnapshot {
         guard let track, !track.segments.isEmpty else { return RideElevationProfileSnapshot() }
 
         var allElevations: [Double] = []
@@ -1549,19 +1682,10 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
                 }
                 previousPoint = point
 
-                let resolvedAlt: Double? = {
-                    if let alt = point.altitudeMeters, alt.isFinite {
-                        return alt
-                    }
-                    if let dem = elevationResolver?(point.latDeg, point.lonDeg), dem.isFinite {
-                        return dem
-                    }
-                    return nil
-                }()
-                if let resolvedAlt {
+                if let alt = point.altitudeMeters, alt.isFinite {
                     segDistances.append(cumulativeDistance)
-                    segElevations.append(resolvedAlt)
-                    allElevations.append(resolvedAlt)
+                    segElevations.append(alt)
+                    allElevations.append(alt)
                 }
             }
 
@@ -1672,8 +1796,12 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
     public var isSavingMetadata: Bool
     public var isPreparingExport: Bool
     public var isDeleting: Bool
+    public var requestedRideId: String?
     public var ride: PersistedRideDetail?
+    public var summaryUnlockedHexCount: Int?
     public var displaySegments: [PersistedTrackSegment]
+    public var mapDisplaySegments: [PersistedTrackSegment]
+    public var activePrivacyZones: [PersistedPrivacyZone]
     public var isMaskPrivacyZonesOnPreview: Bool
     public var activePrivacyZoneCount: Int
     public var activePrivacyRadiusMeters: Int?
@@ -1684,13 +1812,24 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
     public var statusMessage: String?
     public var errorMessage: String?
 
+    public var displayedUnlockedHexCount: Int {
+        if let ride, !ride.unlockedHexIds.isEmpty {
+            return ride.unlockedHexIds.count
+        }
+        return summaryUnlockedHexCount ?? ride?.unlockedHexIds.count ?? 0
+    }
+
     public init(
         isLoading: Bool = false,
         isSavingMetadata: Bool = false,
         isPreparingExport: Bool = false,
         isDeleting: Bool = false,
+        requestedRideId: String? = nil,
         ride: PersistedRideDetail? = nil,
+        summaryUnlockedHexCount: Int? = nil,
         displaySegments: [PersistedTrackSegment] = [],
+        mapDisplaySegments: [PersistedTrackSegment]? = nil,
+        activePrivacyZones: [PersistedPrivacyZone] = [],
         isMaskPrivacyZonesOnPreview: Bool = true,
         activePrivacyZoneCount: Int = 0,
         activePrivacyRadiusMeters: Int? = nil,
@@ -1705,8 +1844,12 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
         self.isSavingMetadata = isSavingMetadata
         self.isPreparingExport = isPreparingExport
         self.isDeleting = isDeleting
+        self.requestedRideId = requestedRideId
         self.ride = ride
+        self.summaryUnlockedHexCount = summaryUnlockedHexCount
         self.displaySegments = displaySegments
+        self.mapDisplaySegments = mapDisplaySegments ?? displaySegments
+        self.activePrivacyZones = activePrivacyZones
         self.isMaskPrivacyZonesOnPreview = isMaskPrivacyZonesOnPreview
         self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
         self.activePrivacyRadiusMeters = activePrivacyRadiusMeters

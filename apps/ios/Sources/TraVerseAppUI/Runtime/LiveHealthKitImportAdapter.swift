@@ -141,6 +141,24 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
         return HealthKitImportResult(importedRideCount: rides, unlockedHexCount: opened)
     }
 
+    private static func encodeTrackPoint(_ p: NativeTrackPoint) -> [String: Any] {
+        var obj: [String: Any] = [
+            "latDeg": p.lat,
+            "lonDeg": p.lon,
+            "timestampMs": p.timestampMs,
+        ]
+        if p.altitude.isFinite {
+            obj["altitudeMeters"] = Double(p.altitude)
+        }
+        if p.accuracy.isFinite && p.accuracy > 0 {
+            obj["horizontalAccuracyMeters"] = Double(p.accuracy)
+        }
+        if p.speed.isFinite && p.speed >= 0 {
+            obj["speedMps"] = Double(p.speed)
+        }
+        return obj
+    }
+
     private static func buildTrackSegments(
         points: [NativeTrackPoint],
         classification: NativeTrackClassification
@@ -150,7 +168,7 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
                 [
                     "index": index,
                     "suspectedMotorized": false,
-                    "points": fixes.map { ["latDeg": $0.lat, "lonDeg": $0.lon, "timestampMs": $0.timestampMs] as [String: Any] },
+                    "points": fixes.map(Self.encodeTrackPoint),
                 ]
             }
         }
@@ -188,7 +206,7 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
                 currentPoints = []
             }
             if currentPoints.isEmpty { currentMotorized = motorized }
-            currentPoints.append(["latDeg": p.lat, "lonDeg": p.lon, "timestampMs": p.timestampMs])
+            currentPoints.append(Self.encodeTrackPoint(p))
             prevSeg = p.segment
         }
         if !currentPoints.isEmpty {
@@ -230,9 +248,15 @@ public struct HealthKitCyclingStore: CyclingWorkoutReading {
         var fixes = [NativeTrackPoint]()
         for (index, route) in try await routes.result(for: store).enumerated() {
             for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store) {
-                fixes.append(NativeTrackPoint(timestampMs: Int64(location.timestamp.timeIntervalSince1970 * 1000),
-                    lat: location.coordinate.latitude, lon: location.coordinate.longitude, altitude: Float(location.altitude),
-                    accuracy: Float(max(0, location.horizontalAccuracy)), segment: UInt32(index)))
+                fixes.append(NativeTrackPoint(
+                    timestampMs: Int64(location.timestamp.timeIntervalSince1970 * 1000),
+                    lat: location.coordinate.latitude,
+                    lon: location.coordinate.longitude,
+                    altitude: Float(location.altitude),
+                    accuracy: Float(max(0, location.horizontalAccuracy)),
+                    speed: location.speed >= 0 ? Float(location.speed) : .nan,
+                    segment: UInt32(index)
+                ))
             }
         }
         return fixes

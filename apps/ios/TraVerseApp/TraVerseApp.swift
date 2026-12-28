@@ -1977,6 +1977,7 @@ private final class TraVerseAppController: ObservableObject {
         to store: TraVerseUiStore,
         catalogEntry: RegionPackCatalogEntry?
     ) async {
+        demProvider?.invalidateSnapshot()
         let resolvedBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
         if let bbox = catalogEntry?.bbox {
             resolvedBBox = (bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon)
@@ -2140,6 +2141,7 @@ private final class TraVerseAppController: ObservableObject {
             if FileManager.default.fileExists(atPath: target.path) {
                 try FileManager.default.removeItem(at: target)
             }
+            demProvider?.invalidateSnapshot()
             if manuallySelectedPackId == packId {
                 setManuallySelectedPackId(nil)
             }
