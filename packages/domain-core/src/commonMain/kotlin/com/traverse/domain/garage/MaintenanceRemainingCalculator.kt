@@ -55,6 +55,8 @@ data class MaintenanceRemainingStatus(
 
 object MaintenanceRemainingCalculator {
     const val MILLIS_PER_DAY: Long = 86_400_000L
+    const val WARNING_WEAR_RATIO: Double = GarageWearHighlightPolicy.WARNING_WEAR_RATIO
+    const val CRITICAL_WEAR_RATIO: Double = GarageWearHighlightPolicy.CRITICAL_WEAR_RATIO
     const val DUE_SOON_MAX_REMAINING_PERCENT: Int = 40
     const val OVERDUE_MAX_REMAINING_PERCENT: Int = 15
 
@@ -155,13 +157,7 @@ object MaintenanceRemainingCalculator {
         }
 
         val remainingPercent = ((1.0 - bindingWearFraction) * 100.0).roundToInt().coerceIn(0, 100)
-        val status = when {
-            remainingPercent <= OVERDUE_MAX_REMAINING_PERCENT || bindingWearFraction >= 1.0 ->
-                MaintenanceResourceStatus.OVERDUE
-            remainingPercent <= DUE_SOON_MAX_REMAINING_PERCENT ->
-                MaintenanceResourceStatus.DUE_SOON
-            else -> MaintenanceResourceStatus.OK
-        }
+        val status = GarageWearHighlightPolicy.toResourceStatus(bindingWearFraction)
 
         return MaintenanceRemainingStatus(
             effectiveDistanceSinceServiceMeters = safeDistanceMeters,
