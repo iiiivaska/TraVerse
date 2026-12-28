@@ -1523,8 +1523,9 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
         self.elevationProfileMeters = elevationProfileMeters.filter(\.isFinite)
     }
 
-    /// Resolves missing `altitudeMeters` across a track in a single pass using at most `maxDemAnchors`
-    /// evenly-spaced DEM anchor samples + linear interpolation between adjacent anchors.
+    /// Resolves missing `altitudeMeters` across a track in a single batched pass using per-segment boundary anchors
+    /// plus distance-spaced interior DEM anchors (`<= maxDemAnchors` for normal tracks, always guaranteeing start/end
+    /// anchors for every segment with missing altitudes) and cumulative-distance linear interpolation between anchors.
     /// Does not mutate the persisted track; returns an ephemeral enriched copy for profile/scrubber computation.
     public static func enrichTrackWithAnchorDemElevations(
         track: PersistedTrack?,
@@ -1540,40 +1541,122 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
             let pointIndex: Int
             let lat: Double
             let lon: Double
+            let cumDistMeters: Double
         }
 
-        var missingRefs: [PointRef] = []
+        struct SegmentMissingGroup {
+            let segmentIndex: Int
+            let refs: [PointRef]
+        }
+
+        var segmentGroups: [SegmentMissingGroup] = []
+        segmentGroups.reserveCapacity(track.segments.count)
+        var totalMissingCount = 0
+
         for (sIdx, segment) in track.segments.enumerated() {
+            var segRefs: [PointRef] = []
+            var cumulativeDistance = 0.0
+            var previousFinitePoint: PersistedTrackPoint?
+
             for (pIdx, pt) in segment.points.enumerated() {
-                if let alt = pt.altitudeMeters, alt.isFinite { continue }
                 guard pt.latDeg.isFinite, pt.lonDeg.isFinite else { continue }
-                missingRefs.append(PointRef(segmentIndex: sIdx, pointIndex: pIdx, lat: pt.latDeg, lon: pt.lonDeg))
+                if let prev = previousFinitePoint {
+                    let step = LiveLocationFixFilter.haversineMeters(
+                        lat1: prev.latDeg, lon1: prev.lonDeg,
+                        lat2: pt.latDeg, lon2: pt.lonDeg
+                    )
+                    if step.isFinite && step > 0.0 {
+                        cumulativeDistance += step
+                    }
+                }
+                previousFinitePoint = pt
+
+                if let alt = pt.altitudeMeters, alt.isFinite { continue }
+                segRefs.append(
+                    PointRef(
+                        segmentIndex: sIdx,
+                        pointIndex: pIdx,
+                        lat: pt.latDeg,
+                        lon: pt.lonDeg,
+                        cumDistMeters: cumulativeDistance
+                    )
+                )
+            }
+            if !segRefs.isEmpty {
+                segmentGroups.append(SegmentMissingGroup(segmentIndex: sIdx, refs: segRefs))
+                totalMissingCount += segRefs.count
             }
         }
-        guard !missingRefs.isEmpty else { return track }
+        guard totalMissingCount > 0 else { return track }
 
         let anchorLimit = max(2, maxDemAnchors)
-        var anchorPositions: [Int] = []
-        if missingRefs.count <= anchorLimit {
-            anchorPositions = Array(0..<missingRefs.count)
-        } else {
-            anchorPositions.reserveCapacity(anchorLimit)
-            let lastPos = missingRefs.count - 1
-            for i in 0..<anchorLimit {
-                let pos = min(max(Int((Double(i) / Double(anchorLimit - 1) * Double(lastPos)).rounded()), 0), lastPos)
-                if anchorPositions.last != pos {
-                    anchorPositions.append(pos)
+        let mandatoryBoundaryCount = segmentGroups.reduce(0) { $0 + min(2, $1.refs.count) }
+        let extraInteriorBudget = max(0, anchorLimit - mandatoryBoundaryCount)
+        let totalInteriorPoints = segmentGroups.reduce(0) { $0 + max(0, $1.refs.count - 2) }
+
+        var selectedLocalPositionsPerGroup: [[Int]] = []
+        selectedLocalPositionsPerGroup.reserveCapacity(segmentGroups.count)
+        var anchorCoords: [(lat: Double, lng: Double)] = []
+        anchorCoords.reserveCapacity(min(totalMissingCount, max(anchorLimit, mandatoryBoundaryCount)))
+        var remainingInteriorBudget = extraInteriorBudget
+        var remainingInteriorPoints = totalInteriorPoints
+
+        for group in segmentGroups {
+            let refs = group.refs
+            let count = refs.count
+            var localPositions: [Int] = []
+            if count <= 2 || totalInteriorPoints <= extraInteriorBudget {
+                localPositions = Array(0..<count)
+            } else {
+                let interiorCount = count - 2
+                let proportional: Int
+                if remainingInteriorBudget > 0 && remainingInteriorPoints > 0 {
+                    proportional = Int((Double(interiorCount) / Double(remainingInteriorPoints) * Double(remainingInteriorBudget)).rounded())
+                } else {
+                    proportional = 0
+                }
+                let segInteriorBudget = min(interiorCount, min(remainingInteriorBudget, max(0, proportional)))
+                remainingInteriorBudget = max(0, remainingInteriorBudget - segInteriorBudget)
+                remainingInteriorPoints = max(0, remainingInteriorPoints - interiorCount)
+
+                localPositions.reserveCapacity(segInteriorBudget + 2)
+                localPositions.append(0)
+                if segInteriorBudget > 0 {
+                    let startDist = refs[0].cumDistMeters
+                    let endDist = refs[count - 1].cumDistMeters
+                    let spanDist = endDist - startDist
+                    if spanDist > 1e-6 {
+                        var cursor = 1
+                        for slot in 1...segInteriorBudget {
+                            let targetDist = startDist + spanDist * (Double(slot) / Double(segInteriorBudget + 1))
+                            while cursor < count - 1 && refs[cursor].cumDistMeters < targetDist {
+                                cursor += 1
+                            }
+                            let chosen = min(max(cursor, 1), count - 2)
+                            if localPositions.last != chosen {
+                                localPositions.append(chosen)
+                            }
+                        }
+                    } else {
+                        for slot in 1...segInteriorBudget {
+                            let pos = min(max(Int((Double(slot) / Double(segInteriorBudget + 1) * Double(count - 1)).rounded()), 1), count - 2)
+                            if localPositions.last != pos {
+                                localPositions.append(pos)
+                            }
+                        }
+                    }
+                }
+                if localPositions.last != count - 1 {
+                    localPositions.append(count - 1)
                 }
             }
-            if anchorPositions.last != lastPos {
-                anchorPositions.append(lastPos)
+            selectedLocalPositionsPerGroup.append(localPositions)
+            for pos in localPositions {
+                let ref = refs[pos]
+                anchorCoords.append((lat: ref.lat, lng: ref.lon))
             }
         }
 
-        let anchorCoords: [(lat: Double, lng: Double)] = anchorPositions.map { pos in
-            let ref = missingRefs[pos]
-            return (lat: ref.lat, lng: ref.lon)
-        }
         let anchorValues: [Double?]
         if let batchResolver = batchElevationResolver {
             let batch = batchResolver(anchorCoords)
@@ -1590,42 +1673,57 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
             return track
         }
 
-        var resolvedMissing = [Double?](repeating: nil, count: missingRefs.count)
-        var validAnchors: [(pos: Int, segIdx: Int, elev: Double)] = []
-        validAnchors.reserveCapacity(anchorPositions.count)
-        for (i, pos) in anchorPositions.enumerated() {
-            if let elev = anchorValues[i], elev.isFinite {
-                resolvedMissing[pos] = elev
-                validAnchors.append((pos: pos, segIdx: missingRefs[pos].segmentIndex, elev: elev))
-            }
-        }
+        var enrichedPointArrays: [[PersistedTrackPoint]] = track.segments.map(\.points)
+        var flatAnchorCursor = 0
 
-        if validAnchors.count >= 2 {
-            for idx in 0..<(validAnchors.count - 1) {
-                let left = validAnchors[idx]
-                let right = validAnchors[idx + 1]
-                guard left.segIdx == right.segIdx, right.pos > left.pos + 1 else { continue }
-                let span = Double(right.pos - left.pos)
-                for p in (left.pos + 1)..<right.pos {
-                    if missingRefs[p].segmentIndex != left.segIdx { continue }
-                    let t = Double(p - left.pos) / span
-                    resolvedMissing[p] = left.elev + (right.elev - left.elev) * t
+        for (groupIdx, group) in segmentGroups.enumerated() {
+            let refs = group.refs
+            let localPositions = selectedLocalPositionsPerGroup[groupIdx]
+            var resolved = [Double?](repeating: nil, count: refs.count)
+            var validAnchors: [(pos: Int, cumDist: Double, elev: Double)] = []
+            validAnchors.reserveCapacity(localPositions.count)
+
+            for pos in localPositions {
+                let value = anchorValues[flatAnchorCursor]
+                flatAnchorCursor += 1
+                if let elev = value, elev.isFinite {
+                    resolved[pos] = elev
+                    validAnchors.append((pos: pos, cumDist: refs[pos].cumDistMeters, elev: elev))
                 }
             }
-        }
 
-        var enrichedPointArrays: [[PersistedTrackPoint]] = track.segments.map(\.points)
-        for (missingIdx, ref) in missingRefs.enumerated() {
-            if let elev = resolvedMissing[missingIdx], elev.isFinite {
-                let orig = enrichedPointArrays[ref.segmentIndex][ref.pointIndex]
-                enrichedPointArrays[ref.segmentIndex][ref.pointIndex] = PersistedTrackPoint(
-                    latDeg: orig.latDeg,
-                    lonDeg: orig.lonDeg,
-                    timestampMs: orig.timestampMs,
-                    altitudeMeters: elev,
-                    horizontalAccuracyMeters: orig.horizontalAccuracyMeters,
-                    speedMps: orig.speedMps
-                )
+            // INVARIANT: Interpolate strictly by cumulative Haversine distance along the segment;
+            // hold `left.elev` on zero-distance stationary clusters so identical coordinates never create fake grade spikes.
+            if validAnchors.count >= 2 {
+                for idx in 0..<(validAnchors.count - 1) {
+                    let left = validAnchors[idx]
+                    let right = validAnchors[idx + 1]
+                    guard right.pos > left.pos + 1 else { continue }
+                    let spanDist = right.cumDist - left.cumDist
+                    for p in (left.pos + 1)..<right.pos {
+                        if spanDist <= 1e-6 {
+                            resolved[p] = left.elev
+                        } else {
+                            let distFromLeft = max(0.0, refs[p].cumDistMeters - left.cumDist)
+                            let t = min(max(distFromLeft / spanDist, 0.0), 1.0)
+                            resolved[p] = left.elev + (right.elev - left.elev) * t
+                        }
+                    }
+                }
+            }
+
+            for (missingIdx, ref) in refs.enumerated() {
+                if let elev = resolved[missingIdx], elev.isFinite {
+                    let orig = enrichedPointArrays[ref.segmentIndex][ref.pointIndex]
+                    enrichedPointArrays[ref.segmentIndex][ref.pointIndex] = PersistedTrackPoint(
+                        latDeg: orig.latDeg,
+                        lonDeg: orig.lonDeg,
+                        timestampMs: orig.timestampMs,
+                        altitudeMeters: elev,
+                        horizontalAccuracyMeters: orig.horizontalAccuracyMeters,
+                        speedMps: orig.speedMps
+                    )
+                }
             }
         }
 

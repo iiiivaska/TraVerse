@@ -1324,4 +1324,148 @@ final class RideDetailPerfAndHkTimeLapseTests: XCTestCase {
         store.setTimeLapseScope(.personalAllSources, reduceMotion: true)
         XCTAssertFalse(store.timeLapse.focusTrackSegments.isEmpty)
     }
+
+    // MARK: - Round 3 QA & Codex Regression Tests (DEF-R3-1 & DEF-R3-2)
+
+    func testAnchorDemEnrichmentInterpolatesByCumulativeDistanceAndStaysFlatAtStationaryCluster() throws {
+        // DEF-R3-1 (Codex discussion_r5071104211): > 128-point track with a 200-point stationary red-light cluster
+        // at (55.7000, 37.6000) followed by a uniform 5% linear climb north for 1,000 m (+50 m elevation).
+        let startLat = 55.7000
+        let lon = 37.6000
+        let metersPerDegLat = 111_320.0
+        let climbMeters = 1_000.0
+        let gradeRatio = 0.05 // 5% constant hill
+
+        var points: [PersistedTrackPoint] = []
+        points.reserveCapacity(400)
+        // 200 stationary points at exact same coordinate (red light / stop)
+        for i in 0..<200 {
+            points.append(
+                PersistedTrackPoint(
+                    latDeg: startLat,
+                    lonDeg: lon,
+                    timestampMs: 1_750_000_000_000 + Int64(i) * 1_000,
+                    altitudeMeters: nil
+                )
+            )
+        }
+        // 200 moving points climbing uniformly 1,000 m north
+        for i in 1...200 {
+            let dist = climbMeters * Double(i) / 200.0
+            let lat = startLat + dist / metersPerDegLat
+            points.append(
+                PersistedTrackPoint(
+                    latDeg: lat,
+                    lonDeg: lon,
+                    timestampMs: 1_750_000_200_000 + Int64(i) * 1_000,
+                    altitudeMeters: nil
+                )
+            )
+        }
+
+        let track = PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: TraVerseUuidV7Generator.generate(),
+            segments: [PersistedTrackSegment(index: 0, points: points)]
+        )
+
+        // Linear terrain DEM: 100 m at startLat, rising at exact 5% grade northwards
+        let terrainDem: @Sendable (Double, Double) -> Double? = { lat, _ in
+            let dist = max(0.0, (lat - startLat) * metersPerDegLat)
+            return 100.0 + dist * gradeRatio
+        }
+
+        let enriched = try XCTUnwrap(
+            RideElevationProfileSnapshot.enrichTrackWithAnchorDemElevations(
+                track: track,
+                elevationResolver: terrainDem,
+                maxDemAnchors: 128
+            )
+        )
+        let enrichedPoints = try XCTUnwrap(enriched.segments.first?.points)
+        XCTAssertEqual(enrichedPoints.count, 400)
+
+        // All 200 stationary points at the stop MUST hold flat 100.0 m (zero drift / fake climb during stop)
+        for i in 0..<200 {
+            let elev = try XCTUnwrap(enrichedPoints[i].altitudeMeters)
+            XCTAssertEqual(elev, 100.0, accuracy: 1e-6, "Stationary point \(i) must hold flat elevation during stop")
+        }
+        // Moving points must track the 5% linear slope smoothly without an index-based grade spike
+        let midElev = try XCTUnwrap(enrichedPoints[300].altitudeMeters) // 500 m along hill -> 125 m
+        XCTAssertEqual(midElev, 125.0, accuracy: 0.5)
+        let endElev = try XCTUnwrap(enrichedPoints[399].altitudeMeters) // 1,000 m along hill -> 150 m
+        XCTAssertEqual(endElev, 150.0, accuracy: 0.2)
+
+        let profile = RideElevationProfileSnapshot.computeFromPreResolvedTrack(enriched)
+        XCTAssertEqual(profile.elevationGainMeters, 50.0, accuracy: 0.5)
+        XCTAssertEqual(profile.maxGradePercent, 5.0, accuracy: 0.25, "Distance-based interpolation must preserve true 5% grade without artificial spike after stop")
+    }
+
+    func testAnchorDemEnrichmentGuaranteesBoundaryAnchorsOnMultiSegmentPausedTrack() throws {
+        // DEF-R3-2 (Codex discussion_r5071104215): 200 short 2-point segments climbing a hill (400 total points > 128).
+        // Every single segment MUST receive both start & end elevations in a single batch call so gain & max grade are accurate.
+        let startLat = 55.7000
+        let lon = 37.6000
+        let metersPerDegLat = 111_320.0
+        let segmentStepMeters = 60.0 // > 50m grade window so each segment yields a real grade reading
+        let gradeRatio = 0.06 // 6% hill
+
+        var segments: [PersistedTrackSegment] = []
+        segments.reserveCapacity(200)
+        for segIdx in 0..<200 {
+            let d0 = Double(segIdx) * 80.0
+            let d1 = d0 + segmentStepMeters
+            let p0 = PersistedTrackPoint(
+                latDeg: startLat + d0 / metersPerDegLat,
+                lonDeg: lon,
+                timestampMs: 1_750_000_000_000 + Int64(segIdx) * 20_000,
+                altitudeMeters: nil
+            )
+            let p1 = PersistedTrackPoint(
+                latDeg: startLat + d1 / metersPerDegLat,
+                lonDeg: lon,
+                timestampMs: 1_750_000_000_000 + Int64(segIdx) * 20_000 + 10_000,
+                altitudeMeters: nil
+            )
+            segments.append(PersistedTrackSegment(index: segIdx, points: [p0, p1]))
+        }
+
+        let track = PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: TraVerseUuidV7Generator.generate(),
+            segments: segments
+        )
+
+        let batchCallCountLock = NSLock()
+        var batchCallCount = 0
+        let batchDem: @Sendable ([(lat: Double, lng: Double)]) -> [Double?] = { pts in
+            batchCallCountLock.withLock { batchCallCount += 1 }
+            return pts.map { pt in
+                let dist = max(0.0, (pt.lat - startLat) * metersPerDegLat)
+                return 100.0 + dist * gradeRatio
+            }
+        }
+
+        let enriched = try XCTUnwrap(
+            RideElevationProfileSnapshot.enrichTrackWithAnchorDemElevations(
+                track: track,
+                elevationResolver: nil,
+                batchElevationResolver: batchDem,
+                maxDemAnchors: 128
+            )
+        )
+
+        XCTAssertEqual(batchCallCountLock.withLock { batchCallCount }, 1, "All segment boundary anchors must resolve in a single batch call")
+        XCTAssertEqual(enriched.segments.count, 200)
+        for seg in enriched.segments {
+            XCTAssertEqual(seg.points.count, 2)
+            XCTAssertNotNil(seg.points[0].altitudeMeters, "Segment \(seg.index) start must have valid DEM elevation")
+            XCTAssertNotNil(seg.points[1].altitudeMeters, "Segment \(seg.index) end must have valid DEM elevation")
+        }
+
+        let profile = RideElevationProfileSnapshot.computeFromPreResolvedTrack(enriched)
+        // 200 segments × 60 m × 6% = 720 m total elevation gain, 6.0% max grade
+        XCTAssertEqual(profile.elevationGainMeters, 720.0, accuracy: 2.0)
+        XCTAssertEqual(profile.maxGradePercent, 6.0, accuracy: 0.2)
+    }
 }
