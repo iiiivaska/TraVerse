@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-kr-karelia",
+  "display_name": "Карелия и Петрозаводск",
+  "epoch_name": "karelia",
+  "wave": 2,
+  "federal_district": "northwestern-fed-district",
+  "bbox": [
+    30.0,
+    60.75,
+    37.0,
+    64.5
+  ],
+  "checkpoints_lat_lon": {
+    "petrozavodsk": [
+      61.7849,
+      34.3469
+    ],
+    "sortavala": [
+      61.7052,
+      30.6908
+    ],
+    "kondopoga": [
+      62.2055,
+      34.2654
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/northwestern-fed-district.poly"
+}

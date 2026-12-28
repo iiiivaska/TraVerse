@@ -1,0 +1,35 @@
+{
+  "pack_id": "ru-oms-tomsk-kemerovo",
+  "display_name": "Омск, Томск и Кузбасс",
+  "epoch_name": "oms-tomsk-kemerovo",
+  "wave": 2,
+  "federal_district": "siberian-fed-district",
+  "bbox": [
+    72.5,
+    53.25,
+    88.5,
+    57.25
+  ],
+  "checkpoints_lat_lon": {
+    "omsk": [
+      54.9885,
+      73.3242
+    ],
+    "tomsk": [
+      56.4846,
+      84.9476
+    ],
+    "kemerovo": [
+      55.3547,
+      86.0873
+    ],
+    "novokuznetsk": [
+      53.7575,
+      87.136
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/siberian-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/siberian-fed-district.poly"
+}

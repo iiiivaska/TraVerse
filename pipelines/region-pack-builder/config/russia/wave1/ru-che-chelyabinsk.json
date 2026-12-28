@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-che-chelyabinsk",
+  "display_name": "Челябинская область",
+  "epoch_name": "chelyabinsk",
+  "wave": 1,
+  "federal_district": "ural-fed-district",
+  "bbox": [
+    59.0,
+    53.5,
+    62.5,
+    56.25
+  ],
+  "checkpoints_lat_lon": {
+    "chelyabinsk": [
+      55.1644,
+      61.4368
+    ],
+    "miass": [
+      55.045,
+      60.1083
+    ],
+    "zlatoust": [
+      55.1711,
+      59.6508
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/ural-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

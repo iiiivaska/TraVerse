@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-sve-yekaterinburg",
+  "display_name": "Екатеринбург и Свердловская",
+  "epoch_name": "yekaterinburg",
+  "wave": 1,
+  "federal_district": "ural-fed-district",
+  "bbox": [
+    58.5,
+    56.0,
+    62.5,
+    58.25
+  ],
+  "checkpoints_lat_lon": {
+    "yekaterinburg": [
+      56.8389,
+      60.6057
+    ],
+    "nizhny_tagil": [
+      57.9194,
+      59.965
+    ],
+    "kamensk_uralsky": [
+      56.4149,
+      61.9189
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/ural-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-nvs-novosibirsk",
+  "display_name": "Новосибирск и область",
+  "epoch_name": "novosibirsk",
+  "wave": 1,
+  "federal_district": "siberian-fed-district",
+  "bbox": [
+    81.5,
+    54.25,
+    84.75,
+    55.75
+  ],
+  "checkpoints_lat_lon": {
+    "novosibirsk": [
+      55.0084,
+      82.9357
+    ],
+    "akademgorodok": [
+      54.8435,
+      83.1066
+    ],
+    "berdsk": [
+      54.7582,
+      83.1072
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/siberian-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

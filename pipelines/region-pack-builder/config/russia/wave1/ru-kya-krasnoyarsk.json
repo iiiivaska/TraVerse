@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-kya-krasnoyarsk",
+  "display_name": "Красноярск и окрестности",
+  "epoch_name": "krasnoyarsk",
+  "wave": 1,
+  "federal_district": "siberian-fed-district",
+  "bbox": [
+    91.75,
+    55.5,
+    94.25,
+    56.75
+  ],
+  "checkpoints_lat_lon": {
+    "krasnoyarsk": [
+      56.0153,
+      92.8932
+    ],
+    "divnogorsk": [
+      55.9592,
+      92.3767
+    ],
+    "zheleznogorsk": [
+      56.2531,
+      93.5325
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/siberian-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

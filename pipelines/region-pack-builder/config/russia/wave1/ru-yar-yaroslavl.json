@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-yar-yaroslavl",
+  "display_name": "Ярославль и Золотое кольцо",
+  "epoch_name": "yaroslavl",
+  "wave": 1,
+  "federal_district": "central-fed-district",
+  "bbox": [
+    38.5,
+    56.5,
+    42.25,
+    58.5
+  ],
+  "checkpoints_lat_lon": {
+    "yaroslavl": [
+      57.6261,
+      39.8845
+    ],
+    "rostov_veliky": [
+      57.1862,
+      39.4141
+    ],
+    "rybinsk": [
+      58.0484,
+      38.8583
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

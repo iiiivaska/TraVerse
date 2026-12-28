@@ -290,10 +290,15 @@ class TestSaintPetersburgConfigAndWorkflow(unittest.TestCase):
         wf_path = _REPO_ROOT / ".github/workflows/region-pack-publish-r2.yml"
         doc = _load_yaml(wf_path)
         on_block = doc.get("on") or doc.get(True) or doc.get("true")
-        options = on_block["workflow_dispatch"]["inputs"]["config_file"]["options"]
-        self.assertIn("pipelines/region-pack-builder/config/moscow.json", options)
-        self.assertIn("pipelines/region-pack-builder/config/moscow-center.json", options)
-        self.assertIn("pipelines/region-pack-builder/config/saint-petersburg.json", options)
+        cfg_input = on_block["workflow_dispatch"]["inputs"]["config_file"]
+        self.assertEqual(cfg_input["type"], "string")
+        self.assertEqual(cfg_input["default"], "pipelines/region-pack-builder/config/moscow.json")
+        for rel in (
+            "pipelines/region-pack-builder/config/moscow.json",
+            "pipelines/region-pack-builder/config/moscow-center.json",
+            "pipelines/region-pack-builder/config/saint-petersburg.json",
+        ):
+            self.assertTrue((_REPO_ROOT / rel).is_file())
 
         self.assertEqual(doc["concurrency"]["group"], "region-pack-publish-r2")
         self.assertIs(doc["concurrency"]["cancel-in-progress"], False)

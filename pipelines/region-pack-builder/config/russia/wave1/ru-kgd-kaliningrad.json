@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-kgd-kaliningrad",
+  "display_name": "Калининградская область",
+  "epoch_name": "kaliningrad",
+  "wave": 1,
+  "federal_district": "kaliningrad",
+  "bbox": [
+    19.6,
+    54.32,
+    22.89,
+    55.3
+  ],
+  "checkpoints_lat_lon": {
+    "kaliningrad": [
+      54.7104,
+      20.4522
+    ],
+    "zelenogradsk": [
+      54.9589,
+      20.4765
+    ],
+    "svetlogorsk": [
+      54.9403,
+      20.1553
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/kaliningrad-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/kaliningrad.poly"
+}

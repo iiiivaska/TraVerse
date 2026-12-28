@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-ore-orenburg",
+  "display_name": "Оренбург и Орск",
+  "epoch_name": "orenburg",
+  "wave": 2,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    53.0,
+    50.75,
+    59.5,
+    53.5
+  ],
+  "checkpoints_lat_lon": {
+    "orenburg": [
+      51.7682,
+      55.097
+    ],
+    "orsk": [
+      51.2294,
+      58.5625
+    ],
+    "novotroitsk": [
+      51.1981,
+      58.3278
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/volga-fed-district.poly"
+}

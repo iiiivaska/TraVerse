@@ -1,0 +1,35 @@
+{
+  "pack_id": "ru-kda-krasnodar-sochi",
+  "display_name": "Краснодарский край и Сочи",
+  "epoch_name": "krasnodar-sochi",
+  "wave": 1,
+  "federal_district": "south-fed-district",
+  "bbox": [
+    36.65,
+    43.38,
+    41.5,
+    46.75
+  ],
+  "checkpoints_lat_lon": {
+    "krasnodar": [
+      45.0355,
+      38.9753
+    ],
+    "sochi_adler": [
+      43.428,
+      39.92
+    ],
+    "novorossiysk": [
+      44.7239,
+      37.7689
+    ],
+    "taman": [
+      45.215,
+      36.69
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/south-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/south-fed-district.poly"
+}

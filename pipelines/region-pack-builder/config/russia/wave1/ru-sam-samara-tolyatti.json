@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-sam-samara-tolyatti",
+  "display_name": "Самара и Тольятти",
+  "epoch_name": "samara-tolyatti",
+  "wave": 1,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    48.5,
+    52.75,
+    51.25,
+    54.0
+  ],
+  "checkpoints_lat_lon": {
+    "samara": [
+      53.1959,
+      50.1002
+    ],
+    "tolyatti": [
+      53.5078,
+      49.4204
+    ],
+    "zhigulevsk": [
+      53.3979,
+      49.4981
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

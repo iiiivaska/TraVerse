@@ -16,6 +16,16 @@ Deterministic offline build pipeline (Cloudflare R2 artifact generator per `ADR-
 - `config/moscow.json` — Full Moscow (MKAD, `ru-mow-moscow`, `6/6` Valhalla L2 tiles, single-tile SRTM `N55E037`).
 - `config/moscow-center.json` — Compact Moscow Center CI/dev fixture config (`ru-mow-moscow-center`, `2/2` Valhalla L2 tiles).
 - `config/saint-petersburg.json` — Full Saint Petersburg KAD ring (`ru-spe-saint-petersburg`, `bbox: [29.62, 59.78, 30.63, 60.13]`, `10/10` Valhalla L2 tiles `863398..863402, 864838..864842`, Geofabrik `northwestern-fed-district-latest.osm.pbf`, and 4-tile AWS Skadi SRTM DEM mosaic `N59E029`, `N59E030`, `N60E029`, `N60E030`).
+- `config/forbidden_post2014_territories.geojson` — canonical zero-leak pre-2014 Russia border exclusion polygons (Crimea, Sevastopol, Donetsk, Luhansk, Zaporizhzhia, Kherson, Abkhazia, South Ossetia, plus adjacent Kharkiv and Sumy border guards).
+- `config/russia/wave1/*.json` (`21` packs) and `config/russia/wave2/*.json` (`19` packs) — complete 40-pack pre-2014 Russia regional matrix across all 8 pre-2014 Geofabrik Federal Districts (`poly_url` enabled on all border packs).
+
+## Pre-2014 Border Hygiene, `.poly` Clipping & Local Planetiler
+
+- **Strict source allowlist**: `region_pack_builder/pre2014_borders.py` hard-rejects `russia-latest.osm.pbf` and any `crimean-fed-district*` URL. Only the 8 pre-2014 Geofabrik Federal Districts (+ `kaliningrad` + BBBike `Moscow`) are allowed for `ru-*` packs.
+- **Osmosis `.poly` clipping**: configs with `poly_url` (cached in `<cache>/polys/`) or `poly_file` intersect `bbox` with the polygon via `shapely.prepared.prep`, clipping both `clip_roads()` (all way nodes strictly inside polygon) and `graph_cells()`.
+- **Local Planetiler basemap**: pass `--basemap-source planetiler` (auto-discovers JDK 21 including `~/.cache/traverse/tooling/jdk-21` and `/opt/homebrew/opt/openjdk@21`, plus `~/.cache/traverse-pack-builder/bin/planetiler.jar`) to generate `z0..z14` OpenMapTiles `basemap.pmtiles` locally with `--polygon=<clip.poly>` and strip the 6 excluded layers (`poi`, `housenumber`, `boundary`, `aeroway`, `aerodrome_label`, `mountain_peak`).
+- **Post-build border gate**: run `python3 pipelines/region-pack-builder/verify_pre2014_borders.py --packs-dir <dir>` or `cli.py validate --pack-dir <dir> --strict-pre2014` to enforce `0` H3 hexes, `0` routing edges/tiles, and `0` `place` labels inside forbidden territories.
+- **R2 storage savings**: pass `--skip-routing-zst` to `cli.py publish-r2` to omit uploading unused `routing.tar.zst` (~20% R2 savings).
 
 ## CLI Usage (Python 3.9+ stdlib)
 

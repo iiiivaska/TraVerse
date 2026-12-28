@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-klu-tula-ryazan",
+  "display_name": "Тула, Калуга и Рязань",
+  "epoch_name": "klu-tula-ryazan",
+  "wave": 2,
+  "federal_district": "central-fed-district",
+  "bbox": [
+    35.25,
+    53.25,
+    41.25,
+    55.25
+  ],
+  "checkpoints_lat_lon": {
+    "tula": [
+      54.1931,
+      37.6173
+    ],
+    "kaluga": [
+      54.5138,
+      36.2612
+    ],
+    "ryazan": [
+      54.6292,
+      39.7364
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

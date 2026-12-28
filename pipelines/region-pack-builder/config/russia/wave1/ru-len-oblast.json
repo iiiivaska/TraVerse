@@ -1,0 +1,35 @@
+{
+  "pack_id": "ru-len-oblast",
+  "display_name": "Ленинградская область",
+  "epoch_name": "len-oblast",
+  "wave": 1,
+  "federal_district": "northwestern-fed-district",
+  "bbox": [
+    27.75,
+    58.4,
+    35.75,
+    61.3
+  ],
+  "checkpoints_lat_lon": {
+    "vyborg": [
+      60.7105,
+      28.7498
+    ],
+    "gatchina": [
+      59.5652,
+      30.1282
+    ],
+    "priozersk": [
+      61.0389,
+      30.1292
+    ],
+    "tikhvin": [
+      59.6442,
+      33.5425
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/northwestern-fed-district.poly"
+}

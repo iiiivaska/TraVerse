@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-lip-tambov",
+  "display_name": "Липецк и Тамбов",
+  "epoch_name": "lip-tambov",
+  "wave": 2,
+  "federal_district": "central-fed-district",
+  "bbox": [
+    38.0,
+    51.75,
+    42.5,
+    53.75
+  ],
+  "checkpoints_lat_lon": {
+    "lipetsk": [
+      52.6088,
+      39.5992
+    ],
+    "tambov": [
+      52.7212,
+      41.4523
+    ],
+    "yelets": [
+      52.6238,
+      38.5018
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

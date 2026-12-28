@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-khm-yugra-kurgan",
+  "display_name": "Курган, Сургут и ХМАО",
+  "epoch_name": "khm-yugra-kurgan",
+  "wave": 2,
+  "federal_district": "ural-fed-district",
+  "bbox": [
+    62.5,
+    54.5,
+    77.5,
+    62.5
+  ],
+  "checkpoints_lat_lon": {
+    "kurgan": [
+      55.441,
+      65.3411
+    ],
+    "surgut": [
+      61.254,
+      73.3962
+    ],
+    "khanty_mansiysk": [
+      61.0032,
+      69.0189
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/ural-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/ural-fed-district.poly"
+}

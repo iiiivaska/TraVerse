@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-ast-kalmykia",
+  "display_name": "Астрахань и Элиста",
+  "epoch_name": "ast-kalmykia",
+  "wave": 2,
+  "federal_district": "south-fed-district",
+  "bbox": [
+    43.75,
+    45.25,
+    49.25,
+    48.5
+  ],
+  "checkpoints_lat_lon": {
+    "astrakhan": [
+      46.3497,
+      48.0408
+    ],
+    "elista": [
+      46.3078,
+      44.2558
+    ],
+    "akhtubinsk": [
+      48.2789,
+      46.1714
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/south-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/south-fed-district.poly"
+}

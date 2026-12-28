@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-ta-kazan",
+  "display_name": "Казань и Татарстан",
+  "epoch_name": "kazan",
+  "wave": 1,
+  "federal_district": "volga-fed-district",
+  "bbox": [
+    48.25,
+    54.75,
+    53.5,
+    56.5
+  ],
+  "checkpoints_lat_lon": {
+    "kazan_kremlin": [
+      55.7989,
+      49.1052
+    ],
+    "naberezhnye_chelny": [
+      55.7436,
+      52.3958
+    ],
+    "almetyevsk": [
+      54.9014,
+      52.2971
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/volga-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

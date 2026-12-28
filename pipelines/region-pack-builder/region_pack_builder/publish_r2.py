@@ -283,6 +283,7 @@ def publish_region_packs_to_r2(
     catalog_ttl_seconds: int = DEFAULT_CATALOG_TTL_SECONDS,
     merge_remote_catalog_url: str | None = None,
     remote_catalog_fetcher: Callable[[str], Mapping[str, Any]] | None = None,
+    skip_routing_zst: bool = False,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     if isinstance(catalog_ttl_seconds, bool) or catalog_ttl_seconds < 0:
@@ -345,6 +346,8 @@ def publish_region_packs_to_r2(
             resolved_pack_dir = pack_dir.resolve()
             seen_filenames: set[str] = set()
             for art_key_name, art_meta in sorted(artifacts_map.items(), key=lambda kv: str(kv[1].get("filename", ""))):
+                if skip_routing_zst and art_key_name == "routing_tar_zst":
+                    continue
                 if not isinstance(art_meta, Mapping):
                     raise R2PublishError(f"Invalid artifact metadata for '{art_key_name}'")
                 raw_filename = art_meta.get("filename")
@@ -427,6 +430,7 @@ def publish_region_packs_to_r2(
             return {
                 "status": "DRY_RUN",
                 "dry_run": True,
+                "skip_routing_zst": skip_routing_zst,
                 "bucket": resolved_bucket,
                 "pack_count": len(catalog_dict["packs"]),
                 "local_pack_count": len(entries_with_dirs),
@@ -469,6 +473,7 @@ def publish_region_packs_to_r2(
         return {
             "status": "PUBLISHED",
             "dry_run": False,
+            "skip_routing_zst": skip_routing_zst,
             "bucket": resolved_bucket,
             "pack_count": len(catalog_dict["packs"]),
             "local_pack_count": len(entries_with_dirs),

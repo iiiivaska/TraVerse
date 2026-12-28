@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-tyu-tyumen",
+  "display_name": "Тюмень и окрестности",
+  "epoch_name": "tyumen",
+  "wave": 1,
+  "federal_district": "ural-fed-district",
+  "bbox": [
+    64.5,
+    56.5,
+    68.5,
+    58.25
+  ],
+  "checkpoints_lat_lon": {
+    "tyumen": [
+      57.1522,
+      65.5272
+    ],
+    "tobolsk": [
+      58.1981,
+      68.2546
+    ],
+    "yalutorovsk": [
+      56.6537,
+      66.3006
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/ural-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

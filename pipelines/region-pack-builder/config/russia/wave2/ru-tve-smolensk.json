@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-tve-smolensk",
+  "display_name": "Тверь и Смоленск",
+  "epoch_name": "tve-smolensk",
+  "wave": 2,
+  "federal_district": "central-fed-district",
+  "bbox": [
+    31.25,
+    54.0,
+    37.25,
+    57.75
+  ],
+  "checkpoints_lat_lon": {
+    "tver": [
+      56.8587,
+      35.9176
+    ],
+    "smolensk": [
+      54.7818,
+      32.0401
+    ],
+    "rzhev": [
+      56.2624,
+      34.3275
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/central-fed-district.poly"
+}

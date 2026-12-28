@@ -1,0 +1,30 @@
+{
+  "pack_id": "ru-ark-vologda-komi",
+  "display_name": "Архангельск, Вологда и Коми",
+  "epoch_name": "ark-vologda-komi",
+  "wave": 2,
+  "federal_district": "northwestern-fed-district",
+  "bbox": [
+    37.5,
+    59.0,
+    51.5,
+    64.75
+  ],
+  "checkpoints_lat_lon": {
+    "arkhangelsk": [
+      64.5399,
+      40.5158
+    ],
+    "vologda": [
+      59.2205,
+      39.8915
+    ],
+    "syktyvkar": [
+      61.6688,
+      50.8364
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

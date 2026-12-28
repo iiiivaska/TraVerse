@@ -1,0 +1,31 @@
+{
+  "pack_id": "ru-vor-voronezh",
+  "display_name": "Воронежская область",
+  "epoch_name": "voronezh",
+  "wave": 1,
+  "federal_district": "central-fed-district",
+  "bbox": [
+    38.1,
+    49.55,
+    42.5,
+    52.1
+  ],
+  "checkpoints_lat_lon": {
+    "voronezh": [
+      51.6608,
+      39.2003
+    ],
+    "liski": [
+      50.984,
+      39.5154
+    ],
+    "borisoglebsk": [
+      51.3672,
+      42.0846
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/central-fed-district.poly"
+}

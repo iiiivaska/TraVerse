@@ -24,6 +24,11 @@ from region_pack_builder.epoch import (
 from region_pack_builder.hex_index import HexIndexError
 from region_pack_builder.manifest import ManifestError, validate_region_pack, verify_epoch_packs
 from region_pack_builder.pipeline import build_region_pack, build_synthetic_region_pack
+from region_pack_builder.pre2014_borders import (
+    DEFAULT_FORBIDDEN_GEOJSON_PATH,
+    Pre2014BorderError,
+    verify_pack_pre2014_borders,
+)
 from region_pack_builder.publish_r2 import (
     DEFAULT_CATALOG_TTL_SECONDS,
     R2ConfigError,
@@ -60,6 +65,21 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_val = sub.add_parser("validate", help="Validate a single Region Pack directory")
     p_val.add_argument("--pack-dir", required=True, help="Region Pack directory containing manifest.json")
+    p_val.add_argument(
+        "--strict-pre2014",
+        action="store_true",
+        help="Also enforce the zero-leak pre-2014 Russia border gate across hexes, routing, and basemap places",
+    )
+    p_val.add_argument(
+        "--forbidden-geojson",
+        default=str(DEFAULT_FORBIDDEN_GEOJSON_PATH),
+        help="Optional override path to forbidden_post2014_territories.geojson",
+    )
+    p_val.add_argument(
+        "--roads-pbf",
+        default=None,
+        help="Optional intermediate clipped roads.osm.pbf to inspect under --strict-pre2014",
+    )
 
     p_epoch = sub.add_parser("verify-epoch", help="Cross-verify 2+ Region Packs for unified epoch & shared L0/L1 SHA-256")
     p_epoch.add_argument("--pack-dirs", nargs="+", required=True, help="Two or more Region Pack directories")
@@ -113,6 +133,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--merge-remote-catalog-url",
         default=None,
         help="Optional remote catalog.json URL whose non-overlapping packs are validated and preserved",
+    )
+    p_pub.add_argument(
+        "--skip-routing-zst",
+        action="store_true",
+        help="Skip uploading routing.tar.zst (~20% R2 storage savings; clients download routing.tar)",
     )
     p_pub.add_argument("--dry-run", action="store_true", help="Validate and print ordered upload plan without network calls")
 
@@ -170,9 +195,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "validate":
-            report = validate_region_pack(Path(args.pack_dir))
+            pack_dir = Path(args.pack_dir)
+            report = validate_region_pack(pack_dir)
             printable = {k: v for k, v in report.items() if k != "manifest"}
-            sys.stdout.write(json.dumps(printable, indent=2, sort_keys=True) + "\n")
+            if args.strict_pre2014:
+                border_report = verify_pack_pre2014_borders(
+                    pack_dir,
+                    forbidden_geojson=Path(args.forbidden_geojson),
+                    roads_pbf=Path(args.roads_pbf) if args.roads_pbf else None,
+                )
+                printable["pre2014_borders"] = border_report
+                if border_report["total_violations"] > 0:
+                    sys.stdout.write(json.dumps(printable, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+                    raise Pre2014BorderError(
+                        f"Pre-2014 border gate failed for {border_report['pack_id']!r}: "
+                        f"{border_report['total_violations']} violation(s)"
+                    )
+            sys.stdout.write(json.dumps(printable, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
             return 0
 
         if args.command == "verify-epoch":
@@ -229,6 +268,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 generated_at=args.generated_at,
                 catalog_ttl_seconds=args.catalog_ttl,
                 merge_remote_catalog_url=args.merge_remote_catalog_url,
+                skip_routing_zst=args.skip_routing_zst,
             )
             sys.stdout.write(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
             return 0
@@ -242,6 +282,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         HexIndexError,
         ManifestError,
         CatalogError,
+        Pre2014BorderError,
         R2ConfigError,
         R2PublishError,
         ValueError,
