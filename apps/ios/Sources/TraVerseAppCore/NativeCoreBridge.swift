@@ -866,6 +866,179 @@ public final class NativeFogUnionSession: @unchecked Sendable {
     }
 }
 
+public enum NativeWorldTileStatus: Int32, Equatable, Sendable {
+    case ok = 0
+    case notFound = 1
+    case invalidArg = 2
+    case ioError = 3
+    case corrupt = 4
+    case outOfMemory = 5
+}
+
+public struct NativeWorldPackEntry: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let packId: String
+    public let basemapPmtilesPath: String
+    public let minLon: Double
+    public let minLat: Double
+    public let maxLon: Double
+    public let maxLat: Double
+    public let priorityRank: UInt32
+    public let isClippedPoly: Bool
+    public let isWorldBase: Bool
+
+    public init(
+        packId: String,
+        basemapPmtilesPath: String,
+        minLon: Double,
+        minLat: Double,
+        maxLon: Double,
+        maxLat: Double,
+        priorityRank: UInt32 = 0,
+        isClippedPoly: Bool = false,
+        isWorldBase: Bool = false
+    ) {
+        self.packId = packId
+        self.basemapPmtilesPath = basemapPmtilesPath
+        self.minLon = minLon
+        self.minLat = minLat
+        self.maxLon = maxLon
+        self.maxLat = maxLat
+        self.priorityRank = priorityRank
+        self.isClippedPoly = isClippedPoly
+        self.isWorldBase = isWorldBase
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact filesystem paths and geographic bboxes from logs.
+    public var description: String {
+        "NativeWorldPackEntry(packId=\(packId), priority=\(priorityRank), clipped=\(isClippedPoly), worldBase=\(isWorldBase))"
+    }
+    public var debugDescription: String { description }
+}
+
+public struct NativeWorldTileResult: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let status: NativeWorldTileStatus
+    public let data: Data?
+    public let generation: UInt64
+    public let isGzipped: Bool
+    public let wasMerged: Bool
+    public let sourcePackCount: UInt16
+
+    public init(
+        status: NativeWorldTileStatus,
+        data: Data? = nil,
+        generation: UInt64 = 0,
+        isGzipped: Bool = false,
+        wasMerged: Bool = false,
+        sourcePackCount: UInt16 = 0
+    ) {
+        self.status = status
+        self.data = data
+        self.generation = generation
+        self.isGzipped = isGzipped
+        self.wasMerged = wasMerged
+        self.sourcePackCount = sourcePackCount
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never dump raw tile payloads into logs.
+    public var description: String {
+        "NativeWorldTileResult(status=\(status), bytes=\(data?.count ?? 0), gen=\(generation), gzip=\(isGzipped), merged=\(wasMerged), packs=\(sourcePackCount))"
+    }
+    public var debugDescription: String { description }
+}
+
+internal enum WorldTileRouterLP64Layout {
+    // tv_world_pack_entry_t (56 bytes, alignment 8):
+    //   +0 pack_id, +8 basemap_pmtiles_path, +16 min_lon, +24 min_lat,
+    //   +32 max_lon, +40 max_lat, +48 priority_rank, +52 is_clipped_poly,
+    //   +53 is_world_base, +54 reserved[2]
+    static let packEntrySize = 56
+    static let packEntryAlignment = 8
+    static let packIdOffset = 0
+    static let pathOffset = 8
+    static let minLonOffset = 16
+    static let minLatOffset = 24
+    static let maxLonOffset = 32
+    static let maxLatOffset = 40
+    static let priorityRankOffset = 48
+    static let isClippedPolyOffset = 52
+    static let isWorldBaseOffset = 53
+
+    // tv_world_tile_result_t (32 bytes, alignment 8):
+    //   +0 data, +8 len, +16 generation, +24 is_gzipped, +25 was_merged,
+    //   +26 source_pack_count, +28 reserved
+    static let tileResultSize = 32
+    static let tileResultAlignment = 8
+    static let resultDataOffset = 0
+    static let resultLenOffset = 8
+    static let resultGenerationOffset = 16
+    static let resultIsGzippedOffset = 24
+    static let resultWasMergedOffset = 25
+    static let resultSourcePackCountOffset = 26
+}
+
+internal final class WorldTileRouterHandleBox: @unchecked Sendable {
+    let id: UInt64
+    let rwLock: UnsafeMutablePointer<pthread_rwlock_t>
+    var rawHandle: OpaquePointer?
+
+    init(id: UInt64, rawHandle: OpaquePointer) {
+        self.id = id
+        self.rawHandle = rawHandle
+        let ptr = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
+        pthread_rwlock_init(ptr, nil)
+        self.rwLock = ptr
+    }
+
+    deinit {
+        pthread_rwlock_destroy(rwLock)
+        rwLock.deallocate()
+    }
+}
+
+public final class NativeWorldTileRouterSession: @unchecked Sendable {
+    private let bridge: DlopenNativeCoreBridge
+    private let box: WorldTileRouterHandleBox
+
+    internal init(bridge: DlopenNativeCoreBridge, box: WorldTileRouterHandleBox) {
+        self.bridge = bridge
+        self.box = box
+    }
+
+    deinit {
+        close()
+    }
+
+    public var isClosed: Bool {
+        pthread_rwlock_rdlock(box.rwLock)
+        defer { pthread_rwlock_unlock(box.rwLock) }
+        return box.rawHandle == nil
+    }
+
+    public func setPacks(_ packs: [NativeWorldPackEntry]) throws -> UInt64 {
+        try bridge.worldTileRouterSetPacks(box: box, packs: packs)
+    }
+
+    public func getTile(z: UInt8, x: UInt32, y: UInt32) throws -> NativeWorldTileResult {
+        try bridge.worldTileRouterGetTile(box: box, z: z, x: x, y: y)
+    }
+
+    public func generation() throws -> UInt64 {
+        try bridge.worldTileRouterGeneration(box: box)
+    }
+
+    public func openFdCount() throws -> UInt32 {
+        try bridge.worldTileRouterOpenFdCount(box: box)
+    }
+
+    public func maxOpenFiles() throws -> UInt32 {
+        try bridge.worldTileRouterMaxOpenFiles(box: box)
+    }
+
+    public func close() {
+        bridge.worldTileRouterClose(box: box)
+    }
+}
+
 internal struct RoutingActorCacheKey: Equatable, Hashable, Sendable {
     let packDirectoryPath: String
     let routingTarPath: String
@@ -1013,6 +1186,7 @@ public protocol NativeCoreBridging: Sendable {
         samples: [NativeDemSample],
         options: NativeDemReliefV2Options
     ) throws -> NativeDemReliefV2Output
+    func makeWorldTileRouter(maxOpenFiles: UInt32) throws -> NativeWorldTileRouterSession
     func close()
 }
 
@@ -1134,6 +1308,9 @@ public extension NativeCoreBridging {
     ) throws -> NativeDemReliefV2Output {
         throw NativeCoreBridgeError.unavailable
     }
+    func makeWorldTileRouter(maxOpenFiles: UInt32 = 16) throws -> NativeWorldTileRouterSession {
+        throw NativeCoreBridgeError.unavailable
+    }
 }
 
 public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendable {
@@ -1147,6 +1324,9 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     private let activeFogBoxesLock = NSLock()
     private var nextFogBoxId: UInt64 = 1
     private var activeFogBoxes: [UInt64: FogUnionHandleBox] = [:]
+    private let activeWorldRouterBoxesLock = NSLock()
+    private var nextWorldRouterBoxId: UInt64 = 1
+    private var activeWorldRouterBoxes: [UInt64: WorldTileRouterHandleBox] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
     internal var allowRouteV2Symbol: Bool = true
     internal var allowRouteV3Symbol: Bool = true
@@ -2796,10 +2976,238 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         )
     }
 
+    public func makeWorldTileRouter(maxOpenFiles: UInt32 = 16) throws -> NativeWorldTileRouterSession {
+        typealias CreateFn = @convention(c) (UInt32) -> OpaquePointer?
+        return try withLibrary { lib in
+            let createFn = try symbol(lib, "tv_world_tile_router_create", as: CreateFn.self)
+            guard let raw = createFn(maxOpenFiles) else {
+                throw NativeCoreBridgeError.nativeStatus(NativeWorldTileStatus.outOfMemory.rawValue)
+            }
+            activeWorldRouterBoxesLock.lock()
+            let id = nextWorldRouterBoxId
+            nextWorldRouterBoxId &+= 1
+            let box = WorldTileRouterHandleBox(id: id, rawHandle: raw)
+            activeWorldRouterBoxes[id] = box
+            activeWorldRouterBoxesLock.unlock()
+            return NativeWorldTileRouterSession(bridge: self, box: box)
+        }
+    }
+
+    internal func worldTileRouterSetPacks(
+        box: WorldTileRouterHandleBox,
+        packs: [NativeWorldPackEntry]
+    ) throws -> UInt64 {
+        guard packs.count <= 256 else {
+            throw NativeCoreBridgeError.nativeStatus(NativeWorldTileStatus.invalidArg.rawValue)
+        }
+        typealias SetPacksFn = @convention(c) (
+            OpaquePointer?,
+            UnsafeRawPointer?,
+            Int,
+            UnsafeMutablePointer<UInt64>?
+        ) -> Int32
+
+        return try withLibrary { lib in
+            let setPacksFn = try symbol(lib, "tv_world_tile_router_set_packs", as: SetPacksFn.self)
+
+            // Allocate null-terminated C strings and LP64 packed tv_world_pack_entry_t array.
+            var allocatedStrings: [UnsafeMutablePointer<CChar>] = []
+            allocatedStrings.reserveCapacity(packs.count * 2)
+            defer {
+                for ptr in allocatedStrings {
+                    free(ptr)
+                }
+            }
+
+            let byteCount = max(1, packs.count) * WorldTileRouterLP64Layout.packEntrySize
+            let entriesRaw = UnsafeMutableRawBufferPointer.allocate(
+                byteCount: byteCount,
+                alignment: WorldTileRouterLP64Layout.packEntryAlignment
+            )
+            defer { entriesRaw.deallocate() }
+            if let base = entriesRaw.baseAddress {
+                memset(base, 0, byteCount)
+            }
+
+            for (idx, pack) in packs.enumerated() {
+                guard let idC = strdup(pack.packId), let pathC = strdup(pack.basemapPmtilesPath) else {
+                    throw NativeCoreBridgeError.nativeStatus(NativeWorldTileStatus.outOfMemory.rawValue)
+                }
+                allocatedStrings.append(idC)
+                allocatedStrings.append(pathC)
+
+                let baseOff = idx * WorldTileRouterLP64Layout.packEntrySize
+                entriesRaw.storeBytes(of: UnsafePointer<CChar>(idC), toByteOffset: baseOff + WorldTileRouterLP64Layout.packIdOffset, as: UnsafePointer<CChar>.self)
+                entriesRaw.storeBytes(of: UnsafePointer<CChar>(pathC), toByteOffset: baseOff + WorldTileRouterLP64Layout.pathOffset, as: UnsafePointer<CChar>.self)
+                entriesRaw.storeBytes(of: pack.minLon, toByteOffset: baseOff + WorldTileRouterLP64Layout.minLonOffset, as: Double.self)
+                entriesRaw.storeBytes(of: pack.minLat, toByteOffset: baseOff + WorldTileRouterLP64Layout.minLatOffset, as: Double.self)
+                entriesRaw.storeBytes(of: pack.maxLon, toByteOffset: baseOff + WorldTileRouterLP64Layout.maxLonOffset, as: Double.self)
+                entriesRaw.storeBytes(of: pack.maxLat, toByteOffset: baseOff + WorldTileRouterLP64Layout.maxLatOffset, as: Double.self)
+                entriesRaw.storeBytes(of: pack.priorityRank, toByteOffset: baseOff + WorldTileRouterLP64Layout.priorityRankOffset, as: UInt32.self)
+                entriesRaw.storeBytes(of: pack.isClippedPoly ? UInt8(1) : UInt8(0), toByteOffset: baseOff + WorldTileRouterLP64Layout.isClippedPolyOffset, as: UInt8.self)
+                entriesRaw.storeBytes(of: pack.isWorldBase ? UInt8(1) : UInt8(0), toByteOffset: baseOff + WorldTileRouterLP64Layout.isWorldBaseOffset, as: UInt8.self)
+            }
+
+            pthread_rwlock_rdlock(box.rwLock)
+            defer { pthread_rwlock_unlock(box.rwLock) }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            var generation: UInt64 = 0
+            let status = setPacksFn(raw, packs.isEmpty ? nil : entriesRaw.baseAddress, packs.count, &generation)
+            try check(status)
+            return generation
+        }
+    }
+
+    internal func worldTileRouterGetTile(
+        box: WorldTileRouterHandleBox,
+        z: UInt8,
+        x: UInt32,
+        y: UInt32
+    ) throws -> NativeWorldTileResult {
+        typealias GetTileFn = @convention(c) (
+            OpaquePointer?,
+            UInt8,
+            UInt32,
+            UInt32,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+        typealias ResultDestroyFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+
+        return try withLibrary { lib in
+            let getTileFn = try symbol(lib, "tv_world_tile_router_get_tile", as: GetTileFn.self)
+            let resultDestroyFn = try symbol(lib, "tv_world_tile_result_destroy", as: ResultDestroyFn.self)
+
+            let resRaw = UnsafeMutableRawBufferPointer.allocate(
+                byteCount: WorldTileRouterLP64Layout.tileResultSize,
+                alignment: WorldTileRouterLP64Layout.tileResultAlignment
+            )
+            defer { resRaw.deallocate() }
+            if let base = resRaw.baseAddress {
+                memset(base, 0, WorldTileRouterLP64Layout.tileResultSize)
+            }
+            defer { resultDestroyFn(resRaw.baseAddress) }
+
+            pthread_rwlock_rdlock(box.rwLock)
+            defer { pthread_rwlock_unlock(box.rwLock) }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+
+            let statusCode = getTileFn(raw, z, x, y, resRaw.baseAddress)
+            let status = NativeWorldTileStatus(rawValue: statusCode) ?? .invalidArg
+            guard status == .ok else {
+                return NativeWorldTileResult(status: status)
+            }
+
+            let dataPtr = resRaw.load(
+                fromByteOffset: WorldTileRouterLP64Layout.resultDataOffset,
+                as: UnsafePointer<UInt8>?.self
+            )
+            let dataLen = resRaw.load(
+                fromByteOffset: WorldTileRouterLP64Layout.resultLenOffset,
+                as: Int.self
+            )
+            let generation = resRaw.load(
+                fromByteOffset: WorldTileRouterLP64Layout.resultGenerationOffset,
+                as: UInt64.self
+            )
+            let isGzipped = resRaw.load(
+                fromByteOffset: WorldTileRouterLP64Layout.resultIsGzippedOffset,
+                as: UInt8.self
+            ) != 0
+            let wasMerged = resRaw.load(
+                fromByteOffset: WorldTileRouterLP64Layout.resultWasMergedOffset,
+                as: UInt8.self
+            ) != 0
+            let sourcePackCount = resRaw.load(
+                fromByteOffset: WorldTileRouterLP64Layout.resultSourcePackCountOffset,
+                as: UInt16.self
+            )
+
+            let copiedData: Data
+            if let dataPtr, dataLen > 0 {
+                copiedData = Data(bytes: dataPtr, count: dataLen)
+            } else {
+                copiedData = Data()
+            }
+
+            return NativeWorldTileResult(
+                status: .ok,
+                data: copiedData,
+                generation: generation,
+                isGzipped: isGzipped,
+                wasMerged: wasMerged,
+                sourcePackCount: sourcePackCount
+            )
+        }
+    }
+
+    internal func worldTileRouterGeneration(box: WorldTileRouterHandleBox) throws -> UInt64 {
+        typealias GenFn = @convention(c) (OpaquePointer?) -> UInt64
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_world_tile_router_generation", as: GenFn.self)
+            pthread_rwlock_rdlock(box.rwLock)
+            defer { pthread_rwlock_unlock(box.rwLock) }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            return fn(raw)
+        }
+    }
+
+    internal func worldTileRouterOpenFdCount(box: WorldTileRouterHandleBox) throws -> UInt32 {
+        typealias FdCountFn = @convention(c) (OpaquePointer?) -> UInt32
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_world_tile_router_open_fd_count", as: FdCountFn.self)
+            pthread_rwlock_rdlock(box.rwLock)
+            defer { pthread_rwlock_unlock(box.rwLock) }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            return fn(raw)
+        }
+    }
+
+    internal func worldTileRouterMaxOpenFiles(box: WorldTileRouterHandleBox) throws -> UInt32 {
+        typealias MaxFdFn = @convention(c) (OpaquePointer?) -> UInt32
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_world_tile_router_max_open_files", as: MaxFdFn.self)
+            pthread_rwlock_rdlock(box.rwLock)
+            defer { pthread_rwlock_unlock(box.rwLock) }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            return fn(raw)
+        }
+    }
+
+    internal func worldTileRouterClose(box: WorldTileRouterHandleBox) {
+        typealias DestroyFn = @convention(c) (OpaquePointer?) -> Void
+        pthread_rwlock_rdlock(rwLock)
+        defer { pthread_rwlock_unlock(rwLock) }
+
+        pthread_rwlock_wrlock(box.rwLock)
+        let raw = box.rawHandle
+        box.rawHandle = nil
+        pthread_rwlock_unlock(box.rwLock)
+
+        activeWorldRouterBoxesLock.lock()
+        activeWorldRouterBoxes.removeValue(forKey: box.id)
+        activeWorldRouterBoxesLock.unlock()
+
+        if let raw, let lib = handle, let destroySym = dlsym(lib, "tv_world_tile_router_destroy") {
+            let destroyFn = unsafeBitCast(destroySym, to: DestroyFn.self)
+            destroyFn(raw)
+        }
+    }
+
     public func close() {
         typealias DestroyFogFn = @convention(c) (OpaquePointer?) -> Void
+        typealias DestroyWorldRouterFn = @convention(c) (OpaquePointer?) -> Void
         pthread_rwlock_wrlock(rwLock)
-        // INVARIANT: close any cached tv_route_actor_t and open tv_fog_union_t sessions BEFORE dlclose() unmaps the native library.
+        // INVARIANT: close any cached tv_route_actor_t, tv_fog_union_t, and tv_world_tile_router_t sessions BEFORE dlclose() unmaps the native library.
         routeActorCache.invalidate()
         activeFogBoxesLock.lock()
         let remainingBoxes = Array(activeFogBoxes.values)
@@ -2812,6 +3220,22 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 let raw = box.rawHandle
                 box.rawHandle = nil
                 box.lock.unlock()
+                if let raw {
+                    destroyFn(raw)
+                }
+            }
+        }
+        activeWorldRouterBoxesLock.lock()
+        let remainingWorldBoxes = Array(activeWorldRouterBoxes.values)
+        activeWorldRouterBoxes.removeAll()
+        activeWorldRouterBoxesLock.unlock()
+        if let lib = handle, !remainingWorldBoxes.isEmpty, let destroySym = dlsym(lib, "tv_world_tile_router_destroy") {
+            let destroyFn = unsafeBitCast(destroySym, to: DestroyWorldRouterFn.self)
+            for box in remainingWorldBoxes {
+                pthread_rwlock_wrlock(box.rwLock)
+                let raw = box.rawHandle
+                box.rawHandle = nil
+                pthread_rwlock_unlock(box.rwLock)
                 if let raw {
                     destroyFn(raw)
                 }

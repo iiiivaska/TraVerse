@@ -3,5 +3,6 @@ _tv_rec_*
 _tv_route_*
 _tv_gazetteer_*
 _tv_fog_*
+_tv_world_*
 _JNI_OnLoad
 _Java_com_traverse_*

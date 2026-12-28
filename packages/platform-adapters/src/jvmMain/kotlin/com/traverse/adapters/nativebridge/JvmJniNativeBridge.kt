@@ -1018,6 +1018,94 @@ class JvmJniNativeBridge private constructor() {
         }
     }
 
+    val worldTileRouter: NativeWorldTileRouterBridge = object : NativeWorldTileRouterBridge {
+        override fun create(maxOpenFiles: Int): Long {
+            require(maxOpenFiles >= 0) { "maxOpenFiles must be non-negative" }
+            return nativeWorldRouterCreate(maxOpenFiles)
+        }
+
+        override fun destroy(handle: Long) {
+            if (handle > 0L) {
+                nativeWorldRouterDestroy(handle)
+            }
+        }
+
+        override fun setPacks(handle: Long, packs: List<NativeWorldPackEntry>): NativeWorldSetPacksResult {
+            if (handle <= 0L || packs.size > NativeWorldTileRouterBridge.MAX_PACK_COUNT) {
+                return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+            }
+            val n = packs.size
+            val packIds = Array(n) { "" }
+            val paths = Array(n) { "" }
+            val bboxes = DoubleArray(n * 4)
+            val priorities = IntArray(n)
+            val flags = ByteArray(n * 2)
+            for (i in 0 until n) {
+                val p = packs[i]
+                if (p.packId.isBlank() || p.packId.length > 128 ||
+                    !isSafePath(p.basemapPmtilesPath) ||
+                    !p.minLon.isFinite() || !p.minLat.isFinite() ||
+                    !p.maxLon.isFinite() || !p.maxLat.isFinite() ||
+                    p.minLon < -180.0 || p.maxLon > 180.0 ||
+                    p.minLat < -90.0 || p.maxLat > 90.0 ||
+                    p.minLon >= p.maxLon || p.minLat >= p.maxLat ||
+                    p.priorityRank < 0
+                ) {
+                    return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+                }
+                packIds[i] = p.packId
+                paths[i] = p.basemapPmtilesPath
+                bboxes[i * 4] = p.minLon
+                bboxes[i * 4 + 1] = p.minLat
+                bboxes[i * 4 + 2] = p.maxLon
+                bboxes[i * 4 + 3] = p.maxLat
+                priorities[i] = p.priorityRank
+                flags[i * 2] = if (p.isClippedPoly) 1 else 0
+                flags[i * 2 + 1] = if (p.isWorldBase) 1 else 0
+            }
+            val outGen = LongArray(1)
+            val rc = nativeWorldRouterSetPacks(handle, packIds, paths, bboxes, priorities, flags, outGen)
+            return NativeWorldSetPacksResult(
+                status = TvWorldTileStatus.fromCode(rc),
+                generation = outGen[0],
+            )
+        }
+
+        override fun getTile(handle: Long, z: Int, x: Int, y: Int): NativeWorldTileResult {
+            if (handle <= 0L || z !in 0..NativeWorldTileRouterBridge.MAX_ZOOM || x < 0 || y < 0) {
+                return NativeWorldTileResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+            }
+            val limit = 1L shl z
+            if (x.toLong() >= limit || y.toLong() >= limit) {
+                return NativeWorldTileResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+            }
+            val outMeta = LongArray(WORLD_TILE_META_LENGTH)
+            val bytes = nativeWorldRouterGetTile(handle, z, x, y, outMeta)
+            val status = TvWorldTileStatus.fromCode(outMeta[0].toInt())
+            return NativeWorldTileResult(
+                status = status,
+                bytes = if (status == TvWorldTileStatus.OK) bytes else null,
+                generation = outMeta[1],
+                isGzipped = outMeta[2] != 0L,
+                wasMerged = outMeta[3] != 0L,
+                sourcePackCount = outMeta[4].toInt().coerceAtLeast(0),
+            )
+        }
+
+        override fun generation(handle: Long): Long =
+            if (handle > 0L) nativeWorldRouterGeneration(handle) else 0L
+
+        override fun openFdCount(handle: Long): Int =
+            if (handle > 0L) nativeWorldRouterOpenFdCount(handle) else 0
+    }
+
+    fun createWorldTileRouter(
+        maxOpenFiles: Int = NativeWorldTileRouterBridge.DEFAULT_MAX_OPEN_FILES,
+    ): NativeWorldTileRouter = NativeWorldTileRouter(
+        bridge = worldTileRouter,
+        maxOpenFiles = maxOpenFiles,
+    )
+
     fun createFogUnionEngine(
         defaultStyle: TvFogUnionStyle = TvFogUnionStyle.SHARP_HEX,
         maxFacets: Int = NativeFogUnionEngine.DEFAULT_MAX_FACETS,
@@ -1036,6 +1124,23 @@ class JvmJniNativeBridge private constructor() {
     private fun isValidLatLon(lat: Double, lon: Double): Boolean =
         lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
 
+    private fun isSafePath(path: String): Boolean {
+        if (path.isBlank() || path.length > MAX_PATH_CHARS) return false
+        var segStart = 0
+        for (i in 0..path.length) {
+            val ch = if (i < path.length) path[i] else '\u0000'
+            if (ch == '/' || ch == '\\' || ch == '\u0000') {
+                if (i - segStart == 2 && path[segStart] == '.' && path[segStart + 1] == '.') {
+                    return false
+                }
+                segStart = i + 1
+            } else if (ch.code < 0x20) {
+                return false
+            }
+        }
+        return true
+    }
+
     companion object {
         private const val MAX_PATH_CHARS: Int = 4096
         private const val MAX_TRACK_POINTS: Int = 250_000
@@ -1052,6 +1157,7 @@ class JvmJniNativeBridge private constructor() {
         private const val MAX_MANEUVERS: Int = 4096
         internal const val FOG_UNION_META_LENGTH: Int = 6
         internal const val FOG_AMPHITHEATER_META_LENGTH: Int = 3
+        internal const val WORLD_TILE_META_LENGTH: Int = 5
 
         fun load(libraryName: String = NativeLoaderConfig.PLATFORM_JNI_LIBRARY_NAME): JvmJniNativeBridge {
             require(libraryName.isNotBlank()) { "libraryName must not be blank" }
@@ -1694,5 +1800,37 @@ class JvmJniNativeBridge private constructor() {
             insetUpperM: Double,
             outMeta: LongArray,
         ): ByteArray?
+
+        @JvmStatic
+        private external fun nativeWorldRouterCreate(maxOpenFiles: Int): Long
+
+        @JvmStatic
+        private external fun nativeWorldRouterDestroy(handle: Long)
+
+        @JvmStatic
+        private external fun nativeWorldRouterSetPacks(
+            handle: Long,
+            packIds: Array<String>,
+            paths: Array<String>,
+            bboxesFlat: DoubleArray,
+            priorities: IntArray,
+            flags: ByteArray,
+            outGeneration: LongArray,
+        ): Int
+
+        @JvmStatic
+        private external fun nativeWorldRouterGetTile(
+            handle: Long,
+            z: Int,
+            x: Int,
+            y: Int,
+            outMeta: LongArray,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun nativeWorldRouterGeneration(handle: Long): Long
+
+        @JvmStatic
+        private external fun nativeWorldRouterOpenFdCount(handle: Long): Int
     }
 }

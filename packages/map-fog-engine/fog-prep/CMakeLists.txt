@@ -27,6 +27,8 @@ add_library(traverse_fog_prep_obj OBJECT
     src/fog_dem.cpp
     src/fog_log.cpp
     src/fog_union.cpp
+    src/mvt_tile_merger.cpp
+    src/world_tile_router.cpp
 )
 
         target_include_directories(traverse_fog_prep_obj
@@ -191,5 +193,13 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         target_compile_features(fog_cloud_pattern_test PRIVATE cxx_std_20)
         tv_fog_apply_sanitizers(fog_cloud_pattern_test)
         add_test(NAME fog_cloud_pattern_test COMMAND fog_cloud_pattern_test)
+
+        add_executable(world_tile_router_test
+            tests/world_tile_router_test.cpp
+        )
+        target_link_libraries(world_tile_router_test PRIVATE traverse_fog_prep Threads::Threads)
+        target_compile_features(world_tile_router_test PRIVATE cxx_std_20)
+        tv_fog_apply_sanitizers(world_tile_router_test)
+        add_test(NAME world_tile_router_test COMMAND world_tile_router_test)
     endif()
 endif()

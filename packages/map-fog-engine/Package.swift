@@ -28,6 +28,8 @@ let package = Package(
                 "src/fog_dem.cpp",
                 "src/fog_log.cpp",
                 "src/fog_union.cpp",
+                "src/mvt_tile_merger.cpp",
+                "src/world_tile_router.cpp",
             ],
             publicHeadersPath: "include",
             cxxSettings: [

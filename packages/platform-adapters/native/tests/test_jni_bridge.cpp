@@ -4,6 +4,7 @@
 #include "tv_gazetteer.h"
 #include "tv_rec_core.h"
 #include "tv_route_core.h"
+#include "tv_world_tile_router.h"
 
 #include <atomic>
 #include <bit>
@@ -100,11 +101,23 @@ JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativ
     JNIEnv*, jclass, jlong, jdoubleArray, jdoubleArray, jintArray, jint, jdoubleArray, jboolean, jlongArray);
 JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
     JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jint, jdouble, jdouble, jlongArray);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterCreate(
+    JNIEnv*, jclass, jint);
+JNIEXPORT void JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterDestroy(
+    JNIEnv*, jclass, jlong);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterSetPacks(
+    JNIEnv*, jclass, jlong, jobjectArray, jobjectArray, jdoubleArray, jintArray, jbyteArray, jlongArray);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGetTile(
+    JNIEnv*, jclass, jlong, jint, jint, jint, jlongArray);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGeneration(
+    JNIEnv*, jclass, jlong);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterOpenFdCount(
+    JNIEnv*, jclass, jlong);
 }
 
 namespace {
 
-enum class MockObjKind { Class, String, ByteArray, LongArray, DoubleArray, FloatArray, IntArray, ShortArray };
+enum class MockObjKind { Class, String, ByteArray, LongArray, DoubleArray, FloatArray, IntArray, ShortArray, ObjectArray };
 
 struct MockObj {
     MockObjKind kind;
@@ -115,6 +128,7 @@ struct MockObj {
     std::vector<jfloat> floats;
     std::vector<jint> ints;
     std::vector<jshort> shorts;
+    std::vector<std::string> str_elements;
 };
 
 struct MockJniState {
@@ -218,8 +232,25 @@ jsize mock_GetArrayLength(JNIEnv* /*env*/, jarray arr) {
         case MockObjKind::FloatArray: return static_cast<jsize>(o->floats.size());
         case MockObjKind::IntArray: return static_cast<jsize>(o->ints.size());
         case MockObjKind::ShortArray: return static_cast<jsize>(o->shorts.size());
+        case MockObjKind::ObjectArray: return static_cast<jsize>(o->str_elements.size());
         default: return 0;
     }
+}
+
+jobject mock_GetObjectArrayElement(JNIEnv* env, jobjectArray arr, jsize index) {
+    auto* s = MockJniState::from(env);
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    if (!o || index < 0 || static_cast<size_t>(index) >= o->str_elements.size()) {
+        s->exception_pending = true;
+        s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
+        return nullptr;
+    }
+    if (o->str_elements[static_cast<size_t>(index)] == "__NULL__") {
+        return nullptr;
+    }
+    MockObj* elem = s->alloc(MockObjKind::String);
+    elem->str = o->str_elements[static_cast<size_t>(index)];
+    return reinterpret_cast<jobject>(elem);
 }
 
 jbyteArray mock_NewByteArray(JNIEnv* env, jsize len) {
@@ -358,6 +389,7 @@ void init_mock(MockJniState& state) {
     state.table.SetFloatArrayRegion = mock_SetFloatArrayRegion;
     state.table.SetLongArrayRegion = mock_SetLongArrayRegion;
     state.table.SetIntArrayRegion = mock_SetIntArrayRegion;
+    state.table.GetObjectArrayElement = mock_GetObjectArrayElement;
     state.env.functions = &state.table;
 }
 
@@ -1867,6 +1899,215 @@ int run_jni_tests() {
         jni.release_ref(reinterpret_cast<jobject>(short_tuning));
         jni.release_ref(reinterpret_cast<jobject>(nan_tuning));
         jni.release_ref(reinterpret_cast<jobject>(inf_tuning));
+    }
+
+    // 18. World Multi-Pack Tile Router JNI security, bounds, border merge & concurrent destroy hygiene
+    {
+        // Build two tiny synthetic uncompressed PMTiles v3 files at (z=10, x=619, y=320)
+        auto build_mvt = [](const std::string& layer_name, uint64_t fid, const std::string& k, const std::string& v) {
+            std::vector<uint8_t> val_pb;
+            append_pbf_str(val_pb, 1u, v);
+
+            std::vector<uint8_t> fbuf;
+            append_varint(fbuf, (1u << 3u) | 0u);
+            append_varint(fbuf, fid);
+            std::vector<uint8_t> tags = {0u, 0u};
+            append_pbf_bytes(fbuf, 2u, tags);
+            append_varint(fbuf, (3u << 3u) | 0u);
+            append_varint(fbuf, 2u);
+            std::vector<uint8_t> geom = {0x09u, 0x04u, 0x04u, 0x0au, 0x08u, 0x08u};
+            append_pbf_bytes(fbuf, 4u, geom);
+
+            std::vector<uint8_t> lbuf;
+            append_varint(lbuf, (15u << 3u) | 0u);
+            append_varint(lbuf, 2u);
+            append_pbf_str(lbuf, 1u, layer_name);
+            append_pbf_bytes(lbuf, 2u, fbuf);
+            append_pbf_str(lbuf, 3u, k);
+            append_pbf_bytes(lbuf, 4u, val_pb);
+            append_varint(lbuf, (5u << 3u) | 0u);
+            append_varint(lbuf, 4096u);
+
+            std::vector<uint8_t> tile;
+            append_pbf_bytes(tile, 3u, lbuf);
+            return tile;
+        };
+
+        auto write_pmtiles = [](const std::string& path, uint64_t tid, const std::vector<uint8_t>& mvt) -> bool {
+            std::vector<uint8_t> dir;
+            append_varint(dir, 1u);
+            append_varint(dir, tid);
+            append_varint(dir, 1u);
+            append_varint(dir, mvt.size());
+            append_varint(dir, 1u);  // offset = 0 + 1
+
+            std::vector<uint8_t> file;
+            const char magic[8] = {'P', 'M', 'T', 'i', 'l', 'e', 's', 3};
+            file.insert(file.end(), reinterpret_cast<const uint8_t*>(magic), reinterpret_cast<const uint8_t*>(magic) + 8);
+            append_le_u64(file, 127u);
+            append_le_u64(file, dir.size());
+            append_le_u64(file, 127u + dir.size());
+            append_le_u64(file, 0u);
+            append_le_u64(file, 127u + dir.size());
+            append_le_u64(file, 0u);
+            append_le_u64(file, 127u + dir.size());
+            append_le_u64(file, mvt.size());
+            append_le_u64(file, 1u);
+            append_le_u64(file, 1u);
+            append_le_u64(file, 1u);
+            file.push_back(1u);  // clustered
+            file.push_back(1u);  // internal_comp = None
+            file.push_back(1u);  // tile_comp = None
+            file.push_back(1u);  // MVT
+            file.push_back(7u);
+            file.push_back(14u);
+            while (file.size() < 127u) file.push_back(0u);
+            file.insert(file.end(), dir.begin(), dir.end());
+            file.insert(file.end(), mvt.begin(), mvt.end());
+
+            FILE* f = std::fopen(path.c_str(), "wb");
+            if (!f) return false;
+            const bool ok = (std::fwrite(file.data(), 1u, file.size(), f) == file.size());
+            std::fclose(f);
+            return ok;
+        };
+
+        const std::string p_a = "/tmp/tv_jni_world_pack_a_" + std::to_string(static_cast<long>(::getpid())) + ".pmtiles";
+        const std::string p_b = "/tmp/tv_jni_world_pack_b_" + std::to_string(static_cast<long>(::getpid())) + ".pmtiles";
+        const uint64_t tid = zxy_to_tile_id(10u, 619u, 320u);
+        CHECK(write_pmtiles(p_a, tid, build_mvt("transportation", 101u, "class", "cycleway")), "write JNI pmtiles A");
+        CHECK(write_pmtiles(p_b, tid, build_mvt("transportation", 102u, "surface", "asphalt")), "write JNI pmtiles B");
+
+        // Negative max_open_files throws IAE
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterCreate(env, nullptr, -1) == 0 &&
+                jni.exception_pending,
+            "negative maxOpenFiles must throw IAE"
+        );
+        jni.clear_exception();
+
+        const jlong handle =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterCreate(env, nullptr, 8);
+        CHECK(handle > 0 && !jni.exception_pending, "world router create failed");
+
+        MockObj* ids = jni.alloc(MockObjKind::ObjectArray);
+        MockObj* paths = jni.alloc(MockObjKind::ObjectArray);
+        MockObj* bboxes = jni.alloc(MockObjKind::DoubleArray);
+        MockObj* prios = jni.alloc(MockObjKind::IntArray);
+        MockObj* flags = jni.alloc(MockObjKind::ByteArray);
+        MockObj* out_gen = jni.alloc(MockObjKind::LongArray);
+        out_gen->longs = {0};
+
+        // Path traversal rejected with IAE
+        ids->str_elements = {"bad"};
+        paths->str_elements = {"/tmp/../etc/passwd"};
+        bboxes->doubles = {37.0, 55.0, 38.0, 56.0};
+        prios->ints = {10};
+        flags->bytes = {1, 0};
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterSetPacks(
+                env, nullptr, handle,
+                reinterpret_cast<jobjectArray>(ids),
+                reinterpret_cast<jobjectArray>(paths),
+                reinterpret_cast<jdoubleArray>(bboxes),
+                reinterpret_cast<jintArray>(prios),
+                reinterpret_cast<jbyteArray>(flags),
+                reinterpret_cast<jlongArray>(out_gen)
+            ) == static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG) && jni.exception_pending,
+            "path traversal must throw IAE"
+        );
+        jni.clear_exception();
+
+        // NaN bbox rejected with IAE
+        paths->str_elements = {p_a};
+        bboxes->doubles = {std::numeric_limits<double>::quiet_NaN(), 55.0, 38.0, 56.0};
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterSetPacks(
+                env, nullptr, handle,
+                reinterpret_cast<jobjectArray>(ids),
+                reinterpret_cast<jobjectArray>(paths),
+                reinterpret_cast<jdoubleArray>(bboxes),
+                reinterpret_cast<jintArray>(prios),
+                reinterpret_cast<jbyteArray>(flags),
+                reinterpret_cast<jlongArray>(out_gen)
+            ) == static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG) && jni.exception_pending,
+            "NaN bbox must throw IAE"
+        );
+        jni.clear_exception();
+
+        // Valid 2-pack border setup (tile 10/619/320 covers ~[37.617, 55.578, 37.968, 55.776])
+        ids->str_elements = {"ru-mow-moscow", "ru-mos-region"};
+        paths->str_elements = {p_a, p_b};
+        bboxes->doubles = {
+            37.2, 55.4, 37.8, 55.9,
+            37.8, 55.4, 38.5, 55.9,
+        };
+        prios->ints = {10, 5};
+        flags->bytes = {1, 0, 1, 0};
+        const jint set_rc = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterSetPacks(
+            env, nullptr, handle,
+            reinterpret_cast<jobjectArray>(ids),
+            reinterpret_cast<jobjectArray>(paths),
+            reinterpret_cast<jdoubleArray>(bboxes),
+            reinterpret_cast<jintArray>(prios),
+            reinterpret_cast<jbyteArray>(flags),
+            reinterpret_cast<jlongArray>(out_gen)
+        );
+        CHECK(set_rc == static_cast<jint>(TV_WORLD_TILE_OK) && !jni.exception_pending && out_gen->longs[0] == 1,
+              "2-pack JNI setPacks must succeed");
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGeneration(env, nullptr, handle) == 1,
+            "JNI generation must be 1"
+        );
+
+        MockObj* out_meta = jni.alloc(MockObjKind::LongArray);
+        out_meta->longs.assign(5u, 0);
+        jbyteArray tile = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGetTile(
+            env, nullptr, handle, 10, 619, 320, reinterpret_cast<jlongArray>(out_meta)
+        );
+        CHECK(tile != nullptr && !jni.exception_pending, "JNI border merge getTile must return bytes");
+        CHECK(out_meta->longs[0] == static_cast<jlong>(TV_WORLD_TILE_OK) &&
+                  out_meta->longs[1] == 1 &&
+                  out_meta->longs[2] == 0 &&
+                  out_meta->longs[3] == 1 &&
+                  out_meta->longs[4] == 2,
+              "JNI border merge metadata mismatch");
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterOpenFdCount(env, nullptr, handle) <= 8,
+            "open FD count must respect cap"
+        );
+        jni.release_ref(tile);
+
+        // z > 22 returns null + ERR_INVALID_ARG in out_meta (no crash)
+        jbyteArray bad_z = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGetTile(
+            env, nullptr, handle, 23, 0, 0, reinterpret_cast<jlongArray>(out_meta)
+        );
+        CHECK(bad_z == nullptr && !jni.exception_pending &&
+                  out_meta->longs[0] == static_cast<jlong>(TV_WORLD_TILE_ERR_INVALID_ARG),
+              "z > 22 must fail cleanly");
+
+        // Exception during SetByteArrayRegion cleans local ref cleanly
+        jni.inject_exception_on_set_region = true;
+        jbyteArray fail_tile = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGetTile(
+            env, nullptr, handle, 10, 619, 320, reinterpret_cast<jlongArray>(out_meta)
+        );
+        CHECK(fail_tile == nullptr && jni.exception_pending, "SetByteArrayRegion exception cleans local ref");
+        jni.inject_exception_on_set_region = false;
+        jni.clear_exception();
+
+        // Double destroy is safe (0 UAF)
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterDestroy(env, nullptr, handle);
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterDestroy(env, nullptr, handle);
+
+        jni.release_ref(reinterpret_cast<jobject>(ids));
+        jni.release_ref(reinterpret_cast<jobject>(paths));
+        jni.release_ref(reinterpret_cast<jobject>(bboxes));
+        jni.release_ref(reinterpret_cast<jobject>(prios));
+        jni.release_ref(reinterpret_cast<jobject>(flags));
+        jni.release_ref(reinterpret_cast<jobject>(out_gen));
+        jni.release_ref(reinterpret_cast<jobject>(out_meta));
+        std::remove(p_a.c_str());
+        std::remove(p_b.c_str());
     }
 
     // 15. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers

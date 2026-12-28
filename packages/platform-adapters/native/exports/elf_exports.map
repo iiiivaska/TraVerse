@@ -4,6 +4,7 @@ TRAVERSE_PLATFORM_JNI_1 {
     tv_route_*;
     tv_gazetteer_*;
     tv_fog_*;
+    tv_world_*;
     JNI_OnLoad;
     Java_com_traverse_*;
   local:

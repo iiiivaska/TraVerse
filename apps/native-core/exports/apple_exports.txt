@@ -44,3 +44,4 @@ _tv_rec_zstd_decompress
 _tv_route_*
 _tv_gazetteer_*
 _tv_fog_*
+_tv_world_*
