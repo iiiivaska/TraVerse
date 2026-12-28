@@ -6,9 +6,9 @@
   "federal_district": "ural-fed-district",
   "bbox": [
     64.5,
-    56.5,
+    55.0,
     68.5,
-    58.25
+    58.5
   ],
   "checkpoints_lat_lon": {
     "tyumen": [
@@ -19,9 +19,9 @@
       58.1981,
       68.2546
     ],
-    "yalutorovsk": [
-      56.6537,
-      66.3006
+    "kurgan": [
+      55.441,
+      65.3411
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

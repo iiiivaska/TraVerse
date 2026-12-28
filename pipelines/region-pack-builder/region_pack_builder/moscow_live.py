@@ -8,14 +8,17 @@ import http.client
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Callable
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import h3
 from mapbox_vector_tile.Mapbox import vector_tile_pb2
@@ -37,18 +40,44 @@ from region_pack_builder.overview_basemap import PMTilesV3Reader, _decompress_in
 from region_pack_builder.pre2014_borders import (
     EXCLUDED_BASEMAP_LAYERS,
     PolyClipper,
+    Pre2014BorderError,
     _iter_pmtiles_tile_entries,
+    config_requires_planetiler,
     resolve_poly_clipper,
+    validate_download_redirect_url,
+    validate_osm_source_url,
     validate_pack_config,
+    validate_poly_url,
 )
 from region_pack_builder.routing_tar import CanonicalTile
 
 DEFAULT_PLANETILER_JAR = Path.home() / ".cache/traverse-pack-builder/bin/planetiler.jar"
+PLANETILER_VERSION = "v0.12.0"
+PLANETILER_DOWNLOAD_URL = (
+    f"https://github.com/onthegomap/planetiler/releases/download/{PLANETILER_VERSION}/planetiler.jar"
+)
+PLANETILER_SHA256 = "ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352"
 SUPPORTED_BASEMAP_SOURCES = ("openfreemap", "planetiler")
+_JAVA_VERSION_RE = re.compile(r'version\s+"(\d+)(?:\.(\d+))?')
 
 
-def download(url, path, *, retries=3):
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    def __init__(self, url_validator: Callable[[str], str] | None = None) -> None:
+        super().__init__()
+        self._url_validator = url_validator
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        resolved = urljoin(req.full_url, newurl)
+        validate_download_redirect_url(
+            req.full_url, resolved, url_validator=self._url_validator
+        )
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def download(url, path, *, retries=3, url_validator: Callable[[str], str] | None = None):
     if not path.is_file():
+        if url_validator is not None:
+            url_validator(url)
         path.parent.mkdir(parents=True, exist_ok=True)
         request = Request(
             url,
@@ -56,12 +85,13 @@ def download(url, path, *, retries=3):
                 "User-Agent": "TraVerse-RegionPackBuilder/2 (github.com/iiiivaska/TraVerse)"
             },
         )
+        opener = build_opener(_SafeRedirectHandler(url_validator=url_validator))
         last_exc = None
         for attempt in range(retries):
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
                 tmp_path = Path(tmp.name)
                 try:
-                    with urlopen(request, timeout=90) as response:
+                    with opener.open(request, timeout=90) as response:
                         shutil.copyfileobj(response, tmp)
                     tmp.close()
                     try:
@@ -69,6 +99,8 @@ def download(url, path, *, retries=3):
                     except FileExistsError:
                         pass
                     return path
+                except Pre2014BorderError:
+                    raise
                 except HTTPError as exc:
                     last_exc = exc
                     if 400 <= exc.code < 500 and exc.code != 429:
@@ -92,20 +124,34 @@ def xyz(lat, lon, zoom):
     )
 
 
-def _is_working_java(java_path: Path) -> bool:
+def _parse_java_major_version(version_output: str) -> int | None:
+    match = _JAVA_VERSION_RE.search(version_output)
+    if not match:
+        return None
+    major = int(match.group(1))
+    if major == 1 and match.group(2):
+        return int(match.group(2))
+    return major
+
+
+def _is_working_java(java_path: Path, *, min_major: int = 21) -> bool:
     if not java_path.is_file() or not os.access(java_path, os.X_OK):
         return False
     try:
         proc = subprocess.run(
             [str(java_path), "-version"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
             timeout=10,
             check=False,
         )
     except OSError:
         return False
-    return proc.returncode == 0
+    if proc.returncode != 0:
+        return False
+    combined = f"{proc.stdout}\n{proc.stderr}"
+    major = _parse_java_major_version(combined)
+    return major is not None and major >= min_major
 
 
 def discover_java_bin(explicit: str | Path | None = None) -> Path:
@@ -170,10 +216,10 @@ def discover_planetiler_jar(
 
     raise FileNotFoundError(
         f"planetiler.jar not found (checked {', '.join(str(c) for c in candidates)}). "
-        "Download it via:\n"
+        f"Download pinned {PLANETILER_VERSION} and verify SHA-256 via:\n"
         "  mkdir -p ~/.cache/traverse-pack-builder/bin && "
-        "curl -fSL -o ~/.cache/traverse-pack-builder/bin/planetiler.jar "
-        "https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar"
+        f"curl -fSL -o ~/.cache/traverse-pack-builder/bin/planetiler.jar {PLANETILER_DOWNLOAD_URL} && "
+        f"echo '{PLANETILER_SHA256}  '\"$HOME/.cache/traverse-pack-builder/bin/planetiler.jar\" | shasum -a 256 -c -"
     )
 
 
@@ -512,10 +558,26 @@ def prepare(
             f"Unsupported basemap_source {basemap_source!r}; expected one of {SUPPORTED_BASEMAP_SOURCES}"
         )
     validate_pack_config(config)
-    source = download(config["osm_source"], osm_source_cache_path(config["osm_source"], cache))
+    pack_id = str(config.get("pack_id", ""))
+    needs_planetiler, reason = config_requires_planetiler(config)
+    if basemap_source == "openfreemap" and needs_planetiler:
+        raise Pre2014BorderError(
+            f"Pack {pack_id!r} requires --basemap-source planetiler ({reason}); "
+            "openfreemap bbox-only extraction is forbidden on .poly-clipped or border-adjacent packs"
+        )
+    source = download(
+        config["osm_source"],
+        osm_source_cache_path(config["osm_source"], cache),
+        url_validator=lambda u: validate_osm_source_url(u, pack_id=pack_id),
+    )
     with osmium.io.Reader(source) as reader:
         timestamp = reader.header().get("osmosis_replication_timestamp")
-    clipper = resolve_poly_clipper(config, cache, download, config_base_dir=config_base_dir)
+    clipper = resolve_poly_clipper(
+        config,
+        cache,
+        lambda u, p: download(u, p, url_validator=lambda target: validate_poly_url(target, pack_id=pack_id)),
+        config_base_dir=config_base_dir,
+    )
     cropped = work / "roads.osm.pbf"
     clip_roads(
         source,

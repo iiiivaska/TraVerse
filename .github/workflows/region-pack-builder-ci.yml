@@ -39,8 +39,17 @@ jobs:
           python3 --version
           cmake --version
 
-      - name: Run unit, CLI E2E, and C++20 offline-routing-core integration tests
+      - name: Run unit, CLI E2E, and C++20 offline-routing-core integration tests (stdlib)
         run: python3 -m unittest discover -s pipelines/region-pack-builder/tests -v
+
+      - name: Run full live-deps unit tests via uv (0 skipped: h3, shapely, osmium, pyvalhalla, pmtiles)
+        run: |
+          set -euo pipefail
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --no-project --python 3.12 \
+            --with-requirements pipelines/region-pack-builder/requirements-moscow-live.txt \
+            python -m unittest discover -s pipelines/region-pack-builder/tests -v
 
       - name: End-to-end CLI smoke test (positive and negative verify-epoch)
         run: |

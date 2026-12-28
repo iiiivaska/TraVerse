@@ -6,9 +6,9 @@
   "federal_district": "south-fed-district",
   "bbox": [
     43.75,
-    45.25,
+    45.5,
     49.25,
-    48.5
+    48.0
   ],
   "checkpoints_lat_lon": {
     "astrakhan": [
@@ -19,9 +19,9 @@
       46.3078,
       44.2558
     ],
-    "akhtubinsk": [
-      48.2789,
-      46.1714
+    "kamyzyak": [
+      46.1103,
+      48.0736
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

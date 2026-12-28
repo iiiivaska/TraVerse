@@ -9,10 +9,10 @@ on:
         type: string
         default: pipelines/region-pack-builder/config/moscow.json
       basemap_source:
-        description: "Vector basemap backend (planetiler for regional/bulk pre-2014 builds, openfreemap for single city)"
+        description: "Vector basemap backend (planetiler required for .poly/border packs; openfreemap for single interior city)"
         required: true
         type: choice
-        default: openfreemap
+        default: planetiler
         options:
           - planetiler
           - openfreemap
@@ -56,21 +56,27 @@ jobs:
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Install Java 21 & Planetiler (when basemap_source=planetiler)
+      - name: Install Java 21 & pinned Planetiler v0.12.0 (SHA-256 verified)
         if: inputs.basemap_source == 'planetiler'
         run: |
+          set -euo pipefail
           sudo apt-get install -y openjdk-21-jre-headless
-          mkdir -p "$HOME/.cache/traverse-pack-builder/bin"
-          curl -fSL -o "$HOME/.cache/traverse-pack-builder/bin/planetiler.jar" \
-            https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
+          PLANETILER_VERSION="v0.12.0"
+          PLANETILER_SHA256="ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352"
+          JAR="$HOME/.cache/traverse-pack-builder/bin/planetiler.jar"
+          mkdir -p "$(dirname "$JAR")"
+          curl -fSL -o "$JAR" \
+            "https://github.com/onthegomap/planetiler/releases/download/${PLANETILER_VERSION}/planetiler.jar"
+          echo "${PLANETILER_SHA256}  ${JAR}" | sha256sum -c -
 
       - name: Resolve and validate pack config(s)
         id: meta
         env:
           CONFIG_FILE: ${{ inputs.config_file }}
+          BASEMAP_SOURCE: ${{ inputs.basemap_source }}
         run: |
           python3 - <<'PY'
-          import json, os, sys
+          import json, os, re, sys
           from pathlib import Path
 
           repo_root = Path.cwd().resolve()
@@ -78,11 +84,22 @@ jobs:
 
           sys.path.insert(0, str(repo_root / "pipelines/region-pack-builder"))
           from region_pack_builder.catalog import validate_strict_pack_id
-          from region_pack_builder.pre2014_borders import validate_pack_config
+          from region_pack_builder.pre2014_borders import (
+              config_requires_planetiler,
+              validate_pack_config,
+          )
+
+          SAFE_TOKEN_RE = re.compile(r"\A[A-Za-z0-9._/-]+\Z")
 
           def resolve_safe_path(raw_token: str) -> Path:
               token = raw_token.strip()
-              if not token or token.startswith("/") or "\\" in token or ".." in Path(token).parts:
+              if (
+                  not token
+                  or not SAFE_TOKEN_RE.match(token)
+                  or token.startswith("/")
+                  or "\\" in token
+                  or ".." in Path(token).parts
+              ):
                   raise SystemExit(f"Unsafe config path token: {token!r}")
               raw_path = repo_root / token
               cur = repo_root
@@ -98,6 +115,7 @@ jobs:
               return resolved
 
           raw_input = os.environ["CONFIG_FILE"].strip()
+          basemap_source = os.environ["BASEMAP_SOURCE"].strip()
           if not raw_input:
               raise SystemExit("config_file input must not be empty")
 
@@ -125,6 +143,13 @@ jobs:
                   raise SystemExit(f"Duplicate pack_id in batch: {pack_id!r}")
               seen_pack_ids.add(pack_id)
               validate_pack_config(cfg)
+              if basemap_source == "openfreemap":
+                  needs_planetiler, reason = config_requires_planetiler(cfg)
+                  if needs_planetiler:
+                      raise SystemExit(
+                          f"Pack {pack_id!r} requires basemap_source=planetiler ({reason}); "
+                          "refusing openfreemap bbox-only extraction"
+                      )
               raw_display_name = cfg.get("display_name") or ""
               if not isinstance(raw_display_name, str):
                   raise SystemExit(f"Invalid display_name type for {pack_id}: {type(raw_display_name).__name__}")

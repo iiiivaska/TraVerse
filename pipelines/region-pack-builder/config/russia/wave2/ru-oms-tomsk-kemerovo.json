@@ -6,8 +6,8 @@
   "federal_district": "siberian-fed-district",
   "bbox": [
     72.5,
-    53.25,
-    88.5,
+    54.25,
+    81.5,
     57.25
   ],
   "checkpoints_lat_lon": {
@@ -15,17 +15,13 @@
       54.9885,
       73.3242
     ],
-    "tomsk": [
-      56.4846,
-      84.9476
+    "tara": [
+      56.8944,
+      74.371
     ],
-    "kemerovo": [
-      55.3547,
-      86.0873
-    ],
-    "novokuznetsk": [
-      53.7575,
-      87.136
+    "barabinsk": [
+      55.3578,
+      78.3569
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

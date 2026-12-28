@@ -5,9 +5,9 @@
   "wave": 1,
   "federal_district": "volga-fed-district",
   "bbox": [
-    55.0,
+    54.5,
     57.0,
-    58.0,
+    58.25,
     59.5
   ],
   "checkpoints_lat_lon": {

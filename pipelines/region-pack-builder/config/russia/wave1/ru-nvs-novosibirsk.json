@@ -7,8 +7,8 @@
   "bbox": [
     81.5,
     54.25,
-    84.75,
-    55.75
+    87.5,
+    56.75
   ],
   "checkpoints_lat_lon": {
     "novosibirsk": [
@@ -19,9 +19,13 @@
       54.8435,
       83.1066
     ],
-    "berdsk": [
-      54.7582,
-      83.1072
+    "tomsk": [
+      56.4846,
+      84.9476
+    ],
+    "kemerovo": [
+      55.3547,
+      86.0873
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

@@ -18,7 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PIPELINE = ROOT / "pipelines/region-pack-builder"
 sys.path.insert(0, str(PIPELINE))
 from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
-from region_pack_builder.pre2014_borders import validate_pack_config
+from region_pack_builder.pre2014_borders import (
+    Pre2014BorderError,
+    config_requires_planetiler,
+    validate_pack_config,
+)
 from region_pack_builder.routing_tar import CanonicalTile, owned_l2_tiles_for_bbox
 
 FIXTURE = PIPELINE / "tests/fixtures/moscow/inputs.zip"
@@ -108,6 +112,13 @@ def main():
     config_path = args.config.resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
     validate_pack_config(config)
+    if not args.offline_fixture and args.basemap_source == "openfreemap":
+        needs_planetiler, reason = config_requires_planetiler(config)
+        if needs_planetiler:
+            raise Pre2014BorderError(
+                f"Pack {config.get('pack_id')!r} requires --basemap-source planetiler ({reason}); "
+                "openfreemap bbox-only extraction is forbidden on .poly-clipped or border-adjacent packs"
+            )
     prepare = None if args.offline_fixture else live_preparer()
     output = (args.output_dir if args.output_dir is not None else OUTPUT_ROOT / config["pack_id"]).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)

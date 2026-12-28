@@ -5,10 +5,10 @@
   "wave": 1,
   "federal_district": "central-fed-district",
   "bbox": [
-    38.1,
-    49.55,
+    38.25,
+    49.5,
     42.5,
-    52.1
+    52.0
   ],
   "checkpoints_lat_lon": {
     "voronezh": [

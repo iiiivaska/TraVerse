@@ -19,13 +19,21 @@
       59.9729,
       30.2591
     ],
-    "peterhof": [
-      59.8845,
-      29.9086
+    "lakhta": [
+      59.9873,
+      30.177
     ],
     "kronstadt": [
       59.9958,
       29.7664
+    ],
+    "peterhof": [
+      59.8845,
+      29.9086
+    ],
+    "pulkovo": [
+      59.8003,
+      30.2625
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

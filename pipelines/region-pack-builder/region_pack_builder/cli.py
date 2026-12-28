@@ -6,6 +6,11 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+if __package__ in (None, ""):
+    _PIPELINE_ROOT = str(Path(__file__).resolve().parents[1])
+    if _PIPELINE_ROOT not in sys.path:
+        sys.path.insert(0, _PIPELINE_ROOT)
+
 from region_pack_builder.basemap import PMTilesError
 from region_pack_builder.catalog import (
     CatalogError,
@@ -137,7 +142,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument(
         "--skip-routing-zst",
         action="store_true",
-        help="Skip uploading routing.tar.zst (~20% R2 storage savings; clients download routing.tar)",
+        help="Skip uploading routing.tar.zst (~20%% R2 storage savings; clients download routing.tar)",
     )
     p_pub.add_argument("--dry-run", action="store_true", help="Validate and print ordered upload plan without network calls")
 
@@ -289,3 +294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as exc:
         sys.stderr.write(f"ERROR: {exc}\n")
         return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

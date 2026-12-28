@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import posixpath
 import shutil
 import struct
 import subprocess
@@ -11,7 +12,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from region_pack_builder.codec import CodecError, decompress_bytes
 from region_pack_builder.epoch import BBox
@@ -88,6 +89,8 @@ _FORBIDDEN_URL_TOKENS: tuple[str, ...] = (
     "/crimea/",
 )
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
 Ring = list[tuple[float, float]]
 PolygonRings = tuple[Ring, list[Ring]]
 
@@ -96,41 +99,82 @@ class Pre2014BorderError(ValueError):
     """Raised when a source URL, polygon, or built pack violates pre-2014 border rules."""
 
 
-def _validate_https_url_base(raw_url: Any, field_name: str) -> tuple[str, Any]:
+def _iterative_unquote(raw: str, *, max_passes: int = 5) -> str:
+    cur = raw
+    for _ in range(max_passes):
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
+
+def _canonicalize_url_path(raw_path: str) -> str:
+    unquoted = _iterative_unquote(raw_path).replace("\\", "/")
+    if not unquoted:
+        return "/"
+    norm = posixpath.normpath(unquoted)
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    if unquoted.endswith("/") and norm != "/":
+        norm += "/"
+    return norm
+
+
+def _validate_https_url_base(
+    raw_url: Any, field_name: str, *, allow_loopback_http: bool = False
+) -> tuple[str, Any]:
     if not isinstance(raw_url, str) or not raw_url.strip():
         raise Pre2014BorderError(f"{field_name} must be a non-empty HTTPS URL")
     url = raw_url.strip()
     parsed = urlparse(url)
-    if parsed.scheme != "https":
-        raise Pre2014BorderError(f"{field_name} must use https://, got {url!r}")
+    host = (parsed.hostname or "").lower()
     if parsed.username or parsed.password:
         raise Pre2014BorderError(f"{field_name} must not embed credentials")
-    if not parsed.hostname:
+    if not host:
         raise Pre2014BorderError(f"{field_name} is missing a host: {url!r}")
-    return url, parsed
+    if parsed.scheme == "https":
+        return url, parsed
+    if allow_loopback_http and parsed.scheme == "http" and host in _LOOPBACK_HOSTS:
+        return url, parsed
+    raise Pre2014BorderError(f"{field_name} must use https://, got {url!r}")
 
 
-def _check_forbidden_url_tokens(url: str, field_name: str) -> None:
-    lowered = url.lower()
-    for token in _FORBIDDEN_URL_TOKENS:
-        if token in lowered:
-            raise Pre2014BorderError(
-                f"Forbidden post-2014/Crimea {field_name} URL rejected ({token!r}): {url!r}"
-            )
+def _check_forbidden_url_tokens(url: str, parsed: Any, field_name: str) -> str:
+    norm_path = _canonicalize_url_path(parsed.path or "")
+    decoded_query = _iterative_unquote(parsed.query or "")
+    decoded_fragment = _iterative_unquote(parsed.fragment or "")
+    candidates = (
+        url.lower(),
+        _iterative_unquote(url).lower(),
+        norm_path.lower(),
+        f"{norm_path}?{decoded_query}#{decoded_fragment}".lower(),
+    )
+    for hay in candidates:
+        for token in _FORBIDDEN_URL_TOKENS:
+            if token in hay:
+                raise Pre2014BorderError(
+                    f"Forbidden post-2014/Crimea {field_name} URL rejected ({token!r}): {url!r}"
+                )
+    return norm_path
 
 
 def validate_osm_source_url(raw_url: Any, *, pack_id: str | None = None) -> str:
     url, parsed = _validate_https_url_base(raw_url, "osm_source")
-    _check_forbidden_url_tokens(url, "osm_source")
+    norm_path = _check_forbidden_url_tokens(url, parsed, "osm_source")
 
     host = (parsed.hostname or "").lower()
-    path_lower = parsed.path.lower()
+    path_lower = norm_path.lower()
     is_russian_pack = isinstance(pack_id, str) and pack_id.startswith("ru-")
     is_geofabrik_russia = host == "download.geofabrik.de" and (
         path_lower.startswith("/russia/") or path_lower.startswith("/russia-")
     )
 
     if is_russian_pack or is_geofabrik_russia:
+        if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
+            raise Pre2014BorderError(
+                f"Russian osm_source URL must not contain percent-encoding or dot-segments: {url!r}"
+            )
         if parsed.query or parsed.fragment:
             raise Pre2014BorderError(
                 f"Russian osm_source URL must not contain query/fragment parameters: {url!r}"
@@ -144,16 +188,20 @@ def validate_osm_source_url(raw_url: Any, *, pack_id: str | None = None) -> str:
 
 def validate_poly_url(raw_url: Any, *, pack_id: str | None = None) -> str:
     url, parsed = _validate_https_url_base(raw_url, "poly_url")
-    _check_forbidden_url_tokens(url, "poly_url")
+    norm_path = _check_forbidden_url_tokens(url, parsed, "poly_url")
 
     host = (parsed.hostname or "").lower()
-    path_lower = parsed.path.lower()
+    path_lower = norm_path.lower()
     is_russian_pack = isinstance(pack_id, str) and pack_id.startswith("ru-")
     is_geofabrik_russia = host == "download.geofabrik.de" and (
-        path_lower.startswith("/russia/") or path_lower == "/russia.poly"
+        path_lower.startswith("/russia/") or path_lower == "/russia.poly" or path_lower.startswith("/russia-")
     )
 
     if is_russian_pack or is_geofabrik_russia:
+        if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
+            raise Pre2014BorderError(
+                f"Russian poly_url must not contain percent-encoding or dot-segments: {url!r}"
+            )
         if parsed.query or parsed.fragment:
             raise Pre2014BorderError(
                 f"Russian poly_url must not contain query/fragment parameters: {url!r}"
@@ -162,6 +210,26 @@ def validate_poly_url(raw_url: Any, *, pack_id: str | None = None) -> str:
             raise Pre2014BorderError(
                 f"Russian poly_url is not in the pre-2014 Federal District allowlist: {url!r}"
             )
+    return url
+
+
+def validate_download_redirect_url(
+    original_url: str,
+    target_url: str,
+    *,
+    url_validator: Callable[[str], str] | None = None,
+) -> str:
+    """Validate an HTTP 30x redirect target against HTTPS downgrade and forbidden border rules."""
+    orig_parsed = urlparse(original_url)
+    allow_loopback = orig_parsed.scheme == "http" and (orig_parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+    url, parsed = _validate_https_url_base(target_url, "redirect_url", allow_loopback_http=allow_loopback)
+    if orig_parsed.scheme == "https" and parsed.scheme != "https":
+        raise Pre2014BorderError(
+            f"Refusing insecure HTTP redirect downgrade from {original_url!r} to {url!r}"
+        )
+    _check_forbidden_url_tokens(url, parsed, "redirect_url")
+    if url_validator is not None:
+        url_validator(url)
     return url
 
 
@@ -184,6 +252,23 @@ def validate_pack_config(config: Mapping[str, Any]) -> None:
         pf = config["poly_file"]
         if not isinstance(pf, str) or not pf.strip():
             raise Pre2014BorderError(f"Pack {pack_id!r} has invalid 'poly_file': {pf!r}")
+
+
+def config_requires_planetiler(
+    config: Mapping[str, Any],
+    *,
+    forbidden_geojson: Path = DEFAULT_FORBIDDEN_GEOJSON_PATH,
+) -> tuple[bool, str]:
+    """Return `(True, reason)` when bbox-only OpenFreeMap extraction is unsafe for this pack."""
+    if config.get("poly_url") or config.get("poly_file"):
+        return True, "pack defines poly_url/poly_file polygon clipping"
+    bbox_raw = config.get("bbox")
+    if isinstance(bbox_raw, (list, tuple)) and len(bbox_raw) == 4:
+        bbox = BBox.from_values(*bbox_raw)
+        index = ForbiddenTerritoryIndex(forbidden_geojson)
+        if index.intersects_bbox_exact(bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat):
+            return True, "pack bbox intersects forbidden_post2014_territories.geojson"
+    return False, ""
 
 
 def poly_cache_path(poly_url: str, cache_dir: Path) -> Path:
@@ -372,9 +457,12 @@ class PolyClipper:
         self,
         bbox: Sequence[float],
         polygons: Sequence[PolygonRings] | None = None,
+        *,
+        forbidden_index: "ForbiddenTerritoryIndex | None" = None,
     ) -> None:
         self.bbox = BBox.from_values(*bbox)
         self._source_polygons: list[PolygonRings] = list(polygons) if polygons else []
+        self._forbidden_index = forbidden_index
         self._shapely_geom: Any = None
         self._shapely_prepared: Any = None
         self._shapely_point_cls: Any = None
@@ -410,13 +498,18 @@ class PolyClipper:
                     raise Pre2014BorderError(
                         f"Intersection of .poly and bbox {self.bbox.as_csv()} is empty"
                     )
-                self._shapely_geom = clipped
-                self._clipped_polygons = _shapely_geom_to_rings(clipped)
             else:
-                self._shapely_geom = bbox_geom
-                self._clipped_polygons = bbox_to_poly_rings(
-                    [self.bbox.min_lon, self.bbox.min_lat, self.bbox.max_lon, self.bbox.max_lat]
-                )
+                clipped = bbox_geom
+
+            if self._forbidden_index is not None and self._forbidden_index._shapely_union is not None:
+                clipped = clipped.difference(self._forbidden_index._shapely_union)
+                if clipped.is_empty:
+                    raise Pre2014BorderError(
+                        f"Clipped geometry for bbox {self.bbox.as_csv()} is empty after excluding forbidden territories"
+                    )
+
+            self._shapely_geom = clipped
+            self._clipped_polygons = _shapely_geom_to_rings(clipped)
             self._shapely_prepared = prep(self._shapely_geom)
             self._shapely_point_cls = Point
         except ModuleNotFoundError:
@@ -433,7 +526,7 @@ class PolyClipper:
 
     @property
     def has_polygon(self) -> bool:
-        return bool(self._source_polygons)
+        return bool(self._source_polygons) or self._forbidden_index is not None
 
     def contains_lon_lat(self, lon: float, lat: float, *, strict_bbox: bool = False) -> bool:
         if strict_bbox:
@@ -448,6 +541,9 @@ class PolyClipper:
                 and self.bbox.min_lat <= lat <= self.bbox.max_lat
             ):
                 return False
+
+        if self._forbidden_index is not None and self._forbidden_index.find_territory(lat, lon) is not None:
+            return False
 
         if not self._source_polygons:
             return True
@@ -475,11 +571,20 @@ def resolve_poly_clipper(
     downloader: Callable[[str, Path], Path] | None = None,
     *,
     config_base_dir: Path | None = None,
+    forbidden_geojson: Path = DEFAULT_FORBIDDEN_GEOJSON_PATH,
 ) -> PolyClipper:
     validate_pack_config(config)
+    pack_id = str(config.get("pack_id", ""))
     bbox = config["bbox"]
     poly_file = config.get("poly_file")
     poly_url = config.get("poly_url")
+
+    forbidden_index: ForbiddenTerritoryIndex | None = None
+    if pack_id.startswith("ru-") and forbidden_geojson.is_file():
+        candidate_idx = ForbiddenTerritoryIndex(forbidden_geojson)
+        b = BBox.from_values(*bbox)
+        if candidate_idx.intersects_bbox_exact(b.min_lon, b.min_lat, b.max_lon, b.max_lat):
+            forbidden_index = candidate_idx
 
     if poly_file:
         raw_path = Path(str(poly_file))
@@ -493,10 +598,10 @@ def resolve_poly_clipper(
         if not poly_path.is_file():
             raise Pre2014BorderError(f"Configured poly_file does not exist: {poly_file!r}")
         polygons = parse_osmosis_poly(poly_path.read_text(encoding="utf-8"))
-        return PolyClipper(bbox, polygons)
+        return PolyClipper(bbox, polygons, forbidden_index=forbidden_index)
 
     if poly_url:
-        validated_url = validate_poly_url(poly_url, pack_id=str(config.get("pack_id", "")))
+        validated_url = validate_poly_url(poly_url, pack_id=pack_id)
         dest = poly_cache_path(validated_url, cache_dir)
         if not dest.is_file():
             if downloader is None:
@@ -505,9 +610,9 @@ def resolve_poly_clipper(
                 )
             downloader(validated_url, dest)
         polygons = parse_osmosis_poly(dest.read_text(encoding="utf-8"))
-        return PolyClipper(bbox, polygons)
+        return PolyClipper(bbox, polygons, forbidden_index=forbidden_index)
 
-    return PolyClipper(bbox, None)
+    return PolyClipper(bbox, None, forbidden_index=forbidden_index)
 
 
 @dataclass(frozen=True)
@@ -517,6 +622,7 @@ class _ForbiddenFeature:
     category: str
     bbox: tuple[float, float, float, float]
     polygons: tuple[PolygonRings, ...]
+    shapely_geom: Any = None
     shapely_prepared: Any = None
 
 
@@ -534,15 +640,20 @@ class ForbiddenTerritoryIndex:
             raise Pre2014BorderError(f"{geojson_path} must be a GeoJSON FeatureCollection")
 
         try:
-            from shapely.geometry import Point, shape as shapely_shape
+            from shapely.geometry import Point, box as shapely_box, shape as shapely_shape
+            from shapely.ops import unary_union
             from shapely.prepared import prep as shapely_prep
         except ModuleNotFoundError:
             Point = None  # type: ignore[assignment]
+            shapely_box = None  # type: ignore[assignment]
             shapely_shape = None  # type: ignore[assignment]
+            unary_union = None  # type: ignore[assignment]
             shapely_prep = None  # type: ignore[assignment]
 
         self._point_cls = Point
+        self._box_fn = shapely_box
         features: list[_ForbiddenFeature] = []
+        shapely_geoms: list[Any] = []
         min_x = 180.0
         min_y = 90.0
         max_x = -180.0
@@ -581,11 +692,13 @@ class ForbiddenTerritoryIndex:
             max_x = max(max_x, f_max_x)
             max_y = max(max_y, f_max_y)
 
+            sgeom = None
             prepared = None
             if shapely_shape is not None and shapely_prep is not None:
                 sgeom = shapely_shape(geom)
                 if not sgeom.is_valid:
                     raise Pre2014BorderError(f"Invalid GeoJSON polygon for {tid!r} in {geojson_path}")
+                shapely_geoms.append(sgeom)
                 prepared = shapely_prep(sgeom)
 
             features.append(
@@ -595,6 +708,7 @@ class ForbiddenTerritoryIndex:
                     category=category,
                     bbox=(f_min_x, f_min_y, f_max_x, f_max_y),
                     polygons=tuple(polys),
+                    shapely_geom=sgeom,
                     shapely_prepared=prepared,
                 )
             )
@@ -605,6 +719,7 @@ class ForbiddenTerritoryIndex:
         self.path = geojson_path
         self.features = tuple(features)
         self.union_bbox = (min_x, min_y, max_x, max_y)
+        self._shapely_union = unary_union(shapely_geoms) if (unary_union is not None and shapely_geoms) else None
 
     @property
     def territory_ids(self) -> tuple[str, ...]:
@@ -613,6 +728,30 @@ class ForbiddenTerritoryIndex:
     def intersects_bbox(self, west: float, south: float, east: float, north: float) -> bool:
         u_w, u_s, u_e, u_n = self.union_bbox
         return not (east < u_w or west > u_e or north < u_s or south > u_n)
+
+    def intersects_bbox_exact(self, west: float, south: float, east: float, north: float) -> bool:
+        if not self.intersects_bbox(west, south, east, north):
+            return False
+        if self._box_fn is not None:
+            rect = self._box_fn(west, south, east, north)
+            for feat in self.features:
+                if feat.shapely_prepared is not None and feat.shapely_prepared.intersects(rect):
+                    return True
+            return False
+        # Pure-stdlib fallback: check per-feature bbox overlap + corner containment + vertex inclusion.
+        for feat in self.features:
+            fw, fs, fe, fn = feat.bbox
+            if east < fw or west > fe or north < fs or south > fn:
+                continue
+            for poly in feat.polygons:
+                ext, _holes = poly
+                for lon, lat in ext:
+                    if west <= lon <= east and south <= lat <= north:
+                        return True
+                for cx, cy in ((west, south), (east, south), (east, north), (west, north)):
+                    if _point_in_polygon_rings(cx, cy, poly):
+                        return True
+        return False
 
     def find_territory(self, lat: float, lon: float) -> str | None:
         u_w, u_s, u_e, u_n = self.union_bbox
@@ -624,7 +763,8 @@ class ForbiddenTerritoryIndex:
             if not (fw <= lon <= fe and fs <= lat <= fn):
                 continue
             if feat.shapely_prepared is not None and point is not None:
-                if feat.shapely_prepared.contains(point):
+                # Use covers() so boundary vertices/edges match stdlib _point_in_ring().
+                if feat.shapely_prepared.covers(point):
                     return feat.territory_id
             else:
                 for poly in feat.polygons:
@@ -876,12 +1016,12 @@ def _read_hex_cells(hex_path: Path) -> list[int]:
 
 
 def _extract_tar_tiles(tar_path: Path, dest_dir: Path) -> tuple[list[CanonicalTile], bool]:
-    """Extract validated POSIX ustar .gph members; returns `(tiles, is_synthetic_stub)`."""
+    """Extract validated POSIX ustar .gph members; returns `(tiles, all_synthetic_stubs)`."""
     raw = tar_path.read_bytes()
     file_size = len(raw)
     offset = 0
     tiles: list[CanonicalTile] = []
-    saw_synthetic = False
+    all_synthetic = True
 
     while offset < file_size:
         hdr = raw[offset : offset + TAR_BLOCK_SIZE]
@@ -893,8 +1033,8 @@ def _extract_tar_tiles(tar_path: Path, dest_dir: Path) -> tuple[list[CanonicalTi
         size = int(hdr[124:136].strip(b"\x00 ").decode("ascii"), 8)
         data_offset = offset + TAR_BLOCK_SIZE
         payload = raw[data_offset : data_offset + size]
-        if payload.startswith(b"TVTILEv1"):
-            saw_synthetic = True
+        if not payload.startswith(b"TVTILEv1"):
+            all_synthetic = False
         ct = CanonicalTile.from_rel_path(member)
         out_fp = dest_dir / ct.rel_path
         out_fp.parent.mkdir(parents=True, exist_ok=True)
@@ -903,7 +1043,7 @@ def _extract_tar_tiles(tar_path: Path, dest_dir: Path) -> tuple[list[CanonicalTi
         rem = size % TAR_BLOCK_SIZE
         pad = 0 if rem == 0 else TAR_BLOCK_SIZE - rem
         offset = data_offset + size + pad
-    return tiles, saw_synthetic
+    return tiles, (bool(tiles) and all_synthetic)
 
 
 def _check_routing_tar_borders(
@@ -912,70 +1052,132 @@ def _check_routing_tar_borders(
     pack_id: str,
     *,
     max_samples: int = 10,
-) -> tuple[int, list[dict[str, Any]], str]:
+    allow_uv_valhalla_helper: bool = True,
+) -> tuple[int, int, list[dict[str, Any]], str]:
     summary = validate_routing_tar(routing_tar_path)
     violations: list[dict[str, Any]] = []
     violation_count = 0
     checked = 0
 
-    try:
-        import valhalla  # type: ignore[import-not-found]
-        from valhalla.baldr import GraphId  # type: ignore[import-not-found]
-        from valhalla.baldr.utils import GraphUtils  # type: ignore[import-not-found]
+    with tempfile.TemporaryDirectory(prefix="rpb-border-rt-") as tmp:
+        tiles_dir = Path(tmp) / "tiles"
+        tiles, all_synthetic = _extract_tar_tiles(routing_tar_path, tiles_dir)
 
-        has_valhalla = True
-    except ModuleNotFoundError:
-        has_valhalla = False
+        if all_synthetic:
+            # Synthetic fixture stubs (TVTILEv1) have no Valhalla binary graph; verify L2 centroids.
+            for l2_id in summary.owned_l2_tile_ids:
+                ct = CanonicalTile(level=2, tile_id=l2_id)
+                lat, lon = ct.center
+                checked += 1
+                territory = index.find_territory(lat, lon)
+                if territory is not None:
+                    violation_count += 1
+                    if len(violations) < max_samples:
+                        violations.append(
+                            {
+                                "pack_id": pack_id,
+                                "artifact": "routing.tar",
+                                "territory": territory,
+                                "tile": ct.rel_path,
+                                "coord_redacted": _redact_coord(lat, lon),
+                            }
+                        )
+            return checked, violation_count, violations, "l2_tile_centroids"
 
-    if has_valhalla:
-        with tempfile.TemporaryDirectory(prefix="rpb-border-rt-") as tmp:
-            tiles_dir = Path(tmp) / "tiles"
-            tiles, is_synthetic = _extract_tar_tiles(routing_tar_path, tiles_dir)
-            if not is_synthetic:
-                cfg = valhalla.get_config(tile_extract="", tile_dir=tiles_dir)
-                graph = GraphUtils(cfg)
-                for ct in tiles:
-                    count = graph.get_graph_tile_header(
-                        GraphId(ct.tile_id, ct.level, 0)
-                    ).directededgecount
-                    for i in range(count):
-                        shape = graph.get_edge_shape(GraphId(ct.tile_id, ct.level, i))
-                        for lon, lat in shape:
-                            checked += 1
-                            territory = index.find_territory(lat, lon)
-                            if territory is not None:
-                                violation_count += 1
-                                if len(violations) < max_samples:
-                                    violations.append(
-                                        {
-                                            "pack_id": pack_id,
-                                            "artifact": "routing.tar",
-                                            "territory": territory,
-                                            "tile": ct.rel_path,
-                                            "coord_redacted": _redact_coord(lat, lon),
-                                        }
-                                    )
-                return checked, violation_count, violations, "valhalla_edge_coords"
+        # INVARIANT (D-03): real binary Valhalla .gph tiles MUST be inspected at edge-coordinate
+        # resolution via pyvalhalla — never silently fall back to l2_tile_centroids.
+        try:
+            import valhalla  # type: ignore[import-not-found]
+            from valhalla.baldr import GraphId  # type: ignore[import-not-found]
+            from valhalla.baldr.utils import GraphUtils  # type: ignore[import-not-found]
 
-    # Fallback (synthetic fixtures or stdlib-only environments): verify every owned L2 tile centroid.
-    for l2_id in summary.owned_l2_tile_ids:
-        ct = CanonicalTile(level=2, tile_id=l2_id)
-        lat, lon = ct.center
-        checked += 1
-        territory = index.find_territory(lat, lon)
-        if territory is not None:
-            violation_count += 1
-            if len(violations) < max_samples:
-                violations.append(
-                    {
-                        "pack_id": pack_id,
-                        "artifact": "routing.tar",
-                        "territory": territory,
-                        "tile": ct.rel_path,
-                        "coord_redacted": _redact_coord(lat, lon),
-                    }
-                )
-    return checked, violation_count, violations, "l2_tile_centroids"
+            has_valhalla = True
+        except ModuleNotFoundError:
+            has_valhalla = False
+
+        if has_valhalla:
+            cfg = valhalla.get_config(tile_extract="", tile_dir=tiles_dir)
+            graph = GraphUtils(cfg)
+            for ct in tiles:
+                count = graph.get_graph_tile_header(
+                    GraphId(ct.tile_id, ct.level, 0)
+                ).directededgecount
+                for i in range(count):
+                    shape = graph.get_edge_shape(GraphId(ct.tile_id, ct.level, i))
+                    for lon, lat in shape:
+                        checked += 1
+                        territory = index.find_territory(lat, lon)
+                        if territory is not None:
+                            violation_count += 1
+                            if len(violations) < max_samples:
+                                violations.append(
+                                    {
+                                        "pack_id": pack_id,
+                                        "artifact": "routing.tar",
+                                        "territory": territory,
+                                        "tile": ct.rel_path,
+                                        "coord_redacted": _redact_coord(lat, lon),
+                                    }
+                                )
+            return checked, violation_count, violations, "valhalla_edge_coords"
+
+    # Optional uv subprocess helper when pyvalhalla is absent in the current interpreter.
+    uv = (
+        shutil.which("uv")
+        if allow_uv_valhalla_helper and not os.environ.get("TRAVERSE_NO_UV_FALLBACK")
+        else None
+    )
+    if uv:
+        pipeline_root = Path(__file__).resolve().parents[1]
+        req_file = pipeline_root / "requirements-moscow-live.txt"
+        helper_code = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from region_pack_builder.pre2014_borders import ForbiddenTerritoryIndex, _check_routing_tar_borders\n"
+            "idx = ForbiddenTerritoryIndex(Path(sys.argv[3]))\n"
+            "checked, vcount, viols, mode = _check_routing_tar_borders(\n"
+            "    Path(sys.argv[2]), idx, sys.argv[4], max_samples=int(sys.argv[5]), allow_uv_valhalla_helper=False\n"
+            ")\n"
+            "print(json.dumps({'checked': checked, 'violation_count': vcount, 'violations': viols, 'mode': mode}))\n"
+        )
+        proc = subprocess.run(
+            [
+                uv,
+                "run",
+                "--no-project",
+                "--python",
+                "3.12",
+                "--with-requirements",
+                str(req_file),
+                "python",
+                "-c",
+                helper_code,
+                str(pipeline_root),
+                str(routing_tar_path),
+                str(index.path),
+                pack_id,
+                str(max_samples),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            data = json.loads(proc.stdout.strip().splitlines()[-1])
+            return (
+                int(data["checked"]),
+                int(data["violation_count"]),
+                list(data["violations"]),
+                str(data["mode"]),
+            )
+
+    raise Pre2014BorderError(
+        f"Real Valhalla .gph tiles in {routing_tar_path} require pyvalhalla==3.9.3 to inspect directed edge "
+        "coordinates (fail-closed: refusing l2_tile_centroids fallback on non-synthetic tiles). "
+        "Run via `uv run --no-project --python 3.12 --with-requirements "
+        "pipelines/region-pack-builder/requirements-moscow-live.txt`."
+    )
 
 
 def _check_roads_pbf_borders(
@@ -1035,9 +1237,9 @@ def _check_basemap_places_borders(
             tid = base_tile_id + delta
             z, x, y = tileid_to_zxy(tid)
             w, s, e, n = _tile_bounds_lon_lat(z, x, y)
-            # Pad by 5% to catch MVT tile-buffer features near tile edges.
-            pad_x = max(0.01, (e - w) * 0.05)
-            pad_y = max(0.01, (n - s) * 0.05)
+            # INVARIANT (D-08): pad by 35% (>= 0.05 deg) so OpenMapTiles 25% place tile buffers are never skipped.
+            pad_x = max(0.05, (e - w) * 0.35)
+            pad_y = max(0.05, (n - s) * 0.35)
             if not index.intersects_bbox(w - pad_x, s - pad_y, e + pad_x, n + pad_y):
                 continue
 
@@ -1082,6 +1284,7 @@ def verify_pack_pre2014_borders(
     roads_pbf: Path | None = None,
     cell_to_latlng: Callable[[int], tuple[float, float]] | None = None,
     allow_uv_h3_helper: bool = True,
+    allow_uv_valhalla_helper: bool = True,
     max_violation_samples: int = 20,
 ) -> dict[str, Any]:
     """Run the 3-artifact post-build pre-2014 border gate on a single Region Pack directory."""
@@ -1125,7 +1328,11 @@ def verify_pack_pre2014_borders(
 
     # 2. routing.tar (plus optional intermediate roads.osm.pbf) check
     routing_checked, routing_violation_count, routing_violations, routing_mode = _check_routing_tar_borders(
-        routing_path, index, pack_id, max_samples=max_violation_samples
+        routing_path,
+        index,
+        pack_id,
+        max_samples=max_violation_samples,
+        allow_uv_valhalla_helper=allow_uv_valhalla_helper,
     )
     all_violations.extend(routing_violations[: max(0, max_violation_samples - len(all_violations))])
 

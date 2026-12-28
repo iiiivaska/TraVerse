@@ -22,6 +22,7 @@ from region_pack_builder.catalog import (
     write_catalog_json,
 )
 from region_pack_builder.epoch import sha256_file
+from region_pack_builder.manifest import write_manifest_json
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 DEFAULT_CATALOG_TTL_SECONDS = 300
@@ -338,6 +339,7 @@ def publish_region_packs_to_r2(
         # INVARIANT (#135): upload artifacts first, then manifest.json, and catalog.json strictly LAST for atomic client cutover.
         artifact_uploads: list[_PlannedUpload] = []
         manifest_uploads: list[_PlannedUpload] = []
+        effective_local_entries: list[dict[str, Any]] = []
 
         for entry, pack_dir, manifest in entries_with_dirs:
             manifest_key = entry["manifest_path"]
@@ -381,14 +383,40 @@ def publish_region_packs_to_r2(
                     )
                 )
 
-            manifest_file = pack_dir / "manifest.json"
+            effective_entry = dict(entry)
+            if skip_routing_zst and "routing_tar_zst" in artifacts_map:
+                # INVARIANT (D-05): when routing.tar.zst is omitted from R2 upload, publish a
+                # consistent manifest.json without artifacts.routing_tar_zst and update catalog digests/bytes.
+                sanitized_manifest = dict(manifest)
+                sanitized_artifacts = dict(artifacts_map)
+                sanitized_artifacts.pop("routing_tar_zst", None)
+                sanitized_manifest["artifacts"] = sanitized_artifacts
+                manifest_file = write_manifest_json(
+                    sanitized_manifest,
+                    Path(tmp_dir) / "manifests" / entry["pack_id"] / "manifest.json",
+                )
+                manifest_sha = sha256_file(manifest_file)
+                manifest_size = manifest_file.stat().st_size
+                effective_entry["manifest_sha256"] = manifest_sha
+                effective_entry["total_bytes"] = (
+                    int(sanitized_artifacts["basemap_pmtiles"]["bytes"])
+                    + int(sanitized_artifacts["routing_tar"]["bytes"])
+                    + int(sanitized_artifacts["hex_index_bin_zst"]["bytes"])
+                    + manifest_size
+                )
+            else:
+                manifest_file = pack_dir / "manifest.json"
+                manifest_sha = entry["manifest_sha256"]
+                manifest_size = manifest_file.stat().st_size
+
+            effective_local_entries.append(effective_entry)
             manifest_uploads.append(
                 _PlannedUpload(
                     phase="manifest",
                     key=manifest_key,
                     local_path=manifest_file,
-                    bytes=manifest_file.stat().st_size,
-                    sha256=entry["manifest_sha256"],
+                    bytes=manifest_size,
+                    sha256=manifest_sha,
                     content_type=_content_type_for("manifest.json"),
                     cache_control=IMMUTABLE_CACHE_CONTROL,
                 )
@@ -397,12 +425,12 @@ def publish_region_packs_to_r2(
         def _stage_catalog(remote_source: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[str], _PlannedUpload]:
             if remote_source is not None:
                 catalog_packs, preserved_ids = merge_catalog_packs(
-                    local_entries,
+                    effective_local_entries,
                     remote_source,
                     require_non_empty_remote=(merge_remote_catalog_url is not None),
                 )
             else:
-                catalog_packs, preserved_ids = local_entries, []
+                catalog_packs, preserved_ids = effective_local_entries, []
             built_catalog = validate_catalog_dict(
                 {
                     "schema_version": CATALOG_SCHEMA_VERSION,

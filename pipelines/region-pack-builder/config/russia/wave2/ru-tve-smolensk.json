@@ -5,10 +5,10 @@
   "wave": 2,
   "federal_district": "central-fed-district",
   "bbox": [
-    31.25,
-    54.0,
-    37.25,
-    57.75
+    31.5,
+    54.75,
+    36.25,
+    57.5
   ],
   "checkpoints_lat_lon": {
     "tver": [

@@ -5,9 +5,9 @@
   "wave": 1,
   "federal_district": "central-fed-district",
   "bbox": [
-    38.5,
-    56.5,
-    42.25,
+    38.0,
+    56.75,
+    40.25,
     58.5
   ],
   "checkpoints_lat_lon": {

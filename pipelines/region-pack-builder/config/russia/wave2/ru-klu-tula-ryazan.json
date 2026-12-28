@@ -5,10 +5,10 @@
   "wave": 2,
   "federal_district": "central-fed-district",
   "bbox": [
-    35.25,
-    53.25,
+    36.0,
+    53.75,
     41.25,
-    55.25
+    54.75
   ],
   "checkpoints_lat_lon": {
     "tula": [
