@@ -31,6 +31,11 @@ on:
         required: false
         type: string
         default: https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev/catalog.json
+      osm_mirror_base_url:
+        description: "Optional HTTPS Geofabrik fallback mirror base URL (validated against pre-2014 allowlist)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -56,18 +61,39 @@ jobs:
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Install Java 21 & pinned Planetiler v0.12.0 (SHA-256 verified)
+      - name: Restore pack-builder download cache (Geofabrik PBF, Skadi DEM, Planetiler)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/traverse-pack-builder
+          key: rpb-cache-${{ runner.os }}-v1-${{ hashFiles('pipelines/region-pack-builder/requirements-moscow-live.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            rpb-cache-${{ runner.os }}-v1-${{ hashFiles('pipelines/region-pack-builder/requirements-moscow-live.txt') }}-
+            rpb-cache-${{ runner.os }}-v1-
+
+      - name: Setup Java 25 (Temurin, required by Planetiler v0.12.0)
+        if: inputs.basemap_source == 'planetiler'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Install pinned Planetiler v0.12.0 (SHA-256 verified)
         if: inputs.basemap_source == 'planetiler'
         run: |
           set -euo pipefail
-          sudo apt-get install -y openjdk-21-jre-headless
           PLANETILER_VERSION="v0.12.0"
           PLANETILER_SHA256="ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352"
           JAR="$HOME/.cache/traverse-pack-builder/bin/planetiler.jar"
           mkdir -p "$(dirname "$JAR")"
-          curl -fSL -o "$JAR" \
-            "https://github.com/onthegomap/planetiler/releases/download/${PLANETILER_VERSION}/planetiler.jar"
-          echo "${PLANETILER_SHA256}  ${JAR}" | sha256sum -c -
+          if [ ! -f "$JAR" ] || ! echo "${PLANETILER_SHA256}  ${JAR}" | sha256sum -c -; then
+            curl -4 -fSL -o "$JAR" \
+              "https://github.com/onthegomap/planetiler/releases/download/${PLANETILER_VERSION}/planetiler.jar"
+            echo "${PLANETILER_SHA256}  ${JAR}" | sha256sum -c -
+          fi
+
+      - name: Diagnostic IPv4 reachability probe (Geofabrik)
+        run: |
+          curl -4 -sI --max-time 15 https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf | head -n 10 || true
 
       - name: Resolve and validate pack config(s)
         id: meta
@@ -173,12 +199,15 @@ jobs:
         env:
           PLAN_FILE: ${{ steps.meta.outputs.plan_file }}
           BASEMAP_SOURCE: ${{ inputs.basemap_source }}
+          TRAVERSE_PREFER_IPV4: "1"
+          TRAVERSE_OSM_MIRROR_BASE_URL: ${{ inputs.osm_mirror_base_url || vars.TRAVERSE_OSM_MIRROR_BASE_URL }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess, sys
           from pathlib import Path
 
           repo_root = Path.cwd().resolve()
+          cache_dir = Path.home() / ".cache/traverse-pack-builder"
           entries = json.loads((repo_root / os.environ["PLAN_FILE"]).read_text(encoding="utf-8"))
           basemap_source = os.environ["BASEMAP_SOURCE"]
 
@@ -195,6 +224,8 @@ jobs:
                       cfg_file,
                       "--basemap-source",
                       basemap_source,
+                      "--cache-dir",
+                      str(cache_dir),
                       "--strict-pre2014",
                       "--output-dir",
                       str(out_dir),
