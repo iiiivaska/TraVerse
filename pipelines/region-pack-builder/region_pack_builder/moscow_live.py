@@ -252,13 +252,14 @@ def download(
                 file=sys.stderr,
                 flush=True,
             )
-        request = Request(
-            candidate_url,
-            headers={
-                "User-Agent": "TraVerse-RegionPackBuilder/2 (github.com/iiiivaska/TraVerse)"
-            },
-        )
         for attempt in range(retries):
+            # Fresh Request per attempt so HTTPRedirectHandler.redirect_dict resets between retries.
+            request = Request(
+                candidate_url,
+                headers={
+                    "User-Agent": "TraVerse-RegionPackBuilder/2 (github.com/iiiivaska/TraVerse)"
+                },
+            )
             if not quiet:
                 print(
                     f"Downloading {candidate_url} -> {path} (attempt {attempt + 1}/{retries})...",

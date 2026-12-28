@@ -8,6 +8,7 @@ import os
 import posixpath
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -216,6 +217,19 @@ def validate_osm_mirror_base_url(raw_url: Any) -> str:
     else:
         raise Pre2014BorderError(
             f"osm_mirror_base_url must use a public DNS hostname, not an IP literal: {url!r}"
+        )
+    try:
+        socket.inet_aton(host)
+    except OSError:
+        pass
+    else:
+        raise Pre2014BorderError(
+            f"osm_mirror_base_url must use a public DNS hostname, not a shorthand/octal/hex IPv4 literal: {url!r}"
+        )
+    labels = host.split(".")
+    if any(not lbl for lbl in labels) or not re.fullmatch(r"[a-z]{2,63}", labels[-1]):
+        raise Pre2014BorderError(
+            f"osm_mirror_base_url host must end with a valid ASCII TLD: {url!r}"
         )
     if _has_unsafe_path_syntax(url, parsed.path or ""):
         raise Pre2014BorderError(

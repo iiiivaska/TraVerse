@@ -488,6 +488,12 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
             "https://mirror.example.org/geofabrik\\..",
             "https://mirror.example.org/geofabrik/..",
             "https://mirror.example.org/geofabrik/.",
+            # QA-338-05 shorthand/octal/hex IPv4 & non-ASCII-TLD vectors:
+            "https://127.1/geofabrik",
+            "https://127.0.1/geofabrik",
+            "https://0x7f.0.0.1/geofabrik",
+            "https://0177.0.0.1/geofabrik",
+            "https://169.254.43518/latest",
         ):
             with self.assertRaises(Pre2014BorderError, msg=f"Expected mirror base rejection: {bad_base}"):
                 validate_osm_mirror_base_url(bad_base)
@@ -593,11 +599,15 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
         self.assertIs(socket.getaddrinfo, orig_getaddrinfo)
 
         # 4) download() falls back cleanly from primary 503 to fallback URL,
-        #    and QA-338-03: allows 2-hop redirect chains while rejecting 3-hop chains.
+        #    QA-338-03: allows 2-hop redirect chains while rejecting 3-hop chains,
+        #    and QA-338-04: resets Request.redirect_dict across retries after a transient 503.
         from urllib.error import HTTPError
+
+        retry_hop2_hits = 0
 
         class _FallbackServerHandler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
+                nonlocal retry_hop2_hits
                 if self.path == "/primary":
                     self.send_response(503)
                     self.end_headers()
@@ -621,6 +631,28 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
                     return
                 if self.path == "/hop2-2":
                     payload = b"two-hops-ok"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                if self.path == "/retry-hop0":
+                    self.send_response(301)
+                    self.send_header("Location", "/retry-hop1")
+                    self.end_headers()
+                    return
+                if self.path == "/retry-hop1":
+                    self.send_response(307)
+                    self.send_header("Location", "/retry-hop2")
+                    self.end_headers()
+                    return
+                if self.path == "/retry-hop2":
+                    retry_hop2_hits += 1
+                    if retry_hop2_hits == 1:
+                        self.send_response(503)
+                        self.end_headers()
+                        return
+                    payload = b"retry-after-2hop-ok"
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
@@ -673,6 +705,12 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
                 dest_2hop = Path(tmp) / "two-hop.bin"
                 download(f"http://127.0.0.1:{port}/hop2-0", dest_2hop, retries=1, quiet=True)
                 self.assertEqual(dest_2hop.read_bytes(), b"two-hops-ok")
+
+                dest_retry = Path(tmp) / "retry-2hop.bin"
+                with patch("region_pack_builder.moscow_live.time.sleep"):
+                    download(f"http://127.0.0.1:{port}/retry-hop0", dest_retry, retries=3, quiet=True)
+                self.assertEqual(dest_retry.read_bytes(), b"retry-after-2hop-ok")
+                self.assertEqual(retry_hop2_hits, 2)
 
                 with self.assertRaises(HTTPError) as hop3_ctx:
                     download(f"http://127.0.0.1:{port}/hop3-0", Path(tmp) / "three-hop.bin", retries=1, quiet=True)
