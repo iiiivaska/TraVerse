@@ -44,16 +44,32 @@ object ManualHexRoutePlanner {
         activePackBBox: RegionBBox?,
         cellResolver: (GeoCoordinate) -> HexId?,
         centerResolver: (HexId) -> GeoCoordinate?,
+    ): HexTapOutcome = toggleHexAtCoordinate(
+        tap = tap,
+        current = current,
+        unlockedHexIds = unlockedHexIds,
+        installedPackBBoxes = activePackBBox?.let(::listOf) ?: emptyList(),
+        cellResolver = cellResolver,
+        centerResolver = centerResolver,
+    )
+
+    fun toggleHexAtCoordinate(
+        tap: GeoCoordinate,
+        current: List<SelectedRouteHex>,
+        unlockedHexIds: Set<HexId>,
+        installedPackBBoxes: List<RegionBBox>,
+        cellResolver: (GeoCoordinate) -> HexId?,
+        centerResolver: (HexId) -> GeoCoordinate?,
     ): HexTapOutcome {
         val hexId = cellResolver(tap) ?: return HexTapOutcome.UnresolvableCoordinate
         if (current.any { it.hexId == hexId }) {
             return HexTapOutcome.Updated(current.filterNot { it.hexId == hexId })
         }
-        if (activePackBBox != null && !activePackBBox.contains(tap)) {
+        if (installedPackBBoxes.isNotEmpty() && installedPackBBoxes.none { it.contains(tap) }) {
             return HexTapOutcome.OutsideRegionPack
         }
         val center = centerResolver(hexId) ?: return HexTapOutcome.UnresolvableCoordinate
-        if (activePackBBox != null && !activePackBBox.contains(center)) {
+        if (installedPackBBoxes.isNotEmpty() && installedPackBBoxes.none { it.contains(center) }) {
             return HexTapOutcome.OutsideRegionPack
         }
         if (current.size >= MAX_SELECTED_HEXES) {
@@ -72,11 +88,20 @@ object ManualHexRoutePlanner {
         riderOrigin: GeoCoordinate?,
         activePackBBox: RegionBBox?,
         returnToOrigin: Boolean = false,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): List<GeoCoordinate> {
         if (selected.isEmpty()) return emptyList()
 
+        val effectiveBBoxes = when {
+            installedPackBBoxes.isEmpty() && activePackBBox == null -> emptyList()
+            installedPackBBoxes.isEmpty() -> listOf(activePackBBox!!)
+            activePackBBox == null -> installedPackBBoxes
+            activePackBBox in installedPackBBoxes -> installedPackBBoxes
+            else -> installedPackBBoxes + activePackBBox
+        }
+
         val inPackRiderOrigin = riderOrigin?.takeIf { origin ->
-            activePackBBox == null || activePackBBox.contains(origin)
+            effectiveBBoxes.isEmpty() || effectiveBBoxes.any { it.contains(origin) }
         }
 
         val effectiveOrigin: GeoCoordinate?
@@ -92,11 +117,17 @@ object ManualHexRoutePlanner {
             }
 
             selected.size == MIN_SELECTED_HEXES -> {
-                effectiveOrigin = activePackBBox?.center
+                val targetCenter = selected[0].center
+                val matchedBBox = effectiveBBoxes
+                    .filter { it.contains(targetCenter) }
+                    .minByOrNull { it.areaDeg2 }
+                    ?: activePackBBox
+                    ?: effectiveBBoxes.firstOrNull()
+                effectiveOrigin = matchedBBox?.center
                 if (effectiveOrigin != null) {
                     rawWaypoints.add(effectiveOrigin)
                 }
-                rawWaypoints.add(selected[0].center)
+                rawWaypoints.add(targetCenter)
             }
 
             else -> {

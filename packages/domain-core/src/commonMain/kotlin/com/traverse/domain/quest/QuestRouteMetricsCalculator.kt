@@ -60,8 +60,20 @@ data class RegionBBox(
             lonDeg = (minLon + maxLon) / 2.0,
         )
 
+    val areaDeg2: Double
+        get() = ((maxLat - minLat) * (maxLon - minLon)).coerceAtLeast(0.0)
+
     fun contains(coordinate: GeoCoordinate): Boolean =
         coordinate.latDeg in minLat..maxLat && coordinate.lonDeg in minLon..maxLon
+
+    fun containsBBox(other: RegionBBox): Boolean =
+        other.minLat >= minLat && other.maxLat <= maxLat &&
+            other.minLon >= minLon && other.maxLon <= maxLon
+
+    fun clamp(coordinate: GeoCoordinate): GeoCoordinate = GeoCoordinate(
+        latDeg = coordinate.latDeg.coerceIn(minLat, maxLat),
+        lonDeg = coordinate.lonDeg.coerceIn(minLon, maxLon),
+    )
 
     override fun toString(): String = "RegionBBox(<redacted>)"
 }

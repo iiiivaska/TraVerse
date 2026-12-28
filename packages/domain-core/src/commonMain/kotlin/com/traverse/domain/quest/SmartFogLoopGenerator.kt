@@ -200,14 +200,49 @@ object SmartFogLoopGenerator {
         val promotedToClover: Boolean,
     )
 
+    private fun resolveEffectiveBBoxes(
+        activePackBBox: RegionBBox?,
+        installedPackBBoxes: List<RegionBBox>,
+    ): List<RegionBBox> = when {
+        installedPackBBoxes.isEmpty() && activePackBBox == null -> emptyList()
+        installedPackBBoxes.isEmpty() -> listOf(activePackBBox!!)
+        activePackBBox == null -> installedPackBBoxes
+        activePackBBox in installedPackBBoxes -> installedPackBBoxes
+        else -> installedPackBBoxes + activePackBBox
+    }
+
+    private fun resolveBBoxForOrigin(
+        origin: GeoCoordinate,
+        activePackBBox: RegionBBox?,
+        installedPackBBoxes: List<RegionBBox>,
+    ): RegionBBox? {
+        val effective = resolveEffectiveBBoxes(activePackBBox, installedPackBBoxes)
+        if (effective.isEmpty()) return null
+        val containing = effective.filter { it.contains(origin) }
+        if (containing.isNotEmpty()) {
+            // Prefer the largest containing pack (e.g. oblast over nested city) so 15/30/50 km loops aren't artificially clipped.
+            return containing.maxByOrNull { it.areaDeg2 }
+        }
+        return effective.minWithOrNull(
+            compareBy<RegionBBox> { haversineMeters(origin, it.clamp(origin)) }
+                .thenBy { haversineMeters(origin, it.center) },
+        )
+    }
+
     fun resolveOrigin(
         riderOrigin: GeoCoordinate?,
         activePackBBox: RegionBBox?,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): GeoCoordinate? {
-        if (riderOrigin == null) return activePackBBox?.center
-        if (activePackBBox == null) return riderOrigin
-        if (activePackBBox.contains(riderOrigin)) return riderOrigin
-        return safeBoundsFor(activePackBBox).clamp(riderOrigin)
+        val effective = resolveEffectiveBBoxes(activePackBBox, installedPackBBoxes)
+        if (riderOrigin == null) return (activePackBBox ?: effective.firstOrNull())?.center
+        if (effective.isEmpty()) return riderOrigin
+        if (effective.any { it.contains(riderOrigin) }) return riderOrigin
+        val nearest = effective.minWith(
+            compareBy<RegionBBox> { haversineMeters(riderOrigin, it.clamp(riderOrigin)) }
+                .thenBy { haversineMeters(riderOrigin, it.center) },
+        )
+        return safeBoundsFor(nearest).clamp(riderOrigin)
     }
 
     fun rankSectors(
@@ -220,7 +255,9 @@ object SmartFogLoopGenerator {
         cellResolver: ((Double, Double) -> HexId?)? = null,
         neighborResolver: HexNeighborResolver? = null,
         activePackBBox: RegionBBox? = null,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): List<SectorFogScore> {
+        val resolvedBBox = resolveBBoxForOrigin(origin, activePackBBox, installedPackBBoxes)
         val sampledCells = sampleRideableCells(
             rideableSnapshot = rideableSnapshot,
             unlockedHexIds = unlockedHexIds,
@@ -228,7 +265,7 @@ object SmartFogLoopGenerator {
         )
         return scoreSectors(
             origin = origin,
-            activePackBBox = activePackBBox,
+            activePackBBox = resolvedBBox,
             preset = preset,
             strategy = strategy,
             rideableSnapshot = rideableSnapshot,
@@ -253,8 +290,10 @@ object SmartFogLoopGenerator {
         variantIndex: Int = 0,
         radiusScale: Double = 1.0,
         rankedSectorOffset: Int = 0,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): SmartFogLoopCandidate? {
-        val origin = resolveOrigin(riderOrigin, activePackBBox) ?: return null
+        val origin = resolveOrigin(riderOrigin, activePackBBox, installedPackBBoxes) ?: return null
+        val resolvedBBox = resolveBBoxForOrigin(origin, activePackBBox, installedPackBBoxes)
         val sampledCells = sampleRideableCells(
             rideableSnapshot = rideableSnapshot,
             unlockedHexIds = unlockedHexIds,
@@ -262,7 +301,7 @@ object SmartFogLoopGenerator {
         )
         val ranked = scoreSectors(
             origin = origin,
-            activePackBBox = activePackBBox,
+            activePackBBox = resolvedBBox,
             preset = preset,
             strategy = strategy,
             rideableSnapshot = rideableSnapshot,
@@ -276,7 +315,7 @@ object SmartFogLoopGenerator {
         val chosenSector = ranked[chosenIndex]
         return buildCandidateForSector(
             origin = origin,
-            activePackBBox = activePackBBox,
+            activePackBBox = resolvedBBox,
             preset = preset,
             strategy = strategy,
             sector = chosenSector,
@@ -304,8 +343,10 @@ object SmartFogLoopGenerator {
         neighborResolver: HexNeighborResolver? = null,
         elevationResolver: ((Double, Double) -> Double?)? = null,
         variantIndex: Int = 0,
+        installedPackBBoxes: List<RegionBBox> = emptyList(),
     ): SmartFogLoopResult? {
-        val origin = resolveOrigin(riderOrigin, activePackBBox) ?: return null
+        val origin = resolveOrigin(riderOrigin, activePackBBox, installedPackBBoxes) ?: return null
+        val resolvedBBox = resolveBBoxForOrigin(origin, activePackBBox, installedPackBBoxes)
         val sampledCells = sampleRideableCells(
             rideableSnapshot = rideableSnapshot,
             unlockedHexIds = unlockedHexIds,
@@ -313,7 +354,7 @@ object SmartFogLoopGenerator {
         )
         val ranked = scoreSectors(
             origin = origin,
-            activePackBBox = activePackBBox,
+            activePackBBox = resolvedBBox,
             preset = preset,
             strategy = strategy,
             rideableSnapshot = rideableSnapshot,
@@ -327,7 +368,7 @@ object SmartFogLoopGenerator {
         var activeSector = ranked[positiveMod(variantIndex, ranked.size)]
         var pass1Candidate = buildCandidateForSector(
             origin = origin,
-            activePackBBox = activePackBBox,
+            activePackBBox = resolvedBBox,
             preset = preset,
             strategy = strategy,
             sector = activeSector,
@@ -344,7 +385,7 @@ object SmartFogLoopGenerator {
             activeSector = ranked[positiveMod(variantIndex + 1, ranked.size)]
             pass1Candidate = buildCandidateForSector(
                 origin = origin,
-                activePackBBox = activePackBBox,
+                activePackBBox = resolvedBBox,
                 preset = preset,
                 strategy = strategy,
                 sector = activeSector,
@@ -378,7 +419,7 @@ object SmartFogLoopGenerator {
         val scale = (preset.targetMeters / actualDistance1).coerceIn(CALIBRATION_MIN_SCALE, CALIBRATION_MAX_SCALE)
         val pass2Candidate = buildCandidateForSector(
             origin = origin,
-            activePackBBox = activePackBBox,
+            activePackBBox = resolvedBBox,
             preset = preset,
             strategy = strategy,
             sector = activeSector,

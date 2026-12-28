@@ -16,6 +16,9 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.navigation.ElevationProfileScrubber
 import com.traverse.domain.navigation.ElevationScrubSample
+import com.traverse.domain.packs.CameraRegionContext
+import com.traverse.domain.packs.WorldCameraContextResolver
+import com.traverse.domain.packs.WorldRegionPackDescriptor
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
@@ -43,10 +46,14 @@ import com.traverse.domain.routing.GpxRouteImportResult
 import com.traverse.domain.routing.GpxRouteImporter
 import com.traverse.domain.search.GazetteerEntry
 import com.traverse.domain.search.GazetteerSearchResult
+import com.traverse.domain.search.MultiPackGazetteerMerger
 import com.traverse.domain.search.OfflineGazetteerSearchEngine
+import com.traverse.domain.search.PackGazetteerSource
 import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.StateViewModel
+import com.traverse.presentation.packs.RegionPackCatalogDescriptor
+import com.traverse.presentation.packs.RegionPackDisplayNames
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -67,6 +74,13 @@ public class InMemoryRegionPackHexIndex(
 
 public fun interface AtlasGazetteerPort {
     public suspend fun loadEntriesForPack(packId: String): List<GazetteerEntry>
+}
+
+public fun interface MultiPackGazetteerPort {
+    public suspend fun loadSources(
+        downloadedPackIds: List<String>,
+        cameraCenter: GeoCoordinate?,
+    ): List<PackGazetteerSource>
 }
 
 public data class SavedRouteSummary(
@@ -227,10 +241,25 @@ public data class AtlasMapUiState(
     val isGazetteerIndexing: Boolean = false,
     val savedRoutes: List<SavedRouteSummary> = emptyList(),
     val elevationScrubSamples: List<ElevationScrubSample> = emptyList(),
+    val cameraContext: CameraRegionContext = CameraRegionContext.WorldOverview(
+        totalGlobalUnlockedHexCount = 0,
+        downloadedPackCount = 0,
+    ),
+    val dismissedInlinePackOfferIds: Set<String> = emptySet(),
+    val installedPackBBoxes: List<RegionBBox> = emptyList(),
+    val searchableRegionCount: Int = 0,
 ) {
     // INVARIANT: ADR-006 §5.2 — never leak search queries, place names, routes, or coordinates in toString().
     override fun toString(): String =
-        "AtlasMapUiState(isLoading=$isLoading, activePack=$activeRegionPackId, hasRoute=${plannedRoute != null}, savedRoutes=${savedRoutes.size}, isSearchOpen=$isSearchOpen)"
+        "AtlasMapUiState(isLoading=$isLoading, activePack=$activeRegionPackId, hasRoute=${plannedRoute != null}, savedRoutes=${savedRoutes.size}, isSearchOpen=$isSearchOpen, searchableRegions=$searchableRegionCount)"
+
+    public val focusedRegionPackId: String?
+        get() = (cameraContext as? CameraRegionContext.InstalledRegion)?.packId ?: activeRegionPackId
+
+    public val activeInlinePackOffer: CameraRegionContext.UndownloadedCatalogRegion?
+        get() = (cameraContext as? CameraRegionContext.UndownloadedCatalogRegion)
+            ?.takeIf { it.packId !in dismissedInlinePackOfferIds }
+
     public val activeRegionPack: RegionPack?
         get() = regionPacks.firstOrNull { it.packId == activeRegionPackId }
 
@@ -391,6 +420,29 @@ public sealed interface AtlasMapIntent {
         val rideId: String,
         val reverse: Boolean = false,
     ) : AtlasMapIntent
+
+    public data class UpdateViewportContext(
+        val centerLatDeg: Double,
+        val centerLonDeg: Double,
+        val zoom: Double,
+    ) : AtlasMapIntent {
+        // INVARIANT: ADR-006 §5.2 — never leak camera coordinates into logs/breadcrumbs.
+        override fun toString(): String = "AtlasMapIntent.UpdateViewportContext(<redacted>)"
+    }
+
+    public data class UpdateCatalogPacks(
+        val catalogPacks: List<RegionPackCatalogDescriptor>,
+        val downloadProgressByPackId: Map<String, Double> = emptyMap(),
+    ) : AtlasMapIntent
+
+    public data class DismissInlinePackOffer(val packId: String) : AtlasMapIntent
+
+    public data class RefreshMultiPackGazetteer(
+        val cameraCenter: GeoCoordinate? = null,
+    ) : AtlasMapIntent {
+        // INVARIANT: ADR-006 §5.2 — never leak camera coordinates into logs/breadcrumbs.
+        override fun toString(): String = "AtlasMapIntent.RefreshMultiPackGazetteer(<redacted>)"
+    }
 }
 
 public sealed interface AtlasMapEffect {
@@ -432,6 +484,7 @@ public class AtlasMapViewModel(
     private val waypointIdGenerator: (() -> UuidV7)? = null,
     private val gazetteerPort: AtlasGazetteerPort? = null,
     private val savedRouteLibrary: SavedRouteLibraryPort = resolveDefaultSavedRouteLibrary(storagePort),
+    private val multiPackGazetteerPort: MultiPackGazetteerPort? = null,
 ) : StateViewModel<AtlasMapUiState, AtlasMapEffect>(
     initialState = AtlasMapUiState(
         territory = Territory(riderId = riderId, unlockedHexes = emptySet()),
@@ -463,6 +516,14 @@ public class AtlasMapViewModel(
     private var gazetteerLoadedPackId: String? = null
     private var gazetteerEngine: OfflineGazetteerSearchEngine = OfflineGazetteerSearchEngine()
     private var lastSearchCameraCenter: GeoCoordinate? = null
+
+    private var multiPackGazetteerSources: List<PackGazetteerSource> = emptyList()
+    private var multiPackCachedLocalIds: List<String> = emptyList()
+    private var multiPackSearchEngine: OfflineGazetteerSearchEngine = OfflineGazetteerSearchEngine()
+    private var catalogPacksById: Map<String, RegionPackCatalogDescriptor> = emptyMap()
+    private var catalogDownloadProgressByPackId: Map<String, Double> = emptyMap()
+    private var lastViewportCenter: GeoCoordinate? = null
+    private var lastViewportZoom: Double? = null
 
     private var savedRoutesJob: Job? = null
     private var activeElevationScrubber: ElevationProfileScrubber = ElevationProfileScrubber.EMPTY
@@ -541,6 +602,17 @@ public class AtlasMapViewModel(
             is AtlasMapIntent.DeleteSavedRoute -> deleteSavedRoute(intent.routeId)
             is AtlasMapIntent.ImportGpxForNavigation -> importGpxForNavigation(intent.gpxXml)
             is AtlasMapIntent.RepeatPastRideAsRoute -> repeatPastRideAsRoute(intent.rideId, intent.reverse)
+            is AtlasMapIntent.UpdateViewportContext -> updateViewportContext(
+                centerLatDeg = intent.centerLatDeg,
+                centerLonDeg = intent.centerLonDeg,
+                zoom = intent.zoom,
+            )
+            is AtlasMapIntent.UpdateCatalogPacks -> updateCatalogPacks(
+                catalogPacks = intent.catalogPacks,
+                downloadProgressByPackId = intent.downloadProgressByPackId,
+            )
+            is AtlasMapIntent.DismissInlinePackOffer -> dismissInlinePackOffer(intent.packId)
+            is AtlasMapIntent.RefreshMultiPackGazetteer -> refreshMultiPackGazetteer(intent.cameraCenter)
         }
     }
 
@@ -558,17 +630,54 @@ public class AtlasMapViewModel(
         gazetteerGeneration++
         gazetteerJob?.cancel()
         gazetteerJob = null
+        multiPackGazetteerSources = emptyList()
+        multiPackCachedLocalIds = emptyList()
+        multiPackSearchEngine = OfflineGazetteerSearchEngine()
         gazetteerEngine = OfflineGazetteerSearchEngine(entries)
         gazetteerLoadedPackId = packId
-        updateState { it.copy(isGazetteerIndexing = false) }
+        updateState {
+            it.copy(
+                isGazetteerIndexing = false,
+                searchableRegionCount = if (entries.isNotEmpty()) 1 else 0,
+            )
+        }
         val q = currentState.searchQuery
         if (currentState.isSearchOpen && q.isNotBlank()) {
             updateSearchQuery(q, lastSearchCameraCenter)
         }
     }
 
+    public fun loadMultiPackGazetteerSources(
+        sources: List<PackGazetteerSource>,
+        cameraCenter: GeoCoordinate? = lastSearchCameraCenter ?: lastViewportCenter,
+    ) {
+        gazetteerGeneration++
+        gazetteerJob?.cancel()
+        gazetteerJob = null
+        multiPackGazetteerSources = sources
+        multiPackCachedLocalIds = MultiPackGazetteerMerger.selectNearestPackIds(sources, cameraCenter)
+        multiPackSearchEngine = MultiPackGazetteerMerger.buildEngine(sources, cameraCenter)
+        updateState {
+            it.copy(
+                isGazetteerIndexing = false,
+                searchableRegionCount = sources.size,
+            )
+        }
+        val q = currentState.searchQuery
+        if (currentState.isSearchOpen && q.isNotBlank()) {
+            updateSearchQuery(q, cameraCenter)
+        }
+    }
+
     public fun openSearch() {
         updateState { it.copy(isSearchOpen = true, errorMessage = null) }
+        if (multiPackGazetteerPort != null) {
+            if (multiPackGazetteerSources.isEmpty()) {
+                refreshMultiPackGazetteer(lastSearchCameraCenter ?: lastViewportCenter)
+            }
+            return
+        }
+        if (multiPackGazetteerSources.isNotEmpty()) return
         val packId = currentState.activeRegionPackId
         if (gazetteerPort != null && packId != null && gazetteerLoadedPackId != packId) {
             loadGazetteerForPack(packId)
@@ -591,13 +700,24 @@ public class AtlasMapViewModel(
         cameraCenter: GeoCoordinate? = null,
     ) {
         lastSearchCameraCenter = cameraCenter ?: lastSearchCameraCenter
-        val activeCamera = cameraCenter ?: lastSearchCameraCenter
+        val activeCamera = cameraCenter ?: lastSearchCameraCenter ?: lastViewportCenter
         val unlockedIds = currentState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
         val exploredResolver: ((GeoCoordinate) -> Boolean?)? = cellResolver?.let { fn ->
             { coord -> fn(coord)?.let { it in unlockedIds } ?: false }
         }
         val results = if (query.isBlank()) {
             emptyList()
+        } else if (multiPackGazetteerSources.isNotEmpty()) {
+            val nearestIds = MultiPackGazetteerMerger.selectNearestPackIds(multiPackGazetteerSources, activeCamera)
+            if (nearestIds != multiPackCachedLocalIds) {
+                multiPackCachedLocalIds = nearestIds
+                multiPackSearchEngine = MultiPackGazetteerMerger.buildEngine(multiPackGazetteerSources, activeCamera)
+            }
+            multiPackSearchEngine.search(
+                query = query,
+                cameraCenter = activeCamera,
+                exploredResolver = exploredResolver,
+            )
         } else {
             gazetteerEngine.search(
                 query = query,
@@ -612,6 +732,192 @@ public class AtlasMapViewModel(
             )
         }
     }
+
+    private fun updateViewportContext(
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        zoom: Double,
+    ) {
+        if (!centerLatDeg.isFinite() || centerLatDeg !in -90.0..90.0 ||
+            !centerLonDeg.isFinite() || centerLonDeg !in -180.0..180.0 ||
+            !zoom.isFinite()
+        ) {
+            return
+        }
+        val center = GeoCoordinate(latDeg = centerLatDeg, lonDeg = centerLonDeg)
+        lastViewportCenter = center
+        lastViewportZoom = zoom
+        updateState { state ->
+            state.copy(
+                cameraContext = resolveCameraContextForState(
+                    state = state,
+                    center = center,
+                    zoom = zoom,
+                ),
+            )
+        }
+    }
+
+    private fun updateCatalogPacks(
+        catalogPacks: List<RegionPackCatalogDescriptor>,
+        downloadProgressByPackId: Map<String, Double>,
+    ) {
+        catalogPacksById = catalogPacks.associateBy { it.packId }
+        catalogDownloadProgressByPackId = downloadProgressByPackId
+        updateState { state ->
+            val installedBBoxes = computeInstalledPackBBoxes(state.regionPacks)
+            val nextContext = resolveLatestCameraContext(state)
+            state.copy(
+                installedPackBBoxes = installedBBoxes,
+                cameraContext = nextContext,
+            )
+        }
+    }
+
+    private fun dismissInlinePackOffer(rawPackId: String) {
+        val packId = rawPackId.trim()
+        if (packId.isEmpty()) return
+        updateState { state ->
+            if (packId in state.dismissedInlinePackOfferIds) {
+                state
+            } else {
+                state.copy(dismissedInlinePackOfferIds = state.dismissedInlinePackOfferIds + packId)
+            }
+        }
+    }
+
+    private fun refreshMultiPackGazetteer(cameraCenter: GeoCoordinate? = null) {
+        val effectiveCamera = cameraCenter ?: lastSearchCameraCenter ?: lastViewportCenter
+        val downloadedPacks = currentState.regionPacks.filter { it.isDownloaded }
+        val mpPort = multiPackGazetteerPort
+        val singlePort = gazetteerPort
+        if (mpPort == null && singlePort == null) return
+
+        gazetteerJob?.cancel()
+        val generation = ++gazetteerGeneration
+        updateState { it.copy(isGazetteerIndexing = true) }
+        gazetteerJob = viewModelScope.launch {
+            try {
+                val loaded = runCancellableCatching {
+                    if (mpPort != null) {
+                        mpPort.loadSources(downloadedPacks.map { it.packId }, effectiveCamera)
+                    } else {
+                        val fallbackPort = singlePort!!
+                        downloadedPacks.mapNotNull { pack ->
+                            val entries = fallbackPort.loadEntriesForPack(pack.packId)
+                            val bbox = resolveBBoxForPackId(pack.packId)
+                                ?: entries.firstOrNull()?.coordinate?.let { c ->
+                                    RegionBBox(c.latDeg, c.latDeg, c.lonDeg, c.lonDeg)
+                                }
+                                ?: return@mapNotNull null
+                            PackGazetteerSource(
+                                packId = pack.packId,
+                                regionLabel = RegionPackDisplayNames.localizedName(pack.packId, pack.name),
+                                bbox = bbox,
+                                entries = entries,
+                            )
+                        }
+                    }
+                }
+                if (generation != gazetteerGeneration) return@launch
+                loaded.fold(
+                    onSuccess = { sources ->
+                        multiPackGazetteerSources = sources
+                        multiPackCachedLocalIds = MultiPackGazetteerMerger.selectNearestPackIds(sources, effectiveCamera)
+                        multiPackSearchEngine = MultiPackGazetteerMerger.buildEngine(sources, effectiveCamera)
+                        updateState { it.copy(searchableRegionCount = sources.size) }
+                        val q = currentState.searchQuery
+                        if (currentState.isSearchOpen && q.isNotBlank()) {
+                            updateSearchQuery(q, effectiveCamera)
+                        }
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(errorMessage = scrubError(redactor, error, "Не удалось загрузить индекс поиска"))
+                        }
+                    },
+                )
+            } finally {
+                if (generation == gazetteerGeneration) {
+                    updateState { it.copy(isGazetteerIndexing = false) }
+                }
+            }
+        }
+    }
+
+    private fun resolveBBoxForPackId(packId: String): RegionBBox? =
+        catalogPacksById[packId]?.bboxOrNull ?: RegionPackDisplayNames.knownBBoxOrNull(packId)
+
+    private fun computeInstalledPackBBoxes(regionPacks: List<RegionPack>): List<RegionBBox> =
+        regionPacks
+            .asSequence()
+            .filter { it.isDownloaded }
+            .mapNotNull { resolveBBoxForPackId(it.packId) }
+            .distinct()
+            .toList()
+
+    private fun buildWorldPackDescriptors(state: AtlasMapUiState): List<WorldRegionPackDescriptor> {
+        val storedById = state.regionPacks.associateBy { it.packId }
+        val allIds = LinkedHashSet<String>()
+        catalogPacksById.keys.forEach(allIds::add)
+        storedById.keys.forEach(allIds::add)
+
+        return allIds.mapNotNull { packId ->
+            val cat = catalogPacksById[packId]
+            val stored = storedById[packId]
+            val bbox = cat?.bboxOrNull ?: RegionPackDisplayNames.knownBBoxOrNull(packId) ?: return@mapNotNull null
+            val displayName = RegionPackDisplayNames.localizedName(packId, cat?.displayName ?: stored?.name)
+            val totalHexes = when {
+                stored != null && stored.totalRideableHexCount > 0L -> stored.totalRideableHexCount
+                cat != null && cat.totalRideableHexCount > 0L -> cat.totalRideableHexCount
+                else -> 0L
+            }
+            val sizeBytes = when {
+                stored != null && stored.sizeBytes > 0L -> stored.sizeBytes
+                cat != null && cat.sizeBytes > 0L -> cat.sizeBytes
+                else -> 0L
+            }
+            WorldRegionPackDescriptor(
+                packId = packId,
+                displayName = displayName,
+                bbox = bbox,
+                sizeBytes = sizeBytes,
+                totalRideableHexCount = totalHexes,
+                isDownloaded = stored?.isDownloaded == true,
+                downloadProgressFraction = catalogDownloadProgressByPackId[packId],
+                regionGroup = cat?.regionGroup,
+            )
+        }
+    }
+
+    private fun resolveCameraContextForState(
+        state: AtlasMapUiState,
+        center: GeoCoordinate,
+        zoom: Double,
+    ): CameraRegionContext = WorldCameraContextResolver.resolve(
+        cameraCenter = center,
+        zoom = zoom,
+        packs = buildWorldPackDescriptors(state),
+        totalGlobalUnlockedHexCount = state.territory.totalHexCount,
+        unlockedHexCountByPackId = state.unlockedHexCountByPackId,
+        previousContext = state.cameraContext,
+        downloadProgressByPackId = catalogDownloadProgressByPackId,
+    )
+
+    private fun resolveLatestCameraContext(state: AtlasMapUiState): CameraRegionContext {
+        val center = lastViewportCenter
+        val zoom = lastViewportZoom
+        if (center != null && zoom != null) {
+            return resolveCameraContextForState(state, center, zoom)
+        }
+        return CameraRegionContext.WorldOverview(
+            totalGlobalUnlockedHexCount = state.territory.totalHexCount,
+            downloadedPackCount = state.regionPacks.count { it.isDownloaded },
+        )
+    }
+
+    private fun resolvePlannerInstalledBBoxes(explicitPackBBox: RegionBBox?): List<RegionBBox> =
+        if (explicitPackBBox != null) emptyList() else currentState.installedPackBBoxes
 
     public fun selectSearchResultFlyTo(result: GazetteerSearchResult) {
         closeSearch()
@@ -680,7 +986,8 @@ public class AtlasMapViewModel(
             ?: state.plannedRouteMetrics?.questTitle?.takeIf { it.isNotBlank() }
             ?: route.name.takeIf { it.isNotBlank() }
             ?: "Маршрут TraVerse"
-        val regionPackId = state.activeRegionPackId
+        val regionPackId = state.focusedRegionPackId
+            ?: state.activeRegionPackId
             ?: state.regionPacks.firstOrNull { it.isDownloaded }?.packId
             ?: state.regionPacks.firstOrNull()?.packId
             ?: DEFAULT_REGION_PACK_ID
@@ -1289,7 +1596,7 @@ public class AtlasMapViewModel(
                                 ?: loaded.packs.firstOrNull { it.isHomePack }?.packId
                                 ?: loaded.packs.firstOrNull { it.isDownloaded }?.packId
                                 ?: loaded.packs.firstOrNull()?.packId
-                            current.copy(
+                            val updated = current.copy(
                                 territory = Territory(riderId = riderId, unlockedHexes = loaded.hexes),
                                 regionPacks = loaded.packs,
                                 activeRegionPackId = resolvedPackId,
@@ -1300,8 +1607,10 @@ public class AtlasMapViewModel(
                                     current.remainingFreeSmartQuests
                                 },
                                 savedRoutes = loaded.savedRoutes,
+                                installedPackBBoxes = computeInstalledPackBBoxes(loaded.packs),
                                 errorMessage = null,
                             )
+                            updated.copy(cameraContext = resolveLatestCameraContext(updated))
                         }
                     },
                     onFailure = { error ->
@@ -1348,13 +1657,15 @@ public class AtlasMapViewModel(
                                 ?: resolvedPacks.firstOrNull { it.isHomePack }?.packId
                                 ?: resolvedPacks.firstOrNull { it.isDownloaded }?.packId
                                 ?: resolvedPacks.firstOrNull()?.packId
-                            current.copy(
+                            val updated = current.copy(
                                 territory = Territory(riderId = riderId, unlockedHexes = hexes),
                                 regionPacks = resolvedPacks,
                                 activeRegionPackId = resolvedPackId,
                                 unlockedHexCountByPackId = countsByPack,
+                                installedPackBBoxes = computeInstalledPackBBoxes(resolvedPacks),
                                 errorMessage = null,
                             )
+                            updated.copy(cameraContext = resolveLatestCameraContext(updated))
                         }
                     },
                     onFailure = { error ->
@@ -1605,15 +1916,27 @@ public class AtlasMapViewModel(
         }
 
         val unlockedHexIds = currentState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
+        val manualInstalledBBoxes = resolvePlannerInstalledBBoxes(intent.packBBox)
         when (
-            val outcome = ManualHexRoutePlanner.toggleHexAtCoordinate(
-                tap = intent.tap,
-                current = currentState.selectedRouteHexes,
-                unlockedHexIds = unlockedHexIds,
-                activePackBBox = intent.packBBox,
-                cellResolver = resolver,
-                centerResolver = centerResolver,
-            )
+            val outcome = if (manualInstalledBBoxes.isNotEmpty()) {
+                ManualHexRoutePlanner.toggleHexAtCoordinate(
+                    tap = intent.tap,
+                    current = currentState.selectedRouteHexes,
+                    unlockedHexIds = unlockedHexIds,
+                    installedPackBBoxes = manualInstalledBBoxes,
+                    cellResolver = resolver,
+                    centerResolver = centerResolver,
+                )
+            } else {
+                ManualHexRoutePlanner.toggleHexAtCoordinate(
+                    tap = intent.tap,
+                    current = currentState.selectedRouteHexes,
+                    unlockedHexIds = unlockedHexIds,
+                    activePackBBox = intent.packBBox,
+                    cellResolver = resolver,
+                    centerResolver = centerResolver,
+                )
+            }
         ) {
             is HexTapOutcome.Updated -> {
                 updateState {
@@ -1962,15 +2285,27 @@ public class AtlasMapViewModel(
             regionName = intent.regionName,
         )
         val previous = currentState.exactWaypoints
+        val exactInstalledBBoxes = resolvePlannerInstalledBBoxes(context.packBBox)
         when (
-            val outcome = ExactWaypointRoutePlanner.tapMap(
-                tap = intent.coordinate,
-                current = previous,
-                activePackBBox = context.packBBox,
-                hitRadiusMeters = intent.hitRadiusMeters,
-                label = intent.label,
-                nextId = ::nextWaypointId,
-            )
+            val outcome = if (exactInstalledBBoxes.isNotEmpty()) {
+                ExactWaypointRoutePlanner.tapMap(
+                    tap = intent.coordinate,
+                    current = previous,
+                    installedPackBBoxes = exactInstalledBBoxes,
+                    hitRadiusMeters = intent.hitRadiusMeters,
+                    label = intent.label,
+                    nextId = ::nextWaypointId,
+                )
+            } else {
+                ExactWaypointRoutePlanner.tapMap(
+                    tap = intent.coordinate,
+                    current = previous,
+                    activePackBBox = context.packBBox,
+                    hitRadiusMeters = intent.hitRadiusMeters,
+                    label = intent.label,
+                    nextId = ::nextWaypointId,
+                )
+            }
         ) {
             is WaypointEditOutcome.Updated -> {
                 exactUndoStack = exactUndoStack.push(previous)
@@ -2047,6 +2382,7 @@ public class AtlasMapViewModel(
                 newCoordinate = intent.coordinate,
                 current = previous,
                 activePackBBox = context.packBBox,
+                installedPackBBoxes = resolvePlannerInstalledBBoxes(context.packBBox),
             )
         ) {
             is WaypointEditOutcome.Updated -> {
@@ -2270,12 +2606,14 @@ public class AtlasMapViewModel(
         preferences: RoutingPreferences,
         context: ExactRouteContext,
     ) {
+        val exactInstalledBBoxes = resolvePlannerInstalledBBoxes(context.packBBox)
         val valhallaWaypoints = ExactWaypointRoutePlanner.buildValhallaWaypoints(
             waypoints = waypoints,
             riderOrigin = context.riderOrigin,
             activePackBBox = context.packBBox,
             returnToOrigin = returnToOrigin,
             viewportOrigin = context.viewportOrigin,
+            installedPackBBoxes = exactInstalledBBoxes,
         )
         if (valhallaWaypoints.size < 2) {
             cancelAllRouteJobs()
@@ -2358,6 +2696,7 @@ public class AtlasMapViewModel(
                         hexCenterResolver = hexCenterResolver,
                         cellResolver = latLonCellResolver,
                         elevationResolver = elevationResolver,
+                        installedPackBBoxes = exactInstalledBBoxes,
                     )
                 }
                 if (requestId != latestRouteRequestId) return@launch
@@ -2583,6 +2922,7 @@ public class AtlasMapViewModel(
                         neighborResolver = neighborResolver,
                         elevationResolver = elevationResolver,
                         variantIndex = nextVariantIndex,
+                        installedPackBBoxes = resolvePlannerInstalledBBoxes(packBBox),
                     )
                 }
                 if (requestId != latestRouteRequestId) return@launch
@@ -2703,6 +3043,7 @@ public class AtlasMapViewModel(
             riderOrigin = riderOrigin,
             activePackBBox = packBBox,
             returnToOrigin = returnToOrigin,
+            installedPackBBoxes = resolvePlannerInstalledBBoxes(packBBox),
         )
         if (waypoints.size < 2) {
             cancelAllRouteJobs()

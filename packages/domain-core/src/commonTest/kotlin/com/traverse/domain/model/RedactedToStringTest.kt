@@ -25,6 +25,8 @@ import com.traverse.domain.navigation.RouteManeuver as NavRouteManeuver
 import com.traverse.domain.navigation.RouteManeuverType
 import com.traverse.domain.navigation.RouteProgress
 import com.traverse.domain.navigation.UpcomingManeuver
+import com.traverse.domain.packs.CameraRegionContext
+import com.traverse.domain.packs.WorldRegionPackDescriptor
 import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.ports.ClippedTrackResult
 import com.traverse.domain.ports.ComputedRouteCandidates
@@ -52,6 +54,7 @@ import com.traverse.domain.routing.ImportedGpxRouteDraft
 import com.traverse.domain.search.GazetteerEntry
 import com.traverse.domain.search.GazetteerKind
 import com.traverse.domain.search.GazetteerSearchResult
+import com.traverse.domain.search.PackGazetteerSource
 import com.traverse.domain.territory.AtlasTimeLapseEngine
 import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryIslandStats
@@ -322,12 +325,41 @@ class RedactedToStringTest {
             coordinate = coord,
             nameRu = "СекретнаяУлицаДома",
             nameAlt = "SecretHomeAlley",
+            regionLabel = "SecretRegionLabel",
+            packId = "ru-secret-pack",
         )
         val gazetteerResult = GazetteerSearchResult(
             entry = gazetteerEntry,
             score = 920.0,
             distanceFromCameraMeters = 45.0,
             isExplored = true,
+        )
+        val packGazetteerSource = PackGazetteerSource(
+            packId = "ru-secret-pack",
+            regionLabel = "SecretRegionLabel",
+            bbox = RegionBBox(52.40, 52.65, 13.20, 13.55),
+            entries = listOf(gazetteerEntry),
+        )
+        val installedRegionCtx = CameraRegionContext.InstalledRegion(
+            packId = "ru-secret-pack",
+            displayName = "SecretRegionLabel",
+            unlockedHexCountInPack = 123,
+            totalRideableHexCount = 45_678L,
+            unlockedFraction = 0.0027,
+        )
+        val undownloadedRegionCtx = CameraRegionContext.UndownloadedCatalogRegion(
+            packId = "ru-secret-offer",
+            displayName = "SecretOfferRegion",
+            sizeBytes = 156_000_000L,
+            downloadProgressFraction = 0.5,
+        )
+        val worldPackDescriptor = WorldRegionPackDescriptor(
+            packId = "ru-secret-pack",
+            displayName = "SecretRegionLabel",
+            bbox = RegionBBox(52.40, 52.65, 13.20, 13.55),
+            sizeBytes = 92_000_000L,
+            totalRideableHexCount = 80_000L,
+            isDownloaded = true,
         )
         val scrubSample = ElevationScrubSample(
             fraction = 0.5,
@@ -467,6 +499,10 @@ class RedactedToStringTest {
         assertEquals("GpxRouteImportResult.Success(<redacted>)", importedSuccess.toString())
         assertEquals("GazetteerEntry(<redacted>)", gazetteerEntry.toString())
         assertEquals("GazetteerSearchResult(<redacted>)", gazetteerResult.toString())
+        assertEquals("PackGazetteerSource(<redacted>)", packGazetteerSource.toString())
+        assertEquals("CameraRegionContext.InstalledRegion(<redacted>)", installedRegionCtx.toString())
+        assertEquals("CameraRegionContext.UndownloadedCatalogRegion(<redacted>)", undownloadedRegionCtx.toString())
+        assertEquals("WorldRegionPackDescriptor(<redacted>)", worldPackDescriptor.toString())
         assertEquals("ElevationScrubSample(<redacted>)", scrubSample.toString())
         assertEquals("ElevationProfileScrubber(samples=2)", scrubber.toString())
         assertEquals("MaintenanceRemainingStatus(<redacted>)", maintenanceRemaining.toString())
@@ -494,6 +530,7 @@ class RedactedToStringTest {
             timedHexUnlock, timeLapseKeyframe, timeLapseTimeline,
             odinManeuver, navManeuver, upcomingManeuver, routeProgress, triggerReroute,
             savedRoute, importedDraft, importedSuccess, gazetteerEntry, gazetteerResult,
+            packGazetteerSource, installedRegionCtx, undownloadedRegionCtx, worldPackDescriptor,
             scrubSample, scrubber,
             maintenanceRemaining, maintenanceCandidate, maintenanceTrigger, maintenanceBatch,
             maintenanceHistory, maintenanceUndo,
@@ -512,6 +549,7 @@ class RedactedToStringTest {
             "SecretGpxDraftTitle", "СекретнаяУлицаДома", "SecretHomeAlley",
             "SecretChainWax", "SecretMaintenanceShopNote-42", "743456", "123456",
             "SecretHomeCityName", "SecretPeriod2026", "52.50", "13.35",
+            "SecretRegionLabel", "SecretOfferRegion", "ru-secret-pack", "ru-secret-offer",
         )
         for (token in forbiddenTokens) {
             assertFalse(combined.contains(token), "Redacted toString() leaked '$token' in: $combined")
