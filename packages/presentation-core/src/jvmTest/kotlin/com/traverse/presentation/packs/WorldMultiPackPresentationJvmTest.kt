@@ -14,7 +14,9 @@ import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.packs.CameraRegionContext
 import com.traverse.domain.packs.RegionGroup
+import com.traverse.domain.quest.ExactWaypointRoutePlanner
 import com.traverse.domain.quest.RegionBBox
+import com.traverse.domain.quest.WaypointEditOutcome
 import com.traverse.domain.search.GazetteerEntry
 import com.traverse.domain.search.GazetteerKind
 import com.traverse.domain.search.PackGazetteerSource
@@ -47,7 +49,7 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WorldMultiPackPresentationJvmTest {
-    private val moscowBBox = RegionBBox(minLat = 55.55, maxLat = 55.95, minLon = 37.25, maxLon = 37.95)
+    private val moscowBBox = RegionBBox(minLat = 55.57, maxLat = 55.92, minLon = 37.32, maxLon = 37.88)
     private val moscowRegionBBox = RegionBBox(minLat = 54.25, maxLat = 56.95, minLon = 35.15, maxLon = 40.25)
     private val kazanBBox = RegionBBox(minLat = 54.75, maxLat = 56.50, minLon = 48.25, maxLon = 53.50)
     private val belgorodOrelBBox = RegionBBox(minLat = 50.20, maxLat = 53.50, minLon = 33.50, maxLon = 39.20)
@@ -214,14 +216,213 @@ class WorldMultiPackPresentationJvmTest {
             assertEquals("ru-mow-moscow", flyEffect.packId)
             assertEquals(moscowBBox, flyEffect.bbox)
 
-            // ADR-006 redacted toString checks on presentation models.
+            // ADR-006 redacted toString checks on presentation models and search intents.
             val stateStr = vm.uiState.value.toString()
             assertFalse(stateStr.contains("55.7558"))
-            assertFalse(flyEffect.toString().contains("55.55"))
+            assertFalse(flyEffect.toString().contains("55.57"))
             assertFalse(moscowItem.toString().contains("Москва"))
-            assertFalse(catalog.first().toString().contains("55.55"))
+            assertFalse(catalog.first().toString().contains("55.57"))
+            val packSearchIntent = RegionPackManagerIntent.UpdateSearchQuery("мой домашний адрес")
+            assertEquals("RegionPackManagerIntent.UpdateSearchQuery(<redacted>)", packSearchIntent.toString())
+            assertFalse(packSearchIntent.toString().contains("домашний"))
+            val atlasSearchIntent = AtlasMapIntent.UpdateSearchQuery(
+                query = "мой домашний адрес",
+                cameraCenter = GeoCoordinate(55.7558, 37.6173),
+            )
+            assertEquals("AtlasMapIntent.UpdateSearchQuery(<redacted>)", atlasSearchIntent.toString())
+            assertFalse(atlasSearchIntent.toString().contains("домашний"))
+            assertFalse(atlasSearchIntent.toString().contains("55.7558"))
 
             collectJob.cancel()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun canonicalMoscowCenterFallbackBBoxRejectsOutsideCoordinateOfflineWithoutCatalog() = runTest {
+        val clock = FakeClock(1_760_000_000_000L)
+        val rng = Random(123)
+        val riderId = UuidV7.generate(clock.currentMs, rng)
+        val storage = FakeStoragePort().apply {
+            regionPacks["ru-mow-moscow-center"] = RegionPack(
+                packId = "ru-mow-moscow-center",
+                name = "Москва · Центр",
+                packVersion = "v1",
+                graphEpochId = "epoch-moscow-center",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = emptyList(),
+                totalRideableHexCount = 6_730L,
+                sizeBytes = 21_271_447L,
+                isDownloaded = true,
+                isHomePack = true,
+            )
+        }
+        val outsideCenterCoord = GeoCoordinate(latDeg = 55.80, lonDeg = 37.70)
+        val centerBBox = assertNotNull(RegionPackDisplayNames.knownBBoxOrNull("ru-mow-moscow-center"))
+        assertEquals(RegionBBox(minLat = 55.70, maxLat = 55.79, minLon = 37.52, maxLon = 37.68), centerBBox)
+        assertEquals(
+            RegionBBox(minLat = 55.57, maxLat = 55.92, minLon = 37.32, maxLon = 37.88),
+            RegionPackDisplayNames.knownBBoxOrNull("ru-mow-moscow"),
+        )
+        assertEquals(
+            WaypointEditOutcome.OutsideRegionPack,
+            ExactWaypointRoutePlanner.tapMap(
+                tap = outsideCenterCoord,
+                current = emptyList(),
+                installedPackBBoxes = listOf(centerBBox),
+                nextId = { UuidV7.generate(clock.currentMs + 1, rng) },
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                clock = clock,
+            )
+            // Offline boot with NO UpdateCatalogPacks call -> relies strictly on canonical knownBBoxOrNull!
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+
+            // (55.80, 37.70) is outside canonical moscow-center [55.70..55.79, 37.52..37.68] -> WorldOverview!
+            vm.onIntent(AtlasMapIntent.UpdateViewportContext(55.80, 37.70, zoom = 11.0))
+            assertIs<CameraRegionContext.WorldOverview>(vm.uiState.value.cameraContext)
+
+            // Route planner also rejects (55.80, 37.70) as OutsideRegionPack!
+            vm.onIntent(AtlasMapIntent.EnterExactRouteBuilder)
+            vm.onIntent(AtlasMapIntent.TapMapForExactWaypoint(coordinate = outsideCenterCoord))
+            assertTrue(vm.uiState.value.exactWaypoints.isEmpty())
+            assertEquals(
+                com.traverse.presentation.atlas.ManualRouteBuilderStatus.OUTSIDE_REGION_PACK,
+                vm.uiState.value.manualRouteBuilderStatus,
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun multiPackGazetteerCacheInvalidatesOnPackInstallAndDeleteOnNextOpenSearch() = runTest {
+        val clock = FakeClock(1_760_000_000_000L)
+        val rng = Random(321)
+        val riderId = UuidV7.generate(clock.currentMs, rng)
+        val storage = FakeStoragePort().apply {
+            regionPacks["ru-mow-moscow"] = RegionPack(
+                packId = "ru-mow-moscow",
+                name = "Москва",
+                packVersion = "v1",
+                graphEpochId = "epoch-cfo",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = emptyList(),
+                totalRideableHexCount = 80_547L,
+                sizeBytes = 96_000_000L,
+                isDownloaded = true,
+                isHomePack = true,
+            )
+        }
+        val sourcesByPackId = mapOf(
+            "ru-mow-moscow" to PackGazetteerSource(
+                packId = "ru-mow-moscow",
+                regionLabel = "Москва",
+                bbox = moscowBBox,
+                entries = listOf(
+                    GazetteerEntry(GazetteerKind.PLACE_CITY, GeoCoordinate(55.7558, 37.6173), "Москва"),
+                ),
+            ),
+            "by-hm-minsk" to PackGazetteerSource(
+                packId = "by-hm-minsk",
+                regionLabel = "Минск",
+                bbox = minskBBox,
+                entries = listOf(
+                    GazetteerEntry(GazetteerKind.PLACE_CITY, GeoCoordinate(53.9006, 27.5590), "Минск"),
+                ),
+            ),
+        )
+        var loadCalls = 0
+        val dynamicPort = MultiPackGazetteerPort { downloadedIds, _ ->
+            loadCalls++
+            downloadedIds.mapNotNull { sourcesByPackId[it] }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                clock = clock,
+                multiPackGazetteerPort = dynamicPort,
+            )
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+
+            // 1. Initial OpenSearch with only Moscow installed.
+            vm.onIntent(AtlasMapIntent.OpenSearch)
+            advanceUntilIdle()
+            assertEquals(1, loadCalls)
+            assertEquals(1, vm.uiState.value.searchableRegionCount)
+            vm.onIntent(AtlasMapIntent.UpdateSearchQuery("Минск"))
+            assertTrue(vm.uiState.value.searchResults.isEmpty())
+
+            // Re-opening search with unchanged pack set uses cache (0 extra port calls).
+            vm.onIntent(AtlasMapIntent.CloseSearch)
+            vm.onIntent(AtlasMapIntent.OpenSearch)
+            advanceUntilIdle()
+            assertEquals(1, loadCalls)
+
+            // 2. Install Minsk -> Load -> next OpenSearch reloads and finds Minsk!
+            storage.regionPacks["by-hm-minsk"] = RegionPack(
+                packId = "by-hm-minsk",
+                name = "Минск",
+                packVersion = "v1",
+                graphEpochId = "epoch-by",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = emptyList(),
+                totalRideableHexCount = 31_646L,
+                sizeBytes = 63_000_000L,
+                isDownloaded = true,
+            )
+            vm.onIntent(AtlasMapIntent.CloseSearch)
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+            vm.onIntent(AtlasMapIntent.OpenSearch)
+            advanceUntilIdle()
+            assertEquals(2, loadCalls)
+            assertEquals(2, vm.uiState.value.searchableRegionCount)
+            vm.onIntent(AtlasMapIntent.UpdateSearchQuery("Минск"))
+            assertEquals(1, vm.uiState.value.searchResults.size)
+
+            // 3. Delete Moscow -> Load -> next OpenSearch drops Moscow while keeping Minsk!
+            storage.regionPacks["ru-mow-moscow"] = storage.regionPacks["ru-mow-moscow"]!!.copy(isDownloaded = false)
+            vm.onIntent(AtlasMapIntent.CloseSearch)
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+            vm.onIntent(AtlasMapIntent.OpenSearch)
+            advanceUntilIdle()
+            assertEquals(3, loadCalls)
+            assertEquals(1, vm.uiState.value.searchableRegionCount)
+            vm.onIntent(AtlasMapIntent.UpdateSearchQuery("Москва"))
+            assertTrue(vm.uiState.value.searchResults.isEmpty())
+            vm.onIntent(AtlasMapIntent.UpdateSearchQuery("Минск"))
+            assertEquals(1, vm.uiState.value.searchResults.size)
+
+            // 4. Delete last remaining pack (Minsk) -> OpenSearch clears cache cleanly!
+            storage.regionPacks["by-hm-minsk"] = storage.regionPacks["by-hm-minsk"]!!.copy(isDownloaded = false)
+            vm.onIntent(AtlasMapIntent.CloseSearch)
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+            vm.onIntent(AtlasMapIntent.OpenSearch)
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.searchableRegionCount)
+            vm.onIntent(AtlasMapIntent.UpdateSearchQuery("Минск"))
+            assertTrue(vm.uiState.value.searchResults.isEmpty())
         } finally {
             scope.cancel()
         }

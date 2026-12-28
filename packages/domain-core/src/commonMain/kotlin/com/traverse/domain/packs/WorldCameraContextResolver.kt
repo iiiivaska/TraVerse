@@ -290,23 +290,21 @@ object WorldCameraContextResolver {
                     .thenBy { it.packId },
             )
         }
-        val oblastMatches = candidates.filter { isOblastOrAgglomeration(it, candidates) }
-        val pool = if (oblastMatches.isNotEmpty()) oblastMatches else candidates
+        // At regional zooms [8.0, 11.5), exclude packs strictly contained inside a larger candidate
+        // so 3-level nesting (moscow-center ⊂ moscow ⊂ mos-region) selects the enclosing oblast pack.
+        val topLevel = candidates.filter { candidate ->
+            candidates.none { parent ->
+                parent.packId != candidate.packId &&
+                    parent.bboxAreaDeg2 > candidate.bboxAreaDeg2 &&
+                    parent.bbox.containsBBox(candidate.bbox)
+            }
+        }
+        val effectiveTopLevel = if (topLevel.isNotEmpty()) topLevel else candidates
+        val oblastMatches = effectiveTopLevel.filter { it.bboxAreaDeg2 >= OBLAST_MIN_BBOX_AREA_DEG2 }
+        val pool = if (oblastMatches.isNotEmpty()) oblastMatches else effectiveTopLevel
         return pool.minWith(
             compareBy<WorldRegionPackDescriptor> { it.bboxAreaDeg2 }
                 .thenBy { it.packId },
         )
-    }
-
-    private fun isOblastOrAgglomeration(
-        pack: WorldRegionPackDescriptor,
-        allCandidates: List<WorldRegionPackDescriptor>,
-    ): Boolean {
-        if (pack.bboxAreaDeg2 >= OBLAST_MIN_BBOX_AREA_DEG2) return true
-        return allCandidates.any { other ->
-            other.packId != pack.packId &&
-                pack.bboxAreaDeg2 > other.bboxAreaDeg2 &&
-                pack.bbox.containsBBox(other.bbox)
-        }
     }
 }

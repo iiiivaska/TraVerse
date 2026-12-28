@@ -392,7 +392,10 @@ public sealed interface AtlasMapIntent {
     public data class UpdateSearchQuery(
         val query: String,
         val cameraCenter: GeoCoordinate? = null,
-    ) : AtlasMapIntent
+    ) : AtlasMapIntent {
+        // INVARIANT: ADR-006 §5.2 — never leak raw user search queries or camera coordinates in logs.
+        override fun toString(): String = "AtlasMapIntent.UpdateSearchQuery(<redacted>)"
+    }
 
     public data class SelectSearchResultFlyTo(val result: GazetteerSearchResult) : AtlasMapIntent
 
@@ -518,6 +521,7 @@ public class AtlasMapViewModel(
     private var lastSearchCameraCenter: GeoCoordinate? = null
 
     private var multiPackGazetteerSources: List<PackGazetteerSource> = emptyList()
+    private var multiPackLoadedPackIds: Set<String>? = null
     private var multiPackCachedLocalIds: List<String> = emptyList()
     private var multiPackSearchEngine: OfflineGazetteerSearchEngine = OfflineGazetteerSearchEngine()
     private var catalogPacksById: Map<String, RegionPackCatalogDescriptor> = emptyMap()
@@ -631,6 +635,7 @@ public class AtlasMapViewModel(
         gazetteerJob?.cancel()
         gazetteerJob = null
         multiPackGazetteerSources = emptyList()
+        multiPackLoadedPackIds = null
         multiPackCachedLocalIds = emptyList()
         multiPackSearchEngine = OfflineGazetteerSearchEngine()
         gazetteerEngine = OfflineGazetteerSearchEngine(entries)
@@ -655,6 +660,7 @@ public class AtlasMapViewModel(
         gazetteerJob?.cancel()
         gazetteerJob = null
         multiPackGazetteerSources = sources
+        multiPackLoadedPackIds = sources.mapTo(LinkedHashSet()) { it.packId }
         multiPackCachedLocalIds = MultiPackGazetteerMerger.selectNearestPackIds(sources, cameraCenter)
         multiPackSearchEngine = MultiPackGazetteerMerger.buildEngine(sources, cameraCenter)
         updateState {
@@ -672,7 +678,15 @@ public class AtlasMapViewModel(
     public fun openSearch() {
         updateState { it.copy(isSearchOpen = true, errorMessage = null) }
         if (multiPackGazetteerPort != null) {
-            if (multiPackGazetteerSources.isEmpty()) {
+            val currentDownloadedIds = currentState.regionPacks
+                .asSequence()
+                .filter { it.isDownloaded }
+                .mapTo(LinkedHashSet()) { it.packId }
+            if (currentDownloadedIds.isEmpty()) {
+                clearMultiPackGazetteerCache(markEmpty = true)
+                return
+            }
+            if (multiPackLoadedPackIds != currentDownloadedIds) {
                 refreshMultiPackGazetteer(lastSearchCameraCenter ?: lastViewportCenter)
             }
             return
@@ -681,6 +695,23 @@ public class AtlasMapViewModel(
         val packId = currentState.activeRegionPackId
         if (gazetteerPort != null && packId != null && gazetteerLoadedPackId != packId) {
             loadGazetteerForPack(packId)
+        }
+    }
+
+    private fun clearMultiPackGazetteerCache(markEmpty: Boolean) {
+        gazetteerGeneration++
+        gazetteerJob?.cancel()
+        gazetteerJob = null
+        multiPackGazetteerSources = emptyList()
+        multiPackCachedLocalIds = emptyList()
+        multiPackSearchEngine = OfflineGazetteerSearchEngine()
+        multiPackLoadedPackIds = if (markEmpty) emptySet() else null
+        updateState {
+            it.copy(
+                isGazetteerIndexing = false,
+                searchableRegionCount = 0,
+                searchResults = emptyList(),
+            )
         }
     }
 
@@ -789,9 +820,14 @@ public class AtlasMapViewModel(
     private fun refreshMultiPackGazetteer(cameraCenter: GeoCoordinate? = null) {
         val effectiveCamera = cameraCenter ?: lastSearchCameraCenter ?: lastViewportCenter
         val downloadedPacks = currentState.regionPacks.filter { it.isDownloaded }
+        val downloadedPackIds = downloadedPacks.mapTo(LinkedHashSet()) { it.packId }
         val mpPort = multiPackGazetteerPort
         val singlePort = gazetteerPort
         if (mpPort == null && singlePort == null) return
+        if (downloadedPackIds.isEmpty()) {
+            clearMultiPackGazetteerCache(markEmpty = true)
+            return
+        }
 
         gazetteerJob?.cancel()
         val generation = ++gazetteerGeneration
@@ -800,7 +836,7 @@ public class AtlasMapViewModel(
             try {
                 val loaded = runCancellableCatching {
                     if (mpPort != null) {
-                        mpPort.loadSources(downloadedPacks.map { it.packId }, effectiveCamera)
+                        mpPort.loadSources(downloadedPackIds.toList(), effectiveCamera)
                     } else {
                         val fallbackPort = singlePort!!
                         downloadedPacks.mapNotNull { pack ->
@@ -823,6 +859,7 @@ public class AtlasMapViewModel(
                 loaded.fold(
                     onSuccess = { sources ->
                         multiPackGazetteerSources = sources
+                        multiPackLoadedPackIds = downloadedPackIds
                         multiPackCachedLocalIds = MultiPackGazetteerMerger.selectNearestPackIds(sources, effectiveCamera)
                         multiPackSearchEngine = MultiPackGazetteerMerger.buildEngine(sources, effectiveCamera)
                         updateState { it.copy(searchableRegionCount = sources.size) }

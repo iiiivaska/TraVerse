@@ -71,9 +71,10 @@ public object RegionPackDisplayNames {
         "by-hm-minsk" to "Minsk",
     )
 
+    // INVARIANT: exact canonical bounds from pipelines/region-pack-builder/config/{moscow,moscow-center,saint-petersburg,minsk}.json.
     private val KNOWN_BBOXES: Map<String, RegionBBox> = mapOf(
-        "ru-mow-moscow" to RegionBBox(minLat = 55.55, maxLat = 55.95, minLon = 37.25, maxLon = 37.95),
-        "ru-mow-moscow-center" to RegionBBox(minLat = 55.70, maxLat = 55.81, minLon = 37.52, maxLon = 37.72),
+        "ru-mow-moscow" to RegionBBox(minLat = 55.57, maxLat = 55.92, minLon = 37.32, maxLon = 37.88),
+        "ru-mow-moscow-center" to RegionBBox(minLat = 55.70, maxLat = 55.79, minLon = 37.52, maxLon = 37.68),
         "ru-mos-region" to RegionBBox(minLat = 54.25, maxLat = 56.95, minLon = 35.15, maxLon = 40.25),
         "ru-spe-saint-petersburg" to RegionBBox(minLat = 59.78, maxLat = 60.13, minLon = 29.62, maxLon = 30.63),
         "ru-len-oblast" to RegionBBox(minLat = 58.40, maxLat = 61.30, minLon = 27.75, maxLon = 35.75),
@@ -88,10 +89,10 @@ public object RegionPackDisplayNames {
             totalRideableHexCount = 0L,
             centerLatDeg = 55.7558,
             centerLonDeg = 37.6173,
-            minLatDeg = 55.55,
-            maxLatDeg = 55.95,
-            minLonDeg = 37.25,
-            maxLonDeg = 37.95,
+            minLatDeg = 55.57,
+            maxLatDeg = 55.92,
+            minLonDeg = 37.32,
+            maxLonDeg = 37.88,
             regionGroup = RegionGroup.CFO.code,
         ),
         RegionPackCatalogDescriptor(
@@ -102,9 +103,9 @@ public object RegionPackDisplayNames {
             centerLatDeg = 55.7539,
             centerLonDeg = 37.6208,
             minLatDeg = 55.70,
-            maxLatDeg = 55.81,
+            maxLatDeg = 55.79,
             minLonDeg = 37.52,
-            maxLonDeg = 37.72,
+            maxLonDeg = 37.68,
             regionGroup = RegionGroup.CFO.code,
         ),
         RegionPackCatalogDescriptor(
@@ -262,7 +263,10 @@ public sealed interface RegionPackManagerIntent {
 
     public data class UpdateDevProOverride(val devProUnlocked: Boolean) : RegionPackManagerIntent
 
-    public data class UpdateSearchQuery(val query: String) : RegionPackManagerIntent
+    public data class UpdateSearchQuery(val query: String) : RegionPackManagerIntent {
+        // INVARIANT: ADR-006 §5.2 — never leak raw user search queries into logs/crash breadcrumbs.
+        override fun toString(): String = "RegionPackManagerIntent.UpdateSearchQuery(<redacted>)"
+    }
 
     public data class UpdateReferenceLocation(val coordinate: GeoCoordinate?) : RegionPackManagerIntent {
         // INVARIANT: ADR-006 §5.2 — never leak GPS/camera coordinates in logs/breadcrumbs.
@@ -386,7 +390,7 @@ public class RegionPackManagerViewModel(
                         base = state.copy(searchQuery = intent.query),
                         items = state.packs,
                         searchQuery = intent.query,
-                        referenceCoordinate = referenceCoordinateState,
+                        referenceCoordinate = state.referenceCoordinate,
                     )
                 }
             }
@@ -398,7 +402,7 @@ public class RegionPackManagerViewModel(
                     applyDerivedSections(
                         base = state.copy(packs = updatedItems, referenceCoordinate = intent.coordinate),
                         items = updatedItems,
-                        searchQuery = searchQueryState,
+                        searchQuery = state.searchQuery,
                         referenceCoordinate = intent.coordinate,
                     )
                 }
@@ -419,8 +423,8 @@ public class RegionPackManagerViewModel(
                     applyDerivedSections(
                         base = state.copy(packs = updatedItems),
                         items = updatedItems,
-                        searchQuery = searchQueryState,
-                        referenceCoordinate = referenceCoordinateState,
+                        searchQuery = state.searchQuery,
+                        referenceCoordinate = state.referenceCoordinate,
                     )
                 }
             }
@@ -608,8 +612,8 @@ public class RegionPackManagerViewModel(
                                         packs = updatedItems,
                                     ),
                                     items = updatedItems,
-                                    searchQuery = searchQueryState,
-                                    referenceCoordinate = referenceCoordinateState,
+                                    searchQuery = state.searchQuery,
+                                    referenceCoordinate = state.referenceCoordinate,
                                 )
                             }
                         }

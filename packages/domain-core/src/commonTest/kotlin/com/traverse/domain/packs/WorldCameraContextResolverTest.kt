@@ -280,6 +280,72 @@ class WorldCameraContextResolverTest {
     }
 
     @Test
+    fun tripleNestedUndownloadedMoscowPacksPickOblastAtZoom95AndCityPackAtZoom120() {
+        val moscowCenterPackBBox = RegionBBox(minLat = 55.70, maxLat = 55.79, minLon = 37.52, maxLon = 37.68)
+        val canonicalMoscowBBox = RegionBBox(minLat = 55.57, maxLat = 55.92, minLon = 37.32, maxLon = 37.88)
+        val tripleNestedPacks = listOf(
+            WorldRegionPackDescriptor(
+                packId = "ru-mow-moscow-center",
+                displayName = "Москва · Центр",
+                bbox = moscowCenterPackBBox,
+                sizeBytes = 21_271_447L,
+                totalRideableHexCount = 6_730L,
+                isDownloaded = false,
+            ),
+            WorldRegionPackDescriptor(
+                packId = "ru-mow-moscow",
+                displayName = "Москва",
+                bbox = canonicalMoscowBBox,
+                sizeBytes = 96_951_338L,
+                totalRideableHexCount = 80_547L,
+                isDownloaded = false,
+            ),
+            WorldRegionPackDescriptor(
+                packId = "ru-mos-region",
+                displayName = "Москва и Подмосковье",
+                bbox = moscowRegionBBox,
+                sizeBytes = 349_000_000L,
+                totalRideableHexCount = 400_000L,
+                isDownloaded = false,
+            ),
+        )
+
+        // At z=9.5 over Kremlin (covered by all 3 nested packs): MUST pick top-level oblast ru-mos-region, NOT ru-mow-moscow!
+        val regionalOverCenter = assertIs<CameraRegionContext.UndownloadedCatalogRegion>(
+            WorldCameraContextResolver.resolve(
+                cameraCenter = moscowCenter,
+                zoom = 9.5,
+                packs = tripleNestedPacks,
+                totalGlobalUnlockedHexCount = 100,
+            ),
+        )
+        assertEquals("ru-mos-region", regionalOverCenter.packId)
+
+        // At z=12.0 over Kremlin: picks most specific city pack (ru-mow-moscow-center).
+        val cityOverCenter = assertIs<CameraRegionContext.UndownloadedCatalogRegion>(
+            WorldCameraContextResolver.resolve(
+                cameraCenter = moscowCenter,
+                zoom = 12.0,
+                packs = tripleNestedPacks,
+                totalGlobalUnlockedHexCount = 100,
+            ),
+        )
+        assertEquals("ru-mow-moscow-center", cityOverCenter.packId)
+
+        // At z=12.0 over Krylatskoe (inside ru-mow-moscow & ru-mos-region, outside center): picks city pack ru-mow-moscow.
+        val krylatskoe = GeoCoordinate(latDeg = 55.7586, lonDeg = 37.4106)
+        val cityOverKrylatskoe = assertIs<CameraRegionContext.UndownloadedCatalogRegion>(
+            WorldCameraContextResolver.resolve(
+                cameraCenter = krylatskoe,
+                zoom = 12.0,
+                packs = tripleNestedPacks,
+                totalGlobalUnlockedHexCount = 100,
+            ),
+        )
+        assertEquals("ru-mow-moscow", cityOverKrylatskoe.packId)
+    }
+
+    @Test
     fun findCoveringDownloadedPackDetectsNestedSpaceSavingOpportunity() {
         val packs = samplePacks(moscowDownloaded = true, moscowRegionDownloaded = true)
         val moscow = packs.first { it.packId == "ru-mow-moscow" }
