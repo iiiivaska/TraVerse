@@ -13,6 +13,7 @@ import com.traverse.domain.garage.GarageBikeTurntableMath
 import com.traverse.domain.quest.BikeValhallaProfile
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,7 @@ internal class StudioBikeTurntableFrameLoader<T : Any>(
     private val frameCache = LruCache<String, T>(cacheCapacity)
     private val manifestMutex = Mutex()
     private val decodeMutexes = ConcurrentHashMap<String, Mutex>()
+    private val activeConsumers = AtomicInteger(0)
 
     @Volatile
     private var cachedManifest: GarageBikeManifest? = null
@@ -73,6 +75,18 @@ internal class StudioBikeTurntableFrameLoader<T : Any>(
     fun currentManifestOrNull(): GarageBikeManifest? = cachedManifest
 
     fun cachedFrameCount(): Int = frameCache.size()
+
+    fun activeConsumerCount(): Int = activeConsumers.get()
+
+    fun retain(): Int = activeConsumers.incrementAndGet()
+
+    fun release(): Int {
+        val remaining = activeConsumers.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        if (remaining == 0) {
+            clearFrames()
+        }
+        return remaining
+    }
 
     fun getCachedFrame(
         profile: BikeValhallaProfile,
@@ -220,6 +234,12 @@ class StudioBikeTurntableAssetLoader internal constructor(
     fun currentManifestOrNull(): GarageBikeManifest? = delegate.currentManifestOrNull()
 
     fun cachedFrameCount(): Int = delegate.cachedFrameCount()
+
+    fun activeConsumerCount(): Int = delegate.activeConsumerCount()
+
+    fun retain(): Int = delegate.retain()
+
+    fun release(): Int = delegate.release()
 
     fun getCachedFrame(
         profile: BikeValhallaProfile,

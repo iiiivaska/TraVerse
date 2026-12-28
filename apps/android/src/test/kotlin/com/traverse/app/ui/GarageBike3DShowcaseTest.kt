@@ -155,6 +155,35 @@ class GarageBike3DShowcaseTest {
     }
 
     @Test
+    fun refCountedRetainReleasePreservesCacheAcrossPagerSwitchesAndClearsAtZero() = runTest {
+        val assetRoot = resolveStudioBikesAssetRoot()
+        val loader = StudioBikeTurntableFrameLoader(
+            assetSource = fileBackedAssetSource(assetRoot),
+            frameDecoder = StudioBikeFrameDecoder { stream -> stream.readBytes().size },
+            cacheCapacity = StudioBikeTurntableFrameLoader.DEFAULT_FRAME_CACHE_CAPACITY,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+        assertEquals(0, loader.activeConsumerCount())
+        assertEquals(1, loader.retain())
+        assertEquals(2, loader.retain())
+        assertNotNull(loader.loadFrame(BikeValhallaProfile.LIGHT_GRAVEL, 44, 48))
+        assertTrue(loader.cachedFrameCount() > 0)
+
+        // First consumer disposes (e.g. previous HorizontalPager page): cache MUST stay warm for active bike.
+        assertEquals(1, loader.release())
+        assertTrue(loader.cachedFrameCount() > 0, "Cache must remain populated while another consumer holds a reference")
+
+        // Last consumer disposes (leaving Garage): cache clears back to 0 MiB.
+        assertEquals(0, loader.release())
+        assertEquals(0, loader.cachedFrameCount())
+
+        // Extra release calls clamp safely at 0 and never go negative.
+        assertEquals(0, loader.release())
+        assertEquals(0, loader.activeConsumerCount())
+    }
+
+    @Test
     fun missingOrCorruptManifestFailsGracefullyWithoutCrashing() = runTest {
         val missingSource = object : StudioBikeAssetSource {
             override fun openAsset(assetPath: String): InputStream? = null

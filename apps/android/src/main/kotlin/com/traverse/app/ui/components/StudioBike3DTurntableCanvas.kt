@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +64,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -121,6 +123,11 @@ internal data class ClampedPillOrigin(
     val yPx: Int,
     val placedAboveDot: Boolean,
 )
+
+private class HeldTurntableFrame {
+    var profile: BikeValhallaProfile? = null
+    var bitmap: ImageBitmap? = null
+}
 
 internal fun GarageBikeAnchorKey.defaultLabelRu(): String = when (this) {
     GarageBikeAnchorKey.CHAIN -> "Цепь"
@@ -354,7 +361,7 @@ fun StudioBike3DTurntableCanvas(
 
     var activeMotionJob by remember { mutableStateOf<Job?>(null) }
     var frameRevision by remember { mutableIntStateOf(0) }
-    var lastLoadedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    val heldFrame = remember { HeldTurntableFrame() }
     var activeRenderedProfile by remember { mutableStateOf(profile) }
     val profileTransitionAnim = remember { Animatable(1f) }
 
@@ -434,15 +441,27 @@ fun StudioBike3DTurntableCanvas(
     val cachedNow = remember(profile, currentFrameIndex, frameCount, frameRevision) {
         assetLoader.getCachedFrame(profile, currentFrameIndex, frameCount)
     }
-    if (cachedNow != null && cachedNow !== lastLoadedBitmap) {
-        lastLoadedBitmap = cachedNow
+    val displayBitmap = cachedNow ?: heldFrame.bitmap.takeIf { heldFrame.profile == profile }
+
+    SideEffect {
+        if (cachedNow != null) {
+            heldFrame.profile = profile
+            heldFrame.bitmap = cachedNow
+        } else if (heldFrame.profile != profile) {
+            heldFrame.profile = profile
+            heldFrame.bitmap = null
+        }
     }
-    val displayBitmap = cachedNow ?: lastLoadedBitmap
 
     LaunchedEffect(assetLoader, profile, currentFrameIndex, frameCount) {
         val loaded = assetLoader.loadFrame(profile, currentFrameIndex, frameCount)
         if (loaded != null) {
-            lastLoadedBitmap = loaded
+            heldFrame.profile = profile
+            heldFrame.bitmap = loaded
+            frameRevision += 1
+        } else if (heldFrame.profile != profile) {
+            heldFrame.profile = profile
+            heldFrame.bitmap = null
             frameRevision += 1
         }
         assetLoader.prefetchWindow(
@@ -453,11 +472,12 @@ fun StudioBike3DTurntableCanvas(
         )
     }
 
-    // Release decoded frame bitmaps when leaving the Garage screen so RAM returns to 0 MiB on the Map tab.
+    // Ref-counted retention keeps LruCache warm across HorizontalPager page transitions and clears to 0 MiB when Garage exits.
     DisposableEffect(assetLoader) {
+        assetLoader.retain()
         onDispose {
             activeMotionJob?.cancel()
-            assetLoader.clearFrames()
+            assetLoader.release()
         }
     }
 
@@ -810,6 +830,7 @@ fun StudioBike3DTurntableCanvas(
                                     ),
                                     color = colors.inkPrimary,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }

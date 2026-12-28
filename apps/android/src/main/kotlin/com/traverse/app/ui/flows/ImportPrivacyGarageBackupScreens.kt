@@ -692,9 +692,13 @@ fun GarageBikeDetailDefaultScreen(
                 initialPage = activeBikeIndex,
                 pageCount = { garage.bikes.size },
             )
-            LaunchedEffect(activeBikeIndex) {
+            LaunchedEffect(activeBikeIndex, reduceMotion) {
                 if (pagerState.currentPage != activeBikeIndex && activeBikeIndex in garage.bikes.indices) {
-                    pagerState.animateScrollToPage(activeBikeIndex)
+                    if (reduceMotion) {
+                        pagerState.scrollToPage(activeBikeIndex)
+                    } else {
+                        pagerState.animateScrollToPage(activeBikeIndex)
+                    }
                 }
             }
             Row(
@@ -1086,7 +1090,11 @@ fun GarageBikeDetailDefaultScreen(
                                                 comp.highlightTarget
                                             }
                                             coroutineScope.launch {
-                                                scrollState.animateScrollTo(0)
+                                                if (reduceMotion) {
+                                                    scrollState.scrollTo(0)
+                                                } else {
+                                                    scrollState.animateScrollTo(0)
+                                                }
                                             }
                                         }
                                     },
