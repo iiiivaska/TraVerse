@@ -3,13 +3,19 @@ package com.traverse.presentation.garage
 import androidx.lifecycle.viewModelScope
 import com.traverse.domain.entitlements.AccessState
 import com.traverse.domain.entitlements.EntitlementEngine
+import com.traverse.domain.garage.GarageBikeAnchorKey
+import com.traverse.domain.garage.GaragePinPresentation
+import com.traverse.domain.garage.GarageWearHighlightPolicy
+import com.traverse.domain.garage.GarageWearTier
 import com.traverse.domain.garage.MaintenanceAlertCandidate
 import com.traverse.domain.garage.MaintenanceAlertEvaluator
 import com.traverse.domain.garage.MaintenanceComponentPreset
 import com.traverse.domain.garage.MaintenanceHistoryEntry
 import com.traverse.domain.garage.MaintenanceRemainingCalculator
 import com.traverse.domain.garage.MaintenanceRemainingStatus
+import com.traverse.domain.garage.MaintenanceResourceStatus
 import com.traverse.domain.garage.MaintenanceServiceUndoSnapshot
+import com.traverse.domain.garage.PinVisibility
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.Ride
@@ -83,6 +89,12 @@ public data class MaintenanceScheduleStatus(
         }
     }
 
+    public val wearTier: GarageWearTier
+        get() = GarageWearHighlightPolicy.classifyTier(wearFraction)
+
+    public val pinVisibility: PinVisibility
+        get() = GarageWearHighlightPolicy.pinVisibility(wearFraction)
+
     // INVARIANT: ADR-006 §5.2 — redact component wear, notes, and cycle tokens from logs.
     override fun toString(): String = "MaintenanceScheduleStatus(dueStatus=$dueStatus, remainingPercent=$remainingPercent)"
 }
@@ -125,7 +137,30 @@ public data class BikeGarageItem(
     val computedDistanceMeters: Double,
     val maintenanceStatuses: List<MaintenanceScheduleStatus>,
     val maintenanceHistory: List<MaintenanceHistoryEntry> = emptyList(),
-)
+) {
+    public fun pinPresentationFor(
+        anchor: GarageBikeAnchorKey,
+        selectedAnchor: GarageBikeAnchorKey? = null,
+    ): GaragePinPresentation {
+        val worstWear = maintenanceStatuses
+            .asSequence()
+            .filter { GarageBikeAnchorKey.fromPreset(it.preset) == anchor }
+            .map { it.wearFraction }
+            .filter { !it.isNaN() }
+            .maxOrNull()
+            ?: 0.0
+        return GarageWearHighlightPolicy.evaluatePin(
+            wearRatio = worstWear,
+            isSelected = selectedAnchor == anchor,
+        )
+    }
+
+    public fun pinPresentations(
+        selectedAnchor: GarageBikeAnchorKey? = null,
+    ): Map<GarageBikeAnchorKey, GaragePinPresentation> = GarageBikeAnchorKey.entries.associateWith { anchor ->
+        pinPresentationFor(anchor, selectedAnchor)
+    }
+}
 
 public data class BikeGarageUiState(
     val isLoading: Boolean = false,
@@ -139,7 +174,15 @@ public data class BikeGarageUiState(
     val proactiveMaintenanceAlert: ProactiveMaintenanceAlert? = null,
     val proactiveAlertsByBikeId: Map<UuidV7, ProactiveMaintenanceAlert> = emptyMap(),
     val errorMessage: String? = null,
-)
+    val selectedWearPinAnchor: GarageBikeAnchorKey? = null,
+) {
+    public val activeBike: BikeGarageItem?
+        get() = activeBikeId?.let { id -> bikes.firstOrNull { it.bike.id == id } } ?: bikes.firstOrNull()
+
+    public fun pinPresentationFor(anchor: GarageBikeAnchorKey): GaragePinPresentation =
+        activeBike?.pinPresentationFor(anchor, selectedWearPinAnchor)
+            ?: GarageWearHighlightPolicy.evaluatePin(0.0, isSelected = false)
+}
 
 public sealed interface BikeGarageIntent {
     public data object Load : BikeGarageIntent
@@ -214,6 +257,11 @@ public sealed interface BikeGarageIntent {
     public data object DismissUndoBanner : BikeGarageIntent
 
     public data object DismissProactiveMaintenanceAlert : BikeGarageIntent
+
+    public data class SelectWearPin(
+        val anchor: GarageBikeAnchorKey?,
+        val toggleIfSelected: Boolean = true,
+    ) : BikeGarageIntent
 
     public data object RecalculateMileage : BikeGarageIntent
 
@@ -296,6 +344,7 @@ public class BikeGarageViewModel(
             BikeGarageIntent.DismissProactiveMaintenanceAlert -> updateState {
                 it.copy(proactiveMaintenanceAlert = null, proactiveAlertsByBikeId = emptyMap())
             }
+            is BikeGarageIntent.SelectWearPin -> selectWearPin(intent.anchor, intent.toggleIfSelected)
             BikeGarageIntent.RecalculateMileage -> recalculateMileage()
             BikeGarageIntent.DismissError -> updateState { it.copy(errorMessage = null) }
         }
@@ -1073,6 +1122,21 @@ public class BikeGarageViewModel(
         }
     }
 
+    private fun selectWearPin(anchor: GarageBikeAnchorKey?, toggleIfSelected: Boolean) {
+        updateState { state ->
+            val nextSelected = when {
+                anchor == null -> null
+                toggleIfSelected && state.selectedWearPinAnchor == anchor -> null
+                else -> {
+                    val active = state.activeBike
+                    val pin = active?.pinPresentationFor(anchor, selectedAnchor = null)
+                    if (pin != null && pin.visibility != PinVisibility.HIDDEN) anchor else null
+                }
+            }
+            state.copy(selectedWearPinAnchor = nextSelected)
+        }
+    }
+
     private fun recalculateMileage() {
         if (!mutationGate.tryAcquire()) return
 
@@ -1211,10 +1275,10 @@ public class BikeGarageViewModel(
             nowEpochMs = nowMs,
         )
         val wear = remainingStatus.bindingWearFraction
-        val dueStatus = when {
-            wear >= OVERDUE_THRESHOLD -> MaintenanceDueStatus.OVERDUE
-            wear >= DUE_SOON_THRESHOLD -> MaintenanceDueStatus.DUE_SOON
-            else -> MaintenanceDueStatus.OK
+        val dueStatus = when (remainingStatus.status) {
+            MaintenanceResourceStatus.OK -> MaintenanceDueStatus.OK
+            MaintenanceResourceStatus.DUE_SOON -> MaintenanceDueStatus.DUE_SOON
+            MaintenanceResourceStatus.OVERDUE -> MaintenanceDueStatus.OVERDUE
         }
         val preset = meta?.presetKind ?: MaintenanceComponentPreset.inferFromComponentName(schedule.componentName)
         return MaintenanceScheduleStatus(
@@ -1239,6 +1303,14 @@ public class BikeGarageViewModel(
         }
         updateState { state ->
             val validUndo = state.undoBanner?.takeIf { it.isAvailable(snapshot.nowEpochMs) }
+            val nextActiveBike = snapshot.activeBikeId?.let { id -> snapshot.items.firstOrNull { it.bike.id == id } }
+                ?: snapshot.items.firstOrNull()
+            val retainedPin = state.selectedWearPinAnchor
+                ?.takeIf { state.activeBikeId == snapshot.activeBikeId }
+                ?.takeIf { anchor ->
+                    val pin = nextActiveBike?.pinPresentationFor(anchor, selectedAnchor = null)
+                    pin != null && pin.visibility != PinVisibility.HIDDEN
+                }
             state.copy(
                 isLoading = if (invalidateLoads) false else state.isLoading,
                 bikes = snapshot.items,
@@ -1247,6 +1319,7 @@ public class BikeGarageViewModel(
                 canManageSecondaryBikes = entitlementEngine.canManageSecondaryBikes(snapshot.accessState),
                 undoBanner = validUndo,
                 errorMessage = null,
+                selectedWearPinAnchor = retainedPin,
             )
         }
     }
@@ -1289,8 +1362,8 @@ public class BikeGarageViewModel(
         data class Saved(val scheduleId: UuidV7, val snapshot: GarageSnapshot) : ScheduleOutcome
     }
 
-    private companion object {
-        const val DUE_SOON_THRESHOLD: Double = 0.80
-        const val OVERDUE_THRESHOLD: Double = 1.0
+    public companion object {
+        public const val WARNING_WEAR_RATIO: Double = GarageWearHighlightPolicy.WARNING_WEAR_RATIO
+        public const val CRITICAL_WEAR_RATIO: Double = GarageWearHighlightPolicy.CRITICAL_WEAR_RATIO
     }
 }

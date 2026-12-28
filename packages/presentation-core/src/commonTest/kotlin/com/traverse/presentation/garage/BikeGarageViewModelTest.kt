@@ -3,6 +3,9 @@ package com.traverse.presentation.garage
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.PlanType
+import com.traverse.domain.garage.GarageBikeAnchorKey
+import com.traverse.domain.garage.GarageWearTier
+import com.traverse.domain.garage.PinVisibility
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.Ride
@@ -82,7 +85,7 @@ class BikeGarageViewModelTest {
                     bikeId = bike1Id,
                     startedAtMs = clock.currentMs,
                     endedAtMs = clock.currentMs + 3_600_000L,
-                    distanceMeters = 85_000.0,
+                    distanceMeters = 70_000.0,
                     startH3Res8 = startRes8,
                     unlockedHexIds = setOf(hex1),
                     provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
@@ -92,9 +95,32 @@ class BikeGarageViewModelTest {
             advanceUntilIdle()
 
             val itemAfterRide1 = vm.uiState.value.bikes.single()
-            assertEquals(85_000.0, itemAfterRide1.computedDistanceMeters, 1e-6)
-            assertEquals(85_000.0, storage.getBikeById(bike1Id)?.cumulativeDistanceMeters ?: 0.0, 1e-6)
+            assertEquals(70_000.0, itemAfterRide1.computedDistanceMeters, 1e-6)
+            assertEquals(70_000.0, storage.getBikeById(bike1Id)?.cumulativeDistanceMeters ?: 0.0, 1e-6)
             assertEquals(MaintenanceDueStatus.DUE_SOON, itemAfterRide1.maintenanceStatuses.single().dueStatus)
+            assertEquals(PinVisibility.COMPACT_DOT_AMBER, itemAfterRide1.maintenanceStatuses.single().pinVisibility)
+
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bike1Id,
+                    startedAtMs = clock.currentMs + 43_200_000L,
+                    endedAtMs = clock.currentMs + 46_800_000L,
+                    distanceMeters = 15_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hex1),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+
+            val criticalItem = vm.uiState.value.bikes.single()
+            assertEquals(85_000.0, criticalItem.computedDistanceMeters, 1e-6)
+            assertEquals(MaintenanceDueStatus.OVERDUE, criticalItem.maintenanceStatuses.single().dueStatus)
+            assertEquals(GarageWearTier.CRITICAL, criticalItem.maintenanceStatuses.single().wearTier)
+            assertEquals(PinVisibility.COMPACT_DOT_CRITICAL, criticalItem.maintenanceStatuses.single().pinVisibility)
 
             storage.saveRide(
                 Ride(
@@ -116,6 +142,7 @@ class BikeGarageViewModelTest {
             assertEquals(110_000.0, overdueItem.computedDistanceMeters, 1e-6)
             val scheduleId = overdueItem.maintenanceStatuses.single().schedule.id
             assertEquals(MaintenanceDueStatus.OVERDUE, overdueItem.maintenanceStatuses.single().dueStatus)
+            assertEquals(GarageWearTier.OVERDUE, overdueItem.maintenanceStatuses.single().wearTier)
 
             vm.onIntent(BikeGarageIntent.MarkMaintenanceServiced(scheduleId))
             advanceUntilIdle()
@@ -463,6 +490,132 @@ class BikeGarageViewModelTest {
             vm.onIntent(BikeGarageIntent.RecalculateMileage)
             advanceUntilIdle()
             assertEquals(25_000.0, storage.getBikeById(bike.id)?.cumulativeDistanceMeters ?: -1.0, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun unifiedWearThresholdsAndTapToExpandPinStateFollowStudioContract() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort().apply {
+            entitlementState = PersistedEntitlementState(
+                planType = PlanType.PRO_ANNUAL,
+                paidThroughEpochMs = clock.currentMs + 30L * EntitlementEngine.DAY_MS,
+                lastVerifiedOnlineEpochMs = clock.currentMs,
+                maxSeenWallClockMs = clock.currentMs,
+                activeAccountId = "pro-1",
+            )
+        }
+        val idGen = UuidV7Generator(clock, Random(99))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = InMemoryMaintenanceScheduleStore(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(BikeGarageIntent.AddBike(name = "Studio Gravel"))
+            advanceUntilIdle()
+            val bikeId = vm.uiState.value.bikes.single().bike.id
+
+            vm.onIntent(
+                BikeGarageIntent.AddMaintenanceSchedule(
+                    bikeId = bikeId,
+                    componentName = "Цепь",
+                    intervalMeters = 1_000_000.0,
+                ),
+            )
+            advanceUntilIdle()
+
+            suspend fun addRideMeters(meters: Double, offsetMs: Long) {
+                storage.saveRide(
+                    Ride(
+                        id = idGen.next(),
+                        riderId = riderId,
+                        bikeId = bikeId,
+                        startedAtMs = clock.currentMs + offsetMs,
+                        endedAtMs = clock.currentMs + offsetMs + 1_800_000L,
+                        distanceMeters = meters,
+                        startH3Res8 = startRes8,
+                        unlockedHexIds = setOf(hex1),
+                        provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                    ),
+                )
+            }
+
+            // 0.599 wear -> OK / HIDDEN; tapping cannot expand a hidden healthy pin.
+            addRideMeters(599_000.0, 1_000L)
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            val at0599 = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(MaintenanceDueStatus.OK, at0599.dueStatus)
+            assertEquals(PinVisibility.HIDDEN, at0599.pinVisibility)
+            vm.onIntent(BikeGarageIntent.SelectWearPin(GarageBikeAnchorKey.CHAIN))
+            assertNull(vm.uiState.value.selectedWearPinAnchor)
+            assertFalse(vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN).showExpandedPill)
+
+            // 0.600 wear -> DUE_SOON / COMPACT_DOT_AMBER; tap toggles expanded text pill.
+            addRideMeters(1_000.0, 10_000L)
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            val at0600 = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(MaintenanceDueStatus.DUE_SOON, at0600.dueStatus)
+            assertEquals(PinVisibility.COMPACT_DOT_AMBER, at0600.pinVisibility)
+            assertFalse(vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN).showExpandedPill)
+
+            vm.onIntent(BikeGarageIntent.SelectWearPin(GarageBikeAnchorKey.CHAIN))
+            assertEquals(GarageBikeAnchorKey.CHAIN, vm.uiState.value.selectedWearPinAnchor)
+            assertTrue(vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN).showExpandedPill)
+
+            // Second tap toggles closed.
+            vm.onIntent(BikeGarageIntent.SelectWearPin(GarageBikeAnchorKey.CHAIN))
+            assertNull(vm.uiState.value.selectedWearPinAnchor)
+            assertFalse(vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN).showExpandedPill)
+
+            // 0.849 wear -> still DUE_SOON / COMPACT_DOT_AMBER.
+            addRideMeters(249_000.0, 20_000L)
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            val at0849 = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(MaintenanceDueStatus.DUE_SOON, at0849.dueStatus)
+            assertEquals(PinVisibility.COMPACT_DOT_AMBER, at0849.pinVisibility)
+
+            // 0.850 wear -> OVERDUE / CRITICAL / COMPACT_DOT_CRITICAL with soft halo.
+            addRideMeters(1_000.0, 30_000L)
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            val at0850 = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(MaintenanceDueStatus.OVERDUE, at0850.dueStatus)
+            assertEquals(GarageWearTier.CRITICAL, at0850.wearTier)
+            assertEquals(PinVisibility.COMPACT_DOT_CRITICAL, at0850.pinVisibility)
+            val pin0850 = vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN)
+            assertTrue(pin0850.showSoftHalo)
+            assertFalse(pin0850.showExpandedPill)
+            assertFalse(pin0850.isOverdue)
+
+            vm.onIntent(BikeGarageIntent.SelectWearPin(GarageBikeAnchorKey.CHAIN))
+            assertTrue(vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN).showExpandedPill)
+
+            // 1.000 wear -> OVERDUE with isOverdue = true; selected pin retained on same bike.
+            addRideMeters(150_000.0, 40_000L)
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            val pin1000 = vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN)
+            assertEquals(GarageWearTier.OVERDUE, pin1000.tier)
+            assertTrue(pin1000.isOverdue)
+            assertTrue(pin1000.showExpandedPill)
+
+            // Servicing resets wear to 0.0 (HIDDEN) and automatically clears selectedWearPinAnchor.
+            vm.onIntent(BikeGarageIntent.MarkMaintenanceServiced(at0850.schedule.id))
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.selectedWearPinAnchor)
+            assertEquals(PinVisibility.HIDDEN, vm.uiState.value.pinPresentationFor(GarageBikeAnchorKey.CHAIN).visibility)
         } finally {
             scope.cancel()
         }
