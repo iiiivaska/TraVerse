@@ -49,15 +49,57 @@ public enum TimeLapsePeriodFilter: String, CaseIterable, Codable, Identifiable, 
         let dayMs: Int64 = 86_400_000
         let safeNow = max(0, nowEpochMs)
         switch self {
-        case .last30Days:
-            return max(0, safeNow - 30 * dayMs)
-        case .season:
-            return max(0, safeNow - 180 * dayMs)
-        case .year:
-            return max(0, safeNow - 365 * dayMs)
         case .allTime:
             return nil
+        case .last30Days:
+            return max(0, safeNow - 30 * dayMs)
+        case .year:
+            guard safeNow > 0 else { return nil }
+            let (year, _, _) = Self.civilFromEpochDays(Self.floorDiv(safeNow, dayMs))
+            return Self.epochDaysFromCivil(year: year, month: 1, day: 1) * dayMs
+        case .season:
+            guard safeNow > 0 else { return nil }
+            let (year, month, _) = Self.civilFromEpochDays(Self.floorDiv(safeNow, dayMs))
+            let (seasonYear, seasonMonth): (Int, Int) = {
+                switch month {
+                case 3...5: return (year, 3)
+                case 6...8: return (year, 6)
+                case 9...11: return (year, 9)
+                case 12: return (year, 12)
+                default: return (year - 1, 12)
+                }
+            }()
+            return Self.epochDaysFromCivil(year: seasonYear, month: seasonMonth, day: 1) * dayMs
         }
+    }
+
+    private static func floorDiv(_ a: Int64, _ b: Int64) -> Int64 {
+        let q = a / b
+        return ((a ^ b) < 0 && q * b != a) ? (q - 1) : q
+    }
+
+    private static func civilFromEpochDays(_ zDays: Int64) -> (Int, Int, Int) {
+        let z = zDays + 719_468
+        let era = z >= 0 ? (z / 146_097) : ((z - 146_096) / 146_097)
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+        let y = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = Int(doy - (153 * mp + 2) / 5 + 1)
+        let month = Int(mp + (mp < 10 ? 3 : -9))
+        let year = Int(y + (month <= 2 ? 1 : 0))
+        return (year, month, day)
+    }
+
+    private static func epochDaysFromCivil(year: Int, month: Int, day: Int) -> Int64 {
+        let y = Int64(year) - (month <= 2 ? 1 : 0)
+        let era = y >= 0 ? (y / 400) : ((y - 399) / 400)
+        let yoe = y - era * 400
+        let m = Int64(month)
+        let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + Int64(day) - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146_097 + doe - 719_468
     }
 }
 
@@ -134,6 +176,8 @@ public struct AtlasTimeLapseTimeline: Equatable, Sendable, CustomStringConvertib
     public let scope: TimeLapseScope
     public let privacyZonesMasked: Bool
     public let sortedHexes: [PersistedTimedHexUnlock]
+    public let preResolvedFogCells: [FogCellInput]
+    public let keyframeFogCellEndIndices: [Int]
     public let keyframes: [AtlasTimeLapseKeyframe]
     public let growthCurveNormalized: [Double]
     public let totalHexCount: Int
@@ -147,10 +191,42 @@ public struct AtlasTimeLapseTimeline: Equatable, Sendable, CustomStringConvertib
     public var description: String { "AtlasTimeLapseTimeline(<redacted>)" }
     public var debugDescription: String { "AtlasTimeLapseTimeline(<redacted>)" }
 
+    public init(
+        scope: TimeLapseScope,
+        privacyZonesMasked: Bool,
+        sortedHexes: [PersistedTimedHexUnlock],
+        preResolvedFogCells: [FogCellInput] = [],
+        keyframeFogCellEndIndices: [Int] = [],
+        keyframes: [AtlasTimeLapseKeyframe],
+        growthCurveNormalized: [Double],
+        totalHexCount: Int,
+        totalRideCount: Int,
+        totalDistanceKm: Double,
+        excludedHealthKitHexCount: Int,
+        excludedHealthKitRideCount: Int,
+        maskedPrivacyZoneHexCount: Int
+    ) {
+        self.scope = scope
+        self.privacyZonesMasked = privacyZonesMasked
+        self.sortedHexes = sortedHexes
+        self.preResolvedFogCells = preResolvedFogCells
+        self.keyframeFogCellEndIndices = keyframeFogCellEndIndices
+        self.keyframes = keyframes
+        self.growthCurveNormalized = growthCurveNormalized
+        self.totalHexCount = totalHexCount
+        self.totalRideCount = totalRideCount
+        self.totalDistanceKm = totalDistanceKm
+        self.excludedHealthKitHexCount = excludedHealthKitHexCount
+        self.excludedHealthKitRideCount = excludedHealthKitRideCount
+        self.maskedPrivacyZoneHexCount = maskedPrivacyZoneHexCount
+    }
+
     public static let empty = AtlasTimeLapseTimeline(
-        scope: .shareSafeNonHealthKit,
+        scope: .personalAllSources,
         privacyZonesMasked: true,
         sortedHexes: [],
+        preResolvedFogCells: [],
+        keyframeFogCellEndIndices: [],
         keyframes: [],
         growthCurveNormalized: [],
         totalHexCount: 0,
@@ -167,6 +243,20 @@ public struct AtlasTimeLapseTimeline: Equatable, Sendable, CustomStringConvertib
         let clamped = min(max(keyframeIndex, 0), keyframes.count - 1)
         let endExclusive = min(max(keyframes[clamped].endExclusiveCellIndex, 0), sortedHexes.count)
         return sortedHexes[0..<endExclusive]
+    }
+
+    // O(1) zero-copy prefix slice of pre-resolved FogCellInput with real H3 cell IDs (zero MainActor H3 work per tick).
+    public func fogCellsAtKeyframe(_ keyframeIndex: Int) -> ArraySlice<FogCellInput> {
+        guard !keyframes.isEmpty, !preResolvedFogCells.isEmpty else { return [] }
+        let clamped = min(max(keyframeIndex, 0), keyframes.count - 1)
+        let rawEnd: Int
+        if clamped < keyframeFogCellEndIndices.count {
+            rawEnd = keyframeFogCellEndIndices[clamped]
+        } else {
+            rawEnd = keyframes[clamped].endExclusiveCellIndex
+        }
+        let endExclusive = min(max(rawEnd, 0), preResolvedFogCells.count)
+        return preResolvedFogCells[0..<endExclusive]
     }
 
     public func keyframeAtProgress(_ progress: Double) -> AtlasTimeLapseKeyframe? {
@@ -232,7 +322,9 @@ public enum AtlasTimeLapseEngine {
         maskPrivacyZones: Bool = true,
         hexCenterResolver: ((UInt64) -> RedactedGeoPoint?)? = nil,
         privacyTrimSeed: UInt64 = 0,
-        forExternalShare: Bool = false
+        forExternalShare: Bool = false,
+        focusRide: PersistedRideDetail? = nil,
+        hasFocusTrackVertices: Bool = false
     ) -> AtlasTimeLapseTimeline {
         // INVARIANT: Apple 5.1.3 & ADR-003 §2.5 — external share ALWAYS enforces shareSafeNonHealthKit + PrivacyZone masking.
         let effectiveScope: TimeLapseScope = forExternalShare ? .shareSafeNonHealthKit : scope
@@ -264,14 +356,78 @@ public enum AtlasTimeLapseEngine {
             privacyMasks = []
         }
 
+        // When launched from RideDetailView for a specific ride, prioritize animating that focused ride cleanly.
+        let effectiveFocusRide: PersistedRideDetail? = {
+            guard !forExternalShare, let focusRide else { return nil }
+            let isHkOrNonShareable = focusRide.provenance.sourceProvider.isHealthKit
+                || !focusRide.provenance.socialVisibilityEligible
+            if effectiveScope == .shareSafeNonHealthKit && isHkOrNonShareable {
+                return nil
+            }
+            return focusRide
+        }()
+
+        let inputHexes: [PersistedTimedHexUnlock]
+        let inputRides: [PersistedRideSummary]
+        if let focus = effectiveFocusRide {
+            let focusHexSet = Set(focus.unlockedHexIds)
+            var matched = unlockedHexes.filter { focusHexSet.contains($0.hexId) }
+            let matchedIds = Set(matched.map(\.hexId))
+            let defaultEligible = !focus.provenance.sourceProvider.isHealthKit && focus.provenance.socialVisibilityEligible
+            for missingId in focus.unlockedHexIds where !matchedIds.contains(missingId) {
+                matched.append(
+                    PersistedTimedHexUnlock(
+                        hexId: missingId,
+                        unlockedAtMs: focus.startedAtMs,
+                        isSocialAndBackupEligible: defaultEligible
+                    )
+                )
+            }
+            inputHexes = matched
+            if let existingSummary = rideSummaries.first(where: { $0.id == focus.id }) {
+                inputRides = [existingSummary]
+            } else {
+                inputRides = [
+                    PersistedRideSummary(
+                        id: focus.id,
+                        riderId: focus.riderId,
+                        bikeId: focus.bikeId,
+                        questId: focus.questId,
+                        title: focus.title,
+                        startedAtMs: focus.startedAtMs,
+                        endedAtMs: focus.endedAtMs,
+                        distanceMeters: focus.distanceMeters,
+                        unlockedHexCount: focus.unlockedHexIds.count,
+                        provenance: focus.provenance
+                    ),
+                ]
+            }
+        } else {
+            inputHexes = unlockedHexes
+            inputRides = rideSummaries
+        }
+
         var excludedHkHexCount = 0
         var maskedPrivacyCount = 0
         var earliestByHex: [UInt64: Int] = [:]
-        earliestByHex.reserveCapacity(unlockedHexes.count)
+        earliestByHex.reserveCapacity(inputHexes.count)
         var survivingHexes: [PersistedTimedHexUnlock] = []
-        survivingHexes.reserveCapacity(unlockedHexes.count)
+        survivingHexes.reserveCapacity(inputHexes.count)
+        var resolvedCenterByHexId: [UInt64: RedactedGeoPoint] = [:]
+        resolvedCenterByHexId.reserveCapacity(inputHexes.count)
 
-        for hex in unlockedHexes {
+        let resolveCenter: (UInt64) -> RedactedGeoPoint? = { hexId in
+            if let cached = resolvedCenterByHexId[hexId] {
+                return cached
+            }
+            if let center = hexCenterResolver?(hexId) ?? H3CellGeometry.cellToLatLng(hexId) {
+                resolvedCenterByHexId[hexId] = center
+                return center
+            }
+            return nil
+        }
+
+        for hex in inputHexes {
             if effectiveScope == .shareSafeNonHealthKit && !hex.isSocialAndBackupEligible {
                 excludedHkHexCount += 1
                 continue
@@ -285,6 +441,7 @@ public enum AtlasTimeLapseEngine {
                     maskedPrivacyCount += 1
                     continue
                 }
+                resolvedCenterByHexId[hex.hexId] = center
             }
             if let existingIdx = earliestByHex[hex.hexId] {
                 if hex.unlockedAtMs < survivingHexes[existingIdx].unlockedAtMs {
@@ -301,16 +458,19 @@ public enum AtlasTimeLapseEngine {
 
         var excludedHkRideCount = 0
         var survivingRides: [PersistedRideSummary] = []
-        survivingRides.reserveCapacity(rideSummaries.count)
-        for ride in rideSummaries {
+        survivingRides.reserveCapacity(inputRides.count)
+        for ride in inputRides {
             let isHkOrNonShareable = ride.provenance.sourceProvider.isHealthKit
                 || !ride.provenance.socialVisibilityEligible
             if effectiveScope == .shareSafeNonHealthKit && isHkOrNonShareable {
                 excludedHkRideCount += 1
                 continue
             }
-            if let cutoffMs, ride.endedAtMs > 0, ride.endedAtMs < cutoffMs {
-                continue
+            if let cutoffMs {
+                let referenceMs = ride.startedAtMs > 0 ? ride.startedAtMs : ride.endedAtMs
+                if referenceMs > 0 && referenceMs < cutoffMs {
+                    continue
+                }
             }
             survivingRides.append(ride)
         }
@@ -321,7 +481,59 @@ public enum AtlasTimeLapseEngine {
         }
 
         let buckets = buildKeyframeBuckets(sortedRides: survivingRides, sortedHexes: survivingHexes)
-        let keyframes = materializeKeyframes(buckets: buckets, sortedHexes: survivingHexes)
+        var keyframes = materializeKeyframes(buckets: buckets, sortedHexes: survivingHexes)
+        let effectiveHasTrack = hasFocusTrackVertices || (effectiveFocusRide?.track?.segments.contains(where: { $0.points.count >= 2 }) == true)
+        if keyframes.count == 1 && (survivingHexes.count >= 2 || effectiveHasTrack || survivingRides.count == 1) {
+            keyframes = synthesizeSingleRideSubKeyframes(
+                baseKeyframe: keyframes[0],
+                singleRide: survivingRides.first,
+                sortedHexes: survivingHexes,
+                hasFocusTrackVertices: effectiveHasTrack
+            )
+        } else if keyframes.isEmpty && effectiveHasTrack && !survivingRides.isEmpty,
+                  let focus = effectiveFocusRide,
+                  survivingRides.contains(where: { $0.id == focus.id }) {
+            let syntheticBase = AtlasTimeLapseKeyframe(
+                index: 0,
+                epochMs: focus.endedAtMs,
+                endExclusiveCellIndex: 0,
+                cumulativeHexCount: 0,
+                deltaHexCount: 0,
+                cumulativeRideCount: 1,
+                cumulativeDistanceMeters: focus.distanceMeters,
+                cumulativeDistanceKm: focus.distanceMeters / 1_000.0,
+                dateLabelRu: formatUtcDateRu(epochMs: focus.endedAtMs)
+            )
+            keyframes = synthesizeSingleRideSubKeyframes(
+                baseKeyframe: syntheticBase,
+                singleRide: survivingRides.first,
+                sortedHexes: [],
+                hasFocusTrackVertices: true
+            )
+        }
+
+        // Pre-resolve FogCellInput with real H3 cell IDs once off MainActor so playback ticks do zero H3 math.
+        var preResolvedCells: [FogCellInput] = []
+        preResolvedCells.reserveCapacity(survivingHexes.count)
+        var hexPrefixToFogCount = [Int](repeating: 0, count: survivingHexes.count + 1)
+        for (idx, item) in survivingHexes.enumerated() {
+            if let center = resolveCenter(item.hexId) {
+                preResolvedCells.append(
+                    FogCellInput(
+                        cellId: item.hexId,
+                        parentBucketId: 0,
+                        centerLat: center.latDeg,
+                        centerLon: center.lonDeg
+                    )
+                )
+            }
+            hexPrefixToFogCount[idx + 1] = preResolvedCells.count
+        }
+        let keyframeFogEndIndices: [Int] = keyframes.map { kf in
+            let clamped = min(max(kf.endExclusiveCellIndex, 0), survivingHexes.count)
+            return hexPrefixToFogCount[clamped]
+        }
+
         let growthCurve = buildNormalizedGrowthCurve(keyframes: keyframes, totalHexCount: survivingHexes.count)
         let totalRideCount = keyframes.last?.cumulativeRideCount ?? 0
         let totalDistanceKm = keyframes.last?.cumulativeDistanceKm ?? 0.0
@@ -330,6 +542,8 @@ public enum AtlasTimeLapseEngine {
             scope: effectiveScope,
             privacyZonesMasked: effectiveMaskPrivacy,
             sortedHexes: survivingHexes,
+            preResolvedFogCells: preResolvedCells,
+            keyframeFogCellEndIndices: keyframeFogEndIndices,
             keyframes: keyframes,
             growthCurveNormalized: growthCurve,
             totalHexCount: survivingHexes.count,
@@ -339,6 +553,66 @@ public enum AtlasTimeLapseEngine {
             excludedHealthKitRideCount: excludedHkRideCount,
             maskedPrivacyZoneHexCount: maskedPrivacyCount
         )
+    }
+
+    private static func synthesizeSingleRideSubKeyframes(
+        baseKeyframe: AtlasTimeLapseKeyframe,
+        singleRide: PersistedRideSummary?,
+        sortedHexes: [PersistedTimedHexUnlock],
+        hasFocusTrackVertices: Bool
+    ) -> [AtlasTimeLapseKeyframe] {
+        let hexCount = sortedHexes.count
+        let frameCount: Int
+        if hasFocusTrackVertices {
+            frameCount = max(12, min(24, max(2, hexCount)))
+        } else {
+            frameCount = min(24, max(2, hexCount))
+        }
+        let startMs: Int64 = {
+            if let ride = singleRide, ride.startedAtMs > 0 { return ride.startedAtMs }
+            if let firstHex = sortedHexes.first?.unlockedAtMs, firstHex > 0 { return firstHex }
+            return baseKeyframe.epochMs
+        }()
+        let endMs = max(startMs, singleRide?.endedAtMs ?? baseKeyframe.epochMs)
+        let totalDistMeters = baseKeyframe.cumulativeDistanceMeters
+        let totalRides = baseKeyframe.cumulativeRideCount
+
+        var frames: [AtlasTimeLapseKeyframe] = []
+        frames.reserveCapacity(frameCount)
+        var prevEnd = 0
+        for step in 0..<frameCount {
+            let progress = frameCount > 1 ? Double(step) / Double(frameCount - 1) : 1.0
+            let stepRatio = Double(step + 1) / Double(frameCount)
+            let isLast = (step == frameCount - 1)
+            let epochMs = isLast
+                ? endMs
+                : (startMs + Int64((Double(endMs - startMs) * progress).rounded()))
+            let endExclusive: Int
+            if hexCount == 0 {
+                endExclusive = 0
+            } else if isLast {
+                endExclusive = hexCount
+            } else {
+                endExclusive = min(hexCount, max(prevEnd, Int((Double(hexCount) * stepRatio).rounded(.up))))
+            }
+            let delta = max(0, endExclusive - prevEnd)
+            prevEnd = endExclusive
+            let distMeters = isLast ? totalDistMeters : (totalDistMeters * progress)
+            frames.append(
+                AtlasTimeLapseKeyframe(
+                    index: step,
+                    epochMs: epochMs,
+                    endExclusiveCellIndex: endExclusive,
+                    cumulativeHexCount: endExclusive,
+                    deltaHexCount: delta,
+                    cumulativeRideCount: totalRides,
+                    cumulativeDistanceMeters: distMeters,
+                    cumulativeDistanceKm: distMeters / 1_000.0,
+                    dateLabelRu: formatUtcDateRu(epochMs: epochMs)
+                )
+            )
+        }
+        return frames
     }
 
     public static func frameDelayMs(
@@ -594,6 +868,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
     public var activePrivacyZoneCount: Int
     public var activePrivacyRadiusMeters: Int?
     public var hasHealthKitData: Bool
+    public var hasAnyPersonalData: Bool
     public var currentKeyframeIndex: Int
     public var timeline: AtlasTimeLapseTimeline
     public var focusRideTitle: String?
@@ -625,9 +900,13 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
             : "Показан полный атлас"
     }
 
+    public var showsFilterControlsWhenEmpty: Bool {
+        periodFilter != .allTime || scope != .personalAllSources || hasHealthKitData || hasAnyPersonalData
+    }
+
     public init(
         isLoading: Bool = false,
-        scope: TimeLapseScope = .shareSafeNonHealthKit,
+        scope: TimeLapseScope = .personalAllSources,
         periodFilter: TimeLapsePeriodFilter = .allTime,
         speed: TimeLapsePlaybackSpeed = .normal1x,
         isPlaying: Bool = false,
@@ -635,6 +914,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         activePrivacyZoneCount: Int = 0,
         activePrivacyRadiusMeters: Int? = nil,
         hasHealthKitData: Bool = false,
+        hasAnyPersonalData: Bool = false,
         currentKeyframeIndex: Int = 0,
         timeline: AtlasTimeLapseTimeline = .empty,
         focusRideTitle: String? = nil,
@@ -652,6 +932,7 @@ public struct AtlasTimeLapseUiSnapshot: Equatable, Sendable {
         self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
         self.activePrivacyRadiusMeters = activePrivacyRadiusMeters
         self.hasHealthKitData = hasHealthKitData
+        self.hasAnyPersonalData = hasAnyPersonalData
         self.currentKeyframeIndex = max(0, currentKeyframeIndex)
         self.timeline = timeline
         self.focusRideTitle = focusRideTitle
@@ -860,10 +1141,7 @@ public struct AtlasTimeLapseView: View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let tl = store.timeLapse
         let keyframe = tl.currentKeyframe
-        let visibleHexSlice = tl.timeline.hexesAtKeyframe(tl.currentKeyframeIndex)
-        let visibleCoordinates: [RedactedGeoPoint] = visibleHexSlice.compactMap { item in
-            store.onResolveH3Center?(item.hexId)
-        }
+        let visibleFogCells: [FogCellInput] = Array(tl.timeline.fogCellsAtKeyframe(tl.currentKeyframeIndex))
         let distanceText = Self.formatKmRu(keyframe?.cumulativeDistanceKm ?? 0.0)
         let hexCount = keyframe?.cumulativeHexCount ?? 0
         let counterText = "\(distanceText) · +\(TraVerseUiStore.formatGroupedInt(hexCount)) \(TraVerseUiStore.russianHexWord(for: hexCount))"
@@ -874,7 +1152,7 @@ public struct AtlasTimeLapseView: View {
         ZStack(alignment: .bottom) {
             AtlasTimeLapseMapCanvas(
                 provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
-                unlockedCoordinates: visibleCoordinates,
+                unlockedFogCells: visibleFogCells,
                 trackSegments: tl.focusTrackSegments,
                 progressFraction: tl.progressFraction,
                 animateCamera: !reduceMotion
@@ -935,46 +1213,55 @@ public struct AtlasTimeLapseView: View {
                     Text("Готовим историю открытий…")
                         .tvTextStyle(theme.typography.bodySecondary)
                         .foregroundStyle(theme.colors.inkSecondary)
-                } else if tl.timeline.isEmpty && tl.focusTrackSegments.isEmpty {
-                    VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                        Text("Пока нет открытых участков")
-                            .tvTextStyle(theme.typography.titleScreen)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                        Text("Запишите первую поездку или импортируйте GPX/FIT, чтобы увидеть таймлапс открытия карты.")
+                } else {
+                    let isFilteredEmpty = tl.timeline.isEmpty && tl.focusTrackSegments.isEmpty
+                    if !isFilteredEmpty || tl.showsFilterControlsWhenEmpty {
+                        TimeLapsePeriodFilterBar(selected: tl.periodFilter) { period in
+                            store.setTimeLapsePeriodFilter(period, reduceMotion: reduceMotion)
+                        }
+
+                        if tl.hasHealthKitData || tl.scope != .personalAllSources {
+                            HStack(spacing: theme.metrics.spacingXs) {
+                                ForEach(TimeLapseScope.allCases) { scope in
+                                    let selected = tl.scope == scope
+                                    Button {
+                                        TvHaptics.trigger(.selection)
+                                        store.setTimeLapseScope(scope, reduceMotion: reduceMotion)
+                                    } label: {
+                                        Text(scope.labelRu)
+                                            .tvTextStyle(theme.typography.bodySecondary)
+                                            .fontWeight(selected ? .semibold : .regular)
+                                            .foregroundStyle(selected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
+                                            .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                                            .background(
+                                                selected ? theme.colors.surfaceCard : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                                }
+                            }
+                            .padding(theme.metrics.spacingXs)
+                            .background(theme.colors.surfaceElevated, in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous))
+                        }
+                    }
+
+                    if isFilteredEmpty {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                            Text(tl.showsFilterControlsWhenEmpty ? "Нет участков за выбранный период" : "Пока нет открытых участков")
+                                .tvTextStyle(theme.typography.titleScreen)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                            Text(
+                                tl.showsFilterControlsWhenEmpty
+                                    ? "Выберите «Всё время» или «Личный», чтобы увидеть историю открытий."
+                                    : "Запишите первую поездку или импортируйте GPX/FIT, чтобы увидеть таймлапс открытия карты."
+                            )
                             .tvTextStyle(theme.typography.bodySecondary)
                             .foregroundStyle(theme.colors.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    TimeLapsePeriodFilterBar(selected: tl.periodFilter) { period in
-                        store.setTimeLapsePeriodFilter(period, reduceMotion: reduceMotion)
-                    }
-
-                    if tl.hasHealthKitData {
-                        HStack(spacing: theme.metrics.spacingXs) {
-                            ForEach(TimeLapseScope.allCases) { scope in
-                                let selected = tl.scope == scope
-                                Button {
-                                    TvHaptics.trigger(.selection)
-                                    store.setTimeLapseScope(scope, reduceMotion: reduceMotion)
-                                } label: {
-                                    Text(scope.labelRu)
-                                        .tvTextStyle(theme.typography.bodySecondary)
-                                        .fontWeight(selected ? .semibold : .regular)
-                                        .foregroundStyle(selected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
-                                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                                        .background(
-                                            selected ? theme.colors.surfaceCard : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(selected ? [.isSelected] : [])
-                            }
                         }
-                        .padding(theme.metrics.spacingXs)
-                        .background(theme.colors.surfaceElevated, in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous))
-                    }
+                    } else {
 
                     // Subtle 48-point territory growth curve + timeline scrubber
                     VStack(spacing: theme.metrics.spacingSm) {
@@ -1092,6 +1379,7 @@ public struct AtlasTimeLapseView: View {
                             store.cancelTimeLapseVideoExport()
                         }
                     )
+                    }
                 }
             }
             .padding(theme.metrics.spacingLg)
@@ -1253,7 +1541,7 @@ private struct TimeLapseGrowthSparkline: View {
 private struct AtlasTimeLapseMapCanvas: View {
     @Environment(\.tvTheme) private var theme
     let provider: LiveMapLibreViewportProvider?
-    let unlockedCoordinates: [RedactedGeoPoint]
+    let unlockedFogCells: [FogCellInput]
     let trackSegments: [PersistedTrackSegment]
     let progressFraction: Double
     let animateCamera: Bool
@@ -1266,7 +1554,7 @@ private struct AtlasTimeLapseMapCanvas: View {
                 packBBox: provider.packBBox,
                 overviewBasemap: provider.overviewBasemap,
                 fallbackCenter: provider.center,
-                unlockedCoordinates: unlockedCoordinates,
+                unlockedFogCells: unlockedFogCells,
                 trackSegments: trackSegments,
                 progressFraction: progressFraction,
                 animateCamera: animateCamera
@@ -1281,14 +1569,11 @@ private struct AtlasTimeLapseMapCanvas: View {
 
     private var fallbackCanvas: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let cells: [FogCellInput] = unlockedCoordinates.enumerated().map { idx, pt in
-            FogCellInput(cellId: UInt64(idx + 1), parentBucketId: 0, centerLat: pt.latDeg, centerLon: pt.lonDeg)
-        }
-        let unionGeo = FogUnionContourBuilder.build(cells: cells)
+        let unionGeo = FogUnionContourBuilder.build(cells: unlockedFogCells)
         return Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.mapFog.ground.color))
-            let allPoints: [RedactedGeoPoint] = !unlockedCoordinates.isEmpty
-                ? unlockedCoordinates
+            let allPoints: [RedactedGeoPoint] = !unlockedFogCells.isEmpty
+                ? unlockedFogCells.map { RedactedGeoPoint(latDeg: $0.centerLat, lonDeg: $0.centerLon) }
                 : trackSegments.flatMap(\.points).map { RedactedGeoPoint(latDeg: $0.latDeg, lonDeg: $0.lonDeg) }
             guard let minLat = allPoints.map(\.latDeg).min(),
                   let maxLat = allPoints.map(\.latDeg).max(),
@@ -1350,7 +1635,7 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
     let packBBox: RegionPackCatalogBBox?
     let overviewBasemap: URL?
     let fallbackCenter: RedactedGeoPoint
-    let unlockedCoordinates: [RedactedGeoPoint]
+    let unlockedFogCells: [FogCellInput]
     let trackSegments: [PersistedTrackSegment]
     let progressFraction: Double
     let animateCamera: Bool
@@ -1394,7 +1679,9 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         let styleChanged = previous.theme.preset != theme.preset
             || previous.theme.mode != theme.mode
             || previous.basemap != basemap
-        let contentChanged = previous.unlockedCoordinates != unlockedCoordinates
+        let contentChanged = previous.unlockedFogCells.count != unlockedFogCells.count
+            || previous.unlockedFogCells.first?.cellId != unlockedFogCells.first?.cellId
+            || previous.unlockedFogCells.last?.cellId != unlockedFogCells.last?.cellId
             || abs(previous.progressFraction - progressFraction) > 0.001
             || previous.trackSegments.count != trackSegments.count
         context.coordinator.parent = self
@@ -1437,15 +1724,7 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         }
 
         func syncOverlay(on mapView: MLNMapView, style: MLNStyle) {
-            let fogCells: [FogCellInput] = parent.unlockedCoordinates.enumerated().map { idx, pt in
-                FogCellInput(
-                    cellId: UInt64(idx + 1),
-                    parentBucketId: 0,
-                    centerLat: pt.latDeg,
-                    centerLon: pt.lonDeg
-                )
-            }
-            let unionGeo = FogUnionContourBuilder.build(cells: fogCells)
+            let unionGeo = FogUnionContourBuilder.build(cells: parent.unlockedFogCells)
             Cartography35FogStyleApplier.applyFogLayers(
                 on: style,
                 fogGeo: unionGeo,
@@ -1536,8 +1815,8 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
 
         func fitBoundsIfPossible(on mapView: MLNMapView) {
             guard mapView.bounds.width > 1, mapView.bounds.height > 1 else { return }
-            var coords: [CLLocationCoordinate2D] = parent.unlockedCoordinates.map {
-                CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg)
+            var coords: [CLLocationCoordinate2D] = parent.unlockedFogCells.map {
+                CLLocationCoordinate2D(latitude: $0.centerLat, longitude: $0.centerLon)
             }
             if coords.isEmpty {
                 coords = parent.trackSegments.flatMap(\.points).map {

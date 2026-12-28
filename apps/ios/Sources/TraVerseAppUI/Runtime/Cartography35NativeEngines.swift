@@ -481,6 +481,34 @@ public enum Cartography35PatternAtlas {
 
     private static let cacheLock = NSLock()
     private static var tileCache: [String: CachedTileSet] = [:]
+    private static var stippleCache: [String: UIImage] = [:]
+
+    private static func cachedOrBuildStipple(for theme: TvTheme) -> UIImage? {
+        let key = themeCacheKey(for: theme)
+        cacheLock.lock()
+        if let existing = stippleCache[key] {
+            cacheLock.unlock()
+            return existing
+        }
+        cacheLock.unlock()
+
+        guard let stippleRaw = generateStippleTileStraightRgba(
+            sizePx: botanicalStippleSizePx,
+            seed: botanicalStippleSeed,
+            palette: themePalette(for: theme)
+        ),
+              let stippleImg = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
+                stippleRaw,
+                width: botanicalStippleSizePx,
+                height: botanicalStippleSizePx
+              ) else {
+            return nil
+        }
+        cacheLock.lock()
+        stippleCache[key] = stippleImg
+        cacheLock.unlock()
+        return stippleImg
+    }
 
     private static func cachedOrBuildTiles(
         for theme: TvTheme,
@@ -580,6 +608,16 @@ public enum Cartography35PatternAtlas {
         style.setImage(tiles.crown, forName: cloudCrownImageId)
         style.setImage(tiles.micro, forName: cloudMicroImageId)
         style.setImage(tiles.stipple, forName: botanicalStippleImageId)
+    }
+
+    /// Lightweight registration for fog-free maps (e.g. RideDetailView) that skips generating 4 volumetric cloud textures.
+    @MainActor
+    public static func registerBotanicalStippleOnly(
+        on style: MLNStyle,
+        theme: TvTheme
+    ) {
+        guard let stipple = cachedOrBuildStipple(for: theme) else { return }
+        style.setImage(stipple, forName: botanicalStippleImageId)
     }
     #endif
     #endif

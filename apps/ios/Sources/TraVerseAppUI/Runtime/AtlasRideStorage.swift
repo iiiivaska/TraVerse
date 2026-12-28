@@ -885,12 +885,13 @@ public struct PersistedTimedHexUnlock: Codable, Equatable, Hashable, Comparable,
     internal struct KmpWireDTO: Decodable {
         let hexId: Int64
         let unlockedAtMs: Int64
+        let isSocialAndBackupEligible: Bool?
 
-        func toDomain(isSocialAndBackupEligible: Bool = true) -> PersistedTimedHexUnlock {
+        func toDomain(isSocialAndBackupEligible defaultEligible: Bool = true) -> PersistedTimedHexUnlock {
             PersistedTimedHexUnlock(
                 hexId: UInt64(bitPattern: hexId),
                 unlockedAtMs: unlockedAtMs,
-                isSocialAndBackupEligible: isSocialAndBackupEligible
+                isSocialAndBackupEligible: isSocialAndBackupEligible ?? defaultEligible
             )
         }
     }
@@ -1023,9 +1024,39 @@ public extension AtlasRidePersistencePort {
 }
 
 public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Sendable {
+    internal final class RideSilhouetteCache: @unchecked Sendable {
+        private struct Entry {
+            let signature: String
+            let points: [NormalizedSilhouettePoint]
+        }
+
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+
+        func cachedPoints(for rideId: String, signature: String) -> [NormalizedSilhouettePoint]? {
+            lock.withLock {
+                guard let entry = entries[rideId], entry.signature == signature else { return nil }
+                return entry.points
+            }
+        }
+
+        func store(_ points: [NormalizedSilhouettePoint], for rideId: String, signature: String) {
+            lock.withLock {
+                entries[rideId] = Entry(signature: signature, points: points)
+            }
+        }
+
+        func prune(keeping validRideIds: Set<String>) {
+            lock.withLock {
+                entries = entries.filter { validRideIds.contains($0.key) }
+            }
+        }
+    }
+
     private let databaseURL: URL
     private let hkDatabaseURL: URL?
     private let lock = NSLock()
+    private let silhouetteCache = RideSilhouetteCache()
     private var db: OpaquePointer?
 
     public init(mainSqliteURL: URL, hkSqliteURL: URL? = nil) throws {
@@ -1063,6 +1094,8 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             throw CocoaError(.fileWriteUnknown)
         }
         self.db = handle
+        sqlite3_busy_timeout(handle, 1_500)
+        _ = try? execSQL(handle, "PRAGMA journal_mode = WAL;")
         try executeDDL("""
             PRAGMA foreign_keys = ON;
             CREATE TABLE IF NOT EXISTS rides (
@@ -1379,7 +1412,14 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
     }
 
     public func rideByIdSync(rideId: String) throws -> PersistedRideDetail? {
-        try lock.withLock {
+        if let fastDetail = try? Self.readRideDetailReadOnly(
+            mainURL: databaseURL,
+            hkURL: hkDatabaseURL,
+            rideId: rideId
+        ) {
+            return fastDetail
+        }
+        return try lock.withLock {
             guard let db else { throw CocoaError(.fileReadUnknown) }
             if let mainDetail = try Self.selectRideDetailLocked(
                 db: db,
@@ -1404,6 +1444,66 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             }
             return nil
         }
+    }
+
+    internal static func withReadOnlyDatabase<T>(
+        at databaseURL: URL,
+        _ body: (OpaquePointer) throws -> T
+    ) throws -> T {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close_v2(handle) }
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close_v2(handle) }
+        sqlite3_busy_timeout(handle, 1_500)
+        return try body(handle)
+    }
+
+    internal static func readRideDetailReadOnly(
+        mainURL: URL,
+        hkURL: URL?,
+        rideId: String
+    ) throws -> PersistedRideDetail? {
+        if FileManager.default.fileExists(atPath: mainURL.path) {
+            let mainDetail: PersistedRideDetail? = try withReadOnlyDatabase(at: mainURL) { mainDb in
+                guard tableExists(db: mainDb, name: "rides"),
+                      tableExists(db: mainDb, name: "ride_hex_witness") else {
+                    return nil
+                }
+                return try selectRideDetailLocked(
+                    db: mainDb,
+                    rideId: rideId,
+                    ridesTable: "rides",
+                    witnessTable: "ride_hex_witness",
+                    forceHealthKitPrivacy: false
+                )
+            }
+            if let mainDetail {
+                return mainDetail
+            }
+        }
+        if let hkURL, FileManager.default.fileExists(atPath: hkURL.path) {
+            return try withReadOnlyDatabase(at: hkURL) { hkDb in
+                guard tableExists(db: hkDb, name: "hk_rides"),
+                      tableExists(db: hkDb, name: "hk_hex_witness") else {
+                    return nil
+                }
+                return try selectRideDetailLocked(
+                    db: hkDb,
+                    rideId: rideId,
+                    ridesTable: "hk_rides",
+                    witnessTable: "hk_hex_witness",
+                    forceHealthKitPrivacy: true
+                )
+            }
+        }
+        return nil
     }
 
     @discardableResult
@@ -2343,17 +2443,26 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
             nil
         ) == SQLITE_OK, let handle else {
-            if let handle { sqlite3_close(handle) }
+            if let handle { sqlite3_close_v2(handle) }
             return []
         }
-        defer { sqlite3_close(handle) }
+        defer { sqlite3_close_v2(handle) }
         sqlite3_busy_timeout(handle, 1_000)
-        if tableExists(db: handle, name: "hk_ride_hex_witness") {
+        // INVARIANT: Canonical HealthKitDatabase.sq table is `hk_hex_witness`; keep `hk_ride_hex_witness` strictly as legacy fallback.
+        let witnessTable: String?
+        if tableExists(db: handle, name: "hk_hex_witness") {
+            witnessTable = "hk_hex_witness"
+        } else if tableExists(db: handle, name: "hk_ride_hex_witness") {
+            witnessTable = "hk_ride_hex_witness"
+        } else {
+            witnessTable = nil
+        }
+        if let witnessTable {
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
             let sql = """
                 SELECT h3_res10, MIN(unlocked_at_ms) AS first_unlocked_at_ms
-                FROM hk_ride_hex_witness
+                FROM \(witnessTable)
                 GROUP BY h3_res10
                 ORDER BY first_unlocked_at_ms ASC, h3_res10 ASC;
                 """
@@ -2365,29 +2474,6 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                     items.append(PersistedTimedHexUnlock(hexId: cell, unlockedAtMs: ts, isSocialAndBackupEligible: false))
                 }
                 return items.sorted()
-            }
-        }
-        if tableExists(db: handle, name: "hk_rides") {
-            var stmt: OpaquePointer?
-            defer { sqlite3_finalize(stmt) }
-            let sql = "SELECT started_at_ms, unlocked_hex_ids_json FROM hk_rides;"
-            if sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK {
-                var byHex: [UInt64: Int64] = [:]
-                while sqlite3_step(stmt) == SQLITE_ROW {
-                    let startedAtMs = sqlite3_column_int64(stmt, 0)
-                    guard let ptr = sqlite3_column_text(stmt, 1) else { continue }
-                    let rawJson = String(cString: ptr)
-                    guard let decoded = try? JSONDecoder().decode([Int64].self, from: Data(rawJson.utf8)) else { continue }
-                    for rawId in decoded {
-                        let cell = UInt64(bitPattern: rawId)
-                        if let existing = byHex[cell] {
-                            if startedAtMs < existing { byHex[cell] = startedAtMs }
-                        } else {
-                            byHex[cell] = startedAtMs
-                        }
-                    }
-                }
-                return byHex.map { PersistedTimedHexUnlock(hexId: $0.key, unlockedAtMs: $0.value, isSocialAndBackupEligible: false) }.sorted()
             }
         }
         return []
@@ -3531,10 +3617,12 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
     }
 
     public func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]] {
-        try lock.withLock {
-            guard let db else { throw CocoaError(.fileReadUnknown) }
-            return Self.loadRideSilhouettes(from: db, hkURL: hkDatabaseURL)
-        }
+        // INVARIANT: Dedicated SQLITE_OPEN_READONLY reader runs outside `lock` so Ride History silhouettes never stall concurrent `rideByIdSync`.
+        return Self.loadRideSilhouettesReadOnly(
+            mainURL: databaseURL,
+            hkURL: hkDatabaseURL,
+            cache: silhouetteCache
+        )
     }
 
     internal static func saveSavedRoute(
@@ -3718,16 +3806,42 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         )
     }
 
+    internal static func loadRideSilhouettesReadOnly(
+        mainURL: URL,
+        hkURL: URL?,
+        cache: RideSilhouetteCache? = nil
+    ) -> [String: [NormalizedSilhouettePoint]] {
+        var result: [String: [NormalizedSilhouettePoint]] = [:]
+        var seenIds = Set<String>()
+        if FileManager.default.fileExists(atPath: mainURL.path) {
+            _ = try? withReadOnlyDatabase(at: mainURL) { mainDb in
+                if tableExists(db: mainDb, name: "rides") {
+                    collectSilhouettes(db: mainDb, table: "rides", cache: cache, seenIds: &seenIds, into: &result)
+                }
+            }
+        }
+        if let hkURL, FileManager.default.fileExists(atPath: hkURL.path) {
+            _ = try? withReadOnlyDatabase(at: hkURL) { hkDb in
+                if tableExists(db: hkDb, name: "hk_rides") {
+                    collectSilhouettes(db: hkDb, table: "hk_rides", cache: cache, seenIds: &seenIds, into: &result)
+                }
+            }
+        }
+        cache?.prune(keeping: seenIds)
+        return result
+    }
+
     internal static func loadRideSilhouettes(
         from db: OpaquePointer,
         hkURL: URL?
     ) -> [String: [NormalizedSilhouettePoint]] {
         var result: [String: [NormalizedSilhouettePoint]] = [:]
-        collectSilhouettes(db: db, table: "rides", into: &result)
+        var seenIds = Set<String>()
+        collectSilhouettes(db: db, table: "rides", cache: nil, seenIds: &seenIds, into: &result)
         if let hkURL, FileManager.default.fileExists(atPath: hkURL.path) {
             _ = try? withOptionalHealthKitDatabase(at: hkURL, readOnly: true) { hkDb in
                 if tableExists(db: hkDb, name: "hk_rides") {
-                    collectSilhouettes(db: hkDb, table: "hk_rides", into: &result)
+                    collectSilhouettes(db: hkDb, table: "hk_rides", cache: nil, seenIds: &seenIds, into: &result)
                 }
             }
         }
@@ -3737,8 +3851,63 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
     private static func collectSilhouettes(
         db: OpaquePointer,
         table: String,
+        cache: RideSilhouetteCache?,
+        seenIds: inout Set<String>,
         into out: inout [String: [NormalizedSilhouettePoint]]
     ) {
+        if let cache {
+            var metaStmt: OpaquePointer?
+            defer { sqlite3_finalize(metaStmt) }
+            let metaSql = "SELECT id, ended_at_ms, distance_meters FROM \(table) WHERE track_json IS NOT NULL;"
+            if sqlite3_prepare_v2(db, metaSql, -1, &metaStmt, nil) == SQLITE_OK {
+                var uncached: [(id: String, signature: String)] = []
+                while sqlite3_step(metaStmt) == SQLITE_ROW {
+                    let rideId = readTextStatic(metaStmt, index: 0)
+                    guard !rideId.isEmpty else { continue }
+                    seenIds.insert(rideId)
+                    let endedAtMs = sqlite3_column_int64(metaStmt, 1)
+                    let distanceMeters = sqlite3_column_double(metaStmt, 2)
+                    let sig = "\(table):\(endedAtMs):\(distanceMeters.bitPattern)"
+                    if let cached = cache.cachedPoints(for: rideId, signature: sig) {
+                        if cached.count >= 2 {
+                            out[rideId] = cached
+                        }
+                    } else {
+                        uncached.append((rideId, sig))
+                    }
+                }
+                guard !uncached.isEmpty else { return }
+
+                var trackStmt: OpaquePointer?
+                defer { sqlite3_finalize(trackStmt) }
+                guard sqlite3_prepare_v2(db, "SELECT track_json FROM \(table) WHERE id = ? LIMIT 1;", -1, &trackStmt, nil) == SQLITE_OK else {
+                    return
+                }
+                let decoder = JSONDecoder()
+                for item in uncached {
+                    sqlite3_reset(trackStmt)
+                    sqlite3_clear_bindings(trackStmt)
+                    bindTextStatic(trackStmt, index: 1, value: item.id)
+                    guard sqlite3_step(trackStmt) == SQLITE_ROW,
+                          sqlite3_column_type(trackStmt, 0) != SQLITE_NULL else {
+                        continue
+                    }
+                    let rawJson = readTextStatic(trackStmt, index: 0)
+                    guard !rawJson.isEmpty,
+                          let track = try? decoder.decode(PersistedTrack.self, from: Data(rawJson.utf8)) else {
+                        continue
+                    }
+                    let points = track.segments.flatMap(\.points).filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
+                    let silhouette = buildNormalizedSilhouette(from: points, maxPoints: 24)
+                    cache.store(silhouette, for: item.id, signature: item.signature)
+                    if silhouette.count >= 2 {
+                        out[item.id] = silhouette
+                    }
+                }
+                return
+            }
+        }
+
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_prepare_v2(db, "SELECT id, track_json FROM \(table) WHERE track_json IS NOT NULL;", -1, &stmt, nil) == SQLITE_OK else {
@@ -3752,6 +3921,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                   let track = try? decoder.decode(PersistedTrack.self, from: Data(rawJson.utf8)) else {
                 continue
             }
+            seenIds.insert(rideId)
             let points = track.segments.flatMap(\.points).filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
             let silhouette = buildNormalizedSilhouette(from: points, maxPoints: 24)
             if silhouette.count >= 2 {
@@ -4426,9 +4596,20 @@ import TraVerseStorage
 public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistencePort, @unchecked Sendable {
     private let paths: TraVerseStoragePaths
     private let lock = NSLock()
+    private let silhouetteCache = SqliteAtlasMainStore.RideSilhouetteCache()
     private var storage: IosAtlasStorage?
+    private var hasOpenedOnce = false
 
     public init(paths: TraVerseStoragePaths) { self.paths = paths }
+
+    private func ensureOpenedIfNeeded() throws {
+        let alreadyOpen = lock.withLock { hasOpenedOnce }
+        if alreadyOpen { return }
+        try lock.withLock {
+            _ = try openLocked()
+            hasOpenedOnce = true
+        }
+    }
 
     public func unlockedCellIDs() async throws -> [UInt64] {
         try unlockedCellIDsSync()
@@ -4460,25 +4641,13 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     }
 
     public func personalHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] {
-        var byHex: [UInt64: PersistedTimedHexUnlock] = [:]
-        for item in try shareSafeHexUnlockTimelineSync() {
-            byHex[item.hexId] = item
+        let raw = try lock.withLock {
+            try openLocked().personalUnlockedHexTimelineJson()
         }
-        let hkItems = (try? SqliteAtlasMainStore.readHealthKitHexUnlockTimeline(at: paths.healthKitSqliteURL)) ?? []
-        for hkItem in hkItems {
-            if let existing = byHex[hkItem.hexId] {
-                if hkItem.unlockedAtMs < existing.unlockedAtMs {
-                    byHex[hkItem.hexId] = PersistedTimedHexUnlock(
-                        hexId: hkItem.hexId,
-                        unlockedAtMs: hkItem.unlockedAtMs,
-                        isSocialAndBackupEligible: existing.isSocialAndBackupEligible
-                    )
-                }
-            } else {
-                byHex[hkItem.hexId] = hkItem
-            }
-        }
-        return byHex.values.sorted()
+        return try JSONDecoder()
+            .decode([PersistedTimedHexUnlock.KmpWireDTO].self, from: Data(raw.utf8))
+            .map { $0.toDomain(isSocialAndBackupEligible: false) }
+            .sorted()
     }
 
     public func completedQuestsCountSync() throws -> Int {
@@ -4526,6 +4695,15 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     }
 
     public func rideByIdSync(rideId: String) throws -> PersistedRideDetail? {
+        try ensureOpenedIfNeeded()
+        // Fast path: direct WAL read-only SQLite read eliminates KMP triple JSON round-trip and global write-lock contention.
+        if let direct = try? SqliteAtlasMainStore.readRideDetailReadOnly(
+            mainURL: paths.mainSqliteURL,
+            hkURL: paths.healthKitSqliteURL,
+            rideId: rideId
+        ) {
+            return direct
+        }
         let raw = try lock.withLock {
             try openLocked().rideByIdJson(rideId: rideId)
         }
@@ -4845,12 +5023,13 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     }
 
     public func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]] {
-        try lock.withLock {
-            _ = try openLocked()
-            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
-                SqliteAtlasMainStore.loadRideSilhouettes(from: db, hkURL: paths.healthKitSqliteURL)
-            }
-        }
+        try ensureOpenedIfNeeded()
+        // INVARIANT: Dedicated SQLITE_OPEN_READONLY connection outside `lock` so silhouette decoding never blocks `rideByIdSync`.
+        return SqliteAtlasMainStore.loadRideSilhouettesReadOnly(
+            mainURL: paths.mainSqliteURL,
+            hkURL: paths.healthKitSqliteURL,
+            cache: silhouetteCache
+        )
     }
 
     public func hasExternalWorkout(_ id: UUID) async throws -> Bool {

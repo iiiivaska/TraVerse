@@ -173,6 +173,60 @@ class AtlasTimeLapseStorageTest {
         JvmStorageFactory.createInMemory().use { bundle ->
             assertTrue(bundle.repository.getShareSafeUnlockedHexes().isEmpty())
             assertEquals("[]", bundle.repository.shareSafeUnlockedHexTimelineJsonBlocking())
+            assertEquals("[]", bundle.repository.personalUnlockedHexTimelineJson())
+        }
+    }
+
+    @Test
+    fun personalUnlockedHexTimelineIncludesHkWitnessesWhileKeepingMainAndBackupHkFree() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+
+            val hexHkOnly = HexId(0x8a1f1d48a4d0fffL)
+            val hexGraduated = HexId(0x8a1f1d48a4d1fffL)
+            val hexMainOnly = HexId(0x8a1f1d48a4d2fffL)
+
+            val tHk = 1_705_000_000_000L
+            val tMain = 1_715_000_000_000L
+
+            repo.saveRide(
+                ride(
+                    provider = SourceProvider.APPLE_HEALTHKIT,
+                    startMs = tHk,
+                    hexes = setOf(hexHkOnly, hexGraduated),
+                ),
+            )
+            repo.saveRide(
+                ride(
+                    provider = SourceProvider.NATIVE_GPS,
+                    startMs = tMain,
+                    hexes = setOf(hexGraduated, hexMainOnly),
+                ),
+            )
+
+            val personalJson = repo.personalUnlockedHexTimelineJson()
+            val decoded = StorageRepository.BRIDGE_JSON.decodeFromString<List<PersonalTimedHexUnlock>>(personalJson)
+            assertEquals(
+                listOf(
+                    PersonalTimedHexUnlock(hexId = hexHkOnly.raw, unlockedAtMs = tHk, isSocialAndBackupEligible = false),
+                    PersonalTimedHexUnlock(hexId = hexGraduated.raw, unlockedAtMs = tHk, isSocialAndBackupEligible = true),
+                    PersonalTimedHexUnlock(hexId = hexMainOnly.raw, unlockedAtMs = tMain, isSocialAndBackupEligible = true),
+                ),
+                decoded,
+            )
+
+            // ADR-003 Apple 5.1.3 invariants remain strictly intact:
+            assertEquals(1, repo.getMainRidesOnly().size)
+            val shareSafeDecoded = StorageRepository.BRIDGE_JSON.decodeFromString<List<TimedHexUnlock>>(
+                repo.shareSafeUnlockedHexTimelineJsonBlocking(),
+            )
+            assertEquals(setOf(hexGraduated, hexMainOnly), shareSafeDecoded.map { it.hexId }.toSet())
+            assertEquals(tMain, shareSafeDecoded.first { it.hexId == hexGraduated }.unlockedAtMs)
+
+            val backupEntries = repo.exportAtlasEntries(exportedAtMs = tMain + 60_000L)
+            val backupBlob = backupEntries.values.joinToString("\n") { it.decodeToString() }
+            assertFalse(backupBlob.contains("APPLE_HEALTHKIT"))
+            assertFalse(backupBlob.contains(hexHkOnly.raw.toString()))
         }
     }
 }

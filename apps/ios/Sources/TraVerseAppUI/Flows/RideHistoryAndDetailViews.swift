@@ -105,6 +105,163 @@ public enum RideDetailTrackGeometry {
         return result
     }
 
+    public static let maxMapDisplayVertices: Int = 1_500
+
+    /// Downsamples display segments to at most `maxVertices` total vertices for MapLibre rendering while
+    /// preserving segment boundaries (Privacy Zone / pause gaps), endpoints, and Privacy Zone detour safety
+    /// so no simplified chord can ever intersect an active Privacy Zone.
+    public static func simplifyForMapDisplay(
+        _ segments: [PersistedTrackSegment],
+        maxVertices: Int = maxMapDisplayVertices,
+        activePrivacyZones: [PersistedPrivacyZone] = [],
+        maskPrivacyZones: Bool = false
+    ) -> [PersistedTrackSegment] {
+        let enabledZones = maskPrivacyZones ? activePrivacyZones.filter(\.active) : []
+        let totalPoints = segments.reduce(0) { $0 + $1.points.count }
+        guard totalPoints > maxVertices, maxVertices >= 2 else { return segments }
+
+        let safeLimit = max(maxVertices, segments.count * 2)
+        var result: [PersistedTrackSegment] = []
+        result.reserveCapacity(segments.count)
+        var remainingBudget = safeLimit
+        var remainingSourcePoints = totalPoints
+        var nextSegmentIndex = 0
+
+        for (segPos, seg) in segments.enumerated() {
+            let pts = seg.points
+            let segCount = pts.count
+            remainingSourcePoints -= segCount
+            guard segCount > 2 else {
+                result.append(
+                    PersistedTrackSegment(
+                        index: nextSegmentIndex,
+                        points: pts,
+                        suspectedMotorized: seg.suspectedMotorized
+                    )
+                )
+                nextSegmentIndex += 1
+                remainingBudget = max(0, remainingBudget - segCount)
+                continue
+            }
+            let remainingSegs = segments.count - segPos - 1
+            let reservedForRest = remainingSegs * 2
+            let proportional = Int((Double(segCount) / Double(max(1, segCount + remainingSourcePoints)) * Double(remainingBudget)).rounded())
+            let segBudget = min(segCount, max(2, min(remainingBudget - reservedForRest, proportional)))
+            remainingBudget = max(0, remainingBudget - segBudget)
+
+            if segCount <= segBudget {
+                result.append(
+                    PersistedTrackSegment(
+                        index: nextSegmentIndex,
+                        points: pts,
+                        suspectedMotorized: seg.suspectedMotorized
+                    )
+                )
+                nextSegmentIndex += 1
+                continue
+            }
+            var sampledIndices: [Int] = []
+            sampledIndices.reserveCapacity(segBudget)
+            let lastIdx = segCount - 1
+            for i in 0..<segBudget {
+                let srcIdx = min(max(Int((Double(i) / Double(segBudget - 1) * Double(lastIdx)).rounded()), 0), lastIdx)
+                if sampledIndices.last != srcIdx {
+                    sampledIndices.append(srcIdx)
+                }
+            }
+            if sampledIndices.last != lastIdx {
+                sampledIndices.append(lastIdx)
+            }
+
+            if enabledZones.isEmpty {
+                result.append(
+                    PersistedTrackSegment(
+                        index: nextSegmentIndex,
+                        points: sampledIndices.map { pts[$0] },
+                        suspectedMotorized: seg.suspectedMotorized
+                    )
+                )
+                nextSegmentIndex += 1
+                continue
+            }
+
+            // INVARIANT: ADR-003/006 — recursively restore detour vertices whenever a simplified chord would cross an active Privacy Zone.
+            var safeIndices: [Int] = []
+            safeIndices.reserveCapacity(sampledIndices.count)
+            safeIndices.append(sampledIndices[0])
+            for k in 1..<sampledIndices.count {
+                appendPrivacySafeSpan(
+                    from: sampledIndices[k - 1],
+                    to: sampledIndices[k],
+                    points: pts,
+                    zones: enabledZones,
+                    into: &safeIndices
+                )
+            }
+
+            // Defense-in-depth split if any adjacent pair still crosses a zone boundary.
+            var currentRun: [PersistedTrackPoint] = []
+            currentRun.reserveCapacity(safeIndices.count)
+            for idx in safeIndices {
+                let pt = pts[idx]
+                if isPointInsideAnyZone(pt, zones: enabledZones) {
+                    if !currentRun.isEmpty {
+                        result.append(
+                            PersistedTrackSegment(
+                                index: nextSegmentIndex,
+                                points: currentRun,
+                                suspectedMotorized: seg.suspectedMotorized
+                            )
+                        )
+                        nextSegmentIndex += 1
+                        currentRun.removeAll(keepingCapacity: true)
+                    }
+                    continue
+                }
+                if let last = currentRun.last,
+                   doesChordIntersectAnyZone(from: last, to: pt, zones: enabledZones) {
+                    result.append(
+                        PersistedTrackSegment(
+                            index: nextSegmentIndex,
+                            points: currentRun,
+                            suspectedMotorized: seg.suspectedMotorized
+                        )
+                    )
+                    nextSegmentIndex += 1
+                    currentRun.removeAll(keepingCapacity: true)
+                }
+                currentRun.append(pt)
+            }
+            if !currentRun.isEmpty {
+                result.append(
+                    PersistedTrackSegment(
+                        index: nextSegmentIndex,
+                        points: currentRun,
+                        suspectedMotorized: seg.suspectedMotorized
+                    )
+                )
+                nextSegmentIndex += 1
+            }
+        }
+        return result
+    }
+
+    private static func appendPrivacySafeSpan(
+        from startIdx: Int,
+        to endIdx: Int,
+        points: [PersistedTrackPoint],
+        zones: [PersistedPrivacyZone],
+        into out: inout [Int]
+    ) {
+        if endIdx <= startIdx + 1 || !doesChordIntersectAnyZone(from: points[startIdx], to: points[endIdx], zones: zones) {
+            out.append(endIdx)
+            return
+        }
+        let midIdx = (startIdx + endIdx) / 2
+        appendPrivacySafeSpan(from: startIdx, to: midIdx, points: points, zones: zones, into: &out)
+        appendPrivacySafeSpan(from: midIdx, to: endIdx, points: points, zones: zones, into: &out)
+    }
+
     public static func computeBounds(displaySegments: [PersistedTrackSegment]) -> RideDetailTrackBounds? {
         var minLat = Double.infinity
         var maxLat = -Double.infinity
@@ -806,10 +963,11 @@ public struct RideDetailView: View {
                             // 1. 42% Live MapLibre map with solid 2-layer route + floating glass Таймлапс button
                             RideDetailTrackMapHero(
                                 provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
-                                displaySegments: detail.displaySegments,
+                                displaySegments: detail.mapDisplaySegments,
                                 scrubCoordinate: store.rideDetailScrubCoordinate(for: detail.elevationScrubFraction),
                                 height: mapHeight,
                                 parentBackLabel: store.backParentTitle,
+                                isLoadingDetails: detail.isLoading,
                                 isMaskPrivacyZonesOnPreview: detail.isMaskPrivacyZonesOnPreview,
                                 activePrivacyZoneCount: detail.activePrivacyZoneCount,
                                 surfacePreference: store.surfaceGlassPreference,
@@ -861,7 +1019,7 @@ public struct RideDetailView: View {
                                     .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(detail.isDeleting)
+                                .disabled(detail.isLoading || detail.isDeleting)
                                 .id("ride-detail-delete-section")
                             }
                             .padding(.horizontal, theme.metrics.safeAreaSide)
@@ -937,7 +1095,8 @@ public struct RideDetailView: View {
             rideBikeId: ride.bikeId,
             availableBikes: store.bikeGarage.bikes
         )
-        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianNewHexPhrase(for: ride.unlockedHexIds.count))"
+        let displayedHexCount = detail.displayedUnlockedHexCount
+        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(displayedHexCount)) \(TraVerseUiStore.russianNewHexPhrase(for: displayedHexCount))"
         let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let isDeletedBike = RideHistoryUiFormatter.isRideBikeDeleted(
             rideBikeId: ride.bikeId,
@@ -1120,7 +1279,7 @@ public struct RideDetailView: View {
                     .background(canShare ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: ctaShape)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canShare || detail.isPreparingExport)
+                .disabled(!canShare || detail.isLoading || detail.isPreparingExport)
 
                 Button {
                     Task {
@@ -1131,14 +1290,14 @@ public struct RideDetailView: View {
                 } label: {
                     Text("Экспорт GPX")
                         .tvTextStyle(theme.typography.buttonLabel)
-                        .foregroundStyle(canShare ? theme.colors.inkPrimary : theme.colors.inkTertiary)
+                        .foregroundStyle(canShare && !detail.isLoading ? theme.colors.inkPrimary : theme.colors.inkTertiary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
                         .background(theme.colors.surfaceElevated, in: ctaShape)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canShare || detail.isPreparingExport)
+                .disabled(!canShare || detail.isLoading || detail.isPreparingExport)
             }
 
             // INVARIANT: Apple 5.1.3 — "Повторить маршрут" blocks APPLE_HEALTHKIT rides from saving into main.sqlite saved_routes.
@@ -1148,15 +1307,16 @@ public struct RideDetailView: View {
                     _ = store.repeatRideAsRoute(ride, saveToLibrary: true)
                 } label: {
                     HStack(spacing: theme.metrics.spacingXs) {
-                        TvIconView(.route, size: theme.metrics.spacingLg, color: theme.colors.inkPrimary, weight: .semibold)
+                        TvIconView(.route, size: theme.metrics.spacingLg, color: detail.isLoading ? theme.colors.inkTertiary : theme.colors.inkPrimary, weight: .semibold)
                         Text("Повторить маршрут")
                             .tvTextStyle(theme.typography.buttonLabel)
-                            .foregroundStyle(theme.colors.inkPrimary)
+                            .foregroundStyle(detail.isLoading ? theme.colors.inkTertiary : theme.colors.inkPrimary)
                     }
                     .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
                     .background(theme.colors.surfaceElevated, in: ctaShape)
                 }
                 .buttonStyle(.plain)
+                .disabled(detail.isLoading)
             }
         }
     }
@@ -1232,6 +1392,7 @@ private struct RideDetailTrackMapHero: View {
     let scrubCoordinate: RedactedGeoPoint?
     let height: CGFloat
     let parentBackLabel: String
+    let isLoadingDetails: Bool
     let isMaskPrivacyZonesOnPreview: Bool
     let activePrivacyZoneCount: Int
     let surfacePreference: TvSurfaceGlassPreference
@@ -1327,6 +1488,8 @@ private struct RideDetailTrackMapHero: View {
                 )
             }
             .buttonStyle(.plain)
+            .disabled(isLoadingDetails)
+            .opacity(isLoadingDetails ? 0.5 : 1.0)
             .padding(.trailing, theme.metrics.touchMin + theme.metrics.spacingSm)
             .padding(.bottom, theme.metrics.spacingMd)
             .accessibilityLabel("Открыть таймлапс поездки")
@@ -1428,7 +1591,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-            Cartography35PatternAtlas.registerImages(on: style, theme: parent.theme)
+            Cartography35PatternAtlas.registerBotanicalStippleOnly(on: style, theme: parent.theme)
             syncTrackOverlay(on: mapView, style: style)
             syncScrubMarker(on: style)
             needsCameraFit = true

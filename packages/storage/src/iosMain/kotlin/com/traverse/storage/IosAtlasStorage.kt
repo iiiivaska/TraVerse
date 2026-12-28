@@ -36,6 +36,9 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     fun shareSafeUnlockedHexTimelineJson(): String = repository.shareSafeUnlockedHexTimelineJsonBlocking()
 
     @Throws(Exception::class)
+    fun personalUnlockedHexTimelineJson(): String = repository.personalUnlockedHexTimelineJson()
+
+    @Throws(Exception::class)
     fun hasRide(rideId: String): Boolean = repository.hasRideBlocking(rideId)
 
     @Throws(Exception::class)

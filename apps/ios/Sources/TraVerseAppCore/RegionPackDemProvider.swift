@@ -58,6 +58,7 @@ public struct RideableHexSnapshot: Sendable, Equatable, CustomStringConvertible,
 public final class RegionPackDemProvider: @unchecked Sendable {
     public static let hexIndexFilename = "hex_index.bin.zst"
     public static let srtmVoidElevationMeters: Int16 = -32768
+    public static let defaultFreshnessCheckIntervalSeconds: TimeInterval = 5.0
 
     private static let minValidElevationMeters: Int16 = -500
     private static let maxValidElevationMeters: Int16 = 9000
@@ -153,11 +154,15 @@ public final class RegionPackDemProvider: @unchecked Sendable {
 
     private let regionPacksDirectory: URL
     private let nativeCore: any NativeCoreBridging
+    private let freshnessCheckIntervalSeconds: TimeInterval
     private let lock = NSLock()
     private let reloadLock = NSLock()
     private var cachedSnapshot = DemSnapshot(fingerprints: [], tables: [], tablesByPackId: [:])
+    private var hasCheckedFilesystem = false
+    private var lastFreshnessCheckTime: CFAbsoluteTime = -.infinity
     private var _reloadCount = 0
     private var _fileReadCount = 0
+    private var _directoryScanCount = 0
 
     public var reloadCount: Int {
         lock.lock()
@@ -171,9 +176,27 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         return _fileReadCount
     }
 
-    public init(regionPacksDirectory: URL, nativeCore: any NativeCoreBridging) {
+    public var directoryScanCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _directoryScanCount
+    }
+
+    public init(
+        regionPacksDirectory: URL,
+        nativeCore: any NativeCoreBridging,
+        freshnessCheckIntervalSeconds: TimeInterval = RegionPackDemProvider.defaultFreshnessCheckIntervalSeconds
+    ) {
         self.regionPacksDirectory = regionPacksDirectory
         self.nativeCore = nativeCore
+        self.freshnessCheckIntervalSeconds = max(0.0, freshnessCheckIntervalSeconds)
+    }
+
+    public func invalidateSnapshot() {
+        lock.lock()
+        hasCheckedFilesystem = false
+        lastFreshnessCheckTime = -.infinity
+        lock.unlock()
     }
 
     public var elevationProvider: NativeElevationProvider {
@@ -215,6 +238,18 @@ public final class RegionPackDemProvider: @unchecked Sendable {
             packId != ".."
     }
 
+    private struct RingNeighborSample {
+        let lat: Double
+        let lon: Double
+        let elev: Double
+    }
+
+    private struct CachedRingNeighborhood {
+        let originCell: UInt64
+        let hasOriginElev: Bool
+        let samples: [RingNeighborSample]
+    }
+
     public func elevationMeters(latitude latDeg: Double, longitude lonDeg: Double) -> Double? {
         guard latDeg.isFinite, lonDeg.isFinite, (-90.0...90.0).contains(latDeg), (-180.0...180.0).contains(lonDeg) else {
             return nil
@@ -225,26 +260,79 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         guard let originCell = try? nativeCore.latLngToCell(lat: latDeg, lon: lonDeg, resolution: Self.h3Res10) else {
             return nil
         }
-        let originElev = snapshot.lookupValidElevation(originCell)
-        let ringCells = (try? nativeCore.gridDiskK1(originCell)) ?? [originCell]
+        let neighborhood = buildRingNeighborhood(originCell: originCell, snapshot: snapshot)
+        return Self.evaluateElevation(latitude: latDeg, longitude: lonDeg, neighborhood: neighborhood)
+    }
 
+    public func elevationMetersBatch(points: [(lat: Double, lng: Double)]) -> [Double?] {
+        guard !points.isEmpty else { return [] }
+        let snapshot = loadSnapshotIfNeeded()
+        guard !snapshot.tables.isEmpty else {
+            return [Double?](repeating: nil, count: points.count)
+        }
+        var results = [Double?](repeating: nil, count: points.count)
+        // INVARIANT: Cache only the 1-ring H3 neighbor samples for lastCellId and evaluate the local tangent plane
+        // at each exact (lat, lon) so elevationMetersBatch matches elevationMeters continuously inside every ~132m hex.
+        var cachedNeighborhood: CachedRingNeighborhood?
+        for (idx, pt) in points.enumerated() {
+            let latDeg = pt.lat
+            let lonDeg = pt.lng
+            guard latDeg.isFinite, lonDeg.isFinite,
+                  (-90.0...90.0).contains(latDeg), (-180.0...180.0).contains(lonDeg) else {
+                continue
+            }
+            guard let originCell = try? nativeCore.latLngToCell(lat: latDeg, lon: lonDeg, resolution: Self.h3Res10) else {
+                continue
+            }
+            let neighborhood: CachedRingNeighborhood
+            if let existing = cachedNeighborhood, existing.originCell == originCell {
+                neighborhood = existing
+            } else {
+                neighborhood = buildRingNeighborhood(originCell: originCell, snapshot: snapshot)
+                cachedNeighborhood = neighborhood
+            }
+            results[idx] = Self.evaluateElevation(latitude: latDeg, longitude: lonDeg, neighborhood: neighborhood)
+        }
+        return results
+    }
+
+    private func buildRingNeighborhood(
+        originCell: UInt64,
+        snapshot: DemSnapshot
+    ) -> CachedRingNeighborhood {
+        let hasOriginElev = snapshot.lookupValidElevation(originCell) != nil
+        let ringCells = (try? nativeCore.gridDiskK1(originCell)) ?? [originCell]
+        var samples = [RingNeighborSample]()
+        samples.reserveCapacity(ringCells.count)
+        for cell in ringCells {
+            guard let elev = snapshot.lookupValidElevation(cell),
+                  let center = try? nativeCore.cellToLatLng(cell) else { continue }
+            samples.append(RingNeighborSample(lat: center.lat, lon: center.lon, elev: Double(elev)))
+        }
+        return CachedRingNeighborhood(originCell: originCell, hasOriginElev: hasOriginElev, samples: samples)
+    }
+
+    private static func evaluateElevation(
+        latitude latDeg: Double,
+        longitude lonDeg: Double,
+        neighborhood: CachedRingNeighborhood
+    ) -> Double? {
+        guard !neighborhood.samples.isEmpty else { return nil }
         let cosLat = max(1e-6, cos(latDeg * .pi / 180.0))
         var xs = [Double]()
         var ys = [Double]()
         var zs = [Double]()
-        xs.reserveCapacity(ringCells.count)
-        ys.reserveCapacity(ringCells.count)
-        zs.reserveCapacity(ringCells.count)
+        xs.reserveCapacity(neighborhood.samples.count)
+        ys.reserveCapacity(neighborhood.samples.count)
+        zs.reserveCapacity(neighborhood.samples.count)
         var minZ = Double.infinity
         var maxZ = -Double.infinity
         var minDist = Double.infinity
 
-        for cell in ringCells {
-            guard let elev = snapshot.lookupValidElevation(cell),
-                  let center = try? nativeCore.cellToLatLng(cell) else { continue }
-            let dx = (center.lon - lonDeg) * Self.metersPerDegLat * cosLat
-            let dy = (center.lat - latDeg) * Self.metersPerDegLat
-            let z = Double(elev)
+        for sample in neighborhood.samples {
+            let dx = (sample.lon - lonDeg) * Self.metersPerDegLat * cosLat
+            let dy = (sample.lat - latDeg) * Self.metersPerDegLat
+            let z = sample.elev
             xs.append(dx)
             ys.append(dy)
             zs.append(z)
@@ -254,9 +342,8 @@ public final class RegionPackDemProvider: @unchecked Sendable {
             if d < minDist { minDist = d }
         }
 
-        if zs.isEmpty { return nil }
         if zs.count == 1 {
-            return (originElev != nil || minDist <= Self.boundaryNeighborMaxMeters) ? zs[0] : nil
+            return (neighborhood.hasOriginElev || minDist <= Self.boundaryNeighborMaxMeters) ? zs[0] : nil
         }
 
         // INVARIANT: ADR-002/003 — local tangent-plane fit over 1-ring H3 Res 10 centers preserves continuous slope inside ~132 m hexes and across hex boundaries while staying exact on flat terrain.
@@ -265,11 +352,11 @@ public final class RegionPackDemProvider: @unchecked Sendable {
     }
 
     private func loadSnapshotIfNeeded() -> DemSnapshot {
-        let files = discoverHexIndexFiles()
-        let currentFingerprints = files.compactMap { Self.fingerprint(for: $0) }
-
+        let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
-        if cachedSnapshot.fingerprints == currentFingerprints {
+        if hasCheckedFilesystem,
+           freshnessCheckIntervalSeconds > 0.0,
+           (now - lastFreshnessCheckTime) < freshnessCheckIntervalSeconds {
             let snap = cachedSnapshot
             lock.unlock()
             return snap
@@ -279,6 +366,18 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         reloadLock.lock()
         defer { reloadLock.unlock() }
 
+        let nowInReload = CFAbsoluteTimeGetCurrent()
+        lock.lock()
+        if hasCheckedFilesystem,
+           freshnessCheckIntervalSeconds > 0.0,
+           (nowInReload - lastFreshnessCheckTime) < freshnessCheckIntervalSeconds {
+            let snap = cachedSnapshot
+            lock.unlock()
+            return snap
+        }
+        _directoryScanCount += 1
+        lock.unlock()
+
         let latestFiles = discoverHexIndexFiles()
         let latestPairs: [(URL, FileFingerprint)] = latestFiles.compactMap { url in
             Self.fingerprint(for: url).map { (url, $0) }
@@ -287,6 +386,8 @@ public final class RegionPackDemProvider: @unchecked Sendable {
 
         lock.lock()
         if cachedSnapshot.fingerprints == latestFingerprints {
+            hasCheckedFilesystem = true
+            lastFreshnessCheckTime = CFAbsoluteTimeGetCurrent()
             let snap = cachedSnapshot
             lock.unlock()
             return snap
@@ -313,6 +414,8 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         let next = DemSnapshot(fingerprints: fingerprints, tables: tables, tablesByPackId: tablesByPackId)
         lock.lock()
         cachedSnapshot = next
+        hasCheckedFilesystem = true
+        lastFreshnessCheckTime = CFAbsoluteTimeGetCurrent()
         lock.unlock()
         return next
     }

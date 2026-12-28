@@ -1509,6 +1509,9 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
         !elevationProfileMeters.isEmpty
     }
 
+    public static let maxDemAnchorSamples: Int = 128
+    public static let internalDemDropoutThresholdMeters: Double = 150.0
+
     public init(
         elevationGainMeters: Double = 0.0,
         maxGradePercent: Double = 0.0,
@@ -1521,10 +1524,341 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
         self.elevationProfileMeters = elevationProfileMeters.filter(\.isFinite)
     }
 
+    /// Resolves missing `altitudeMeters` across a track in a single batched pass by treating every finite GPS
+    /// `altitudeMeters` as a known anchor, querying DEM only for open segment boundaries, pure-nil segments, and
+    /// long internal nil-runs (`> 150 m`), then merging GPS + DEM anchors into one sorted timeline per segment
+    /// for cumulative-distance linear interpolation (zero sawtooth on mixed GPS/nil tracks).
+    /// Does not mutate the persisted track; returns an ephemeral enriched copy for profile/scrubber computation.
+    public static func enrichTrackWithAnchorDemElevations(
+        track: PersistedTrack?,
+        elevationResolver: NativeElevationProvider?,
+        batchElevationResolver: (@Sendable ([(lat: Double, lng: Double)]) -> [Double?])? = nil,
+        maxDemAnchors: Int = maxDemAnchorSamples
+    ) -> PersistedTrack? {
+        guard let track, !track.segments.isEmpty else { return track }
+        guard elevationResolver != nil || batchElevationResolver != nil else { return track }
+
+        struct SegPoint {
+            let pointIndex: Int
+            let lat: Double
+            let lon: Double
+            let cumDistMeters: Double
+            let gpsAltitudeMeters: Double?
+        }
+
+        struct DemRunRequest {
+            let groupIdx: Int
+            let runStart: Int
+            let runEnd: Int
+            let mandatoryPositions: [Int]
+            let interiorRangeStart: Int
+            let interiorRangeEnd: Int // inclusive; invalid when < interiorRangeStart
+            let anchorSpanStartDist: Double
+            let anchorSpanEndDist: Double
+
+            var interiorCount: Int {
+                max(0, interiorRangeEnd - interiorRangeStart + 1)
+            }
+        }
+
+        struct SegmentGroup {
+            let segmentIndex: Int
+            let points: [SegPoint]
+        }
+
+        var segmentGroups: [SegmentGroup] = []
+        segmentGroups.reserveCapacity(track.segments.count)
+        var demRuns: [DemRunRequest] = []
+        var anyMissingAcrossTrack = false
+
+        for (sIdx, segment) in track.segments.enumerated() {
+            var segPoints: [SegPoint] = []
+            segPoints.reserveCapacity(segment.points.count)
+            var cumulativeDistance = 0.0
+            var previousFinitePoint: PersistedTrackPoint?
+            var hasMissing = false
+
+            for (pIdx, pt) in segment.points.enumerated() {
+                guard pt.latDeg.isFinite, pt.lonDeg.isFinite else { continue }
+                if let prev = previousFinitePoint {
+                    let step = LiveLocationFixFilter.haversineMeters(
+                        lat1: prev.latDeg, lon1: prev.lonDeg,
+                        lat2: pt.latDeg, lon2: pt.lonDeg
+                    )
+                    if step.isFinite && step > 0.0 {
+                        cumulativeDistance += step
+                    }
+                }
+                previousFinitePoint = pt
+                let gpsAlt: Double? = (pt.altitudeMeters?.isFinite == true) ? pt.altitudeMeters : nil
+                if gpsAlt == nil { hasMissing = true }
+                segPoints.append(
+                    SegPoint(
+                        pointIndex: pIdx,
+                        lat: pt.latDeg,
+                        lon: pt.lonDeg,
+                        cumDistMeters: cumulativeDistance,
+                        gpsAltitudeMeters: gpsAlt
+                    )
+                )
+            }
+
+            guard hasMissing, !segPoints.isEmpty else { continue }
+            anyMissingAcrossTrack = true
+            let groupIdx = segmentGroups.count
+            segmentGroups.append(SegmentGroup(segmentIndex: sIdx, points: segPoints))
+
+            // Partition nil points into maximal contiguous runs within segPoints.
+            let segCount = segPoints.count
+            var idx = 0
+            while idx < segCount {
+                if segPoints[idx].gpsAltitudeMeters != nil {
+                    idx += 1
+                    continue
+                }
+                let runStart = idx
+                while idx + 1 < segCount && segPoints[idx + 1].gpsAltitudeMeters == nil {
+                    idx += 1
+                }
+                let runEnd = idx
+                idx += 1
+
+                let isOpenLeft = (runStart == 0)
+                let isOpenRight = (runEnd == segCount - 1)
+                if isOpenLeft && isOpenRight {
+                    // Pure-nil segment: guarantee both start & end boundary anchors.
+                    let mandatory = (runStart == runEnd) ? [runStart] : [runStart, runEnd]
+                    demRuns.append(
+                        DemRunRequest(
+                            groupIdx: groupIdx,
+                            runStart: runStart,
+                            runEnd: runEnd,
+                            mandatoryPositions: mandatory,
+                            interiorRangeStart: runStart + 1,
+                            interiorRangeEnd: runEnd - 1,
+                            anchorSpanStartDist: segPoints[runStart].cumDistMeters,
+                            anchorSpanEndDist: segPoints[runEnd].cumDistMeters
+                        )
+                    )
+                } else if isOpenLeft {
+                    // Leading open nil-run before first GPS anchor at runEnd + 1.
+                    demRuns.append(
+                        DemRunRequest(
+                            groupIdx: groupIdx,
+                            runStart: runStart,
+                            runEnd: runEnd,
+                            mandatoryPositions: [runStart],
+                            interiorRangeStart: runStart + 1,
+                            interiorRangeEnd: runEnd,
+                            anchorSpanStartDist: segPoints[runStart].cumDistMeters,
+                            anchorSpanEndDist: segPoints[runEnd + 1].cumDistMeters
+                        )
+                    )
+                } else if isOpenRight {
+                    // Trailing open nil-run after last GPS anchor at runStart - 1.
+                    demRuns.append(
+                        DemRunRequest(
+                            groupIdx: groupIdx,
+                            runStart: runStart,
+                            runEnd: runEnd,
+                            mandatoryPositions: [runEnd],
+                            interiorRangeStart: runStart,
+                            interiorRangeEnd: runEnd - 1,
+                            anchorSpanStartDist: segPoints[runStart - 1].cumDistMeters,
+                            anchorSpanEndDist: segPoints[runEnd].cumDistMeters
+                        )
+                    )
+                } else {
+                    // Internal nil-run bracketed by GPS anchors at runStart - 1 and runEnd + 1.
+                    let runDist = segPoints[runEnd + 1].cumDistMeters - segPoints[runStart - 1].cumDistMeters
+                    if runDist > internalDemDropoutThresholdMeters {
+                        demRuns.append(
+                            DemRunRequest(
+                                groupIdx: groupIdx,
+                                runStart: runStart,
+                                runEnd: runEnd,
+                                mandatoryPositions: [],
+                                interiorRangeStart: runStart,
+                                interiorRangeEnd: runEnd,
+                                anchorSpanStartDist: segPoints[runStart - 1].cumDistMeters,
+                                anchorSpanEndDist: segPoints[runEnd + 1].cumDistMeters
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        guard anyMissingAcrossTrack else { return track }
+
+        let anchorLimit = max(2, maxDemAnchors)
+        let mandatoryCount = demRuns.reduce(0) { $0 + $1.mandatoryPositions.count }
+        let extraInteriorBudget = max(0, anchorLimit - mandatoryCount)
+        let totalInteriorPoints = demRuns.reduce(0) { $0 + $1.interiorCount }
+
+        var selectedPositionsPerGroup = [[Int]](repeating: [], count: segmentGroups.count)
+        var remainingInteriorBudget = extraInteriorBudget
+        var remainingInteriorPoints = totalInteriorPoints
+
+        for run in demRuns {
+            let segPoints = segmentGroups[run.groupIdx].points
+            var runSelected = run.mandatoryPositions
+            let interiorCount = run.interiorCount
+            if interiorCount > 0 {
+                if totalInteriorPoints <= extraInteriorBudget {
+                    runSelected.append(contentsOf: run.interiorRangeStart...run.interiorRangeEnd)
+                } else if remainingInteriorBudget > 0 && remainingInteriorPoints > 0 {
+                    let proportional = Int((Double(interiorCount) / Double(remainingInteriorPoints) * Double(remainingInteriorBudget)).rounded())
+                    let budget = min(interiorCount, min(remainingInteriorBudget, max(0, proportional)))
+                    remainingInteriorBudget = max(0, remainingInteriorBudget - budget)
+                    remainingInteriorPoints = max(0, remainingInteriorPoints - interiorCount)
+
+                    if budget > 0 {
+                        let spanDist = run.anchorSpanEndDist - run.anchorSpanStartDist
+                        if spanDist > 1e-6 {
+                            var cursor = run.interiorRangeStart
+                            for slot in 1...budget {
+                                let targetDist = run.anchorSpanStartDist + spanDist * (Double(slot) / Double(budget + 1))
+                                while cursor < run.interiorRangeEnd && segPoints[cursor].cumDistMeters < targetDist {
+                                    cursor += 1
+                                }
+                                runSelected.append(min(max(cursor, run.interiorRangeStart), run.interiorRangeEnd))
+                            }
+                        } else {
+                            let idxSpan = Double(run.interiorRangeEnd - run.interiorRangeStart)
+                            for slot in 1...budget {
+                                let offset = Int((Double(slot) / Double(budget + 1) * idxSpan).rounded())
+                                runSelected.append(min(max(run.interiorRangeStart + offset, run.interiorRangeStart), run.interiorRangeEnd))
+                            }
+                        }
+                    }
+                } else {
+                    remainingInteriorPoints = max(0, remainingInteriorPoints - interiorCount)
+                }
+            }
+            selectedPositionsPerGroup[run.groupIdx].append(contentsOf: runSelected)
+        }
+
+        // Deduplicate & sort selected DEM anchor positions per segment and batch into one single DEM query.
+        var anchorCoords: [(lat: Double, lng: Double)] = []
+        for groupIdx in 0..<segmentGroups.count {
+            let sortedUnique = Array(Set(selectedPositionsPerGroup[groupIdx])).sorted()
+            selectedPositionsPerGroup[groupIdx] = sortedUnique
+            let segPoints = segmentGroups[groupIdx].points
+            for pos in sortedUnique {
+                anchorCoords.append((lat: segPoints[pos].lat, lng: segPoints[pos].lon))
+            }
+        }
+
+        let anchorValues: [Double?]
+        if anchorCoords.isEmpty {
+            anchorValues = []
+        } else if let batchResolver = batchElevationResolver {
+            let batch = batchResolver(anchorCoords)
+            anchorValues = (0..<anchorCoords.count).map { idx in
+                guard idx < batch.count, let v = batch[idx], v.isFinite else { return nil }
+                return v
+            }
+        } else if let pointResolver = elevationResolver {
+            anchorValues = anchorCoords.map { pt in
+                guard let v = pointResolver(pt.lat, pt.lng), v.isFinite else { return nil }
+                return v
+            }
+        } else {
+            return track
+        }
+
+        var enrichedPointArrays: [[PersistedTrackPoint]] = track.segments.map(\.points)
+        var flatAnchorCursor = 0
+
+        for (groupIdx, group) in segmentGroups.enumerated() {
+            let segPoints = group.points
+            let segCount = segPoints.count
+            var resolvedElev = [Double?](repeating: nil, count: segCount)
+
+            for pos in selectedPositionsPerGroup[groupIdx] {
+                let value = anchorValues[flatAnchorCursor]
+                flatAnchorCursor += 1
+                if let elev = value, elev.isFinite {
+                    resolvedElev[pos] = elev
+                }
+            }
+
+            // Build unified sorted knownAnchors combining existing finite GPS altitudes AND resolved DEM anchors.
+            var knownAnchors: [(pos: Int, cumDist: Double, elev: Double)] = []
+            knownAnchors.reserveCapacity(segCount)
+            for pos in 0..<segCount {
+                if let gpsAlt = segPoints[pos].gpsAltitudeMeters {
+                    knownAnchors.append((pos: pos, cumDist: segPoints[pos].cumDistMeters, elev: gpsAlt))
+                } else if let demAlt = resolvedElev[pos] {
+                    knownAnchors.append((pos: pos, cumDist: segPoints[pos].cumDistMeters, elev: demAlt))
+                }
+            }
+
+            // INVARIANT: Interpolate every remaining nil point strictly by cumulative Haversine distance between its
+            // immediately adjacent left & right knownAnchors (holding left.elev on zero-distance stationary clusters).
+            if knownAnchors.count >= 2 {
+                for idx in 0..<(knownAnchors.count - 1) {
+                    let left = knownAnchors[idx]
+                    let right = knownAnchors[idx + 1]
+                    guard right.pos > left.pos + 1 else { continue }
+                    let spanDist = right.cumDist - left.cumDist
+                    for p in (left.pos + 1)..<right.pos where segPoints[p].gpsAltitudeMeters == nil {
+                        if spanDist <= 1e-6 {
+                            resolvedElev[p] = left.elev
+                        } else {
+                            let distFromLeft = max(0.0, segPoints[p].cumDistMeters - left.cumDist)
+                            let t = min(max(distFromLeft / spanDist, 0.0), 1.0)
+                            resolvedElev[p] = left.elev + (right.elev - left.elev) * t
+                        }
+                    }
+                }
+            }
+
+            for pos in 0..<segCount where segPoints[pos].gpsAltitudeMeters == nil {
+                if let elev = resolvedElev[pos], elev.isFinite {
+                    let pointIdx = segPoints[pos].pointIndex
+                    let orig = enrichedPointArrays[group.segmentIndex][pointIdx]
+                    enrichedPointArrays[group.segmentIndex][pointIdx] = PersistedTrackPoint(
+                        latDeg: orig.latDeg,
+                        lonDeg: orig.lonDeg,
+                        timestampMs: orig.timestampMs,
+                        altitudeMeters: elev,
+                        horizontalAccuracyMeters: orig.horizontalAccuracyMeters,
+                        speedMps: orig.speedMps
+                    )
+                }
+            }
+        }
+
+        let enrichedSegments = track.segments.enumerated().map { idx, seg in
+            PersistedTrackSegment(
+                index: seg.index,
+                points: enrichedPointArrays[idx],
+                suspectedMotorized: seg.suspectedMotorized
+            )
+        }
+        return PersistedTrack(
+            id: track.id,
+            rideId: track.rideId,
+            formatVersion: track.formatVersion,
+            segments: enrichedSegments
+        )
+    }
+
     public static func compute(
         track: PersistedTrack?,
-        elevationResolver: NativeElevationProvider?
+        elevationResolver: NativeElevationProvider?,
+        batchElevationResolver: (@Sendable ([(lat: Double, lng: Double)]) -> [Double?])? = nil
     ) -> RideElevationProfileSnapshot {
+        let resolvedTrack = enrichTrackWithAnchorDemElevations(
+            track: track,
+            elevationResolver: elevationResolver,
+            batchElevationResolver: batchElevationResolver
+        )
+        return computeFromPreResolvedTrack(resolvedTrack)
+    }
+
+    public static func computeFromPreResolvedTrack(_ track: PersistedTrack?) -> RideElevationProfileSnapshot {
         guard let track, !track.segments.isEmpty else { return RideElevationProfileSnapshot() }
 
         var allElevations: [Double] = []
@@ -1549,19 +1883,10 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
                 }
                 previousPoint = point
 
-                let resolvedAlt: Double? = {
-                    if let alt = point.altitudeMeters, alt.isFinite {
-                        return alt
-                    }
-                    if let dem = elevationResolver?(point.latDeg, point.lonDeg), dem.isFinite {
-                        return dem
-                    }
-                    return nil
-                }()
-                if let resolvedAlt {
+                if let alt = point.altitudeMeters, alt.isFinite {
                     segDistances.append(cumulativeDistance)
-                    segElevations.append(resolvedAlt)
-                    allElevations.append(resolvedAlt)
+                    segElevations.append(alt)
+                    allElevations.append(alt)
                 }
             }
 
@@ -1672,8 +1997,12 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
     public var isSavingMetadata: Bool
     public var isPreparingExport: Bool
     public var isDeleting: Bool
+    public var requestedRideId: String?
     public var ride: PersistedRideDetail?
+    public var summaryUnlockedHexCount: Int?
     public var displaySegments: [PersistedTrackSegment]
+    public var mapDisplaySegments: [PersistedTrackSegment]
+    public var activePrivacyZones: [PersistedPrivacyZone]
     public var isMaskPrivacyZonesOnPreview: Bool
     public var activePrivacyZoneCount: Int
     public var activePrivacyRadiusMeters: Int?
@@ -1684,13 +2013,24 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
     public var statusMessage: String?
     public var errorMessage: String?
 
+    public var displayedUnlockedHexCount: Int {
+        if let ride, !ride.unlockedHexIds.isEmpty {
+            return ride.unlockedHexIds.count
+        }
+        return summaryUnlockedHexCount ?? ride?.unlockedHexIds.count ?? 0
+    }
+
     public init(
         isLoading: Bool = false,
         isSavingMetadata: Bool = false,
         isPreparingExport: Bool = false,
         isDeleting: Bool = false,
+        requestedRideId: String? = nil,
         ride: PersistedRideDetail? = nil,
+        summaryUnlockedHexCount: Int? = nil,
         displaySegments: [PersistedTrackSegment] = [],
+        mapDisplaySegments: [PersistedTrackSegment]? = nil,
+        activePrivacyZones: [PersistedPrivacyZone] = [],
         isMaskPrivacyZonesOnPreview: Bool = true,
         activePrivacyZoneCount: Int = 0,
         activePrivacyRadiusMeters: Int? = nil,
@@ -1705,8 +2045,12 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
         self.isSavingMetadata = isSavingMetadata
         self.isPreparingExport = isPreparingExport
         self.isDeleting = isDeleting
+        self.requestedRideId = requestedRideId
         self.ride = ride
+        self.summaryUnlockedHexCount = summaryUnlockedHexCount
         self.displaySegments = displaySegments
+        self.mapDisplaySegments = mapDisplaySegments ?? displaySegments
+        self.activePrivacyZones = activePrivacyZones
         self.isMaskPrivacyZonesOnPreview = isMaskPrivacyZonesOnPreview
         self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
         self.activePrivacyRadiusMeters = activePrivacyRadiusMeters
