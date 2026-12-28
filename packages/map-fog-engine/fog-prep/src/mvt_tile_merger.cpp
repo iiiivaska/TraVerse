@@ -319,17 +319,28 @@ bool parse_feature(std::string_view feat_bytes, ParsedFeature& out) {
     return true;
 }
 
-struct FeatureIdKey {
+struct FeatureDedupKey {
     uint64_t id = 0u;
+    bool has_id = false;
     uint32_t geom_type = 0u;
-    bool operator==(const FeatureIdKey&) const noexcept = default;
+    std::string_view raw_geometry;
+    std::vector<std::pair<uint32_t, uint32_t>> sorted_tags;
+    bool operator==(const FeatureDedupKey&) const noexcept = default;
 };
 
-struct FeatureIdKeyHash {
-    size_t operator()(const FeatureIdKey& k) const noexcept {
+struct FeatureDedupKeyHash {
+    size_t operator()(const FeatureDedupKey& k) const noexcept {
         uint64_t h = fnv1a_init();
-        fnv1a_mix_bytes(h, &k.id, sizeof(k.id));
+        if (k.has_id) {
+            fnv1a_mix_bytes(h, &k.id, sizeof(k.id));
+        }
+        fnv1a_mix_u32(h, k.has_id ? 1u : 0u);
         fnv1a_mix_u32(h, k.geom_type);
+        fnv1a_mix_bytes(h, k.raw_geometry.data(), k.raw_geometry.size());
+        for (const auto& [ki, vi] : k.sorted_tags) {
+            fnv1a_mix_u32(h, ki);
+            fnv1a_mix_u32(h, vi);
+        }
         return static_cast<size_t>(h);
     }
 };
@@ -339,6 +350,24 @@ struct LayerGroup {
     size_t first_seen_index = 0u;
     std::vector<ParsedLayer> parts;
 };
+
+bool validate_parsed_layer_features(const ParsedLayer& part, ParsedFeature& scratch_feat) {
+    for (const std::string_view raw_feat : part.raw_features) {
+        if (!parse_feature(raw_feat, scratch_feat)) {
+            return false;
+        }
+        if ((scratch_feat.tags.size() & 1u) != 0u) {
+            return false;
+        }
+        for (size_t t = 0u; t < scratch_feat.tags.size(); t += 2u) {
+            if (scratch_feat.tags[t] >= part.keys.size() ||
+                scratch_feat.tags[t + 1u] >= part.values.size()) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 
 bool serialize_merged_layer(
     const LayerGroup& group,
@@ -351,8 +380,13 @@ bool serialize_merged_layer(
         return true;
     }
 
-    // Fast path: layer present in exactly one input tile — copy raw layer bytes without feature re-encoding.
+    ParsedFeature feat;
+
+    // Fast path: layer present in exactly one input tile — validate features/tags before raw copy.
     if (group.parts.size() == 1u) {
+        if (!validate_parsed_layer_features(group.parts[0], feat)) {
+            return false;
+        }
         const std::string_view raw = group.parts[0].raw_layer_bytes;
         layer_buf.resize(raw.size());
         if (!raw.empty()) {
@@ -369,12 +403,10 @@ bool serialize_merged_layer(
     std::vector<std::string_view> merged_values;
     std::unordered_map<std::string_view, uint32_t> val_index;
 
-    std::unordered_set<FeatureIdKey, FeatureIdKeyHash> seen_ids;
-    std::unordered_set<uint64_t> seen_anon_hashes;
+    std::unordered_set<FeatureDedupKey, FeatureDedupKeyHash> seen_features;
     std::vector<uint32_t> key_remap;
     std::vector<uint32_t> val_remap;
     std::vector<uint32_t> remapped_tags;
-    ParsedFeature feat;
 
     std::vector<uint8_t> serialized_features;
     size_t emitted_features = 0u;
@@ -431,21 +463,20 @@ bool serialize_merged_layer(
                 remapped_tags.push_back(val_remap[v_idx]);
             }
 
-            // Deduplicate shared border features by (id, type) when id != 0, or content hash otherwise.
-            if (feat.has_id && feat.id != 0u) {
-                if (!seen_ids.emplace(FeatureIdKey{feat.id, feat.geom_type}).second) {
-                    continue;
-                }
-            } else {
-                uint64_t h = fnv1a_init();
-                fnv1a_mix_u32(h, feat.geom_type);
-                fnv1a_mix_bytes(h, feat.raw_geometry.data(), feat.raw_geometry.size());
-                for (const uint32_t tv : remapped_tags) {
-                    fnv1a_mix_u32(h, tv);
-                }
-                if (!seen_anon_hashes.emplace(h).second) {
-                    continue;
-                }
+            // Deduplicate only truly identical features (id, geom_type, raw_geometry, normalized tags).
+            // Distinct clipped geometries sharing an OSM feature id across adjacent .poly packs MUST both survive.
+            FeatureDedupKey dedup_key{};
+            dedup_key.id = (feat.has_id && feat.id != 0u) ? feat.id : 0u;
+            dedup_key.has_id = (feat.has_id && feat.id != 0u);
+            dedup_key.geom_type = feat.geom_type;
+            dedup_key.raw_geometry = feat.raw_geometry;
+            dedup_key.sorted_tags.reserve(remapped_tags.size() / 2u);
+            for (size_t t = 0u; t < remapped_tags.size(); t += 2u) {
+                dedup_key.sorted_tags.emplace_back(remapped_tags[t], remapped_tags[t + 1u]);
+            }
+            std::sort(dedup_key.sorted_tags.begin(), dedup_key.sorted_tags.end());
+            if (!seen_features.emplace(std::move(dedup_key)).second) {
+                continue;
             }
 
             if (emitted_features >= kMaxFeaturesPerLayer) {

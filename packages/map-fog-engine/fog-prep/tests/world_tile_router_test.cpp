@@ -771,6 +771,120 @@ int main() {
                 "healthy sibling must still serve border tile when other pack is corrupt");
         REQUIRE(rescued.source_pack_count == 1u && rescued.len == mvt_border_b.size(), "rescued tile mismatch");
         tv_world_tile_result_destroy(&rescued);
+
+        // Regression test (Codex P1 #1): distinct clipped geometries sharing the same OSM feature id & geom_type
+        // across neighboring .poly-clipped packs MUST both survive, while truly identical duplicates still dedup.
+        {
+            const std::vector<uint8_t> geom_west = {0x09, 0x02, 0x02, 0x0a, 0x06, 0x00};
+            const std::vector<uint8_t> geom_east = {0x09, 0x08, 0x02, 0x0a, 0x06, 0x00};
+            const std::vector<uint8_t> tile_west = encode_mvt_tile({
+                TestMvtLayer{
+                    "transportation", 4096u, 2u,
+                    {
+                        TestMvtFeature{4242u, true, 2u, {{"class", "secondary"}, {"name", "Border Rd"}}, geom_west},
+                        TestMvtFeature{7777u, true, 2u, {{"class", "path"}, {"surface", "dirt"}}, geom_shared},
+                    },
+                },
+            });
+            const std::vector<uint8_t> tile_east = encode_mvt_tile({
+                TestMvtLayer{
+                    "transportation", 4096u, 2u,
+                    {
+                        // Same OSM id + geom_type, DIFFERENT clipped geometry -> MUST survive!
+                        TestMvtFeature{4242u, true, 2u, {{"name", "Border Rd"}, {"class", "secondary"}}, geom_east},
+                        // Same OSM id + geom_type + geometry + same tags (reversed order) -> MUST dedup!
+                        TestMvtFeature{7777u, true, 2u, {{"surface", "dirt"}, {"class", "path"}}, geom_shared},
+                    },
+                },
+            });
+            tv_world_mvt_slice_t pair_slices[2] = {
+                {tile_west.data(), tile_west.size()},
+                {tile_east.data(), tile_east.size()},
+            };
+            tv_world_tile_result_t merged_res{};
+            REQUIRE(tv_world_mvt_merge_tiles(pair_slices, 2u, &merged_res) == TV_WORLD_TILE_OK,
+                    "tv_world_mvt_merge_tiles failed on same-id split-geometry border roads");
+            std::vector<TestMvtLayer> split_layers;
+            REQUIRE(decode_mvt_tile(merged_res.data, merged_res.len, split_layers),
+                    "failed to decode split-geometry merged MVT");
+            REQUIRE(split_layers.size() == 1u && split_layers[0].name == "transportation",
+                    "expected single merged transportation layer");
+            // 2 distinct geometries for id=4242 + 1 deduplicated feature for id=7777 = 3 features total.
+            REQUIRE(split_layers[0].features.size() == 3u,
+                    "both clipped geometries for shared id must survive while identical duplicate deduplicates");
+            bool saw_west = false;
+            bool saw_east = false;
+            int count_7777 = 0;
+            for (const auto& f : split_layers[0].features) {
+                if (f.has_id && f.id == 4242u && f.geom_type == 2u) {
+                    if (f.raw_geom == geom_west) saw_west = true;
+                    if (f.raw_geom == geom_east) saw_east = true;
+                } else if (f.has_id && f.id == 7777u) {
+                    ++count_7777;
+                }
+            }
+            REQUIRE(saw_west && saw_east && count_7777 == 1,
+                    "merged layer must keep both west/east clipped segments of id=4242 and dedup id=7777");
+            tv_world_tile_result_destroy(&merged_res);
+        }
+
+        // Regression test (Codex P1 #2): border tile where one pack has a feature with out-of-bounds tag indices
+        // MUST be rejected during single-tile fallback validation so the healthy neighbor pack still renders.
+        {
+            std::vector<uint8_t> bad_feat;
+            append_pb_varint(bad_feat, 1u, 9999u);
+            std::vector<uint8_t> bad_tags;
+            append_varint(bad_tags, 5u);  // key index 5 >= keys.size() (1)
+            append_varint(bad_tags, 9u);  // value index 9 >= values.size() (1)
+            append_pb_bytes(bad_feat, 2u, bad_tags.data(), bad_tags.size());
+            append_pb_varint(bad_feat, 3u, 2u);
+            append_pb_bytes(bad_feat, 4u, geom_a_only.data(), geom_a_only.size());
+
+            std::vector<uint8_t> bad_layer;
+            append_pb_varint(bad_layer, 15u, 2u);
+            append_pb_string(bad_layer, 1u, "transportation");
+            append_pb_bytes(bad_layer, 2u, bad_feat.data(), bad_feat.size());
+            append_pb_string(bad_layer, 3u, "class");
+            const std::vector<uint8_t> val_pb = encode_mvt_value_string("primary");
+            append_pb_bytes(bad_layer, 4u, val_pb.data(), val_pb.size());
+            append_pb_varint(bad_layer, 5u, 4096u);
+
+            std::vector<uint8_t> corrupt_tags_mvt;
+            append_pb_bytes(corrupt_tags_mvt, 3u, bad_layer.data(), bad_layer.size());
+
+            // Direct single-tile validation via tv_world_mvt_merge_tiles must reject out-of-bounds tags too.
+            tv_world_mvt_slice_t single_bad{corrupt_tags_mvt.data(), corrupt_tags_mvt.size()};
+            tv_world_tile_result_t single_bad_res{};
+            REQUIRE(tv_world_mvt_merge_tiles(&single_bad, 1u, &single_bad_res) == TV_WORLD_TILE_ERR_CORRUPT,
+                    "single-tile merge must reject feature with out-of-bounds tag indices");
+            REQUIRE(single_bad_res.data == nullptr && single_bad_res.len == 0u,
+                    "rejected single-tile result must be empty");
+
+            const fs::path p_oob_tags = tmp_dir / "oob-tags-pack.pmtiles";
+            REQUIRE(write_synthetic_pmtiles(
+                        p_oob_tags,
+                        {{test_zxy_to_tile_id(z, x_border, y_border), 1u, corrupt_tags_mvt}},
+                        7u, 14u, false, false, false),
+                    "write oob-tags pmtiles failed");
+            const std::string s_oob_tags = p_oob_tags.string();
+
+            tv_world_pack_entry_t oob_mixed[2]{};
+            oob_mixed[0] = tv_world_pack_entry_t{"oob-tags-pack", s_oob_tags.c_str(), b_min_lon, b_min_lat, mid_lon, b_max_lat, 50u, 1u, 0u, {0, 0}};
+            oob_mixed[1] = tv_world_pack_entry_t{"healthy-neighbor", s_oblast.c_str(), mid_lon, b_min_lat, b_max_lon + 0.5, b_max_lat, 10u, 1u, 0u, {0, 0}};
+            REQUIRE(tv_world_tile_router_set_packs(router, oob_mixed, 2u, nullptr) == TV_WORLD_TILE_OK,
+                    "set_packs with oob-tags + healthy neighbor failed");
+
+            tv_world_tile_result_t recovered{};
+            REQUIRE(tv_world_tile_router_get_tile(router, z, x_border, y_border, &recovered) == TV_WORLD_TILE_OK,
+                    "router fallback must drop oob-tags tile and return healthy neighbor tile");
+            REQUIRE(recovered.source_pack_count == 1u && recovered.was_merged == 0u &&
+                        recovered.len == mvt_border_b.size(),
+                    "recovered healthy neighbor tile metadata/size mismatch");
+            std::vector<TestMvtLayer> recovered_layers;
+            REQUIRE(decode_mvt_tile(recovered.data, recovered.len, recovered_layers) && recovered_layers.size() == 2u,
+                    "recovered healthy neighbor tile must decode cleanly");
+            tv_world_tile_result_destroy(&recovered);
+        }
     }
 
     tv_world_tile_router_destroy(router);

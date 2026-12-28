@@ -1707,16 +1707,31 @@ TV_FOG_API tv_world_tile_status_t tv_world_tile_router_get_tile(
         const tv_world_tile_status_t merge_st =
             traverse::world_tiles::merge_mvt_tiles_to_vector(slices.data(), slices.size(), merged);
         if (merge_st != TV_WORLD_TILE_OK) {
-            // Fail-safe fallback: try merging valid tiles only if one sibling had a corrupt MVT payload.
+            // Fail-safe fallback: validate each candidate tile (including feature/tag bounds) and keep healthy ones.
             std::vector<tv_world_mvt_slice_t> valid_slices;
+            std::vector<uint8_t> last_valid_tile;
             std::vector<uint8_t> probe;
             for (const auto& s : slices) {
+                if (s.len == 0u) {
+                    continue;
+                }
                 if (traverse::world_tiles::merge_mvt_tiles_to_vector(&s, 1u, probe) == TV_WORLD_TILE_OK) {
                     valid_slices.push_back(s);
+                    last_valid_tile = std::move(probe);
                 }
             }
             if (valid_slices.empty()) {
                 return TV_WORLD_TILE_ERR_CORRUPT;
+            }
+            if (valid_slices.size() == 1u) {
+                return assign_result_from_vector(
+                    last_valid_tile,
+                    snap->generation,
+                    false,
+                    false,
+                    1u,
+                    out
+                );
             }
             const tv_world_tile_status_t fallback_st =
                 traverse::world_tiles::merge_mvt_tiles_to_vector(valid_slices.data(), valid_slices.size(), merged);
@@ -1727,7 +1742,7 @@ TV_FOG_API tv_world_tile_status_t tv_world_tile_router_get_tile(
                 merged,
                 snap->generation,
                 false,
-                valid_slices.size() > 1u,
+                true,
                 static_cast<uint16_t>(valid_slices.size()),
                 out
             );
