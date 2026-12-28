@@ -2090,12 +2090,16 @@ struct tv_fog_union_t {
             max_r = std::max(max_r, r0 + k_hex);
         }
 
-        const double min_cos_lat = std::cos(std::min(max_abs_lat, 82.0) * kDegToRad);
-        const double r2_max_merc = (b2_m > 0.0) ? (b2_m / min_cos_lat + 0.80 * dx_col) : 0.0;
+        // INVARIANT: positive inset always expands >= 1 hex ring (dx_col * (1 + 1e-6)), avoiding RES8 0-ring collapse at |lat| < 49.25 deg.
+        auto compute_dilate_merc = [dx_col](double b_m, double cos_lat) noexcept -> double {
+            return (b_m > 0.0) ? std::max(dx_col * (1.0 + 1e-6), b_m / cos_lat + 0.80 * dx_col) : 0.0;
+        };
+        const double min_cos_lat = std::cos(std::min(max_abs_lat + 0.02, 82.0) * kDegToRad);
+        const double r2_max_merc = compute_dilate_merc(b2_m, min_cos_lat);
         const int32_t k_dilate_max = (b2_m > 0.0)
-            ? std::clamp(static_cast<int32_t>(std::ceil((r2_max_merc + hex_radius) * inv_row_step)), 1, 16)
+            ? std::max<int32_t>(1, static_cast<int32_t>(std::ceil((r2_max_merc + hex_radius) * inv_row_step)))
             : 0;
-        const int32_t pad = k_dilate_max + 1;
+        const int32_t pad = k_dilate_max + 2;
         const int64_t span_q = static_cast<int64_t>(max_q) - static_cast<int64_t>(min_q) + 1 + 2 * static_cast<int64_t>(pad);
         const int64_t span_r = static_cast<int64_t>(max_r) - static_cast<int64_t>(min_r) + 1 + 2 * static_cast<int64_t>(pad);
         const bool use_dense_grid = (span_q > 0 && span_r > 0 && span_q * span_r <= 2097152);
@@ -2207,47 +2211,131 @@ struct tv_fog_union_t {
             amph_h2_extra_rs.clear();
             if (b1_m > 0.0 || b2_m > 0.0) {
                 const size_t b0_count = amph_b0_qs.size();
-                for (size_t i = 0u; i < b0_count; ++i) {
-                    const int32_t bq = amph_b0_qs[i];
-                    const int32_t br = amph_b0_rs[i];
-                    const double by_m = row_step_y * static_cast<double>(br);
-                    const double lat_b = std::clamp(merc_m_to_lat(by_m), -82.0, 82.0);
-                    const double cos_b = std::cos(lat_b * kDegToRad);
-                    const double r1_merc = (b1_m > 0.0) ? (b1_m / cos_b + 0.80 * dx_col) : 0.0;
-                    const double r2_merc = (b2_m > 0.0) ? (b2_m / cos_b + 0.80 * dx_col) : 0.0;
-                    const double r1_sq = r1_merc * r1_merc;
-                    const double r2_sq = r2_merc * r2_merc;
-                    const int32_t k2 = std::min(
-                        k_dilate_max,
-                        std::max<int32_t>(1, static_cast<int32_t>(std::ceil((r2_merc + hex_radius) * inv_row_step)))
-                    );
+                if (k_dilate_max <= 8) {
+                    for (size_t i = 0u; i < b0_count; ++i) {
+                        const int32_t bq = amph_b0_qs[i];
+                        const int32_t br = amph_b0_rs[i];
+                        const double by_m = row_step_y * static_cast<double>(br);
+                        const double lat_b = std::clamp(merc_m_to_lat(by_m), -82.0, 82.0);
+                        const double cos_b = std::cos(lat_b * kDegToRad);
+                        const double r1_merc = compute_dilate_merc(b1_m, cos_b);
+                        const double r2_merc = compute_dilate_merc(b2_m, cos_b);
+                        const double r1_sq = r1_merc * r1_merc;
+                        const double r2_sq = r2_merc * r2_merc;
+                        const int32_t k2 = std::min(
+                            k_dilate_max,
+                            std::max<int32_t>(1, static_cast<int32_t>(std::ceil((r2_merc + hex_radius) * inv_row_step)))
+                        );
 
-                    for (int32_t dq = -k2; dq <= k2; ++dq) {
-                        const int32_t dr_lo = std::max(-k2, -k2 - dq);
-                        const int32_t dr_hi = std::min(k2, k2 - dq);
-                        const int32_t q = bq + dq;
-                        const size_t col_off = static_cast<size_t>(q - q_base);
-                        for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
-                            const int32_t r = br + dr;
-                            const size_t idx = static_cast<size_t>(r - r_base) * stride_q + col_off;
-                            const uint8_t cur = dense_hex_grid[idx];
-                            if ((cur & 0x02u) != 0u) {
+                        for (int32_t dq = -k2; dq <= k2; ++dq) {
+                            const int32_t dr_lo = std::max(-k2, -k2 - dq);
+                            const int32_t dr_hi = std::min(k2, k2 - dq);
+                            const int32_t q = bq + dq;
+                            const size_t col_off = static_cast<size_t>(q - q_base);
+                            for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
+                                const int32_t r = br + dr;
+                                const size_t idx = static_cast<size_t>(r - r_base) * stride_q + col_off;
+                                const uint8_t cur = dense_hex_grid[idx];
+                                if ((cur & 0x02u) != 0u) {
+                                    continue;
+                                }
+                                const double ddx = dx_col * (static_cast<double>(dq) + 0.5 * static_cast<double>(dr));
+                                const double ddy = row_step_y * static_cast<double>(dr);
+                                const double d2 = ddx * ddx + ddy * ddy;
+                                if (d2 > r2_sq) {
+                                    continue;
+                                }
+                                if (b1_m > 0.0 && d2 <= r1_sq) {
+                                    dense_hex_grid[idx] = static_cast<uint8_t>(cur | 0x06u);
+                                    amph_collar_qs.push_back(q);
+                                    amph_collar_rs.push_back(r);
+                                } else if ((cur & 0x04u) == 0u) {
+                                    dense_hex_grid[idx] = static_cast<uint8_t>(cur | 0x04u);
+                                    amph_h2_extra_qs.push_back(q);
+                                    amph_h2_extra_rs.push_back(r);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Exact multi-source Euclidean relaxation BFS on hex lattice (O(grid_sz), no ring cap).
+                    std::vector<double> b0_r1_sq(b0_count, 0.0);
+                    std::vector<double> b0_r2_sq(b0_count, 0.0);
+                    for (size_t i = 0u; i < b0_count; ++i) {
+                        const double by_m = row_step_y * static_cast<double>(amph_b0_rs[i]);
+                        const double lat_b = std::clamp(merc_m_to_lat(by_m), -82.0, 82.0);
+                        const double cos_b = std::cos(lat_b * kDegToRad);
+                        const double r1_merc = compute_dilate_merc(b1_m, cos_b);
+                        const double r2_merc = compute_dilate_merc(b2_m, cos_b);
+                        b0_r1_sq[i] = r1_merc * r1_merc;
+                        b0_r2_sq[i] = r2_merc * r2_merc;
+                    }
+
+                    std::vector<float> best_norm_r2(grid_sz, std::numeric_limits<float>::infinity());
+                    for (size_t i = 0u; i < h0_count; ++i) {
+                        const size_t idx =
+                            static_cast<size_t>(sharp_hex_rs[i] - r_base) * stride_q +
+                            static_cast<size_t>(sharp_hex_qs[i] - q_base);
+                        best_norm_r2[idx] = 0.0f;
+                    }
+
+                    struct BfsNode {
+                        int32_t q;
+                        int32_t r;
+                        uint32_t src_idx;
+                    };
+                    std::vector<BfsNode> bfs_queue;
+                    bfs_queue.reserve(std::min<size_t>(grid_sz, b0_count * 16u + 64u));
+                    for (size_t i = 0u; i < b0_count; ++i) {
+                        bfs_queue.push_back(BfsNode{amph_b0_qs[i], amph_b0_rs[i], static_cast<uint32_t>(i)});
+                    }
+
+                    const int32_t q_min_in = q_base + 1;
+                    const int32_t q_max_in = q_base + static_cast<int32_t>(span_q) - 2;
+                    const int32_t r_min_in = r_base + 1;
+                    const int32_t r_max_in = r_base + static_cast<int32_t>(span_r) - 2;
+                    size_t q_head = 0u;
+                    while (q_head < bfs_queue.size()) {
+                        const BfsNode node = bfs_queue[q_head++];
+                        const uint32_t si = node.src_idx;
+                        const int32_t bq = amph_b0_qs[si];
+                        const int32_t br = amph_b0_rs[si];
+                        const double r1_sq = b0_r1_sq[si];
+                        const double r2_sq = b0_r2_sq[si];
+                        const double inv_r2_sq = (r2_sq > 0.0) ? (1.0 / r2_sq) : 0.0;
+                        for (int e = 0; e < 6; ++e) {
+                            const int32_t nq = node.q + kHexNbDq[e];
+                            const int32_t nr = node.r + kHexNbDr[e];
+                            if (nq < q_min_in || nq > q_max_in || nr < r_min_in || nr > r_max_in) {
                                 continue;
                             }
+                            const size_t nb_idx =
+                                static_cast<size_t>(nr - r_base) * stride_q +
+                                static_cast<size_t>(nq - q_base);
+                            const int32_t dq = nq - bq;
+                            const int32_t dr = nr - br;
                             const double ddx = dx_col * (static_cast<double>(dq) + 0.5 * static_cast<double>(dr));
                             const double ddy = row_step_y * static_cast<double>(dr);
                             const double d2 = ddx * ddx + ddy * ddy;
                             if (d2 > r2_sq) {
                                 continue;
                             }
-                            if (b1_m > 0.0 && d2 <= r1_sq) {
-                                dense_hex_grid[idx] = static_cast<uint8_t>(cur | 0x06u);
-                                amph_collar_qs.push_back(q);
-                                amph_collar_rs.push_back(r);
-                            } else if ((cur & 0x04u) == 0u) {
-                                dense_hex_grid[idx] = static_cast<uint8_t>(cur | 0x04u);
-                                amph_h2_extra_qs.push_back(q);
-                                amph_h2_extra_rs.push_back(r);
+                            const float norm_r2 = static_cast<float>(d2 * inv_r2_sq);
+                            if (norm_r2 + 1e-6f < best_norm_r2[nb_idx]) {
+                                best_norm_r2[nb_idx] = norm_r2;
+                                const uint8_t cur = dense_hex_grid[nb_idx];
+                                if (b1_m > 0.0 && d2 <= r1_sq) {
+                                    if ((cur & 0x02u) == 0u) {
+                                        dense_hex_grid[nb_idx] = static_cast<uint8_t>(cur | 0x06u);
+                                        amph_collar_qs.push_back(nq);
+                                        amph_collar_rs.push_back(nr);
+                                    }
+                                } else if ((cur & 0x04u) == 0u) {
+                                    dense_hex_grid[nb_idx] = static_cast<uint8_t>(cur | 0x04u);
+                                    amph_h2_extra_qs.push_back(nq);
+                                    amph_h2_extra_rs.push_back(nr);
+                                }
+                                bfs_queue.push_back(BfsNode{nq, nr, si});
                             }
                         }
                     }
@@ -2398,13 +2486,13 @@ struct tv_fog_union_t {
                     const double by_m = row_step_y * static_cast<double>(br);
                     const double lat_b = std::clamp(merc_m_to_lat(by_m), -82.0, 82.0);
                     const double cos_b = std::cos(lat_b * kDegToRad);
-                    const double r1_merc = (b1_m > 0.0) ? (b1_m / cos_b + 0.80 * dx_col) : 0.0;
-                    const double r2_merc = (b2_m > 0.0) ? (b2_m / cos_b + 0.80 * dx_col) : 0.0;
+                    const double r1_merc = compute_dilate_merc(b1_m, cos_b);
+                    const double r2_merc = compute_dilate_merc(b2_m, cos_b);
                     const double r1_sq = r1_merc * r1_merc;
                     const double r2_sq = r2_merc * r2_merc;
-                    const int32_t k2 = std::min(
-                        k_dilate_max,
-                        std::max<int32_t>(1, static_cast<int32_t>(std::ceil((r2_merc + hex_radius) * inv_row_step)))
+                    const int32_t k2 = std::max<int32_t>(
+                        1,
+                        static_cast<int32_t>(std::ceil((r2_merc + hex_radius) * inv_row_step))
                     );
                     for (int32_t dq = -k2; dq <= k2; ++dq) {
                         const int32_t dr_lo = std::max(-k2, -k2 - dq);
