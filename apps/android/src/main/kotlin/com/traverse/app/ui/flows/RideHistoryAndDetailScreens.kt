@@ -2307,16 +2307,24 @@ internal fun RideDetailLiveMapLibreView(
         }
         // INVARIANT (R2-01): Keep solid fog mask + cloud layers visible with 0 holes until off-main-thread union is ready;
         // hide only facet/frontier/mist accent layers until computed.
-        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)
-            ?.setGeoJson(SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY))
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+        val emptyMaskFc = SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY)
+        val emptyFeaturesFc = FeatureCollection.fromFeatures(emptyList())
+        val cloudVis = if (isSunlightHud) "none" else "visible"
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(emptyMaskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID)?.setGeoJson(emptyFeaturesFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID)?.setGeoJson(emptyMaskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID)?.setGeoJson(emptyMaskFc)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)
             ?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_COLLAR_ID)
+            ?.setProperties(PropertyFactory.visibility(cloudVis))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)
-            ?.setProperties(PropertyFactory.visibility("visible"))
+            ?.setProperties(PropertyFactory.visibility(cloudVis))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)
-            ?.setProperties(PropertyFactory.visibility("visible"))
+            ?.setProperties(PropertyFactory.visibility(cloudVis))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)
-            ?.setProperties(PropertyFactory.visibility("visible"))
+            ?.setProperties(PropertyFactory.visibility(cloudVis))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)
             ?.setProperties(PropertyFactory.visibility("none"))
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)
@@ -2327,7 +2335,6 @@ internal fun RideDetailLiveMapLibreView(
             ?.setProperties(PropertyFactory.visibility("none"))
         val source = GeoJsonSource(RideDetailTrackGeoJsonBuilder.SOURCE_ID, trackGeoJson)
         loaded.addSource(source)
-        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
         val xrayOpacity = Cartography35Assets.resolveRouteXrayOpacity(theme)
         // INVARIANT: Canonical 3D Z-Order — Pass-1 solid cased track strictly below buildings-3d; Pass-2 translucent X-ray above place-city & below pins/scrub.
         val casingLayer = LineLayer(
@@ -2478,17 +2485,22 @@ internal fun RideDetailLiveMapLibreView(
             }
         }
         val accentVisProp = PropertyFactory.visibility(if (fogResult != null) "visible" else "none")
+        val cloudVisProp = PropertyFactory.visibility(if (theme.mode == TvThemeMode.SunlightHud) "none" else "visible")
         val emptyFc = FeatureCollection.fromFeatures(emptyList())
         val maskFc = fogResult?.first ?: SparseFogUnionBuilder.buildMaskFeatureCollection(FogUnionGeometry.EMPTY)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID)?.setGeoJson(emptyFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID)?.setGeoJson(maskFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)
             ?.setGeoJson(fogResult?.second ?: emptyFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)
             ?.setGeoJson(fogResult?.third ?: emptyFc)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(PropertyFactory.visibility("visible"))
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)?.setProperties(PropertyFactory.visibility("visible"))
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(PropertyFactory.visibility("visible"))
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_COLLAR_ID)?.setProperties(cloudVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(cloudVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)?.setProperties(cloudVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(cloudVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(accentVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(accentVisProp)

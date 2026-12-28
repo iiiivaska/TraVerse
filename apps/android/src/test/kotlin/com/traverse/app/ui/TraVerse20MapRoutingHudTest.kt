@@ -601,6 +601,7 @@ class TraVerse20MapRoutingHudTest {
                 regionalPackBBox = bbox,
                 theme = theme,
                 relief = false,
+                initialPitchDeg = 50.0,
             )
             renderedStyles += styleJson
             for (legacyHex in legacyForbiddenHexes) {
@@ -638,9 +639,7 @@ class TraVerse20MapRoutingHudTest {
                 "landcover-wood",
                 "forest-outline",
                 "park-stipple",
-                "dem-terraces-3d",
                 "dem-contours-line",
-                "dem-contours-label",
                 "waterways",
                 "waterways-tunnel",
                 "water",
@@ -676,6 +675,7 @@ class TraVerse20MapRoutingHudTest {
                 "live-session-track",
                 "fog-union-hex-facets",
                 "buildings-3d",
+                "dem-contours-label",
                 "water-name-line",
                 "water-name-point",
                 "park-label",
@@ -684,6 +684,7 @@ class TraVerse20MapRoutingHudTest {
                 "road-label-secondary",
                 "road-label-primary",
                 "fog-union-mask",
+                "fog-cloud-collar",
                 "fog-cloud-macro",
                 "fog-cloud-crown",
                 "fog-cloud-micro",
@@ -781,11 +782,11 @@ class TraVerse20MapRoutingHudTest {
             assertEquals(minOf(theme.mapFog.roadServiceAlpha, 0.72f).toDouble(), roadServiceOpacity, 0.001)
 
             val b3d = byId["buildings-3d"]!!
-            assertEquals(14.2, b3d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(13.8, b3d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             assertTrue(b3d["filter"]!!.toString().contains("hide_3d"), "buildings-3d must filter out hide_3d == true")
             assertEquals(true, b3d["paint"]!!.jsonObject["fill-extrusion-vertical-gradient"]!!.jsonPrimitive.booleanOrNull)
             assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-base"]!!.toString().contains("render_min_height"))
-            assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-height"]!!.toString().contains("180"))
+            assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-height"]!!.toString().contains("54.0000"))
             val b3dColorExpr = b3d["paint"]!!.jsonObject["fill-extrusion-color"]!!.toString()
             assertTrue(b3dColorExpr.contains(theme.mapFog.buildingLowHex))
             assertTrue(b3dColorExpr.contains(theme.mapFog.buildingMidHex))

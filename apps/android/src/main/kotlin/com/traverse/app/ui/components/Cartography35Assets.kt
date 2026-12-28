@@ -20,6 +20,7 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -31,6 +32,7 @@ import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -71,6 +73,13 @@ internal data class DemReliefV2PackAssets(
         "DemReliefV2PackAssets(w=${hillshadeBitmap.width}, h=${hillshadeBitmap.height})"
 }
 
+internal data class CloudDeckOpacities(
+    val macroOpacity: Float,
+    val crownOpacity: Float,
+    val microMaxOpacity: Float,
+    val collarOpacity: Float,
+)
+
 internal object Cartography35Assets {
     const val IMAGE_FOG_GROUND_SHADOW_704: String = "fog-ground-shadow-704"
     const val IMAGE_FOG_CLOUD_MACRO_512: String = "fog-cloud-macro-512"
@@ -78,6 +87,7 @@ internal object Cartography35Assets {
     const val IMAGE_FOG_CLOUD_MICRO_256: String = "fog-cloud-micro-256"
     const val IMAGE_BOTANICAL_STIPPLE_64: String = "botanical-stipple-64"
 
+    const val LAYER_FOG_CLOUD_COLLAR_ID: String = "fog-cloud-collar"
     const val LAYER_FOG_CLOUD_MACRO_ID: String = "fog-cloud-macro"
     const val LAYER_FOG_CLOUD_CROWN_ID: String = "fog-cloud-crown"
     const val LAYER_FOG_CLOUD_MICRO_ID: String = "fog-cloud-micro"
@@ -103,16 +113,37 @@ internal object Cartography35Assets {
     const val CLOUD_MICRO_SEED: Int = 0x54563336
     const val BOTANICAL_STIPPLE_SEED: Int = 0x54563337
 
-    const val ALTITUDE_ZOOM_CURVE_EXPONENT: Double = 1.75
     const val ALTITUDE_BASE_RATIO: Double = 0.996
-    const val CROWN_THICKNESS_FRACTION: Double = 0.52
-    val ALTITUDE_ZOOM_SCALES: List<Pair<Int, Double>> = listOf(
-        9 to 13.5,
-        11 to 3.8,
-        13 to 1.0,
-        15 to 0.30,
-        17 to 0.11,
+    const val CROWN_THICKNESS_FRACTION: Double = 0.50
+    const val CLOUD_2D_FLOOR_MACRO_M: Double = 0.5
+    const val CLOUD_2D_FLOOR_CROWN_M: Double = 1.0
+    const val CLOUD_2D_FLOOR_MICRO_M: Double = 1.5
+    const val PITCH_RAMP_START_DEG: Double = 4.0
+    const val PITCH_RAMP_SPAN_DEG: Double = 26.0
+    const val PITCH_QUANTIZATION_DEG: Double = 1.0
+    const val BUILDING_SOFT_CAP_REFERENCE_MAX_M: Double = 54.0
+    const val BUILDINGS_3D_MIN_ZOOM: Double = 13.8
+
+    val ALTITUDE_ZOOM_SCALES: List<Pair<Double, Double>> = listOf(
+        9.0 to 6.20,
+        11.0 to 2.40,
+        12.5 to 1.35,
+        14.0 to 1.00,
+        17.0 to 1.00,
+        18.5 to 0.50,
+        20.0 to 0.25,
     )
+
+    val HIGH_ZOOM_TAPER_STOPS: List<Pair<Double, Double>> = listOf(
+        17.0 to 1.00,
+        18.5 to 0.50,
+        20.0 to 0.25,
+    )
+
+    const val RELIEF_PEEK_MACRO_MULTIPLIER: Float = 0.48f
+    const val RELIEF_PEEK_CROWN_MULTIPLIER: Float = 0.40f
+    const val RELIEF_PEEK_MICRO_MULTIPLIER: Float = 0.45f
+    const val RELIEF_PEEK_COLLAR_MULTIPLIER: Float = 0.48f
 
     const val MAX_3D_CAMERA_PITCH_DEG: Double = 55.0
     const val TARGET_3D_CAMERA_PITCH_DEG: Double = 50.0
@@ -120,13 +151,26 @@ internal object Cartography35Assets {
     const val HORIZON_MIST_SPAN_TILT_DEG: Float = 25.0f
     const val PATTERN_PINNED_DENSITY_DPI: Int = DisplayMetrics.DENSITY_XHIGH
 
-    private const val DEM_MAX_DIMENSION_PX: Int = 768
-    private const val DEM_MINOR_STEP_M: Int = 10
-    private const val DEM_MAJOR_STEP_M: Int = 20
-    private const val DEM_TERRACE_BANDS: Int = 6
+    const val DEM_CACHE_VERSION: String = "v3"
+    const val DEM_MAX_DIMENSION_PX: Int = 1024
+    const val DEM_TERRACE_BANDS: Int = 0
+    const val DEM_RASTER_OPACITY: Float = 0.94f
+    const val DEM_HILLSHADE_MIN_ZOOM: Float = 7.0f
+    const val DEM_CONTOURS_LINE_MIN_ZOOM: Double = 10.5
+    const val DEM_CONTOURS_LABEL_MIN_ZOOM: Double = 11.5
+    const val DEM_CONTOURS_MINOR_WIDTH: Double = 0.95
+    const val DEM_CONTOURS_MAJOR_WIDTH: Double = 1.75
+    const val DEM_CONTOURS_LABEL_SPACING: Int = 220
+    const val DEM_CONTOURS_LABEL_SIZE: Double = 11.0
+    const val DEM_CONTOURS_LABEL_HALO_WIDTH: Double = 1.8
+    const val DEM_CONTOURS_LABEL_PADDING: Int = 6
+    const val DEM_CONTOURS_LABEL_OPACITY: Float = 0.92f
+    const val DEM_CROSSFADE_MS: Long = 240L
+
     private const val DEM_TERRACE_MAX_DIM_PX: Int = 512
     private const val DEM_TERRACE_STEP_HEIGHT_M: Float = 1.6f
     private const val DEM_MIN_ELEVATION_STEP_M: Float = 8.0f
+    private const val DEM_ELEVATION_VOID: Short = Short.MIN_VALUE
 
     private const val EMPTY_FEATURE_COLLECTION_JSON: String =
         """{"type":"FeatureCollection","features":[]}"""
@@ -196,13 +240,335 @@ internal object Cartography35Assets {
         return sb.toString()
     }
 
-    fun buildExtrusionAltitudeExpressionJson(z13HeightMeters: Double, ratio: Double = 1.0): String {
-        val clamped = z13HeightMeters.coerceAtLeast(0.0)
-        if (clamped <= 0.0 || ratio <= 0.0) return "0.0"
-        val stops = ALTITUDE_ZOOM_SCALES.joinToString(",") { (zoom, scale) ->
-            "$zoom,${String.format(Locale.US, "%.4f", clamped * scale * ratio)}"
+    fun quantizePitchDeg(tiltDeg: Double): Int {
+        if (!tiltDeg.isFinite()) return 0
+        return tiltDeg.coerceIn(0.0, MAX_3D_CAMERA_PITCH_DEG).roundToInt()
+    }
+
+    fun computePitchElevationFactor(tiltDeg: Double): Double {
+        if (!tiltDeg.isFinite()) return 0.0
+        return ((tiltDeg - PITCH_RAMP_START_DEG) / PITCH_RAMP_SPAN_DEG).coerceIn(0.0, 1.0)
+    }
+
+    fun computeHighZoomTaperFactor(zoom: Double): Double {
+        if (!zoom.isFinite()) return 1.0
+        return interpolateLinearStops(HIGH_ZOOM_TAPER_STOPS, zoom)
+    }
+
+    fun computeAltitudeZoomScale(zoom: Double): Double {
+        if (!zoom.isFinite()) return 1.0
+        return interpolateLinearStops(ALTITUDE_ZOOM_SCALES, zoom)
+    }
+
+    fun computeSoftCappedBuildingHeightMeters(
+        rawHeightM: Double,
+        maxHeightM: Double = BUILDING_SOFT_CAP_REFERENCE_MAX_M,
+    ): Double {
+        if (!rawHeightM.isFinite() || !maxHeightM.isFinite() || maxHeightM <= 0.0) return 0.0
+        val clamped = rawHeightM.coerceAtLeast(0.0)
+        val scale = maxHeightM / BUILDING_SOFT_CAP_REFERENCE_MAX_M
+        val stops = listOf(
+            0.0 to 0.0,
+            24.0 to 24.0 * scale,
+            45.0 to 36.0 * scale,
+            80.0 to 46.0 * scale,
+            150.0 to 52.0 * scale,
+            300.0 to maxHeightM,
+        )
+        return interpolateLinearStops(stops, clamped)
+    }
+
+    fun computeBuildingExtrusionMeters(
+        rawHeightM: Double,
+        zoom: Double,
+        pitchDeg: Double,
+        maxHeightM: Double = BUILDING_SOFT_CAP_REFERENCE_MAX_M,
+    ): Double = computeSoftCappedBuildingHeightMeters(rawHeightM, maxHeightM) *
+        computeHighZoomTaperFactor(zoom) *
+        computePitchElevationFactor(pitchDeg)
+
+    fun buildBuildingSoftExtrusionExpressionJson(
+        propertyName: String,
+        fallbackMeters: Double,
+        pitchDeg: Double,
+        maxHeightM: Double = BUILDING_SOFT_CAP_REFERENCE_MAX_M,
+    ): String {
+        val p = computePitchElevationFactor(pitchDeg)
+        if (p <= 0.0 || !maxHeightM.isFinite() || maxHeightM <= 0.0) return "0.0"
+        val scale = maxHeightM / BUILDING_SOFT_CAP_REFERENCE_MAX_M
+        val y24 = formatMeters(24.0 * scale)
+        val y45 = formatMeters(36.0 * scale)
+        val y80 = formatMeters(46.0 * scale)
+        val y150 = formatMeters(52.0 * scale)
+        val y300 = formatMeters(maxHeightM)
+        val fallbackStr = formatMeters(fallbackMeters.coerceAtLeast(0.0))
+        val softExpr =
+            """["interpolate",["linear"],["coalesce",["get","$propertyName"],$fallbackStr],0,0,24,$y24,45,$y45,80,$y80,150,$y150,300,$y300]"""
+        val stops = HIGH_ZOOM_TAPER_STOPS.joinToString(",") { (zoom, taper) ->
+            val factor = p * taper
+            val valueExpr = if (factor >= 0.99995) {
+                softExpr
+            } else {
+                """["*",${formatMeters(factor)},$softExpr]"""
+            }
+            "${formatZoomStop(zoom)},$valueExpr"
         }
-        return """["interpolate",["exponential",$ALTITUDE_ZOOM_CURVE_EXPONENT],["zoom"],$stops]"""
+        return """["interpolate",["linear"],["zoom"],$stops]"""
+    }
+
+    fun computeCloudDeckElevationMeters(
+        z2dFloorM: Double,
+        z3dPlateauM: Double,
+        zoom: Double,
+        pitchDeg: Double,
+        isSunlightHud: Boolean = false,
+    ): Double {
+        if (isSunlightHud || !z3dPlateauM.isFinite() || z3dPlateauM <= 0.0) return 0.0
+        val p = computePitchElevationFactor(pitchDeg)
+        val scale = computeAltitudeZoomScale(zoom)
+        return z2dFloorM + (z3dPlateauM * scale - z2dFloorM) * p
+    }
+
+    fun buildPitchCoupledCloudAltitudeExpressionJson(
+        z2dFloorM: Double,
+        z3dPlateauM: Double,
+        pitchDeg: Double,
+        ratio: Double = 1.0,
+    ): String {
+        val clamped3d = z3dPlateauM.coerceAtLeast(0.0)
+        if (clamped3d <= 0.0 || ratio <= 0.0) return "0.0"
+        val p = computePitchElevationFactor(pitchDeg)
+        val stops = ALTITUDE_ZOOM_SCALES.joinToString(",") { (zoom, scale) ->
+            val meters = (z2dFloorM + (clamped3d * scale - z2dFloorM) * p) * ratio
+            "${formatZoomStop(zoom)},${formatMeters(meters.coerceAtLeast(0.0))}"
+        }
+        return """["interpolate",["linear"],["zoom"],$stops]"""
+    }
+
+    fun computeCollarOpacity(
+        theme: TvTheme,
+        pitchDeg: Double,
+        reliefActive: Boolean,
+    ): Float {
+        if (theme.mode == TvThemeMode.SunlightHud) return 0f
+        val macroAlpha = theme.mapFog.fogCloudMacroAlpha.coerceIn(0f, 1f)
+        if (macroAlpha <= 0f) return 0f
+        val p = computePitchElevationFactor(pitchDeg)
+        val ratio3d = theme.mapFog.cloudCollar3dOpacityRatio.coerceIn(0f, 1f).toDouble()
+        val pitchScale = 1.0 - (1.0 - ratio3d) * p
+        val reliefScale = if (reliefActive) RELIEF_PEEK_COLLAR_MULTIPLIER else 1.0f
+        return (macroAlpha * pitchScale.toFloat() * reliefScale).coerceIn(0f, 1f)
+    }
+
+    fun computeCloudDeckOpacities(
+        theme: TvTheme,
+        pitchDeg: Double,
+        reliefActive: Boolean,
+    ): CloudDeckOpacities {
+        if (theme.mode == TvThemeMode.SunlightHud) {
+            return CloudDeckOpacities(0f, 0f, 0f, 0f)
+        }
+        val m = theme.mapFog
+        val tuning = resolveCloudTuning(theme)
+        val use3DClouds = tuning.parallaxLayers >= 2 && tuning.deckBaseHeightM > 0f
+        val useCrownDeck = use3DClouds && tuning.parallaxLayers >= 3 && m.cloudCrownOpacity > 0f
+        val effectiveRelief = reliefActive
+        val macroMul = if (effectiveRelief) RELIEF_PEEK_MACRO_MULTIPLIER else 1.0f
+        val crownMul = if (effectiveRelief) RELIEF_PEEK_CROWN_MULTIPLIER else 1.0f
+        val microMul = if (effectiveRelief) RELIEF_PEEK_MICRO_MULTIPLIER else 1.0f
+
+        val macroOp = (m.fogCloudMacroAlpha.coerceIn(0f, 1f) * macroMul).coerceIn(0f, 1f)
+        val crownOp = if (useCrownDeck) {
+            (m.cloudCrownOpacity.coerceIn(0f, 1f) * crownMul).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val microOp = if (tuning.parallaxLayers >= 2 && m.fogCloudWispAlpha > 0f) {
+            (m.fogCloudWispAlpha.coerceIn(0f, 1f) * microMul).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val collarOp = computeCollarOpacity(theme, pitchDeg, effectiveRelief)
+        return CloudDeckOpacities(
+            macroOpacity = macroOp,
+            crownOpacity = crownOp,
+            microMaxOpacity = microOp,
+            collarOpacity = collarOp,
+        )
+    }
+
+    fun buildCloudMicroOpacityExpressionJson(microMaxOpacity: Float): String {
+        val clamped = microMaxOpacity.coerceIn(0f, 1f)
+        if (clamped <= 0f) return "0.0"
+        return """["interpolate",["linear"],["zoom"],8.5,0.0,10.0,${formatMeters(clamped.toDouble())}]"""
+    }
+
+    fun syncPitchCoupled3DElevation(
+        style: Style,
+        pitchDeg: Double,
+        theme: TvTheme,
+        reliefActive: Boolean,
+        animateOpacityTransition: Boolean = false,
+    ) {
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+        val m = theme.mapFog
+        val maxBldgH = m.buildingMaxHeightM.toDouble()
+        val bldgHeightExpr = buildBuildingSoftExtrusionExpressionJson(
+            propertyName = "render_height",
+            fallbackMeters = 6.0,
+            pitchDeg = pitchDeg,
+            maxHeightM = maxBldgH,
+        )
+        val bldgBaseExpr = buildBuildingSoftExtrusionExpressionJson(
+            propertyName = "render_min_height",
+            fallbackMeters = 0.0,
+            pitchDeg = pitchDeg,
+            maxHeightM = maxBldgH,
+        )
+        (style.getLayer("buildings-3d") as? FillExtrusionLayer)?.setProperties(
+            if (bldgHeightExpr == "0.0") {
+                PropertyFactory.fillExtrusionHeight(0f)
+            } else {
+                PropertyFactory.fillExtrusionHeight(Expression.raw(bldgHeightExpr))
+            },
+            if (bldgBaseExpr == "0.0") {
+                PropertyFactory.fillExtrusionBase(0f)
+            } else {
+                PropertyFactory.fillExtrusionBase(Expression.raw(bldgBaseExpr))
+            },
+        )
+
+        val opacityTransition = TransitionOptions(
+            if (animateOpacityTransition) DEM_CROSSFADE_MS else 0L,
+            0L,
+        )
+        val opacities = computeCloudDeckOpacities(theme, pitchDeg, reliefActive)
+
+        (style.getLayer(LAYER_FOG_CLOUD_COLLAR_ID) as? FillLayer)?.apply {
+            setFillOpacityTransition(opacityTransition)
+            if (isSunlightHud) {
+                setProperties(
+                    PropertyFactory.visibility(Property.NONE),
+                    PropertyFactory.fillOpacity(0f),
+                )
+            } else {
+                setProperties(PropertyFactory.fillOpacity(opacities.collarOpacity))
+            }
+        }
+
+        val tuning = resolveCloudTuning(theme)
+        val use3DClouds = !isSunlightHud && tuning.parallaxLayers >= 2 && tuning.deckBaseHeightM > 0f
+        val useCrownDeck = use3DClouds && tuning.parallaxLayers >= 3 && m.cloudCrownOpacity > 0f
+        val macro3dM = if (use3DClouds) tuning.deckBaseHeightM.toDouble() else 0.0
+        val crown3dM = if (useCrownDeck) {
+            tuning.deckBaseHeightM.toDouble() + CROWN_THICKNESS_FRACTION * tuning.deckThicknessM.toDouble()
+        } else {
+            0.0
+        }
+        val micro3dM = if (use3DClouds) {
+            tuning.deckBaseHeightM.toDouble() + tuning.deckThicknessM.toDouble()
+        } else {
+            0.0
+        }
+
+        fun updateCloudDeck(
+            layerId: String,
+            z2dFloorM: Double,
+            z3dPlateauM: Double,
+            opacityProp: org.maplibre.android.style.layers.PropertyValue<*>,
+        ) {
+            val layer = style.getLayer(layerId) as? FillExtrusionLayer ?: return
+            if (animateOpacityTransition || isSunlightHud) {
+                layer.setFillExtrusionOpacityTransition(opacityTransition)
+            }
+            if (isSunlightHud || z3dPlateauM <= 0.0) {
+                layer.setProperties(
+                    PropertyFactory.visibility(Property.NONE),
+                    PropertyFactory.fillExtrusionHeight(0f),
+                    PropertyFactory.fillExtrusionBase(0f),
+                    PropertyFactory.fillExtrusionOpacity(0f),
+                )
+                return
+            }
+            val hExpr = buildPitchCoupledCloudAltitudeExpressionJson(z2dFloorM, z3dPlateauM, pitchDeg, 1.0)
+            val bExpr = buildPitchCoupledCloudAltitudeExpressionJson(z2dFloorM, z3dPlateauM, pitchDeg, ALTITUDE_BASE_RATIO)
+            if (animateOpacityTransition) {
+                layer.setProperties(
+                    PropertyFactory.fillExtrusionHeight(Expression.raw(hExpr)),
+                    PropertyFactory.fillExtrusionBase(Expression.raw(bExpr)),
+                    opacityProp,
+                )
+            } else {
+                layer.setProperties(
+                    PropertyFactory.fillExtrusionHeight(Expression.raw(hExpr)),
+                    PropertyFactory.fillExtrusionBase(Expression.raw(bExpr)),
+                )
+            }
+        }
+
+        updateCloudDeck(
+            layerId = LAYER_FOG_CLOUD_MACRO_ID,
+            z2dFloorM = CLOUD_2D_FLOOR_MACRO_M,
+            z3dPlateauM = macro3dM,
+            opacityProp = PropertyFactory.fillExtrusionOpacity(opacities.macroOpacity),
+        )
+        updateCloudDeck(
+            layerId = LAYER_FOG_CLOUD_CROWN_ID,
+            z2dFloorM = CLOUD_2D_FLOOR_CROWN_M,
+            z3dPlateauM = crown3dM,
+            opacityProp = PropertyFactory.fillExtrusionOpacity(opacities.crownOpacity),
+        )
+        val microOpExpr = buildCloudMicroOpacityExpressionJson(opacities.microMaxOpacity)
+        updateCloudDeck(
+            layerId = LAYER_FOG_CLOUD_MICRO_ID,
+            z2dFloorM = CLOUD_2D_FLOOR_MICRO_M,
+            z3dPlateauM = micro3dM,
+            opacityProp = if (microOpExpr == "0.0") {
+                PropertyFactory.fillExtrusionOpacity(0f)
+            } else {
+                PropertyFactory.fillExtrusionOpacity(Expression.raw(microOpExpr))
+            },
+        )
+    }
+
+    fun resolveDemContourOpacities(theme: TvTheme): Pair<Double, Double> = when (resolveThemePaletteOrdinal(theme)) {
+        3 -> 0.0 to 0.0
+        1 -> 0.42 to 0.82
+        2 -> 0.38 to 0.75
+        else -> 0.38 to 0.78
+    }
+
+    fun buildDemContourOpacityExpressionJson(theme: TvTheme): String {
+        val (minor, major) = resolveDemContourOpacities(theme)
+        if (minor <= 0.0 && major <= 0.0) return "0.0"
+        return """["case",["==",["get","major"],1],${formatMeters(major)},${formatMeters(minor)}]"""
+    }
+
+    // Matches C++20 fog_dem.cpp resolve_contour_steps thresholds (P95-P05 relief span):
+    // rolling cities (<220m) -> 10/20m, foothills (220..650m) -> 20/100m, mountains (>=650m) -> 50/200m.
+    fun resolveAdaptiveDemContourSteps(sampleElevationsMeters: ShortArray): Pair<Int, Int> {
+        if (sampleElevationsMeters.size < 2) return 10 to 20
+        val stride = maxOf(1, sampleElevationsMeters.size / 65_536)
+        val valid = IntArray((sampleElevationsMeters.size + stride - 1) / stride)
+        var count = 0
+        var i = 0
+        while (i < sampleElevationsMeters.size) {
+            val z = sampleElevationsMeters[i]
+            if (z != DEM_ELEVATION_VOID) {
+                valid[count++] = z.toInt()
+            }
+            i += stride
+        }
+        if (count < 2) return 10 to 20
+        valid.sort(0, count)
+        val idx05 = ((count - 1).toLong() * 5L / 100L).toInt()
+        val idx95 = ((count - 1).toLong() * 95L / 100L).toInt()
+        val reliefSpan = (valid[idx95] - valid[idx05]).coerceAtLeast(0)
+        return when {
+            reliefSpan >= 650 -> 50 to 200
+            reliefSpan >= 220 -> 20 to 100
+            else -> 10 to 20
+        }
     }
 
     fun resolveThemePaletteOrdinal(theme: TvTheme): Int = when {
@@ -396,6 +762,23 @@ internal object Cartography35Assets {
         return builder
     }
 
+    internal fun purgeLegacyDemV2CacheFiles(packDir: File): Int {
+        if (!packDir.isDirectory) return 0
+        var removed = 0
+        val legacyFiles = packDir.listFiles { _, name ->
+            name == "dem_terraces_v2.geojson" ||
+                name == "dem_contours_v2.geojson" ||
+                name == "dem_bounds_v2.meta" ||
+                (name.startsWith("dem_relief_v2_") && name.endsWith(".png"))
+        }.orEmpty()
+        for (file in legacyFiles) {
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                removed++
+            }
+        }
+        return removed
+    }
+
     suspend fun loadOrBuildDemReliefV2(
         packDir: File,
         packId: String,
@@ -410,7 +793,7 @@ internal object Cartography35Assets {
         val mutex = demPackMutexes.computeIfAbsent(packKey) { Mutex() }
         return mutex.withLock {
             withContext(dispatcher) {
-                loadOrBuildDemReliefV2Locked(
+                loadOrBuildDemReliefV3Locked(
                     packDir = packDir,
                     packId = packId,
                     theme = theme,
@@ -422,7 +805,7 @@ internal object Cartography35Assets {
         }
     }
 
-    private fun loadOrBuildDemReliefV2Locked(
+    private fun loadOrBuildDemReliefV3Locked(
         packDir: File,
         packId: String,
         theme: TvTheme,
@@ -430,18 +813,20 @@ internal object Cartography35Assets {
         recordingBridge: NativeRecordingBridge,
         fogBridge: NativeFogPrepBridge,
     ): DemReliefV2PackAssets? {
+        // Purge stale v2 invisible rasters/terraces so upgraded devices never read pre-v3 cache files.
+        purgeLegacyDemV2CacheFiles(packDir)
+
         val hexIndexFile = File(packDir, RegionPackDemProvider.HEX_INDEX_FILENAME)
         if (!hexIndexFile.isFile || hexIndexFile.length() <= 0L) return null
 
         val presetKey = resolvePresetCacheKey(theme)
         val hexSize = hexIndexFile.length()
         val hexMtime = hexIndexFile.lastModified()
-        val pngFile = File(packDir, "dem_relief_v2_$presetKey.png")
-        val terracesFile = File(packDir, "dem_terraces_v2.geojson")
-        val contoursFile = File(packDir, "dem_contours_v2.geojson")
-        val metaFile = File(packDir, "dem_bounds_v2.meta")
+        val pngFile = File(packDir, "dem_relief_${DEM_CACHE_VERSION}_$presetKey.png")
+        val contoursFile = File(packDir, "dem_contours_$DEM_CACHE_VERSION.geojson")
+        val metaFile = File(packDir, "dem_bounds_$DEM_CACHE_VERSION.meta")
 
-        readCachedDemRelief(pngFile, terracesFile, contoursFile, metaFile, hexSize, hexMtime)?.let {
+        readCachedDemReliefV3(pngFile, contoursFile, metaFile, hexSize, hexMtime)?.let {
             return it
         }
 
@@ -449,14 +834,15 @@ internal object Cartography35Assets {
             ?: RegionPackDemProvider(packDir, recordingBridge).extractDemSamplesFromPackDir(packDir)
             ?: return null
 
+        val (adaptiveMinorM, adaptiveMajorM) = resolveAdaptiveDemContourSteps(samples.sampleElevationsMeters)
         val options = NativeDemReliefV2Options(
             minLat = samples.minLat,
             maxLat = samples.maxLat,
             minLon = samples.minLon,
             maxLon = samples.maxLon,
             maxDimensionPx = DEM_MAX_DIMENSION_PX,
-            minorStepMeters = DEM_MINOR_STEP_M,
-            majorStepMeters = DEM_MAJOR_STEP_M,
+            minorStepMeters = adaptiveMinorM,
+            majorStepMeters = adaptiveMajorM,
             palette = resolveDemPalette(theme),
             terraceBandCount = DEM_TERRACE_BANDS,
             terraceMaxDimPx = DEM_TERRACE_MAX_DIM_PX,
@@ -479,13 +865,13 @@ internal object Cartography35Assets {
 
         runCatching {
             val pngOk = writeAtomicPng(pngFile, bitmap)
-            val terracesOk = pngOk && writeAtomicUtf8(terracesFile, built.terracesGeoJson)
-            val contoursOk = terracesOk && writeAtomicUtf8(contoursFile, built.contoursGeoJson)
-            // INVARIANT: Commit dem_bounds_v2.meta strictly last after atomic rename of PNG + both GeoJSON files.
+            val contoursOk = pngOk && writeAtomicUtf8(contoursFile, built.contoursGeoJson)
+            // INVARIANT: Commit dem_bounds_v3.meta strictly last after atomic rename of PNG + contours GeoJSON.
             if (contoursOk) {
                 val metaText = String.format(
                     Locale.US,
-                    "%.8f\n%.8f\n%.8f\n%.8f\n%d\n%d\n",
+                    "%s\n%.8f\n%.8f\n%.8f\n%.8f\n%d\n%d\n",
+                    DEM_CACHE_VERSION,
                     built.minLat,
                     built.maxLat,
                     built.minLon,
@@ -499,7 +885,7 @@ internal object Cartography35Assets {
 
         return DemReliefV2PackAssets(
             hillshadeBitmap = bitmap,
-            terracesGeoJson = built.terracesGeoJson,
+            terracesGeoJson = EMPTY_FEATURE_COLLECTION_JSON,
             contoursGeoJson = built.contoursGeoJson,
             minLat = built.minLat,
             maxLat = built.maxLat,
@@ -512,13 +898,13 @@ internal object Cartography35Assets {
         style: Style,
         assets: DemReliefV2PackAssets?,
         showRelief: Boolean,
-        isSunlightHud: Boolean,
+        theme: TvTheme,
     ) {
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
         val active = showRelief && !isSunlightHud && assets != null && !assets.hillshadeBitmap.isRecycled
         if (!active) {
             val hasVisibleDem = !isSunlightHud && (
                 style.getLayer(LAYER_DEM_HILLSHADE_ID) != null ||
-                    style.getLayer(LAYER_DEM_TERRACES_ID) != null ||
                     style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) != null
                 )
             if (hasVisibleDem) {
@@ -530,7 +916,7 @@ internal object Cartography35Assets {
                 style = style,
                 assets = null,
                 showRelief = false,
-                isSunlightHud = isSunlightHud,
+                theme = theme,
             )
             return
         }
@@ -539,7 +925,7 @@ internal object Cartography35Assets {
             style = style,
             assets = assets,
             showRelief = true,
-            isSunlightHud = false,
+            theme = theme,
         )
     }
 
@@ -548,10 +934,6 @@ internal object Cartography35Assets {
         (style.getLayer(LAYER_DEM_HILLSHADE_ID) as? RasterLayer)?.apply {
             setRasterOpacityTransition(transition)
             setProperties(PropertyFactory.rasterOpacity(0f))
-        }
-        (style.getLayer(LAYER_DEM_TERRACES_ID) as? FillExtrusionLayer)?.apply {
-            setFillExtrusionOpacityTransition(transition)
-            setProperties(PropertyFactory.fillExtrusionOpacity(0f))
         }
         (style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) as? LineLayer)?.apply {
             setLineOpacityTransition(transition)
@@ -567,16 +949,15 @@ internal object Cartography35Assets {
         style: Style,
         assets: DemReliefV2PackAssets?,
         showRelief: Boolean,
-        isSunlightHud: Boolean,
+        theme: TvTheme,
     ) {
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
         val active = showRelief && !isSunlightHud && assets != null && !assets.hillshadeBitmap.isRecycled
         val visProp = PropertyFactory.visibility(if (active) Property.VISIBLE else Property.NONE)
         if (!active) {
             runCatching { style.removeLayer(LAYER_DEM_HILLSHADE_ID) }
             runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
-            style.getSourceAs<GeoJsonSource>(SOURCE_DEM_TERRACES_ID)?.setGeoJson(EMPTY_FEATURE_COLLECTION_JSON)
             style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(EMPTY_FEATURE_COLLECTION_JSON)
-            style.getLayer(LAYER_DEM_TERRACES_ID)?.setProperties(visProp)
             style.getLayer(LAYER_DEM_CONTOURS_LINE_ID)?.setProperties(visProp)
             style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID)?.setProperties(visProp)
             return
@@ -590,57 +971,39 @@ internal object Cartography35Assets {
             LatLng(data.minLat, data.minLon),
         )
         val transition = TransitionOptions(DEM_CROSSFADE_MS, 0L)
-        val existingHillshade = style.getLayer(LAYER_DEM_HILLSHADE_ID) as? RasterLayer
-        if (existingHillshade != null) {
-            existingHillshade.setRasterOpacityTransition(transition)
-            existingHillshade.setProperties(
-                PropertyFactory.visibility(Property.VISIBLE),
-                PropertyFactory.rasterOpacity(0.88f),
+        runCatching { style.removeLayer(LAYER_DEM_HILLSHADE_ID) }
+        runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
+        runCatching {
+            style.addSource(ImageSource(SOURCE_DEM_HILLSHADE_ID, quad, data.hillshadeBitmap))
+            val rasterLayer = RasterLayer(LAYER_DEM_HILLSHADE_ID, SOURCE_DEM_HILLSHADE_ID).withProperties(
+                PropertyFactory.rasterOpacity(DEM_RASTER_OPACITY),
+                PropertyFactory.rasterFadeDuration(DEM_CROSSFADE_MS.toFloat()),
+                PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
             )
-        } else {
-            runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
-            runCatching {
-                style.addSource(ImageSource(SOURCE_DEM_HILLSHADE_ID, quad, data.hillshadeBitmap))
-                val rasterLayer = RasterLayer(LAYER_DEM_HILLSHADE_ID, SOURCE_DEM_HILLSHADE_ID).withProperties(
-                    PropertyFactory.rasterOpacity(0.88f),
-                    PropertyFactory.rasterFadeDuration(DEM_CROSSFADE_MS.toFloat()),
-                    PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
-                )
-                rasterLayer.setRasterOpacityTransition(transition)
-                if (style.getLayer(LAYER_DEM_TERRACES_ID) != null) {
-                    style.addLayerBelow(rasterLayer, LAYER_DEM_TERRACES_ID)
-                } else {
-                    style.addLayer(rasterLayer)
-                }
+            rasterLayer.minZoom = DEM_HILLSHADE_MIN_ZOOM
+            rasterLayer.setRasterOpacityTransition(transition)
+            when {
+                style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) != null ->
+                    style.addLayerBelow(rasterLayer, LAYER_DEM_CONTOURS_LINE_ID)
+                style.getLayer("waterways") != null ->
+                    style.addLayerBelow(rasterLayer, "waterways")
+                else -> style.addLayer(rasterLayer)
             }
         }
-        style.getSourceAs<GeoJsonSource>(SOURCE_DEM_TERRACES_ID)?.setGeoJson(data.terracesGeoJson)
         style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(data.contoursGeoJson)
-        (style.getLayer(LAYER_DEM_TERRACES_ID) as? FillExtrusionLayer)?.apply {
-            setFillExtrusionOpacityTransition(transition)
-            setProperties(
-                visProp,
-                PropertyFactory.fillExtrusionOpacity(
-                    Expression.raw("""["interpolate",["linear"],["zoom"],10.5,0.0,11.5,0.28,14.5,0.18,15.5,0.0]"""),
-                ),
-            )
-        }
+        val contourOpExpr = buildDemContourOpacityExpressionJson(theme)
         (style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) as? LineLayer)?.apply {
             setLineOpacityTransition(transition)
             setProperties(
                 visProp,
-                PropertyFactory.lineOpacity(
-                    Expression.raw("""["case",["==",["get","major"],1],0.52,0.28]"""),
-                ),
+                PropertyFactory.lineOpacity(Expression.raw(contourOpExpr)),
             )
         }
         (style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID) as? SymbolLayer)?.apply {
             setTextOpacityTransition(transition)
-            setProperties(visProp, PropertyFactory.textOpacity(0.82f))
+            setProperties(visProp, PropertyFactory.textOpacity(DEM_CONTOURS_LABEL_OPACITY))
         }
     }
-
-    const val DEM_CROSSFADE_MS: Long = 240L
 
     internal fun hasValidPngSignature(file: File): Boolean {
         if (!file.isFile || file.length() < PNG_SIGNATURE.size.toLong()) return false
@@ -658,18 +1021,17 @@ internal object Cartography35Assets {
         }.getOrDefault(false)
     }
 
-    internal fun validateCachedDemFiles(
+    internal fun validateCachedDemV3Files(
         pngFile: File,
-        terracesFile: File,
         contoursFile: File,
         metaFile: File,
         expectedHexSize: Long,
         expectedHexMtime: Long,
     ): CachedDemMetadata? {
-        if (!pngFile.isFile || !terracesFile.isFile || !contoursFile.isFile || !metaFile.isFile) {
+        if (!pngFile.isFile || !contoursFile.isFile || !metaFile.isFile) {
             return null
         }
-        if (pngFile.length() <= 0L || terracesFile.length() <= 0L || contoursFile.length() <= 0L || metaFile.length() <= 0L) {
+        if (pngFile.length() <= 0L || contoursFile.length() <= 0L || metaFile.length() <= 0L) {
             return null
         }
         if (!hasValidPngSignature(pngFile)) {
@@ -677,13 +1039,14 @@ internal object Cartography35Assets {
         }
         return runCatching {
             val lines = metaFile.readLines(Charsets.UTF_8)
-            if (lines.size < 6) return null
-            val minLat = lines[0].toDouble()
-            val maxLat = lines[1].toDouble()
-            val minLon = lines[2].toDouble()
-            val maxLon = lines[3].toDouble()
-            val cachedSize = lines[4].toLong()
-            val cachedMtime = lines[5].toLong()
+            if (lines.size < 7) return null
+            if (lines[0].trim() != DEM_CACHE_VERSION) return null
+            val minLat = lines[1].toDouble()
+            val maxLat = lines[2].toDouble()
+            val minLon = lines[3].toDouble()
+            val maxLon = lines[4].toDouble()
+            val cachedSize = lines[5].toLong()
+            val cachedMtime = lines[6].toLong()
             if (cachedSize != expectedHexSize || cachedMtime != expectedHexMtime) return null
             if (!minLat.isFinite() || !maxLat.isFinite() || !minLon.isFinite() || !maxLon.isFinite() ||
                 minLat >= maxLat || minLon >= maxLon
@@ -699,17 +1062,15 @@ internal object Cartography35Assets {
         }.getOrNull()
     }
 
-    private fun readCachedDemRelief(
+    private fun readCachedDemReliefV3(
         pngFile: File,
-        terracesFile: File,
         contoursFile: File,
         metaFile: File,
         expectedHexSize: Long,
         expectedHexMtime: Long,
     ): DemReliefV2PackAssets? {
-        val meta = validateCachedDemFiles(
+        val meta = validateCachedDemV3Files(
             pngFile = pngFile,
-            terracesFile = terracesFile,
             contoursFile = contoursFile,
             metaFile = metaFile,
             expectedHexSize = expectedHexSize,
@@ -717,12 +1078,11 @@ internal object Cartography35Assets {
         ) ?: return null
         return runCatching {
             val bitmap = BitmapFactory.decodeFile(pngFile.absolutePath) ?: return null
-            val terraces = terracesFile.readText(Charsets.UTF_8)
             val contours = contoursFile.readText(Charsets.UTF_8)
-            if (terraces.isBlank() || contours.isBlank()) return null
+            if (contours.isBlank()) return null
             DemReliefV2PackAssets(
                 hillshadeBitmap = bitmap,
-                terracesGeoJson = terraces,
+                terracesGeoJson = EMPTY_FEATURE_COLLECTION_JSON,
                 contoursGeoJson = contours,
                 minLat = meta.minLat,
                 maxLat = meta.maxLat,
@@ -771,4 +1131,26 @@ internal object Cartography35Assets {
             true
         }
     }
+
+    private fun interpolateLinearStops(stops: List<Pair<Double, Double>>, x: Double): Double {
+        if (stops.isEmpty()) return 0.0
+        if (x <= stops.first().first) return stops.first().second
+        if (x >= stops.last().first) return stops.last().second
+        for (i in 0 until stops.lastIndex) {
+            val (x0, y0) = stops[i]
+            val (x1, y1) = stops[i + 1]
+            if (x <= x1) {
+                val span = x1 - x0
+                if (span <= 0.0) return y1
+                val t = (x - x0) / span
+                return y0 + (y1 - y0) * t
+            }
+        }
+        return stops.last().second
+    }
+
+    private fun formatMeters(value: Double): String = String.format(Locale.US, "%.4f", value)
+
+    private fun formatZoomStop(zoom: Double): String =
+        if (zoom == zoom.toInt().toDouble()) zoom.toInt().toString() else String.format(Locale.US, "%.1f", zoom)
 }

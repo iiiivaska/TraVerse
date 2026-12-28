@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
     private var requestedDebugSavedRoutesSheet by mutableStateOf(false)
     private var requestedDebugLayersSheet by mutableStateOf(false)
     private var requestedDebugShowRelief by mutableStateOf(false)
+    private var requestedDebugShowFog by mutableStateOf(true)
+    private var requestedDebugSeedMoscowQa by mutableStateOf(false)
     private var requestedDebugGarageOverdue by mutableStateOf(false)
     private var requestedDebugRouteBuilderScrub by mutableStateOf(false)
     private var requestedDebugHudShowcase by mutableStateOf(false)
@@ -85,6 +87,9 @@ class MainActivity : ComponentActivity() {
         }
         if (requestedSeedPr6Fixture) {
             seedDebugPr6FixtureIfNeeded(appGraph)
+        }
+        if (requestedDebugSeedMoscowQa) {
+            seedDebugMoscowCloudsDemQaFixtureIfNeeded(appGraph)
         }
         if (requestedSeedRideHistoryFixture) {
             seedDebugRideHistoryFixtureIfNeeded(appGraph)
@@ -121,6 +126,7 @@ class MainActivity : ComponentActivity() {
                     debugInitialSavedRoutesSheet = requestedDebugSavedRoutesSheet,
                     debugInitialLayersSheet = requestedDebugLayersSheet,
                     debugInitialShowRelief = requestedDebugShowRelief,
+                    debugInitialShowFog = requestedDebugShowFog,
                     debugInitialScrubFraction = if (requestedDebugRouteBuilderScrub) 0.45f else null,
                     debugInitialHudMapOverlay = requestedDebugHudShowcase,
                     debugInitialSearchQuery = requestedDebugSearchQuery,
@@ -186,6 +192,8 @@ class MainActivity : ComponentActivity() {
         requestedDebugSavedRoutesSheet = intent.getBooleanExtra(EXTRA_DEBUG_SAVED_ROUTES_SHEET, false)
         requestedDebugLayersSheet = intent.getBooleanExtra(EXTRA_DEBUG_LAYERS_SHEET, false)
         requestedDebugShowRelief = intent.getBooleanExtra(EXTRA_DEBUG_SHOW_RELIEF, false)
+        requestedDebugShowFog = intent.getBooleanExtra(EXTRA_DEBUG_SHOW_FOG, true)
+        requestedDebugSeedMoscowQa = intent.getBooleanExtra(EXTRA_DEBUG_SEED_MOSCOW_QA, false)
         requestedDebugGarageOverdue = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_OVERDUE, false)
         requestedDebugRouteBuilderScrub = intent.getBooleanExtra(EXTRA_DEBUG_ROUTE_BUILDER_SCRUB, false)
         requestedDebugHudShowcase = intent.getBooleanExtra(EXTRA_DEBUG_HUD_SHOWCASE, false)
@@ -211,6 +219,104 @@ class MainActivity : ComponentActivity() {
             )
         } else {
             null
+        }
+    }
+
+    private fun seedDebugMoscowCloudsDemQaFixtureIfNeeded(appGraph: com.traverse.app.di.TraVerseAppGraph) {
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) return
+        runBlocking {
+            val nowMs = appGraph.clock.nowEpochMs()
+            val bikes = appGraph.storage.getAllBikes()
+            val bikeId = if (bikes.isEmpty()) {
+                val created = Bike(
+                    id = appGraph.idGenerator.next(),
+                    name = "Canyon Grizl CF 7",
+                    brand = "LIGHT_GRAVEL",
+                    isPrimary = true,
+                    cumulativeDistanceMeters = 28_400.0,
+                    createdAtMs = nowMs,
+                )
+                appGraph.storage.saveBike(created)
+                created.id
+            } else {
+                bikes.first().id
+            }
+
+            val existing = appGraph.storage.getMainRidesOnly()
+            if (existing.any { it.title == "QA · Москва 3D-облака и DEM" }) return@runBlocking
+
+            val hexes = LinkedHashSet<HexId>()
+            fun addCorridor(start: GeoCoordinate, end: GeoCoordinate, steps: Int, ringExpand: Int) {
+                for (s in 0..steps) {
+                    val t = s.toDouble() / steps.coerceAtLeast(1).toDouble()
+                    val pt = GeoCoordinate(
+                        start.latDeg * (1.0 - t) + end.latDeg * t,
+                        start.lonDeg * (1.0 - t) + end.lonDeg * t,
+                    )
+                    val c = runCatching { appGraph.h3.cell(pt, 10) }.getOrNull() ?: continue
+                    hexes.add(c)
+                    if (ringExpand > 0) {
+                        var frontier = listOf(c)
+                        repeat(ringExpand) {
+                            val next = ArrayList<HexId>()
+                            for (cell in frontier) {
+                                for (n in runCatching { appGraph.h3.gridDiskK1(cell) }.getOrDefault(emptyList())) {
+                                    if (hexes.add(n)) next.add(n)
+                                }
+                            }
+                            frontier = next
+                        }
+                    }
+                }
+            }
+
+            // 1. Presnenskaya Embankment next to Moscow-City 374m skyscrapers (leaves towers straddling fog edge)
+            addCorridor(GeoCoordinate(55.7470, 37.5365), GeoCoordinate(55.7484, 37.5430), steps = 10, ringExpand = 1)
+            // 2. Kremlin / Tverskaya corridor for 3D Obsidian amphitheater & 2D no-moat check
+            addCorridor(GeoCoordinate(55.7510, 37.6145), GeoCoordinate(55.7555, 37.6195), steps = 12, ringExpand = 1)
+            // 3. Krylatskoye eastern edge so orange 120-deg frontier borders foggy Krylatskoye hills
+            addCorridor(GeoCoordinate(55.7605, 37.4385), GeoCoordinate(55.7660, 37.4395), steps = 8, ringExpand = 1)
+
+            if (hexes.isEmpty()) return@runBlocking
+            val res7 = hexes.mapNotNull { runCatching { appGraph.h3.parent(it, 7) }.getOrNull() }.toSet()
+            val startRes8 = runCatching { appGraph.h3.cell(GeoCoordinate(55.7520, 37.6170), 8) }.getOrNull()
+                ?: HexId(0x881f1d4817fffffL)
+            val rideId = appGraph.idGenerator.next()
+            appGraph.storage.saveRide(
+                Ride(
+                    id = rideId,
+                    riderId = appGraph.riderId,
+                    bikeId = bikeId,
+                    questId = appGraph.idGenerator.next(),
+                    title = "QA · Москва 3D-облака и DEM",
+                    startedAtMs = nowMs - 3_600_000L,
+                    endedAtMs = nowMs,
+                    distanceMeters = 18_200.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = hexes,
+                    res7FilterHexIds = res7,
+                    track = Track(
+                        id = appGraph.idGenerator.next(),
+                        rideId = rideId,
+                        segments = listOf(
+                            TrackSegment(
+                                index = 0,
+                                points = listOf(
+                                    TrackPoint(55.7470, 37.5365, nowMs - 3_600_000L),
+                                    TrackPoint(55.7555, 37.6195, nowMs),
+                                ),
+                            ),
+                        ),
+                    ),
+                    provenance = RideProvenance(
+                        sourceProvider = SourceProvider.NATIVE_GPS,
+                        integrityFlag = IntegrityFlag.CLEAN,
+                        socialVisibilityEligible = true,
+                    ),
+                ),
+            )
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
         }
     }
 
@@ -919,6 +1025,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEBUG_SAVED_ROUTES_SHEET: String = "debug_saved_routes_sheet"
         const val EXTRA_DEBUG_LAYERS_SHEET: String = "debug_layers_sheet"
         const val EXTRA_DEBUG_SHOW_RELIEF: String = "debug_show_relief"
+        const val EXTRA_DEBUG_SHOW_FOG: String = "debug_show_fog"
+        const val EXTRA_DEBUG_SEED_MOSCOW_QA: String = "debug_seed_moscow_qa"
         const val EXTRA_DEBUG_GARAGE_OVERDUE: String = "debug_garage_overdue"
         const val EXTRA_DEBUG_ROUTE_BUILDER_SCRUB: String = "debug_route_builder_scrub"
         const val EXTRA_DEBUG_HUD_SHOWCASE: String = "debug_hud_showcase"

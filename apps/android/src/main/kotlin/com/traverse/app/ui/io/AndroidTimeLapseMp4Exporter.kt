@@ -825,6 +825,10 @@ class AndroidTimeLapseMp4Exporter(
                     """"fill-color":"${theme.mapFog.fogHexRgb}","fill-opacity":0.0""",
                 )
                 .replace(
+                    """"fill-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512}",""",
+                    """"fill-color":"${theme.mapFog.fogHexRgb}",""",
+                )
+                .replace(
                     """"fill-extrusion-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512}",""",
                     """"fill-extrusion-color":"${theme.mapFog.fogHexRgb}",""",
                 )

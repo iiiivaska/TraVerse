@@ -100,6 +100,7 @@ class Cartography35AndroidTest {
                 regionalPackBBox = bbox,
                 theme = theme,
                 relief = true,
+                initialPitchDeg = 50.0,
             )
             val root = Json.parseToJsonElement(styleJson).jsonObject
             val light = root["light"]!!.jsonObject
@@ -179,8 +180,9 @@ class Cartography35AndroidTest {
             assertEquals(LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID, liveXrayLayer["source"]!!.jsonPrimitive.content)
             assertEquals(expectedXrayOpacity, liveXrayLayer["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
 
-            // 4 Tomographic 3D cloud layers sharing SOURCE_FOG_MASK_ID (0 duplicate Earcut triangulation)
+            // Stepped C++20 Amphitheater 3D cloud layers (M_0 veil, M_collar = M_0 \ M_1, M_1 macro @ 58m, M_2 crown/micro @ 70/82m)
             val maskBase = assertNotNull(byId[SparseFogUnionBuilder.LAYER_FOG_MASK_ID])
+            val cloudCollar = assertNotNull(byId[Cartography35Assets.LAYER_FOG_CLOUD_COLLAR_ID])
             val cloudMacro = assertNotNull(byId[Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID])
             val cloudCrown = assertNotNull(byId[Cartography35Assets.LAYER_FOG_CLOUD_CROWN_ID])
             val cloudMicro = assertNotNull(byId[Cartography35Assets.LAYER_FOG_CLOUD_MICRO_ID])
@@ -190,13 +192,27 @@ class Cartography35AndroidTest {
             assertEquals(1.0, maskBase["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
             assertNull(maskBase["paint"]!!.jsonObject["fill-translate"])
 
+            // Seamless M_collar layer between fog-union-mask and fog-cloud-macro
+            assertEquals("fill", cloudCollar["type"]!!.jsonPrimitive.content)
+            assertEquals(SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID, cloudCollar["source"]!!.jsonPrimitive.content)
+            assertEquals(Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512, cloudCollar["paint"]!!.jsonObject["fill-pattern"]!!.jsonPrimitive.content)
+            assertTrue(ids.indexOf(SparseFogUnionBuilder.LAYER_FOG_MASK_ID) < ids.indexOf(Cartography35Assets.LAYER_FOG_CLOUD_COLLAR_ID))
+            assertTrue(ids.indexOf(Cartography35Assets.LAYER_FOG_CLOUD_COLLAR_ID) < ids.indexOf(Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID))
+            // At pitch=50° with relief=true: collar = macroAlpha * 0.25 * 0.48
+            assertEquals(
+                (theme.mapFog.fogCloudMacroAlpha * theme.mapFog.cloudCollar3dOpacityRatio * Cartography35Assets.RELIEF_PEEK_COLLAR_MULTIPLIER).toDouble(),
+                cloudCollar["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!,
+                0.002,
+            )
+
             fun assert3DCloudDeck(
                 layerObj: kotlinx.serialization.json.JsonObject,
+                expectedSourceId: String,
                 expectedPattern: String,
-                expectedZ13M: Double,
+                expectedZ14M: Double,
             ) {
                 assertEquals("fill-extrusion", layerObj["type"]!!.jsonPrimitive.content)
-                assertEquals(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID, layerObj["source"]!!.jsonPrimitive.content)
+                assertEquals(expectedSourceId, layerObj["source"]!!.jsonPrimitive.content)
                 val paint = layerObj["paint"]!!.jsonObject
                 assertEquals(expectedPattern, paint["fill-extrusion-pattern"]!!.jsonPrimitive.content)
                 assertEquals(false, paint["fill-extrusion-vertical-gradient"]!!.jsonPrimitive.booleanOrNull)
@@ -206,44 +222,43 @@ class Cartography35AndroidTest {
                 val heightArr = paint["fill-extrusion-height"]!!.jsonArray
                 val baseArr = paint["fill-extrusion-base"]!!.jsonArray
                 assertEquals("interpolate", heightArr[0].jsonPrimitive.content)
-                assertEquals("exponential", heightArr[1].jsonArray[0].jsonPrimitive.content)
-                assertEquals(1.75, heightArr[1].jsonArray[1].jsonPrimitive.doubleOrNull!!, 0.0001)
+                assertEquals("linear", heightArr[1].jsonArray[0].jsonPrimitive.content)
                 assertEquals(heightArr.size, baseArr.size)
                 for (stopIdx in 3 until heightArr.size step 2) {
                     val zoom = heightArr[stopIdx].jsonPrimitive.doubleOrNull!!
                     val h = heightArr[stopIdx + 1].jsonPrimitive.doubleOrNull!!
                     val b = baseArr[stopIdx + 1].jsonPrimitive.doubleOrNull!!
                     assertEquals(h * 0.996, b, 0.001, "base must equal 0.996 * height at z=$zoom")
-                    if (zoom == 13.0) {
-                        assertEquals(expectedZ13M, h, 0.001, "z13 altitude mismatch")
+                    if (zoom == 14.0 || zoom == 17.0) {
+                        assertEquals(expectedZ14M, h, 0.001, "z$zoom plateau altitude mismatch")
                     }
                 }
             }
 
             val baseH = theme.mapFog.cloudDeckBaseHeightM.toDouble()
             val thickH = theme.mapFog.cloudDeckThicknessM.toDouble()
-            assert3DCloudDeck(cloudMacro, Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512, baseH)
+            assert3DCloudDeck(cloudMacro, SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID, Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512, baseH)
             assertEquals(
-                theme.mapFog.fogCloudMacroAlpha.toDouble(),
+                (theme.mapFog.fogCloudMacroAlpha * Cartography35Assets.RELIEF_PEEK_MACRO_MULTIPLIER).toDouble(),
                 cloudMacro["paint"]!!.jsonObject["fill-extrusion-opacity"]!!.jsonPrimitive.doubleOrNull!!,
-                0.001,
+                0.002,
             )
-            assert3DCloudDeck(cloudCrown, Cartography35Assets.IMAGE_FOG_CLOUD_CROWN_704, baseH + 0.52 * thickH)
+            assert3DCloudDeck(cloudCrown, SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID, Cartography35Assets.IMAGE_FOG_CLOUD_CROWN_704, baseH + 0.50 * thickH)
             assertEquals(
-                theme.mapFog.cloudCrownOpacity.toDouble(),
+                (theme.mapFog.cloudCrownOpacity * Cartography35Assets.RELIEF_PEEK_CROWN_MULTIPLIER).toDouble(),
                 cloudCrown["paint"]!!.jsonObject["fill-extrusion-opacity"]!!.jsonPrimitive.doubleOrNull!!,
-                0.001,
+                0.002,
             )
-            assert3DCloudDeck(cloudMicro, Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256, baseH + thickH)
+            assert3DCloudDeck(cloudMicro, SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID, Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256, baseH + thickH)
             val microOpacityArr = cloudMicro["paint"]!!.jsonObject["fill-extrusion-opacity"]!!.jsonArray
             assertEquals("interpolate", microOpacityArr[0].jsonPrimitive.content)
             assertEquals(8.5, microOpacityArr[3].jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(0.0, microOpacityArr[4].jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(10.0, microOpacityArr[5].jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(
-                theme.mapFog.fogCloudWispAlpha.toDouble(),
+                (theme.mapFog.fogCloudWispAlpha * Cartography35Assets.RELIEF_PEEK_MICRO_MULTIPLIER).toDouble(),
                 microOpacityArr[6].jsonPrimitive.doubleOrNull!!,
-                0.001,
+                0.002,
             )
 
             // Outward fog-frontier-mist-outer (positive line-offset strictly into unexplored fog)
@@ -261,16 +276,25 @@ class Cartography35AndroidTest {
             val fw = frontier["paint"]!!.jsonObject["line-width"]!!.toString()
             assertTrue(fw.contains("0.7000") && fw.contains("1.4000"), "Expected thin 0.70..1.40 width, got $fw")
 
-            // DEM 3D Maquette Relief layers strictly between landcover-wood/park-stipple and water
-            val terraces = assertNotNull(byId[Cartography35Assets.LAYER_DEM_TERRACES_ID])
-            assertEquals("fill-extrusion", terraces["type"]!!.jsonPrimitive.content)
-            assertEquals("visible", terraces["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
-            assertEquals(10.5, terraces["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
-            assertEquals(15.6, terraces["maxzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
-            assertEquals(true, terraces["paint"]!!.jsonObject["fill-extrusion-vertical-gradient"]!!.jsonPrimitive.booleanOrNull)
-            assertEquals(theme.mapFog.reliefTerraceHex, terraces["paint"]!!.jsonObject["fill-extrusion-color"]!!.jsonPrimitive.content)
-            assertTrue(ids.indexOf("park-stipple") < ids.indexOf(Cartography35Assets.LAYER_DEM_TERRACES_ID))
-            assertTrue(ids.indexOf(Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID) < ids.indexOf("waterways"))
+            // DEM Relief v3: dem-terraces-3d removed; dem-contours-line strictly between park-stipple and waterways; dem-contours-label ABOVE buildings-3d and below water-name-line
+            assertNull(byId[Cartography35Assets.LAYER_DEM_TERRACES_ID], "dem-terraces-3d must be removed in DEM v3")
+            val contoursLine = assertNotNull(byId[Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID])
+            assertEquals("visible", contoursLine["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+            assertEquals(10.5, contoursLine["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(theme.mapFog.contourHexRgb, contoursLine["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
+            assertTrue(ids.indexOf("park-stipple") < ids.indexOf(Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID))
+            assertTrue(ids.indexOf(Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID) < ids.indexOf("waterways"))
+
+            val contoursLabel = assertNotNull(byId[Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID])
+            assertEquals("visible", contoursLabel["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+            assertEquals(11.5, contoursLabel["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(220.0, contoursLabel["layout"]!!.jsonObject["symbol-spacing"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(false, contoursLabel["layout"]!!.jsonObject["text-allow-overlap"]!!.jsonPrimitive.booleanOrNull)
+            assertEquals(6.0, contoursLabel["layout"]!!.jsonObject["text-padding"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(11.0, contoursLabel["layout"]!!.jsonObject["text-size"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(1.8, contoursLabel["paint"]!!.jsonObject["text-halo-width"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertTrue(ids.indexOf(Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID) > b3dIdx, "dem-contours-label must sit ABOVE buildings-3d")
+            assertTrue(ids.indexOf(Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID) < ids.indexOf("water-name-line"), "dem-contours-label must sit below water-name-line")
 
             // 3-layer sunken shoreline water + sculpted 3-tier buildings + bridge drop-shadow + botanical stipple
             assertTrue(byId["water-shallow-rim"]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!! > 0.4)
@@ -302,15 +326,20 @@ class Cartography35AndroidTest {
         assertEquals(TvTheme.SunlightHud.mapFog.fogHexRgb, maskPaint["fill-color"]!!.jsonPrimitive.content)
         assertEquals(TvTheme.SunlightHud.mapFog.fogAlpha.toDouble(), maskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.002)
 
-        // Strictly zeroed 3D cloud decks (0% opacity, 0m height, 0m base) in Sunlight HUD
+        // Strictly zeroed 3D cloud decks + collar (0% opacity, 0m height, 0m base, visibility: none) in Sunlight HUD
         assertEquals(0.0f, TvTheme.SunlightHud.mapFog.fogCloudMacroAlpha, 0.0001f)
         assertEquals(0.0f, TvTheme.SunlightHud.mapFog.fogCloudWispAlpha, 0.0001f)
+        val collarLayer = byId[Cartography35Assets.LAYER_FOG_CLOUD_COLLAR_ID]!!
+        assertEquals("none", collarLayer["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+        assertEquals(0.0, collarLayer["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
         for (cloudId in listOf(
             Cartography35Assets.LAYER_FOG_CLOUD_MACRO_ID,
             Cartography35Assets.LAYER_FOG_CLOUD_CROWN_ID,
             Cartography35Assets.LAYER_FOG_CLOUD_MICRO_ID,
         )) {
-            val paint = byId[cloudId]!!["paint"]!!.jsonObject
+            val layerObj = byId[cloudId]!!
+            assertEquals("none", layerObj["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+            val paint = layerObj["paint"]!!.jsonObject
             assertEquals(0.0, paint["fill-extrusion-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
             assertEquals(0.0, paint["fill-extrusion-height"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
             assertEquals(0.0, paint["fill-extrusion-base"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
@@ -334,7 +363,7 @@ class Cartography35AndroidTest {
         assertEquals(0.0, byId["bridge-drop-shadow"]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
         assertEquals(0.0, byId["forest-outline"]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
         assertEquals(0.0, byId["park-stipple"]!!["paint"]!!.jsonObject["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.0001)
-        assertEquals("none", byId[Cartography35Assets.LAYER_DEM_TERRACES_ID]!!["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
+        assertNull(byId[Cartography35Assets.LAYER_DEM_TERRACES_ID])
         assertEquals("none", byId[Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID]!!["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
         assertEquals("none", byId[Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID]!!["layout"]!!.jsonObject["visibility"]!!.jsonPrimitive.content)
 
@@ -654,47 +683,84 @@ class Cartography35AndroidTest {
     }
 
     @Test
-    fun demCacheValidatesPngSignatureNonZeroFilesAndAtomicWritesLeaveNoTempFiles() {
+    fun demV3CacheValidatesVersionHeaderPurgesLegacyV2FilesAndAtomicWritesLeaveNoTempFiles() {
+        assertEquals(1024, Cartography35Assets.DEM_MAX_DIMENSION_PX)
+        assertEquals(0, Cartography35Assets.DEM_TERRACE_BANDS)
+        assertEquals("v3", Cartography35Assets.DEM_CACHE_VERSION)
+
         val tempDir = Files.createTempDirectory("traverse-dem-cache-test-").toFile()
         try {
-            val pngFile = File(tempDir, "dem_relief_v2_alpine.png")
-            val terracesFile = File(tempDir, "dem_terraces_v2.geojson")
-            val contoursFile = File(tempDir, "dem_contours_v2.geojson")
-            val metaFile = File(tempDir, "dem_bounds_v2.meta")
+            // Seed stale legacy v2 files and prove purge removes all of them without touching v3 files
+            val legacyPngAlabaster = File(tempDir, "dem_relief_v2_alabaster.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val legacyPngObsidian = File(tempDir, "dem_relief_v2_obsidian.png").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+            val legacyTerraces = File(tempDir, "dem_terraces_v2.geojson").apply { writeText("{}") }
+            val legacyContours = File(tempDir, "dem_contours_v2.geojson").apply { writeText("{}") }
+            val legacyMeta = File(tempDir, "dem_bounds_v2.meta").apply { writeText("55.7\n55.8\n37.5\n37.6\n1\n2\n") }
+
+            val pngFile = File(tempDir, "dem_relief_v3_alpine.png")
+            val contoursFile = File(tempDir, "dem_contours_v3.geojson")
+            val metaFile = File(tempDir, "dem_bounds_v3.meta")
 
             val validPngHeader = byteArrayOf(
                 0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
                 0x00, 0x00, 0x00, 0x0D,
             )
             pngFile.writeBytes(validPngHeader)
-            assertTrue(Cartography35Assets.writeAtomicUtf8(terracesFile, """{"type":"FeatureCollection","features":[]}"""))
             assertTrue(Cartography35Assets.writeAtomicUtf8(contoursFile, """{"type":"FeatureCollection","features":[]}"""))
+            assertTrue(
+                Cartography35Assets.writeAtomicUtf8(
+                    metaFile,
+                    "v3\n55.70000000\n55.74000000\n37.55000000\n37.61000000\n12345\n987654321\n",
+                ),
+            )
+
+            val purged = Cartography35Assets.purgeLegacyDemV2CacheFiles(tempDir)
+            assertEquals(5, purged, "Must purge all 5 legacy v2 cache artifacts")
+            assertFalse(legacyPngAlabaster.exists())
+            assertFalse(legacyPngObsidian.exists())
+            assertFalse(legacyTerraces.exists())
+            assertFalse(legacyContours.exists())
+            assertFalse(legacyMeta.exists())
+            assertTrue(pngFile.exists() && contoursFile.exists() && metaFile.exists(), "v3 cache artifacts must survive purge")
+
+            // Zero leftover dem_*.tmp files after atomic writes
+            val leftovers = tempDir.listFiles { _, name -> name.startsWith("dem_") && name.endsWith(".tmp") }.orEmpty()
+            assertEquals(0, leftovers.size, "Atomic writes must leave zero temporary files behind")
+
+            // Valid complete v3 cache passes
+            assertTrue(Cartography35Assets.hasValidPngSignature(pngFile))
+            val validMeta = Cartography35Assets.validateCachedDemV3Files(
+                pngFile, contoursFile, metaFile, 12345L, 987654321L,
+            )
+            assertNotNull(validMeta)
+            assertEquals(55.70, validMeta.minLat, 1e-6)
+            assertEquals(37.61, validMeta.maxLon, 1e-6)
+
+            // Unversioned legacy meta (no v3 header on line 0) rejected
             assertTrue(
                 Cartography35Assets.writeAtomicUtf8(
                     metaFile,
                     "55.70000000\n55.74000000\n37.55000000\n37.61000000\n12345\n987654321\n",
                 ),
             )
-
-            // Zero leftover dem_*.tmp files after atomic writes
-            val leftovers = tempDir.listFiles { _, name -> name.startsWith("dem_") && name.endsWith(".tmp") }.orEmpty()
-            assertEquals(0, leftovers.size, "Atomic writes must leave zero temporary files behind")
-
-            // Valid complete cache passes
-            assertTrue(Cartography35Assets.hasValidPngSignature(pngFile))
-            val validMeta = Cartography35Assets.validateCachedDemFiles(
-                pngFile, terracesFile, contoursFile, metaFile, 12345L, 987654321L,
+            assertNull(
+                Cartography35Assets.validateCachedDemV3Files(
+                    pngFile, contoursFile, metaFile, 12345L, 987654321L,
+                ),
             )
-            assertNotNull(validMeta)
-            assertEquals(55.70, validMeta.minLat, 1e-6)
-            assertEquals(37.61, validMeta.maxLon, 1e-6)
 
-            // Corrupted PNG signature rejected
+            // Restore valid v3 header; test corrupted PNG signature rejected
+            assertTrue(
+                Cartography35Assets.writeAtomicUtf8(
+                    metaFile,
+                    "v3\n55.70000000\n55.74000000\n37.55000000\n37.61000000\n12345\n987654321\n",
+                ),
+            )
             pngFile.writeBytes(byteArrayOf(0x00, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01))
             assertFalse(Cartography35Assets.hasValidPngSignature(pngFile))
             assertNull(
-                Cartography35Assets.validateCachedDemFiles(
-                    pngFile, terracesFile, contoursFile, metaFile, 12345L, 987654321L,
+                Cartography35Assets.validateCachedDemV3Files(
+                    pngFile, contoursFile, metaFile, 12345L, 987654321L,
                 ),
             )
 
@@ -702,24 +768,191 @@ class Cartography35AndroidTest {
             pngFile.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E))
             assertFalse(Cartography35Assets.hasValidPngSignature(pngFile))
 
-            // 0-byte terraces file rejected even with valid PNG header
+            // 0-byte contours file rejected even with valid PNG header
             pngFile.writeBytes(validPngHeader)
-            terracesFile.writeBytes(ByteArray(0))
+            contoursFile.writeBytes(ByteArray(0))
             assertNull(
-                Cartography35Assets.validateCachedDemFiles(
-                    pngFile, terracesFile, contoursFile, metaFile, 12345L, 987654321L,
+                Cartography35Assets.validateCachedDemV3Files(
+                    pngFile, contoursFile, metaFile, 12345L, 987654321L,
                 ),
             )
 
             // Mismatched hex_index size rejected
-            assertTrue(Cartography35Assets.writeAtomicUtf8(terracesFile, """{"type":"FeatureCollection","features":[]}"""))
+            assertTrue(Cartography35Assets.writeAtomicUtf8(contoursFile, """{"type":"FeatureCollection","features":[]}"""))
             assertNull(
-                Cartography35Assets.validateCachedDemFiles(
-                    pngFile, terracesFile, contoursFile, metaFile, 99999L, 987654321L,
+                Cartography35Assets.validateCachedDemV3Files(
+                    pngFile, contoursFile, metaFile, 99999L, 987654321L,
                 ),
             )
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun pitchCoupledCloudElevationAndBuildingSoftCapGuaranteeZeroPiercingAcrossAllZoomsAndPitches() {
+        val m = TvTheme.Alabaster.mapFog
+        assertEquals(54.0f, m.buildingMaxHeightM, 0.001f)
+        assertEquals(58.0f, m.cloudDeckBaseHeightM, 0.001f)
+        assertEquals(24.0f, m.cloudDeckThicknessM, 0.001f)
+        assertEquals(68.0f, m.cloudAmphitheaterInsetMacroM, 0.001f)
+        assertEquals(96.0f, m.cloudAmphitheaterInsetUpperM, 0.001f)
+        assertEquals(0.25f, m.cloudCollar3dOpacityRatio, 0.001f)
+
+        // Monotonic building soft-cap: 1:1 up to 24m, smooth compression up to 54.0m (including 374m Moscow-City)
+        assertEquals(0.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(0.0), 0.001)
+        assertEquals(6.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(6.0), 0.001)
+        assertEquals(19.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(19.0), 0.001)
+        assertEquals(24.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(24.0), 0.001)
+        assertEquals(36.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(45.0), 0.001)
+        assertEquals(46.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(80.0), 0.001)
+        assertEquals(52.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(150.0), 0.001)
+        assertEquals(54.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(300.0), 0.001)
+        assertEquals(54.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(374.0), 0.001)
+        assertEquals(54.0, Cartography35Assets.computeSoftCappedBuildingHeightMeters(540.0), 0.001)
+
+        // Strictly monotonic non-decreasing -> base <= height invariant holds for all skybridges/podiums
+        var prev = -1.0
+        for (h in 0..450 step 5) {
+            val capped = Cartography35Assets.computeSoftCappedBuildingHeightMeters(h.toDouble())
+            assertTrue(capped >= prev, "Soft-cap must be monotonic at raw=$h (capped=$capped < prev=$prev)")
+            assertTrue(capped <= 54.0001, "Soft-cap must never exceed 54.0m")
+            prev = capped
+        }
+
+        // Pitch quantization at 1° steps
+        assertEquals(0, Cartography35Assets.quantizePitchDeg(-3.0))
+        assertEquals(0, Cartography35Assets.quantizePitchDeg(0.4))
+        assertEquals(17, Cartography35Assets.quantizePitchDeg(16.6))
+        assertEquals(50, Cartography35Assets.quantizePitchDeg(50.0))
+        assertEquals(55, Cartography35Assets.quantizePitchDeg(72.0))
+
+        // 2D (pitch 0°) exact flat floor: 0.5 / 1.0 / 1.5 m, buildings 0 m
+        assertEquals(0.0, Cartography35Assets.computeBuildingExtrusionMeters(374.0, 15.6, 0.0), 0.001)
+        assertEquals(0.5, Cartography35Assets.computeCloudDeckElevationMeters(0.5, 58.0, 15.6, 0.0), 0.001)
+        assertEquals(1.0, Cartography35Assets.computeCloudDeckElevationMeters(1.0, 70.0, 15.6, 0.0), 0.001)
+        assertEquals(1.5, Cartography35Assets.computeCloudDeckElevationMeters(1.5, 82.0, 15.6, 0.0), 0.001)
+
+        // 3D (pitch 50°) plateau at z14..z17: 58 / 70 / 82 m strictly >= +4.0 m above 54 m building ceiling
+        assertEquals(54.0, Cartography35Assets.computeBuildingExtrusionMeters(374.0, 15.6, 50.0), 0.001)
+        assertEquals(58.0, Cartography35Assets.computeCloudDeckElevationMeters(0.5, 58.0, 15.6, 50.0), 0.001)
+        assertEquals(70.0, Cartography35Assets.computeCloudDeckElevationMeters(1.0, 70.0, 15.6, 50.0), 0.001)
+        assertEquals(82.0, Cartography35Assets.computeCloudDeckElevationMeters(1.5, 82.0, 15.6, 50.0), 0.001)
+
+        // Exhaustive clearance proof across all zooms [14..20] & pitches [0..55]
+        for (zoom in listOf(14.0, 15.0, 15.6, 16.0, 17.0, 18.5, 20.0)) {
+            for (pitch in listOf(0.0, 4.0, 10.0, 17.0, 25.0, 30.0, 50.0, 55.0)) {
+                val maxBldg = Cartography35Assets.computeBuildingExtrusionMeters(374.0, zoom, pitch)
+                val zMacro = Cartography35Assets.computeCloudDeckElevationMeters(0.5, 58.0, zoom, pitch)
+                val zCrown = Cartography35Assets.computeCloudDeckElevationMeters(1.0, 70.0, zoom, pitch)
+                val zMicro = Cartography35Assets.computeCloudDeckElevationMeters(1.5, 82.0, zoom, pitch)
+                assertTrue(zMacro > maxBldg, "Cloud macro ($zMacro) must stay strictly above max building ($maxBldg) at z=$zoom pitch=$pitch")
+                assertTrue(zCrown > zMacro && zMicro > zCrown, "Deck order broken at z=$zoom pitch=$pitch")
+            }
+        }
+
+        // Sunlight HUD always suppresses clouds to 0 m
+        assertEquals(0.0, Cartography35Assets.computeCloudDeckElevationMeters(0.5, 58.0, 15.6, 50.0, isSunlightHud = true), 0.0001)
+    }
+
+    @Test
+    fun collarOpacityRampAndFogReliefPeekThroughMultipliersMatchDesignTokens() {
+        val alabaster = TvTheme.Alabaster
+        val macroBase = alabaster.mapFog.fogCloudMacroAlpha
+        val crownBase = alabaster.mapFog.cloudCrownOpacity
+        val microBase = alabaster.mapFog.fogCloudWispAlpha
+
+        // 2D (pitch 0°), Relief OFF: collar at 100% macroAlpha -> zero bald moat!
+        val flatNoRelief = Cartography35Assets.computeCloudDeckOpacities(alabaster, pitchDeg = 0.0, reliefActive = false)
+        assertEquals(macroBase, flatNoRelief.collarOpacity, 0.0001f)
+        assertEquals(macroBase, flatNoRelief.macroOpacity, 0.0001f)
+        assertEquals(crownBase, flatNoRelief.crownOpacity, 0.0001f)
+        assertEquals(microBase, flatNoRelief.microMaxOpacity, 0.0001f)
+
+        // 3D (pitch 50°), Relief OFF: collar smoothly drops to 25% of macroAlpha (cloudCollar3dOpacityRatio)
+        val tiltedNoRelief = Cartography35Assets.computeCloudDeckOpacities(alabaster, pitchDeg = 50.0, reliefActive = false)
+        assertEquals(macroBase * 0.25f, tiltedNoRelief.collarOpacity, 0.0001f)
+        assertEquals(macroBase, tiltedNoRelief.macroOpacity, 0.0001f)
+
+        // 3D (pitch 50°), Relief ON: Fog Relief Peek-Through modulates clouds by 0.48 / 0.40 / 0.45 / 0.48
+        val tiltedRelief = Cartography35Assets.computeCloudDeckOpacities(alabaster, pitchDeg = 50.0, reliefActive = true)
+        assertEquals(macroBase * 0.48f, tiltedRelief.macroOpacity, 0.0001f)
+        assertEquals(crownBase * 0.40f, tiltedRelief.crownOpacity, 0.0001f)
+        assertEquals(microBase * 0.45f, tiltedRelief.microMaxOpacity, 0.0001f)
+        assertEquals(macroBase * 0.25f * 0.48f, tiltedRelief.collarOpacity, 0.0001f)
+
+        // Sunlight HUD: strictly 0 opacity across all cloud decks and collar
+        val sun = Cartography35Assets.computeCloudDeckOpacities(TvTheme.SunlightHud, pitchDeg = 50.0, reliefActive = true)
+        assertEquals(0f, sun.macroOpacity, 0.0001f)
+        assertEquals(0f, sun.crownOpacity, 0.0001f)
+        assertEquals(0f, sun.microMaxOpacity, 0.0001f)
+        assertEquals(0f, sun.collarOpacity, 0.0001f)
+    }
+
+    @Test
+    fun adaptiveDemContourStepsMatchFogDemThresholdsAndNativeV3HillshadeWorksWithZeroTerraces() {
+        // Rolling city (Moscow ~80m span) -> 10/20m
+        val moscowElevs = ShortArray(200) { i ->
+            if (i % 25 == 0) Short.MIN_VALUE else (120 + (i % 85)).toShort()
+        }
+        assertEquals(10 to 20, Cartography35Assets.resolveAdaptiveDemContourSteps(moscowElevs))
+
+        // Foothills (~320m span) -> 20/100m
+        val foothillElevs = ShortArray(200) { i -> (200 + (i * 360 / 200)).toShort() }
+        assertEquals(20 to 100, Cartography35Assets.resolveAdaptiveDemContourSteps(foothillElevs))
+
+        // High mountains (Caucasus/Sochi ~1600m span) -> 50/200m
+        val mountainElevs = ShortArray(200) { i -> (300 + (i * 1800 / 200)).toShort() }
+        assertEquals(50 to 200, Cartography35Assets.resolveAdaptiveDemContourSteps(mountainElevs))
+
+        // Verify live JNI fog_dem.cpp v3 with terraceBandCount=0 and adaptive steps on Moscow-scale 66m bluff
+        val libPath = assertNotNull(System.getProperty("traverse.jni.lib.path"))
+        val bridge = JvmJniNativeBridge.loadFromAbsolutePath(libPath).fogPrep
+        val nSide = 24
+        val latLons = DoubleArray(nSide * nSide * 2)
+        val elevs = ShortArray(nSide * nSide)
+        var k = 0
+        for (iy in 0 until nSide) {
+            for (ix in 0 until nSide) {
+                latLons[k * 2] = 55.70 + (iy.toDouble() / (nSide - 1)) * 0.03
+                latLons[k * 2 + 1] = 37.53 + (ix.toDouble() / (nSide - 1)) * 0.04
+                // Sparrow Hills-like 66m bluff on half of grid, flat valley on other half
+                val z = if (ix > nSide / 2) 191 else 125
+                elevs[k] = z.toShort()
+                k++
+            }
+        }
+        val (minorM, majorM) = Cartography35Assets.resolveAdaptiveDemContourSteps(elevs)
+        assertEquals(10, minorM)
+        assertEquals(20, majorM)
+        val demV3 = assertNotNull(
+            bridge.buildDemReliefV2(
+                sampleLatLons = latLons,
+                sampleElevationsMeters = elevs,
+                options = NativeDemReliefV2Options(
+                    minLat = 55.70,
+                    maxLat = 55.73,
+                    minLon = 37.53,
+                    maxLon = 37.57,
+                    maxDimensionPx = 256,
+                    minorStepMeters = minorM,
+                    majorStepMeters = majorM,
+                    palette = TvFogDemPalette.ALABASTER,
+                    terraceBandCount = Cartography35Assets.DEM_TERRACE_BANDS,
+                ),
+            ),
+        )
+        assertEquals(TvFogStatus.OK, demV3.status)
+        assertEquals(0, demV3.terraceBandCount, "DEM v3 must emit 0 terraces when terraceBandCount == 0")
+        assertTrue(demV3.contoursGeoJson.contains("\"LineString\""), "Expected adaptive 10/20m contours")
+        // Verify adaptive k_z hillshade produces high-contrast alpha (>> v2's crushed 13% cap)
+        var maxAlpha = 0
+        var i = 3
+        while (i < demV3.rgbaPixels.size) {
+            val a = demV3.rgbaPixels[i].toInt() and 0xFF
+            if (a > maxAlpha) maxAlpha = a
+            i += 4
+        }
+        assertTrue(maxAlpha >= 75, "Expected dramatic DEM v3 bluff contrast (maxAlpha=$maxAlpha >= 75/255)")
     }
 }
