@@ -1197,7 +1197,7 @@ data class TvTheme(
                     Color(0xFFE2DDD3L).value.toLong(), // mapBuildingMid
                     Color(0xFFCFC9BCL).value.toLong(), // mapBuildingOutline
                     Color(0x171A2230L).value.toLong(), // mapBuildingShadow
-                    Color(0x7A8D99AEL).value.toLong(), // mapContour
+                    Color(0xFF7C5A3CL).value.toLong(), // mapContour
                     Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
                     Color(0x38D8E4F4L).value.toLong(), // mapFog
@@ -1231,7 +1231,7 @@ data class TvTheme(
                     Color(0xFF0052E6L).value.toLong(), // mapPlannedRoute
                     Color(0x290E7A55L).value.toLong(), // mapPrivacyZone
                     Color(0xFFA8B3C2L).value.toLong(), // mapRail
-                    Color(0x7A8D99AEL).value.toLong(), // mapReliefContour
+                    Color(0xFF7C5A3CL).value.toLong(), // mapReliefContour
                     Color(0x42FFFFFFL).value.toLong(), // mapReliefHighlight
                     Color(0x1F5B6678L).value.toLong(), // mapReliefShadow
                     Color(0xFFE6E1D5L).value.toLong(), // mapReliefTerrace
@@ -1326,7 +1326,7 @@ data class TvTheme(
                     Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFE6E1D5L).value.toLong(), // reliefTerrace
                     Color(0xD9EAF0F8L).value.toLong(), // skyHorizonTop
-                    Color(0x7A8D99AEL).value.toLong(), // contour
+                    Color(0xFF7C5A3CL).value.toLong(), // contour
                     Color(0xFF161E29L).value.toLong(), // labelPrimary
                     Color(0xFF4B586BL).value.toLong(), // labelSecondary
                     Color(0xEBF5F7FAL).value.toLong(), // labelHalo
@@ -1389,7 +1389,7 @@ data class TvTheme(
                     "#FFF9EE", // lightSun
                     "#E6E1D5", // reliefTerrace
                     "#EAF0F8", // skyHorizonTop
-                    "#8D99AE", // contour
+                    "#7C5A3C", // contour
                     "#161E29", // labelPrimary
                     "#4B586B", // labelSecondary
                     "#F5F7FA", // labelHalo
@@ -1426,7 +1426,7 @@ data class TvTheme(
                     0.141176f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.850980f, // skyHorizonTopAlpha
-                    0.478431f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.858824f, // frontierStrokeAlpha
                     0.200000f, // frontierHaloAlpha
@@ -1562,7 +1562,7 @@ data class TvTheme(
                     Color(0xFF1C263AL).value.toLong(), // mapBuildingMid
                     Color(0xA62E3D59L).value.toLong(), // mapBuildingOutline
                     Color(0x61020409L).value.toLong(), // mapBuildingShadow
-                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
@@ -1596,7 +1596,7 @@ data class TvTheme(
                     Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
                     Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
                     Color(0xFF2B3548L).value.toLong(), // mapRail
-                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapReliefContour
                     Color(0x24475D85L).value.toLong(), // mapReliefHighlight
                     Color(0x52020408L).value.toLong(), // mapReliefShadow
                     Color(0xFF182336L).value.toLong(), // mapReliefTerrace
@@ -1691,7 +1691,7 @@ data class TvTheme(
                     Color(0xFF8AB4F8L).value.toLong(), // lightSun
                     Color(0xFF182336L).value.toLong(), // reliefTerrace
                     Color(0xEB0B1324L).value.toLong(), // skyHorizonTop
-                    Color(0x8C334563L).value.toLong(), // contour
+                    Color(0xFF8AB4E8L).value.toLong(), // contour
                     Color(0xFFE6ECF5L).value.toLong(), // labelPrimary
                     Color(0xFF9AA5B8L).value.toLong(), // labelSecondary
                     Color(0xEB090B10L).value.toLong(), // labelHalo
@@ -1754,7 +1754,7 @@ data class TvTheme(
                     "#8AB4F8", // lightSun
                     "#182336", // reliefTerrace
                     "#0B1324", // skyHorizonTop
-                    "#334563", // contour
+                    "#8AB4E8", // contour
                     "#E6ECF5", // labelPrimary
                     "#9AA5B8", // labelSecondary
                     "#090B10", // labelHalo
@@ -1791,7 +1791,7 @@ data class TvTheme(
                     0.321569f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.921569f, // skyHorizonTopAlpha
-                    0.549020f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha
@@ -2292,7 +2292,7 @@ data class TvTheme(
                     Color(0xFFE2DDD3L).value.toLong(), // mapBuildingMid
                     Color(0xFFCFC9BCL).value.toLong(), // mapBuildingOutline
                     Color(0x171A2230L).value.toLong(), // mapBuildingShadow
-                    Color(0x7A8D99AEL).value.toLong(), // mapContour
+                    Color(0xFF7C5A3CL).value.toLong(), // mapContour
                     Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
                     Color(0x38D8E4F4L).value.toLong(), // mapFog
@@ -2326,7 +2326,7 @@ data class TvTheme(
                     Color(0xFF0052E6L).value.toLong(), // mapPlannedRoute
                     Color(0x290E7A55L).value.toLong(), // mapPrivacyZone
                     Color(0xFFA8B3C2L).value.toLong(), // mapRail
-                    Color(0x7A8D99AEL).value.toLong(), // mapReliefContour
+                    Color(0xFF7C5A3CL).value.toLong(), // mapReliefContour
                     Color(0x42FFFFFFL).value.toLong(), // mapReliefHighlight
                     Color(0x1F5B6678L).value.toLong(), // mapReliefShadow
                     Color(0xFFE6E1D5L).value.toLong(), // mapReliefTerrace
@@ -2421,7 +2421,7 @@ data class TvTheme(
                     Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFE6E1D5L).value.toLong(), // reliefTerrace
                     Color(0xD9EAF0F8L).value.toLong(), // skyHorizonTop
-                    Color(0x7A8D99AEL).value.toLong(), // contour
+                    Color(0xFF7C5A3CL).value.toLong(), // contour
                     Color(0xFF161E29L).value.toLong(), // labelPrimary
                     Color(0xFF4B586BL).value.toLong(), // labelSecondary
                     Color(0xEBF5F7FAL).value.toLong(), // labelHalo
@@ -2484,7 +2484,7 @@ data class TvTheme(
                     "#FFF9EE", // lightSun
                     "#E6E1D5", // reliefTerrace
                     "#EAF0F8", // skyHorizonTop
-                    "#8D99AE", // contour
+                    "#7C5A3C", // contour
                     "#161E29", // labelPrimary
                     "#4B586B", // labelSecondary
                     "#F5F7FA", // labelHalo
@@ -2521,7 +2521,7 @@ data class TvTheme(
                     0.141176f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.850980f, // skyHorizonTopAlpha
-                    0.478431f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.858824f, // frontierStrokeAlpha
                     0.200000f, // frontierHaloAlpha
@@ -2657,7 +2657,7 @@ data class TvTheme(
                     Color(0xFF1C263AL).value.toLong(), // mapBuildingMid
                     Color(0xA62E3D59L).value.toLong(), // mapBuildingOutline
                     Color(0x61020409L).value.toLong(), // mapBuildingShadow
-                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
@@ -2691,7 +2691,7 @@ data class TvTheme(
                     Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
                     Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
                     Color(0xFF2B3548L).value.toLong(), // mapRail
-                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapReliefContour
                     Color(0x24475D85L).value.toLong(), // mapReliefHighlight
                     Color(0x52020408L).value.toLong(), // mapReliefShadow
                     Color(0xFF182336L).value.toLong(), // mapReliefTerrace
@@ -2786,7 +2786,7 @@ data class TvTheme(
                     Color(0xFF8AB4F8L).value.toLong(), // lightSun
                     Color(0xFF182336L).value.toLong(), // reliefTerrace
                     Color(0xEB0B1324L).value.toLong(), // skyHorizonTop
-                    Color(0x8C334563L).value.toLong(), // contour
+                    Color(0xFF8AB4E8L).value.toLong(), // contour
                     Color(0xFFE6ECF5L).value.toLong(), // labelPrimary
                     Color(0xFF9AA5B8L).value.toLong(), // labelSecondary
                     Color(0xEB090B10L).value.toLong(), // labelHalo
@@ -2849,7 +2849,7 @@ data class TvTheme(
                     "#8AB4F8", // lightSun
                     "#182336", // reliefTerrace
                     "#0B1324", // skyHorizonTop
-                    "#334563", // contour
+                    "#8AB4E8", // contour
                     "#E6ECF5", // labelPrimary
                     "#9AA5B8", // labelSecondary
                     "#090B10", // labelHalo
@@ -2886,7 +2886,7 @@ data class TvTheme(
                     0.321569f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.921569f, // skyHorizonTopAlpha
-                    0.549020f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha
@@ -3387,7 +3387,7 @@ data class TvTheme(
                     Color(0xFFDED7C6L).value.toLong(), // mapBuildingMid
                     Color(0xFFC7BFA9L).value.toLong(), // mapBuildingOutline
                     Color(0x1C1B291FL).value.toLong(), // mapBuildingShadow
-                    Color(0x947B8E82L).value.toLong(), // mapContour
+                    Color(0xFF6E5034L).value.toLong(), // mapContour
                     Color(0xFF0B7553L).value.toLong(), // mapCorridorStroke
                     Color(0xF20B7553L).value.toLong(), // mapCycleway
                     Color(0x36D6E2D9L).value.toLong(), // mapFog
@@ -3421,7 +3421,7 @@ data class TvTheme(
                     Color(0xFF0B7553L).value.toLong(), // mapPlannedRoute
                     Color(0x290B7553L).value.toLong(), // mapPrivacyZone
                     Color(0xFF96A59BL).value.toLong(), // mapRail
-                    Color(0x947B8E82L).value.toLong(), // mapReliefContour
+                    Color(0xFF6E5034L).value.toLong(), // mapReliefContour
                     Color(0x47FAFCF8L).value.toLong(), // mapReliefHighlight
                     Color(0x2B45584CL).value.toLong(), // mapReliefShadow
                     Color(0xFFDED8C5L).value.toLong(), // mapReliefTerrace
@@ -3516,7 +3516,7 @@ data class TvTheme(
                     Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFDED8C5L).value.toLong(), // reliefTerrace
                     Color(0xE0E6EFE8L).value.toLong(), // skyHorizonTop
-                    Color(0x947B8E82L).value.toLong(), // contour
+                    Color(0xFF6E5034L).value.toLong(), // contour
                     Color(0xFF101C17L).value.toLong(), // labelPrimary
                     Color(0xFF3F534AL).value.toLong(), // labelSecondary
                     Color(0xEBEFF2EDL).value.toLong(), // labelHalo
@@ -3579,7 +3579,7 @@ data class TvTheme(
                     "#FFF9EE", // lightSun
                     "#DED8C5", // reliefTerrace
                     "#E6EFE8", // skyHorizonTop
-                    "#7B8E82", // contour
+                    "#6E5034", // contour
                     "#101C17", // labelPrimary
                     "#3F534A", // labelSecondary
                     "#EFF2ED", // labelHalo
@@ -3616,7 +3616,7 @@ data class TvTheme(
                     0.141176f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.878431f, // skyHorizonTopAlpha
-                    0.580392f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.878431f, // frontierStrokeAlpha
                     0.219608f, // frontierHaloAlpha
@@ -3752,7 +3752,7 @@ data class TvTheme(
                     Color(0xFF1C263AL).value.toLong(), // mapBuildingMid
                     Color(0xA62E3D59L).value.toLong(), // mapBuildingOutline
                     Color(0x61020409L).value.toLong(), // mapBuildingShadow
-                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
@@ -3786,7 +3786,7 @@ data class TvTheme(
                     Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
                     Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
                     Color(0xFF2B3548L).value.toLong(), // mapRail
-                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapReliefContour
                     Color(0x24475D85L).value.toLong(), // mapReliefHighlight
                     Color(0x52020408L).value.toLong(), // mapReliefShadow
                     Color(0xFF182336L).value.toLong(), // mapReliefTerrace
@@ -3881,7 +3881,7 @@ data class TvTheme(
                     Color(0xFF8AB4F8L).value.toLong(), // lightSun
                     Color(0xFF182336L).value.toLong(), // reliefTerrace
                     Color(0xEB0B1324L).value.toLong(), // skyHorizonTop
-                    Color(0x8C334563L).value.toLong(), // contour
+                    Color(0xFF8AB4E8L).value.toLong(), // contour
                     Color(0xFFE6ECF5L).value.toLong(), // labelPrimary
                     Color(0xFF9AA5B8L).value.toLong(), // labelSecondary
                     Color(0xEB090B10L).value.toLong(), // labelHalo
@@ -3944,7 +3944,7 @@ data class TvTheme(
                     "#8AB4F8", // lightSun
                     "#182336", // reliefTerrace
                     "#0B1324", // skyHorizonTop
-                    "#334563", // contour
+                    "#8AB4E8", // contour
                     "#E6ECF5", // labelPrimary
                     "#9AA5B8", // labelSecondary
                     "#090B10", // labelHalo
@@ -3981,7 +3981,7 @@ data class TvTheme(
                     0.321569f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.921569f, // skyHorizonTopAlpha
-                    0.549020f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha
@@ -4482,7 +4482,7 @@ data class TvTheme(
                     Color(0xFFE2DDD3L).value.toLong(), // mapBuildingMid
                     Color(0xFFCFC9BCL).value.toLong(), // mapBuildingOutline
                     Color(0x171A2230L).value.toLong(), // mapBuildingShadow
-                    Color(0x7A8D99AEL).value.toLong(), // mapContour
+                    Color(0xFF7C5A3CL).value.toLong(), // mapContour
                     Color(0xFF0052E6L).value.toLong(), // mapCorridorStroke
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
                     Color(0x38D8E4F4L).value.toLong(), // mapFog
@@ -4516,7 +4516,7 @@ data class TvTheme(
                     Color(0xFF0052E6L).value.toLong(), // mapPlannedRoute
                     Color(0x290E7A55L).value.toLong(), // mapPrivacyZone
                     Color(0xFFA8B3C2L).value.toLong(), // mapRail
-                    Color(0x7A8D99AEL).value.toLong(), // mapReliefContour
+                    Color(0xFF7C5A3CL).value.toLong(), // mapReliefContour
                     Color(0x42FFFFFFL).value.toLong(), // mapReliefHighlight
                     Color(0x1F5B6678L).value.toLong(), // mapReliefShadow
                     Color(0xFFE6E1D5L).value.toLong(), // mapReliefTerrace
@@ -4611,7 +4611,7 @@ data class TvTheme(
                     Color(0xFFFFF9EEL).value.toLong(), // lightSun
                     Color(0xFFE6E1D5L).value.toLong(), // reliefTerrace
                     Color(0xD9EAF0F8L).value.toLong(), // skyHorizonTop
-                    Color(0x7A8D99AEL).value.toLong(), // contour
+                    Color(0xFF7C5A3CL).value.toLong(), // contour
                     Color(0xFF161E29L).value.toLong(), // labelPrimary
                     Color(0xFF4B586BL).value.toLong(), // labelSecondary
                     Color(0xEBF5F7FAL).value.toLong(), // labelHalo
@@ -4674,7 +4674,7 @@ data class TvTheme(
                     "#FFF9EE", // lightSun
                     "#E6E1D5", // reliefTerrace
                     "#EAF0F8", // skyHorizonTop
-                    "#8D99AE", // contour
+                    "#7C5A3C", // contour
                     "#161E29", // labelPrimary
                     "#4B586B", // labelSecondary
                     "#F5F7FA", // labelHalo
@@ -4711,7 +4711,7 @@ data class TvTheme(
                     0.141176f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.850980f, // skyHorizonTopAlpha
-                    0.478431f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.858824f, // frontierStrokeAlpha
                     0.200000f, // frontierHaloAlpha
@@ -4847,7 +4847,7 @@ data class TvTheme(
                     Color(0xFF1C263AL).value.toLong(), // mapBuildingMid
                     Color(0xA62E3D59L).value.toLong(), // mapBuildingOutline
                     Color(0x61020409L).value.toLong(), // mapBuildingShadow
-                    Color(0x8C334563L).value.toLong(), // mapContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapContour
                     Color(0xFF4F95FFL).value.toLong(), // mapCorridorStroke
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
@@ -4881,7 +4881,7 @@ data class TvTheme(
                     Color(0xFF5CA0FFL).value.toLong(), // mapPlannedRoute
                     Color(0x2E2DD4BFL).value.toLong(), // mapPrivacyZone
                     Color(0xFF2B3548L).value.toLong(), // mapRail
-                    Color(0x8C334563L).value.toLong(), // mapReliefContour
+                    Color(0xFF8AB4E8L).value.toLong(), // mapReliefContour
                     Color(0x24475D85L).value.toLong(), // mapReliefHighlight
                     Color(0x52020408L).value.toLong(), // mapReliefShadow
                     Color(0xFF182336L).value.toLong(), // mapReliefTerrace
@@ -4976,7 +4976,7 @@ data class TvTheme(
                     Color(0xFF8AB4F8L).value.toLong(), // lightSun
                     Color(0xFF182336L).value.toLong(), // reliefTerrace
                     Color(0xEB0B1324L).value.toLong(), // skyHorizonTop
-                    Color(0x8C334563L).value.toLong(), // contour
+                    Color(0xFF8AB4E8L).value.toLong(), // contour
                     Color(0xFFE6ECF5L).value.toLong(), // labelPrimary
                     Color(0xFF9AA5B8L).value.toLong(), // labelSecondary
                     Color(0xEB090B10L).value.toLong(), // labelHalo
@@ -5039,7 +5039,7 @@ data class TvTheme(
                     "#8AB4F8", // lightSun
                     "#182336", // reliefTerrace
                     "#0B1324", // skyHorizonTop
-                    "#334563", // contour
+                    "#8AB4E8", // contour
                     "#E6ECF5", // labelPrimary
                     "#9AA5B8", // labelSecondary
                     "#090B10", // labelHalo
@@ -5076,7 +5076,7 @@ data class TvTheme(
                     0.321569f, // bridgeShadowAlpha
                     1.000000f, // reliefTerraceAlpha
                     0.921569f, // skyHorizonTopAlpha
-                    0.549020f, // contourAlpha
+                    1.000000f, // contourAlpha
                     0.921569f, // labelHaloAlpha
                     0.878431f, // frontierStrokeAlpha
                     0.239216f, // frontierHaloAlpha

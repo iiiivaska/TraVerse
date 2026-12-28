@@ -1,5 +1,6 @@
 #include "tv_fog_core.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -495,6 +496,278 @@ void test_relief_v2_terraces_hill_bowl_flat_and_sunlight() {
     tv_fog_dem_output_v2_free(&out);
 }
 
+void test_v3_moscow_rolling_terrain_adaptive_relief_and_noise_gate() {
+    // Moscow-scale 80 m rolling terrain (30 km x 30 km, span ~ 80 m -> k_z >= 8.0):
+    // - West-North: Sparrow Hills bluff rising from 125 m Moskva River valley to 205 m ridge
+    //   with both NW-facing sunlit slopes and SE-facing shaded escarpment (~4..6 deg slope).
+    // - East-South: Flat residential district (Marino/Perovo control) at ~160 m with +/-1 m
+    //   SRTM integer quantization steps (physical slope < 0.35 deg).
+    tv_fog_dem_bbox_t bbox{55.60, 55.82, 37.40, 37.80, 512u, 0u, 0u};
+    const double mid_lat = 0.5 * (bbox.min_lat + bbox.max_lat);
+    const double m_per_deg_lat = 111320.0;
+    const double m_per_deg_lon = 111320.0 * std::cos(mid_lat * 3.14159265358979323846 / 180.0);
+
+    std::vector<tv_fog_dem_sample_t> samples;
+    samples.reserve(static_cast<size_t>(140u) * 140u);
+    std::vector<double> raw_elevs;
+    raw_elevs.reserve(static_cast<size_t>(140u) * 140u);
+
+    const double bluff_lat = 55.73;
+    const double bluff_lon = 37.54;
+    const double valley_lat = 55.76;
+    const double valley_lon = 37.48;
+
+    for (int r = 0; r < 140; ++r) {
+        const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 140.0 * (bbox.max_lat - bbox.min_lat);
+        for (int c = 0; c < 140; ++c) {
+            const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 140.0 * (bbox.max_lon - bbox.min_lon);
+            double z = 160.0;
+            // Sparrow Hills Gaussian dome (+45 m -> 205 m) with ~750 m slope length (~3.5 deg)
+            const double bx = (lon - bluff_lon) * m_per_deg_lon;
+            const double by = (lat - bluff_lat) * m_per_deg_lat;
+            z += 45.0 * std::exp(-(bx * bx + by * by) / (2.0 * 750.0 * 750.0));
+            // Moskva River valley trough (-35 m -> 125 m)
+            const double vx = (lon - valley_lon) * m_per_deg_lon;
+            const double vy = (lat - valley_lat) * m_per_deg_lat;
+            z -= 35.0 * std::exp(-(vx * vx + vy * vy) / (2.0 * 1100.0 * 1100.0));
+            // Broad background gradient so P95-P05 ~= 80 m while keeping SE quadrant flat (~160 m)
+            if (lon < 37.62 && lat > 55.70) {
+                // Keep valley/ridge variation in NW/W area
+            } else if (lat > 55.77 && lon > 37.62) {
+                z = 205.0; // northern upland plateau
+            } else if (lat < 55.65 && lon < 37.55) {
+                z = 125.0; // southern river lowland
+            } else if (lat >= 55.63 && lat <= 55.69 && lon >= 37.68 && lon <= 37.76) {
+                // Flat Marino residential plain with realistic 1 m SRTM integer quantization jitter
+                z = 160.0 + static_cast<double>((r + c) % 2);
+            }
+            raw_elevs.push_back(z);
+            samples.push_back(tv_fog_dem_sample_t{lat, lon, static_cast<int16_t>(std::llround(z)), 0});
+        }
+    }
+
+    std::sort(raw_elevs.begin(), raw_elevs.end());
+    const double sample_span = raw_elevs[raw_elevs.size() * 95u / 100u] - raw_elevs[raw_elevs.size() * 5u / 100u];
+    const double expected_kz = std::clamp(680.0 / std::max(45.0, sample_span), 1.8, 12.0);
+    CHECK(sample_span >= 65.0 && sample_span <= 85.0);
+    CHECK(expected_kz >= 8.0);
+
+    auto measure_palette = [&](tv_fog_dem_palette_t pal, const char* label) {
+        tv_fog_dem_v2_options_t opts{bbox, static_cast<uint32_t>(pal), 0u, 512u, 1.6f, 8.0f};
+        tv_fog_dem_output_v2_t out{};
+        CHECK(tv_fog_dem_build_relief_v2(samples.data(), samples.size(), &opts, &out) == TV_FOG_OK);
+        CHECK(out.width > 0u && out.height > 0u);
+        CHECK(out.terrace_band_count == 0u);
+        CHECK(std::string_view(out.terraces_geojson_utf8, out.terraces_geojson_len) ==
+              "{\"type\":\"FeatureCollection\",\"features\":[]}");
+
+        // Adaptive 10 m / 20 m contours for rolling Moscow span (< 220 m)
+        std::string_view gj(out.contours_geojson_utf8, out.contours_geojson_len);
+        CHECK(gj.find("\"ele\":140,\"major\":1") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":150,\"major\":0") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":160,\"major\":1") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":180,\"major\":1") != std::string_view::npos);
+
+        uint8_t bluff_max_alpha = 0u;
+        uint8_t flat_max_alpha = 0u;
+        double obsidian_max_nw_dl = 0.0;
+        size_t flat_checked = 0u;
+        size_t bluff_checked = 0u;
+
+        for (uint32_t r = 0u; r < out.height; ++r) {
+            const double lat = bbox.max_lat - (static_cast<double>(r) + 0.5) / static_cast<double>(out.height) * (bbox.max_lat - bbox.min_lat);
+            for (uint32_t c = 0u; c < out.width; ++c) {
+                const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / static_cast<double>(out.width) * (bbox.max_lon - bbox.min_lon);
+                const size_t idx = (static_cast<size_t>(r) * static_cast<size_t>(out.width) + c) * 4u;
+                const uint8_t R = out.rgba_pixels[idx];
+                const uint8_t G = out.rgba_pixels[idx + 1u];
+                const uint8_t B = out.rgba_pixels[idx + 2u];
+                const uint8_t A = out.rgba_pixels[idx + 3u];
+
+                // Bluff region around (55.73, 37.54)
+                const double bx = (lon - bluff_lon) * m_per_deg_lon;
+                const double by = (lat - bluff_lat) * m_per_deg_lat;
+                if (std::hypot(bx, by) <= 1400.0) {
+                    ++bluff_checked;
+                    bluff_max_alpha = std::max(bluff_max_alpha, A);
+                    if (pal == TV_FOG_DEM_PALETTE_OBSIDIAN && A > 0u) {
+                        // Luminance delta vs Obsidian residential #111726 (17, 23, 38; L ~ 22.9)
+                        const double a = static_cast<double>(A) / 255.0;
+                        const double src_l = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+                        const double bg_l = 0.2126 * 17.0 + 0.7152 * 23.0 + 0.0722 * 38.0;
+                        obsidian_max_nw_dl = std::max(obsidian_max_nw_dl, a * (src_l - bg_l));
+                    }
+                }
+                // Interior of flat Marino residential control (margin away from boundary)
+                if (lat >= 55.645 && lat <= 55.675 && lon >= 37.695 && lon <= 37.745) {
+                    ++flat_checked;
+                    flat_max_alpha = std::max(flat_max_alpha, A);
+                }
+            }
+        }
+
+        std::printf("fog_dem_v3_moscow (%s, span=%.1fm, k_z=%.2f): bluff_peak_alpha=%.1f%%, flat_max_alpha=%.1f%%, obsidian_nw_dL=+%.1f\n",
+                    label, sample_span, expected_kz,
+                    static_cast<double>(bluff_max_alpha) * 100.0 / 255.0,
+                    static_cast<double>(flat_max_alpha) * 100.0 / 255.0,
+                    obsidian_max_nw_dl);
+
+        CHECK(bluff_checked > 100u);
+        CHECK(flat_checked > 100u);
+        CHECK(bluff_max_alpha >= 77u); // >= 30% alpha on Sparrow Hills bluff
+        CHECK(flat_max_alpha <= 26u);  // <= 10% alpha on flat residential plain (zero quantization noise)
+        if (pal == TV_FOG_DEM_PALETTE_OBSIDIAN) {
+            CHECK(obsidian_max_nw_dl >= 35.0); // Bright luminous NW highlight on Obsidian dark mode
+        }
+        tv_fog_dem_output_v2_free(&out);
+    };
+
+    measure_palette(TV_FOG_DEM_PALETTE_ALABASTER, "Alabaster");
+    measure_palette(TV_FOG_DEM_PALETTE_ALPINE, "Alpine");
+    measure_palette(TV_FOG_DEM_PALETTE_OBSIDIAN, "Obsidian");
+}
+
+void test_v3_mountain_and_foothills_adaptive_contours_and_kz_clamp() {
+    // 1. Foothills terrain (span ~ 350 m): adaptive 0/0 selects 20 m / 100 m contours.
+    {
+        tv_fog_dem_bbox_t bbox{56.70, 56.85, 60.40, 60.65, 256u, 0u, 0u};
+        std::vector<tv_fog_dem_sample_t> samples;
+        samples.reserve(static_cast<size_t>(60u) * 60u);
+        for (int r = 0; r < 60; ++r) {
+            const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 60.0 * (bbox.max_lat - bbox.min_lat);
+            for (int c = 0; c < 60; ++c) {
+                const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 60.0 * (bbox.max_lon - bbox.min_lon);
+                const double z = 180.0 + (static_cast<double>(c) / 59.0) * 390.0; // P95-P05 ~= 350 m
+                samples.push_back(tv_fog_dem_sample_t{lat, lon, static_cast<int16_t>(std::llround(z)), 0});
+            }
+        }
+        tv_fog_dem_v2_options_t opts{bbox, TV_FOG_DEM_PALETTE_ALPINE, 0u, 512u, 1.6f, 8.0f};
+        tv_fog_dem_output_v2_t out{};
+        CHECK(tv_fog_dem_build_relief_v2(samples.data(), samples.size(), &opts, &out) == TV_FOG_OK);
+        CHECK(out.terrace_band_count == 0u);
+        std::string_view gj(out.contours_geojson_utf8, out.contours_geojson_len);
+        CHECK(gj.find("\"ele\":300,\"major\":1") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":320,\"major\":0") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":400,\"major\":1") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":310,") == std::string_view::npos); // Not 10 m minor
+        tv_fog_dem_output_v2_free(&out);
+    }
+
+    // 2. Caucasus/Sochi-like 1,800 m mountain terrain:
+    //    - k_z clamps strictly to 1.8 (no over-exaggeration / clipping)
+    //    - adaptive 0/0 emits 50 m / 200 m contours
+    {
+        tv_fog_dem_bbox_t bbox{43.55, 43.75, 40.10, 40.40, 256u, 0u, 0u};
+        std::vector<tv_fog_dem_sample_t> samples;
+        samples.reserve(static_cast<size_t>(70u) * 70u);
+        for (int r = 0; r < 70; ++r) {
+            const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 70.0 * (bbox.max_lat - bbox.min_lat);
+            for (int c = 0; c < 70; ++c) {
+                const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 70.0 * (bbox.max_lon - bbox.min_lon);
+                const double fx = (static_cast<double>(c) - 34.5) / 34.5;
+                const double fy = (static_cast<double>(r) - 34.5) / 34.5;
+                const double peak = std::exp(-(fx * fx + fy * fy) * 1.4);
+                // Base 200 m -> summit 2200 m (P95 - P05 ~= 1800 m -> k_z = clamp(680/1800, 1.8, 12.0) == 1.8)
+                const double z = 200.0 + 2000.0 * peak;
+                samples.push_back(tv_fog_dem_sample_t{lat, lon, static_cast<int16_t>(std::llround(z)), 0});
+            }
+        }
+        const double kz_mountain = std::clamp(680.0 / std::max(45.0, 1800.0), 1.8, 12.0);
+        CHECK(kz_mountain == 1.8);
+
+        tv_fog_dem_v2_options_t opts{bbox, TV_FOG_DEM_PALETTE_ALPINE, 0u, 512u, 1.6f, 8.0f};
+        tv_fog_dem_output_v2_t out{};
+        CHECK(tv_fog_dem_build_relief_v2(samples.data(), samples.size(), &opts, &out) == TV_FOG_OK);
+        CHECK(out.terrace_band_count == 0u);
+        CHECK(std::string_view(out.terraces_geojson_utf8, out.terraces_geojson_len) ==
+              "{\"type\":\"FeatureCollection\",\"features\":[]}");
+
+        // Verify 50 m / 200 m adaptive contours (and no 10 m / 20 m clutter)
+        std::string_view gj(out.contours_geojson_utf8, out.contours_geojson_len);
+        CHECK(gj.find("\"ele\":600,\"major\":1") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":650,\"major\":0") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":800,\"major\":1") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":1000,\"major\":1") != std::string_view::npos);
+        CHECK(gj.find("\"ele\":610,") == std::string_view::npos);
+        CHECK(gj.find("\"ele\":620,") == std::string_view::npos);
+
+        // Verify sculptural shading without saturated uniform clipping
+        size_t non_zero_px = 0u;
+        size_t mid_range_px = 0u;
+        const size_t total_px = static_cast<size_t>(out.width) * static_cast<size_t>(out.height);
+        for (size_t i = 0u; i < total_px; ++i) {
+            const uint8_t a = out.rgba_pixels[i * 4u + 3u];
+            if (a > 0u) {
+                ++non_zero_px;
+                if (a >= 25u && a <= 165u) {
+                    ++mid_range_px;
+                }
+            }
+        }
+        CHECK(non_zero_px > total_px / 2u);
+        CHECK(mid_range_px > total_px / 4u);
+        tv_fog_dem_output_v2_free(&out);
+    }
+}
+
+void test_v3_malformed_inputs_and_zero_terrace_failsafe() {
+    tv_fog_dem_bbox_t bbox{55.70, 55.76, 37.54, 37.64, 128u, 0u, 0u};
+    tv_fog_dem_v2_options_t opts{bbox, TV_FOG_DEM_PALETTE_ALABASTER, 0u, 512u, 1.6f, 8.0f};
+    tv_fog_dem_output_v2_t out{};
+
+    // NaN / Inf in bbox or options -> TV_FOG_ERR_INVALID_ARG
+    tv_fog_dem_v2_options_t bad = opts;
+    bad.bbox.min_lat = std::numeric_limits<double>::quiet_NaN();
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &bad, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad = opts;
+    bad.bbox.max_lon = std::numeric_limits<double>::infinity();
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &bad, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad = opts;
+    bad.min_elevation_step_m = std::numeric_limits<float>::infinity();
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &bad, &out) == TV_FOG_ERR_INVALID_ARG);
+    bad = opts;
+    bad.bbox.minor_step_m = 10001u;
+    CHECK(tv_fog_dem_build_relief_v2(nullptr, 0u, &bad, &out) == TV_FOG_ERR_INVALID_ARG);
+
+    // Samples containing NaN/Inf coords + void elevation -> safely ignored -> empty transparent output
+    const tv_fog_dem_sample_t malformed_samples[4] = {
+        {std::numeric_limits<double>::quiet_NaN(), 37.58, 150, 0},
+        {55.73, std::numeric_limits<double>::infinity(), 180, 0},
+        {55.73, 37.58, std::numeric_limits<int16_t>::min(), 0},
+        {-std::numeric_limits<double>::infinity(), 37.58, 160, 0},
+    };
+    CHECK(tv_fog_dem_build_relief_v2(malformed_samples, 4u, &opts, &out) == TV_FOG_OK);
+    CHECK(out.terrace_band_count == 0u);
+    CHECK(std::string_view(out.contours_geojson_utf8, out.contours_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    CHECK(std::string_view(out.terraces_geojson_utf8, out.terraces_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    const size_t total_px = static_cast<size_t>(out.width) * static_cast<size_t>(out.height);
+    for (size_t i = 0u; i < total_px; ++i) {
+        CHECK(out.rgba_pixels[i * 4u + 3u] == 0u);
+    }
+    tv_fog_dem_output_v2_free(&out);
+
+    // Constant elevation -> 100% transparent, 0 contours, 0 terraces
+    std::vector<tv_fog_dem_sample_t> const_samples;
+    for (int r = 0; r < 20; ++r) {
+        const double lat = bbox.min_lat + (static_cast<double>(r) + 0.5) / 20.0 * (bbox.max_lat - bbox.min_lat);
+        for (int c = 0; c < 20; ++c) {
+            const double lon = bbox.min_lon + (static_cast<double>(c) + 0.5) / 20.0 * (bbox.max_lon - bbox.min_lon);
+            const_samples.push_back(tv_fog_dem_sample_t{lat, lon, 145, 0});
+        }
+    }
+    CHECK(tv_fog_dem_build_relief_v2(const_samples.data(), const_samples.size(), &opts, &out) == TV_FOG_OK);
+    CHECK(out.terrace_band_count == 0u);
+    CHECK(std::string_view(out.contours_geojson_utf8, out.contours_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    const size_t c_px = static_cast<size_t>(out.width) * static_cast<size_t>(out.height);
+    for (size_t i = 0u; i < c_px; ++i) {
+        CHECK(out.rgba_pixels[i * 4u + 3u] == 0u);
+    }
+    tv_fog_dem_output_v2_free(&out);
+}
+
 } // namespace
 
 int main() {
@@ -506,6 +779,9 @@ int main() {
         test_high_res_1024px_river_gap_continuity();
         test_dimension_clamp_and_1024_perf();
         test_relief_v2_terraces_hill_bowl_flat_and_sunlight();
+        test_v3_moscow_rolling_terrain_adaptive_relief_and_noise_gate();
+        test_v3_mountain_and_foothills_adaptive_contours_and_kz_clamp();
+        test_v3_malformed_inputs_and_zero_terrace_failsafe();
         std::printf("fog_dem_relief_test: PASS\n");
         return EXIT_SUCCESS;
     } catch (...) {

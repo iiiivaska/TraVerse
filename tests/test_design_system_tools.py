@@ -148,7 +148,8 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(alabaster.tokens["map.light-sun"].hex_canonical, "#FFF9EE")
         self.assertEqual(alabaster.tokens["map.relief-terrace"].hex_canonical, "#E6E1D5")
         self.assertEqual(alabaster.tokens["map.sky-horizon-top"].hex_canonical, "#EAF0F8D9")
-        self.assertEqual(alabaster.tokens["map.relief-contour"].hex_canonical, "#8D99AE7A")
+        self.assertEqual(alabaster.tokens["map.relief-contour"].hex_canonical, "#7C5A3C")
+        self.assertEqual(alabaster.tokens["map.relief-contour"].a, 255)
         self.assertTrue(alabaster.route_solid)
 
         # Mode 2: Alpine (Topographic Outdoor)
@@ -173,6 +174,8 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(alpine.tokens["map.light-sun"].hex_canonical, "#FFF9EE")
         self.assertEqual(alpine.tokens["map.relief-terrace"].hex_canonical, "#DED8C5")
         self.assertEqual(alpine.tokens["map.sky-horizon-top"].hex_canonical, "#E6EFE8E0")
+        self.assertEqual(alpine.tokens["map.relief-contour"].hex_canonical, "#6E5034")
+        self.assertEqual(alpine.tokens["map.relief-contour"].a, 255)
 
         # Mode 3: Obsidian (Carbon Night — ZERO neon pink!)
         obsidian = vt.presets[("obsidian", "atlas-dark")]
@@ -199,6 +202,8 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(vt.presets[("obsidian", "atlas-light")].tokens["map.light-sun"].hex_canonical, "#FFF9EE")
         self.assertEqual(obsidian.tokens["map.relief-terrace"].hex_canonical, "#182336")
         self.assertEqual(obsidian.tokens["map.sky-horizon-top"].hex_canonical, "#0B1324EB")
+        self.assertEqual(obsidian.tokens["map.relief-contour"].hex_canonical, "#8AB4E8")
+        self.assertEqual(obsidian.tokens["map.relief-contour"].a, 255)
 
         # Mode 4: Sunlight HUD (>= 12:1 Direct Sunlight Cockpit & zero atmospheric noise)
         sunlight = vt.presets[("alabaster", "sunlight-hud")]

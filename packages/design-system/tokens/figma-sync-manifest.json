@@ -1273,7 +1273,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#8D99AE7A",
+      "value": "#7C5A3C",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-contour-light",
@@ -1291,7 +1291,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#3345638C",
+      "value": "#8AB4E8",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-atlas-contour-dark",

@@ -204,7 +204,7 @@
     "contour": {
       "$value": "{color.primitives.atlas.contour-dark}",
       "$type": "color",
-      "$description": "Obsidian topographic relief contour at 55% opacity"
+      "$description": "Obsidian opaque luminous lunar blue-slate topographic relief contour"
     },
     "frontier-stroke": {
       "$value": "{color.primitives.atlas.frontier-dark}",
