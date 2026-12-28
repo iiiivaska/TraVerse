@@ -367,14 +367,14 @@
           "$description": "Sunlight HUD opaque high-contrast emerald cycleway stroke"
         },
         "contour-light": {
-          "$value": "#8D99AE7A",
+          "$value": "#7C5A3C",
           "$type": "color",
-          "$description": "Alabaster topographic relief contour at 48% opacity"
+          "$description": "Alabaster opaque warm cartographic umber topographic relief contour"
         },
         "contour-dark": {
-          "$value": "#3345638C",
+          "$value": "#8AB4E8",
           "$type": "color",
-          "$description": "Obsidian topographic relief contour at 55% opacity"
+          "$description": "Obsidian opaque luminous lunar blue-slate topographic relief contour"
         },
         "contour-sunlight": {
           "$value": "#6B72808C",

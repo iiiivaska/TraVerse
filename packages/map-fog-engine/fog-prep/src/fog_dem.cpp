@@ -1136,19 +1136,79 @@ struct DemGrid {
     std::vector<float> cov_alpha;
 };
 
-bool validate_dem_bbox(const tv_fog_dem_bbox_t* bbox) noexcept {
+inline double smoothstep(double edge0, double edge1, double x) noexcept {
+    if (edge1 <= edge0) {
+        return x >= edge1 ? 1.0 : 0.0;
+    }
+    const double t = std::clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+struct ReliefStats {
+    double p05{0.0};
+    double p95{0.0};
+    double relief_span{0.0};
+};
+
+ReliefStats compute_relief_stats(const DemGrid& grid) {
+    ReliefStats result{};
+    const size_t total_px = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
+    std::vector<float> stats;
+    stats.reserve(std::min<size_t>(total_px, 65536u));
+    const size_t stride = std::max<size_t>(1u, total_px / 65536u);
+    for (size_t i = 0u; i < total_px; i += stride) {
+        if (grid.cov_alpha[i] > 0.0f && grid.conf[i] > 1e-4f) {
+            stats.push_back(grid.elev[i]);
+        }
+    }
+    if (stats.size() >= 2u) {
+        const size_t idx05 = (stats.size() - 1u) * 5u / 100u;
+        const size_t idx95 = (stats.size() - 1u) * 95u / 100u;
+        std::nth_element(stats.begin(), stats.begin() + static_cast<std::ptrdiff_t>(idx05), stats.end());
+        result.p05 = static_cast<double>(stats[idx05]);
+        std::nth_element(stats.begin(), stats.begin() + static_cast<std::ptrdiff_t>(idx95), stats.end());
+        result.p95 = static_cast<double>(stats[idx95]);
+        result.relief_span = std::max(0.0, result.p95 - result.p05);
+    }
+    return result;
+}
+
+void resolve_contour_steps(
+    uint32_t requested_minor_m,
+    uint32_t requested_major_m,
+    double relief_span,
+    uint32_t& out_minor_m,
+    uint32_t& out_major_m
+) noexcept {
+    uint32_t auto_minor = 10u;
+    uint32_t auto_major = 20u;
+    if (relief_span >= 650.0) {
+        auto_minor = 50u;
+        auto_major = 200u;
+    } else if (relief_span >= 220.0) {
+        auto_minor = 20u;
+        auto_major = 100u;
+    }
+    out_minor_m = (requested_minor_m == 0u) ? auto_minor : requested_minor_m;
+    out_major_m = (requested_major_m == 0u) ? auto_major : requested_major_m;
+}
+
+bool validate_dem_bbox(const tv_fog_dem_bbox_t* bbox, bool allow_adaptive_steps) noexcept {
     constexpr uint32_t kMaxContourStepMeters = 10000u;
     if (bbox == nullptr) {
         return false;
     }
+    const bool invalid_steps = allow_adaptive_steps
+        ? (bbox->minor_step_m > kMaxContourStepMeters || bbox->major_step_m > kMaxContourStepMeters)
+        : (bbox->minor_step_m == 0u || bbox->minor_step_m > kMaxContourStepMeters ||
+           bbox->major_step_m == 0u || bbox->major_step_m > kMaxContourStepMeters);
     if (!std::isfinite(bbox->min_lat) || !std::isfinite(bbox->max_lat) ||
         !std::isfinite(bbox->min_lon) || !std::isfinite(bbox->max_lon) ||
         bbox->min_lat < -90.0 || bbox->max_lat > 90.0 ||
         bbox->min_lat >= bbox->max_lat ||
         bbox->min_lon < -180.0 || bbox->max_lon > 180.0 ||
         bbox->min_lon >= bbox->max_lon ||
-        bbox->minor_step_m == 0u || bbox->minor_step_m > kMaxContourStepMeters ||
-        bbox->major_step_m == 0u || bbox->major_step_m > kMaxContourStepMeters) {
+        invalid_steps) {
         return false;
     }
     const double clamped_min_lat = std::clamp(bbox->min_lat, -kMaxMercatorLat, kMaxMercatorLat);
@@ -1305,34 +1365,18 @@ tv_fog_status_t build_dem_grid(
 void render_hillshade_rgba(
     const DemGrid& grid,
     tv_fog_dem_palette_t palette,
+    const ReliefStats& stats,
     uint8_t* rgba
 ) {
     if (palette == TV_FOG_DEM_PALETTE_SUNLIGHT || grid.valid_samples == 0u) {
         return;
     }
 
-    const size_t total_px = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
-    std::vector<float> stats;
-    stats.reserve(std::min<size_t>(total_px, 65536u));
-    const size_t stride = std::max<size_t>(1u, total_px / 65536u);
-    for (size_t i = 0u; i < total_px; i += stride) {
-        if (grid.cov_alpha[i] > 0.0f && grid.conf[i] > 1e-4f) {
-            stats.push_back(grid.elev[i]);
-        }
-    }
-
-    double p05 = 0.0;
-    double relief_span = 0.0;
-    if (stats.size() >= 2u) {
-        const size_t idx05 = (stats.size() - 1u) * 5u / 100u;
-        const size_t idx95 = (stats.size() - 1u) * 95u / 100u;
-        std::nth_element(stats.begin(), stats.begin() + static_cast<std::ptrdiff_t>(idx05), stats.end());
-        p05 = static_cast<double>(stats[idx05]);
-        std::nth_element(stats.begin(), stats.begin() + static_cast<std::ptrdiff_t>(idx95), stats.end());
-        const double p95 = static_cast<double>(stats[idx95]);
-        relief_span = std::max(0.0, p95 - p05);
-    }
-    const double k_z = std::clamp(42.0 / std::max(18.0, relief_span * 0.08), 1.8, 6.0);
+    const double p05 = stats.p05;
+    const double relief_span = stats.relief_span;
+    // Adaptive z-exaggeration: rolling cities (Moscow 80m -> 8.5, Minsk 60m -> 11.33),
+    // foothills (350m -> 1.94), high mountains (1500m+ -> 1.8).
+    const double k_z = std::clamp(680.0 / std::max(45.0, relief_span), 1.8, 12.0);
     const bool apply_hypsometric = (palette != TV_FOG_DEM_PALETTE_NEUTRAL) && (relief_span >= 8.0);
     const double inv_span = apply_hypsometric ? (1.0 / std::max(8.0, relief_span)) : 0.0;
 
@@ -1380,6 +1424,10 @@ void render_hillshade_rgba(
             const double gx = ((z02 + 2.0 * z12 + z22) - (z00 + 2.0 * z10 + z20)) * inv_8dx;
             const double gy = -((z20 + 2.0 * z21 + z22) - (z00 + 2.0 * z01 + z02)) * inv_8dy;
 
+            // Physical slope noise gate (0.35..1.25 deg) suppresses 1 m SRTM steps on flat districts.
+            const double slope = std::hypot(gx, gy);
+            const double slope_w = smoothstep(0.006, 0.022, slope);
+
             const double nx = -k_z * gx;
             const double ny = -k_z * gy;
             const double inv_len = 1.0 / std::sqrt(nx * nx + ny * ny + 1.0);
@@ -1395,100 +1443,140 @@ void render_hillshade_rgba(
 
             uint8_t* px = rgba + idx * 4u;
             if (palette == TV_FOG_DEM_PALETTE_NEUTRAL) {
-                if (std::abs(diff) < 0.025) {
+                if (std::abs(diff) <= 0.010 || slope_w <= 0.0) {
                     continue;
                 }
                 if (diff < 0.0) {
-                    const double a = std::clamp((-diff) * 0.42, 0.0, 0.24) * static_cast<double>(ca);
+                    const double a = std::clamp(((-diff) - 0.010) * 0.42, 0.0, 0.24) * slope_w * static_cast<double>(ca);
+                    const auto a_u8 = static_cast<uint8_t>(std::clamp(std::llround(a * 255.0), 0LL, 255LL));
+                    if (a_u8 == 0u) {
+                        continue;
+                    }
                     px[0] = 14u;
                     px[1] = 20u;
                     px[2] = 30u;
-                    px[3] = static_cast<uint8_t>(std::clamp(std::llround(a * 255.0), 0LL, 255LL));
+                    px[3] = a_u8;
                 } else {
-                    const double a = std::clamp(diff * 0.34, 0.0, 0.16) * static_cast<double>(ca);
+                    const double a = std::clamp((diff - 0.010) * 0.34, 0.0, 0.16) * slope_w * static_cast<double>(ca);
+                    const auto a_u8 = static_cast<uint8_t>(std::clamp(std::llround(a * 255.0), 0LL, 255LL));
+                    if (a_u8 == 0u) {
+                        continue;
+                    }
                     px[0] = 255u;
                     px[1] = 252u;
                     px[2] = 245u;
-                    px[3] = static_cast<uint8_t>(std::clamp(std::llround(a * 255.0), 0LL, 255LL));
+                    px[3] = a_u8;
                 }
                 continue;
             }
 
-            if (std::abs(diff) < 0.025 && !apply_hypsometric) {
+            // 1. Continuous valley-to-ridge hypsometric tint (destination layer).
+            double hr = 0.0;
+            double hg = 0.0;
+            double hb = 0.0;
+            double ha = 0.0;
+            if (apply_hypsometric) {
+                const double t_elev = std::clamp((static_cast<double>(z_center) - p05) * inv_span, 0.0, 1.0);
+                if (t_elev < 0.35) {
+                    const double valley_w = smoothstep(0.0, 0.35, 0.35 - t_elev);
+                    if (palette == TV_FOG_DEM_PALETTE_ALABASTER) {
+                        hr = 140.0;
+                        hg = 184.0;
+                        hb = 174.0;
+                        ha = 0.16 * valley_w;
+                    } else if (palette == TV_FOG_DEM_PALETTE_ALPINE) {
+                        hr = 126.0;
+                        hg = 178.0;
+                        hb = 150.0;
+                        ha = 0.18 * valley_w;
+                    } else { // TV_FOG_DEM_PALETTE_OBSIDIAN
+                        hr = 20.0;
+                        hg = 56.0;
+                        hb = 82.0;
+                        ha = 0.20 * valley_w;
+                    }
+                } else if (t_elev > 0.65) {
+                    const double ridge_w = smoothstep(0.65, 1.0, t_elev);
+                    if (palette == TV_FOG_DEM_PALETTE_ALABASTER) {
+                        hr = 212.0;
+                        hg = 168.0;
+                        hb = 118.0;
+                        ha = 0.18 * ridge_w;
+                    } else if (palette == TV_FOG_DEM_PALETTE_ALPINE) {
+                        hr = 206.0;
+                        hg = 160.0;
+                        hb = 108.0;
+                        ha = 0.22 * ridge_w;
+                    } else { // TV_FOG_DEM_PALETTE_OBSIDIAN
+                        hr = 108.0;
+                        hg = 146.0;
+                        hb = 210.0;
+                        ha = 0.24 * ridge_w;
+                    }
+                }
+            }
+
+            // 2. Multi-directional Imhof slope shading (source layer), modulated by slope_w.
+            double sr = 0.0;
+            double sg = 0.0;
+            double sb = 0.0;
+            double sa = 0.0;
+            if (slope_w > 0.0) {
+                if (diff < -0.010) {
+                    const double mag = (-diff) - 0.010;
+                    if (palette == TV_FOG_DEM_PALETTE_ALABASTER) {
+                        sr = 34.0;
+                        sg = 46.0;
+                        sb = 66.0;
+                        sa = std::clamp(mag * 1.45, 0.0, 0.52) * slope_w;
+                    } else if (palette == TV_FOG_DEM_PALETTE_ALPINE) {
+                        sr = 28.0;
+                        sg = 46.0;
+                        sb = 42.0;
+                        sa = std::clamp(mag * 1.55, 0.0, 0.56) * slope_w;
+                    } else { // TV_FOG_DEM_PALETTE_OBSIDIAN
+                        sr = 2.0;
+                        sg = 5.0;
+                        sb = 14.0;
+                        sa = std::clamp(mag * 1.65, 0.0, 0.68) * slope_w;
+                    }
+                } else if (diff > 0.010) {
+                    const double mag = diff - 0.010;
+                    if (palette == TV_FOG_DEM_PALETTE_ALABASTER) {
+                        sr = 255.0;
+                        sg = 248.0;
+                        sb = 228.0;
+                        sa = std::clamp(mag * 1.25, 0.0, 0.36) * slope_w;
+                    } else if (palette == TV_FOG_DEM_PALETTE_ALPINE) {
+                        sr = 255.0;
+                        sg = 250.0;
+                        sb = 224.0;
+                        sa = std::clamp(mag * 1.30, 0.0, 0.40) * slope_w;
+                    } else { // TV_FOG_DEM_PALETTE_OBSIDIAN
+                        sr = 156.0;
+                        sg = 196.0;
+                        sb = 255.0;
+                        sa = std::clamp(mag * 1.55, 0.0, 0.46) * slope_w;
+                    }
+                }
+            }
+
+            // 3. Porter-Duff source-over composite (directional shading OVER hypsometric tint).
+            const double out_a = sa + ha * (1.0 - sa);
+            const double final_a = std::clamp(out_a * static_cast<double>(ca), 0.0, 1.0);
+            const auto a_u8 = static_cast<uint8_t>(std::clamp(std::llround(final_a * 255.0), 0LL, 255LL));
+            if (out_a <= 1e-6 || a_u8 == 0u) {
                 continue;
             }
+            const double inv_a = 1.0 / out_a;
+            const double out_r = (sr * sa + hr * ha * (1.0 - sa)) * inv_a;
+            const double out_g = (sg * sa + hg * ha * (1.0 - sa)) * inv_a;
+            const double out_b = (sb * sa + hb * ha * (1.0 - sa)) * inv_a;
 
-            const double t_elev = apply_hypsometric
-                ? std::clamp((static_cast<double>(z_center) - p05) * inv_span, 0.0, 1.0)
-                : 0.5;
-
-            double out_r = 0.0;
-            double out_g = 0.0;
-            double out_b = 0.0;
-            double out_a = 0.0;
-
-            if (palette == TV_FOG_DEM_PALETTE_ALABASTER) {
-                if (diff < -0.025) {
-                    out_r = 22.0;
-                    out_g = 30.0;
-                    out_b = 44.0;
-                    out_a = std::clamp((-diff) * 0.40, 0.0, 0.23);
-                } else if (diff > 0.025) {
-                    out_r = 255.0;
-                    out_g = 248.0 + 4.0 * t_elev;
-                    out_b = 236.0 + 8.0 * t_elev;
-                    out_a = std::clamp(diff * 0.35 + 0.03 * t_elev, 0.0, 0.18);
-                } else if (apply_hypsometric && t_elev > 0.55) {
-                    out_r = 244.0;
-                    out_g = 236.0;
-                    out_b = 220.0;
-                    out_a = (t_elev - 0.55) * 0.12;
-                }
-            } else if (palette == TV_FOG_DEM_PALETTE_ALPINE) {
-                if (diff < -0.025) {
-                    out_r = 24.0;
-                    out_g = 38.0;
-                    out_b = 34.0;
-                    out_a = std::clamp((-diff) * 0.44, 0.0, 0.25);
-                } else if (diff > 0.025) {
-                    out_r = 248.0 + 7.0 * t_elev;
-                    out_g = 244.0 + 6.0 * t_elev;
-                    out_b = 224.0 + 14.0 * t_elev;
-                    out_a = std::clamp(diff * 0.38 + 0.04 * t_elev, 0.0, 0.20);
-                } else if (apply_hypsometric) {
-                    // Subtle Swisstopo valley sage -> warm highland stone tint.
-                    out_r = 176.0 + 68.0 * t_elev;
-                    out_g = 204.0 + 34.0 * t_elev;
-                    out_b = 178.0 + 30.0 * t_elev;
-                    out_a = 0.035 + 0.045 * std::abs(t_elev - 0.5) * 2.0;
-                }
-            } else { // TV_FOG_DEM_PALETTE_OBSIDIAN
-                if (diff < -0.025) {
-                    out_r = 4.0;
-                    out_g = 8.0;
-                    out_b = 18.0;
-                    out_a = std::clamp((-diff) * 0.46, 0.0, 0.26);
-                } else if (diff > 0.025) {
-                    out_r = 148.0 + 20.0 * t_elev;
-                    out_g = 186.0 + 18.0 * t_elev;
-                    out_b = 242.0;
-                    out_a = std::clamp(diff * 0.34 + 0.03 * t_elev, 0.0, 0.18);
-                } else if (apply_hypsometric && t_elev > 0.60) {
-                    out_r = 132.0;
-                    out_g = 166.0;
-                    out_b = 222.0;
-                    out_a = (t_elev - 0.60) * 0.10;
-                }
-            }
-
-            const double final_a = out_a * static_cast<double>(ca);
-            if (final_a <= 1e-4) {
-                continue;
-            }
             px[0] = static_cast<uint8_t>(std::clamp(std::llround(out_r), 0LL, 255LL));
             px[1] = static_cast<uint8_t>(std::clamp(std::llround(out_g), 0LL, 255LL));
             px[2] = static_cast<uint8_t>(std::clamp(std::llround(out_b), 0LL, 255LL));
-            px[3] = static_cast<uint8_t>(std::clamp(std::llround(final_a * 255.0), 0LL, 255LL));
+            px[3] = a_u8;
         }
     }
 }
@@ -1948,7 +2036,7 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
     }
     *out_relief = tv_fog_dem_output_t{};
 
-    if (!validate_dem_bbox(bbox) || (sample_count > 0u && samples == nullptr)) {
+    if (!validate_dem_bbox(bbox, false) || (sample_count > 0u && samples == nullptr)) {
         return TV_FOG_ERR_INVALID_ARG;
     }
 
@@ -1973,7 +2061,8 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief(
         if (grid.valid_samples == 0u) {
             geojson = "{\"type\":\"FeatureCollection\",\"features\":[]}";
         } else {
-            render_hillshade_rgba(grid, TV_FOG_DEM_PALETTE_NEUTRAL, rgba.get());
+            const ReliefStats stats = compute_relief_stats(grid);
+            render_hillshade_rgba(grid, TV_FOG_DEM_PALETTE_NEUTRAL, stats, rgba.get());
             build_contours_geojson(
                 grid.width,
                 grid.height,
@@ -2030,7 +2119,7 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief_v2(
     }
     *out_relief = tv_fog_dem_output_v2_t{};
 
-    if (options == nullptr || !validate_dem_bbox(&options->bbox) ||
+    if (options == nullptr || !validate_dem_bbox(&options->bbox, true) ||
         (sample_count > 0u && samples == nullptr) ||
         options->palette > static_cast<uint32_t>(TV_FOG_DEM_PALETTE_SUNLIGHT) ||
         !std::isfinite(options->terrace_step_height_m) ||
@@ -2041,7 +2130,7 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief_v2(
     try {
         const auto palette = static_cast<tv_fog_dem_palette_t>(options->palette);
         const uint32_t requested_bands = options->terrace_band_count == 0u
-            ? 6u
+            ? 0u
             : std::clamp(options->terrace_band_count, 1u, 8u);
         const uint32_t terrace_max_dim = options->terrace_max_dim_px == 0u
             ? 512u
@@ -2082,7 +2171,18 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief_v2(
             contours_gj = "{\"type\":\"FeatureCollection\",\"features\":[]}";
             terraces_gj = "{\"type\":\"FeatureCollection\",\"features\":[]}";
         } else {
-            render_hillshade_rgba(grid, palette, rgba.get());
+            const ReliefStats stats = compute_relief_stats(grid);
+            render_hillshade_rgba(grid, palette, stats, rgba.get());
+
+            uint32_t eff_minor_m = 0u;
+            uint32_t eff_major_m = 0u;
+            resolve_contour_steps(
+                options->bbox.minor_step_m,
+                options->bbox.major_step_m,
+                stats.relief_span,
+                eff_minor_m,
+                eff_major_m
+            );
             build_contours_geojson(
                 grid.width,
                 grid.height,
@@ -2093,18 +2193,23 @@ TV_FOG_API tv_fog_status_t tv_fog_dem_build_relief_v2(
                 grid.span_mx,
                 grid.my_top,
                 grid.span_my,
-                options->bbox.minor_step_m,
-                options->bbox.major_step_m,
+                eff_minor_m,
+                eff_major_m,
                 contours_gj
             );
-            emitted_bands = build_terraces_geojson(
-                grid,
-                requested_bands,
-                terrace_max_dim,
-                step_height_m,
-                min_elev_step_m,
-                terraces_gj
-            );
+            if (requested_bands == 0u) {
+                terraces_gj = "{\"type\":\"FeatureCollection\",\"features\":[]}";
+                emitted_bands = 0u;
+            } else {
+                emitted_bands = build_terraces_geojson(
+                    grid,
+                    requested_bands,
+                    terrace_max_dim,
+                    step_height_m,
+                    min_elev_step_m,
+                    terraces_gj
+                );
+            }
         }
 
         std::unique_ptr<char, FreeDeleter> contours_buf(

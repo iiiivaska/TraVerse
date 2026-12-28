@@ -509,8 +509,8 @@ typedef struct tv_fog_dem_bbox_t {
     double min_lon;
     double max_lon;
     uint32_t max_dimension_px; /* clamped to [64, 1536] */
-    uint32_t minor_step_m;     /* e.g. 10 */
-    uint32_t major_step_m;     /* e.g. 20 or 50 */
+    uint32_t minor_step_m;     /* e.g. 10; 0 in v2 auto-selects from P95-P05 relief span */
+    uint32_t major_step_m;     /* e.g. 20 or 50; 0 in v2 auto-selects from P95-P05 relief span */
 } tv_fog_dem_bbox_t;
 
 typedef struct tv_fog_dem_output_t {
@@ -532,7 +532,7 @@ typedef enum tv_fog_dem_palette_t {
 typedef struct tv_fog_dem_v2_options_t {
     tv_fog_dem_bbox_t bbox;
     uint32_t palette;              /* tv_fog_dem_palette_t */
-    uint32_t terrace_band_count;   /* 0 -> default 6; clamped to [1, 8] */
+    uint32_t terrace_band_count;   /* 0 disables terraces (empty FeatureCollection, zero extra cost); >0 clamped to [1, 8] */
     uint32_t terrace_max_dim_px;   /* 0 -> default 512; clamped to [64, 512] */
     float terrace_step_height_m;   /* <= 0 -> default 1.6f; clamped to [0.2f, 4.0f] */
     float min_elevation_step_m;    /* <= 0 -> default 8.0f; clamped to [1.0f, 200.0f] */

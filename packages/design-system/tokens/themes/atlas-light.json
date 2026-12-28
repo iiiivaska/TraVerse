@@ -204,7 +204,7 @@
     "contour": {
       "$value": "{color.primitives.atlas.contour-light}",
       "$type": "color",
-      "$description": "Alabaster topographic relief contour at 48% opacity"
+      "$description": "Alabaster opaque warm cartographic umber topographic relief contour"
     },
     "frontier-stroke": {
       "$value": "{color.primitives.atlas.frontier-light}",
