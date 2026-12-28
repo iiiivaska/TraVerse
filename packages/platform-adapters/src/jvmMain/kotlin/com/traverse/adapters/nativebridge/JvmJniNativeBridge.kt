@@ -975,6 +975,47 @@ class JvmJniNativeBridge private constructor() {
             )
             return decodeFogUnionPayload(outMeta, payload)
         }
+
+        override fun fogUnionBuildAmphitheater(
+            handle: Long,
+            minLat: Double,
+            maxLat: Double,
+            minLon: Double,
+            maxLon: Double,
+            zoom: Double,
+            lodOverride: TvFogUnionLod,
+            insetMacroM: Double,
+            insetUpperM: Double,
+        ): NativeAmphitheaterGeoJsonPayload {
+            if (handle <= 0L ||
+                !isValidLatLon(minLat, minLon) ||
+                !isValidLatLon(maxLat, maxLon) ||
+                minLat > maxLat ||
+                !zoom.isFinite() ||
+                zoom !in 0.0..24.0 ||
+                !insetMacroM.isFinite() ||
+                !insetUpperM.isFinite() ||
+                insetMacroM < 0.0 ||
+                insetUpperM < insetMacroM ||
+                insetUpperM > NativeFogUnionEngine.MAX_AMPHITHEATER_INSET_M
+            ) {
+                return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val outMeta = LongArray(FOG_AMPHITHEATER_META_LENGTH)
+            val payload = fogUnionBuildAmphitheaterNative(
+                handle = handle,
+                minLat = minLat,
+                maxLat = maxLat,
+                minLon = minLon,
+                maxLon = maxLon,
+                zoom = zoom,
+                lodOverride = lodOverride.code,
+                insetMacroM = insetMacroM,
+                insetUpperM = insetUpperM,
+                outMeta = outMeta,
+            )
+            return decodeAmphitheaterPayload(outMeta, payload)
+        }
     }
 
     fun createFogUnionEngine(
@@ -1010,6 +1051,7 @@ class JvmJniNativeBridge private constructor() {
         private const val ROUTE_V3_METRICS_LENGTH: Int = 6
         private const val MAX_MANEUVERS: Int = 4096
         internal const val FOG_UNION_META_LENGTH: Int = 6
+        internal const val FOG_AMPHITHEATER_META_LENGTH: Int = 3
 
         fun load(libraryName: String = NativeLoaderConfig.PLATFORM_JNI_LIBRARY_NAME): JvmJniNativeBridge {
             require(libraryName.isNotBlank()) { "libraryName must not be blank" }
@@ -1477,6 +1519,67 @@ class JvmJniNativeBridge private constructor() {
             )
         }
 
+        internal fun decodeAmphitheaterPayload(
+            outMeta: LongArray,
+            bytes: ByteArray?,
+        ): NativeAmphitheaterGeoJsonPayload {
+            if (outMeta.size < FOG_AMPHITHEATER_META_LENGTH) {
+                return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val status = TvFogStatus.fromCode(outMeta[0].toInt())
+            if (status != TvFogStatus.OK || bytes == null || bytes.size < 24) {
+                return NativeAmphitheaterGeoJsonPayload(status = status)
+            }
+            var offset = 0
+            fun readU32Le(): Long {
+                val v = (bytes[offset].toLong() and 0xFFL) or
+                    ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+                    ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+                    ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+                offset += 4
+                return v
+            }
+            fun readUtf8Segment(remainingMinTrailingBytes: Int): String? {
+                if (offset + 4 > bytes.size) return null
+                val len = readU32Le()
+                if (len < 0L || len > (bytes.size - offset - remainingMinTrailingBytes).toLong()) {
+                    return null
+                }
+                val lenInt = len.toInt()
+                val text = bytes.decodeToString(offset, offset + lenInt)
+                offset += lenInt
+                return text
+            }
+
+            val mask = readUtf8Segment(20)
+                ?: return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            val frontier = readUtf8Segment(16)
+                ?: return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            val collar = readUtf8Segment(12)
+                ?: return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            val macro = readUtf8Segment(8)
+                ?: return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            val upper = readUtf8Segment(4)
+                ?: return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            val facets = readUtf8Segment(0)
+                ?: return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            if (offset != bytes.size) {
+                return NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+
+            return NativeAmphitheaterGeoJsonPayload(
+                status = TvFogStatus.OK,
+                maskGeoJson = mask,
+                frontierGeoJson = frontier,
+                collarGeoJson = collar,
+                macroGeoJson = macro,
+                upperGeoJson = upper,
+                facetsGeoJson = facets,
+                resolvedLod = TvFogUnionLod.fromCode(outMeta[1].toInt()),
+                buildTimeUs = outMeta[2].coerceAtLeast(0L),
+            )
+        }
+
         @JvmStatic
         private external fun fogPrepareSyncNative(
             handle: Long,
@@ -1575,6 +1678,20 @@ class JvmJniNativeBridge private constructor() {
             cellCount: Int,
             viewportOpt: DoubleArray?,
             includeRings: Boolean,
+            outMeta: LongArray,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun fogUnionBuildAmphitheaterNative(
+            handle: Long,
+            minLat: Double,
+            maxLat: Double,
+            minLon: Double,
+            maxLon: Double,
+            zoom: Double,
+            lodOverride: Int,
+            insetMacroM: Double,
+            insetUpperM: Double,
             outMeta: LongArray,
         ): ByteArray?
     }

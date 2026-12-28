@@ -241,8 +241,8 @@ data class NativeCloudTuning(
     val shadowOpacityScale: Float = 1.35f,
     val shadowOffsetCells: Float = 3.5f,
     val crownHeightThreshold: Float = 0.74f,
-    val deckBaseHeightM: Float = 30.0f,
-    val deckThicknessM: Float = 34.0f,
+    val deckBaseHeightM: Float = 58.0f,
+    val deckThicknessM: Float = 24.0f,
 ) {
     fun toPackedFloatArray(): FloatArray = floatArrayOf(
         clearingThreshold,
@@ -508,6 +508,22 @@ data class NativeFogUnionResult(
     companion object {
         const val EMPTY_FEATURE_COLLECTION: String = """{"type":"FeatureCollection","features":[]}"""
     }
+}
+
+data class NativeAmphitheaterGeoJsonPayload(
+    val status: TvFogStatus,
+    val maskGeoJson: String = NativeFogUnionResult.EMPTY_FEATURE_COLLECTION,
+    val frontierGeoJson: String = NativeFogUnionResult.EMPTY_FEATURE_COLLECTION,
+    val collarGeoJson: String = NativeFogUnionResult.EMPTY_FEATURE_COLLECTION,
+    val macroGeoJson: String = NativeFogUnionResult.EMPTY_FEATURE_COLLECTION,
+    val upperGeoJson: String = NativeFogUnionResult.EMPTY_FEATURE_COLLECTION,
+    val facetsGeoJson: String = NativeFogUnionResult.EMPTY_FEATURE_COLLECTION,
+    val resolvedLod: TvFogUnionLod = TvFogUnionLod.RES10,
+    val buildTimeUs: Long = 0L,
+) {
+    // INVARIANT: ADR-006 §5.2 — redact GeoJSON and coordinates from logs.
+    override fun toString(): String =
+        "NativeAmphitheaterGeoJsonPayload(status=$status, lod=$resolvedLod, buildTimeUs=$buildTimeUs)"
 }
 
 data class NativeGpsFix(
@@ -877,4 +893,17 @@ interface NativeFogUnionBridge {
         viewport: NativeFogUnionViewportBBox? = null,
         includeRings: Boolean = false,
     ): NativeFogUnionResult
+
+    fun fogUnionBuildAmphitheater(
+        handle: Long,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        lodOverride: TvFogUnionLod = TvFogUnionLod.AUTO,
+        insetMacroM: Double = 68.0,
+        insetUpperM: Double = 96.0,
+    ): NativeAmphitheaterGeoJsonPayload =
+        NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
 }

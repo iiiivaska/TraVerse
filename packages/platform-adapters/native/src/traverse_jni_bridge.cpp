@@ -637,6 +637,50 @@ bool build_fog_union_payload_bytes(
     return true;
 }
 
+bool build_amphitheater_payload_bytes(
+    const tv_fog_amphitheater_view_t& view,
+    const tv_fog_union_facets_view_t& facets,
+    std::vector<uint8_t>& out_payload
+) {
+    out_payload.clear();
+    const char* const ptrs[6] = {
+        view.mask_geojson_utf8,
+        view.frontier_geojson_utf8,
+        view.collar_geojson_utf8,
+        view.macro_geojson_utf8,
+        view.upper_geojson_utf8,
+        facets.facets_geojson_utf8,
+    };
+    const size_t lens[6] = {
+        (view.mask_geojson_utf8 != nullptr) ? view.mask_geojson_len : 0u,
+        (view.frontier_geojson_utf8 != nullptr) ? view.frontier_geojson_len : 0u,
+        (view.collar_geojson_utf8 != nullptr) ? view.collar_geojson_len : 0u,
+        (view.macro_geojson_utf8 != nullptr) ? view.macro_geojson_len : 0u,
+        (view.upper_geojson_utf8 != nullptr) ? view.upper_geojson_len : 0u,
+        (facets.facets_geojson_utf8 != nullptr) ? facets.facets_geojson_len : 0u,
+    };
+
+    constexpr size_t kHeaderBytes = static_cast<size_t>(6u) * static_cast<size_t>(4u);
+    const size_t max_jsize = static_cast<size_t>(std::numeric_limits<jsize>::max());
+    size_t total_bytes = kHeaderBytes;
+    for (size_t i = 0u; i < 6u; ++i) {
+        if (lens[i] > max_jsize - total_bytes) {
+            return false;
+        }
+        total_bytes += lens[i];
+    }
+
+    out_payload.reserve(total_bytes);
+    for (size_t i = 0u; i < 6u; ++i) {
+        append_le_u32(out_payload, static_cast<uint32_t>(lens[i]));
+        if (lens[i] > 0u) {
+            const auto* p = reinterpret_cast<const uint8_t*>(ptrs[i]);
+            out_payload.insert(out_payload.end(), p, p + lens[i]);
+        }
+    }
+    return true;
+}
+
 size_t bounded_cstr_len(const char* s, size_t max_len) noexcept {
     if (s == nullptr) return 0u;
     size_t len = 0u;
@@ -3253,6 +3297,115 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPol
         return nullptr;
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Native exact polygon build failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdouble min_lat,
+    jdouble max_lat,
+    jdouble min_lon,
+    jdouble max_lon,
+    jdouble zoom,
+    jint lod_override,
+    jdouble inset_macro_m,
+    jdouble inset_upper_m,
+    jlongArray out_meta
+) {
+    try {
+        constexpr jsize kMetaLen = 3;
+        constexpr double kMaxInsetM = 2000.0;
+        if (env == nullptr || out_meta == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Amphitheater outMeta must not be null");
+            return nullptr;
+        }
+        const jsize meta_len = env->GetArrayLength(out_meta);
+        if (env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (meta_len < kMetaLen ||
+            !is_valid_lat_lon(min_lat, min_lon) || !is_valid_lat_lon(max_lat, max_lon) ||
+            min_lat > max_lat ||
+            !std::isfinite(zoom) || zoom < 0.0 || zoom > 24.0 ||
+            lod_override < 0 || lod_override > static_cast<jint>(TV_FOG_UNION_LOD_RES10) ||
+            !std::isfinite(inset_macro_m) || !std::isfinite(inset_upper_m) ||
+            inset_macro_m < 0.0 || inset_upper_m < inset_macro_m || inset_upper_m > kMaxInsetM) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid amphitheater query parameters");
+            return nullptr;
+        }
+
+        jlong meta[kMetaLen] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0};
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) {
+            env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+            return nullptr;
+        }
+
+        std::vector<uint8_t> payload;
+        bool payload_ok = false;
+        tv_fog_status_t st = TV_FOG_ERR_INVALID_ARG;
+        {
+            std::lock_guard<std::mutex> lock(entry->op_mu);
+            if (entry->raw != nullptr) {
+                tv_fog_amphitheater_query_t q{};
+                q.base.min_lat = min_lat;
+                q.base.max_lat = max_lat;
+                q.base.min_lon = min_lon;
+                q.base.max_lon = max_lon;
+                q.base.zoom = zoom;
+                q.base.lod_override = static_cast<uint32_t>(lod_override);
+                q.base.emit_geojson = 1u;
+                q.inset_macro_m = inset_macro_m;
+                q.inset_upper_m = inset_upper_m;
+
+                tv_fog_amphitheater_view_t view{};
+                st = tv_fog_union_build_amphitheater(entry->raw, &q, &view);
+                tv_fog_union_facets_view_t facets{};
+                if (st == TV_FOG_OK) {
+                    (void)tv_fog_union_get_facets(entry->raw, &facets);
+                    payload_ok = build_amphitheater_payload_bytes(view, facets, payload);
+                }
+                meta[0] = static_cast<jlong>(st);
+                meta[1] = static_cast<jlong>(view.resolved_lod);
+                meta[2] = static_cast<jlong>(view.build_time_us);
+            }
+        }
+
+        env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+        if (env->ExceptionCheck() || st != TV_FOG_OK) {
+            return nullptr;
+        }
+        if (!payload_ok) {
+            throw_java_exception(env, "java/lang/IllegalStateException", "Amphitheater payload size overflow");
+            return nullptr;
+        }
+
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(payload.size()));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (!payload.empty()) {
+            env->SetByteArrayRegion(
+                out,
+                0,
+                static_cast<jsize>(payload.size()),
+                reinterpret_cast<const jbyte*>(payload.data())
+            );
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native amphitheater allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native amphitheater build failure");
         return nullptr;
     }
 }

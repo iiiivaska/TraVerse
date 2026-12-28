@@ -564,6 +564,10 @@ void test_concurrent_handles_tsan() {
                 CHECK(tv_fog_union_build(h, &q, &v) == TV_FOG_OK);
                 CHECK(v.ring_count >= 1u);
                 verify_closed_rings(v);
+                tv_fog_amphitheater_query_t aq{q, 68.0, 96.0};
+                tv_fog_amphitheater_view_t av{};
+                CHECK(tv_fog_union_build_amphitheater(h, &aq, &av) == TV_FOG_OK);
+                CHECK(av.base_mask.ring_count >= 1u);
             }
             tv_fog_union_destroy(h);
         });
@@ -1045,6 +1049,577 @@ void test_exact_polygons_union() {
     tv_fog_union_destroy(handle);
 }
 
+void verify_closed_ring_layer(const tv_fog_ring_layer_view_t& layer) {
+    if (layer.ring_count == 0u) {
+        CHECK(layer.total_coord_pairs == 0u);
+        return;
+    }
+    CHECK(layer.coords_lat_lon != nullptr);
+    CHECK(layer.ring_start_indices != nullptr);
+    CHECK(layer.ring_point_counts != nullptr);
+    CHECK(layer.ring_kinds != nullptr);
+    for (uint32_t r = 0u; r < layer.ring_count; ++r) {
+        const uint32_t start = layer.ring_start_indices[r];
+        const uint32_t count = layer.ring_point_counts[r];
+        CHECK(count >= 4u);
+        CHECK(start + count <= layer.total_coord_pairs);
+        const double lat0 = layer.coords_lat_lon[static_cast<size_t>(start) * 2u];
+        const double lon0 = layer.coords_lat_lon[static_cast<size_t>(start) * 2u + 1u];
+        const double latN = layer.coords_lat_lon[static_cast<size_t>(start + count - 1u) * 2u];
+        const double lonN = layer.coords_lat_lon[static_cast<size_t>(start + count - 1u) * 2u + 1u];
+        CHECK(std::abs(lat0 - latN) < 1e-12);
+        CHECK(std::abs(lon0 - lonN) < 1e-12);
+        for (uint32_t p = 0u; p < count; ++p) {
+            const double la = layer.coords_lat_lon[static_cast<size_t>(start + p) * 2u];
+            const double lo = layer.coords_lat_lon[static_cast<size_t>(start + p) * 2u + 1u];
+            CHECK(std::isfinite(la) && std::isfinite(lo));
+            CHECK(la >= -85.1 && la <= 85.1);
+            CHECK(lo >= -180.0 && lo <= 180.0);
+        }
+    }
+}
+
+bool point_in_ring_layer(double px_lon, double py_lat, const tv_fog_ring_layer_view_t& layer) {
+    bool inside = false;
+    for (uint32_t r = 0u; r < layer.ring_count; ++r) {
+        const uint32_t start = layer.ring_start_indices[r];
+        const uint32_t count = layer.ring_point_counts[r];
+        for (uint32_t k = 0u; k + 1u < count; ++k) {
+            const double y1 = layer.coords_lat_lon[static_cast<size_t>(start + k) * 2u];
+            const double x1 = layer.coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+            const double y2 = layer.coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
+            const double x2 = layer.coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+            if ((y1 > py_lat) != (y2 > py_lat)) {
+                const double x_int = x1 + (py_lat - y1) * (x2 - x1) / (y2 - y1);
+                if (px_lon < x_int) {
+                    inside = !inside;
+                }
+            }
+        }
+    }
+    return inside;
+}
+
+bool segments_properly_intersect(
+    double ax, double ay, double bx, double by,
+    double cx, double cy, double dx, double dy
+) {
+    auto orient = [](double px, double py, double qx, double qy, double rx, double ry) {
+        return (qx - px) * (ry - py) - (qy - py) * (rx - px);
+    };
+    const double o1 = orient(ax, ay, bx, by, cx, cy);
+    const double o2 = orient(ax, ay, bx, by, dx, dy);
+    const double o3 = orient(cx, cy, dx, dy, ax, ay);
+    const double o4 = orient(cx, cy, dx, dy, bx, by);
+    constexpr double kEps = 1e-13;
+    return ((o1 > kEps && o2 < -kEps) || (o1 < -kEps && o2 > kEps)) &&
+           ((o3 > kEps && o4 < -kEps) || (o3 < -kEps && o4 > kEps));
+}
+
+void verify_no_self_intersections(const tv_fog_ring_layer_view_t& layer) {
+    for (uint32_t r = 0u; r < layer.ring_count; ++r) {
+        const uint32_t start = layer.ring_start_indices[r];
+        const uint32_t edges = layer.ring_point_counts[r] - 1u;
+        for (uint32_t i = 0u; i < edges; ++i) {
+            const double ax = layer.coords_lat_lon[static_cast<size_t>(start + i) * 2u + 1u];
+            const double ay = layer.coords_lat_lon[static_cast<size_t>(start + i) * 2u];
+            const double bx = layer.coords_lat_lon[static_cast<size_t>(start + i + 1u) * 2u + 1u];
+            const double by = layer.coords_lat_lon[static_cast<size_t>(start + i + 1u) * 2u];
+            for (uint32_t j = i + 2u; j < edges; ++j) {
+                if (i == 0u && j == edges - 1u) {
+                    continue;
+                }
+                const double cx = layer.coords_lat_lon[static_cast<size_t>(start + j) * 2u + 1u];
+                const double cy = layer.coords_lat_lon[static_cast<size_t>(start + j) * 2u];
+                const double dx = layer.coords_lat_lon[static_cast<size_t>(start + j + 1u) * 2u + 1u];
+                const double dy = layer.coords_lat_lon[static_cast<size_t>(start + j + 1u) * 2u];
+                CHECK(!segments_properly_intersect(ax, ay, bx, by, cx, cy, dx, dy));
+            }
+        }
+    }
+}
+
+void test_stepped_amphitheater_disjointness_lat_invariance_antimeridian_and_perf() {
+    tv_fog_union_t* handle = nullptr;
+    CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
+    CHECK(tv_fog_union_set_style(handle, TV_FOG_UNION_STYLE_SHARP_HEX) == TV_FOG_OK);
+
+    // 1. Argument validation (null, negative inset, upper < macro, NaN/Inf).
+    tv_fog_amphitheater_view_t av{};
+    tv_fog_amphitheater_query_t bad_q{
+        {55.70, 55.80, 37.55, 37.70, 15.0, TV_FOG_UNION_LOD_RES10, 1u},
+        68.0,
+        96.0
+    };
+    CHECK(tv_fog_union_build_amphitheater(nullptr, &bad_q, &av) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_build_amphitheater(handle, nullptr, &av) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(tv_fog_union_build_amphitheater(handle, &bad_q, nullptr) == TV_FOG_ERR_INVALID_ARG);
+    bad_q.inset_macro_m = -1.0;
+    CHECK(tv_fog_union_build_amphitheater(handle, &bad_q, &av) == TV_FOG_ERR_INVALID_ARG);
+    bad_q.inset_macro_m = 96.0;
+    bad_q.inset_upper_m = 68.0;
+    CHECK(tv_fog_union_build_amphitheater(handle, &bad_q, &av) == TV_FOG_ERR_INVALID_ARG);
+    bad_q.inset_macro_m = std::numeric_limits<double>::quiet_NaN();
+    bad_q.inset_upper_m = 96.0;
+    CHECK(tv_fog_union_build_amphitheater(handle, &bad_q, &av) == TV_FOG_ERR_INVALID_ARG);
+
+    // Empty dataset produces 0 rings across all 4 masks and valid empty GeoJSON.
+    tv_fog_amphitheater_query_t q_empty{
+        {55.70, 55.80, 37.55, 37.70, 15.0, TV_FOG_UNION_LOD_RES10, 1u},
+        68.0,
+        96.0
+    };
+    CHECK(tv_fog_union_build_amphitheater(handle, &q_empty, &av) == TV_FOG_OK);
+    CHECK(av.base_mask.ring_count == 0u && av.collar_mask.ring_count == 0u &&
+          av.macro_mask.ring_count == 0u && av.upper_mask.ring_count == 0u);
+    CHECK(std::string_view(av.collar_geojson_utf8, av.collar_geojson_len) ==
+          "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    CHECK(std::string_view(av.macro_geojson_utf8, av.macro_geojson_len).find("\"Polygon\"") != std::string_view::npos);
+    CHECK(std::string_view(av.upper_geojson_utf8, av.upper_geojson_len).find("\"Polygon\"") != std::string_view::npos);
+
+    // 2. Single isolated 1-hex oasis clearance & latitude invariance at 0 deg, 55.75 deg (Moscow), 69 deg (Arctic).
+    //    Verify:
+    //      a) M_0 <= M_1 <= M_2 explored holes (dilated OUTWARD, never shrunk; center is inside E_0, E_1, E_2!)
+    //      b) M_collar = M_0 \ M_1 is strictly DISJOINT from M_1 (fog) AND E_0 (explored), and M_collar U M_1 == M_0!
+    //      c) Minimum outward setback of M_1 >= 68 m and M_2 >= 96 m at ALL 3 latitudes (0, 55.75, 69 deg)!
+    //      d) Zero self-intersections on M_0, M_collar, M_1, M_2!
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kMetersPerDegLat = 111320.0;
+    const double test_lats[3] = {0.0, 55.7558, 69.0};
+    const double test_lons[3] = {10.0, 37.6173, 33.08};
+    for (int li = 0; li < 3; ++li) {
+        const double lat_c = test_lats[li];
+        const double lon_c = test_lons[li];
+        const double cos_l = std::cos(lat_c * kPi / 180.0);
+        const tv_fog_union_cell_t oasis{100u + static_cast<uint64_t>(li), 700u, 800u, lat_c, lon_c};
+        CHECK(tv_fog_union_set_cells(handle, &oasis, 1u) == TV_FOG_OK);
+
+        tv_fog_amphitheater_query_t q_lat{
+            {lat_c - 0.03, lat_c + 0.03, lon_c - 0.05, lon_c + 0.05, 15.6, TV_FOG_UNION_LOD_RES10, 1u},
+            68.0,
+            96.0
+        };
+        CHECK(tv_fog_union_build_amphitheater(handle, &q_lat, &av) == TV_FOG_OK);
+        CHECK(av.resolved_lod == TV_FOG_UNION_LOD_RES10);
+        verify_closed_ring_layer(av.base_mask);
+        verify_closed_ring_layer(av.collar_mask);
+        verify_closed_ring_layer(av.macro_mask);
+        verify_closed_ring_layer(av.upper_mask);
+        verify_no_self_intersections(av.base_mask);
+        verify_no_self_intersections(av.collar_mask);
+        verify_no_self_intersections(av.macro_mask);
+        verify_no_self_intersections(av.upper_mask);
+
+        CHECK(av.base_mask.ring_count == 1u);
+        CHECK(av.macro_mask.ring_count == 1u);
+        CHECK(av.upper_mask.ring_count == 1u);
+        // Collar for single oasis is an annulus: 1 outer ring (kind 0) + 1 inner hole (kind 1).
+        CHECK(av.collar_mask.ring_count == 2u);
+        CHECK(av.collar_mask.ring_kinds[0] != av.collar_mask.ring_kinds[1]);
+        CHECK(std::string_view(av.collar_geojson_utf8, av.collar_geojson_len).find("\"Polygon\"") !=
+              std::string_view::npos);
+
+        // Oasis center is strictly inside E_0, E_1, E_2 and strictly OUTSIDE M_collar!
+        CHECK(point_in_ring_layer(lon_c, lat_c, av.base_mask));
+        CHECK(point_in_ring_layer(lon_c, lat_c, av.macro_mask));
+        CHECK(point_in_ring_layer(lon_c, lat_c, av.upper_mask));
+        CHECK(!point_in_ring_layer(lon_c, lat_c, av.collar_mask));
+
+        // Sample dense 41x41 ground grid around oasis (+/- 450 m) and assert EXACT partition:
+        //   E_0 <= E_1 <= E_2,
+        //   M_collar == E_1 \ E_0 (disjoint from M_1 = !E_1 AND disjoint from E_0),
+        //   M_collar U M_1 == M_0 (!E_0)!
+        size_t collar_hits = 0u;
+        size_t m2_only_hits = 0u;
+        for (int gy = -20; gy <= 20; ++gy) {
+            for (int gx = -20; gx <= 20; ++gx) {
+                // Slight irrational offset so sample never lands on exact hex edge.
+                const double dy_m = static_cast<double>(gy) * 22.0 + 3.17;
+                const double dx_m = static_cast<double>(gx) * 22.0 + 2.71;
+                const double py = lat_c + dy_m / kMetersPerDegLat;
+                const double px = lon_c + dx_m / (kMetersPerDegLat * cos_l);
+
+                const bool in_e0 = point_in_ring_layer(px, py, av.base_mask);
+                const bool in_e1 = point_in_ring_layer(px, py, av.macro_mask);
+                const bool in_e2 = point_in_ring_layer(px, py, av.upper_mask);
+                const bool in_collar = point_in_ring_layer(px, py, av.collar_mask);
+
+                // Monotonic dilation: E_0 <= E_1 <= E_2 (explored oasis never shrunk!).
+                if (in_e0) {
+                    CHECK(in_e1 && in_e2);
+                }
+                if (in_e1) {
+                    CHECK(in_e2);
+                }
+                // Exact disjointness & partition:
+                const bool in_m0 = !in_e0;
+                const bool in_m1 = !in_e1;
+                CHECK(!(in_collar && in_m1));            // M_collar ∩ M_1 == ∅
+                CHECK(!(in_collar && in_e0));            // M_collar ∩ E_0 == ∅
+                CHECK((in_collar || in_m1) == in_m0);    // M_collar ∪ M_1 == M_0
+                if (in_collar) {
+                    ++collar_hits;
+                }
+                if (in_e2 && !in_e1) {
+                    ++m2_only_hits;
+                }
+            }
+        }
+        CHECK(collar_hits > 0u);
+        if (li >= 1) {
+            // At Moscow (55.75 deg) & Arctic (69 deg), M_2 is strictly wider than M_1!
+            CHECK(m2_only_hits > 0u);
+        }
+
+        // Measure metric bounding-box radial expansion (N/S and E/W) from M_0 to M_1 and M_2.
+        auto measure_radius_m = [&](const tv_fog_ring_layer_view_t& layer) -> std::pair<double, double> {
+            double mn_la = 90.0, mx_la = -90.0, mn_lo = 180.0, mx_lo = -180.0;
+            for (uint32_t i = 0u; i < layer.total_coord_pairs; ++i) {
+                mn_la = std::min(mn_la, layer.coords_lat_lon[static_cast<size_t>(i) * 2u]);
+                mx_la = std::max(mx_la, layer.coords_lat_lon[static_cast<size_t>(i) * 2u]);
+                mn_lo = std::min(mn_lo, layer.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u]);
+                mx_lo = std::max(mx_lo, layer.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u]);
+            }
+            const double half_ns = 0.5 * (mx_la - mn_la) * kMetersPerDegLat;
+            const double half_ew = 0.5 * (mx_lo - mn_lo) * kMetersPerDegLat * cos_l;
+            return {half_ns, half_ew};
+        };
+        const auto [r0_ns, r0_ew] = measure_radius_m(av.base_mask);
+        const auto [r1_ns, r1_ew] = measure_radius_m(av.macro_mask);
+        const auto [r2_ns, r2_ew] = measure_radius_m(av.upper_mask);
+        std::printf(
+            "amphitheater oasis lat=%.2f: dR1=(+%.1fm NS, +%.1fm EW), dR2=(+%.1fm NS, +%.1fm EW)\n",
+            lat_c, r1_ns - r0_ns, r1_ew - r0_ew, r2_ns - r0_ns, r2_ew - r0_ew
+        );
+        // Pointy-top hex lattice quantizes N-S by 1.5*R*cos(lat) (64.2 m @ Moscow) and E-W by sqrt(3)*R*cos(lat) (74.1 m @ Moscow).
+        CHECK(r1_ns - r0_ns >= 60.0 && r1_ew - r0_ew >= 68.0);
+        CHECK(r2_ns - r0_ns >= 96.0 && r2_ew - r0_ew >= 96.0);
+    }
+
+    // 3. RES7 disables dilation cleanly (0 collar rings, M_1 == M_0 == M_2), while RES8 scales (120/165 m).
+    const tv_fog_union_cell_t moscow_cell{200u, 701u, 801u, 55.7558, 37.6173};
+    CHECK(tv_fog_union_set_cells(handle, &moscow_cell, 1u) == TV_FOG_OK);
+    tv_fog_amphitheater_query_t q_res7{
+        {55.0, 56.5, 36.5, 38.5, 7.0, TV_FOG_UNION_LOD_RES7, 1u},
+        68.0,
+        96.0
+    };
+    CHECK(tv_fog_union_build_amphitheater(handle, &q_res7, &av) == TV_FOG_OK);
+    CHECK(av.resolved_lod == TV_FOG_UNION_LOD_RES7);
+    CHECK(av.base_mask.ring_count == 1u);
+    CHECK(av.collar_mask.ring_count == 0u);
+    CHECK(av.macro_mask.ring_count == 1u && av.macro_mask.total_coord_pairs == av.base_mask.total_coord_pairs);
+    CHECK(av.upper_mask.ring_count == 1u && av.upper_mask.total_coord_pairs == av.base_mask.total_coord_pairs);
+
+    tv_fog_amphitheater_query_t q_res8{
+        {55.5, 56.0, 37.0, 38.0, 9.5, TV_FOG_UNION_LOD_RES8, 1u},
+        68.0,
+        96.0
+    };
+    CHECK(tv_fog_union_build_amphitheater(handle, &q_res8, &av) == TV_FOG_OK);
+    CHECK(av.resolved_lod == TV_FOG_UNION_LOD_RES8);
+    CHECK(av.base_mask.ring_count == 1u && av.collar_mask.ring_count == 2u && av.macro_mask.ring_count == 1u);
+
+    // 3b. DEF-2 regression: large valid insets (1000..2000 m) on RES10 at high latitudes (55.76 deg, 69.0 deg)
+    //     must NEVER silently truncate at 16 hex rings; both M_1 and M_2 must expand >= requested inset!
+    {
+        const double high_lats[2] = {55.7558, 69.0};
+        const double high_lons[2] = {37.6173, 33.08};
+        for (int hi = 0; hi < 2; ++hi) {
+            const double lat_c = high_lats[hi];
+            const double lon_c = high_lons[hi];
+            const double cos_l = std::cos(lat_c * kPi / 180.0);
+            const tv_fog_union_cell_t cell{250u + static_cast<uint64_t>(hi), 710u, 810u, lat_c, lon_c};
+            CHECK(tv_fog_union_set_cells(handle, &cell, 1u) == TV_FOG_OK);
+
+            auto measure_r = [&](const tv_fog_ring_layer_view_t& layer) -> std::pair<double, double> {
+                double mn_la = 90.0, mx_la = -90.0, mn_lo = 180.0, mx_lo = -180.0;
+                for (uint32_t i = 0u; i < layer.total_coord_pairs; ++i) {
+                    mn_la = std::min(mn_la, layer.coords_lat_lon[static_cast<size_t>(i) * 2u]);
+                    mx_la = std::max(mx_la, layer.coords_lat_lon[static_cast<size_t>(i) * 2u]);
+                    mn_lo = std::min(mn_lo, layer.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u]);
+                    mx_lo = std::max(mx_lo, layer.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u]);
+                }
+                return {
+                    0.5 * (mx_la - mn_la) * kMetersPerDegLat,
+                    0.5 * (mx_lo - mn_lo) * kMetersPerDegLat * cos_l
+                };
+            };
+
+            tv_fog_amphitheater_query_t q_large{
+                {lat_c - 0.10, lat_c + 0.10, lon_c - 0.20, lon_c + 0.20, 15.6, TV_FOG_UNION_LOD_RES10, 0u},
+                1000.0,
+                2000.0
+            };
+            CHECK(tv_fog_union_build_amphitheater(handle, &q_large, &av) == TV_FOG_OK);
+            verify_closed_ring_layer(av.base_mask);
+            verify_closed_ring_layer(av.collar_mask);
+            verify_closed_ring_layer(av.macro_mask);
+            verify_closed_ring_layer(av.upper_mask);
+            verify_no_self_intersections(av.collar_mask);
+            verify_no_self_intersections(av.macro_mask);
+            verify_no_self_intersections(av.upper_mask);
+
+            const auto [r0_ns, r0_ew] = measure_r(av.base_mask);
+            const auto [r1_ns, r1_ew] = measure_r(av.macro_mask);
+            const auto [r2_ns, r2_ew] = measure_r(av.upper_mask);
+            const double d1_ns = r1_ns - r0_ns;
+            const double d1_ew = r1_ew - r0_ew;
+            const double d2_ns = r2_ns - r0_ns;
+            const double d2_ew = r2_ew - r0_ew;
+            std::printf(
+                "amphitheater DEF-2 large inset lat=%.2f: dR1=(+%.1fm NS, +%.1fm EW), dR2=(+%.1fm NS, +%.1fm EW)\n",
+                lat_c, d1_ns, d1_ew, d2_ns, d2_ew
+            );
+            CHECK(d1_ns >= 1000.0 && d1_ew >= 1000.0);
+            CHECK(d2_ns >= 2000.0 && d2_ew >= 2000.0);
+            CHECK(d2_ns > d1_ns + 500.0 && d2_ew > d1_ew + 500.0);
+            // Verify M_collar ∩ M_1 == empty and M_collar U M_1 == M_0 across +/- 2200 m.
+            for (int gy = -10; gy <= 10; ++gy) {
+                for (int gx = -10; gx <= 10; ++gx) {
+                    const double py = lat_c + (static_cast<double>(gy) * 220.0 + 7.3) / kMetersPerDegLat;
+                    const double px = lon_c + (static_cast<double>(gx) * 220.0 + 5.1) / (kMetersPerDegLat * cos_l);
+                    const bool in_e0 = point_in_ring_layer(px, py, av.base_mask);
+                    const bool in_e1 = point_in_ring_layer(px, py, av.macro_mask);
+                    const bool in_e2 = point_in_ring_layer(px, py, av.upper_mask);
+                    const bool in_collar = point_in_ring_layer(px, py, av.collar_mask);
+                    if (in_e0) {
+                        CHECK(in_e1 && in_e2);
+                    }
+                    if (in_e1) {
+                        CHECK(in_e2);
+                    }
+                    CHECK(!(in_collar && !in_e1));
+                    CHECK(!(in_collar && in_e0));
+                    CHECK((in_collar || !in_e1) == !in_e0);
+                }
+            }
+        }
+    }
+
+    // 3c. DEF-3 regression: RES8 positive inset must NEVER collapse to 0 collar rings south of 49.25 deg
+    //     and must scale smoothly across lat in {0, 35.68, 40.71, 48.85, 50.0, 55.76, 69.0} with zero jump!
+    {
+        const double res8_lats[7] = {0.0, 35.68, 40.71, 48.85, 50.0, 55.7558, 69.0};
+        const double res8_lons[7] = {10.0, 139.69, -74.01, 2.35, 14.42, 37.6173, 33.08};
+        double prev_d1_ns = 1e9;
+        double prev_d1_ew = 1e9;
+        for (int ri = 0; ri < 7; ++ri) {
+            const double lat_c = res8_lats[ri];
+            const double lon_c = res8_lons[ri];
+            const double cos_l = std::cos(lat_c * kPi / 180.0);
+            const tv_fog_union_cell_t cell{260u + static_cast<uint64_t>(ri), 711u, 811u, lat_c, lon_c};
+            CHECK(tv_fog_union_set_cells(handle, &cell, 1u) == TV_FOG_OK);
+
+            tv_fog_amphitheater_query_t q_r8{
+                {lat_c - 0.15, lat_c + 0.15, lon_c - 0.25, lon_c + 0.25, 9.5, TV_FOG_UNION_LOD_RES8, 0u},
+                68.0,
+                96.0
+            };
+            CHECK(tv_fog_union_build_amphitheater(handle, &q_r8, &av) == TV_FOG_OK);
+            CHECK(av.resolved_lod == TV_FOG_UNION_LOD_RES8);
+            CHECK(av.base_mask.ring_count == 1u);
+            CHECK(av.collar_mask.ring_count == 2u);
+            CHECK(av.macro_mask.ring_count == 1u);
+            CHECK(av.upper_mask.ring_count == 1u);
+            verify_closed_ring_layer(av.collar_mask);
+            verify_no_self_intersections(av.collar_mask);
+
+            auto measure_r = [&](const tv_fog_ring_layer_view_t& layer) -> std::pair<double, double> {
+                double mn_la = 90.0, mx_la = -90.0, mn_lo = 180.0, mx_lo = -180.0;
+                for (uint32_t i = 0u; i < layer.total_coord_pairs; ++i) {
+                    mn_la = std::min(mn_la, layer.coords_lat_lon[static_cast<size_t>(i) * 2u]);
+                    mx_la = std::max(mx_la, layer.coords_lat_lon[static_cast<size_t>(i) * 2u]);
+                    mn_lo = std::min(mn_lo, layer.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u]);
+                    mx_lo = std::max(mx_lo, layer.coords_lat_lon[static_cast<size_t>(i) * 2u + 1u]);
+                }
+                return {
+                    0.5 * (mx_la - mn_la) * kMetersPerDegLat,
+                    0.5 * (mx_lo - mn_lo) * kMetersPerDegLat * cos_l
+                };
+            };
+            const auto [r0_ns, r0_ew] = measure_r(av.base_mask);
+            const auto [r1_ns, r1_ew] = measure_r(av.macro_mask);
+            const auto [r2_ns, r2_ew] = measure_r(av.upper_mask);
+            const double d1_ns = r1_ns - r0_ns;
+            const double d1_ew = r1_ew - r0_ew;
+            const double d2_ns = r2_ns - r0_ns;
+            const double d2_ew = r2_ew - r0_ew;
+            std::printf(
+                "amphitheater DEF-3 RES8 lat=%.2f: dR1=(+%.1fm NS, +%.1fm EW), dR2=(+%.1fm NS, +%.1fm EW)\n",
+                lat_c, d1_ns, d1_ew, d2_ns, d2_ew
+            );
+            // Smooth 1-ring discrete RES8 expansion (>= 120 m macro, >= 165 m upper) decreasing monotonically with cos(lat).
+            CHECK(d1_ns >= 120.0 && d1_ew >= 120.0);
+            CHECK(d2_ns >= 165.0 && d2_ew >= 165.0);
+            CHECK(d1_ns <= prev_d1_ns && d1_ew <= prev_d1_ew);
+            prev_d1_ns = d1_ns;
+            prev_d1_ew = d1_ew;
+        }
+        // Restore Moscow cell for privacy-circle test #4 below.
+        CHECK(tv_fog_union_set_cells(handle, &moscow_cell, 1u) == TV_FOG_OK);
+    }
+
+    // 4. Privacy circle safety: privacy circle masks cell -> 0 rings across ALL 4 amphitheater masks!
+    const tv_fog_privacy_circle_t home{55.7558, 37.6173, 500.0};
+    CHECK(tv_fog_union_set_privacy_circles(handle, &home, 1u) == TV_FOG_OK);
+    tv_fog_amphitheater_query_t q_priv{
+        {55.70, 55.80, 37.55, 37.70, 15.6, TV_FOG_UNION_LOD_RES10, 1u},
+        68.0,
+        96.0
+    };
+    CHECK(tv_fog_union_build_amphitheater(handle, &q_priv, &av) == TV_FOG_OK);
+    CHECK(av.base_mask.ring_count == 0u && av.collar_mask.ring_count == 0u &&
+          av.macro_mask.ring_count == 0u && av.upper_mask.ring_count == 0u);
+    CHECK(tv_fog_union_set_privacy_circles(handle, nullptr, 0u) == TV_FOG_OK);
+
+    // 4b. Narrow unexplored courtyard inside explored loop (< 2*B1 wide):
+    //     M_0 retains courtyard fog island, M_1 fills it in, M_collar captures it as a standalone polygon,
+    //     and exact partition M_collar U M_1 == M_0 & M_collar ∩ M_1 == empty holds inside the courtyard!
+    {
+        std::vector<tv_fog_union_cell_t> loop_cells;
+        const double cy = 55.7558;
+        const double cx = 37.6173;
+        const double cos_m = std::cos(cy * kPi / 180.0);
+        // 340m x 340m explored loop leaving a ~110m unexplored courtyard in the middle (< 2*68m = 136m).
+        uint64_t lid = 500u;
+        for (int a = 0; a < 24; ++a) {
+            const double ang = static_cast<double>(a) * (2.0 * kPi / 24.0);
+            const double dy_m = 175.0 * std::sin(ang);
+            const double dx_m = 175.0 * std::cos(ang);
+            loop_cells.push_back(tv_fog_union_cell_t{
+                lid++, 703u, 803u,
+                cy + dy_m / kMetersPerDegLat,
+                cx + dx_m / (kMetersPerDegLat * cos_m)
+            });
+        }
+        CHECK(tv_fog_union_set_cells(handle, loop_cells.data(), loop_cells.size()) == TV_FOG_OK);
+        tv_fog_amphitheater_query_t q_loop{
+            {cy - 0.02, cy + 0.02, cx - 0.03, cx + 0.03, 15.6, TV_FOG_UNION_LOD_RES10, 1u},
+            68.0,
+            96.0
+        };
+        CHECK(tv_fog_union_build_amphitheater(handle, &q_loop, &av) == TV_FOG_OK);
+        verify_closed_ring_layer(av.base_mask);
+        verify_closed_ring_layer(av.collar_mask);
+        verify_closed_ring_layer(av.macro_mask);
+        verify_closed_ring_layer(av.upper_mask);
+        verify_no_self_intersections(av.collar_mask);
+        // Center of courtyard is unexplored in M_0 (!in_e0), filled in M_1 (in_e1), and covered by M_collar!
+        CHECK(!point_in_ring_layer(cx, cy, av.base_mask));
+        CHECK(point_in_ring_layer(cx, cy, av.macro_mask));
+        CHECK(point_in_ring_layer(cx, cy, av.collar_mask));
+        for (int gy = -12; gy <= 12; ++gy) {
+            for (int gx = -12; gx <= 12; ++gx) {
+                const double py = cy + (static_cast<double>(gy) * 25.0 + 1.93) / kMetersPerDegLat;
+                const double px = cx + (static_cast<double>(gx) * 25.0 + 2.41) / (kMetersPerDegLat * cos_m);
+                const bool in_e0 = point_in_ring_layer(px, py, av.base_mask);
+                const bool in_e1 = point_in_ring_layer(px, py, av.macro_mask);
+                const bool in_collar = point_in_ring_layer(px, py, av.collar_mask);
+                if (in_e0) {
+                    CHECK(in_e1);
+                }
+                CHECK(!(in_collar && !in_e1));
+                CHECK(!(in_collar && in_e0));
+                CHECK((in_collar || !in_e1) == !in_e0);
+            }
+        }
+    }
+
+    // 5. Antimeridian +/-180 deg crossing: zero >= 1.0 deg longitude tears in M_0, M_collar, M_1, M_2!
+    const tv_fog_union_cell_t am_cells[3] = {
+        {301u, 702u, 802u, 10.0, 179.9990},
+        {302u, 702u, 802u, 10.0, 180.0},
+        {303u, 702u, 802u, 10.0, -179.9985},
+    };
+    CHECK(tv_fog_union_set_cells(handle, am_cells, 3u) == TV_FOG_OK);
+    tv_fog_amphitheater_query_t q_am{
+        {9.95, 10.05, 179.95, -179.95, 15.0, TV_FOG_UNION_LOD_RES10, 1u},
+        68.0,
+        96.0
+    };
+    CHECK(tv_fog_union_build_amphitheater(handle, &q_am, &av) == TV_FOG_OK);
+    CHECK(av.base_mask.ring_count >= 2u && av.collar_mask.ring_count >= 2u &&
+          av.macro_mask.ring_count >= 2u && av.upper_mask.ring_count >= 2u);
+    for (const auto* layer : {&av.base_mask, &av.collar_mask, &av.macro_mask, &av.upper_mask}) {
+        verify_closed_ring_layer(*layer);
+        for (uint32_t r = 0u; r < layer->ring_count; ++r) {
+            const uint32_t start = layer->ring_start_indices[r];
+            const uint32_t count = layer->ring_point_counts[r];
+            for (uint32_t k = 1u; k < count; ++k) {
+                const double lo0 = layer->coords_lat_lon[static_cast<size_t>(start + k - 1u) * 2u + 1u];
+                const double lo1 = layer->coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                CHECK(std::abs(lo1 - lo0) < 1.0);
+            }
+        }
+    }
+    verify_linestring_max_dlon(std::string_view(av.frontier_geojson_utf8, av.frontier_geojson_len), 1.0);
+
+    // 6. 25,000-cell Moscow city benchmark: amphitheater overhead vs tv_fog_union_build < 0.5 ms!
+    std::vector<tv_fog_union_cell_t> cells;
+    cells.reserve(25000u);
+    uint64_t next_id = 1u;
+    for (int y = 0; y < 125; ++y) {
+        for (int x = 0; x < 200; ++x) {
+            const double lat = 55.65 + static_cast<double>(y) * 0.0012;
+            const double lon = 37.45 + static_cast<double>(x) * 0.0020;
+            cells.push_back(tv_fog_union_cell_t{
+                next_id++,
+                synthetic_parent_key(lat, lon, 0.015, 7u),
+                synthetic_parent_key(lat, lon, 0.006, 8u),
+                lat,
+                lon
+            });
+        }
+    }
+    CHECK(tv_fog_union_set_cells(handle, cells.data(), cells.size()) == TV_FOG_OK);
+
+    tv_fog_union_query_t q_base{55.73, 55.77, 37.58, 37.65, 15.6, TV_FOG_UNION_LOD_RES10, 0u};
+    tv_fog_amphitheater_query_t q_amph{q_base, 68.0, 96.0};
+    tv_fog_union_view_t base_v{};
+    // Warm up arenas
+    CHECK(tv_fog_union_build(handle, &q_base, &base_v) == TV_FOG_OK);
+    CHECK(tv_fog_union_build_amphitheater(handle, &q_amph, &av) == TV_FOG_OK);
+
+    constexpr int kBenchIters = 15;
+    std::vector<double> base_times_ms;
+    std::vector<double> amph_times_ms;
+    base_times_ms.reserve(kBenchIters);
+    amph_times_ms.reserve(kBenchIters);
+    for (int it = 0; it < kBenchIters; ++it) {
+        const auto tb0 = std::chrono::steady_clock::now();
+        CHECK(tv_fog_union_build(handle, &q_base, &base_v) == TV_FOG_OK);
+        const auto tb1 = std::chrono::steady_clock::now();
+        base_times_ms.push_back(
+            std::chrono::duration<double, std::milli>(tb1 - tb0).count()
+        );
+
+        const auto ta0 = std::chrono::steady_clock::now();
+        CHECK(tv_fog_union_build_amphitheater(handle, &q_amph, &av) == TV_FOG_OK);
+        const auto ta1 = std::chrono::steady_clock::now();
+        amph_times_ms.push_back(
+            std::chrono::duration<double, std::milli>(ta1 - ta0).count()
+        );
+    }
+    std::sort(base_times_ms.begin(), base_times_ms.end());
+    std::sort(amph_times_ms.begin(), amph_times_ms.end());
+    const double base_med_ms = base_times_ms[kBenchIters / 2];
+    const double amph_med_ms = amph_times_ms[kBenchIters / 2];
+    const double overhead_ms = amph_med_ms - base_med_ms;
+    std::printf(
+        "amphitheater benchmark (25k cells, z15.6): base=%.3f ms, amphitheater=%.3f ms, "
+        "overhead=%.3f ms (M0=%u, collar=%u, M1=%u, M2=%u rings)\n",
+        base_med_ms, amph_med_ms, overhead_ms,
+        av.base_mask.ring_count, av.collar_mask.ring_count,
+        av.macro_mask.ring_count, av.upper_mask.ring_count
+    );
+#if defined(__OPTIMIZE__) && !TV_TEST_SANITIZER
+    CHECK(overhead_ms < 0.5);
+#endif
+
+    tv_fog_union_destroy(handle);
+}
+
 } // namespace
 
 int main() {
@@ -1056,6 +1631,7 @@ int main() {
         test_25k_city_benchmark_and_guard_band();
         test_sharp_hex_exact_geometry_facets_and_benchmark();
         test_exact_polygons_union();
+        test_stepped_amphitheater_disjointness_lat_invariance_antimeridian_and_perf();
         test_concurrent_handles_tsan();
         std::printf("fog_union_benchmark_test: PASS\n");
         return EXIT_SUCCESS;

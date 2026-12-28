@@ -98,6 +98,8 @@ JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativ
     JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jint, jboolean, jlongArray);
 JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPolygonsNative(
     JNIEnv*, jclass, jlong, jdoubleArray, jdoubleArray, jintArray, jint, jdoubleArray, jboolean, jlongArray);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+    JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jint, jdouble, jdouble, jlongArray);
 }
 
 namespace {
@@ -1566,6 +1568,106 @@ int run_jni_tests() {
         CHECK(u_meta->longs[1] == 1, "7-cell k1 cluster produces ring_count == 1 in SHARP_HEX");
         CHECK(u_meta->longs[3] >= 6, "SHARP_HEX emits interior shared hex facets (0 in Chaikin mode)");
         jni.release_ref(lod10_out);
+
+        // 16b. Cartography 3.5++ Stepped Amphitheater JNI (bounds validation, 6 GeoJSON frames, RES7 empty collar, exception cleanup)
+        {
+            MockObj* amph_meta = jni.alloc(MockObjKind::LongArray);
+            amph_meta->longs.assign(3u, 0);
+
+            // Null outMeta, negative inset, upper < macro, NaN inset -> throw IAE
+            CHECK(
+                Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+                    env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 15.6,
+                    static_cast<jint>(TV_FOG_UNION_LOD_RES10), 68.0, 96.0, nullptr) == nullptr &&
+                    jni.exception_pending,
+                "amphitheater null outMeta throws IAE"
+            );
+            jni.clear_exception();
+
+            CHECK(
+                Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+                    env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 15.6,
+                    static_cast<jint>(TV_FOG_UNION_LOD_RES10), -1.0, 96.0,
+                    reinterpret_cast<jlongArray>(amph_meta)) == nullptr &&
+                    jni.exception_pending,
+                "amphitheater negative insetMacro throws IAE"
+            );
+            jni.clear_exception();
+
+            CHECK(
+                Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+                    env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 15.6,
+                    static_cast<jint>(TV_FOG_UNION_LOD_RES10), 96.0, 68.0,
+                    reinterpret_cast<jlongArray>(amph_meta)) == nullptr &&
+                    jni.exception_pending,
+                "amphitheater insetUpper < insetMacro throws IAE"
+            );
+            jni.clear_exception();
+
+            CHECK(
+                Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+                    env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 15.6,
+                    static_cast<jint>(TV_FOG_UNION_LOD_RES10), std::numeric_limits<double>::quiet_NaN(), 96.0,
+                    reinterpret_cast<jlongArray>(amph_meta)) == nullptr &&
+                    jni.exception_pending,
+                "amphitheater NaN inset throws IAE"
+            );
+            jni.clear_exception();
+
+            // Valid RES10 amphitheater on k1_disk cluster -> 6 length-prefixed UTF-8 GeoJSON payloads
+            jbyteArray amph_out = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+                env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 15.6,
+                static_cast<jint>(TV_FOG_UNION_LOD_RES10), 68.0, 96.0,
+                reinterpret_cast<jlongArray>(amph_meta));
+            CHECK(amph_out != nullptr && !jni.exception_pending, "amphitheater RES10 succeeds");
+            CHECK(amph_meta->longs[0] == TV_FOG_OK, "amphitheater status OK");
+            CHECK(amph_meta->longs[1] == TV_FOG_UNION_LOD_RES10, "amphitheater resolved LOD == RES10");
+
+            const auto& amph_bytes = reinterpret_cast<MockObj*>(amph_out)->bytes;
+            const auto* ab_u8 = reinterpret_cast<const uint8_t*>(amph_bytes.data());
+            size_t ab_off = 0u;
+            std::string amph_parts[6];
+            for (size_t pi = 0u; pi < 6u; ++pi) {
+                CHECK(ab_off + 4u <= amph_bytes.size(), "amphitheater header bounds");
+                const uint32_t seg_len = read_le_u32(ab_u8 + ab_off);
+                ab_off += 4u;
+                CHECK(static_cast<size_t>(seg_len) <= amph_bytes.size() - ab_off, "amphitheater segment bounds");
+                amph_parts[pi].assign(
+                    reinterpret_cast<const char*>(ab_u8 + ab_off),
+                    static_cast<size_t>(seg_len)
+                );
+                ab_off += static_cast<size_t>(seg_len);
+            }
+            CHECK(ab_off == amph_bytes.size(), "amphitheater exact packed byte length");
+            CHECK(amph_parts[0].find("\"Polygon\"") != std::string::npos, "M0 mask GeoJSON Polygon");
+            CHECK(amph_parts[1].find("\"LineString\"") != std::string::npos, "M0 frontier GeoJSON LineString");
+            CHECK(amph_parts[2].find("\"Polygon\"") != std::string::npos, "M_collar GeoJSON Polygon");
+            CHECK(amph_parts[3].find("\"Polygon\"") != std::string::npos, "M1 macro GeoJSON Polygon");
+            CHECK(amph_parts[4].find("\"Polygon\"") != std::string::npos, "M2 upper GeoJSON Polygon");
+            CHECK(amph_parts[5].find("\"LineString\"") != std::string::npos, "M0 facets GeoJSON LineString");
+            jni.release_ref(amph_out);
+
+            // RES7 produces empty collar FeatureCollection
+            jbyteArray amph_r7 = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+                env, nullptr, union_h, 55.0, 56.5, 36.5, 38.5, 7.0,
+                static_cast<jint>(TV_FOG_UNION_LOD_RES7), 68.0, 96.0,
+                reinterpret_cast<jlongArray>(amph_meta));
+            CHECK(amph_r7 != nullptr && !jni.exception_pending, "amphitheater RES7 succeeds");
+            CHECK(amph_meta->longs[1] == TV_FOG_UNION_LOD_RES7, "amphitheater RES7 LOD");
+            jni.release_ref(amph_r7);
+
+            // Injected SetByteArrayRegion exception frees local jbyteArray cleanly (0 leaks)
+            jni.inject_exception_on_set_region = true;
+            jbyteArray amph_exc = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphitheaterNative(
+                env, nullptr, union_h, 55.70, 55.80, 37.55, 37.70, 15.6,
+                static_cast<jint>(TV_FOG_UNION_LOD_RES10), 68.0, 96.0,
+                reinterpret_cast<jlongArray>(amph_meta));
+            CHECK(amph_exc == nullptr && jni.exception_pending, "amphitheater SetByteArrayRegion exception handled");
+            jni.inject_exception_on_set_region = false;
+            jni.clear_exception();
+
+            jni.release_ref(reinterpret_cast<jobject>(amph_meta));
+        }
 
         // Privacy circle exclusion: 800m circle around Moscow cell masks the entire k=1 cluster -> ring_count == 0
         MockObj* priv_circles = jni.alloc(MockObjKind::DoubleArray);

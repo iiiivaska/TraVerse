@@ -439,6 +439,59 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
     tv_fog_union_view_t* out_view
 );
 
+/* Stepped 3D Amphitheater fog query & view (Cartography 3.5++ Option 4 Hybrid).
+ * Emits 4 topologically consistent 120-deg sharp-hex masks from one viewport/cluster pass:
+ *   - base_mask (M_0): exact explored boundary (0 m dilation) + frontier + interior facets
+ *   - macro_mask (M_1): metric outward dilation (+inset_macro_m at RES10, scaled at RES8, 0 at RES7)
+ *   - upper_mask (M_2): metric outward dilation (+inset_upper_m at RES10, scaled at RES8, 0 at RES7)
+ *   - collar_mask (M_collar = M_0 \ M_1): exact disjoint complement (0 overlap with M_1;
+ *     kind 0 = CCW outer ring, kind 1 = CW inner hole) for seamless 2D/3D transition.
+ */
+typedef struct tv_fog_amphitheater_query_t {
+    tv_fog_union_query_t base; /* viewport bbox, zoom, lod_override, emit_geojson */
+    double inset_macro_m;      /* RES10 outward metric dilation B1 >= 0 (default 68.0 m) */
+    double inset_upper_m;      /* RES10 outward metric dilation B2 >= inset_macro_m (default 96.0 m) */
+} tv_fog_amphitheater_query_t;
+
+typedef struct tv_fog_ring_layer_view_t {
+    /* Packed [lat_deg, lon_deg] pairs matching 16-byte CLLocationCoordinate2D layout on arm64. */
+    const double* coords_lat_lon;
+    uint32_t total_coord_pairs;
+    uint32_t ring_count;
+    const uint32_t* ring_start_indices; /* length = ring_count */
+    const uint32_t* ring_point_counts;  /* length = ring_count (closed rings, >= 4 pts) */
+    const uint8_t* ring_kinds;          /* length = ring_count (tv_fog_ring_kind_t; collar: 0=outer, 1=hole) */
+} tv_fog_ring_layer_view_t;
+
+typedef struct tv_fog_amphitheater_view_t {
+    tv_fog_ring_layer_view_t base_mask;   /* M_0: exact 120-deg explored boundary */
+    tv_fog_ring_layer_view_t collar_mask; /* M_collar = M_0 \ M_1: exact disjoint collar */
+    tv_fog_ring_layer_view_t macro_mask;  /* M_1: +inset_macro_m dilated boundary */
+    tv_fog_ring_layer_view_t upper_mask;  /* M_2: +inset_upper_m dilated boundary */
+    uint32_t resolved_lod;                /* tv_fog_union_lod_t */
+    uint32_t reserved;
+    uint64_t build_time_us;
+    const char* mask_geojson_utf8;        /* M_0 world fog FeatureCollection if emit_geojson == 1 */
+    size_t mask_geojson_len;
+    const char* frontier_geojson_utf8;    /* M_0 frontier LineStrings if emit_geojson == 1 */
+    size_t frontier_geojson_len;
+    const char* collar_geojson_utf8;      /* M_collar bounded Polygons if emit_geojson == 1 */
+    size_t collar_geojson_len;
+    const char* macro_geojson_utf8;       /* M_1 world fog FeatureCollection if emit_geojson == 1 */
+    size_t macro_geojson_len;
+    const char* upper_geojson_utf8;       /* M_2 world fog FeatureCollection if emit_geojson == 1 */
+    size_t upper_geojson_len;
+} tv_fog_amphitheater_view_t;
+
+/* Builds M_0, M_collar, M_1, M_2 + interior facets into handle's reusable arenas.
+ * Pointer fields remain valid until the next build or tv_fog_union_destroy() on handle.
+ */
+TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
+    tv_fog_union_t* handle,
+    const tv_fog_amphitheater_query_t* query,
+    tv_fog_amphitheater_view_t* out_view
+);
+
 /* -------------------------------------------------------------------------- */
 /* On-Device DEM Hillshade, Contours & 3D Maquette Relief Terraces (v2.2/3.5) */
 /* -------------------------------------------------------------------------- */
@@ -571,8 +624,8 @@ typedef struct tv_fog_cloud_tuning_t {
     float shadow_offset_cells;     /* [0.00..8.00] 135-deg SE shift in 80x80 lattice cells; default 3.5f */
     float crown_height_threshold;  /* [0.35..0.88] normalized H threshold for CROWN 3D cap; default 0.74f */
 
-    float deck_base_height_m;      /* [4.0..120.0] z13 Plane 1 base altitude in meters; default 30.0f */
-    float deck_thickness_m;        /* [4.0..140.0] z13 vertical 3D stack thickness in meters; default 34.0f */
+    float deck_base_height_m;      /* [4.0..120.0] full-3D (z14..z17) Plane 1 base altitude in meters; default 58.0f */
+    float deck_thickness_m;        /* [4.0..140.0] full-3D (z14..z17) vertical 3D stack thickness in meters; default 24.0f */
 } tv_fog_cloud_tuning_t;
 
 #ifdef __cplusplus

@@ -9,7 +9,7 @@ final class DesignSystemTokenTests: XCTestCase {
     func testFigmaMetadataAndVariableCount() {
         XCTAssertEqual(TvTheme.figmaFileId, "qUk9Mi2T6aDBg2O11pd6We")
         XCTAssertEqual(TvTheme.figmaChangelogRev, "rev-009")
-        XCTAssertEqual(TvTheme.totalVariableCount, 294)
+        XCTAssertEqual(TvTheme.totalVariableCount, 298)
     }
 
     func testAllThreeThemePresetsMatchFigmaSpecHexValues() {
@@ -86,6 +86,10 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(sunlight.mapFog.cloudShadowOpacityScale, 0.0, accuracy: 0.0001)
         XCTAssertEqual(sunlight.mapFog.cloudDeckBaseHeightM, 0.0, accuracy: 0.0001)
         XCTAssertEqual(sunlight.mapFog.cloudDeckThicknessM, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.buildingMaxHeightM, 54.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.cloudAmphitheaterInsetMacroM, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.cloudAmphitheaterInsetUpperM, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sunlight.mapFog.cloudCollar3dOpacityRatio, 0.0, accuracy: 0.0001)
         XCTAssertEqual(sunlight.mapFog.cloudCrownOpacity, 0.0, accuracy: 0.0001)
         XCTAssertEqual(sunlight.mapFog.routeXrayOpacity, 1.0, accuracy: 0.0001)
         XCTAssertEqual(sunlight.mapFog.lightSun.hex, "#FFFFFF")
@@ -330,8 +334,13 @@ final class DesignSystemTokenTests: XCTestCase {
             XCTAssertEqual(nonSunlight.mapFog.cloudShadowOpacityScale, 1.35, accuracy: 0.0001)
             XCTAssertEqual(nonSunlight.mapFog.cloudShadowOffsetCells, 3.5, accuracy: 0.0001)
             XCTAssertEqual(nonSunlight.mapFog.cloudCrownHeightThreshold, 0.74, accuracy: 0.0001)
-            XCTAssertEqual(nonSunlight.mapFog.cloudDeckBaseHeightM, 30.0, accuracy: 0.0001)
-            XCTAssertEqual(nonSunlight.mapFog.cloudDeckThicknessM, 34.0, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudDeckBaseHeightM, 58.0, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudDeckThicknessM, 24.0, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.buildingMaxHeightM, 54.0, accuracy: 0.0001)
+            XCTAssertGreaterThanOrEqual(nonSunlight.mapFog.cloudDeckBaseHeightM, nonSunlight.mapFog.buildingMaxHeightM + 4.0)
+            XCTAssertEqual(nonSunlight.mapFog.cloudAmphitheaterInsetMacroM, 68.0, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudAmphitheaterInsetUpperM, 96.0, accuracy: 0.0001)
+            XCTAssertEqual(nonSunlight.mapFog.cloudCollar3dOpacityRatio, 0.25, accuracy: 0.0001)
             XCTAssertEqual(nonSunlight.mapFog.cloudCrownOpacity, 0.90, accuracy: 0.0001)
             XCTAssertEqual(nonSunlight.mapFog.routeXrayOpacity, 0.38, accuracy: 0.0001)
         }
@@ -361,6 +370,10 @@ final class DesignSystemTokenTests: XCTestCase {
                     XCTAssertEqual(resolved.mapFog.cloudShadowOpacityScale, 0.0, accuracy: 0.0001)
                     XCTAssertEqual(resolved.mapFog.cloudDeckBaseHeightM, 0.0, accuracy: 0.0001)
                     XCTAssertEqual(resolved.mapFog.cloudDeckThicknessM, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.buildingMaxHeightM, 54.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.cloudAmphitheaterInsetMacroM, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.cloudAmphitheaterInsetUpperM, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(resolved.mapFog.cloudCollar3dOpacityRatio, 0.0, accuracy: 0.0001)
                     XCTAssertEqual(resolved.mapFog.routeXrayOpacity, 1.0, accuracy: 0.0001)
                     XCTAssertEqual(resolved.mapFog.lightSun.hex, "#FFFFFF")
                 }

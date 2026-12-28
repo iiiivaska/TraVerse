@@ -101,8 +101,8 @@ void test_size_and_argument_validation() {
     CHECK(std::fabs(def.shadow_opacity_scale - 1.35f) < 1e-6f);
     CHECK(std::fabs(def.shadow_offset_cells - 3.5f) < 1e-6f);
     CHECK(std::fabs(def.crown_height_threshold - 0.74f) < 1e-6f);
-    CHECK(std::fabs(def.deck_base_height_m - 30.0f) < 1e-6f);
-    CHECK(std::fabs(def.deck_thickness_m - 34.0f) < 1e-6f);
+    CHECK(std::fabs(def.deck_base_height_m - 58.0f) < 1e-6f);
+    CHECK(std::fabs(def.deck_thickness_m - 24.0f) < 1e-6f);
 
     std::vector<uint8_t> buf(static_cast<size_t>(1024u) * 1024u * 4u, 0xAAu);
 

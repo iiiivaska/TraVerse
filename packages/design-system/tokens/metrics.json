@@ -308,14 +308,34 @@
         "$description": "Cartography 3.5++ normalized height threshold isolating concentric upper 3D cloud crowns"
       },
       "cloud-deck-base-height-m": {
-        "$value": 30.0,
+        "$value": 58.0,
         "$type": "number",
-        "$description": "Cartography 3.5++ reference z13 lower 3D cloud deck altitude in meters (0.0 in Sunlight HUD)"
+        "$description": "Cartography 3.5++ full-3D (z14..z17) lower cloud deck altitude in meters strictly above 3D buildings (0.0 in Sunlight HUD)"
       },
       "cloud-deck-thickness-m": {
-        "$value": 34.0,
+        "$value": 24.0,
         "$type": "number",
-        "$description": "Cartography 3.5++ reference z13 vertical 3D cloud stack thickness in meters (0.0 in Sunlight HUD)"
+        "$description": "Cartography 3.5++ full-3D (z14..z17) vertical 3D cloud stack thickness in meters (Macro 58 -> Crown 70 -> Micro 82 m; 0.0 in Sunlight HUD)"
+      },
+      "building-max-height-m": {
+        "$value": 54.0,
+        "$type": "number",
+        "$description": "Cartography 3.5++ architectural maquette soft-cap ceiling for 3D buildings in meters strictly below cloud-deck-base-height-m (54.0 in all modes)"
+      },
+      "cloud-amphitheater-inset-macro-m": {
+        "$value": 68.0,
+        "$type": "number",
+        "$description": "Cartography 3.5++ RES10 metric outward dilation B1 in meters for M1 lower cloud deck (0.0 in Sunlight HUD)"
+      },
+      "cloud-amphitheater-inset-upper-m": {
+        "$value": 96.0,
+        "$type": "number",
+        "$description": "Cartography 3.5++ RES10 metric outward dilation B2 in meters for M2 upper cloud decks (0.0 in Sunlight HUD)"
+      },
+      "cloud-collar-3d-opacity-ratio": {
+        "$value": 0.25,
+        "$type": "number",
+        "$description": "Cartography 3.5++ 3D residual translucent valley-mist opacity multiplier on seamless M0 \\ M1 collar (0.0 in Sunlight HUD)"
       },
       "cloud-crown-opacity": {
         "$value": 0.90,

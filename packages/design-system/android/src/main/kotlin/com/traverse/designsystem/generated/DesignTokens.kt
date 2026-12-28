@@ -1,5 +1,5 @@
 // DO NOT EDIT — GENERATED FROM tokens/
-// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 294 variables.
+// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 298 variables.
 @file:Suppress("MagicNumber", "LongParameterList")
 
 package com.traverse.designsystem.generated
@@ -259,9 +259,13 @@ class TvColorTokens internal constructor(
 
 @Immutable
 data class TvMetricTokens(
+    val cartographyBuildingMaxHeightM: Float,
+    val cartographyCloudAmphitheaterInsetMacroM: Float,
+    val cartographyCloudAmphitheaterInsetUpperM: Float,
     val cartographyCloudCanopySaturationH: Float,
     val cartographyCloudClearingSoftness: Float,
     val cartographyCloudClearingThreshold: Float,
+    val cartographyCloudCollar3dOpacityRatio: Float,
     val cartographyCloudCoverageBias: Float,
     val cartographyCloudCrownHeightThreshold: Float,
     val cartographyCloudCrownOpacity: Float,
@@ -325,14 +329,18 @@ data class TvMetricTokens(
 ) {
     companion object {
         val Standard = TvMetricTokens(
+            cartographyBuildingMaxHeightM = 54.0f,
+            cartographyCloudAmphitheaterInsetMacroM = 68.0f,
+            cartographyCloudAmphitheaterInsetUpperM = 96.0f,
             cartographyCloudCanopySaturationH = 0.78f,
             cartographyCloudClearingSoftness = 0.3f,
             cartographyCloudClearingThreshold = 0.34f,
+            cartographyCloudCollar3dOpacityRatio = 0.25f,
             cartographyCloudCoverageBias = 0.022f,
             cartographyCloudCrownHeightThreshold = 0.74f,
             cartographyCloudCrownOpacity = 0.9f,
-            cartographyCloudDeckBaseHeightM = 30.0f,
-            cartographyCloudDeckThicknessM = 34.0f,
+            cartographyCloudDeckBaseHeightM = 58.0f,
+            cartographyCloudDeckThicknessM = 24.0f,
             cartographyCloudLightingGain = 1.12f,
             cartographyCloudParallaxLayers = 3,
             cartographyCloudPuffContrast = 1.08f,
@@ -1047,8 +1055,12 @@ class TvMapFogTokens internal constructor(
     val cloudCrownHeightThreshold: Float get() = scalars[24]
     val cloudDeckBaseHeightM: Float get() = scalars[25]
     val cloudDeckThicknessM: Float get() = scalars[26]
-    val cloudCrownOpacity: Float get() = scalars[27]
-    val routeXrayOpacity: Float get() = scalars[28]
+    val buildingMaxHeightM: Float get() = scalars[27]
+    val cloudAmphitheaterInsetMacroM: Float get() = scalars[28]
+    val cloudAmphitheaterInsetUpperM: Float get() = scalars[29]
+    val cloudCollar3dOpacityRatio: Float get() = scalars[30]
+    val cloudCrownOpacity: Float get() = scalars[31]
+    val routeXrayOpacity: Float get() = scalars[32]
 
     // TraVerse 3.0 canonical Cartography 3.0 aliases
     val land: Color get() = ground
@@ -1099,7 +1111,7 @@ data class TvTheme(
     companion object {
         const val FIGMA_FILE_ID: String = "qUk9Mi2T6aDBg2O11pd6We"
         const val FIGMA_CHANGELOG_REV: String = "rev-009"
-        const val TOTAL_VARIABLE_COUNT: Int = 294
+        const val TOTAL_VARIABLE_COUNT: Int = 298
 
         val AtlasLight = TvTheme(
             mode = TvThemeMode.AtlasLight,
@@ -1450,8 +1462,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -1811,8 +1827,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -2174,6 +2194,10 @@ data class TvTheme(
                     0.74f, // cloudCrownHeightThreshold
                     0.0f, // cloudDeckBaseHeightM
                     0.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    0.0f, // cloudAmphitheaterInsetMacroM
+                    0.0f, // cloudAmphitheaterInsetUpperM
+                    0.0f, // cloudCollar3dOpacityRatio
                     0.0f, // cloudCrownOpacity
                     1.0f, // routeXrayOpacity
                 ),
@@ -2533,8 +2557,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -2894,8 +2922,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -3257,6 +3289,10 @@ data class TvTheme(
                     0.74f, // cloudCrownHeightThreshold
                     0.0f, // cloudDeckBaseHeightM
                     0.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    0.0f, // cloudAmphitheaterInsetMacroM
+                    0.0f, // cloudAmphitheaterInsetUpperM
+                    0.0f, // cloudCollar3dOpacityRatio
                     0.0f, // cloudCrownOpacity
                     1.0f, // routeXrayOpacity
                 ),
@@ -3616,8 +3652,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -3977,8 +4017,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -4340,6 +4384,10 @@ data class TvTheme(
                     0.74f, // cloudCrownHeightThreshold
                     0.0f, // cloudDeckBaseHeightM
                     0.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    0.0f, // cloudAmphitheaterInsetMacroM
+                    0.0f, // cloudAmphitheaterInsetUpperM
+                    0.0f, // cloudCollar3dOpacityRatio
                     0.0f, // cloudCrownOpacity
                     1.0f, // routeXrayOpacity
                 ),
@@ -4699,8 +4747,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -5060,8 +5112,12 @@ data class TvTheme(
                     1.35f, // cloudShadowOpacityScale
                     3.5f, // cloudShadowOffsetCells
                     0.74f, // cloudCrownHeightThreshold
-                    30.0f, // cloudDeckBaseHeightM
-                    34.0f, // cloudDeckThicknessM
+                    58.0f, // cloudDeckBaseHeightM
+                    24.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    68.0f, // cloudAmphitheaterInsetMacroM
+                    96.0f, // cloudAmphitheaterInsetUpperM
+                    0.25f, // cloudCollar3dOpacityRatio
                     0.9f, // cloudCrownOpacity
                     0.38f, // routeXrayOpacity
                 ),
@@ -5423,6 +5479,10 @@ data class TvTheme(
                     0.74f, // cloudCrownHeightThreshold
                     0.0f, // cloudDeckBaseHeightM
                     0.0f, // cloudDeckThicknessM
+                    54.0f, // buildingMaxHeightM
+                    0.0f, // cloudAmphitheaterInsetMacroM
+                    0.0f, // cloudAmphitheaterInsetUpperM
+                    0.0f, // cloudCollar3dOpacityRatio
                     0.0f, // cloudCrownOpacity
                     1.0f, // routeXrayOpacity
                 ),

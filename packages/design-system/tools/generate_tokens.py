@@ -34,11 +34,11 @@ EXPECTED_FIGMA_FILE_ID = "qUk9Mi2T6aDBg2O11pd6We"
 EXPECTED_CHANGELOG_REV = "rev-009"
 EXPECTED_PRIMITIVE_COUNT = 78
 EXPECTED_THEME_TOKEN_COUNT = 47
-EXPECTED_METRICS_COUNT = 63
+EXPECTED_METRICS_COUNT = 67
 EXPECTED_TYPOGRAPHY_VAR_COUNT = 12
 EXPECTED_TEXT_STYLE_COUNT = 12
 EXPECTED_TEXT_STYLE_V2_COUNT = 11
-EXPECTED_TOTAL_VARIABLES = 294
+EXPECTED_TOTAL_VARIABLES = 298
 
 INT_METRIC_KEYS = frozenset({
     "metrics.cartography.cloud-parallax-layers",
@@ -60,6 +60,10 @@ BOUNDED_CARTOGRAPHY_METRICS: dict[str, tuple[float, float]] = {
     "metrics.cartography.cloud-crown-height-threshold": (0.35, 0.88),
     "metrics.cartography.cloud-deck-base-height-m": (4.0, 120.0),
     "metrics.cartography.cloud-deck-thickness-m": (4.0, 140.0),
+    "metrics.cartography.building-max-height-m": (24.0, 100.0),
+    "metrics.cartography.cloud-amphitheater-inset-macro-m": (0.0, 200.0),
+    "metrics.cartography.cloud-amphitheater-inset-upper-m": (0.0, 250.0),
+    "metrics.cartography.cloud-collar-3d-opacity-ratio": (0.0, 1.0),
     "metrics.cartography.cloud-crown-opacity": (0.0, 1.0),
     "metrics.cartography.route-xray-opacity": (0.0, 1.0),
 }
@@ -1264,6 +1268,29 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
     if metrics.get("metrics.cartography.frontier-miter-limit", 0) < 1.2:
         raise TokenValidationError("Cartography 3.5 frontier-miter-limit must be >= 1.2 (> 1/sin(60deg))")
 
+    # Cartography 3.5++ 3D elevation clearance invariant: clouds strictly >= +4.0 m above max 3D buildings
+    # in every non-Sunlight theme, and stepped amphitheater inset_upper >= inset_macro.
+    for slug, _, _, _, _ in THEME_FILES:
+        if slug == "sunlight-hud":
+            continue
+        resolved_geom = _cartography_geometry_scalars(metrics, is_sunlight=False)
+        cloud_base_h = float(resolved_geom["cloudDeckBaseHeightM"])
+        bldg_max_h = float(resolved_geom["buildingMaxHeightM"])
+        if cloud_base_h < bldg_max_h + 4.0:
+            raise TokenValidationError(
+                f"Cartography 3.5++ elevation violation in '{slug}': "
+                f"cloud_deck_base_height_m ({cloud_base_h}) must be >= building_max_height_m + 4.0 "
+                f"({bldg_max_h + 4.0})"
+            )
+    if (
+        metrics["metrics.cartography.cloud-amphitheater-inset-upper-m"]
+        < metrics["metrics.cartography.cloud-amphitheater-inset-macro-m"]
+    ):
+        raise TokenValidationError(
+            "Cartography 3.5++ amphitheater violation: "
+            "cloud-amphitheater-inset-upper-m must be >= cloud-amphitheater-inset-macro-m"
+        )
+
     # 4. Typography (11 variables + 11 textStyles)
     typo_section = typography_raw.get("typography")
     if not isinstance(typo_section, dict):
@@ -1697,6 +1724,10 @@ def _cartography_geometry_scalars(metrics: dict[str, float], is_sunlight: bool) 
         "cloudCrownHeightThreshold": metrics["metrics.cartography.cloud-crown-height-threshold"],
         "cloudDeckBaseHeightM": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-deck-base-height-m"],
         "cloudDeckThicknessM": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-deck-thickness-m"],
+        "buildingMaxHeightM": metrics["metrics.cartography.building-max-height-m"],
+        "cloudAmphitheaterInsetMacroM": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-amphitheater-inset-macro-m"],
+        "cloudAmphitheaterInsetUpperM": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-amphitheater-inset-upper-m"],
+        "cloudCollar3dOpacityRatio": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-collar-3d-opacity-ratio"],
         "cloudCrownOpacity": 0.0 if is_sunlight else metrics["metrics.cartography.cloud-crown-opacity"],
         "routeXrayOpacity": 1.0 if is_sunlight else metrics["metrics.cartography.route-xray-opacity"],
     }
@@ -2481,8 +2512,12 @@ def render_swift(vt: ValidatedTokens) -> str:
         ("cloudShadowOpacityScale", "1.35"),
         ("cloudShadowOffsetCells", "3.5"),
         ("cloudCrownHeightThreshold", "0.74"),
-        ("cloudDeckBaseHeightM", "30.0"),
-        ("cloudDeckThicknessM", "34.0"),
+        ("cloudDeckBaseHeightM", "58.0"),
+        ("cloudDeckThicknessM", "24.0"),
+        ("buildingMaxHeightM", "54.0"),
+        ("cloudAmphitheaterInsetMacroM", "68.0"),
+        ("cloudAmphitheaterInsetUpperM", "96.0"),
+        ("cloudCollar3dOpacityRatio", "0.25"),
         ("cloudCrownOpacity", "0.90"),
         ("routeXrayOpacity", "0.38"),
     )
@@ -2559,8 +2594,12 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        cloudShadowOpacityScale: Double = 1.35",
         "        cloudShadowOffsetCells: Double = 3.5",
         "        cloudCrownHeightThreshold: Double = 0.74",
-        "        cloudDeckBaseHeightM: Double = 30.0",
-        "        cloudDeckThicknessM: Double = 34.0",
+        "        cloudDeckBaseHeightM: Double = 58.0",
+        "        cloudDeckThicknessM: Double = 24.0",
+        "        buildingMaxHeightM: Double = 54.0",
+        "        cloudAmphitheaterInsetMacroM: Double = 68.0",
+        "        cloudAmphitheaterInsetUpperM: Double = 96.0",
+        "        cloudCollar3dOpacityRatio: Double = 0.25",
         "        cloudCrownOpacity: Double = 0.90",
         "        routeXrayOpacity: Double = 0.38",
     ])
@@ -2760,6 +2799,10 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            cloudCrownHeightThreshold: metrics.cartographyCloudCrownHeightThreshold,",
         "            cloudDeckBaseHeightM: isSunlight ? 0.0 : metrics.cartographyCloudDeckBaseHeightM,",
         "            cloudDeckThicknessM: isSunlight ? 0.0 : metrics.cartographyCloudDeckThicknessM,",
+        "            buildingMaxHeightM: metrics.cartographyBuildingMaxHeightM,",
+        "            cloudAmphitheaterInsetMacroM: isSunlight ? 0.0 : metrics.cartographyCloudAmphitheaterInsetMacroM,",
+        "            cloudAmphitheaterInsetUpperM: isSunlight ? 0.0 : metrics.cartographyCloudAmphitheaterInsetUpperM,",
+        "            cloudCollar3dOpacityRatio: isSunlight ? 0.0 : metrics.cartographyCloudCollar3dOpacityRatio,",
         "            cloudCrownOpacity: isSunlight ? 0.0 : metrics.cartographyCloudCrownOpacity,",
         "            routeXrayOpacity: isSunlight ? 1.0 : metrics.cartographyRouteXrayOpacity",
         "        )",
@@ -3304,6 +3347,10 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "cloudCrownHeightThreshold",
         "cloudDeckBaseHeightM",
         "cloudDeckThicknessM",
+        "buildingMaxHeightM",
+        "cloudAmphitheaterInsetMacroM",
+        "cloudAmphitheaterInsetUpperM",
+        "cloudCollar3dOpacityRatio",
         "cloudCrownOpacity",
         "routeXrayOpacity",
     )
@@ -3480,6 +3527,10 @@ def render_kotlin(vt: ValidatedTokens) -> str:
             ("cloudCrownHeightThreshold", geom["cloudCrownHeightThreshold"]),
             ("cloudDeckBaseHeightM", geom["cloudDeckBaseHeightM"]),
             ("cloudDeckThicknessM", geom["cloudDeckThicknessM"]),
+            ("buildingMaxHeightM", geom["buildingMaxHeightM"]),
+            ("cloudAmphitheaterInsetMacroM", geom["cloudAmphitheaterInsetMacroM"]),
+            ("cloudAmphitheaterInsetUpperM", geom["cloudAmphitheaterInsetUpperM"]),
+            ("cloudCollar3dOpacityRatio", geom["cloudCollar3dOpacityRatio"]),
             ("cloudCrownOpacity", geom["cloudCrownOpacity"]),
             ("routeXrayOpacity", geom["routeXrayOpacity"]),
         ]

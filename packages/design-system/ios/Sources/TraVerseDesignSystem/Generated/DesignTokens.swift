@@ -1,5 +1,5 @@
 // DO NOT EDIT — GENERATED FROM tokens/
-// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 294 variables.
+// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-009), 298 variables.
 
 import Foundation
 #if canImport(CoreGraphics)
@@ -725,9 +725,13 @@ public struct TvColorTokens: Sendable, Equatable {
 
 public struct TvMetricTokens: Sendable, Equatable, Hashable {
     private final class Storage: Sendable {
+        let cartographyBuildingMaxHeightM: Double
+        let cartographyCloudAmphitheaterInsetMacroM: Double
+        let cartographyCloudAmphitheaterInsetUpperM: Double
         let cartographyCloudCanopySaturationH: Double
         let cartographyCloudClearingSoftness: Double
         let cartographyCloudClearingThreshold: Double
+        let cartographyCloudCollar3dOpacityRatio: Double
         let cartographyCloudCoverageBias: Double
         let cartographyCloudCrownHeightThreshold: Double
         let cartographyCloudCrownOpacity: Double
@@ -790,9 +794,13 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         let touchMin: TvDimension
 
         init(
+            cartographyBuildingMaxHeightM: Double,
+            cartographyCloudAmphitheaterInsetMacroM: Double,
+            cartographyCloudAmphitheaterInsetUpperM: Double,
             cartographyCloudCanopySaturationH: Double,
             cartographyCloudClearingSoftness: Double,
             cartographyCloudClearingThreshold: Double,
+            cartographyCloudCollar3dOpacityRatio: Double,
             cartographyCloudCoverageBias: Double,
             cartographyCloudCrownHeightThreshold: Double,
             cartographyCloudCrownOpacity: Double,
@@ -854,9 +862,13 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
             touchHudSecondary: TvDimension,
             touchMin: TvDimension
         ) {
+            self.cartographyBuildingMaxHeightM = cartographyBuildingMaxHeightM
+            self.cartographyCloudAmphitheaterInsetMacroM = cartographyCloudAmphitheaterInsetMacroM
+            self.cartographyCloudAmphitheaterInsetUpperM = cartographyCloudAmphitheaterInsetUpperM
             self.cartographyCloudCanopySaturationH = cartographyCloudCanopySaturationH
             self.cartographyCloudClearingSoftness = cartographyCloudClearingSoftness
             self.cartographyCloudClearingThreshold = cartographyCloudClearingThreshold
+            self.cartographyCloudCollar3dOpacityRatio = cartographyCloudCollar3dOpacityRatio
             self.cartographyCloudCoverageBias = cartographyCloudCoverageBias
             self.cartographyCloudCrownHeightThreshold = cartographyCloudCrownHeightThreshold
             self.cartographyCloudCrownOpacity = cartographyCloudCrownOpacity
@@ -922,9 +934,13 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
 
     private let storage: Storage
 
+    public var cartographyBuildingMaxHeightM: Double { storage.cartographyBuildingMaxHeightM }
+    public var cartographyCloudAmphitheaterInsetMacroM: Double { storage.cartographyCloudAmphitheaterInsetMacroM }
+    public var cartographyCloudAmphitheaterInsetUpperM: Double { storage.cartographyCloudAmphitheaterInsetUpperM }
     public var cartographyCloudCanopySaturationH: Double { storage.cartographyCloudCanopySaturationH }
     public var cartographyCloudClearingSoftness: Double { storage.cartographyCloudClearingSoftness }
     public var cartographyCloudClearingThreshold: Double { storage.cartographyCloudClearingThreshold }
+    public var cartographyCloudCollar3dOpacityRatio: Double { storage.cartographyCloudCollar3dOpacityRatio }
     public var cartographyCloudCoverageBias: Double { storage.cartographyCloudCoverageBias }
     public var cartographyCloudCrownHeightThreshold: Double { storage.cartographyCloudCrownHeightThreshold }
     public var cartographyCloudCrownOpacity: Double { storage.cartographyCloudCrownOpacity }
@@ -987,9 +1003,13 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     public var touchMin: TvDimension { storage.touchMin }
 
     public init(
+        cartographyBuildingMaxHeightM: Double,
+        cartographyCloudAmphitheaterInsetMacroM: Double,
+        cartographyCloudAmphitheaterInsetUpperM: Double,
         cartographyCloudCanopySaturationH: Double,
         cartographyCloudClearingSoftness: Double,
         cartographyCloudClearingThreshold: Double,
+        cartographyCloudCollar3dOpacityRatio: Double,
         cartographyCloudCoverageBias: Double,
         cartographyCloudCrownHeightThreshold: Double,
         cartographyCloudCrownOpacity: Double,
@@ -1052,9 +1072,13 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
         touchMin: TvDimension
     ) {
         self.storage = Storage(
+            cartographyBuildingMaxHeightM: cartographyBuildingMaxHeightM,
+            cartographyCloudAmphitheaterInsetMacroM: cartographyCloudAmphitheaterInsetMacroM,
+            cartographyCloudAmphitheaterInsetUpperM: cartographyCloudAmphitheaterInsetUpperM,
             cartographyCloudCanopySaturationH: cartographyCloudCanopySaturationH,
             cartographyCloudClearingSoftness: cartographyCloudClearingSoftness,
             cartographyCloudClearingThreshold: cartographyCloudClearingThreshold,
+            cartographyCloudCollar3dOpacityRatio: cartographyCloudCollar3dOpacityRatio,
             cartographyCloudCoverageBias: cartographyCloudCoverageBias,
             cartographyCloudCrownHeightThreshold: cartographyCloudCrownHeightThreshold,
             cartographyCloudCrownOpacity: cartographyCloudCrownOpacity,
@@ -1120,9 +1144,13 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
 
     public static func == (lhs: TvMetricTokens, rhs: TvMetricTokens) -> Bool {
         if lhs.storage === rhs.storage { return true }
+        if lhs.storage.cartographyBuildingMaxHeightM != rhs.storage.cartographyBuildingMaxHeightM { return false }
+        if lhs.storage.cartographyCloudAmphitheaterInsetMacroM != rhs.storage.cartographyCloudAmphitheaterInsetMacroM { return false }
+        if lhs.storage.cartographyCloudAmphitheaterInsetUpperM != rhs.storage.cartographyCloudAmphitheaterInsetUpperM { return false }
         if lhs.storage.cartographyCloudCanopySaturationH != rhs.storage.cartographyCloudCanopySaturationH { return false }
         if lhs.storage.cartographyCloudClearingSoftness != rhs.storage.cartographyCloudClearingSoftness { return false }
         if lhs.storage.cartographyCloudClearingThreshold != rhs.storage.cartographyCloudClearingThreshold { return false }
+        if lhs.storage.cartographyCloudCollar3dOpacityRatio != rhs.storage.cartographyCloudCollar3dOpacityRatio { return false }
         if lhs.storage.cartographyCloudCoverageBias != rhs.storage.cartographyCloudCoverageBias { return false }
         if lhs.storage.cartographyCloudCrownHeightThreshold != rhs.storage.cartographyCloudCrownHeightThreshold { return false }
         if lhs.storage.cartographyCloudCrownOpacity != rhs.storage.cartographyCloudCrownOpacity { return false }
@@ -1187,9 +1215,13 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.cartographyBuildingMaxHeightM)
+        hasher.combine(storage.cartographyCloudAmphitheaterInsetMacroM)
+        hasher.combine(storage.cartographyCloudAmphitheaterInsetUpperM)
         hasher.combine(storage.cartographyCloudCanopySaturationH)
         hasher.combine(storage.cartographyCloudClearingSoftness)
         hasher.combine(storage.cartographyCloudClearingThreshold)
+        hasher.combine(storage.cartographyCloudCollar3dOpacityRatio)
         hasher.combine(storage.cartographyCloudCoverageBias)
         hasher.combine(storage.cartographyCloudCrownHeightThreshold)
         hasher.combine(storage.cartographyCloudCrownOpacity)
@@ -1253,14 +1285,18 @@ public struct TvMetricTokens: Sendable, Equatable, Hashable {
     }
 
     public static let standard = TvMetricTokens(
+        cartographyBuildingMaxHeightM: 54.0,
+        cartographyCloudAmphitheaterInsetMacroM: 68.0,
+        cartographyCloudAmphitheaterInsetUpperM: 96.0,
         cartographyCloudCanopySaturationH: 0.78,
         cartographyCloudClearingSoftness: 0.3,
         cartographyCloudClearingThreshold: 0.34,
+        cartographyCloudCollar3dOpacityRatio: 0.25,
         cartographyCloudCoverageBias: 0.022,
         cartographyCloudCrownHeightThreshold: 0.74,
         cartographyCloudCrownOpacity: 0.9,
-        cartographyCloudDeckBaseHeightM: 30.0,
-        cartographyCloudDeckThicknessM: 34.0,
+        cartographyCloudDeckBaseHeightM: 58.0,
+        cartographyCloudDeckThicknessM: 24.0,
         cartographyCloudLightingGain: 1.12,
         cartographyCloudParallaxLayers: 3,
         cartographyCloudPuffContrast: 1.08,
@@ -2270,8 +2306,12 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
     public var cloudCrownHeightThreshold: Double { storage.scalars[24] }
     public var cloudDeckBaseHeightM: Double { storage.scalars[25] }
     public var cloudDeckThicknessM: Double { storage.scalars[26] }
-    public var cloudCrownOpacity: Double { storage.scalars[27] }
-    public var routeXrayOpacity: Double { storage.scalars[28] }
+    public var buildingMaxHeightM: Double { storage.scalars[27] }
+    public var cloudAmphitheaterInsetMacroM: Double { storage.scalars[28] }
+    public var cloudAmphitheaterInsetUpperM: Double { storage.scalars[29] }
+    public var cloudCollar3dOpacityRatio: Double { storage.scalars[30] }
+    public var cloudCrownOpacity: Double { storage.scalars[31] }
+    public var routeXrayOpacity: Double { storage.scalars[32] }
     public var routeSolid: Bool { storage.routeSolid }
     public var cloudParallaxLayers: Int { storage.cloudParallaxLayers }
 
@@ -2374,8 +2414,12 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         cloudShadowOpacityScale: Double = 1.35,
         cloudShadowOffsetCells: Double = 3.5,
         cloudCrownHeightThreshold: Double = 0.74,
-        cloudDeckBaseHeightM: Double = 30.0,
-        cloudDeckThicknessM: Double = 34.0,
+        cloudDeckBaseHeightM: Double = 58.0,
+        cloudDeckThicknessM: Double = 24.0,
+        buildingMaxHeightM: Double = 54.0,
+        cloudAmphitheaterInsetMacroM: Double = 68.0,
+        cloudAmphitheaterInsetUpperM: Double = 96.0,
+        cloudCollar3dOpacityRatio: Double = 0.25,
         cloudCrownOpacity: Double = 0.90,
         routeXrayOpacity: Double = 0.38
     ) {
@@ -2472,6 +2516,10 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
                 cloudCrownHeightThreshold,
                 cloudDeckBaseHeightM,
                 cloudDeckThicknessM,
+                buildingMaxHeightM,
+                cloudAmphitheaterInsetMacroM,
+                cloudAmphitheaterInsetUpperM,
+                cloudCollar3dOpacityRatio,
                 cloudCrownOpacity,
                 routeXrayOpacity
             ],
@@ -2661,6 +2709,10 @@ public struct TvTheme: Sendable, Equatable {
             cloudCrownHeightThreshold: metrics.cartographyCloudCrownHeightThreshold,
             cloudDeckBaseHeightM: isSunlight ? 0.0 : metrics.cartographyCloudDeckBaseHeightM,
             cloudDeckThicknessM: isSunlight ? 0.0 : metrics.cartographyCloudDeckThicknessM,
+            buildingMaxHeightM: metrics.cartographyBuildingMaxHeightM,
+            cloudAmphitheaterInsetMacroM: isSunlight ? 0.0 : metrics.cartographyCloudAmphitheaterInsetMacroM,
+            cloudAmphitheaterInsetUpperM: isSunlight ? 0.0 : metrics.cartographyCloudAmphitheaterInsetUpperM,
+            cloudCollar3dOpacityRatio: isSunlight ? 0.0 : metrics.cartographyCloudCollar3dOpacityRatio,
             cloudCrownOpacity: isSunlight ? 0.0 : metrics.cartographyCloudCrownOpacity,
             routeXrayOpacity: isSunlight ? 1.0 : metrics.cartographyRouteXrayOpacity
         )
@@ -2690,7 +2742,7 @@ public struct TvTheme: Sendable, Equatable {
 
     public static let figmaFileId = "qUk9Mi2T6aDBg2O11pd6We"
     public static let figmaChangelogRev = "rev-009"
-    public static let totalVariableCount = 294
+    public static let totalVariableCount = 298
 
     public static let atlasLight = TvTheme(
         preset: .alabaster,

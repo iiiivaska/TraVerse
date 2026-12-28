@@ -32,6 +32,20 @@ static_assert(std::is_standard_layout_v<tv_fog_union_query_t>,
               "tv_fog_union_query_t must remain C11 standard-layout POD");
 static_assert(std::is_standard_layout_v<tv_fog_union_view_t>,
               "tv_fog_union_view_t must remain C11 standard-layout POD");
+static_assert(std::is_standard_layout_v<tv_fog_amphitheater_query_t>,
+              "tv_fog_amphitheater_query_t must remain C11 standard-layout POD");
+static_assert(std::is_standard_layout_v<tv_fog_ring_layer_view_t>,
+              "tv_fog_ring_layer_view_t must remain C11 standard-layout POD");
+static_assert(std::is_standard_layout_v<tv_fog_amphitheater_view_t>,
+              "tv_fog_amphitheater_view_t must remain C11 standard-layout POD");
+static_assert(sizeof(tv_fog_amphitheater_query_t) == 64u,
+              "tv_fog_amphitheater_query_t ABI layout must stay 64 bytes");
+#if INTPTR_MAX == INT64_MAX
+static_assert(sizeof(tv_fog_ring_layer_view_t) == 40u,
+              "tv_fog_ring_layer_view_t LP64 ABI layout must stay 40 bytes");
+static_assert(sizeof(tv_fog_amphitheater_view_t) == 256u,
+              "tv_fog_amphitheater_view_t LP64 ABI layout must stay 256 bytes");
+#endif
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
@@ -408,6 +422,31 @@ struct Vec2 {
 struct GeoPt {
     double lat;
     double lon;
+};
+
+struct RingLayerArena {
+    std::vector<double> coords_lat_lon;
+    std::vector<uint32_t> ring_starts;
+    std::vector<uint32_t> ring_counts;
+    std::vector<uint8_t> ring_kinds;
+
+    void clear() noexcept {
+        coords_lat_lon.clear();
+        ring_starts.clear();
+        ring_counts.clear();
+        ring_kinds.clear();
+    }
+
+    tv_fog_ring_layer_view_t as_view() const noexcept {
+        tv_fog_ring_layer_view_t v{};
+        v.coords_lat_lon = coords_lat_lon.empty() ? nullptr : coords_lat_lon.data();
+        v.total_coord_pairs = static_cast<uint32_t>(coords_lat_lon.size() / 2u);
+        v.ring_count = static_cast<uint32_t>(ring_starts.size());
+        v.ring_start_indices = ring_starts.empty() ? nullptr : ring_starts.data();
+        v.ring_point_counts = ring_counts.empty() ? nullptr : ring_counts.data();
+        v.ring_kinds = ring_kinds.empty() ? nullptr : ring_kinds.data();
+        return v;
+    }
 };
 
 struct IndexedCell {
@@ -991,11 +1030,19 @@ struct tv_fog_union_t {
     FogSdfHashGrid sdf_grid;
     FlatKeySet active_squares;
     FlatKeySet occupied_hexes;
+    FlatKeySet occupied_hexes_m1;
+    FlatKeySet occupied_hexes_m2;
     ExactEdgeCancelTable exact_edge_cancel;
     std::vector<uint8_t> dense_hex_grid;
     std::vector<SharpCellStamp> sharp_cell_stamps;
     std::vector<int32_t> sharp_hex_qs;
     std::vector<int32_t> sharp_hex_rs;
+    std::vector<int32_t> amph_b0_qs;
+    std::vector<int32_t> amph_b0_rs;
+    std::vector<int32_t> amph_collar_qs;
+    std::vector<int32_t> amph_collar_rs;
+    std::vector<int32_t> amph_h2_extra_qs;
+    std::vector<int32_t> amph_h2_extra_rs;
     DirectedEdgeTable edge_table;
     std::vector<Vec2> raw_loop;
     std::vector<Vec2> half_a;
@@ -1027,6 +1074,14 @@ struct tv_fog_union_t {
     std::string mask_geojson;
     std::string frontier_geojson;
     std::string facets_geojson;
+
+    // Reusable output buffers for tv_fog_union_build_amphitheater (M_collar, M_1, M_2).
+    RingLayerArena collar_arena;
+    RingLayerArena macro_arena;
+    RingLayerArena upper_arena;
+    std::string collar_geojson;
+    std::string macro_geojson;
+    std::string upper_geojson;
 
     uint32_t resolve_lod(double zoom, uint32_t lod_override) noexcept {
         if (lod_override != TV_FOG_UNION_LOD_AUTO) {
@@ -1457,13 +1512,18 @@ struct tv_fog_union_t {
         }
     }
 
-    void emit_unwrapped_geo_ring(
+    void emit_unwrapped_geo_ring_into(
         std::vector<GeoPt>& ring_geo,
         double min_unwrapped_lon,
         double max_unwrapped_lon,
-        uint8_t kind
+        uint8_t kind,
+        std::vector<double>& dst_coords,
+        std::vector<uint32_t>& dst_starts,
+        std::vector<uint32_t>& dst_counts,
+        std::vector<uint8_t>& dst_kinds
     ) {
-        auto append_closed_geo_ring = [this, kind](const std::vector<GeoPt>& ring) {
+        auto append_closed_geo_ring = [&dst_coords, &dst_starts, &dst_counts, &dst_kinds, kind](
+                                          const std::vector<GeoPt>& ring) {
             if (ring.size() < 3u) {
                 return;
             }
@@ -1477,18 +1537,18 @@ struct tv_fog_union_t {
             if (std::abs(geo_area2) < 1e-13) {
                 return;
             }
-            const auto start_pair_idx = static_cast<uint32_t>(out_coords_lat_lon.size() / 2u);
+            const auto start_pair_idx = static_cast<uint32_t>(dst_coords.size() / 2u);
             const auto pt_count = static_cast<uint32_t>(m + 1u);
-            out_coords_lat_lon.reserve(out_coords_lat_lon.size() + static_cast<size_t>(pt_count) * 2u);
+            dst_coords.reserve(dst_coords.size() + static_cast<size_t>(pt_count) * 2u);
             for (const GeoPt& g : ring) {
-                out_coords_lat_lon.push_back(g.lat);
-                out_coords_lat_lon.push_back(std::clamp(g.lon, -180.0, 180.0));
+                dst_coords.push_back(g.lat);
+                dst_coords.push_back(std::clamp(g.lon, -180.0, 180.0));
             }
-            out_coords_lat_lon.push_back(ring[0u].lat);
-            out_coords_lat_lon.push_back(std::clamp(ring[0u].lon, -180.0, 180.0));
-            out_ring_starts.push_back(start_pair_idx);
-            out_ring_counts.push_back(pt_count);
-            out_ring_kinds.push_back(kind);
+            dst_coords.push_back(ring[0u].lat);
+            dst_coords.push_back(std::clamp(ring[0u].lon, -180.0, 180.0));
+            dst_starts.push_back(start_pair_idx);
+            dst_counts.push_back(pt_count);
+            dst_kinds.push_back(kind);
         };
 
         auto clip_vertical = [](const std::vector<GeoPt>& in, double split_lon, bool keep_left,
@@ -1566,6 +1626,24 @@ struct tv_fog_union_t {
             clip_vertical(ring_geo, 180.0, false, -360.0, clipped_geo);
             append_closed_geo_ring(clipped_geo);
         }
+    }
+
+    void emit_unwrapped_geo_ring(
+        std::vector<GeoPt>& ring_geo,
+        double min_unwrapped_lon,
+        double max_unwrapped_lon,
+        uint8_t kind
+    ) {
+        emit_unwrapped_geo_ring_into(
+            ring_geo,
+            min_unwrapped_lon,
+            max_unwrapped_lon,
+            kind,
+            out_coords_lat_lon,
+            out_ring_starts,
+            out_ring_counts,
+            out_ring_kinds
+        );
     }
 
     void append_facet_segment(
@@ -1889,6 +1967,721 @@ struct tv_fog_union_t {
         }
     }
 
+    void trace_edge_table_sharp_into(
+        std::vector<double>& dst_coords,
+        std::vector<uint32_t>& dst_starts,
+        std::vector<uint32_t>& dst_counts,
+        std::vector<uint8_t>& dst_kinds
+    ) {
+        const size_t max_steps = std::max<size_t>(20000u, edge_table.edges.size() + 4u);
+        for (size_t e_idx = 0u; e_idx < edge_table.edges.size(); ++e_idx) {
+            if (edge_table.edges[e_idx].used != 0u) {
+                continue;
+            }
+            edge_table.edges[e_idx].used = 1u;
+            const int64_t start_key = edge_table.edges[e_idx].start_key;
+            int64_t curr_key = edge_table.edges[e_idx].end_key;
+
+            raw_loop.clear();
+            raw_loop.push_back(edge_table.edges[e_idx].start_pt);
+            size_t steps = 0u;
+            while (curr_key != start_key && steps < max_steps) {
+                const int32_t next_idx = edge_table.pop_unused(curr_key);
+                if (next_idx < 0) {
+                    break;
+                }
+                const auto& ne = edge_table.edges[static_cast<size_t>(next_idx)];
+                raw_loop.push_back(ne.start_pt);
+                curr_key = ne.end_key;
+                ++steps;
+            }
+            if (curr_key != start_key || raw_loop.size() < 3u) {
+                continue;
+            }
+
+            const double area = signed_area_2d(raw_loop);
+            if (std::abs(area) < 1.0) {
+                continue;
+            }
+            const uint8_t kind = area >= 0.0
+                ? static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)
+                : static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND);
+
+            unwrapped_geo.clear();
+            unwrapped_geo.reserve(raw_loop.size());
+            double min_unwrapped_lon = std::numeric_limits<double>::infinity();
+            double max_unwrapped_lon = -std::numeric_limits<double>::infinity();
+            for (const Vec2& pt : raw_loop) {
+                const double lat = merc_m_to_lat(pt.y);
+                const double lon = merc_m_to_lon(pt.x);
+                min_unwrapped_lon = std::min(min_unwrapped_lon, lon);
+                max_unwrapped_lon = std::max(max_unwrapped_lon, lon);
+                unwrapped_geo.push_back(GeoPt{lat, lon});
+            }
+            emit_unwrapped_geo_ring_into(
+                unwrapped_geo,
+                min_unwrapped_lon,
+                max_unwrapped_lon,
+                kind,
+                dst_coords,
+                dst_starts,
+                dst_counts,
+                dst_kinds
+            );
+        }
+    }
+
+    void process_cluster_amphitheater(
+        const std::vector<GeoPt>& cluster,
+        uint32_t lod,
+        const ViewportCullBounds& vp,
+        double b1_m,
+        double b2_m
+    ) {
+        if (cluster.empty()) {
+            return;
+        }
+        double min_lon = cluster[0u].lon;
+        double max_lon = cluster[0u].lon;
+        double max_abs_lat = 0.0;
+        for (const auto& pt : cluster) {
+            min_lon = std::min(min_lon, pt.lon);
+            max_lon = std::max(max_lon, pt.lon);
+            max_abs_lat = std::max(max_abs_lat, std::abs(pt.lat));
+        }
+        const bool straddles_antimeridian = (max_lon - min_lon) > 180.0;
+
+        const int32_t world_cols = sharp_hex_world_cols_for_lod(lod);
+        const double dx_col = kEarthCircumferenceMercMeters / static_cast<double>(world_cols);
+        const double hex_radius = dx_col / kSqrt3;
+        const double u_x = dx_col * 0.5;
+        const double u_y = hex_radius * 0.5;
+        const double row_step_y = 1.5 * hex_radius;
+        const double inv_row_step = 1.0 / row_step_y;
+        const double r_ground_0 = sharp_hex_ground_radius_for_lod(lod);
+
+        int32_t min_q = std::numeric_limits<int32_t>::max();
+        int32_t max_q = std::numeric_limits<int32_t>::min();
+        int32_t min_r = std::numeric_limits<int32_t>::max();
+        int32_t max_r = std::numeric_limits<int32_t>::min();
+
+        sharp_cell_stamps.resize(cluster.size());
+        for (size_t i = 0u; i < cluster.size(); ++i) {
+            const auto& c = cluster[i];
+            const double lon_unwrapped = (straddles_antimeridian && c.lon < 0.0) ? (c.lon + 360.0) : c.lon;
+            const double px = lon_to_merc_m(lon_unwrapped);
+            const double py = lat_to_merc_m(c.lat);
+            int32_t q0 = 0;
+            int32_t r0 = 0;
+            pixel_to_axial_hex(px, py, hex_radius, q0, r0);
+
+            const double clamped_lat = std::clamp(c.lat, -82.0, 82.0);
+            const double cos_lat = std::cos(clamped_lat * kDegToRad);
+            const double r_merc = r_ground_0 / cos_lat;
+            const int32_t k_hex = std::clamp(
+                static_cast<int32_t>(std::floor((r_merc + hex_radius) * inv_row_step)),
+                0,
+                8
+            );
+            sharp_cell_stamps[i] = SharpCellStamp{px, py, r_merc * r_merc, q0, r0, k_hex};
+            min_q = std::min(min_q, q0 - k_hex);
+            max_q = std::max(max_q, q0 + k_hex);
+            min_r = std::min(min_r, r0 - k_hex);
+            max_r = std::max(max_r, r0 + k_hex);
+        }
+
+        // INVARIANT: positive inset always expands >= 1 hex ring (dx_col * (1 + 1e-6)), avoiding RES8 0-ring collapse at |lat| < 49.25 deg.
+        auto compute_dilate_merc = [dx_col](double b_m, double cos_lat) noexcept -> double {
+            return (b_m > 0.0) ? std::max(dx_col * (1.0 + 1e-6), b_m / cos_lat + 0.80 * dx_col) : 0.0;
+        };
+        const double min_cos_lat = std::cos(std::min(max_abs_lat + 0.02, 82.0) * kDegToRad);
+        const double r2_max_merc = compute_dilate_merc(b2_m, min_cos_lat);
+        const int32_t k_dilate_max = (b2_m > 0.0)
+            ? std::max<int32_t>(1, static_cast<int32_t>(std::ceil((r2_max_merc + hex_radius) * inv_row_step)))
+            : 0;
+        const int32_t pad = k_dilate_max + 2;
+        const int64_t span_q = static_cast<int64_t>(max_q) - static_cast<int64_t>(min_q) + 1 + 2 * static_cast<int64_t>(pad);
+        const int64_t span_r = static_cast<int64_t>(max_r) - static_cast<int64_t>(min_r) + 1 + 2 * static_cast<int64_t>(pad);
+        const bool use_dense_grid = (span_q > 0 && span_r > 0 && span_q * span_r <= 2097152);
+        const uint32_t facet_limit = max_facets == 0u ? kDefaultMaxFacets : max_facets;
+
+        auto emit_hex_edge = [&](int32_t q, int32_t r, int e) {
+            const int32_t cx = 2 * q + r;
+            const int32_t cy = 3 * r;
+            const int32_t v0x = cx + kHexVertDx[e];
+            const int32_t v0y = cy + kHexVertDy[e];
+            const int32_t next_e = (e == 5) ? 0 : (e + 1);
+            const int32_t v1x = cx + kHexVertDx[next_e];
+            const int32_t v1y = cy + kHexVertDy[next_e];
+            edge_table.add_edge(
+                pack_grid_key(v0x, v0y),
+                pack_grid_key(v1x, v1y),
+                Vec2{static_cast<double>(v0x) * u_x, static_cast<double>(v0y) * u_y},
+                Vec2{static_cast<double>(v1x) * u_x, static_cast<double>(v1y) * u_y}
+            );
+        };
+
+        if (use_dense_grid) {
+            const auto stride_q = static_cast<size_t>(span_q);
+            const size_t grid_sz = stride_q * static_cast<size_t>(span_r);
+            // Bitmask per hex: 0x01 = H_0 (explored), 0x02 = H_1 (dilated macro), 0x04 = H_2 (dilated upper).
+            // INVARIANT: H_0 <= H_1 <= H_2 => M_collar = H_1 \ H_0 is strictly disjoint from M_1 = U \ H_1.
+            dense_hex_grid.assign(grid_sz, 0u);
+            const int32_t q_base = min_q - pad;
+            const int32_t r_base = min_r - pad;
+
+            sharp_hex_qs.clear();
+            sharp_hex_rs.clear();
+            sharp_hex_qs.reserve(std::min<size_t>(grid_sz, cluster.size() * 8u + 32u));
+            sharp_hex_rs.reserve(std::min<size_t>(grid_sz, cluster.size() * 8u + 32u));
+
+            for (const auto& st : sharp_cell_stamps) {
+                for (int32_t dq = -st.k_hex; dq <= st.k_hex; ++dq) {
+                    const int32_t dr_lo = std::max(-st.k_hex, -st.k_hex - dq);
+                    const int32_t dr_hi = std::min(st.k_hex, st.k_hex - dq);
+                    const int32_t q = st.q0 + dq;
+                    const size_t col_off = static_cast<size_t>(q - q_base);
+                    for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
+                        const int32_t r = st.r0 + dr;
+                        const size_t idx = static_cast<size_t>(r - r_base) * stride_q + col_off;
+                        if (dense_hex_grid[idx] != 0u) {
+                            continue;
+                        }
+                        if (dq != 0 || dr != 0) {
+                            const double hx = dx_col * (static_cast<double>(q) + 0.5 * static_cast<double>(r));
+                            const double hy = row_step_y * static_cast<double>(r);
+                            const double ddx = hx - st.px;
+                            const double ddy = hy - st.py;
+                            if (ddx * ddx + ddy * ddy > st.r_merc_sq) {
+                                continue;
+                            }
+                        }
+                        dense_hex_grid[idx] = 0x07u;
+                        sharp_hex_qs.push_back(q);
+                        sharp_hex_rs.push_back(r);
+                    }
+                }
+            }
+
+            // 1. Extract M_0 boundary, interior shared-edge facets, and perimeter hexes dH_0.
+            amph_b0_qs.clear();
+            amph_b0_rs.clear();
+            const size_t h0_count = sharp_hex_qs.size();
+            edge_table.reset(h0_count + 64u);
+            for (size_t i = 0u; i < h0_count; ++i) {
+                const int32_t q = sharp_hex_qs[i];
+                const int32_t r = sharp_hex_rs[i];
+                const size_t row_off = static_cast<size_t>(r - r_base) * stride_q;
+                const size_t col_off = static_cast<size_t>(q - q_base);
+                bool is_boundary = false;
+                for (int e = 0; e < 6; ++e) {
+                    const size_t nb_idx =
+                        static_cast<size_t>(static_cast<ptrdiff_t>(row_off) + static_cast<ptrdiff_t>(kHexNbDr[e]) * static_cast<ptrdiff_t>(stride_q)) +
+                        static_cast<size_t>(static_cast<ptrdiff_t>(col_off) + static_cast<ptrdiff_t>(kHexNbDq[e]));
+                    if ((dense_hex_grid[nb_idx] & 0x01u) == 0u) {
+                        is_boundary = true;
+                        emit_hex_edge(q, r, e);
+                    } else if ((e == 0 || e == 1 || e == 5) &&
+                               (out_facet_segments.size() / 4u < static_cast<size_t>(facet_limit))) {
+                        const int32_t cx = 2 * q + r;
+                        const int32_t cy = 3 * r;
+                        const int32_t v0x = cx + kHexVertDx[e];
+                        const int32_t v0y = cy + kHexVertDy[e];
+                        const int32_t next_e = (e == 5) ? 0 : (e + 1);
+                        const int32_t v1x = cx + kHexVertDx[next_e];
+                        const int32_t v1y = cy + kHexVertDy[next_e];
+                        const double lat0 = merc_m_to_lat(static_cast<double>(v0y) * u_y);
+                        const double lon0 = merc_m_to_lon(static_cast<double>(v0x) * u_x);
+                        const double lat1 = merc_m_to_lat(static_cast<double>(v1y) * u_y);
+                        const double lon1 = merc_m_to_lon(static_cast<double>(v1x) * u_x);
+                        append_facet_segment(lat0, lon0, lat1, lon1, vp);
+                    }
+                }
+                if (is_boundary) {
+                    amph_b0_qs.push_back(q);
+                    amph_b0_rs.push_back(r);
+                }
+            }
+            trace_edge_table_sharp_into(out_coords_lat_lon, out_ring_starts, out_ring_counts, out_ring_kinds);
+
+            // 2. Dilate ONLY perimeter hexes dH_0 outward into H_1 (bit 0x02) and H_2 (bit 0x04).
+            amph_collar_qs.clear();
+            amph_collar_rs.clear();
+            amph_h2_extra_qs.clear();
+            amph_h2_extra_rs.clear();
+            if (b1_m > 0.0 || b2_m > 0.0) {
+                const size_t b0_count = amph_b0_qs.size();
+                if (k_dilate_max <= 8) {
+                    for (size_t i = 0u; i < b0_count; ++i) {
+                        const int32_t bq = amph_b0_qs[i];
+                        const int32_t br = amph_b0_rs[i];
+                        const double by_m = row_step_y * static_cast<double>(br);
+                        const double lat_b = std::clamp(merc_m_to_lat(by_m), -82.0, 82.0);
+                        const double cos_b = std::cos(lat_b * kDegToRad);
+                        const double r1_merc = compute_dilate_merc(b1_m, cos_b);
+                        const double r2_merc = compute_dilate_merc(b2_m, cos_b);
+                        const double r1_sq = r1_merc * r1_merc;
+                        const double r2_sq = r2_merc * r2_merc;
+                        const int32_t k2 = std::min(
+                            k_dilate_max,
+                            std::max<int32_t>(1, static_cast<int32_t>(std::ceil((r2_merc + hex_radius) * inv_row_step)))
+                        );
+
+                        for (int32_t dq = -k2; dq <= k2; ++dq) {
+                            const int32_t dr_lo = std::max(-k2, -k2 - dq);
+                            const int32_t dr_hi = std::min(k2, k2 - dq);
+                            const int32_t q = bq + dq;
+                            const size_t col_off = static_cast<size_t>(q - q_base);
+                            for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
+                                const int32_t r = br + dr;
+                                const size_t idx = static_cast<size_t>(r - r_base) * stride_q + col_off;
+                                const uint8_t cur = dense_hex_grid[idx];
+                                if ((cur & 0x02u) != 0u) {
+                                    continue;
+                                }
+                                const double ddx = dx_col * (static_cast<double>(dq) + 0.5 * static_cast<double>(dr));
+                                const double ddy = row_step_y * static_cast<double>(dr);
+                                const double d2 = ddx * ddx + ddy * ddy;
+                                if (d2 > r2_sq) {
+                                    continue;
+                                }
+                                if (b1_m > 0.0 && d2 <= r1_sq) {
+                                    dense_hex_grid[idx] = static_cast<uint8_t>(cur | 0x06u);
+                                    amph_collar_qs.push_back(q);
+                                    amph_collar_rs.push_back(r);
+                                } else if ((cur & 0x04u) == 0u) {
+                                    dense_hex_grid[idx] = static_cast<uint8_t>(cur | 0x04u);
+                                    amph_h2_extra_qs.push_back(q);
+                                    amph_h2_extra_rs.push_back(r);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Exact multi-source Euclidean relaxation BFS on hex lattice (O(grid_sz), no ring cap).
+                    std::vector<double> b0_r1_sq(b0_count, 0.0);
+                    std::vector<double> b0_r2_sq(b0_count, 0.0);
+                    for (size_t i = 0u; i < b0_count; ++i) {
+                        const double by_m = row_step_y * static_cast<double>(amph_b0_rs[i]);
+                        const double lat_b = std::clamp(merc_m_to_lat(by_m), -82.0, 82.0);
+                        const double cos_b = std::cos(lat_b * kDegToRad);
+                        const double r1_merc = compute_dilate_merc(b1_m, cos_b);
+                        const double r2_merc = compute_dilate_merc(b2_m, cos_b);
+                        b0_r1_sq[i] = r1_merc * r1_merc;
+                        b0_r2_sq[i] = r2_merc * r2_merc;
+                    }
+
+                    std::vector<float> best_norm_r2(grid_sz, std::numeric_limits<float>::infinity());
+                    for (size_t i = 0u; i < h0_count; ++i) {
+                        const size_t idx =
+                            static_cast<size_t>(sharp_hex_rs[i] - r_base) * stride_q +
+                            static_cast<size_t>(sharp_hex_qs[i] - q_base);
+                        best_norm_r2[idx] = 0.0f;
+                    }
+
+                    struct BfsNode {
+                        int32_t q;
+                        int32_t r;
+                        uint32_t src_idx;
+                    };
+                    std::vector<BfsNode> bfs_queue;
+                    bfs_queue.reserve(std::min<size_t>(grid_sz, b0_count * 16u + 64u));
+                    for (size_t i = 0u; i < b0_count; ++i) {
+                        bfs_queue.push_back(BfsNode{amph_b0_qs[i], amph_b0_rs[i], static_cast<uint32_t>(i)});
+                    }
+
+                    const int32_t q_min_in = q_base + 1;
+                    const int32_t q_max_in = q_base + static_cast<int32_t>(span_q) - 2;
+                    const int32_t r_min_in = r_base + 1;
+                    const int32_t r_max_in = r_base + static_cast<int32_t>(span_r) - 2;
+                    size_t q_head = 0u;
+                    while (q_head < bfs_queue.size()) {
+                        const BfsNode node = bfs_queue[q_head++];
+                        const uint32_t si = node.src_idx;
+                        const int32_t bq = amph_b0_qs[si];
+                        const int32_t br = amph_b0_rs[si];
+                        const double r1_sq = b0_r1_sq[si];
+                        const double r2_sq = b0_r2_sq[si];
+                        const double inv_r2_sq = (r2_sq > 0.0) ? (1.0 / r2_sq) : 0.0;
+                        for (int e = 0; e < 6; ++e) {
+                            const int32_t nq = node.q + kHexNbDq[e];
+                            const int32_t nr = node.r + kHexNbDr[e];
+                            if (nq < q_min_in || nq > q_max_in || nr < r_min_in || nr > r_max_in) {
+                                continue;
+                            }
+                            const size_t nb_idx =
+                                static_cast<size_t>(nr - r_base) * stride_q +
+                                static_cast<size_t>(nq - q_base);
+                            const int32_t dq = nq - bq;
+                            const int32_t dr = nr - br;
+                            const double ddx = dx_col * (static_cast<double>(dq) + 0.5 * static_cast<double>(dr));
+                            const double ddy = row_step_y * static_cast<double>(dr);
+                            const double d2 = ddx * ddx + ddy * ddy;
+                            if (d2 > r2_sq) {
+                                continue;
+                            }
+                            const float norm_r2 = static_cast<float>(d2 * inv_r2_sq);
+                            if (norm_r2 + 1e-6f < best_norm_r2[nb_idx]) {
+                                best_norm_r2[nb_idx] = norm_r2;
+                                const uint8_t cur = dense_hex_grid[nb_idx];
+                                if (b1_m > 0.0 && d2 <= r1_sq) {
+                                    if ((cur & 0x02u) == 0u) {
+                                        dense_hex_grid[nb_idx] = static_cast<uint8_t>(cur | 0x06u);
+                                        amph_collar_qs.push_back(nq);
+                                        amph_collar_rs.push_back(nr);
+                                    }
+                                } else if ((cur & 0x04u) == 0u) {
+                                    dense_hex_grid[nb_idx] = static_cast<uint8_t>(cur | 0x04u);
+                                    amph_h2_extra_qs.push_back(nq);
+                                    amph_h2_extra_rs.push_back(nr);
+                                }
+                                bfs_queue.push_back(BfsNode{nq, nr, si});
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Extract M_collar = H_1 \ H_0 (bit 0x02 set, bit 0x01 clear).
+            if (!amph_collar_qs.empty()) {
+                edge_table.reset(amph_collar_qs.size() + 64u);
+                for (size_t i = 0u; i < amph_collar_qs.size(); ++i) {
+                    const int32_t q = amph_collar_qs[i];
+                    const int32_t r = amph_collar_rs[i];
+                    const size_t row_off = static_cast<size_t>(r - r_base) * stride_q;
+                    const size_t col_off = static_cast<size_t>(q - q_base);
+                    for (int e = 0; e < 6; ++e) {
+                        const size_t nb_idx =
+                            static_cast<size_t>(static_cast<ptrdiff_t>(row_off) + static_cast<ptrdiff_t>(kHexNbDr[e]) * static_cast<ptrdiff_t>(stride_q)) +
+                            static_cast<size_t>(static_cast<ptrdiff_t>(col_off) + static_cast<ptrdiff_t>(kHexNbDq[e]));
+                        if ((dense_hex_grid[nb_idx] & 0x03u) != 0x02u) {
+                            emit_hex_edge(q, r, e);
+                        }
+                    }
+                }
+                trace_edge_table_sharp_into(
+                    collar_arena.coords_lat_lon,
+                    collar_arena.ring_starts,
+                    collar_arena.ring_counts,
+                    collar_arena.ring_kinds
+                );
+            }
+
+            // 4. Extract M_1 = U \ H_1 (boundary of bit 0x02; only dH_0 U collar hexes can touch outside H_1).
+            edge_table.reset(amph_b0_qs.size() + amph_collar_qs.size() + 64u);
+            auto emit_mask_edges_dense = [&](const std::vector<int32_t>& qs,
+                                             const std::vector<int32_t>& rs,
+                                             uint8_t bit_mask,
+                                             uint8_t skip_if_set) {
+                for (size_t i = 0u; i < qs.size(); ++i) {
+                    const int32_t q = qs[i];
+                    const int32_t r = rs[i];
+                    const size_t row_off = static_cast<size_t>(r - r_base) * stride_q;
+                    const size_t col_off = static_cast<size_t>(q - q_base);
+                    if (skip_if_set != 0u && (dense_hex_grid[row_off + col_off] & skip_if_set) != 0u) {
+                        continue;
+                    }
+                    for (int e = 0; e < 6; ++e) {
+                        const size_t nb_idx =
+                            static_cast<size_t>(static_cast<ptrdiff_t>(row_off) + static_cast<ptrdiff_t>(kHexNbDr[e]) * static_cast<ptrdiff_t>(stride_q)) +
+                            static_cast<size_t>(static_cast<ptrdiff_t>(col_off) + static_cast<ptrdiff_t>(kHexNbDq[e]));
+                        if ((dense_hex_grid[nb_idx] & bit_mask) == 0u) {
+                            emit_hex_edge(q, r, e);
+                        }
+                    }
+                }
+            };
+            emit_mask_edges_dense(amph_b0_qs, amph_b0_rs, 0x02u, 0u);
+            emit_mask_edges_dense(amph_collar_qs, amph_collar_rs, 0x02u, 0u);
+            trace_edge_table_sharp_into(
+                macro_arena.coords_lat_lon,
+                macro_arena.ring_starts,
+                macro_arena.ring_counts,
+                macro_arena.ring_kinds
+            );
+
+            // 5. Extract M_2 = U \ H_2 (boundary of bit 0x04; skip promoted hexes in amph_h2_extra).
+            edge_table.reset(amph_b0_qs.size() + amph_collar_qs.size() + amph_h2_extra_qs.size() + 64u);
+            emit_mask_edges_dense(amph_b0_qs, amph_b0_rs, 0x04u, 0u);
+            emit_mask_edges_dense(amph_collar_qs, amph_collar_rs, 0x04u, 0u);
+            emit_mask_edges_dense(amph_h2_extra_qs, amph_h2_extra_rs, 0x04u, 0x02u);
+            trace_edge_table_sharp_into(
+                upper_arena.coords_lat_lon,
+                upper_arena.ring_starts,
+                upper_arena.ring_counts,
+                upper_arena.ring_kinds
+            );
+        } else {
+            // Sparse fallback for ultra-wide clusters spanning > 2M lattice cells.
+            occupied_hexes.reset(cluster.size() * 4u + 32u);
+            for (const auto& st : sharp_cell_stamps) {
+                for (int32_t dq = -st.k_hex; dq <= st.k_hex; ++dq) {
+                    const int32_t dr_lo = std::max(-st.k_hex, -st.k_hex - dq);
+                    const int32_t dr_hi = std::min(st.k_hex, st.k_hex - dq);
+                    const int32_t q = st.q0 + dq;
+                    for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
+                        const int32_t r = st.r0 + dr;
+                        if (dq != 0 || dr != 0) {
+                            const double hx = dx_col * (static_cast<double>(q) + 0.5 * static_cast<double>(r));
+                            const double hy = row_step_y * static_cast<double>(r);
+                            const double ddx = hx - st.px;
+                            const double ddy = hy - st.py;
+                            if (ddx * ddx + ddy * ddy > st.r_merc_sq) {
+                                continue;
+                            }
+                        }
+                        occupied_hexes.insert(pack_grid_key(q, r));
+                    }
+                }
+            }
+
+            amph_b0_qs.clear();
+            amph_b0_rs.clear();
+            edge_table.reset(occupied_hexes.items.size() + 64u);
+            for (int64_t hkey : occupied_hexes.items) {
+                int32_t q = 0;
+                int32_t r = 0;
+                unpack_grid_key(hkey, q, r);
+                bool is_boundary = false;
+                for (int e = 0; e < 6; ++e) {
+                    const int64_t nb_key = pack_grid_key(q + kHexNbDq[e], r + kHexNbDr[e]);
+                    if (!occupied_hexes.contains(nb_key)) {
+                        is_boundary = true;
+                        emit_hex_edge(q, r, e);
+                    } else if ((e == 0 || e == 1 || e == 5) &&
+                               (out_facet_segments.size() / 4u < static_cast<size_t>(facet_limit))) {
+                        const int32_t cx = 2 * q + r;
+                        const int32_t cy = 3 * r;
+                        const int32_t v0x = cx + kHexVertDx[e];
+                        const int32_t v0y = cy + kHexVertDy[e];
+                        const int32_t next_e = (e == 5) ? 0 : (e + 1);
+                        const int32_t v1x = cx + kHexVertDx[next_e];
+                        const int32_t v1y = cy + kHexVertDy[next_e];
+                        append_facet_segment(
+                            merc_m_to_lat(static_cast<double>(v0y) * u_y),
+                            merc_m_to_lon(static_cast<double>(v0x) * u_x),
+                            merc_m_to_lat(static_cast<double>(v1y) * u_y),
+                            merc_m_to_lon(static_cast<double>(v1x) * u_x),
+                            vp
+                        );
+                    }
+                }
+                if (is_boundary) {
+                    amph_b0_qs.push_back(q);
+                    amph_b0_rs.push_back(r);
+                }
+            }
+            trace_edge_table_sharp_into(out_coords_lat_lon, out_ring_starts, out_ring_counts, out_ring_kinds);
+
+            occupied_hexes_m1.reset(occupied_hexes.items.size() * 2u + 64u);
+            occupied_hexes_m2.reset(occupied_hexes.items.size() * 2u + 64u);
+            for (int64_t hkey : occupied_hexes.items) {
+                occupied_hexes_m1.insert(hkey);
+                occupied_hexes_m2.insert(hkey);
+            }
+            if (b1_m > 0.0 || b2_m > 0.0) {
+                for (size_t i = 0u; i < amph_b0_qs.size(); ++i) {
+                    const int32_t bq = amph_b0_qs[i];
+                    const int32_t br = amph_b0_rs[i];
+                    const double by_m = row_step_y * static_cast<double>(br);
+                    const double lat_b = std::clamp(merc_m_to_lat(by_m), -82.0, 82.0);
+                    const double cos_b = std::cos(lat_b * kDegToRad);
+                    const double r1_merc = compute_dilate_merc(b1_m, cos_b);
+                    const double r2_merc = compute_dilate_merc(b2_m, cos_b);
+                    const double r1_sq = r1_merc * r1_merc;
+                    const double r2_sq = r2_merc * r2_merc;
+                    const int32_t k2 = std::max<int32_t>(
+                        1,
+                        static_cast<int32_t>(std::ceil((r2_merc + hex_radius) * inv_row_step))
+                    );
+                    for (int32_t dq = -k2; dq <= k2; ++dq) {
+                        const int32_t dr_lo = std::max(-k2, -k2 - dq);
+                        const int32_t dr_hi = std::min(k2, k2 - dq);
+                        const int32_t q = bq + dq;
+                        for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
+                            const int32_t r = br + dr;
+                            const double ddx = dx_col * (static_cast<double>(dq) + 0.5 * static_cast<double>(dr));
+                            const double ddy = row_step_y * static_cast<double>(dr);
+                            const double d2 = ddx * ddx + ddy * ddy;
+                            if (d2 > r2_sq) {
+                                continue;
+                            }
+                            const int64_t hk = pack_grid_key(q, r);
+                            occupied_hexes_m2.insert(hk);
+                            if (b1_m > 0.0 && d2 <= r1_sq) {
+                                occupied_hexes_m1.insert(hk);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collar = M1 \ H0
+            edge_table.reset(occupied_hexes_m1.items.size() + 64u);
+            for (int64_t hk : occupied_hexes_m1.items) {
+                if (occupied_hexes.contains(hk)) {
+                    continue;
+                }
+                int32_t q = 0;
+                int32_t r = 0;
+                unpack_grid_key(hk, q, r);
+                for (int e = 0; e < 6; ++e) {
+                    const int64_t nbk = pack_grid_key(q + kHexNbDq[e], r + kHexNbDr[e]);
+                    if (!occupied_hexes_m1.contains(nbk) || occupied_hexes.contains(nbk)) {
+                        emit_hex_edge(q, r, e);
+                    }
+                }
+            }
+            trace_edge_table_sharp_into(
+                collar_arena.coords_lat_lon,
+                collar_arena.ring_starts,
+                collar_arena.ring_counts,
+                collar_arena.ring_kinds
+            );
+
+            // M1
+            edge_table.reset(occupied_hexes_m1.items.size() + 64u);
+            for (int64_t hk : occupied_hexes_m1.items) {
+                int32_t q = 0;
+                int32_t r = 0;
+                unpack_grid_key(hk, q, r);
+                for (int e = 0; e < 6; ++e) {
+                    if (!occupied_hexes_m1.contains(pack_grid_key(q + kHexNbDq[e], r + kHexNbDr[e]))) {
+                        emit_hex_edge(q, r, e);
+                    }
+                }
+            }
+            trace_edge_table_sharp_into(
+                macro_arena.coords_lat_lon,
+                macro_arena.ring_starts,
+                macro_arena.ring_counts,
+                macro_arena.ring_kinds
+            );
+
+            // M2
+            edge_table.reset(occupied_hexes_m2.items.size() + 64u);
+            for (int64_t hk : occupied_hexes_m2.items) {
+                int32_t q = 0;
+                int32_t r = 0;
+                unpack_grid_key(hk, q, r);
+                for (int e = 0; e < 6; ++e) {
+                    if (!occupied_hexes_m2.contains(pack_grid_key(q + kHexNbDq[e], r + kHexNbDr[e]))) {
+                        emit_hex_edge(q, r, e);
+                    }
+                }
+            }
+            trace_edge_table_sharp_into(
+                upper_arena.coords_lat_lon,
+                upper_arena.ring_starts,
+                upper_arena.ring_counts,
+                upper_arena.ring_kinds
+            );
+        }
+    }
+
+    void cluster_and_extract_amphitheater(
+        const LodParams& params,
+        uint32_t lod,
+        const ViewportCullBounds& vp,
+        double b1_m,
+        double b2_m
+    ) {
+        const size_t n = active_points.size();
+        if (n == 0u) {
+            return;
+        }
+        if (n == 1u) {
+            cluster_pts.assign(1u, active_points[0u]);
+            process_cluster_amphitheater(cluster_pts, lod, vp, b1_m, b2_m);
+            return;
+        }
+
+        cluster_table.reset(n);
+        pt_bx.resize(n);
+        pt_by.resize(n);
+        const double inv_lat = 1.0 / params.cluster_bucket_lat;
+        const double inv_lon = 1.0 / params.cluster_bucket_lon;
+        const auto lon_bucket_wrap = static_cast<int32_t>(std::llround(360.0 * inv_lon));
+        // Reach covers 2 * (r_ground_0 + b2_m + hex_step) so clusters whose dilated M_2 disks
+        // can touch are always merged into the same bitmask grid (0 overlap between clusters).
+        const double metric_reach_m = 2.0 * (params.radius_m + b2_m + params.step_m * 3.0);
+
+        for (size_t i = 0u; i < n; ++i) {
+            int32_t bx = static_cast<int32_t>(std::floor((active_points[i].lon + 180.0) * inv_lon));
+            if (lon_bucket_wrap > 0) {
+                bx %= lon_bucket_wrap;
+                if (bx < 0) {
+                    bx += lon_bucket_wrap;
+                }
+            }
+            const auto by = static_cast<int32_t>(std::floor(active_points[i].lat * inv_lat));
+            pt_bx[i] = bx;
+            pt_by[i] = by;
+            cluster_table.insert(pack_grid_key(bx, by), static_cast<int32_t>(i));
+        }
+
+        cluster_visited.assign(n, 0u);
+        cluster_queue.resize(n);
+
+        for (size_t start = 0u; start < n; ++start) {
+            if (cluster_visited[start] != 0u) {
+                continue;
+            }
+            size_t head = 0u;
+            size_t tail = 0u;
+            cluster_queue[tail++] = static_cast<int32_t>(start);
+            cluster_visited[start] = 1u;
+            cluster_pts.clear();
+
+            int32_t cached_by = std::numeric_limits<int32_t>::min();
+            int32_t cached_dx_radius = 1;
+            const auto dy_radius = std::max<int32_t>(
+                1,
+                static_cast<int32_t>(std::ceil((metric_reach_m / kMetersPerDegLat) * inv_lat))
+            );
+            while (head < tail) {
+                const auto idx = static_cast<size_t>(cluster_queue[head++]);
+                cluster_pts.push_back(active_points[idx]);
+                const int32_t bx = pt_bx[idx];
+                const int32_t by = pt_by[idx];
+                if (by != cached_by) {
+                    cached_by = by;
+                    const double cos_lat = std::max(0.05, std::cos(active_points[idx].lat * kDegToRad));
+                    const double reach_lon_deg = metric_reach_m / (kMetersPerDegLat * cos_lat);
+                    cached_dx_radius = std::max<int32_t>(
+                        1,
+                        static_cast<int32_t>(std::ceil(reach_lon_deg * inv_lon))
+                    );
+                    if (lon_bucket_wrap > 0 && cached_dx_radius > lon_bucket_wrap / 2) {
+                        cached_dx_radius = lon_bucket_wrap / 2;
+                    }
+                }
+                const int32_t dx_radius = cached_dx_radius;
+                for (int32_t dy = -dy_radius; dy <= dy_radius; ++dy) {
+                    for (int32_t dx = -dx_radius; dx <= dx_radius; ++dx) {
+                        int32_t nbx = bx + dx;
+                        if (lon_bucket_wrap > 0) {
+                            nbx %= lon_bucket_wrap;
+                            if (nbx < 0) {
+                                nbx += lon_bucket_wrap;
+                            }
+                        }
+                        int32_t curr = cluster_table.take_head(pack_grid_key(nbx, by + dy));
+                        while (curr >= 0) {
+                            const auto u = static_cast<size_t>(curr);
+                            if (cluster_visited[u] == 0u) {
+                                cluster_visited[u] = 1u;
+                                cluster_queue[tail++] = curr;
+                            }
+                            curr = cluster_table.next_point[u];
+                        }
+                    }
+                }
+            }
+            process_cluster_amphitheater(cluster_pts, lod, vp, b1_m, b2_m);
+        }
+    }
+
     void cluster_and_extract(
         const LodParams& params,
         uint32_t lod,
@@ -1992,13 +2785,19 @@ struct tv_fog_union_t {
         }
     }
 
-    bool point_in_ring(double px_lon, double py_lat, uint32_t start, uint32_t count) const noexcept {
+    static bool point_in_ring_buf(
+        const std::vector<double>& coords,
+        double px_lon,
+        double py_lat,
+        uint32_t start,
+        uint32_t count
+    ) noexcept {
         bool inside = false;
         for (uint32_t k = 0u; k + 1u < count; ++k) {
-            const double y1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u];
-            const double x1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
-            const double y2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
-            const double x2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+            const double y1 = coords[static_cast<size_t>(start + k) * 2u];
+            const double x1 = coords[static_cast<size_t>(start + k) * 2u + 1u];
+            const double y2 = coords[static_cast<size_t>(start + k + 1u) * 2u];
+            const double x2 = coords[static_cast<size_t>(start + k + 1u) * 2u + 1u];
             if ((y1 > py_lat) != (y2 > py_lat)) {
                 const double x_int = x1 + (py_lat - y1) * (x2 - x1) / (y2 - y1);
                 if (px_lon < x_int) {
@@ -2009,12 +2808,13 @@ struct tv_fog_union_t {
         return inside;
     }
 
-    void append_ring_geojson_coords(
+    static void append_ring_geojson_coords_buf(
         std::string& dst,
+        const std::vector<double>& coords,
         uint32_t start_pair,
         uint32_t count_pairs,
         bool reverse
-    ) const {
+    ) {
         dst.push_back('[');
         for (uint32_t k = 0u; k < count_pairs; ++k) {
             if (k > 0u) {
@@ -2023,8 +2823,8 @@ struct tv_fog_union_t {
             const uint32_t idx = reverse
                 ? (start_pair + (count_pairs - 1u - k))
                 : (start_pair + k);
-            const double lat = out_coords_lat_lon[static_cast<size_t>(idx) * 2u];
-            const double lon = out_coords_lat_lon[static_cast<size_t>(idx) * 2u + 1u];
+            const double lat = coords[static_cast<size_t>(idx) * 2u];
+            const double lon = coords[static_cast<size_t>(idx) * 2u + 1u];
             dst.push_back('[');
             append_fixed6(dst, lon);
             dst.push_back(',');
@@ -2034,18 +2834,40 @@ struct tv_fog_union_t {
         dst.push_back(']');
     }
 
-    void format_geojson() {
-        mask_geojson.clear();
-        frontier_geojson.clear();
-        const size_t approx_bytes = out_coords_lat_lon.size() * 12u + 256u;
-        if (mask_geojson.capacity() < approx_bytes) {
-            mask_geojson.reserve(approx_bytes);
+    static void pick_interior_sample_point(
+        const std::vector<double>& coords,
+        uint32_t start,
+        uint32_t count,
+        double& out_lat,
+        double& out_lon
+    ) noexcept {
+        out_lat = coords[static_cast<size_t>(start) * 2u];
+        out_lon = coords[static_cast<size_t>(start) * 2u + 1u];
+        for (uint32_t k = 0u; k + 1u < count; ++k) {
+            const double la = coords[static_cast<size_t>(start + k) * 2u];
+            const double lo = coords[static_cast<size_t>(start + k) * 2u + 1u];
+            if (std::abs(lo) < 179.9999) {
+                out_lat = la;
+                out_lon = lo;
+                return;
+            }
         }
-        if (frontier_geojson.capacity() < approx_bytes) {
-            frontier_geojson.reserve(approx_bytes);
+    }
+
+    void format_world_mask_geojson_from(
+        const std::vector<double>& coords,
+        const std::vector<uint32_t>& starts,
+        const std::vector<uint32_t>& counts,
+        const std::vector<uint8_t>& kinds,
+        std::string& dst
+    ) {
+        dst.clear();
+        const size_t approx_bytes = coords.size() * 12u + 256u;
+        if (dst.capacity() < approx_bytes) {
+            dst.reserve(approx_bytes);
         }
 
-        const size_t ring_count = out_ring_starts.size();
+        const size_t ring_count = starts.size();
         ring_min_lat.resize(ring_count);
         ring_max_lat.resize(ring_count);
         ring_min_lon.resize(ring_count);
@@ -2054,18 +2876,18 @@ struct tv_fog_union_t {
         ring_parent.assign(ring_count, -1);
 
         for (size_t r = 0u; r < ring_count; ++r) {
-            const uint32_t start = out_ring_starts[r];
-            const uint32_t count = out_ring_counts[r];
+            const uint32_t start = starts[r];
+            const uint32_t count = counts[r];
             double min_la = 90.0;
             double max_la = -90.0;
             double min_lo = 180.0;
             double max_lo = -180.0;
             double area2 = 0.0;
             for (uint32_t k = 0u; k + 1u < count; ++k) {
-                const double lat1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u];
-                const double lon1 = out_coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
-                const double lat2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
-                const double lon2 = out_coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+                const double lat1 = coords[static_cast<size_t>(start + k) * 2u];
+                const double lon1 = coords[static_cast<size_t>(start + k) * 2u + 1u];
+                const double lat2 = coords[static_cast<size_t>(start + k + 1u) * 2u];
+                const double lon2 = coords[static_cast<size_t>(start + k + 1u) * 2u + 1u];
                 min_la = std::min(min_la, lat1);
                 max_la = std::max(max_la, lat1);
                 min_lo = std::min(min_lo, lon1);
@@ -2079,14 +2901,13 @@ struct tv_fog_union_t {
             ring_abs_area[r] = 0.5 * std::abs(area2);
         }
 
-        // Containment tree: attach each revealed hole to its tightest enclosing fog island (or world = -1).
         for (size_t h = 0u; h < ring_count; ++h) {
-            if (out_ring_kinds[h] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)) {
+            if (kinds[h] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)) {
                 continue;
             }
-            const uint32_t h_start = out_ring_starts[h];
-            const double sample_lat = out_coords_lat_lon[static_cast<size_t>(h_start) * 2u];
-            const double sample_lon = out_coords_lat_lon[static_cast<size_t>(h_start) * 2u + 1u];
+            double sample_lat = 0.0;
+            double sample_lon = 0.0;
+            pick_interior_sample_point(coords, starts[h], counts[h], sample_lat, sample_lon);
             int32_t tightest_parent = -1;
             double tightest_area = std::numeric_limits<double>::infinity();
             for (size_t p = 0u; p < ring_count; ++p) {
@@ -2098,55 +2919,204 @@ struct tv_fog_union_t {
                     sample_lon < ring_min_lon[p] || sample_lon > ring_max_lon[p]) {
                     continue;
                 }
-                if (point_in_ring(sample_lon, sample_lat, out_ring_starts[p], out_ring_counts[p])) {
+                if (point_in_ring_buf(coords, sample_lon, sample_lat, starts[p], counts[p])) {
                     tightest_area = ring_abs_area[p];
                     tightest_parent = static_cast<int32_t>(p);
                 }
             }
             if (tightest_parent >= 0 &&
-                out_ring_kinds[static_cast<size_t>(tightest_parent)] ==
+                kinds[static_cast<size_t>(tightest_parent)] ==
                     static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)) {
                 ring_parent[h] = tightest_parent;
             }
         }
 
-        // Mask FeatureCollection: world CCW outer ring (+/-85.051129 deg) + top-level CW holes
-        // + standalone CCW fog islands with their nested CW holes.
-        mask_geojson.append(
+        dst.append(
             "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
             "\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":["
             "[[-180,-85.051129],[180,-85.051129],[180,85.051129],[-180,85.051129],[-180,-85.051129]]"
         );
         for (size_t r = 0u; r < ring_count; ++r) {
-            if (out_ring_kinds[r] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE) ||
+            if (kinds[r] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE) ||
                 ring_parent[r] != -1) {
                 continue;
             }
-            mask_geojson.push_back(',');
-            // Planar CCW hole reversed -> CW GeoJSON hole (RFC 7946).
-            append_ring_geojson_coords(mask_geojson, out_ring_starts[r], out_ring_counts[r], true);
+            dst.push_back(',');
+            append_ring_geojson_coords_buf(dst, coords, starts[r], counts[r], true);
         }
-        mask_geojson.append("]}}");
+        dst.append("]}}");
 
         for (size_t r = 0u; r < ring_count; ++r) {
-            if (out_ring_kinds[r] != static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)) {
+            if (kinds[r] != static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)) {
                 continue;
             }
-            mask_geojson.append(
+            dst.append(
                 ",{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":["
             );
-            // Planar CW courtyard island reversed -> CCW GeoJSON outer ring (RFC 7946).
-            append_ring_geojson_coords(mask_geojson, out_ring_starts[r], out_ring_counts[r], true);
+            append_ring_geojson_coords_buf(dst, coords, starts[r], counts[r], true);
             for (size_t h = 0u; h < ring_count; ++h) {
-                if (out_ring_kinds[h] == static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE) &&
+                if (kinds[h] == static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE) &&
                     ring_parent[h] == static_cast<int32_t>(r)) {
-                    mask_geojson.push_back(',');
-                    append_ring_geojson_coords(mask_geojson, out_ring_starts[h], out_ring_counts[h], true);
+                    dst.push_back(',');
+                    append_ring_geojson_coords_buf(dst, coords, starts[h], counts[h], true);
                 }
             }
-            mask_geojson.append("]}}");
+            dst.append("]}}");
         }
-        mask_geojson.append("]}");
+        dst.append("]}");
+    }
+
+    // Formats bounded collar polygons M_collar = H_1 \ H_0 into RFC 7946 GeoJSON FeatureCollection:
+    // kind 0 (planar CCW) -> exterior Polygon ring (forward CCW),
+    // kind 1 (planar CW)  -> interior hole ring (forward CW) attached to tightest enclosing kind 0 ring.
+    void format_collar_geojson_from(const RingLayerArena& arena, std::string& dst) {
+        dst.clear();
+        const size_t approx_bytes = arena.coords_lat_lon.size() * 12u + 128u;
+        if (dst.capacity() < approx_bytes) {
+            dst.reserve(approx_bytes);
+        }
+
+        const size_t ring_count = arena.ring_starts.size();
+        if (ring_count == 0u) {
+            dst.append("{\"type\":\"FeatureCollection\",\"features\":[]}");
+            return;
+        }
+
+        ring_min_lat.resize(ring_count);
+        ring_max_lat.resize(ring_count);
+        ring_min_lon.resize(ring_count);
+        ring_max_lon.resize(ring_count);
+        ring_abs_area.resize(ring_count);
+        ring_parent.assign(ring_count, -1);
+
+        for (size_t r = 0u; r < ring_count; ++r) {
+            const uint32_t start = arena.ring_starts[r];
+            const uint32_t count = arena.ring_counts[r];
+            double min_la = 90.0;
+            double max_la = -90.0;
+            double min_lo = 180.0;
+            double max_lo = -180.0;
+            double area2 = 0.0;
+            for (uint32_t k = 0u; k + 1u < count; ++k) {
+                const double lat1 = arena.coords_lat_lon[static_cast<size_t>(start + k) * 2u];
+                const double lon1 = arena.coords_lat_lon[static_cast<size_t>(start + k) * 2u + 1u];
+                const double lat2 = arena.coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u];
+                const double lon2 = arena.coords_lat_lon[static_cast<size_t>(start + k + 1u) * 2u + 1u];
+                min_la = std::min(min_la, lat1);
+                max_la = std::max(max_la, lat1);
+                min_lo = std::min(min_lo, lon1);
+                max_lo = std::max(max_lo, lon1);
+                area2 += lon1 * lat2 - lon2 * lat1;
+            }
+            ring_min_lat[r] = min_la;
+            ring_max_lat[r] = max_la;
+            ring_min_lon[r] = min_lo;
+            ring_max_lon[r] = max_lo;
+            ring_abs_area[r] = 0.5 * std::abs(area2);
+        }
+
+        for (size_t h = 0u; h < ring_count; ++h) {
+            if (arena.ring_kinds[h] != static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND)) {
+                continue;
+            }
+            double sample_lat = 0.0;
+            double sample_lon = 0.0;
+            pick_interior_sample_point(
+                arena.coords_lat_lon,
+                arena.ring_starts[h],
+                arena.ring_counts[h],
+                sample_lat,
+                sample_lon
+            );
+            int32_t tightest_parent = -1;
+            double tightest_area = std::numeric_limits<double>::infinity();
+            for (size_t p = 0u; p < ring_count; ++p) {
+                if (p == h || ring_abs_area[p] <= ring_abs_area[h] ||
+                    ring_abs_area[p] >= tightest_area) {
+                    continue;
+                }
+                if (sample_lat < ring_min_lat[p] || sample_lat > ring_max_lat[p] ||
+                    sample_lon < ring_min_lon[p] || sample_lon > ring_max_lon[p]) {
+                    continue;
+                }
+                if (point_in_ring_buf(
+                        arena.coords_lat_lon,
+                        sample_lon,
+                        sample_lat,
+                        arena.ring_starts[p],
+                        arena.ring_counts[p])) {
+                    tightest_area = ring_abs_area[p];
+                    tightest_parent = static_cast<int32_t>(p);
+                }
+            }
+            if (tightest_parent >= 0 &&
+                arena.ring_kinds[static_cast<size_t>(tightest_parent)] ==
+                    static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)) {
+                ring_parent[h] = tightest_parent;
+            }
+        }
+
+        dst.append("{\"type\":\"FeatureCollection\",\"features\":[");
+        bool first_feature = true;
+        for (size_t r = 0u; r < ring_count; ++r) {
+            if (arena.ring_kinds[r] != static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)) {
+                continue;
+            }
+            if (!first_feature) {
+                dst.push_back(',');
+            }
+            first_feature = false;
+            dst.append(
+                "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":["
+            );
+            append_ring_geojson_coords_buf(
+                dst,
+                arena.coords_lat_lon,
+                arena.ring_starts[r],
+                arena.ring_counts[r],
+                false
+            );
+            for (size_t h = 0u; h < ring_count; ++h) {
+                if (arena.ring_kinds[h] == static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND) &&
+                    ring_parent[h] == static_cast<int32_t>(r)) {
+                    dst.push_back(',');
+                    append_ring_geojson_coords_buf(
+                        dst,
+                        arena.coords_lat_lon,
+                        arena.ring_starts[h],
+                        arena.ring_counts[h],
+                        false
+                    );
+                }
+            }
+            dst.append("]}}");
+        }
+        dst.append("]}");
+    }
+
+    void append_ring_geojson_coords(
+        std::string& dst,
+        uint32_t start_pair,
+        uint32_t count_pairs,
+        bool reverse
+    ) const {
+        append_ring_geojson_coords_buf(dst, out_coords_lat_lon, start_pair, count_pairs, reverse);
+    }
+
+    void format_geojson() {
+        format_world_mask_geojson_from(
+            out_coords_lat_lon,
+            out_ring_starts,
+            out_ring_counts,
+            out_ring_kinds,
+            mask_geojson
+        );
+        frontier_geojson.clear();
+        const size_t approx_bytes = out_coords_lat_lon.size() * 12u + 256u;
+        if (frontier_geojson.capacity() < approx_bytes) {
+            frontier_geojson.reserve(approx_bytes);
+        }
+        const size_t ring_count = out_ring_starts.size();
 
         // Frontier FeatureCollection: LineString features (suppressing artificial +/-180 deg clip seams).
         frontier_geojson.append("{\"type\":\"FeatureCollection\",\"features\":[");
@@ -2885,6 +3855,272 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
         out_view->mask_geojson_len = handle->mask_geojson.size();
         out_view->frontier_geojson_utf8 = handle->frontier_geojson.c_str();
         out_view->frontier_geojson_len = handle->frontier_geojson.size();
+        return TV_FOG_OK;
+    } catch (...) {
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
+
+TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
+    tv_fog_union_t* handle,
+    const tv_fog_amphitheater_query_t* query,
+    tv_fog_amphitheater_view_t* out_view
+) {
+    if (handle == nullptr || query == nullptr || out_view == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    *out_view = tv_fog_amphitheater_view_t{};
+
+    const tv_fog_union_query_t& base = query->base;
+    if (!std::isfinite(base.min_lat) || !std::isfinite(base.max_lat) ||
+        !std::isfinite(base.min_lon) || !std::isfinite(base.max_lon) ||
+        !std::isfinite(base.zoom) ||
+        base.min_lat < -90.0 || base.max_lat > 90.0 ||
+        base.min_lat > base.max_lat ||
+        base.min_lon < -180.0 || base.min_lon > 180.0 ||
+        base.max_lon < -180.0 || base.max_lon > 180.0 ||
+        base.zoom < 0.0 || base.zoom > 24.0 ||
+        base.lod_override > TV_FOG_UNION_LOD_RES10 ||
+        !std::isfinite(query->inset_macro_m) || !std::isfinite(query->inset_upper_m) ||
+        query->inset_macro_m < 0.0 || query->inset_upper_m < query->inset_macro_m ||
+        query->inset_upper_m > 2000.0) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+
+    try {
+        const auto t0 = std::chrono::steady_clock::now();
+        const uint32_t lod = handle->resolve_lod(base.zoom, base.lod_override);
+        const LodParams params = lod_params_for(lod);
+
+        // LOD-specific metric dilations per Cartography 3.5++ Option 4 spec:
+        // RES10: (inset_macro_m, inset_upper_m) e.g. (68 m, 96 m)
+        // RES8:  proportionally scaled (68 -> 120 m, 96 -> 165 m)
+        // RES7:  (0 m, 0 m) — high-altitude overview needs no 3D building overhang setback.
+        double b1_m = 0.0;
+        double b2_m = 0.0;
+        if (lod == TV_FOG_UNION_LOD_RES10) {
+            b1_m = query->inset_macro_m;
+            b2_m = query->inset_upper_m;
+        } else if (lod == TV_FOG_UNION_LOD_RES8) {
+            b1_m = query->inset_macro_m * (120.0 / 68.0);
+            b2_m = std::max(b1_m, query->inset_upper_m * (165.0 / 96.0));
+        }
+
+        handle->out_coords_lat_lon.clear();
+        handle->out_ring_starts.clear();
+        handle->out_ring_counts.clear();
+        handle->out_ring_kinds.clear();
+        handle->out_facet_segments.clear();
+        handle->facets_geojson.clear();
+        handle->collar_arena.clear();
+        handle->macro_arena.clear();
+        handle->upper_arena.clear();
+        handle->collar_geojson.clear();
+        handle->macro_geojson.clear();
+        handle->upper_geojson.clear();
+        handle->last_emit_geojson = (base.emit_geojson != 0u);
+        handle->active_points.clear();
+
+        const ViewportCullBounds vp_cull{
+            clamp_lat(base.min_lat),
+            clamp_lat(base.max_lat),
+            normalize_lon(base.min_lon),
+            normalize_lon(base.max_lon),
+            (base.min_lon > base.max_lon)
+        };
+
+        if (!handle->buckets.empty()) {
+            const double guard_m = kGuardBandMeters + (params.radius_m + b2_m) * 1.5;
+            const double pad_lat = guard_m / kMetersPerDegLat;
+            const double max_abs_lat = std::min(
+                kMaxMercatorLat,
+                std::max(std::abs(base.min_lat), std::abs(base.max_lat))
+            );
+            const double cos_guard = std::max(0.05, std::cos(max_abs_lat * kDegToRad));
+            const double pad_lon = guard_m / (kMetersPerDegLat * cos_guard);
+
+            const double q_min_lat = clamp_lat(base.min_lat - pad_lat);
+            const double q_max_lat = clamp_lat(base.max_lat + pad_lat);
+            const bool wraps_lon = (base.min_lon > base.max_lon);
+            const double lon_span = wraps_lon
+                ? (180.0 - base.min_lon) + (base.max_lon + 180.0)
+                : (base.max_lon - base.min_lon);
+            const bool full_lon = (lon_span + 2.0 * pad_lon) >= 359.5;
+            const double q_min_lon = full_lon ? -180.0 : normalize_lon(base.min_lon - pad_lon);
+            const double q_max_lon = full_lon ? 180.0 : normalize_lon(base.max_lon + pad_lon);
+            const bool eff_wraps_lon = !full_lon && (q_min_lon > q_max_lon);
+
+            auto lon_in_query = [full_lon, eff_wraps_lon, q_min_lon, q_max_lon](double lon) noexcept -> bool {
+                if (full_lon) {
+                    return true;
+                }
+                if (eff_wraps_lon) {
+                    return lon >= q_min_lon || lon <= q_max_lon;
+                }
+                return lon >= q_min_lon && lon <= q_max_lon;
+            };
+
+            const auto min_by = static_cast<int32_t>(std::floor(q_min_lat / kBucketDegLat));
+            const auto max_by = static_cast<int32_t>(std::floor(q_max_lat / kBucketDegLat));
+            const auto min_bx = static_cast<int32_t>(std::floor(q_min_lon / kBucketDegLon));
+            const auto max_bx = static_cast<int32_t>(std::floor(q_max_lon / kBucketDegLon));
+            const bool has_privacy = !handle->privacy_circles.empty();
+
+            const bool use_parent_dedup = (lod == TV_FOG_UNION_LOD_RES7 || lod == TV_FOG_UNION_LOD_RES8);
+            if (use_parent_dedup) {
+                handle->parent_dedup.reset(lod == TV_FOG_UNION_LOD_RES7 ? 512u : 2048u);
+            }
+
+            auto collect_bucket = [&](const SpatialBucket& b) {
+                const uint32_t end = b.offset + b.count;
+                for (uint32_t i = b.offset; i < end; ++i) {
+                    const auto& cell = handle->cells[i];
+                    if (cell.lat_deg < q_min_lat || cell.lat_deg > q_max_lat ||
+                        !lon_in_query(cell.lon_deg)) {
+                        continue;
+                    }
+                    if (has_privacy && handle->is_privacy_excluded(cell.lat_deg, cell.lon_deg)) {
+                        continue;
+                    }
+                    if (!use_parent_dedup) {
+                        handle->active_points.push_back(GeoPt{cell.lat_deg, cell.lon_deg});
+                    } else {
+                        uint64_t pid = (lod == TV_FOG_UNION_LOD_RES7)
+                            ? cell.res7_parent
+                            : cell.res8_parent;
+                        if (pid == 0u) {
+                            const double deg = (lod == TV_FOG_UNION_LOD_RES7) ? 0.012 : 0.0045;
+                            const auto gx = static_cast<int32_t>(std::floor(cell.lon_deg / deg));
+                            const auto gy = static_cast<int32_t>(std::floor(cell.lat_deg / deg));
+                            pid = static_cast<uint64_t>(pack_grid_key(gx, gy)) | (UINT64_C(1) << 62u);
+                        }
+                        handle->parent_dedup.accumulate(pid, cell.lat_deg, cell.lon_deg);
+                    }
+                }
+            };
+
+            const size_t bucket_span_x = full_lon
+                ? handle->buckets.size() + 1u
+                : (eff_wraps_lon
+                       ? static_cast<size_t>((INT64_C(1500) - static_cast<int64_t>(min_bx)) +
+                                             (static_cast<int64_t>(max_bx) + INT64_C(1501)))
+                       : static_cast<size_t>(static_cast<int64_t>(max_bx) - static_cast<int64_t>(min_bx) + 1));
+            const size_t bucket_span_y =
+                static_cast<size_t>(static_cast<int64_t>(max_by) - static_cast<int64_t>(min_by) + 1);
+
+            if (full_lon || bucket_span_x * bucket_span_y > handle->buckets.size()) {
+                for (const auto& b : handle->buckets) {
+                    int32_t bx = 0;
+                    int32_t by = 0;
+                    unpack_grid_key(b.bucket_key, bx, by);
+                    if (by < min_by || by > max_by) {
+                        continue;
+                    }
+                    if (!full_lon) {
+                        const bool bx_ok = eff_wraps_lon
+                            ? (bx >= min_bx || bx <= max_bx)
+                            : (bx >= min_bx && bx <= max_bx);
+                        if (!bx_ok) {
+                            continue;
+                        }
+                    }
+                    collect_bucket(b);
+                }
+            } else {
+                auto query_bx_range = [&](int32_t bx_lo, int32_t bx_hi) {
+                    for (int32_t bx = bx_lo; bx <= bx_hi; ++bx) {
+                        const int64_t k_lo = pack_bucket_key(bx, min_by);
+                        const int64_t k_hi = pack_bucket_key(bx, max_by);
+                        auto it = std::lower_bound(
+                            handle->buckets.begin(),
+                            handle->buckets.end(),
+                            k_lo,
+                            [](const SpatialBucket& b, int64_t key) {
+                                return b.bucket_key < key;
+                            }
+                        );
+                        while (it != handle->buckets.end() && it->bucket_key <= k_hi) {
+                            collect_bucket(*it);
+                            ++it;
+                        }
+                    }
+                };
+                if (eff_wraps_lon) {
+                    const auto max_world_bx = static_cast<int32_t>(std::floor(180.0 / kBucketDegLon));
+                    const auto min_world_bx = static_cast<int32_t>(std::floor(-180.0 / kBucketDegLon));
+                    query_bx_range(min_bx, max_world_bx);
+                    query_bx_range(min_world_bx, max_bx);
+                } else {
+                    query_bx_range(min_bx, max_bx);
+                }
+            }
+
+            if (use_parent_dedup) {
+                handle->active_points.reserve(handle->parent_dedup.entries.size());
+                for (const auto& e : handle->parent_dedup.entries) {
+                    const double inv_c = 1.0 / static_cast<double>(e.count);
+                    const double lat = clamp_lat(e.ref_lat + e.sum_dlat * inv_c);
+                    const double lon = normalize_lon(e.ref_lon + e.sum_dlon * inv_c);
+                    handle->active_points.push_back(GeoPt{lat, lon});
+                }
+            }
+
+            if (!handle->active_points.empty()) {
+                handle->cluster_and_extract_amphitheater(params, lod, vp_cull, b1_m, b2_m);
+            }
+        }
+
+        if (base.emit_geojson != 0u) {
+            handle->format_geojson();
+            handle->format_collar_geojson_from(handle->collar_arena, handle->collar_geojson);
+            handle->format_world_mask_geojson_from(
+                handle->macro_arena.coords_lat_lon,
+                handle->macro_arena.ring_starts,
+                handle->macro_arena.ring_counts,
+                handle->macro_arena.ring_kinds,
+                handle->macro_geojson
+            );
+            handle->format_world_mask_geojson_from(
+                handle->upper_arena.coords_lat_lon,
+                handle->upper_arena.ring_starts,
+                handle->upper_arena.ring_counts,
+                handle->upper_arena.ring_kinds,
+                handle->upper_geojson
+            );
+
+            out_view->mask_geojson_utf8 = handle->mask_geojson.c_str();
+            out_view->mask_geojson_len = handle->mask_geojson.size();
+            out_view->frontier_geojson_utf8 = handle->frontier_geojson.c_str();
+            out_view->frontier_geojson_len = handle->frontier_geojson.size();
+            out_view->collar_geojson_utf8 = handle->collar_geojson.c_str();
+            out_view->collar_geojson_len = handle->collar_geojson.size();
+            out_view->macro_geojson_utf8 = handle->macro_geojson.c_str();
+            out_view->macro_geojson_len = handle->macro_geojson.size();
+            out_view->upper_geojson_utf8 = handle->upper_geojson.c_str();
+            out_view->upper_geojson_len = handle->upper_geojson.size();
+        }
+
+        const auto t1 = std::chrono::steady_clock::now();
+        out_view->base_mask.coords_lat_lon =
+            handle->out_coords_lat_lon.empty() ? nullptr : handle->out_coords_lat_lon.data();
+        out_view->base_mask.total_coord_pairs =
+            static_cast<uint32_t>(handle->out_coords_lat_lon.size() / 2u);
+        out_view->base_mask.ring_count =
+            static_cast<uint32_t>(handle->out_ring_starts.size());
+        out_view->base_mask.ring_start_indices =
+            handle->out_ring_starts.empty() ? nullptr : handle->out_ring_starts.data();
+        out_view->base_mask.ring_point_counts =
+            handle->out_ring_counts.empty() ? nullptr : handle->out_ring_counts.data();
+        out_view->base_mask.ring_kinds =
+            handle->out_ring_kinds.empty() ? nullptr : handle->out_ring_kinds.data();
+
+        out_view->collar_mask = handle->collar_arena.as_view();
+        out_view->macro_mask = handle->macro_arena.as_view();
+        out_view->upper_mask = handle->upper_arena.as_view();
+        out_view->resolved_lod = lod;
+        out_view->build_time_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
+        );
         return TV_FOG_OK;
     } catch (...) {
         return TV_FOG_ERR_OUT_OF_MEMORY;

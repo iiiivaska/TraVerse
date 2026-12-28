@@ -42,6 +42,30 @@ final class NativeFogAndBatchH3BridgeTests: XCTestCase {
         let bbox = NativeFogViewportBBox(minLat: 55.70, maxLat: 55.80, minLon: 37.55, maxLon: 37.70)
         XCTAssertFalse("\(bbox)".contains("55.70"))
 
+        let amphQuery = NativeFogAmphitheaterQuery(
+            minLat: 55.70,
+            maxLat: 55.80,
+            minLon: 37.55,
+            maxLon: 37.70,
+            zoom: 15.6,
+            lodOverride: .res10,
+            emitGeoJson: true,
+            insetMacroMeters: 68.0,
+            insetUpperMeters: 96.0
+        )
+        XCTAssertFalse("\(amphQuery)".contains("55.70"))
+        XCTAssertFalse("\(amphQuery)".contains("37.55"))
+        let amphResult = NativeFogAmphitheaterResult(
+            baseMask: NativeFogRingLayer(rings: [], ringKinds: []),
+            collarMask: NativeFogRingLayer(rings: [], ringKinds: []),
+            macroMask: NativeFogRingLayer(rings: [], ringKinds: []),
+            upperMask: NativeFogRingLayer(rings: [], ringKinds: []),
+            resolvedLod: .res10,
+            buildTimeUs: 150,
+            maskGeoJson: "{\"lat\":55.7558}"
+        )
+        XCTAssertFalse("\(amphResult)".contains("55.7558"))
+
         let sample = NativeDemSample(latDeg: 47.3769, lonDeg: 8.5417, elevationMeters: 408)
         XCTAssertFalse("\(sample)".contains("47.3769"))
         XCTAssertFalse("\(sample)".contains("408"))
@@ -266,5 +290,110 @@ final class NativeFogAndBatchH3BridgeTests: XCTestCase {
             )
         )
         XCTAssertEqual(sunlight.terraceBandCount, 0)
+    }
+
+    func testLiveAmphitheaterRingsCollarDisjointnessAndGeoJson() throws {
+        guard let dylibPath = Self.resolveUnifiedDylibPath() else {
+            throw XCTSkip("Set TRAVERSE_NATIVE_CORE_DYLIB to run live unified native bridge tests.")
+        }
+        let bridge = try DlopenNativeCoreBridge(libraryPath: dylibPath)
+        defer { bridge.close() }
+
+        let session = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
+        defer { session.close() }
+
+        let origin = try XCTUnwrap(H3CellGeometry.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10))
+        let resolved = try bridge.batchResolveFogCells([origin])
+        try session.setCells(resolved)
+
+        // Invalid insets must fail closed before native invocation.
+        XCTAssertThrowsError(
+            try session.buildAmphitheater(
+                query: NativeFogAmphitheaterQuery(
+                    minLat: 55.70, maxLat: 55.80, minLon: 37.55, maxLon: 37.70,
+                    zoom: 15.6, lodOverride: .res10, emitGeoJson: false,
+                    insetMacroMeters: -1.0, insetUpperMeters: 96.0
+                )
+            )
+        ) { error in
+            XCTAssertEqual(error as? NativeCoreBridgeError, .nativeStatus(1))
+        }
+        XCTAssertThrowsError(
+            try session.buildAmphitheater(
+                query: NativeFogAmphitheaterQuery(
+                    minLat: 55.70, maxLat: 55.80, minLon: 37.55, maxLon: 37.70,
+                    zoom: 15.6, lodOverride: .res10, emitGeoJson: false,
+                    insetMacroMeters: 96.0, insetUpperMeters: 68.0
+                )
+            )
+        ) { error in
+            XCTAssertEqual(error as? NativeCoreBridgeError, .nativeStatus(1))
+        }
+
+        // RES10 Moscow oasis: M_0 (1 ring), M_collar (2 rings: outer+hole), M_1 (1 ring), M_2 (1 ring) + GeoJSON.
+        let res10 = try session.buildAmphitheater(
+            query: NativeFogAmphitheaterQuery(
+                minLat: 55.70, maxLat: 55.80, minLon: 37.55, maxLon: 37.70,
+                zoom: 15.6, lodOverride: .res10, emitGeoJson: true,
+                insetMacroMeters: 68.0, insetUpperMeters: 96.0
+            )
+        )
+        XCTAssertEqual(res10.resolvedLod, .res10)
+        XCTAssertEqual(res10.baseMask.rings.count, 1)
+        XCTAssertEqual(res10.collarMask.rings.count, 2)
+        XCTAssertEqual(res10.macroMask.rings.count, 1)
+        XCTAssertEqual(res10.upperMask.rings.count, 1)
+        XCTAssertGreaterThan(res10.macroMask.rings[0].count, res10.baseMask.rings[0].count)
+        XCTAssertGreaterThan(res10.upperMask.rings[0].count, res10.macroMask.rings[0].count)
+        XCTAssertGreaterThan(res10.interiorFacets.count, 0)
+        XCTAssertTrue(res10.maskGeoJson?.contains("\"Polygon\"") == true)
+        XCTAssertTrue(res10.frontierGeoJson?.contains("\"LineString\"") == true)
+        XCTAssertTrue(res10.collarGeoJson?.contains("\"Polygon\"") == true)
+        XCTAssertTrue(res10.macroGeoJson?.contains("\"Polygon\"") == true)
+        XCTAssertTrue(res10.upperGeoJson?.contains("\"Polygon\"") == true)
+        XCTAssertTrue(res10.facetsGeoJson?.contains("\"LineString\"") == true)
+
+        // RES7 disables dilation cleanly -> 0 collar rings, nil GeoJSON when emitGeoJson == false.
+        let res7 = try session.buildAmphitheater(
+            query: NativeFogAmphitheaterQuery(
+                minLat: 55.0, maxLat: 56.5, minLon: 36.5, maxLon: 38.5,
+                zoom: 7.0, lodOverride: .res7, emitGeoJson: false,
+                insetMacroMeters: 68.0, insetUpperMeters: 96.0
+            )
+        )
+        XCTAssertEqual(res7.resolvedLod, .res7)
+        XCTAssertEqual(res7.collarMask.rings.count, 0)
+        XCTAssertNil(res7.collarGeoJson)
+
+        // Privacy circle masks all 4 amphitheater layers cleanly.
+        try session.setPrivacyCircles([
+            NativeFogPrivacyCircle(
+                effectiveLatDeg: resolved[0].centerLat,
+                effectiveLonDeg: resolved[0].centerLon,
+                effectiveRadiusMeters: 600.0
+            ),
+        ])
+        let masked = try session.buildAmphitheater(
+            query: NativeFogAmphitheaterQuery(
+                minLat: 55.70, maxLat: 55.80, minLon: 37.55, maxLon: 37.70,
+                zoom: 15.6, lodOverride: .res10, emitGeoJson: false
+            )
+        )
+        XCTAssertEqual(masked.baseMask.rings.count, 0)
+        XCTAssertEqual(masked.collarMask.rings.count, 0)
+        XCTAssertEqual(masked.macroMask.rings.count, 0)
+        XCTAssertEqual(masked.upperMask.rings.count, 0)
+
+        // Post-close fail-closed guard.
+        session.close()
+        XCTAssertThrowsError(
+            try session.buildAmphitheater(
+                query: NativeFogAmphitheaterQuery(
+                    minLat: 55.70, maxLat: 55.80, minLon: 37.55, maxLon: 37.70, zoom: 15.6
+                )
+            )
+        ) { error in
+            XCTAssertEqual(error as? NativeCoreBridgeError, .bridgeClosed)
+        }
     }
 }
