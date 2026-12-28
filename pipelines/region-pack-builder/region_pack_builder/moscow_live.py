@@ -199,6 +199,9 @@ class _IPv4PreferredHTTPSHandler(HTTPSHandler):
 
 
 class _SafeRedirectHandler(HTTPRedirectHandler):
+    # Geofabrik Russia extracts redirect at most 2 hops (301 subdir -> 307 dated snapshot).
+    max_redirections = 2
+
     def __init__(self, url_validator: Callable[[str], str] | None = None) -> None:
         super().__init__()
         self._url_validator = url_validator
@@ -290,7 +293,7 @@ def download(
                             file=sys.stderr,
                             flush=True,
                         )
-                    if 400 <= exc.code < 500 and exc.code != 429:
+                    if (300 <= exc.code < 400) or (400 <= exc.code < 500 and exc.code != 429):
                         if idx + 1 < len(candidates):
                             break
                         raise
@@ -498,6 +501,55 @@ def _feature_hits_forbidden_territory(
     return False
 
 
+def _compact_mvt_layer(layer, kept_features: Sequence) -> None:
+    """Rebuild layer.features, layer.keys, and layer.values strictly from kept_features."""
+    orig_keys = list(layer.keys)
+    orig_values = []
+    for val in layer.values:
+        val_copy = type(val)()
+        val_copy.CopyFrom(val)
+        orig_values.append(val_copy)
+
+    key_remap: dict[int, int] = {}
+    val_remap: dict[int, int] = {}
+    new_keys: list[str] = []
+    new_values: list = []
+    compacted_features: list = []
+
+    for feat in kept_features:
+        feat_copy = type(feat)()
+        feat_copy.CopyFrom(feat)
+        old_tags = list(feat_copy.tags)
+        new_tags: list[int] = []
+        for i in range(0, len(old_tags) - 1, 2):
+            old_k = old_tags[i]
+            old_v = old_tags[i + 1]
+            if old_k >= len(orig_keys) or old_v >= len(orig_values):
+                continue
+            new_k = key_remap.get(old_k)
+            if new_k is None:
+                new_k = len(new_keys)
+                key_remap[old_k] = new_k
+                new_keys.append(orig_keys[old_k])
+            new_v = val_remap.get(old_v)
+            if new_v is None:
+                new_v = len(new_values)
+                val_remap[old_v] = new_v
+                new_values.append(orig_values[old_v])
+            new_tags.append(new_k)
+            new_tags.append(new_v)
+        del feat_copy.tags[:]
+        feat_copy.tags.extend(new_tags)
+        compacted_features.append(feat_copy)
+
+    del layer.features[:]
+    layer.features.extend(compacted_features)
+    del layer.keys[:]
+    layer.keys.extend(new_keys)
+    del layer.values[:]
+    layer.values.extend(new_values)
+
+
 def strip_excluded_layers_pmtiles(
     raw_pmtiles: Path,
     out_pmtiles: Path,
@@ -537,6 +589,8 @@ def strip_excluded_layers_pmtiles(
         for layer in list(base_tile.layers):
             if layer.name in excluded_layers:
                 base_tile.layers.remove(layer)
+        if not base_tile.layers:
+            continue
 
         has_place = any(layer.name == "place" for layer in base_tile.layers)
         if active_forbidden is None or not has_place:
@@ -563,7 +617,7 @@ def strip_excluded_layers_pmtiles(
             tile_copy = vector_tile_pb2.tile()
             tile_copy.CopyFrom(base_tile)
             removed_here = 0
-            for layer in tile_copy.layers:
+            for layer in list(tile_copy.layers):
                 if layer.name != "place":
                     continue
                 extent = layer.extent if layer.extent > 0 else 4096
@@ -576,13 +630,16 @@ def strip_excluded_layers_pmtiles(
                 ]
                 if len(kept) != len(layer.features):
                     removed_here += len(layer.features) - len(kept)
-                    del layer.features[:]
-                    layer.features.extend(kept)
+                    if not kept:
+                        tile_copy.layers.remove(layer)
+                    else:
+                        _compact_mvt_layer(layer, kept)
 
             if removed_here > 0:
                 stripped_place_features += removed_here
                 stripped_place_tiles += 1
-                tiles_to_write[tid] = gzip.compress(tile_copy.SerializeToString(), mtime=0)
+                if tile_copy.layers:
+                    tiles_to_write[tid] = gzip.compress(tile_copy.SerializeToString(), mtime=0)
             else:
                 if default_payload is None:
                     default_payload = gzip.compress(base_tile.SerializeToString(), mtime=0)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -88,6 +89,10 @@ _ALLOWED_RUSSIA_GEOFABRIK_OSM_PATH_RE = re.compile(
 _ALLOWED_RUSSIA_GEOFABRIK_POLY_PATH_RE = re.compile(
     rf"^/russia/(?:(?P<d1>{_DISTRICT_ALT})|(?P<d2>{_DISTRICT_ALT})/(?P=d2))\.poly$"
 )
+_RUSSIA_DISTRICT_SUFFIX_RE = re.compile(
+    rf"/(?:(?P<d1>{_DISTRICT_ALT})|(?P<d2>{_DISTRICT_ALT})/(?P=d2))"
+    rf"(?:-(?:latest|\d{{6}}|\d{{8}})\.osm\.pbf|\.poly)$"
+)
 
 _FORBIDDEN_URL_TOKENS: tuple[str, ...] = (
     "russia-latest.osm.pbf",
@@ -171,12 +176,50 @@ def _check_forbidden_url_tokens(url: str, parsed: Any, field_name: str) -> str:
     return norm_path
 
 
+def _has_unsafe_path_syntax(url: str, raw_path: str) -> bool:
+    if "\\" in url or "\\" in raw_path or "%" in raw_path:
+        return True
+    return any(seg in (".", "..") for seg in raw_path.split("/"))
+
+
+def _extract_russia_district_from_url(url: str) -> str | None:
+    parsed = urlparse(url)
+    match = _RUSSIA_DISTRICT_SUFFIX_RE.search(parsed.path or "")
+    if not match:
+        return None
+    return match.group("d1") or match.group("d2")
+
+
 def validate_osm_mirror_base_url(raw_url: Any) -> str:
     url, parsed = _validate_https_url_base(raw_url, "osm_mirror_base_url")
     _check_forbidden_url_tokens(url, parsed, "osm_mirror_base_url")
-    if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
+    if parsed.port not in (None, 443):
         raise Pre2014BorderError(
-            f"osm_mirror_base_url must not contain percent-encoding or dot-segments: {url!r}"
+            f"osm_mirror_base_url must use standard HTTPS port 443: {url!r}"
+        )
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        not host
+        or host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+        or "." not in host
+    ):
+        raise Pre2014BorderError(
+            f"osm_mirror_base_url host is forbidden (local/internal SSRF guard): {url!r}"
+        )
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise Pre2014BorderError(
+            f"osm_mirror_base_url must use a public DNS hostname, not an IP literal: {url!r}"
+        )
+    if _has_unsafe_path_syntax(url, parsed.path or ""):
+        raise Pre2014BorderError(
+            f"osm_mirror_base_url must not contain percent-encoding, backslashes, or dot-segments: {url!r}"
         )
     if parsed.query or parsed.fragment:
         raise Pre2014BorderError(
@@ -245,9 +288,9 @@ def validate_osm_source_url(
     )
 
     if is_russian_pack or is_geofabrik_russia or is_mirror_russia:
-        if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
+        if _has_unsafe_path_syntax(url, parsed.path or ""):
             raise Pre2014BorderError(
-                f"Russian osm_source URL must not contain percent-encoding or dot-segments: {url!r}"
+                f"Russian osm_source URL must not contain percent-encoding, backslashes, or dot-segments: {url!r}"
             )
         if parsed.query or parsed.fragment:
             raise Pre2014BorderError(
@@ -285,9 +328,9 @@ def validate_poly_url(
     )
 
     if is_russian_pack or is_geofabrik_russia or is_mirror_russia:
-        if "%" in parsed.path or "/./" in parsed.path or "/../" in parsed.path:
+        if _has_unsafe_path_syntax(url, parsed.path or ""):
             raise Pre2014BorderError(
-                f"Russian poly_url must not contain percent-encoding or dot-segments: {url!r}"
+                f"Russian poly_url must not contain percent-encoding, backslashes, or dot-segments: {url!r}"
             )
         if parsed.query or parsed.fragment:
             raise Pre2014BorderError(
@@ -350,6 +393,13 @@ def validate_download_redirect_url(
             f"Refusing insecure HTTP redirect downgrade from {original_url!r} to {url!r}"
         )
     _check_forbidden_url_tokens(url, parsed, "redirect_url")
+    orig_district = _extract_russia_district_from_url(original_url)
+    if orig_district is not None:
+        target_district = _extract_russia_district_from_url(url)
+        if target_district != orig_district:
+            raise Pre2014BorderError(
+                f"Cross-district redirect rejected: expected {orig_district!r}, got {target_district!r} ({url!r})"
+            )
     if url_validator is not None:
         url_validator(url)
     return url

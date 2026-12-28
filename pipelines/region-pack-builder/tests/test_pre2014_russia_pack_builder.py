@@ -475,9 +475,48 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
             "https://mirror.example.org/crimea",
             "https://mirror.example.org/geofabrik?foo=1",
             "https://mirror.example.org/geofabrik/../russia",
+            # QA-338-02 SSRF & path-traversal vectors:
+            "https://localhost/geofabrik",
+            "https://sub.localhost/geofabrik",
+            "https://internal.local/geofabrik",
+            "https://meta.internal/geofabrik",
+            "https://127.0.0.1:8443/geofabrik",
+            "https://[::1]/geofabrik",
+            "https://169.254.169.254/latest",
+            "https://10.0.0.1/geofabrik",
+            "https://mirror.example.org:8443/geofabrik",
+            "https://mirror.example.org/geofabrik\\..",
+            "https://mirror.example.org/geofabrik/..",
+            "https://mirror.example.org/geofabrik/.",
         ):
-            with self.assertRaises(Pre2014BorderError):
+            with self.assertRaises(Pre2014BorderError, msg=f"Expected mirror base rejection: {bad_base}"):
                 validate_osm_mirror_base_url(bad_base)
+
+        # QA-338-03: cross-district redirects between two allowed FDs MUST fail closed.
+        cross_district_cases = (
+            (
+                "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf",
+                "https://download.geofabrik.de/russia/south-fed-district/south-fed-district-261227.osm.pbf",
+                osm_validator,
+            ),
+            (
+                "https://download.geofabrik.de/russia/south-fed-district.poly",
+                "https://download.geofabrik.de/russia/central-fed-district/central-fed-district.poly",
+                poly_validator,
+            ),
+            (
+                "https://mirror.example.org/geofabrik/russia/northwestern-fed-district-latest.osm.pbf",
+                "https://mirror.example.org/geofabrik/russia/south-fed-district/south-fed-district-261227.osm.pbf",
+                lambda u: validate_osm_source_url(
+                    u,
+                    pack_id="ru-spe-saint-petersburg",
+                    mirror_base_url="https://mirror.example.org/geofabrik",
+                ),
+            ),
+        )
+        for src_u, dst_u, validator in cross_district_cases:
+            with self.assertRaises(Pre2014BorderError, msg=f"Expected cross-district rejection: {src_u} -> {dst_u}"):
+                validate_download_redirect_url(src_u, dst_u, url_validator=validator)
 
     def test_ipv4_preferred_connect_beats_unreachable_ipv6_and_reports_all_errors(self) -> None:
         """GitHub Actions Azure IPv6 regression: try AF_INET first and surface every address error."""
@@ -553,7 +592,10 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
         # 3) Global socket.getaddrinfo remains untouched (zero global monkeypatch).
         self.assertIs(socket.getaddrinfo, orig_getaddrinfo)
 
-        # 4) download() falls back cleanly from primary 503 to fallback URL.
+        # 4) download() falls back cleanly from primary 503 to fallback URL,
+        #    and QA-338-03: allows 2-hop redirect chains while rejecting 3-hop chains.
+        from urllib.error import HTTPError
+
         class _FallbackServerHandler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
                 if self.path == "/primary":
@@ -562,6 +604,45 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
                     return
                 if self.path == "/mirror":
                     payload = b"ok-from-mirror"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                if self.path == "/hop2-0":
+                    self.send_response(301)
+                    self.send_header("Location", "/hop2-1")
+                    self.end_headers()
+                    return
+                if self.path == "/hop2-1":
+                    self.send_response(307)
+                    self.send_header("Location", "/hop2-2")
+                    self.end_headers()
+                    return
+                if self.path == "/hop2-2":
+                    payload = b"two-hops-ok"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                if self.path == "/hop3-0":
+                    self.send_response(301)
+                    self.send_header("Location", "/hop3-1")
+                    self.end_headers()
+                    return
+                if self.path == "/hop3-1":
+                    self.send_response(307)
+                    self.send_header("Location", "/hop3-2")
+                    self.end_headers()
+                    return
+                if self.path == "/hop3-2":
+                    self.send_response(302)
+                    self.send_header("Location", "/hop3-3")
+                    self.end_headers()
+                    return
+                if self.path == "/hop3-3":
+                    payload = b"should-not-reach"
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
@@ -588,6 +669,14 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
                     quiet=True,
                 )
                 self.assertEqual(dest.read_bytes(), b"ok-from-mirror")
+
+                dest_2hop = Path(tmp) / "two-hop.bin"
+                download(f"http://127.0.0.1:{port}/hop2-0", dest_2hop, retries=1, quiet=True)
+                self.assertEqual(dest_2hop.read_bytes(), b"two-hops-ok")
+
+                with self.assertRaises(HTTPError) as hop3_ctx:
+                    download(f"http://127.0.0.1:{port}/hop3-0", Path(tmp) / "three-hop.bin", retries=1, quiet=True)
+                self.assertEqual(hop3_ctx.exception.code, 302)
         finally:
             server.shutdown()
             server.server_close()
@@ -1133,38 +1222,150 @@ class TestPlanetilerAndLayerStripping(unittest.TestCase):
             self.assertIn("place", layers)
             self.assertIn("water", layers)
 
-            # Border-tile place scrubbing: strip Abkhazia place label in Psou tile while keeping Adler/Sochi.
+            # QA-338-01: Border-tile place scrubbing covers all 3 MVT v2.1 cases:
+            #   (a) Partial scrub compacts place.keys/values & remaps tags with 0 orphan forbidden strings;
+            #   (b) All-removed place layer with sibling water layer removes the empty place layer completely;
+            #   (c) All-removed place-only tile is dropped completely from output PMTiles.
+            from mapbox_vector_tile.Mapbox import vector_tile_pb2
+            from pmtiles.tile import Compression as PmtCompression, TileType as PmtTileType
+            from pmtiles.writer import write as pmt_write
+            from region_pack_builder.pre2014_borders import extract_mvt_place_points
+
+            def _build_tagged_place_mvt(
+                features_spec: list[tuple[int, int, dict[str, str]]],
+                *,
+                include_water: bool = False,
+            ) -> bytes:
+                tile_pb = vector_tile_pb2.tile()
+                pl = tile_pb.layers.add()
+                pl.version = 2
+                pl.name = "place"
+                pl.extent = 4096
+                key_idx: dict[str, int] = {}
+                val_idx: dict[str, int] = {}
+                for fid, (px, py, props) in enumerate(features_spec, start=1):
+                    feat = pl.features.add()
+                    feat.id = fid
+                    feat.type = 1  # MVT GeomType.POINT
+                    feat.geometry.extend([(1 << 3) | 1, _zigzag(px), _zigzag(py)])
+                    for k, v in props.items():
+                        if k not in key_idx:
+                            key_idx[k] = len(pl.keys)
+                            pl.keys.append(k)
+                        if v not in val_idx:
+                            val_idx[v] = len(pl.values)
+                            val_msg = pl.values.add()
+                            val_msg.string_value = v
+                        feat.tags.extend([key_idx[k], val_idx[v]])
+                if include_water:
+                    wl = tile_pb.layers.add()
+                    wl.version = 2
+                    wl.name = "water"
+                    wl.extent = 4096
+                    wf = wl.features.add()
+                    wf.id = 1
+                    wf.type = 1  # MVT GeomType.POINT
+                    wf.geometry.extend([(1 << 3) | 1, 0, 0])
+                return tile_pb.SerializeToString()
+
+            kda_bbox = BBox.from_values(36.65, 43.38, 41.25, 46.5)
             adler_tx, adler_ty, adler_px, adler_py = _lat_lon_to_tile_xy_px(43.4280, 39.9200, 10)
-            # Psou Abkhazia lies inside the same z10 tile (or its buffer) relative to (adler_tx, adler_ty).
-            n = float(1 << 10)
-            psou_fx = ((40.0320 + 180.0) / 360.0) * n
-            psou_fy = (1.0 - math.asinh(math.tan(math.radians(43.3760))) / math.pi) * 0.5 * n
+            n10 = float(1 << 10)
+            psou_fx = ((40.0320 + 180.0) / 360.0) * n10
+            psou_fy = (1.0 - math.asinh(math.tan(math.radians(43.3760))) / math.pi) * 0.5 * n10
             psou_px = int(round((psou_fx - adler_tx) * 4096))
             psou_py = int(round((psou_fy - adler_ty) * 4096))
-            border_raw = _write_single_tile_pmtiles_v3(
-                tdir / "border-raw.pmtiles",
-                bbox=BBox.from_values(36.65, 43.38, 41.25, 46.5),
-                z=10,
-                x=adler_tx,
-                y=adler_ty,
-                mvt_raw=_encode_mvt_place_tile([(adler_px, adler_py), (psou_px, psou_py)]),
-                vector_layer_ids=["place"],
+
+            # Tile 1 (partial scrub): Adler (kept) + Leselidze/Psou (forbidden, removed)
+            mvt_partial = _build_tagged_place_mvt(
+                [
+                    (psou_px, psou_py, {"forbidden_only_key": "Леселидзе", "name": "PsouForbidden", "class": "village"}),
+                    (adler_px, adler_py, {"name": "Адлер", "class": "town"}),
+                ],
+                include_water=True,
             )
+            # Tile 2 (all-removed place + water): Gagra/Abkhazia only in place + water layer
+            gagra_tx, gagra_ty, gagra_px, gagra_py = _lat_lon_to_tile_xy_px(43.2786, 40.2712, 10)
+            mvt_all_removed_with_water = _build_tagged_place_mvt(
+                [(gagra_px, gagra_py, {"name": "Гагра", "class": "town"})],
+                include_water=True,
+            )
+            # Tile 3 (place-only, all removed): Simferopol/Crimea only, no other layers -> tile must be dropped
+            simf_tx, simf_ty, simf_px, simf_py = _lat_lon_to_tile_xy_px(44.9521, 34.1024, 10)
+            mvt_place_only_forbidden = _build_tagged_place_mvt(
+                [(simf_px, simf_py, {"name": "Симферополь", "class": "city"})],
+                include_water=False,
+            )
+
+            multi_raw = tdir / "border-multi-raw.pmtiles"
+            tile_entries = sorted(
+                [
+                    (zxy_to_tileid(10, adler_tx, adler_ty), gzip.compress(mvt_partial, mtime=0)),
+                    (zxy_to_tileid(10, gagra_tx, gagra_ty), gzip.compress(mvt_all_removed_with_water, mtime=0)),
+                    (zxy_to_tileid(10, simf_tx, simf_ty), gzip.compress(mvt_place_only_forbidden, mtime=0)),
+                ]
+            )
+            with pmt_write(multi_raw) as w:
+                for tid_i, payload_i in tile_entries:
+                    w.write_tile(tid_i, payload_i)
+                w.finalize(
+                    {
+                        "min_lon_e7": round(kda_bbox.min_lon * 1e7),
+                        "min_lat_e7": round(kda_bbox.min_lat * 1e7),
+                        "max_lon_e7": round(kda_bbox.max_lon * 1e7),
+                        "max_lat_e7": round(kda_bbox.max_lat * 1e7),
+                        "center_lon_e7": round(39.0 * 1e7),
+                        "center_lat_e7": round(45.0 * 1e7),
+                        "center_zoom": 10,
+                        "tile_type": PmtTileType.MVT,
+                        "tile_compression": PmtCompression.GZIP,
+                    },
+                    {"name": "ru-kda-test", "vector_layers": [{"id": "place"}, {"id": "water"}]},
+                )
+
             border_clean = tdir / "border-clean.pmtiles"
             strip_excluded_layers_pmtiles(
-                border_raw,
+                multi_raw,
                 border_clean,
                 {"pack_id": "ru-kda-krasnodar-sochi", "bbox": [36.65, 43.38, 41.25, 46.5]},
             )
-            from region_pack_builder.pre2014_borders import extract_mvt_place_points
-
             clean_reader = PMTilesV3Reader(border_clean)
-            clean_tile = clean_reader.get_tile(10, adler_tx, adler_ty)
-            self.assertIsNotNone(clean_tile)
-            assert clean_tile is not None
-            remaining_pts = extract_mvt_place_points(clean_tile, 10, adler_tx, adler_ty)
+
+            # (a) Partial scrub: Adler kept, tags intact, ZERO orphan forbidden keys/values.
+            t_partial_bytes = clean_reader.get_tile(10, adler_tx, adler_ty)
+            self.assertIsNotNone(t_partial_bytes)
+            assert t_partial_bytes is not None
+            remaining_pts = extract_mvt_place_points(t_partial_bytes, 10, adler_tx, adler_ty)
             self.assertEqual(len(remaining_pts), 1)
             self.assertIsNone(ForbiddenTerritoryIndex().find_territory(*remaining_pts[0]))
+            pb_partial = vector_tile_pb2.tile.FromString(t_partial_bytes)
+            place_layer = next(l for l in pb_partial.layers if l.name == "place")
+            self.assertEqual(len(place_layer.features), 1)
+            self.assertEqual(list(place_layer.keys), ["name", "class"])
+            place_strings = [v.string_value for v in place_layer.values]
+            self.assertEqual(place_strings, ["Адлер", "town"])
+            self.assertNotIn("forbidden_only_key", list(place_layer.keys))
+            self.assertNotIn("Леселидзе", place_strings)
+            self.assertNotIn("PsouForbidden", place_strings)
+            self.assertNotIn("Леселидзе".encode("utf-8"), t_partial_bytes)
+            self.assertNotIn(b"PsouForbidden", t_partial_bytes)
+            kept_tags = list(place_layer.features[0].tags)
+            decoded_props = {
+                place_layer.keys[kept_tags[i]]: place_layer.values[kept_tags[i + 1]].string_value
+                for i in range(0, len(kept_tags), 2)
+            }
+            self.assertEqual(decoded_props, {"name": "Адлер", "class": "town"})
+
+            # (b) All-removed place + sibling water: empty place layer MUST be removed completely.
+            t_gagra_bytes = clean_reader.get_tile(10, gagra_tx, gagra_ty)
+            self.assertIsNotNone(t_gagra_bytes)
+            assert t_gagra_bytes is not None
+            pb_gagra = vector_tile_pb2.tile.FromString(t_gagra_bytes)
+            self.assertEqual([l.name for l in pb_gagra.layers], ["water"])
+            self.assertNotIn("Гагра".encode("utf-8"), t_gagra_bytes)
+
+            # (c) Place-only tile with all features removed: tile MUST be dropped completely.
+            self.assertIsNone(clean_reader.get_tile(10, simf_tx, simf_ty))
 
 
 class TestBorderGateVerification(unittest.TestCase):
