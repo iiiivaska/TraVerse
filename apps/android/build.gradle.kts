@@ -1,3 +1,13 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import javax.inject.Inject
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -146,8 +156,8 @@ android {
     }
 
     androidResources {
-        // INVARIANT: keep bundled world-overview-z0-z6.pmtiles uncompressed in APK so AssetManager.openFd works and APK overhead stays minimal.
-        noCompress += "pmtiles"
+        // INVARIANT: keep bundled world-overview-z0-z6.pmtiles and studio WebP turntable frames uncompressed for fast AssetManager streaming.
+        noCompress += listOf("pmtiles", "webp")
     }
 
     sourceSets {
@@ -175,8 +185,39 @@ android {
     }
 }
 
+abstract class SyncGarageBikeAssetsTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val fsOps: FileSystemOperations
+
+    @TaskAction
+    fun sync() {
+        val target = File(outputDir.get().asFile, "garage-bikes")
+        fsOps.sync {
+            from(sourceDir.get().asFile)
+            into(target)
+        }
+    }
+}
+
 // WHY: compress DEX only in Debug so Debug APK stays well below Gate 3 55 MiB while Release keeps direct ART mmap DEX (~23 MiB).
 androidComponents {
+    onVariants { variant ->
+        val capName = variant.name.replaceFirstChar { it.uppercaseChar() }
+        val syncTask = tasks.register<SyncGarageBikeAssetsTask>("sync${capName}GarageBikeAssets") {
+            sourceDir.set(rootProject.layout.projectDirectory.dir("assets/garage-bikes"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            syncTask,
+            SyncGarageBikeAssetsTask::outputDir,
+        )
+    }
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.packaging.dex.useLegacyPackaging.set(true)
     }

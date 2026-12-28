@@ -356,6 +356,9 @@ object BikeProfileRouteSyncPolicy {
 enum class GarageWearComponent {
     CHAIN,
     PADS,
+    TIRES,
+    CASSETTE,
+    FORK_SERVICE,
 }
 
 @Immutable
@@ -1997,10 +2000,14 @@ object TraVerseUiProjector {
         val rem = status.remainingStatus
         val remainingPct = status.remainingPercent.coerceIn(0, 100)
         val wearFrac = rem.bindingWearFraction.toFloat().coerceIn(0f, 1f)
-        val isOverdue = remainingPct == 0 || rem.isThresholdCrossed
+        val isOverdue = remainingPct == 0 ||
+            com.traverse.domain.garage.GarageWearHighlightPolicy.evaluatePin(rem.bindingWearFraction).isOverdue
         val highlight = when (status.preset) {
             MaintenanceComponentPreset.CHAIN -> GarageWearComponent.CHAIN
             MaintenanceComponentPreset.BRAKE_PADS -> GarageWearComponent.PADS
+            MaintenanceComponentPreset.TIRES -> GarageWearComponent.TIRES
+            MaintenanceComponentPreset.CASSETTE -> GarageWearComponent.CASSETTE
+            MaintenanceComponentPreset.FORK_SERVICE -> GarageWearComponent.FORK_SERVICE
             else -> null
         }
         return GarageMaintenanceComponentItem(

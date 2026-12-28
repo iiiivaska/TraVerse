@@ -4,8 +4,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +77,7 @@ import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.TraVerseThemePickerRow
 import com.traverse.app.ui.components.bikeWearColorByRemainingResource
 import com.traverse.app.ui.components.bikeWearStatusBadgeByRemainingRu
+import com.traverse.app.ui.components.buildStudioBikeWearInputs
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.components.rememberAndroidReduceMotion
 import com.traverse.app.ui.components.strongBorder
@@ -614,15 +618,19 @@ fun GarageBikeDetailDefaultScreen(
         )
     }
 
-    LaunchedEffect(focusedComponent) {
-        if (focusedComponent != null) {
-            delay(1_600L)
-            focusedComponent = null
-        }
-    }
-
     val activeBikeIndex = remember(garage.bikes, garage.activeBikeId) {
         garage.bikes.indexOfFirst { it.id == garage.activeBikeId }.coerceAtLeast(0)
+    }
+    val activeBikeWearInputs = remember(garage.components, garage.chainWearFraction, garage.padsWearFraction) {
+        buildStudioBikeWearInputs(
+            components = garage.components,
+            fallbackChainWearFraction = garage.chainWearFraction,
+            fallbackPadsWearFraction = garage.padsWearFraction,
+        )
+    }
+
+    LaunchedEffect(garage.activeBikeId) {
+        focusedComponent = null
     }
 
     Column(
@@ -678,27 +686,74 @@ fun GarageBikeDetailDefaultScreen(
             }
         }
 
-        // 220dp Airy 3D Bike Showroom (with HorizontalPager + dots when >= 2 bikes)
+        // 220dp Studio 3D Bike Showroom (userScrollEnabled=false prevents HorizontalPager from stealing 360° turntable drags)
         if (garage.bikes.size >= 2) {
             val pagerState = rememberPagerState(
                 initialPage = activeBikeIndex,
                 pageCount = { garage.bikes.size },
             )
-            LaunchedEffect(activeBikeIndex) {
+            LaunchedEffect(activeBikeIndex, reduceMotion) {
                 if (pagerState.currentPage != activeBikeIndex && activeBikeIndex in garage.bikes.indices) {
-                    pagerState.animateScrollToPage(activeBikeIndex)
+                    if (reduceMotion) {
+                        pagerState.scrollToPage(activeBikeIndex)
+                    } else {
+                        pagerState.animateScrollToPage(activeBikeIndex)
+                    }
                 }
             }
-            LaunchedEffect(pagerState.settledPage) {
-                val settled = garage.bikes.getOrNull(pagerState.settledPage)
-                if (settled != null && settled.id != garage.activeBikeId) {
-                    onSelectBike(settled.id)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                garage.bikes.forEach { item ->
+                    val isSelected = item.id == garage.activeBikeId
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = theme.metrics.touchMin)
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                            },
+                        shape = RoundedCornerShape(theme.metrics.radiusPill),
+                        color = if (isSelected) theme.colors.accentPrimarySoft else theme.colors.surfaceSunken,
+                        border = BorderStroke(
+                            theme.hairlineBorder,
+                            if (isSelected) theme.colors.accentPrimary else theme.colors.borderSubtle,
+                        ),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = theme.metrics.touchMin)
+                                .clickable {
+                                    if (!isSelected) {
+                                        TvHaptics.perform(view, TvHapticCue.Selection)
+                                        onSelectBike(item.id)
+                                    }
+                                }
+                                .padding(horizontal = theme.metrics.spacingMd),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = item.name,
+                                style = theme.typography.captionMetric.textStyle.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (isSelected) theme.colors.accentPrimary else theme.colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth(),
                 pageSpacing = theme.metrics.spacingMd,
+                userScrollEnabled = false,
             ) { page ->
                 val item = garage.bikes[page]
                 val isActivePage = item.id == garage.activeBikeId
@@ -708,33 +763,13 @@ fun GarageBikeDetailDefaultScreen(
                     odometerText = "${TraVerseUiProjector.formatIntSpaced(item.odometerKm)} км",
                     chainWearFraction = if (isActivePage) garage.chainWearFraction else 0f,
                     padsWearFraction = if (isActivePage) garage.padsWearFraction else 0f,
+                    wearInputs = if (isActivePage) activeBikeWearInputs else emptyList(),
                     focusedComponent = if (isActivePage) focusedComponent else null,
+                    onFocusedComponentChanged = { next -> focusedComponent = next },
                     onComponentTapped = { tapped ->
                         focusedComponent = tapped
-                        coroutineScope.launch {
-                            scrollState.animateScrollTo(scrollState.maxValue)
-                        }
                     },
                 )
-            }
-            // Quiet pager indicator dots
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val dotActiveSize = theme.metrics.spacingSm
-                val dotInactiveSize = theme.metrics.spacingXs + theme.strongBorder
-                garage.bikes.forEachIndexed { idx, item ->
-                    val isCurrent = idx == pagerState.currentPage
-                    Box(
-                        modifier = Modifier
-                            .size(if (isCurrent) dotActiveSize else dotInactiveSize)
-                            .clip(CircleShape)
-                            .background(if (isCurrent) theme.colors.accentPrimary else theme.colors.borderControl)
-                            .clickable { onSelectBike(item.id) },
-                    )
-                }
             }
         } else {
             BikeShowcaseSlot3DReady(
@@ -743,12 +778,11 @@ fun GarageBikeDetailDefaultScreen(
                 odometerText = garage.bikeOdometerHumanText,
                 chainWearFraction = garage.chainWearFraction,
                 padsWearFraction = garage.padsWearFraction,
+                wearInputs = activeBikeWearInputs,
                 focusedComponent = focusedComponent,
+                onFocusedComponentChanged = { next -> focusedComponent = next },
                 onComponentTapped = { tapped ->
                     focusedComponent = tapped
-                    coroutineScope.launch {
-                        scrollState.animateScrollTo(scrollState.maxValue)
-                    }
                 },
             )
         }
@@ -1047,7 +1081,24 @@ fun GarageBikeDetailDefaultScreen(
                                             onResetPadsWear()
                                         }
                                     },
-                                    onRowClick = if (onDeleteComponent != null) {
+                                    onRowClick = {
+                                        if (comp.highlightTarget != null) {
+                                            TvHaptics.perform(view, TvHapticCue.Selection)
+                                            focusedComponent = if (focusedComponent == comp.highlightTarget) {
+                                                null
+                                            } else {
+                                                comp.highlightTarget
+                                            }
+                                            coroutineScope.launch {
+                                                if (reduceMotion) {
+                                                    scrollState.scrollTo(0)
+                                                } else {
+                                                    scrollState.animateScrollTo(0)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onRowLongClick = if (onDeleteComponent != null) {
                                         { pendingDeleteComponent = comp }
                                     } else {
                                         null
@@ -1168,6 +1219,7 @@ fun GarageBikeDetailDefaultScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GarageWearItemRow(
     icon: TvIcon,
@@ -1181,6 +1233,7 @@ private fun GarageWearItemRow(
     remainingPercentOverride: Int? = null,
     isOverdueOverride: Boolean? = null,
     onRowClick: (() -> Unit)? = null,
+    onRowLongClick: (() -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val targetWearColor = bikeWearColorByRemainingResource(wearFraction, theme.colors)
@@ -1206,15 +1259,24 @@ private fun GarageWearItemRow(
         label = "wearFocusHighlight",
     )
     val barHeight = theme.metrics.spacingXs + theme.strongBorder // 6dp wear progress bar
-    val isOverdue = isOverdueOverride ?: (clampedRemainingPct == 0 || wearFraction >= 1f)
+    val isOverdue = isOverdueOverride
+        ?: (clampedRemainingPct == 0 || com.traverse.domain.garage.GarageWearHighlightPolicy.evaluatePin(wearFraction.toDouble()).isOverdue)
     val overdueMarkerWidth = theme.metrics.spacingXs + theme.strongBorder // 6dp semantic danger bar on 0%
     val overdueMarkerInset = theme.metrics.spacingSm + theme.strongBorder // 10dp inset
+
+    val rowInteractionModifier = when {
+        onRowClick != null || onRowLongClick != null -> Modifier.combinedClickable(
+            onClick = { onRowClick?.invoke() },
+            onLongClick = onRowLongClick,
+        )
+        else -> Modifier
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowBg)
-            .then(if (onRowClick != null) Modifier.clickable(onClick = onRowClick) else Modifier),
+            .then(rowInteractionModifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isOverdue) {
