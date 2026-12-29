@@ -1155,6 +1155,98 @@ class WorldMultiPackAndroidPr4Test {
         )
     }
 
+    private fun writeWorldFixture(root: File, id: String, x: Int, feature: Long): File {
+        val dir = File(root, id).apply { mkdirs() }
+        val tileFile = File(dir, "basemap.pmtiles")
+        writeSyntheticPmTiles(tileFile, listOf(zxyToTileId(10, x, 320) to encodeSingleLayerMvt("test", feature)), false)
+        val (left, bottom, right, top) = tileToLonLatBBox(10, x, 320)
+        File(dir, "manifest.json").writeText(
+            """{"pack_id":"$id","graph_epoch_id":"v1","bbox":{"min_lon":$left,"min_lat":$bottom,"max_lon":$right,"max_lat":$top}}""",
+        )
+        return tileFile
+    }
+
+    private class RejectNextMount(
+        val native: NativeWorldTileRouterBridge,
+    ) : NativeWorldTileRouterBridge by native {
+        var reject = false
+        var reads = 0
+
+        override fun setPacks(handle: Long, packs: List<NativeWorldPackEntry>): NativeWorldSetPacksResult {
+            if (!reject) return native.setPacks(handle, packs)
+            reject = false
+            return native.setPacks(handle, packs + packs.first())
+        }
+
+        override fun getTile(handle: Long, z: Int, x: Int, y: Int): NativeWorldTileResult {
+            reads++
+            return native.getTile(handle, z, x, y)
+        }
+    }
+
+    @Test
+    fun firstRejectedMountDoesNotConsumeFirstStyleGeneration() {
+        val root = Files.createTempDirectory("first-mount").toFile()
+        try {
+            val bridge = RejectNextMount(JvmJniNativeBridge.loadFromAbsolutePath(checkNotNull(System.getProperty("traverse.jni.lib.path"))).worldTileRouter)
+            writeWorldFixture(root, "west", 618, 11)
+            bridge.reject = true
+            WorldTileRouterCoordinator(root, bridge, bindGlobalCallFactory = false).use { coordinator ->
+                val failed = coordinator.state.value
+                assertEquals(0L, failed.generation)
+                assertTrue(failed.mountedPacks.isEmpty())
+                assertNull(coordinator.getTile(10, 618, 320).bytes)
+                val retry = coordinator.refreshFromDisk()
+                assertEquals(1L, retry.generation)
+                assertContentEquals(encodeSingleLayerMvt("test", 11), coordinator.getTile(10, 618, 320).bytes)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedWithdrawalBlocksDirectAndMapLibreReadsUntilRetry() = verifyFailedWithdrawal(overflow = false)
+
+    @Test
+    fun nativePackLimitCannotRestoreARevokedPath() = verifyFailedWithdrawal(overflow = true)
+
+    private fun verifyFailedWithdrawal(overflow: Boolean) {
+        val temp = Files.createTempDirectory("withdrawal").toFile()
+        try {
+            val root = File(temp, "packs")
+            val bridge = RejectNextMount(JvmJniNativeBridge.loadFromAbsolutePath(checkNotNull(System.getProperty("traverse.jni.lib.path"))).worldTileRouter)
+            val west = writeWorldFixture(root, "west", 618, 11)
+            writeWorldFixture(root, "east", 623, 22)
+            val control = writeWorldFixture(temp, "outside", 618, 33)
+            val oldUrl = "https://world.traverse.local/v1/tiles/10/618/320.pbf"
+            val request = Request.Builder().url(oldUrl).build()
+            WorldTileRouterCoordinator(root, bridge).use { coordinator ->
+                assertEquals(2, coordinator.state.value.mountedPacks.size)
+                Files.delete(west.toPath())
+                Files.createSymbolicLink(west.toPath(), control.toPath())
+                assertNull(WorldPackPathCanonicalizer.canonicalizeBasemapPmtiles(root, "west"))
+                if (overflow) {
+                    repeat(NativeWorldTileRouterBridge.MAX_PACK_COUNT) { writeWorldFixture(root, "other-$it", 623, 44) }
+                } else {
+                    bridge.reject = true
+                }
+                val rejected = coordinator.refreshFromDisk()
+                assertNull(coordinator.getTile(10, 618, 320).bytes)
+                TraVerseWorldTileCallFactory.shared.newCall(request).execute().use { assertEquals(204, it.code) }
+                assertEquals(0, bridge.reads)
+                assertTrue(rejected.mountedPacks.isEmpty())
+                if (overflow) root.listFiles()!!.filter { it.name.startsWith("other-") }.forEach { it.deleteRecursively() }
+                val recovered = coordinator.refreshFromDisk()
+                assertEquals(listOf("east"), recovered.mountedPacks.map { it.packId })
+                assertNull(coordinator.getTile(10, 618, 320).bytes)
+                assertContentEquals(encodeSingleLayerMvt("test", 22), coordinator.getTile(10, 623, 320).bytes)
+            }
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
+
     @Test
     fun failedMountKeepsLastSnapshotAndRetriesUnchangedFiles() {
         val root = Files.createTempDirectory("mount-retry").toFile()

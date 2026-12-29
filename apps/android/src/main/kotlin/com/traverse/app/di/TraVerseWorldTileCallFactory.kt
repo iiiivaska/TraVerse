@@ -34,6 +34,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import java.util.zip.GZIPInputStream
 import kotlin.math.roundToInt
 
@@ -94,7 +97,7 @@ data class MountedWorldPack(
 }
 
 data class WorldMountedPacksSnapshot(
-    val generation: Long = 1L,
+    val generation: Long = 0L,
     val mountedPacks: List<MountedWorldPack> = emptyList(),
 ) {
     val bboxes: List<RegionPackCatalogBBox>
@@ -111,7 +114,7 @@ class WorldTileRouterCoordinator(
     private val onDiagnostic: ((String) -> Unit)? = null,
     private val bindGlobalCallFactory: Boolean = true,
 ) : AutoCloseable {
-    private val lock = Any()
+    private val lock = ReentrantReadWriteLock()
     private val closed = AtomicBoolean(false)
     private val syntheticGeneration = AtomicLong(1L)
     private var lastSignature: List<String>? = null
@@ -122,26 +125,27 @@ class WorldTileRouterCoordinator(
         }.getOrNull()
     }
 
-    private val _state = MutableStateFlow(WorldMountedPacksSnapshot(generation = 1L))
+    private val _state = MutableStateFlow(WorldMountedPacksSnapshot())
     val state: StateFlow<WorldMountedPacksSnapshot> = _state.asStateFlow()
 
     init {
         if (bindGlobalCallFactory && router != null) {
-            TraVerseWorldTileCallFactory.bindActiveRouter(router)
+            TraVerseWorldTileCallFactory.bindActiveRouter(this)
         }
         refreshFromDisk()
     }
 
-    fun getTile(z: Int, x: Int, y: Int): NativeWorldTileResult {
-        val active = router ?: return NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
-        if (closed.get() || active.isClosed) {
-            return NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
+    fun getTile(z: Int, x: Int, y: Int): NativeWorldTileResult = lock.read {
+        val active = router
+        if (closed.get() || active == null || active.isClosed || _state.value.mountedPacks.isEmpty()) {
+            NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
+        } else {
+            active.getTile(z, x, y)
         }
-        return active.getTile(z, x, y)
     }
 
     fun refreshFromDisk(force: Boolean = false): WorldMountedPacksSnapshot {
-        synchronized(lock) {
+        lock.write {
             if (closed.get()) return _state.value
             val catalogById = catalogProvider()?.packs?.associateBy { it.packId }.orEmpty()
             val discoveredDirs = regionPacksRoot.listFiles()
@@ -244,14 +248,25 @@ class WorldTileRouterCoordinator(
             }
 
             val nextGeneration: Long = if (router != null && !router.isClosed) {
-                val res: NativeWorldSetPacksResult = router.setPacks(nativeEntries)
+                // A failed native swap can lazily reopen revoked paths from its previous snapshot.
+                val withdrawn = _state.value.mountedPacks.any { previous ->
+                    candidates.none { it.canonicalPmtiles == previous.canonicalPmtilesFile }
+                }
+                val res: NativeWorldSetPacksResult = try {
+                    router.setPacks(nativeEntries)
+                } catch (failure: Exception) {
+                    lastSignature = null
+                    if (withdrawn) _state.value = WorldMountedPacksSnapshot()
+                    throw failure
+                }
                 if (res.status == TvWorldTileStatus.OK && res.generation > 0L) {
                     if (bindGlobalCallFactory) {
-                        TraVerseWorldTileCallFactory.bindActiveRouter(router)
+                        TraVerseWorldTileCallFactory.bindActiveRouter(this)
                     }
                     res.generation
                 } else {
                     lastSignature = null
+                    if (withdrawn) _state.value = WorldMountedPacksSnapshot()
                     onDiagnostic?.invoke("world-tile-router: setPacks status=${res.status}")
                     return _state.value
                 }
@@ -271,10 +286,10 @@ class WorldTileRouterCoordinator(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        synchronized(lock) {
+        lock.write {
             if (router != null) {
                 if (bindGlobalCallFactory) {
-                    TraVerseWorldTileCallFactory.unbindRouter(router)
+                    TraVerseWorldTileCallFactory.unbindRouter(this)
                 }
                 router.close()
             }
@@ -464,16 +479,12 @@ class TraVerseWorldTileCallFactory(
             }
         }
 
-        private val activeRouterRef = AtomicReference<NativeWorldTileRouter?>(null)
+        private val activeRouterRef = AtomicReference<WorldTileRouterCoordinator?>(null)
 
         val shared: TraVerseWorldTileCallFactory = TraVerseWorldTileCallFactory(
             tileProvider = { z, x, y ->
-                val active = activeRouterRef.get()
-                if (active == null || active.isClosed) {
-                    NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
-                } else {
-                    active.getTile(z, x, y)
-                }
+                activeRouterRef.get()?.getTile(z, x, y)
+                    ?: NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
             },
         )
 
@@ -482,11 +493,11 @@ class TraVerseWorldTileCallFactory(
             return "$VIRTUAL_SCHEME://$VIRTUAL_HOST/v$safeGen/tiles/{z}/{x}/{y}.pbf"
         }
 
-        internal fun bindActiveRouter(router: NativeWorldTileRouter) {
+        internal fun bindActiveRouter(router: WorldTileRouterCoordinator) {
             activeRouterRef.set(router)
         }
 
-        internal fun unbindRouter(router: NativeWorldTileRouter) {
+        internal fun unbindRouter(router: WorldTileRouterCoordinator) {
             activeRouterRef.compareAndSet(router, null)
         }
 
