@@ -4,7 +4,7 @@ Deterministic offline build pipeline (Cloudflare R2 artifact generator per `ADR-
 
 ## Artifacts in a `Region Pack`
 
-1. `routing.tar` (+ `routing.tar.zst`) — deterministic POSIX `ustar` archive (`mtime=0`, `uid=0`, `gid=0`, sorted `(level, tile_id)` order, **strictly zero `index.bin`**, zero symlinks or path traversal), containing disjoint Level 2 (`0.25°`) tiles plus covering Level 0 (`4°`) / Level 1 (`1°`) ancestors from a single unified Valhalla build epoch (`graph_epoch_id`).
+1. `routing.tar` (+ `routing.tar.zst`) — deterministic POSIX `ustar` archive (`mtime=0`, `uid=0`, `gid=0`, sorted `(level, tile_id)` order, **strictly zero `index.bin`**, zero symlinks or path traversal), containing disjoint Level 2 (`0.25°`) tiles plus all present covering Level 0 (`4°`) / Level 1 (`1°`) ancestors from a single unified Valhalla build epoch (`graph_epoch_id`).
 2. `basemap.pmtiles` — regional vector tiles validated against the 127-byte PMTiles v3 magic header, section bounds, zoom range, and pack `bbox` (plus `z0–z6` overview metadata).
 3. `hex_index.bin.zst` — deterministic `TVHX` v1 binary index of rideable Uber H3 Res 10 `Hex` cells with per-hex SRTM/DEM elevation (`elevation_m`), DEM summary stats, CRC32 payload checksum, and Zstandard compression (`zstd -T1`, with explicit `TVZ1` zlib fallback when `zstd` is unavailable).
 4. `manifest.json` — canonical R2 manifest (`schema_version=1`, `pack_id`, `pack_version`, `graph_epoch_id`, `epoch_fingerprint_sha256`, `graph_lua_sha256`, `bbox`, `owned_l2_tile_ids`, `ancestor_l0_l1_tile_ids`, `ancestor_sha256`, `min_compatible_abi_version`, and per-artifact byte sizes + SHA-256 digests).

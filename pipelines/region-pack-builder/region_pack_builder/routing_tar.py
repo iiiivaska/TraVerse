@@ -218,17 +218,29 @@ class RoutingTarSummary:
     tiles_by_level: dict[str, int]
 
 
-def _check_covering_ancestors(tiles: set[CanonicalTile]) -> None:
-    missing: list[str] = []
-    for ct in sorted(tiles):
-        if ct.level != 2:
-            continue
-        for anc_level in (1, 0):
-            anc = ct.ancestor(anc_level)
-            if anc not in tiles:
-                missing.append(f"{anc.rel_path} (for {ct.rel_path})")
-    if missing:
-        raise RoutingTarError("Missing covering L0/L1 ancestor tiles: " + ", ".join(missing[:5]))
+def _check_tile_hierarchy(
+    tiles: set[CanonicalTile],
+    *,
+    require_covering_ancestors: bool,
+) -> None:
+    l2_tiles = [ct for ct in sorted(tiles) if ct.level == 2]
+    if not l2_tiles:
+        raise RoutingTarError("routing.tar must contain at least one Level 2 (.gph) tile")
+
+    valid_ancestors = {l2.ancestor(1) for l2 in l2_tiles} | {l2.ancestor(0) for l2 in l2_tiles}
+    orphans = [ct.rel_path for ct in sorted(tiles) if ct.level in (0, 1) and ct not in valid_ancestors]
+    if orphans:
+        raise RoutingTarError("Orphan non-covering L0/L1 ancestor tiles: " + ", ".join(orphans[:5]))
+
+    if require_covering_ancestors:
+        missing: list[str] = []
+        for l2 in l2_tiles:
+            for anc_level in (1, 0):
+                anc = l2.ancestor(anc_level)
+                if anc not in tiles:
+                    missing.append(f"{anc.rel_path} (for {l2.rel_path})")
+        if missing:
+            raise RoutingTarError("Missing covering L0/L1 ancestor tiles: " + ", ".join(missing[:5]))
 
 
 def _scan_tile_dir(tile_dir: Path) -> list[tuple[CanonicalTile, Path]]:
@@ -279,6 +291,7 @@ def select_tiles_for_bbox(
     *,
     owned_l2_tile_ids: Sequence[int] | None = None,
     skip_empty_tiles: bool = False,
+    require_covering_ancestors: bool = False,
 ) -> list[CanonicalTile]:
     scanned = _scan_tile_dir(tile_dir)
     available = {ct for ct, _ in scanned}
@@ -320,15 +333,17 @@ def select_tiles_for_bbox(
                 f"align bbox to canonical 0.25-deg tile grid or pass explicit owned_l2_tile_ids"
             )
 
+    # INVARIANT (Valhalla mjolnir): valhalla_build_tiles omits L0/L1 .gph files when a 4-deg/1-deg cell has zero edges at that hierarchy level.
     selected: set[CanonicalTile] = set(selected_l2)
     for l2 in selected_l2:
         for anc_lvl in (1, 0):
             anc = l2.ancestor(anc_lvl)
-            if anc not in available:
+            if anc in available:
+                selected.add(anc)
+            elif require_covering_ancestors:
                 raise RoutingTarError(
                     f"Missing covering L{anc_lvl} ancestor {anc.rel_path} in {tile_dir} for {l2.rel_path}"
                 )
-            selected.add(anc)
 
     return sorted(selected)
 
@@ -338,7 +353,7 @@ def build_routing_tar(
     out_tar: Path,
     *,
     tiles: Sequence[CanonicalTile] | None = None,
-    require_covering_ancestors: bool = True,
+    require_covering_ancestors: bool = False,
 ) -> RoutingTarSummary:
     if tiles is not None:
         if not tile_dir.is_dir() or tile_dir.is_symlink():
@@ -367,8 +382,7 @@ def build_routing_tar(
         raise RoutingTarError(f"No canonical .gph tiles found in {tile_dir}")
 
     tile_set = {ct for ct, _ in records}
-    if require_covering_ancestors:
-        _check_covering_ancestors(tile_set)
+    _check_tile_hierarchy(tile_set, require_covering_ancestors=require_covering_ancestors)
 
     out_tar.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_tar.with_suffix(out_tar.suffix + ".tmp")
@@ -438,7 +452,7 @@ def build_routing_tar(
 def validate_routing_tar(
     tar_path: Path,
     *,
-    require_covering_ancestors: bool = True,
+    require_covering_ancestors: bool = False,
 ) -> RoutingTarSummary:
     if not tar_path.is_file() or tar_path.is_symlink():
         raise RoutingTarError(f"routing.tar must be a regular file: {tar_path}")
@@ -544,8 +558,7 @@ def validate_routing_tar(
         raise RoutingTarError("routing.tar missing standard 1024-byte zero EOF trailer")
     if not seen_tiles:
         raise RoutingTarError("routing.tar contains zero .gph tiles")
-    if require_covering_ancestors:
-        _check_covering_ancestors(seen_tiles)
+    _check_tile_hierarchy(seen_tiles, require_covering_ancestors=require_covering_ancestors)
 
     return RoutingTarSummary(
         tar_path=tar_path,

@@ -270,8 +270,38 @@ def download(
                 tmp_path = Path(tmp.name)
                 try:
                     with opener.open(request, timeout=90) as response:
+                        headers = getattr(response, "headers", None)
+                        if headers is not None and hasattr(headers, "get_all"):
+                            raw_lengths = headers.get_all("Content-Length") or []
+                        elif headers is not None and headers.get("Content-Length") is not None:
+                            raw_lengths = [headers.get("Content-Length")]
+                        else:
+                            raw_lengths = []
+                        is_chunked = bool(getattr(response, "chunked", False))
                         shutil.copyfileobj(response, tmp)
                     tmp.close()
+                    # INVARIANT (RFC 9112 §6.3 / Python http.client): HTTPResponse.read(amt) never auto-decompresses
+                    # Content-Encoding and returns b"" without IncompleteRead on premature TCP EOF.
+                    if raw_lengths and not is_chunked:
+                        parsed_lengths: set[int] = set()
+                        for raw_length in raw_lengths:
+                            token = str(raw_length).strip()
+                            if not (token.isascii() and token.isdigit()):
+                                raise OSError(
+                                    f"Invalid Content-Length {raw_length!r} from {candidate_url}"
+                                )
+                            parsed_lengths.add(int(token))
+                        if len(parsed_lengths) != 1:
+                            raise OSError(
+                                f"Conflicting Content-Length headers {raw_lengths!r} from {candidate_url}"
+                            )
+                        expected_bytes = next(iter(parsed_lengths))
+                        actual_bytes = tmp_path.stat().st_size
+                        if actual_bytes != expected_bytes:
+                            raise OSError(
+                                f"Incomplete download from {candidate_url}: "
+                                f"got {actual_bytes} bytes, expected {expected_bytes}"
+                            )
                     try:
                         os.link(tmp.name, path)
                     except FileExistsError:

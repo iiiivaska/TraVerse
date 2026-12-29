@@ -55,17 +55,23 @@ def build_region_pack(
     compression_level: int = 15,
     codec_prefer: str = "auto",
     valhalla_config_out: Path | None = None,
+    require_covering_ancestors: bool = False,
 ) -> dict[str, Any]:
     graph_epoch_id, epoch_fp, graph_lua_sha = compute_graph_epoch_id(epoch_config, graph_lua_path)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     routing_tar_path = output_dir / "routing.tar"
-    selected_tiles = select_tiles_for_bbox(tiles_dir, bbox, owned_l2_tile_ids=owned_l2_tile_ids)
+    selected_tiles = select_tiles_for_bbox(
+        tiles_dir,
+        bbox,
+        owned_l2_tile_ids=owned_l2_tile_ids,
+        require_covering_ancestors=require_covering_ancestors,
+    )
     routing_summary = build_routing_tar(
         tiles_dir,
         routing_tar_path,
         tiles=selected_tiles,
-        require_covering_ancestors=True,
+        require_covering_ancestors=require_covering_ancestors,
     )
 
     routing_zst_path = output_dir / "routing.tar.zst"

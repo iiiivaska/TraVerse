@@ -288,6 +288,98 @@ class TestOfflineRoutingCoreCompatibility(unittest.TestCase):
                 TV_ROUTE_ERR_EPOCH_MISMATCH,
             )
 
+    def test_sparse_missing_l0_ancestor_pack_assembles_and_routes_in_cpp_core(self) -> None:
+        from region_pack_builder.hex_index import HexRecord, make_synthetic_h3_res10_index
+        from region_pack_builder.pipeline import build_region_pack
+        from region_pack_builder.routing_tar import CanonicalTile
+
+        cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+        yar_bbox = BBox.from_values(38.0, 56.75, 40.25, 58.5)
+        l2_west = CanonicalTile.from_rel_path("2/000/853/359.gph")
+        l2_east = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        self.assertEqual(l2_east.ancestor(0).rel_path, "0/003/385.gph")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tiles_dir = Path(tmp) / "tiles"
+            for ct in (l2_west, l2_west.ancestor(1), l2_west.ancestor(0), l2_east, l2_east.ancestor(1)):
+                fp = tiles_dir / ct.rel_path
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(b"TVTILEv1" + ct.rel_path.encode("ascii") * 32)
+
+            pack_dir = Path(tmp) / "ru-yar-yaroslavl"
+            res = build_region_pack(
+                pack_id="ru-yar-yaroslavl",
+                pack_version="2026.12.29",
+                bbox=yar_bbox,
+                output_dir=pack_dir,
+                epoch_config=cfg,
+                tiles_dir=tiles_dir,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                owned_l2_tile_ids=[l2_west.tile_id, l2_east.tile_id],
+                hex_records=[HexRecord(make_synthetic_h3_res10_index(20, 1), 110)],
+                synthetic_basemap=True,
+            )
+
+            inputs = (TvRoutePackInput * 1)(
+                TvRoutePackInput(
+                    str(pack_dir / "routing.tar").encode("utf-8"),
+                    res["graph_epoch_id"].encode("utf-8"),
+                ),
+            )
+            out_res = TvRouteAssemblyResult()
+            runtime_dir = Path(tmp) / "runtime_yar"
+            st = self._lib.tv_route_assemble_packs(
+                inputs,
+                1,
+                str(runtime_dir).encode("utf-8"),
+                1024,
+                512 * 1024 * 1024,
+                ctypes.byref(out_res),
+            )
+            self.assertEqual(st, TV_ROUTE_OK)
+            self.assertEqual(out_res.l0_tile_count, 1)
+            self.assertEqual(out_res.l1_tile_count, 2)
+            self.assertEqual(out_res.l2_tile_count, 2)
+
+            if shutil.which("c++"):
+                smoke = Path(tmp) / "route-smoke"
+                lib_dir = Path(self._tmp_ctx.name) / "build"
+                ext = ".dylib" if platform.system() == "Darwin" else ".so"
+                lib_file = lib_dir / f"libtraverse_offline_routing_core{ext}"
+                subprocess.run(
+                    [
+                        "c++",
+                        "-std=c++20",
+                        "-I",
+                        str(_ROUTING_CORE_DIR / "include"),
+                        str(_PIPELINE_ROOT / "tests/moscow_route_smoke.cpp"),
+                        str(lib_file),
+                        f"-Wl,-rpath,{lib_dir}",
+                        "-o",
+                        str(smoke),
+                    ],
+                    check=True,
+                )
+                w_lat, w_lon = l2_west.center
+                e_lat, e_lon = l2_east.center
+                proc = subprocess.run(
+                    [
+                        str(smoke),
+                        str(pack_dir / "routing.tar"),
+                        res["graph_epoch_id"],
+                        str(Path(tmp) / "runtime_smoke"),
+                        f"{w_lat:.4f}",
+                        f"{w_lon:.4f}",
+                        f"{e_lat:.4f}",
+                        f"{e_lon:.4f}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertIn("status=0", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -151,7 +151,7 @@ def _load_manifest_json(manifest_path: Path) -> dict[str, Any]:
     return data
 
 
-def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = True) -> dict[str, Any]:
+def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = False) -> dict[str, Any]:
     if not pack_dir.is_dir():
         raise ManifestError(f"Pack directory does not exist: {pack_dir}")
 
