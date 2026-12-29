@@ -303,10 +303,24 @@ struct ScopedRouteResponseArray {
     }
 };
 
+template <typename T> struct Publication {};
+
+template <> struct Publication<tv_fog_union_t> {
+    bool cells_ready{true};
+    bool exact_ready{true};
+    bool mask_ready{true};
+
+    bool sdf_ready() const noexcept { return cells_ready && exact_ready && mask_ready; }
+};
+
+template <> struct Publication<tv_fog_sdf_session_t> {
+    bool published{false};
+};
+
 template <typename T, void (*Closer)(T*)>
 class HandleRegistry {
 public:
-    struct Entry {
+    struct Entry : Publication<T> {
         std::mutex op_mu;
         T* raw = nullptr;
 
@@ -3013,6 +3027,27 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetMaxFacetsN
     }
 }
 
+JNIEXPORT void JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogInvalidateInputNative(
+    JNIEnv* env, jclass, jlong handle, jint input
+) {
+    try {
+        if (input == 3) {
+            if (auto entry = fog_sdf_registry().get(handle)) {
+                std::lock_guard<std::mutex> lock(entry->op_mu);
+                entry->published = false;
+            }
+        } else if (auto entry = fog_union_registry().get(handle)) {
+            std::lock_guard<std::mutex> lock(entry->op_mu);
+            if (input == 0) entry->cells_ready = false;
+            if (input == 1) entry->exact_ready = false;
+            if (input == 2) entry->mask_ready = false;
+        }
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Fog invalidation failed");
+    }
+}
+
 JNIEXPORT jint JNICALL
 Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetCellsNative(
     JNIEnv* env,
@@ -3025,6 +3060,11 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetCellsNativ
     jdoubleArray lon_deg
 ) {
     try {
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        entry->cells_ready = false;
         if (env == nullptr || cell_ids == nullptr || res7_parents == nullptr ||
             res8_parents == nullptr || lat_deg == nullptr || lon_deg == nullptr) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog union cell arrays must not be null");
@@ -3082,15 +3122,13 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetCellsNativ
             }
         }
 
-        auto entry = fog_union_registry().get(handle);
-        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
-        std::lock_guard<std::mutex> lock(entry->op_mu);
-        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
-        return static_cast<jint>(tv_fog_union_set_cells(
+        const auto status = tv_fog_union_set_cells(
             entry->raw,
             native_cells.empty() ? nullptr : native_cells.data(),
             native_cells.size()
-        ));
+        );
+        entry->cells_ready = status == TV_FOG_OK;
+        return static_cast<jint>(status);
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog union cells allocation failed");
         return static_cast<jint>(TV_FOG_ERR_OUT_OF_MEMORY);
@@ -3108,6 +3146,11 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCir
     jdoubleArray circles_lat_lon_radius
 ) {
     try {
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
+        entry->mask_ready = false;
         if (env == nullptr || circles_lat_lon_radius == nullptr) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Privacy circle array must not be null");
             return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
@@ -3138,15 +3181,13 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCir
             }
         }
 
-        auto entry = fog_union_registry().get(handle);
-        if (!entry) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
-        std::lock_guard<std::mutex> lock(entry->op_mu);
-        if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
-        return static_cast<jint>(tv_fog_union_set_privacy_circles(
+        const auto status = tv_fog_union_set_privacy_circles(
             entry->raw,
             circles.empty() ? nullptr : circles.data(),
             circles.size()
-        ));
+        );
+        entry->mask_ready = status == TV_FOG_OK;
+        return static_cast<jint>(status);
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog union privacy circles allocation failed");
         return static_cast<jint>(TV_FOG_ERR_OUT_OF_MEMORY);
@@ -3199,7 +3240,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildNative(
         tv_fog_status_t st = TV_FOG_ERR_INVALID_ARG;
         {
             std::lock_guard<std::mutex> lock(entry->op_mu);
-            if (entry->raw != nullptr) {
+            if (entry->raw != nullptr && entry->cells_ready && entry->mask_ready) {
                 tv_fog_union_query_t q{};
                 q.min_lat = min_lat;
                 q.max_lat = max_lat;
@@ -3280,6 +3321,10 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPol
 ) {
     try {
         constexpr jsize kMetaLen = 6;
+        auto entry = fog_union_registry().get(handle);
+        if (!entry) return nullptr;
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        entry->exact_ready = false;
         constexpr size_t kMaxTotalVertices = static_cast<size_t>(kMaxFogCells) * 16u;
         if (env == nullptr || vertex_lats_deg == nullptr || vertex_lons_deg == nullptr ||
             cell_vertex_offsets == nullptr || out_meta == nullptr) {
@@ -3298,7 +3343,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPol
         if (cell_count < 0 || cell_count > kMaxFogCells ||
             lats_len < 0 || lats_len != lons_len ||
             static_cast<size_t>(lats_len) > kMaxTotalVertices ||
-            offsets_len < cell_count + 1 || meta_len < kMetaLen) {
+            offsets_len != cell_count + 1 || meta_len < kMetaLen) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Exact polygon array lengths out of bounds");
             return nullptr;
         }
@@ -3354,6 +3399,10 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPol
         }
 
         const uint32_t used_verts = (cell_count > 0) ? u32_offsets[static_cast<size_t>(cell_count)] : 0u;
+        if (used_verts != static_cast<uint32_t>(lats_len)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Incomplete exact polygon offsets");
+            return nullptr;
+        }
         std::vector<jdouble> lats(static_cast<size_t>(used_verts));
         std::vector<jdouble> lons(static_cast<size_t>(used_verts));
         if (used_verts > 0u) {
@@ -3371,18 +3420,12 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPol
         }
 
         jlong meta[kMetaLen] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, 0};
-        auto entry = fog_union_registry().get(handle);
-        if (!entry) {
-            env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
-            return nullptr;
-        }
 
         std::vector<uint8_t> payload;
         bool payload_ok = false;
         tv_fog_status_t st = TV_FOG_ERR_INVALID_ARG;
         {
-            std::lock_guard<std::mutex> lock(entry->op_mu);
-            if (entry->raw != nullptr) {
+            if (entry->raw != nullptr && entry->mask_ready) {
                 tv_fog_union_view_t view{};
                 st = tv_fog_union_build_exact_polygons(
                     entry->raw,
@@ -3437,6 +3480,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildExactPol
                 return nullptr;
             }
         }
+        entry->exact_ready = true;
         return out;
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "Native exact polygon allocation failed");
@@ -3496,7 +3540,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphithe
         tv_fog_status_t st = TV_FOG_ERR_INVALID_ARG;
         {
             std::lock_guard<std::mutex> lock(entry->op_mu);
-            if (entry->raw != nullptr) {
+            if (entry->raw != nullptr && entry->cells_ready && entry->mask_ready) {
                 tv_fog_amphitheater_query_t q{};
                 q.base.min_lat = min_lat;
                 q.base.max_lat = max_lat;
@@ -3998,6 +4042,10 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR1
     jlongArray out_long_meta
 ) {
     try {
+        auto sdf_entry = fog_sdf_registry().get(sdf_handle);
+        if (!sdf_entry) return nullptr;
+        std::lock_guard<std::mutex> sdf_lock(sdf_entry->op_mu);
+        sdf_entry->published = false;
         constexpr jsize kScalarsLen = 9;
         constexpr jsize kIntOptsLen = 2;
         constexpr jsize kDoubleMetaLen = 11;
@@ -4079,20 +4127,17 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR1
         jlong lmeta[kLongMetaLen] = {static_cast<jlong>(TV_FOG_SDF_ERR_INVALID_ARG), 0, 0, 0, 0, 0, 0};
         jdouble dmeta[kDoubleMetaLen]{};
 
-        auto sdf_entry = fog_sdf_registry().get(sdf_handle);
         auto union_entry = fog_union_registry().get(union_handle);
-        if (!sdf_entry || !union_entry) {
+        if (!union_entry) {
             env->SetLongArrayRegion(out_long_meta, 0, kLongMetaLen, lmeta);
             return nullptr;
         }
 
+        std::lock_guard<std::mutex> union_lock(union_entry->op_mu);
         std::vector<jshort> texels_copy;
         tv_fog_sdf_status_t st = TV_FOG_SDF_ERR_INVALID_ARG;
         {
-            // INVARIANT: Canonical lock order is strictly fog_sdf_registry -> fog_union_registry.
-            std::lock_guard<std::mutex> sdf_lock(sdf_entry->op_mu);
-            std::lock_guard<std::mutex> union_lock(union_entry->op_mu);
-            if (sdf_entry->raw != nullptr && union_entry->raw != nullptr) {
+            if (sdf_entry->raw && union_entry->raw && union_entry->sdf_ready()) {
                 tv_fog_sdf_view_t view{};
                 st = tv_fog_sdf_build_viewport_r16f(sdf_entry->raw, union_entry->raw, &vp, &view);
                 lmeta[0] = static_cast<jlong>(st);
@@ -4123,6 +4168,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR1
                 return nullptr;
             }
         }
+        sdf_entry->published = true;
         return out;
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog SDF viewport build allocation failed");
@@ -4147,6 +4193,9 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
     jlongArray out_long_meta
 ) {
     try {
+        auto sdf_entry = fog_sdf_registry().get(sdf_handle);
+        if (!sdf_entry) return nullptr;
+        std::lock_guard<std::mutex> sdf_lock(sdf_entry->op_mu);
         constexpr jsize kDoubleMetaLen = 11;
         constexpr jsize kLongMetaLen = 12;
         if (env == nullptr || out_double_meta == nullptr || out_long_meta == nullptr) {
@@ -4192,19 +4241,17 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
         lmeta[0] = static_cast<jlong>(TV_FOG_SDF_ERR_INVALID_ARG);
         jdouble dmeta[kDoubleMetaLen]{};
 
-        auto sdf_entry = fog_sdf_registry().get(sdf_handle);
         auto union_entry = fog_union_registry().get(union_handle);
-        if (!sdf_entry || !union_entry) {
+        if (!union_entry) {
             env->SetLongArrayRegion(out_long_meta, 0, kLongMetaLen, lmeta);
             return nullptr;
         }
 
+        std::lock_guard<std::mutex> union_lock(union_entry->op_mu);
         std::vector<jshort> subrect_texels;
         tv_fog_sdf_status_t st = TV_FOG_SDF_ERR_INVALID_ARG;
         {
-            std::lock_guard<std::mutex> sdf_lock(sdf_entry->op_mu);
-            std::lock_guard<std::mutex> union_lock(union_entry->op_mu);
-            if (sdf_entry->raw != nullptr && union_entry->raw != nullptr) {
+            if (sdf_entry->raw && union_entry->raw && union_entry->sdf_ready() && sdf_entry->published) {
                 tv_fog_sdf_dirty_rect_t dirty{};
                 tv_fog_sdf_view_t view{};
                 st = tv_fog_sdf_patch_unlocked_hex_r16f(
@@ -4218,6 +4265,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
                     &dirty,
                     &view
                 );
+                if (st == TV_FOG_SDF_OK) sdf_entry->published = false;
                 lmeta[0] = static_cast<jlong>(st);
                 if (view.r16f_texels != nullptr) {
                     pack_sdf_grid_meta(view.meta, dmeta, lmeta + 1);
@@ -4260,6 +4308,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
                 return nullptr;
             }
         }
+        sdf_entry->published = true;
         return out;
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog SDF patch allocation failed");

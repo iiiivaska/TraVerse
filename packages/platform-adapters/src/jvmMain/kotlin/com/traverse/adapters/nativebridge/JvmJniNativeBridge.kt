@@ -823,6 +823,7 @@ class JvmJniNativeBridge private constructor() {
             latDeg: DoubleArray,
             lonDeg: DoubleArray,
         ): TvFogStatus {
+            fogInvalidateInputNative(handle, FOG_INPUT_CELLS)
             val n = cellIds.size
             if (handle <= 0L ||
                 n > MAX_FOG_CELLS ||
@@ -856,6 +857,7 @@ class JvmJniNativeBridge private constructor() {
             effectiveLonDeg: DoubleArray,
             effectiveRadiusMeters: DoubleArray,
         ): TvFogStatus {
+            fogInvalidateInputNative(handle, FOG_INPUT_MASK)
             val n = effectiveLatDeg.size
             if (handle <= 0L ||
                 n > MAX_CIRCLES ||
@@ -916,23 +918,25 @@ class JvmJniNativeBridge private constructor() {
             viewport: NativeFogUnionViewportBBox?,
             includeRings: Boolean,
         ): NativeFogUnionResult {
+            fogInvalidateInputNative(handle, FOG_INPUT_EXACT)
+            fun invalid() = NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             if (handle <= 0L ||
                 cellCount < 0 ||
                 cellCount > MAX_FOG_CELLS ||
                 vertexLatsDeg.size != vertexLonsDeg.size ||
                 vertexLatsDeg.size > MAX_FOG_CELLS * 16
             ) {
-                return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                return invalid()
             }
             val normalizedOffsets: IntArray
             if (cellCount == 0) {
-                if (cellVertexOffsets.isNotEmpty() && cellVertexOffsets[0] != 0) {
-                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                if (vertexLatsDeg.isNotEmpty() || cellVertexOffsets.size > 1 || (cellVertexOffsets.isNotEmpty() && cellVertexOffsets[0] != 0)) {
+                    return invalid()
                 }
                 normalizedOffsets = if (cellVertexOffsets.isEmpty()) intArrayOf(0) else cellVertexOffsets
             } else {
-                if (cellVertexOffsets.size < cellCount + 1 || cellVertexOffsets[0] != 0) {
-                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                if (cellVertexOffsets.size != cellCount + 1 || cellVertexOffsets[0] != 0 || cellVertexOffsets.last() != vertexLatsDeg.size) {
+                    return invalid()
                 }
                 normalizedOffsets = cellVertexOffsets
             }
@@ -941,13 +945,13 @@ class JvmJniNativeBridge private constructor() {
                 val off0 = normalizedOffsets[c]
                 val off1 = normalizedOffsets[c + 1]
                 if (off0 < 0 || off1 < off0 || off1 > totalVerts || (off1 - off0) !in 3..16) {
-                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                    return invalid()
                 }
                 for (v in off0 until off1) {
                     val la = vertexLatsDeg[v]
                     val lo = vertexLonsDeg[v]
                     if (!la.isFinite() || la !in -90.0..90.0 || !lo.isFinite() || lo !in -360.0..360.0) {
-                        return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                        return invalid()
                     }
                 }
             }
@@ -956,7 +960,7 @@ class JvmJniNativeBridge private constructor() {
                     !isValidLatLon(viewport.maxLat, viewport.maxLon) ||
                     viewport.minLat > viewport.maxLat
                 ) {
-                    return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+                    return invalid()
                 }
                 doubleArrayOf(viewport.minLat, viewport.maxLat, viewport.minLon, viewport.maxLon)
             } else {
@@ -973,7 +977,9 @@ class JvmJniNativeBridge private constructor() {
                 includeRings = includeRings,
                 outMeta = outMeta,
             )
-            return decodeFogUnionPayload(outMeta, payload)
+            return decodeFogUnionPayload(outMeta, payload).also {
+                if (it.status != TvFogStatus.OK) fogInvalidateInputNative(handle, FOG_INPUT_EXACT)
+            }
         }
 
         override fun fogUnionBuildAmphitheater(
@@ -1166,6 +1172,8 @@ class JvmJniNativeBridge private constructor() {
             unionHandle: Long,
             viewport: NativeFogSdfViewportParams,
         ): NativeFogSdfBuildResult {
+            fogInvalidateInputNative(sdfHandle, FOG_INPUT_GRID)
+            fun invalid() = NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
             if (sdfHandle <= 0L || unionHandle <= 0L ||
                 !isValidLatLon(viewport.centerLatDeg, viewport.centerLonDeg) ||
                 !viewport.zoom.isFinite() || viewport.zoom !in 0.0..24.0 ||
@@ -1177,14 +1185,14 @@ class JvmJniNativeBridge private constructor() {
                 (viewport.gridSizePx != 0 && (viewport.gridSizePx !in 64..1024 || (viewport.gridSizePx and (viewport.gridSizePx - 1)) != 0)) ||
                 (viewport.nearClippedProjColMajor != null && viewport.nearClippedProjColMajor.size < 16)
             ) {
-                return NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+                return invalid()
             }
             val fbArray = viewport.explicitFrustumBBox?.let { fb ->
                 if (!isValidLatLon(fb.minLat, fb.minLon) ||
                     !isValidLatLon(fb.maxLat, fb.maxLon) ||
                     fb.minLat > fb.maxLat
                 ) {
-                    return NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+                    return invalid()
                 }
                 doubleArrayOf(fb.minLat, fb.maxLat, fb.minLon, fb.maxLon)
             }
@@ -1213,8 +1221,13 @@ class JvmJniNativeBridge private constructor() {
                 outLongMeta = outLong,
             )
             val status = TvFogSdfStatus.fromCode(outLong[0].toInt())
-            if (status != TvFogSdfStatus.OK || texels == null) {
+            if (status != TvFogSdfStatus.OK) {
                 return NativeFogSdfBuildResult(status = status)
+            }
+            if (texels == null || outLong[1] !in 64L..1024L || outLong[1] != outLong[2] ||
+                texels.size.toLong() != outLong[1] * outLong[2]) {
+                fogInvalidateInputNative(sdfHandle, FOG_INPUT_GRID)
+                return invalid()
             }
             return NativeFogSdfBuildResult(
                 status = TvFogSdfStatus.OK,
@@ -1251,6 +1264,7 @@ class JvmJniNativeBridge private constructor() {
             }
             val outDouble = DoubleArray(FOG_SDF_DOUBLE_META_LENGTH)
             val outLong = LongArray(FOG_SDF_PATCH_LONG_META_LENGTH)
+            outLong[0] = TvFogSdfStatus.ERR_INVALID_ARG.code.toLong()
             val subRect = fogSdfPatchUnlockedHexR16fNative(
                 sdfHandle = sdfHandle,
                 unionHandle = unionHandle,
@@ -1263,6 +1277,16 @@ class JvmJniNativeBridge private constructor() {
             )
             val status = TvFogSdfStatus.fromCode(outLong[0].toInt())
             val meta = if (outLong[1] > 0L && outLong[2] > 0L) decodeSdfGridMeta(outDouble, outLong) else null
+            if (status == TvFogSdfStatus.OK) {
+                val limit = NativeVolumetricFogSdfBridge.MAX_PATCH_DIAMETER_TEXELS.toLong()
+                if (meta == null || subRect == null || outLong[1] !in 64L..1024L || outLong[1] != outLong[2] ||
+                    outLong[9] !in 1L..limit || outLong[10] !in 1L..limit ||
+                    outLong[7] !in 0L..(outLong[1] - outLong[9]) || outLong[8] !in 0L..(outLong[2] - outLong[10]) ||
+                    subRect.size.toLong() != outLong[9] * outLong[10]) {
+                    fogInvalidateInputNative(sdfHandle, FOG_INPUT_GRID)
+                    return NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+                }
+            }
             val dirtyRect = NativeFogSdfDirtyRect(
                 x0 = outLong[7].toInt().coerceAtLeast(0),
                 y0 = outLong[8].toInt().coerceAtLeast(0),
@@ -1792,9 +1816,8 @@ class JvmJniNativeBridge private constructor() {
                 return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             }
             val status = TvFogStatus.fromCode(outMeta[0].toInt())
-            if (status != TvFogStatus.OK || bytes == null || bytes.size < 13) {
-                return NativeFogUnionResult(status = status)
-            }
+            if (status != TvFogStatus.OK) return NativeFogUnionResult(status = status)
+            if (bytes == null || bytes.size < 13) return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             var offset = 0
             fun readU32Le(): Long {
                 val v = (bytes[offset].toLong() and 0xFFL) or
@@ -1846,6 +1869,7 @@ class JvmJniNativeBridge private constructor() {
             var ringKinds = ByteArray(0)
             var facetSegments = DoubleArray(0)
 
+            if (hasRings !in 0..1) return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             if (hasRings != 0) {
                 if (offset + 4 > bytes.size) return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
                 val pairCountLong = readU32Le()
@@ -1881,6 +1905,10 @@ class JvmJniNativeBridge private constructor() {
                     return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
                 }
                 val fCount = facetCountLong.toInt()
+                if (outMeta[1] != ringCountLong || outMeta[2] != pairCountLong || outMeta[3] != facetCountLong ||
+                    ringStarts.indices.any { ringStarts[it] < 0 || ringCounts[it] !in 4..pairCount ||
+                        ringStarts[it] > pairCount - ringCounts[it] || ringKinds[it].toInt() !in 0..1 }
+                ) return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
                 val facetBytes = fCount.toLong() * 32L
                 if (facetBytes != (bytes.size - offset).toLong()) {
                     return NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
@@ -2019,6 +2047,14 @@ class JvmJniNativeBridge private constructor() {
             floatOptions: FloatArray,
             outMeta: IntArray,
         ): ByteArray?
+
+        private const val FOG_INPUT_CELLS = 0
+        private const val FOG_INPUT_EXACT = 1
+        private const val FOG_INPUT_MASK = 2
+        private const val FOG_INPUT_GRID = 3
+
+        @JvmStatic
+        private external fun fogInvalidateInputNative(handle: Long, input: Int)
 
         @JvmStatic
         private external fun fogUnionCreateNative(defaultStyle: Int): Long

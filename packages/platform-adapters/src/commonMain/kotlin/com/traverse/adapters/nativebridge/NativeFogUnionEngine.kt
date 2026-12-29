@@ -10,6 +10,10 @@ class NativeFogUnionEngine(
 ) : AutoCloseable {
     private val lock = createPlatformLock()
     private var handle: Long
+    private var revision = 0L
+    private var cellsReady = true
+    private var exactReady = true
+    private var maskReady = true
     private var currentStyle: TvFogUnionStyle = defaultStyle
 
     init {
@@ -33,9 +37,8 @@ class NativeFogUnionEngine(
     val activeStyle: TvFogUnionStyle
         get() = lock.withLock { currentStyle }
 
-    internal fun <R> withLiveHandle(action: (Long) -> R): R? = lock.withLock {
-        val h = handle
-        if (h <= 0L) null else action(h)
+    internal fun <R> withSdfSource(action: (Long, Long) -> R): R? = lock.withLock {
+        if (handle <= 0L || !cellsReady || !exactReady || !maskReady) null else action(handle, revision)
     }
 
     fun setStyle(style: TvFogUnionStyle = TvFogUnionStyle.SHARP_HEX): TvFogStatus = lock.withLock {
@@ -55,7 +58,11 @@ class NativeFogUnionEngine(
     }
 
     fun setCells(resolved: NativeBatchFogCellsResolved): TvFogStatus {
-        if (resolved.status != TvRecStatus.OK) return TvFogStatus.ERR_INVALID_ARG
+        if (resolved.status != TvRecStatus.OK) return lock.withLock {
+            revision++
+            cellsReady = false
+            TvFogStatus.ERR_INVALID_ARG
+        }
         return setCells(
             cellIds = resolved.cellIds,
             res7Parents = resolved.res7Parents,
@@ -74,6 +81,8 @@ class NativeFogUnionEngine(
     ): TvFogStatus = lock.withLock {
         val h = handle
         if (h <= 0L) return@withLock TvFogStatus.ERR_INVALID_ARG
+        revision++
+        cellsReady = false
         val n = cellIds.size
         if (n > MAX_FOG_CELLS ||
             res7Parents.size != n ||
@@ -88,27 +97,23 @@ class NativeFogUnionEngine(
                 return@withLock TvFogStatus.ERR_INVALID_ARG
             }
         }
-        bridge.setCells(h, cellIds, res7Parents, res8Parents, latDeg, lonDeg)
+        bridge.setCells(h, cellIds, res7Parents, res8Parents, latDeg, lonDeg).also { cellsReady = it == TvFogStatus.OK }
     }
 
-    fun setPrivacyCircles(circles: List<NativeFogPrivacyCircle>): TvFogStatus {
-        if (circles.size > MAX_PRIVACY_CIRCLES) return TvFogStatus.ERR_INVALID_ARG
+    fun setPrivacyCircles(circles: List<NativeFogPrivacyCircle>): TvFogStatus = lock.withLock {
+        revision++
+        maskReady = false
+        if (circles.size > MAX_PRIVACY_CIRCLES) return@withLock TvFogStatus.ERR_INVALID_ARG
         val lats = DoubleArray(circles.size)
         val lons = DoubleArray(circles.size)
         val radii = DoubleArray(circles.size)
-        for (i in circles.indices) {
+        for (i in lats.indices) {
             val c = circles[i]
-            if (!isValidLatLon(c.effectiveLatDeg, c.effectiveLonDeg) ||
-                !c.effectiveRadiusMeters.isFinite() ||
-                c.effectiveRadiusMeters <= 0.0
-            ) {
-                return TvFogStatus.ERR_INVALID_ARG
-            }
             lats[i] = c.effectiveLatDeg
             lons[i] = c.effectiveLonDeg
             radii[i] = c.effectiveRadiusMeters
         }
-        return setPrivacyCircles(lats, lons, radii)
+        applyMask(lats, lons, radii)
     }
 
     fun setPrivacyCircles(
@@ -116,21 +121,21 @@ class NativeFogUnionEngine(
         effectiveLonDeg: DoubleArray,
         effectiveRadiusMeters: DoubleArray,
     ): TvFogStatus = lock.withLock {
-        val h = handle
-        if (h <= 0L) return@withLock TvFogStatus.ERR_INVALID_ARG
-        val n = effectiveLatDeg.size
-        if (n > MAX_PRIVACY_CIRCLES || effectiveLonDeg.size != n || effectiveRadiusMeters.size != n) {
-            return@withLock TvFogStatus.ERR_INVALID_ARG
+        revision++
+        maskReady = false
+        applyMask(effectiveLatDeg, effectiveLonDeg, effectiveRadiusMeters)
+    }
+
+    private fun applyMask(lats: DoubleArray, lons: DoubleArray, radii: DoubleArray): TvFogStatus {
+        if (handle <= 0L || lats.size > MAX_PRIVACY_CIRCLES || lons.size != lats.size || radii.size != lats.size) {
+            return TvFogStatus.ERR_INVALID_ARG
         }
-        for (i in 0 until n) {
-            if (!isValidLatLon(effectiveLatDeg[i], effectiveLonDeg[i]) ||
-                !effectiveRadiusMeters[i].isFinite() ||
-                effectiveRadiusMeters[i] <= 0.0
-            ) {
-                return@withLock TvFogStatus.ERR_INVALID_ARG
+        for (i in lats.indices) {
+            if (!isValidLatLon(lats[i], lons[i]) || !radii[i].isFinite() || radii[i] <= 0.0) {
+                return TvFogStatus.ERR_INVALID_ARG
             }
         }
-        bridge.setPrivacyCircles(h, effectiveLatDeg, effectiveLonDeg, effectiveRadiusMeters)
+        return bridge.setPrivacyCircles(handle, lats, lons, radii).also { maskReady = it == TvFogStatus.OK }
     }
 
     fun buildGeoJson(
@@ -155,7 +160,7 @@ class NativeFogUnionEngine(
 
     fun buildGeoJson(query: NativeFogUnionQuery): NativeFogUnionResult = lock.withLock {
         val h = handle
-        if (h <= 0L) return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
+        if (h <= 0L || !cellsReady || !maskReady) return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
         if (!isValidLatLon(query.minLat, query.minLon) ||
             !isValidLatLon(query.maxLat, query.maxLon) ||
             query.minLat > query.maxLat ||
@@ -178,7 +183,7 @@ class NativeFogUnionEngine(
         insetUpperM: Double = DEFAULT_AMPHITHEATER_INSET_UPPER_M,
     ): NativeAmphitheaterGeoJsonPayload = lock.withLock {
         val h = handle
-        if (h <= 0L) return@withLock NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+        if (h <= 0L || !cellsReady || !maskReady) return@withLock NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
         if (!isValidLatLon(minLat, minLon) ||
             !isValidLatLon(maxLat, maxLon) ||
             minLat > maxLat ||
@@ -215,7 +220,9 @@ class NativeFogUnionEngine(
     ): NativeFogUnionResult = lock.withLock {
         val h = handle
         if (h <= 0L) return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
-        if (cellCount < 0 ||
+        revision++
+        exactReady = false
+        if (!maskReady || cellCount < 0 ||
             cellCount > MAX_FOG_CELLS ||
             vertexLatsDeg.size != vertexLonsDeg.size
         ) {
@@ -223,12 +230,13 @@ class NativeFogUnionEngine(
         }
         val normalizedOffsets: IntArray
         if (cellCount == 0) {
-            if (cellVertexOffsets.isNotEmpty() && cellVertexOffsets[0] != 0) {
+            if (vertexLatsDeg.isNotEmpty() || cellVertexOffsets.size > 1 || cellVertexOffsets.firstOrNull()?.let { it != 0 } == true) {
                 return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             }
             normalizedOffsets = if (cellVertexOffsets.isEmpty()) intArrayOf(0) else cellVertexOffsets
         } else {
-            if (cellVertexOffsets.size < cellCount + 1 || cellVertexOffsets[0] != 0) {
+            if (cellVertexOffsets.size != cellCount + 1 || cellVertexOffsets[0] != 0 ||
+                cellVertexOffsets.last() != vertexLatsDeg.size) {
                 return@withLock NativeFogUnionResult(status = TvFogStatus.ERR_INVALID_ARG)
             }
             normalizedOffsets = cellVertexOffsets
@@ -268,7 +276,7 @@ class NativeFogUnionEngine(
             cellCount = cellCount,
             viewport = viewport,
             includeRings = includeRings,
-        )
+        ).also { exactReady = it.status == TvFogStatus.OK }
     }
 
     override fun close() {

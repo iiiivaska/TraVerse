@@ -3,12 +3,26 @@
 
 #include "tv_fog_core.h"
 
+#include <atomic>
+#include <memory>
+
 namespace traverse::fog::detail {
+
+struct UnionRevision {
+    std::atomic<uint64_t> geometry{0};
+    std::atomic<uint64_t> mask{0};
+};
+
+std::shared_ptr<const UnionRevision> union_revision(const tv_fog_union_t* handle) noexcept;
+bool union_uses_exact_cells(const tv_fog_union_t* handle) noexcept;
 
 bool union_is_privacy_excluded(
     const tv_fog_union_t* handle,
     double lat_deg,
-    double lon_deg
+    double lon_deg,
+    const double* vertex_lats,
+    const double* vertex_lons,
+    uint32_t vertex_count
 ) noexcept;
 
 tv_fog_status_t union_build_sharp_rings_for_sdf(

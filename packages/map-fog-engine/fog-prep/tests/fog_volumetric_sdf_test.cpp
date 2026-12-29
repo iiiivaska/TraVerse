@@ -555,6 +555,195 @@ bool test_zero_overhang_26619_rays_on_120_and_240_hex_cluster() {
     return true;
 }
 
+#define SDF_CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "SDF check failed at %d: %s\n", __LINE__, #expr); std::abort(); } } while (false)
+
+struct TestField {
+    tv_fog_union_t* u{};
+    tv_fog_sdf_session_t* session{};
+    tv_fog_sdf_viewport_params_t vp{};
+    tv_fog_sdf_view_t view{};
+    tv_fog_sdf_dirty_rect_t dirty{};
+
+    TestField() {
+        SDF_CHECK(tv_fog_union_create(&u) == TV_FOG_OK);
+        SDF_CHECK(tv_fog_sdf_session_create(&session) == TV_FOG_SDF_OK);
+        vp.center_lat_deg = 52.515;
+        vp.center_lon_deg = 13.364;
+        vp.zoom = 16;
+        vp.fov_rad = kDefaultMapLibreFovRad;
+        vp.viewport_width_pt = 390;
+        vp.viewport_height_pt = 844;
+        vp.grid_size_px = 256;
+        vp.lod_override = TV_FOG_UNION_LOD_RES10;
+    }
+    ~TestField() {
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u);
+    }
+    void exact(const double* lat, const double* lon, uint32_t count) const {
+        const uint32_t offsets[] = {0, 6, 12};
+        tv_fog_union_view_t rings{};
+        SDF_CHECK(tv_fog_union_build_exact_polygons(u, lat, lon, offsets, count, nullptr, &rings) == TV_FOG_OK);
+    }
+    void mask(const tv_fog_privacy_circle_t* zones, size_t count) const {
+        SDF_CHECK(tv_fog_union_set_privacy_circles(u, zones, count) == TV_FOG_OK);
+    }
+    void build() {
+        SDF_CHECK(tv_fog_sdf_build_viewport_r16f(session, u, &vp, &view) == TV_FOG_SDF_OK);
+    }
+    std::vector<uint16_t> bytes() const {
+        const auto count = static_cast<size_t>(view.meta.width_px) * view.meta.height_px;
+        return {view.r16f_texels, view.r16f_texels + count};
+    }
+    float sample(double lat, double lon) const {
+        const auto& m = view.meta;
+        double e = 0, n = 0;
+        geo_to_anchor_local_meters(lat, lon, m.anchor_lat_deg, m.anchor_lon_deg, e, n);
+        return sample_r16f_bilinear(view.r16f_texels, m.width_px, m.height_px, e, n, m.width_meters, m.height_meters);
+    }
+    void stale() {
+        SDF_CHECK(tv_fog_sdf_session_current_view(session, &view) != TV_FOG_SDF_OK);
+        SDF_CHECK(!view.r16f_texels && !view.byte_len && !view.meta.generation_id);
+        SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(session, u, 52.515, 13.36, nullptr, nullptr, 0,
+                                                       &dirty, &view) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
+        SDF_CHECK(!view.r16f_texels && !view.byte_len && !dirty.width && !dirty.height);
+    }
+    void blocked() {
+        stale();
+        SDF_CHECK(tv_fog_sdf_build_viewport_r16f(session, u, &vp, &view) != TV_FOG_SDF_OK);
+        SDF_CHECK(!view.r16f_texels && !view.byte_len);
+    }
+};
+
+void test_exact_source_and_revisions() {
+    constexpr double lat[] = {52.51508920292357, 52.51448295590478, 52.51405991863972,
+                              52.51424312472285, 52.51484937092331, 52.51527241185902,
+                              52.51491907108047, 52.51431283657749, 52.51388973586927,
+                              52.51407286599282, 52.51467909967563, 52.51510220405511};
+    constexpr double lon[] = {13.35945825128220, 13.35914221011266, 13.35990009377903,
+                              13.36097402243775, 13.36129008113128, 13.36053219364226,
+                              13.36817566533097, 13.36785953617043, 13.36861738562826,
+                              13.36969136806272, 13.37000751474456, 13.36924966147083};
+    const tv_fog_union_cell_t a{1, 0, 0, 52.51466616819253, 13.36021614066510};
+    const tv_fog_union_cell_t b{2, 0, 0, 52.51449597290576, 13.36893352050336};
+    const tv_fog_privacy_circle_t za{a.lat_deg, a.lon_deg, 500}, zb{b.lat_deg, b.lon_deg, 500};
+    const tv_fog_amphitheater_query_t q{{52.50, 52.53, 13.34, 13.38, 16, TV_FOG_UNION_LOD_RES10, 1}, 68, 96};
+    TestField f, clean;
+    tv_fog_union_view_t rings{};
+    tv_fog_amphitheater_view_t amph{};
+    auto reference = [&](int start, uint32_t count) {
+        TestField ref;
+        ref.exact(lat + start, lon + start, count);
+        ref.build();
+        f.build();
+        SDF_CHECK(f.bytes() == ref.bytes());
+    };
+    SDF_CHECK(tv_fog_union_set_cells(f.u, &a, 1) == TV_FOG_OK);
+    f.build();
+    const auto legacy = f.bytes();
+    f.exact(lat + 6, lon + 6, 1);
+    f.stale();
+    reference(6, 1);
+    SDF_CHECK(f.sample(a.lat_deg, a.lon_deg) > 0 && f.sample(b.lat_deg, b.lon_deg) < -45);
+    SDF_CHECK(tv_fog_union_build(f.u, &q.base, &rings) == TV_FOG_OK && rings.ring_count == 1);
+    SDF_CHECK(tv_fog_union_build_amphitheater(f.u, &q, &amph) == TV_FOG_OK && amph.base_mask.ring_count == 1);
+    reference(6, 1);
+    SDF_CHECK(tv_fog_union_set_cells(f.u, &a, 1) == TV_FOG_OK);
+    f.stale();
+    f.build();
+    SDF_CHECK(f.bytes() == legacy);
+    f.exact(lat, lon, 2);
+    reference(0, 2);
+    f.mask(&za, 1);
+    f.stale();
+    reference(6, 1);
+    f.mask(&zb, 1);
+    f.stale();
+    reference(0, 1);
+    f.mask(&za, 1);
+    f.mask(&zb, 1);
+    f.stale();
+    f.mask(nullptr, 0);
+    reference(0, 2);
+    f.exact(nullptr, nullptr, 0);
+    reference(0, 0);
+    f.mask(&za, 1);
+    f.exact(lat, lon, 2);
+    reference(6, 1);
+
+    std::vector<tv_fog_privacy_circle_t> limit(4096, {0, 0, 500});
+    limit.back() = za;
+    f.mask(limit.data(), limit.size());
+    f.stale();
+    reference(6, 1);
+    limit.push_back(zb);
+    SDF_CHECK(tv_fog_union_set_privacy_circles(f.u, limit.data(), limit.size()) == TV_FOG_ERR_INVALID_ARG);
+    f.blocked();
+    f.mask(&za, 1);
+    reference(6, 1);
+    f.exact(nullptr, nullptr, 0);
+    f.build();
+    const auto empty = f.bytes();
+    SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, a.lat_deg, a.lon_deg,
+        lat, lon, 6, &f.dirty, &f.view) == TV_FOG_SDF_NO_OP);
+    SDF_CHECK(f.bytes() == empty && !f.dirty.width);
+    SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, b.lat_deg, b.lon_deg,
+        nullptr, nullptr, 0, &f.dirty, &f.view) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
+    SDF_CHECK(f.bytes() == empty && !f.dirty.width);
+    SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, b.lat_deg, b.lon_deg,
+        lat + 6, lon + 6, 6, &f.dirty, &f.view) == TV_FOG_SDF_OK);
+    clean.exact(lat + 6, lon + 6, 1);
+    clean.build();
+    float max_band_error = 0;
+    for (size_t i = 0; i < empty.size(); ++i) {
+        const auto expected = decode_f16(clean.view.r16f_texels[i]);
+        const auto actual = decode_f16(f.view.r16f_texels[i]);
+        SDF_CHECK((actual < 0) == (expected < 0));
+        if (std::abs(expected) <= clean.view.meta.dissolve_width_meters) {
+            max_band_error = std::max(max_band_error, std::abs(actual - expected));
+        }
+    }
+    std::fprintf(stderr, "Exact patch vs full: %.5f m / texel %.5f m\n", max_band_error, clean.view.meta.meters_per_texel);
+    SDF_CHECK(max_band_error <= 0.25 * clean.view.meta.meters_per_texel);
+
+    const uint32_t bad_offsets[] = {0, 2};
+    SDF_CHECK(tv_fog_union_build_exact_polygons(f.u, lat, lon, bad_offsets, 1, nullptr, &rings) == TV_FOG_ERR_INVALID_ARG);
+    f.blocked();
+    SDF_CHECK(tv_fog_union_set_cells(f.u, &a, 1) == TV_FOG_OK);
+    f.mask(nullptr, 0);
+    f.blocked();
+    SDF_CHECK(tv_fog_union_build(f.u, &q.base, &rings) == TV_FOG_OK && rings.ring_count == 1);
+    f.exact(lat, lon, 1);
+    reference(0, 1);
+    SDF_CHECK(tv_fog_union_set_cells(f.u, nullptr, 1) == TV_FOG_ERR_INVALID_ARG);
+    f.exact(lat, lon, 2);
+    f.blocked();
+    SDF_CHECK(tv_fog_union_set_cells(f.u, nullptr, 0) == TV_FOG_OK);
+    reference(0, 0);
+    SDF_CHECK(tv_fog_union_set_privacy_circles(f.u, nullptr, 1) == TV_FOG_ERR_INVALID_ARG);
+    f.exact(lat, lon, 2);
+    f.blocked();
+    f.mask(&za, 1);
+    reference(6, 1);
+    const auto previous = f.bytes();
+    const auto generation = f.view.meta.generation_id;
+    SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, b.lat_deg, b.lon_deg,
+        lat, lon, 6, &f.dirty, &f.view) == TV_FOG_SDF_NO_OP);
+    SDF_CHECK(!f.dirty.width && !f.dirty.height && previous == f.bytes() && f.view.meta.generation_id == generation);
+    SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, clean.u, a.lat_deg, a.lon_deg,
+        lat, lon, 6, &f.dirty, &f.view) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
+    SDF_CHECK(!f.view.r16f_texels && !f.dirty.width);
+    f.build();
+    auto invalid = f.vp;
+    invalid.grid_size_px = 3;
+    SDF_CHECK(tv_fog_sdf_build_viewport_r16f(f.session, f.u, &invalid, &f.view) == TV_FOG_SDF_ERR_INVALID_ARG);
+    f.stale();
+    f.build();
+    tv_fog_union_destroy(f.u);
+    f.u = nullptr;
+    SDF_CHECK(tv_fog_sdf_session_current_view(f.session, &f.view) != TV_FOG_SDF_OK && !f.view.r16f_texels);
+}
+
 bool test_hex_pair_patch(tv_fog_union_t* u, tv_fog_sdf_session_t* session, double spacing, bool patch_first) {
     tv_fog_sdf_viewport_params_t vp{};
     vp.center_lat_deg = 52.515;
@@ -969,6 +1158,95 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     return true;
 }
 
+void test_world_copy_and_slab() {
+    TestField field;
+    field.vp.center_lat_deg = 0;
+    field.vp.center_lon_deg = 180.;
+    const double lats[] = {0.0003, 0.0006, 0.0003, -0.0003, -0.0006, -0.0003};
+    const double lons[] = {179.99948, 180., -179.99948, -179.99948, 180., 179.99948};
+    field.exact(lats, lons, 1);
+    field.build();
+    SDF_CHECK(field.sample(0, -180) < -45);
+    const tv_fog_privacy_circle_t mask{0., -179.9999, 500.};
+    field.mask(&mask, 1);
+    field.stale();
+    field.build();
+    SDF_CHECK(field.sample(0., 180.) > 0 && !field.view.meta.source_ring_count);
+    field.mask(nullptr, 0);
+    field.build();
+    SDF_CHECK(field.sample(0., 180.) < -45);
+    field.exact(nullptr, nullptr, 0);
+    tv_fog_volumetric_theme_t theme{};
+    tv_fog_volumetric_theme_init_default(TV_FOG_THEME_OBSIDIAN, &theme);
+    tv_fog_camera_frame_t cam{};
+    cam.pitch_rad = 55 * kDegToRad;
+    cam.fov_rad = kDefaultMapLibreFovRad;
+    cam.viewport_width_pt = 390;
+    cam.viewport_height_pt = 844;
+    cam.wind_time_seconds = 17.25;
+    double worst_ray = 0, worst_phase = 0;
+    for (double lat : {55., 69.}) {
+        for (double zoom : {16., 20.}) {
+            for (double bearing : {-90., 90.}) {
+                for (uint32_t supplied : {0u, 1u}) {
+                    tv_fog_sdf_grid_meta_t fixed{};
+                    for (double side : {1., -1., 1.}) {
+                        auto& vp = field.vp;
+                        vp.center_lat_deg = cam.center_lat_deg = lat;
+                        vp.center_lon_deg = cam.center_lon_deg = side * (180 - (zoom == 16 ? 0.001 : 0.00001));
+                        vp.bearing_rad = cam.bearing_rad = bearing * kDegToRad;
+                        vp.pitch_rad = cam.pitch_rad;
+                        vp.zoom = cam.zoom = zoom;
+                        vp.grid_size_px = 512;
+                        vp.has_near_clipped_proj = cam.has_near_clipped_proj = supplied;
+                        build_maplibre_near_clipped_proj(lat, cam.center_lon_deg, zoom, cam.pitch_rad, cam.bearing_rad,
+                            cam.fov_rad, cam.viewport_width_pt, cam.viewport_height_pt, cam.near_clipped_proj);
+                        std::memcpy(vp.near_clipped_proj, cam.near_clipped_proj, sizeof(vp.near_clipped_proj));
+                        field.build();
+                        if (!fixed.width_px) fixed = field.view.meta;
+                        for (const auto& m : {fixed, field.view.meta}) {
+                            tv_fog_volumetric_uniforms_t u{};
+                            SDF_CHECK(tv_fog_compute_volumetric_frame_uniforms(&m, &cam, &theme, &u) == TV_FOG_SDF_OK);
+                            auto hit = [&](int axis) {
+                                const auto ray = [&](int k) {
+                                    return double(u.ray_corner0_and_top_z[k]) + u.ray_step_x_and_dissolve[k] + u.ray_step_y_and_guard[k];
+                                };
+                                return u.cam_origin_and_base_z[axis] - ray(axis) * u.cam_origin_and_base_z[2] / ray(2);
+                            };
+                            const double east = hit(0);
+                            const double expected = std::remainder(cam.center_lon_deg - m.anchor_lon_deg, 360.) *
+                                kDegToRad * kEarthRadiusM * std::cos(m.anchor_lat_deg * kDegToRad);
+                            worst_ray = std::max(worst_ray, std::abs(east - expected));
+                            const double uv = east * u.sdf_scale_bias_meters[0] + u.sdf_scale_bias_meters[2];
+                            SDF_CHECK(uv > 0 && uv < 1);
+                            const double lon = 180. + std::remainder(cam.center_lon_deg - 180., 360.);
+                            for (int i = 0; i < 2; ++i) {
+                                const double period = (zoom == 20 ? 105. : 420.) * (i + 1);
+                                const double phase = i ? u.noise_phase1_and_relief[0] : u.noise_phase0_and_sigma[0];
+                                const double actual = east * u.noise_scale_and_cascade[i] + phase;
+                                const double target = (kEarthRadiusM * lon * kDegToRad + 3.2 * cam.wind_time_seconds) / period;
+                                worst_phase = std::max(worst_phase, std::abs(std::remainder(actual - target, 1.)));
+                            }
+                            SDF_CHECK(std::abs(east - expected) < (zoom == 20 ? 0.00005 : 0.001));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    SDF_CHECK(worst_phase < 1e-4);
+    cam.has_near_clipped_proj = 0;
+    cam.viewport_width_pt = 844;
+    cam.viewport_height_pt = 390;
+    cam.zoom = 24;
+    tv_fog_volumetric_uniforms_t u{};
+    SDF_CHECK(tv_fog_compute_volumetric_frame_uniforms(nullptr, &cam, &theme, &u) == TV_FOG_SDF_OK);
+    const auto top = u.ray_corner0_and_top_z[3];
+    SDF_CHECK(0 < u.cam_origin_and_base_z[3] && u.cam_origin_and_base_z[3] < top && top <= 0.72001 * u.cam_origin_and_base_z[2]);
+    std::printf("[PROOF] Dateline max ray error %.6f m, UV error %.8f, z24 top %.3f / camera %.3f m\n",
+                worst_ray, worst_phase, top, u.cam_origin_and_base_z[2]);
+}
+
 bool test_world_noise_phase_across_anchor_shifts() {
     tv_fog_volumetric_theme_t theme{};
     tv_fog_volumetric_theme_init_default(TV_FOG_THEME_OBSIDIAN, &theme);
@@ -1350,6 +1628,8 @@ bool test_multithreaded_tsan_session_isolation() {
 
 int main() {
     try {
+        test_exact_source_and_revisions();
+        test_world_copy_and_slab();
         if (!test_periodic_64_cubed_perlin_worley_lut()) {
             return EXIT_FAILURE;
         }

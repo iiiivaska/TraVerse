@@ -137,6 +137,8 @@ class FogUnionAndBatchH3JniJvmTest {
             TvFogStatus.ERR_INVALID_ARG,
             engine.setPrivacyCircles(listOf(NativeFogPrivacyCircle(55.75, 37.61, -10.0))),
         )
+        assertEquals(TvFogStatus.ERR_INVALID_ARG, engine.buildExactPolygons(DoubleArray(0), DoubleArray(0), IntArray(0), 0).status)
+        assertEquals(TvFogStatus.OK, engine.setPrivacyCircles(emptyList()))
         assertEquals(
             TvFogStatus.ERR_INVALID_ARG,
             engine.buildExactPolygons(
@@ -302,6 +304,13 @@ class FogUnionAndBatchH3JniJvmTest {
 
         val meta = longArrayOf(0L, 1L, 4L, 1L, TvFogUnionLod.RES10.code.toLong(), 420L)
         val payload = out.toByteArray()
+        for (invalid in listOf(null, ByteArray(12))) {
+            assertEquals(TvFogStatus.ERR_INVALID_ARG, JvmJniNativeBridge.decodeFogUnionPayload(meta, invalid).status)
+        }
+        for (index in 1..3) {
+            val mismatch = meta.copyOf().also { it[index]++ }
+            assertEquals(TvFogStatus.ERR_INVALID_ARG, JvmJniNativeBridge.decodeFogUnionPayload(mismatch, payload).status)
+        }
         val decoded = JvmJniNativeBridge.decodeFogUnionPayload(meta, payload)
         assertEquals(TvFogStatus.OK, decoded.status)
         assertEquals(mask, decoded.maskGeoJson)

@@ -201,4 +201,130 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
         XCTAssertTrue(orphanSdf.isClosed)
         orphanSdf.close()
     }
+
+    func testLiveExactMaskAndSourceTransitions() throws {
+        guard let path = Self.resolveUnifiedDylibPath() else { throw XCTSkip("Requires unified core") }
+        let bridge = try DlopenNativeCoreBridge(libraryPath: path)
+        defer { bridge.close() }
+        let u = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
+        let s = try bridge.makeFogSdfSession()
+        let ids = try [13.36, 13.369].map { try bridge.latLngToCell(lat: 52.515, lon: $0, resolution: 10) }
+        let cells = try bridge.batchResolveFogCells(ids)
+        let boundaries = try ids.map { id in
+            try XCTUnwrap(H3CellGeometry.cellToBoundary(id)).map { (lat: $0.latDeg, lon: $0.lonDeg) }
+        }
+        let a = cells[0], b = cells[1]
+        let zones = cells.map {
+            NativeFogPrivacyCircle(effectiveLatDeg: $0.centerLat, effectiveLonDeg: $0.centerLon, effectiveRadiusMeters: 500)
+        }
+        let vp = NativeFogSdfViewportParams(centerLatDeg: 52.515, centerLonDeg: 13.364, zoom: 16,
+            pitchRad: 0, viewportWidthPt: 390, viewportHeightPt: 844, gridSizePx: 256)
+        func build() throws -> NativeFogSdfBuildResult {
+            try s.buildViewportR16f(unionSession: u, viewport: vp)
+        }
+        func compare(_ visible: [Int], line: UInt = #line) throws {
+            let ref = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
+            let fresh = try bridge.makeFogSdfSession()
+            defer { fresh.close(); ref.close() }
+            _ = try ref.buildExactSharpHexPolygons(cellBoundaries: visible.map { boundaries[$0] })
+            let expected = try fresh.buildViewportR16f(unionSession: ref, viewport: vp)
+            let actual = try build()
+            XCTAssertTrue(actual.r16fData == expected.r16fData, line: line)
+            XCTAssertEqual(actual.meta.sourceRingCount, UInt32(visible.count), line: line)
+            XCTAssertEqual(try s.currentView(), actual, line: line)
+        }
+        func stale(line: UInt = #line) throws {
+            XCTAssertThrowsError(try s.currentView(), line: line)
+            let result = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: b.centerLat,
+                centerLonDeg: b.centerLon, vertexCoordsDeg: boundaries[1])
+            XCTAssertEqual(result.status, .needsFullRebuild, line: line)
+            XCTAssertNil(result.meta, line: line)
+            XCTAssertTrue(result.dirtySubRectR16fData.isEmpty, line: line)
+        }
+
+        try u.setCells([a])
+        let legacy = try build()
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: [boundaries[1]])
+        try stale()
+        try compare([1])
+        let q = NativeFogUnionQuery(minLat: 52.5, maxLat: 52.53, minLon: 13.34, maxLon: 13.39, zoom: 16)
+        XCTAssertEqual(try u.build(query: q).rings.count, 1)
+        XCTAssertEqual(try u.buildAmphitheater(query: .init(base: q)).baseMask.rings.count, 1)
+        try compare([1])
+        try u.setCells([a])
+        try stale()
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: boundaries)
+        try u.setPrivacyCircles([zones[0]])
+        try stale()
+        try compare([1])
+        try u.setPrivacyCircles([zones[1]])
+        try compare([0])
+        try u.setPrivacyCircles([])
+        try u.setPrivacyCircles([zones[1]])
+        try stale()
+        let masked = try u.buildExactSharpHexPolygons(cellBoundaries: boundaries)
+        XCTAssertEqual(masked.rings.count, 1)
+        try compare([0])
+        let before = try s.currentView()
+        let hidden = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat,
+            centerLonDeg: a.centerLon, vertexCoordsDeg: boundaries[1])
+        XCTAssertEqual(hidden.status, .noOp)
+        XCTAssertTrue(hidden.dirtySubRectR16fData.isEmpty)
+        XCTAssertEqual(try s.currentView(), before)
+        try u.setPrivacyCircles([])
+        try compare([0, 1])
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: [])
+        try compare([])
+        let empty = try s.currentView()
+        let emptyBytes = Array(empty.r16fData)
+        let patch = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat,
+            centerLonDeg: a.centerLon, vertexCoordsDeg: boundaries[0])
+        XCTAssertEqual(patch.status, .ok)
+        let patched = try s.currentView()
+        XCTAssertTrue(empty.r16fData.elementsEqual(emptyBytes))
+        XCTAssertEqual(patched.meta.generationId, empty.meta.generationId + 1)
+        XCTAssertNotEqual(patched.r16fData, empty.r16fData)
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: [boundaries[0]])
+        let full = try build()
+        for i in stride(from: 1, to: full.r16fData.count, by: 2) {
+            if (full.r16fData[i] ^ patched.r16fData[i]) & 0x80 != 0 { XCTFail("Patch sign mismatch"); break }
+        }
+        let away = NativeFogPrivacyCircle(effectiveLatDeg: 0, effectiveLonDeg: 0, effectiveRadiusMeters: 500)
+        let limit = Array(repeating: away, count: 4095) + [zones[0]]
+        try u.setPrivacyCircles(limit)
+        try compare([])
+        XCTAssertThrowsError(try u.setPrivacyCircles([away] + limit))
+        try stale()
+        XCTAssertThrowsError(try build())
+        try u.setCells([a])
+        XCTAssertThrowsError(try build())
+        try u.setPrivacyCircles([])
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        let invalidViewport = NativeFogSdfViewportParams(centerLatDeg: 0, centerLonDeg: 0, zoom: 16,
+            pitchRad: 0, viewportWidthPt: 390, viewportHeightPt: 844, nearClippedProjColMajor: [1])
+        XCTAssertThrowsError(try s.buildViewportR16f(unionSession: u, viewport: invalidViewport))
+        try stale()
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        XCTAssertThrowsError(try u.setPrivacyCircles([away, .init(effectiveLatDeg: 0, effectiveLonDeg: 0, effectiveRadiusMeters: .nan)]))
+        try stale()
+        XCTAssertThrowsError(try u.build(query: q))
+        XCTAssertThrowsError(try u.buildAmphitheater(query: .init(base: q)))
+        try u.setPrivacyCircles([])
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        XCTAssertThrowsError(try u.buildExactSharpHexPolygons(cellBoundaries: [[]]))
+        try stale()
+        try u.setCells([a])
+        XCTAssertThrowsError(try build())
+        XCTAssertEqual(try u.build(query: q).rings.count, 1)
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: boundaries)
+        try compare([0, 1])
+        XCTAssertThrowsError(try u.setCells([.init(cellId: 1, res7Parent: 0, res8Parent: 0, centerLat: .nan, centerLon: 0)]))
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: boundaries)
+        XCTAssertThrowsError(try build())
+        try u.setCells([])
+        try compare([])
+        u.close()
+        XCTAssertThrowsError(try s.currentView())
+    }
 }

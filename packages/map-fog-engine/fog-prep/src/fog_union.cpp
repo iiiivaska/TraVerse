@@ -1018,7 +1018,24 @@ struct tv_fog_union_t {
     uint32_t style{TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH};
     uint32_t max_facets{kDefaultMaxFacets};
     bool last_emit_geojson{false};
+    enum class SdfSource { Empty, Cells, Exact };
+    SdfSource sdf_source{SdfSource::Empty};
+    std::shared_ptr<traverse::fog::detail::UnionRevision> revision =
+        std::make_shared<traverse::fog::detail::UnionRevision>();
+    bool cells_ready{true};
+    bool exact_ready{true};
     bool has_exact_polygon_snapshot{false};
+    bool building_sdf{false};
+    std::vector<double> exact_lats, exact_lons;
+    std::vector<uint32_t> exact_offsets;
+    ViewportCullBounds exact_viewport{};
+
+    void invalidate_output() noexcept {
+        has_exact_polygon_snapshot = false;
+        out_facet_segments.clear();
+        facets_geojson.clear();
+        last_emit_geojson = false;
+    }
 
     // Reusable heap scratch arenas (zero large stack arrays, zero steady-state allocations).
     std::vector<GeoPt> active_points;
@@ -1661,6 +1678,17 @@ struct tv_fog_union_t {
         double max_unwrapped_lon,
         uint8_t kind
     ) {
+        // RFC 7946 cuts introduce artificial edges at 180 degrees. Only the GeoJSON path needs them.
+        if (building_sdf && (min_unwrapped_lon < -180.0 || max_unwrapped_lon > 180.0)) {
+            out_ring_starts.push_back(static_cast<uint32_t>(out_coords_lat_lon.size() / 2));
+            out_ring_counts.push_back(static_cast<uint32_t>(ring_geo.size()));
+            out_ring_kinds.push_back(kind);
+            for (const auto& p : ring_geo) {
+                out_coords_lat_lon.push_back(p.lat);
+                out_coords_lat_lon.push_back(p.lon);
+            }
+            return;
+        }
         emit_unwrapped_geo_ring_into(
             ring_geo,
             min_unwrapped_lon,
@@ -3429,21 +3457,20 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
     const tv_fog_union_cell_t* cells,
     size_t count
 ) {
-    if (handle == nullptr || (count > 0u && cells == nullptr)) {
-        return TV_FOG_ERR_INVALID_ARG;
-    }
+    if (handle == nullptr) return TV_FOG_ERR_INVALID_ARG;
+    ++handle->revision->geometry;
+    handle->invalidate_output();
+    handle->cells_ready = false;
+    handle->cells.clear();
+    handle->buckets.clear();
+    if (count > 0u && cells == nullptr) return TV_FOG_ERR_INVALID_ARG;
     try {
-        handle->cells.clear();
-        handle->buckets.clear();
-        handle->has_exact_polygon_snapshot = false;
-        if (count == 0u) {
-            return TV_FOG_OK;
-        }
         handle->cells.reserve(count);
         for (size_t i = 0u; i < count; ++i) {
             const auto& c = cells[i];
-            if (!std::isfinite(c.lat_deg) || !std::isfinite(c.lon_deg)) {
-                continue;
+            if (!std::isfinite(c.lat_deg) || !std::isfinite(c.lon_deg) ||
+                std::abs(c.lat_deg) > 90.0 || std::abs(c.lon_deg) > 180.0) {
+                return TV_FOG_ERR_INVALID_ARG;
             }
             const double lat = clamp_lat(c.lat_deg);
             const double lon = normalize_lon(c.lon_deg);
@@ -3456,9 +3483,6 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
                 lat,
                 lon
             });
-        }
-        if (handle->cells.empty()) {
-            return TV_FOG_OK;
         }
         std::sort(handle->cells.begin(), handle->cells.end(),
                   [](const IndexedCell& a, const IndexedCell& b) {
@@ -3479,11 +3503,12 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
             });
             i = j;
         }
+        handle->cells_ready = true;
+        handle->sdf_source = tv_fog_union_t::SdfSource::Cells;
         return TV_FOG_OK;
     } catch (...) {
         handle->cells.clear();
         handle->buckets.clear();
-        handle->has_exact_polygon_snapshot = false;
         return TV_FOG_ERR_OUT_OF_MEMORY;
     }
 }
@@ -3494,11 +3519,10 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
     size_t count
 ) {
     if (handle == nullptr) return TV_FOG_ERR_INVALID_ARG;
+    ++handle->revision->mask;
+    handle->invalidate_output();
     handle->privacy_ready = false;
-    handle->out_facet_segments.clear();
-    handle->facets_geojson.clear();
-    handle->last_emit_geojson = false;
-    if (count > 0u && circles == nullptr) return TV_FOG_ERR_INVALID_ARG;
+    if (count > 4096u || (count > 0u && circles == nullptr)) return TV_FOG_ERR_INVALID_ARG;
     try {
         handle->privacy_circles.clear();
         handle->privacy_circles.reserve(count);
@@ -3574,7 +3598,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
             (query->min_lon > query->max_lon)
         };
 
-        if (handle->privacy_ready && !handle->buckets.empty()) {
+        if (handle->privacy_ready && handle->cells_ready && !handle->buckets.empty()) {
             const double guard_m = kGuardBandMeters + params.radius_m * 1.5;
             handle->collect_active_points_for_query(*query, lod, guard_m);
             if (!handle->active_points.empty()) {
@@ -3656,6 +3680,8 @@ TV_FOG_API tv_fog_status_t tv_fog_union_get_facets(
     return TV_FOG_OK;
 }
 
+static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_view_t* out_view);
+
 TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
     tv_fog_union_t* handle,
     const double* vertex_lats_deg,
@@ -3665,10 +3691,14 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
     const tv_fog_viewport_bbox_t* viewport_opt,
     tv_fog_union_view_t* out_view
 ) {
-    if (handle == nullptr || out_view == nullptr) {
+    if (out_view) *out_view = tv_fog_union_view_t{};
+    if (handle == nullptr) return TV_FOG_ERR_INVALID_ARG;
+    ++handle->revision->geometry;
+    handle->invalidate_output();
+    handle->exact_ready = false;
+    if (out_view == nullptr || (cell_vertex_offsets && cell_vertex_offsets[0] != 0u)) {
         return TV_FOG_ERR_INVALID_ARG;
     }
-    *out_view = tv_fog_union_view_t{};
 
     if (cell_count > 0u &&
         (vertex_lats_deg == nullptr || vertex_lons_deg == nullptr || cell_vertex_offsets == nullptr)) {
@@ -3717,6 +3747,35 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
     }
 
     try {
+        handle->exact_viewport = vp_cull;
+        if (cell_count == 0u) {
+            handle->exact_lats.clear();
+            handle->exact_lons.clear();
+            handle->exact_offsets.assign(1u, 0u);
+        } else {
+            const size_t n = cell_vertex_offsets[cell_count];
+            handle->exact_lats.assign(vertex_lats_deg, vertex_lats_deg + n);
+            handle->exact_lons.assign(vertex_lons_deg, vertex_lons_deg + n);
+            handle->exact_offsets.assign(cell_vertex_offsets, cell_vertex_offsets + static_cast<size_t>(cell_count) + 1u);
+        }
+        const auto status = build_exact_rings(handle, out_view);
+        if (status == TV_FOG_OK) {
+            handle->exact_ready = true;
+            handle->sdf_source = tv_fog_union_t::SdfSource::Exact;
+        }
+        return status;
+    } catch (...) {
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
+
+static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_view_t* out_view) {
+    const auto& vertex_lats_deg = handle->exact_lats;
+    const auto& vertex_lons_deg = handle->exact_lons;
+    const auto& cell_vertex_offsets = handle->exact_offsets;
+    const auto cell_count = static_cast<uint32_t>(cell_vertex_offsets.size() - 1u);
+    const auto& vp_cull = handle->exact_viewport;
+    try {
         const auto t0 = std::chrono::steady_clock::now();
 
         handle->out_coords_lat_lon.clear();
@@ -3725,8 +3784,8 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
         handle->out_ring_kinds.clear();
         handle->out_facet_segments.clear();
         handle->facets_geojson.clear();
-        handle->last_emit_geojson = true;
-        handle->has_exact_polygon_snapshot = true;
+        handle->last_emit_geojson = !handle->building_sdf;
+        bool split_at_dateline = false;
 
         if (handle->privacy_ready && cell_count > 0u) {
             const size_t approx_edges = static_cast<size_t>(cell_count) * 6u + 32u;
@@ -3876,11 +3935,12 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
                     ? static_cast<uint8_t>(TV_FOG_RING_REVEALED_HOLE)
                     : static_cast<uint8_t>(TV_FOG_RING_ENCLOSED_FOG_ISLAND);
 
+                split_at_dateline |= min_lon_u < -180.0 || max_lon_u > 180.0;
                 handle->emit_unwrapped_geo_ring(handle->unwrapped_geo, min_lon_u, max_lon_u, kind);
             }
         }
 
-        handle->format_geojson();
+        if (!handle->building_sdf) handle->format_geojson();
         const auto t1 = std::chrono::steady_clock::now();
 
         out_view->coords_lat_lon =
@@ -3898,12 +3958,16 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
         out_view->build_time_us = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
         );
-        out_view->mask_geojson_utf8 = handle->mask_geojson.c_str();
-        out_view->mask_geojson_len = handle->mask_geojson.size();
-        out_view->frontier_geojson_utf8 = handle->frontier_geojson.c_str();
-        out_view->frontier_geojson_len = handle->frontier_geojson.size();
+        if (!handle->building_sdf) {
+            out_view->mask_geojson_utf8 = handle->mask_geojson.c_str();
+            out_view->mask_geojson_len = handle->mask_geojson.size();
+            out_view->frontier_geojson_utf8 = handle->frontier_geojson.c_str();
+            out_view->frontier_geojson_len = handle->frontier_geojson.size();
+        }
+        handle->has_exact_polygon_snapshot = handle->building_sdf || !split_at_dateline;
         return TV_FOG_OK;
     } catch (...) {
+        handle->invalidate_output();
         return TV_FOG_ERR_OUT_OF_MEMORY;
     }
 }
@@ -3977,7 +4041,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
             (base.min_lon > base.max_lon)
         };
 
-        if (handle->privacy_ready && !handle->buckets.empty()) {
+        if (handle->privacy_ready && handle->cells_ready && !handle->buckets.empty()) {
             const double guard_m = kGuardBandMeters + (params.radius_m + b2_m) * 1.5;
             handle->collect_active_points_for_query(base, lod, guard_m);
             if (!handle->active_points.empty()) {
@@ -4046,15 +4110,31 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
 
 namespace traverse::fog::detail {
 
+std::shared_ptr<const UnionRevision> union_revision(const tv_fog_union_t* handle) noexcept {
+    if (!handle || !handle->privacy_ready || !handle->cells_ready || !handle->exact_ready) return {};
+    return handle->revision;
+}
+
+bool union_uses_exact_cells(const tv_fog_union_t* handle) noexcept {
+    return handle->sdf_source == tv_fog_union_t::SdfSource::Exact;
+}
+
 bool union_is_privacy_excluded(
     const tv_fog_union_t* handle,
     double lat_deg,
-    double lon_deg
+    double lon_deg,
+    const double* vertex_lats,
+    const double* vertex_lons,
+    uint32_t vertex_count
 ) noexcept {
-    if (handle == nullptr || !std::isfinite(lat_deg) || !std::isfinite(lon_deg)) {
-        return false;
+    if (handle->is_privacy_excluded(clamp_lat(lat_deg), normalize_lon(lon_deg))) return true;
+    if (vertex_count == 0u || handle->privacy_circles.empty()) return false;
+    GeoPt poly[16];
+    const double lon0 = normalize_lon(vertex_lons[0]);
+    for (uint32_t i = 0; i < vertex_count; ++i) {
+        poly[i] = {clamp_lat(vertex_lats[i]), lon0 + wrap_lon_delta(normalize_lon(vertex_lons[i]) - lon0)};
     }
-    return handle->is_privacy_excluded(clamp_lat(lat_deg), normalize_lon(lon_deg));
+    return handle->is_privacy_excluded(poly, vertex_count);
 }
 
 tv_fog_status_t union_build_sharp_rings_for_sdf(
@@ -4080,7 +4160,20 @@ tv_fog_status_t union_build_sharp_rings_for_sdf(
         return TV_FOG_ERR_INVALID_ARG;
     }
 
-    if (handle->buckets.empty() && handle->has_exact_polygon_snapshot) {
+    struct RestoreMode {
+        tv_fog_union_t* handle;
+        uint32_t style;
+        ~RestoreMode() {
+            handle->building_sdf = false;
+            handle->style = style;
+        }
+    } restore{handle, handle->style};
+    handle->building_sdf = true;
+    if (union_uses_exact_cells(handle)) {
+        if (!handle->has_exact_polygon_snapshot) {
+            const auto status = build_exact_rings(handle, out_view);
+            if (status != TV_FOG_OK) return status;
+        }
         const uint32_t lod = handle->resolve_lod(query->zoom, query->lod_override);
         out_view->coords_lat_lon =
             handle->out_coords_lat_lon.empty() ? nullptr : handle->out_coords_lat_lon.data();
@@ -4120,11 +4213,9 @@ tv_fog_status_t union_build_sharp_rings_for_sdf(
 
             if (!handle->active_points.empty()) {
                 // INVARIANT: Always extract exact 120-deg sharp-hex M_0 rings (CHAIKIN = 0) and skip facets.
-                const uint32_t prev_style = handle->style;
                 const ViewportCullBounds empty_facet_vp{91.0, -91.0, 0.0, 0.0, false};
                 handle->style = static_cast<uint32_t>(TV_FOG_UNION_STYLE_SHARP_HEX);
                 handle->cluster_and_extract(params, lod, empty_facet_vp);
-                handle->style = prev_style;
             }
         }
 

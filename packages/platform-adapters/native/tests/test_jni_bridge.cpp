@@ -158,6 +158,7 @@ struct MockJniState {
     int active_utf_pins = 0;
     bool exception_pending = false;
     bool inject_exception_on_set_region = false;
+    bool fail_short_copy = false;
     std::string last_exception_class;
     std::string last_exception_msg;
 
@@ -387,7 +388,7 @@ void mock_SetIntArrayRegion(JNIEnv* env, jintArray arr, jsize start, jsize len, 
 
 void mock_SetShortArrayRegion(JNIEnv* env, jshortArray arr, jsize start, jsize len, const jshort* buf) {
     auto* s = MockJniState::from(env);
-    if (s->inject_exception_on_set_region) {
+    if (s->inject_exception_on_set_region || s->fail_short_copy) {
         s->exception_pending = true;
         s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
         return;
@@ -2278,6 +2279,56 @@ int run_jni_tests() {
         CHECK(exc_sdf == nullptr && jni.exception_pending, "SetShortArrayRegion exception must clean local ref");
         jni.inject_exception_on_set_region = false;
         jni.clear_exception();
+
+        auto check_unpublished = [&] {
+            auto result = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                env, nullptr, s_h, u_h, 52.512, 13.368, nullptr, nullptr,
+                reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm));
+            return !result && !jni.exception_pending && out_lm->longs[0] != TV_FOG_SDF_OK &&
+                   out_lm->longs[1] == 0 && out_lm->longs[9] == 0;
+        };
+        auto rebuild = [&] {
+            return Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR16fNative(
+                env, nullptr, s_h, u_h, reinterpret_cast<jdoubleArray>(vp_sc), nullptr,
+                reinterpret_cast<jintArray>(vp_io), nullptr,
+                reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm));
+        };
+        CHECK(check_unpublished(), "Rejected update left a patchable JNI view");
+        auto restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI grid recovery");
+        jni.release_ref(restored);
+        jni.fail_short_copy = true;
+        CHECK(!rebuild() && jni.exception_pending, "grid copy rejected after metadata");
+        jni.clear_exception();
+        jni.fail_short_copy = false;
+        CHECK(check_unpublished(), "partial grid publication allowed a patch");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI grid copy recovery");
+        jni.release_ref(restored);
+        jni.fail_short_copy = true;
+        CHECK(!Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                  env, nullptr, s_h, u_h, 52.512, 13.368, nullptr, nullptr,
+                  reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm)) &&
+              jni.exception_pending, "dirty rect copy rejected after native mutation");
+        jni.clear_exception();
+        jni.fail_short_copy = false;
+        CHECK(check_unpublished(), "missing dirty rect allowed a subsequent patch");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI patch copy recovery");
+        jni.release_ref(restored);
+        priv->doubles.push_back(1.0);
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                  env, nullptr, u_h, reinterpret_cast<jdoubleArray>(priv)) == TV_FOG_ERR_INVALID_ARG &&
+                  jni.exception_pending, "incomplete JNI zone rejected");
+        jni.clear_exception();
+        CHECK(check_unpublished(), "Rejected update left a patchable JNI view");
+        CHECK(!rebuild() && out_lm->longs[0] != TV_FOG_SDF_OK, "incomplete mask blocks JNI rebuild");
+        priv->doubles.clear();
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                  env, nullptr, u_h, reinterpret_cast<jdoubleArray>(priv)) == TV_FOG_OK, "explicit JNI reset");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI mask recovery");
+        jni.release_ref(restored);
 
         // Frame uniforms + canonical C11 defaultTheme JNI query: Murmansk 69N z20 landscape [P0-9] + SDK Trap #3 degree rejection
         MockObj* cam_sc = jni.alloc(MockObjKind::DoubleArray);

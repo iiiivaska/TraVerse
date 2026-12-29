@@ -67,7 +67,7 @@ typedef struct tv_fog_sdf_grid_meta_t {
 } tv_fog_sdf_grid_meta_t;
 
 typedef struct tv_fog_sdf_view_t {
-    /* INVARIANT: R16F buffer is owned by tv_fog_sdf_session_t and invalidated on next build/patch/destroy. */
+    /* Borrow until the next build, successful patch, union input replacement or destruction of either handle. */
     const uint16_t* r16f_texels;
     size_t byte_len;
     tv_fog_sdf_grid_meta_t meta;
@@ -199,7 +199,8 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
     tv_fog_sdf_view_t* out_view
 );
 
-/* INVARIANT: Enforces ADR-003 Privacy Zone NO_OP, RES10 LOD check, and <= 192-texel dynamic patch diameter. */
+/* Updates the session only. On contact, overlap, missing exact vertices or stale inputs, rebuild from
+ * the complete updated source. A masked patch on a current grid is NO_OP and has no dirty rectangle. */
 TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
     tv_fog_sdf_session_t* session,
     const tv_fog_union_t* union_handle,

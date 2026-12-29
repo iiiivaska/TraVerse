@@ -1506,25 +1506,52 @@ class NativeVolumetricFogSdfSession(
     val isClosed: Boolean
         get() = lock.withLock { handle <= 0L }
 
-    val currentMeta: NativeFogSdfGridMeta?
-        get() = lock.withLock { activeMeta }
+    private var source: NativeFogUnionEngine? = null
+    private var sourceRevision = 0L
 
-    fun currentGridSnapshot(): ShortArray = lock.withLock { activeTexels.copyOf() }
+    private fun discard() {
+        source = null
+        activeMeta = null
+        activeTexels = ShortArray(0)
+    }
+
+    fun currentView(): NativeFogSdfBuildResult? = lock.withLock {
+        source?.withSdfSource { _, revision ->
+            if (revision == sourceRevision) {
+                NativeFogSdfBuildResult(TvFogSdfStatus.OK, activeTexels.copyOf(), activeMeta)
+            } else null
+        }
+    }
+
+    val currentMeta: NativeFogSdfGridMeta?
+        get() = lock.withLock {
+            source?.withSdfSource { _, revision -> activeMeta.takeIf { revision == sourceRevision } }
+        }
+
+    fun currentGridSnapshot(): ShortArray = currentView()?.r16fTexels ?: ShortArray(0)
 
     fun buildViewportR16f(
         unionEngine: NativeFogUnionEngine,
         viewport: NativeFogSdfViewportParams,
     ): NativeFogSdfBuildResult = lock.withLock {
-        val sdfH = handle
-        if (sdfH <= 0L) return@withLock NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
-        val res = unionEngine.withLiveHandle { unionH ->
-            bridge.buildViewportR16f(sdfH, unionH, viewport)
-        } ?: return@withLock NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
-        if (res.status == TvFogSdfStatus.OK && res.meta != null) {
-            activeTexels = res.r16fTexels
-            activeMeta = res.meta
-        }
-        res
+        discard()
+        val invalid = NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+        if (handle <= 0L) return@withLock invalid
+        unionEngine.withSdfSource { unionH, revision ->
+            val res = bridge.buildViewportR16f(handle, unionH, viewport)
+            if (res.status != TvFogSdfStatus.OK) return@withSdfSource NativeFogSdfBuildResult(res.status)
+            val meta = res.meta ?: return@withSdfSource invalid
+            if (meta.widthPx !in 1..1024 || meta.heightPx != meta.widthPx ||
+                meta.generationId <= 0L || res.r16fTexels.size != meta.widthPx * meta.heightPx ||
+                (viewport.gridSizePx != 0 && meta.widthPx != viewport.gridSizePx) ||
+                (viewport.lodOverride != TvFogUnionLod.AUTO && meta.resolvedLod != viewport.lodOverride)
+            ) return@withSdfSource invalid
+            activeTexels = res.r16fTexels.copyOf()
+            activeMeta = meta
+            sourceRevision = revision
+            source = unionEngine
+            res
+        } ?: invalid
     }
 
     fun patchUnlockedHexR16f(
@@ -1534,45 +1561,55 @@ class NativeVolumetricFogSdfSession(
         vertexLatsDeg: DoubleArray? = null,
         vertexLonsDeg: DoubleArray? = null,
     ): NativeFogSdfPatchResult = lock.withLock {
-        val sdfH = handle
-        if (sdfH <= 0L) return@withLock NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
-        val res = unionEngine.withLiveHandle { unionH ->
-            bridge.patchUnlockedHexR16f(
-                sdfHandle = sdfH,
-                unionHandle = unionH,
-                centerLatDeg = centerLatDeg,
-                centerLonDeg = centerLonDeg,
-                vertexLatsDeg = vertexLatsDeg,
-                vertexLonsDeg = vertexLonsDeg,
-            )
-        } ?: return@withLock NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
-        if (res.status == TvFogSdfStatus.OK && res.meta != null) {
-            activeMeta = res.meta
-            val w = res.meta.widthPx
-            val rect = res.dirtyRect
-            if (activeTexels.size == w * res.meta.heightPx &&
-                rect.width > 0 && rect.height > 0 &&
-                res.dirtySubRectTexels.size == rect.width * rect.height
-            ) {
-                for (row in 0 until rect.height) {
-                    res.dirtySubRectTexels.copyInto(
-                        destination = activeTexels,
-                        destinationOffset = (rect.y0 + row) * w + rect.x0,
-                        startIndex = row * rect.width,
-                        endIndex = (row + 1) * rect.width,
-                    )
-                }
+        val rebuild = NativeFogSdfPatchResult(status = TvFogSdfStatus.NEEDS_FULL_REBUILD)
+        if (handle <= 0L) return@withLock NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+        if (source !== unionEngine) return@withLock rebuild
+        val old = activeMeta ?: return@withLock rebuild
+        unionEngine.withSdfSource { unionH, revision ->
+            if (revision != sourceRevision) return@withSdfSource rebuild
+            val res = try {
+                bridge.patchUnlockedHexR16f(handle, unionH, centerLatDeg, centerLonDeg, vertexLatsDeg, vertexLonsDeg)
+            } catch (failure: Throwable) {
+                discard()
+                throw failure
             }
-        }
-        res
+            if (res.status != TvFogSdfStatus.OK) {
+                if (res.meta != old || res.dirtySubRectTexels.isNotEmpty() || res.dirtyRect != NativeFogSdfDirtyRect()) {
+                    discard()
+                    return@withSdfSource NativeFogSdfPatchResult(status = res.status)
+                }
+                return@withSdfSource res
+            }
+            val rect = res.dirtyRect
+            val w = old.widthPx
+            val limit = NativeVolumetricFogSdfBridge.MAX_PATCH_DIAMETER_TEXELS
+            if (res.meta != old.copy(generationId = old.generationId + 1) ||
+                old.resolvedLod != TvFogUnionLod.RES10 ||
+                rect.width !in 1..limit || rect.height !in 1..limit ||
+                rect.x0 !in 0..(w - rect.width) || rect.y0 !in 0..(old.heightPx - rect.height) ||
+                res.dirtySubRectTexels.size != rect.width * rect.height
+            ) {
+                discard()
+                return@withSdfSource rebuild
+            }
+            for (row in 0 until rect.height) {
+                res.dirtySubRectTexels.copyInto(
+                    destination = activeTexels,
+                    destinationOffset = (rect.y0 + row) * w + rect.x0,
+                    startIndex = row * rect.width,
+                    endIndex = (row + 1) * rect.width,
+                )
+            }
+            activeMeta = res.meta
+            res
+        } ?: rebuild
     }
 
     override fun close() {
         val toDestroy = lock.withLock {
             val h = handle
             handle = 0L
-            activeTexels = ShortArray(0)
-            activeMeta = null
+            discard()
             h
         }
         if (toDestroy > 0L) {

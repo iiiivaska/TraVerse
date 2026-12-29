@@ -772,6 +772,11 @@ internal final class FogUnionHandleBox: @unchecked Sendable {
     let lock = NSLock()
     var rawHandle: OpaquePointer?
     var style: NativeFogUnionStyle
+    var revision: UInt64 = 0
+    var cellsReady = true
+    var exactReady = true
+    var maskReady = true
+    var sdfReady: Bool { cellsReady && exactReady && maskReady }
 
     init(id: UInt64, rawHandle: OpaquePointer, style: NativeFogUnionStyle) {
         self.id = id
@@ -838,9 +843,7 @@ public final class NativeFogUnionSession: @unchecked Sendable {
     ) throws -> NativeFogUnionResult {
         try bridge.fogUnionSessionBuildExactPolygons(
             box: box,
-            vertexLatsDeg: vertexLatsDeg,
-            vertexLonsDeg: vertexLonsDeg,
-            cellVertexOffsets: cellVertexOffsets,
+            buffers: { (vertexLatsDeg, vertexLonsDeg, cellVertexOffsets) },
             viewport: viewport,
             emitGeoJson: emitGeoJson
         )
@@ -851,11 +854,9 @@ public final class NativeFogUnionSession: @unchecked Sendable {
         viewport: NativeFogViewportBBox? = nil,
         emitGeoJson: Bool = true
     ) throws -> NativeFogUnionResult {
-        let flattened = try DlopenNativeCoreBridge.flattenCellBoundaries(cellBoundaries)
-        return try buildExactSharpHexPolygons(
-            vertexLatsDeg: flattened.lats,
-            vertexLonsDeg: flattened.lons,
-            cellVertexOffsets: flattened.offsets,
+        try bridge.fogUnionSessionBuildExactPolygons(
+            box: box,
+            buffers: { try DlopenNativeCoreBridge.flattenCellBoundaries(cellBoundaries) },
             viewport: viewport,
             emitGeoJson: emitGeoJson
         )
@@ -1228,6 +1229,8 @@ public struct NativeFogVolumetricUniforms: Equatable, Sendable, CustomStringConv
 }
 
 internal final class FogSdfHandleBox: @unchecked Sendable {
+    weak var source: FogUnionHandleBox?
+    var sourceRevision: UInt64 = 0
     let id: UInt64
     let lock = NSLock()
     var rawHandle: OpaquePointer?
@@ -2976,13 +2979,18 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
 
     internal func fogUnionSessionSetCells(box: FogUnionHandleBox, cells: [FogCellResolved]) throws {
-        guard cells.count <= 2_000_000 else {
-            throw NativeCoreBridgeError.nativeStatus(1)
-        }
         typealias SetCellsFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, Int) -> Int32
         // LP64 tv_fog_union_cell_t = 40 bytes [cell_id, res7_parent, res8_parent, lat_deg, lon_deg]
         let cellStride = 40
         try withLibrary { lib in
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            box.revision &+= 1
+            box.cellsReady = false
+            guard cells.count <= 2_000_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
             let fn = try symbol(lib, "tv_fog_union_set_cells", as: SetCellsFn.self)
             let rawBuf: UnsafeMutableRawBufferPointer?
             if cells.isEmpty {
@@ -3004,23 +3012,24 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
             defer { rawBuf?.deallocate() }
 
+            try check(fn(raw, rawBuf?.baseAddress, cells.count))
+            box.cellsReady = true
+        }
+    }
+
+    internal func fogUnionSessionSetPrivacyCircles(box: FogUnionHandleBox, circles: [NativeFogPrivacyCircle]) throws {
+        typealias SetCirclesFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, Int) -> Int32
+        // LP64 tv_fog_privacy_circle_t = 24 bytes [effective_lat_deg, effective_lon_deg, effective_radius_m]
+        let circleStride = 24
+        try withLibrary { lib in
             box.lock.lock()
             defer { box.lock.unlock() }
             guard let raw = box.rawHandle else {
                 throw NativeCoreBridgeError.bridgeClosed
             }
-            try check(fn(raw, rawBuf?.baseAddress, cells.count))
-        }
-    }
-
-    internal func fogUnionSessionSetPrivacyCircles(box: FogUnionHandleBox, circles: [NativeFogPrivacyCircle]) throws {
-        guard circles.count <= 4_096 else {
-            throw NativeCoreBridgeError.nativeStatus(1)
-        }
-        typealias SetCirclesFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, Int) -> Int32
-        // LP64 tv_fog_privacy_circle_t = 24 bytes [effective_lat_deg, effective_lon_deg, effective_radius_m]
-        let circleStride = 24
-        try withLibrary { lib in
+            box.revision &+= 1
+            box.maskReady = false
+            guard circles.count <= 4_096 else { throw NativeCoreBridgeError.nativeStatus(1) }
             let fn = try symbol(lib, "tv_fog_union_set_privacy_circles", as: SetCirclesFn.self)
             let rawBuf: UnsafeMutableRawBufferPointer?
             if circles.isEmpty {
@@ -3047,12 +3056,8 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
             defer { rawBuf?.deallocate() }
 
-            box.lock.lock()
-            defer { box.lock.unlock() }
-            guard let raw = box.rawHandle else {
-                throw NativeCoreBridgeError.bridgeClosed
-            }
             try check(fn(raw, rawBuf?.baseAddress, circles.count))
+            box.maskReady = true
         }
     }
 
@@ -3092,6 +3097,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             guard let raw = box.rawHandle else {
                 throw NativeCoreBridgeError.bridgeClosed
             }
+            guard box.cellsReady && box.maskReady else { throw NativeCoreBridgeError.nativeStatus(1) }
             try check(buildFn(raw, queryRaw.baseAddress, viewRaw.baseAddress))
             try check(facetsFn(raw, facetsRaw.baseAddress))
             return Self.unpackFogUnionResult(viewRaw: viewRaw, facetsRaw: facetsRaw, emitGeoJson: query.emitGeoJson)
@@ -3149,6 +3155,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             guard let raw = box.rawHandle else {
                 throw NativeCoreBridgeError.bridgeClosed
             }
+            guard box.cellsReady && box.maskReady else { throw NativeCoreBridgeError.nativeStatus(1) }
             try check(buildFn(raw, queryRaw.baseAddress, viewRaw.baseAddress))
             try check(facetsFn(raw, facetsRaw.baseAddress))
             return Self.unpackAmphitheaterResult(
@@ -3161,23 +3168,10 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
 
     internal func fogUnionSessionBuildExactPolygons(
         box: FogUnionHandleBox,
-        vertexLatsDeg: [Double],
-        vertexLonsDeg: [Double],
-        cellVertexOffsets: [UInt32],
+        buffers: () throws -> ([Double], [Double], [UInt32]),
         viewport: NativeFogViewportBBox?,
         emitGeoJson: Bool
     ) throws -> NativeFogUnionResult {
-        let cellCount = try Self.validateCsrPolygonBuffers(
-            vertexLatsDeg: vertexLatsDeg,
-            vertexLonsDeg: vertexLonsDeg,
-            cellVertexOffsets: cellVertexOffsets
-        )
-        if let viewport {
-            guard viewport.minLat.isFinite, viewport.maxLat.isFinite,
-                  viewport.minLon.isFinite, viewport.maxLon.isFinite else {
-                throw NativeCoreBridgeError.nativeStatus(1)
-            }
-        }
         typealias BuildExactFn = @convention(c) (
             OpaquePointer?,
             UnsafePointer<Double>?,
@@ -3190,6 +3184,26 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         typealias GetFacetsFn = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?) -> Int32
 
         return try withLibrary { lib in
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            box.revision &+= 1
+            box.exactReady = false
+            guard box.maskReady else { throw NativeCoreBridgeError.nativeStatus(1) }
+            let (vertexLatsDeg, vertexLonsDeg, cellVertexOffsets) = try buffers()
+            let cellCount = try Self.validateCsrPolygonBuffers(
+                vertexLatsDeg: vertexLatsDeg,
+                vertexLonsDeg: vertexLonsDeg,
+                cellVertexOffsets: cellVertexOffsets
+            )
+            if let viewport {
+                guard viewport.minLat.isFinite, viewport.maxLat.isFinite,
+                      viewport.minLon.isFinite, viewport.maxLon.isFinite else {
+                    throw NativeCoreBridgeError.nativeStatus(1)
+                }
+            }
             let buildExactFn = try symbol(lib, "tv_fog_union_build_exact_polygons", as: BuildExactFn.self)
             let facetsFn = try symbol(lib, "tv_fog_union_get_facets", as: GetFacetsFn.self)
 
@@ -3214,11 +3228,6 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             defer { facetsRaw.deallocate() }
             if let base = facetsRaw.baseAddress { memset(base, 0, 32) }
 
-            box.lock.lock()
-            defer { box.lock.unlock() }
-            guard let raw = box.rawHandle else {
-                throw NativeCoreBridgeError.bridgeClosed
-            }
             let status = vertexLatsDeg.withUnsafeBufferPointer { latBuf in
                 vertexLonsDeg.withUnsafeBufferPointer { lonBuf in
                     cellVertexOffsets.withUnsafeBufferPointer { offBuf in
@@ -3236,6 +3245,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
             try check(status)
             try check(facetsFn(raw, facetsRaw.baseAddress))
+            box.exactReady = true
             return Self.unpackFogUnionResult(viewRaw: viewRaw, facetsRaw: facetsRaw, emitGeoJson: emitGeoJson)
         }
     }
@@ -3825,15 +3835,30 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         )
     }
 
+    private static func checkedFogSdfMeta(
+        _ viewRaw: UnsafeMutableRawBufferPointer
+    ) throws -> NativeFogSdfGridMeta {
+        let meta = unpackFogSdfGridMeta(raw: viewRaw, baseOffset: 16)
+        let lod = viewRaw.load(fromByteOffset: 112, as: UInt32.self)
+        guard (64...1024).contains(meta.widthPx), meta.widthPx.nonzeroBitCount == 1,
+              meta.heightPx == meta.widthPx, meta.generationId > 0,
+              (1...3).contains(lod), meta.anchorLatDeg.isFinite, meta.anchorLonDeg.isFinite,
+              meta.metersPerTexel.isFinite, meta.metersPerTexel > 0,
+              viewRaw.load(fromByteOffset: 8, as: Int.self) == Int(meta.widthPx * meta.heightPx) * 2 else {
+            throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+        }
+        return meta
+    }
+
     private static func unpackFogSdfView(
         viewRaw: UnsafeMutableRawBufferPointer
-    ) -> NativeFogSdfBuildResult {
-        let texPtr = viewRaw.load(fromByteOffset: 0, as: UnsafeRawPointer?.self)
+    ) throws -> NativeFogSdfBuildResult {
+        let meta = try checkedFogSdfMeta(viewRaw)
+        guard let texPtr = viewRaw.load(fromByteOffset: 0, as: UnsafeRawPointer?.self) else {
+            throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+        }
         let byteLen = viewRaw.load(fromByteOffset: 8, as: Int.self)
-        let meta = unpackFogSdfGridMeta(raw: viewRaw, baseOffset: 16)
-        let r16fData = (texPtr != nil && byteLen > 0)
-            ? Data(bytes: texPtr!, count: byteLen)
-            : Data()
+        let r16fData = Data(bytes: texPtr, count: byteLen)
         return NativeFogSdfBuildResult(r16fData: r16fData, meta: meta)
     }
 
@@ -3850,8 +3875,14 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             guard let raw = box.rawHandle else {
                 throw NativeCoreBridgeError.bridgeClosed
             }
+            guard let source = box.source else { throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.needsFullRebuild.rawValue) }
+            source.lock.lock()
+            defer { source.lock.unlock() }
+            guard source.rawHandle != nil, source.sdfReady, source.revision == box.sourceRevision else {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.needsFullRebuild.rawValue)
+            }
             try check(fn(raw, viewRaw.baseAddress))
-            return Self.unpackFogSdfView(viewRaw: viewRaw)
+            return try Self.unpackFogSdfView(viewRaw: viewRaw)
         }
     }
 
@@ -3860,9 +3891,6 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         unionBox: FogUnionHandleBox,
         viewport: NativeFogSdfViewportParams
     ) throws -> NativeFogSdfBuildResult {
-        if let proj = viewport.nearClippedProjColMajor, proj.count < 16 {
-            throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
-        }
         typealias BuildFn = @convention(c) (
             OpaquePointer?,
             OpaquePointer?,
@@ -3871,6 +3899,20 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         ) -> Int32
 
         return try withLibrary { lib in
+            // INVARIANT: Canonical lock hierarchy is rwLock -> FogSdfHandleBox.lock -> FogUnionHandleBox.lock.
+            sdfBox.lock.lock()
+            defer { sdfBox.lock.unlock() }
+            sdfBox.source = nil
+            unionBox.lock.lock()
+            defer { unionBox.lock.unlock() }
+
+            guard let sdfRaw = sdfBox.rawHandle, let unionRaw = unionBox.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            guard unionBox.sdfReady else { throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue) }
+            if let proj = viewport.nearClippedProjColMajor, proj.count < 16 {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+            }
             let buildFn = try symbol(lib, "tv_fog_sdf_build_viewport_r16f", as: BuildFn.self)
 
             let vpRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 248, alignment: 8)
@@ -3908,17 +3950,11 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             defer { viewRaw.deallocate() }
             if let base = viewRaw.baseAddress { memset(base, 0, 136) }
 
-            // INVARIANT: Canonical lock hierarchy is rwLock -> FogSdfHandleBox.lock -> FogUnionHandleBox.lock.
-            sdfBox.lock.lock()
-            defer { sdfBox.lock.unlock() }
-            unionBox.lock.lock()
-            defer { unionBox.lock.unlock() }
-
-            guard let sdfRaw = sdfBox.rawHandle, let unionRaw = unionBox.rawHandle else {
-                throw NativeCoreBridgeError.bridgeClosed
-            }
             try check(buildFn(sdfRaw, unionRaw, vpRaw.baseAddress, viewRaw.baseAddress))
-            return Self.unpackFogSdfView(viewRaw: viewRaw)
+            let result = try Self.unpackFogSdfView(viewRaw: viewRaw)
+            sdfBox.source = unionBox
+            sdfBox.sourceRevision = unionBox.revision
+            return result
         }
     }
 
@@ -3971,6 +4007,9 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 throw NativeCoreBridgeError.bridgeClosed
             }
 
+            guard sdfBox.source === unionBox, unionBox.sdfReady, sdfBox.sourceRevision == unionBox.revision else {
+                return NativeFogSdfPatchResult(status: .needsFullRebuild)
+            }
             let vCount = UInt32(vLats.count)
             let code = vLats.withUnsafeBufferPointer { latBuf in
                 vLons.withUnsafeBufferPointer { lonBuf in
@@ -4000,10 +4039,18 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             let patchUs = dirtyRaw.load(fromByteOffset: 16, as: UInt64.self)
             let rect = NativeFogSdfDirtyRect(x0: x0, y0: y0, width: dw, height: dh, patchTimeUs: patchUs)
 
-            let texPtr = viewRaw.load(fromByteOffset: 0, as: UnsafePointer<UInt16>?.self)
-            let meta = Self.unpackFogSdfGridMeta(raw: viewRaw, baseOffset: 16)
+            guard let texPtr = viewRaw.load(fromByteOffset: 0, as: UnsafePointer<UInt16>?.self),
+                  let meta = try? Self.checkedFogSdfMeta(viewRaw) else {
+                sdfBox.source = nil
+                return NativeFogSdfPatchResult(status: .needsFullRebuild)
+            }
             var subRectData = Data()
-            if st == .ok, let texPtr, dw > 0, dh > 0, meta.widthPx > 0 {
+            if st == .ok {
+                guard (1...192).contains(dw), (1...192).contains(dh),
+                      dw <= meta.widthPx, dh <= meta.heightPx, x0 <= meta.widthPx - dw, y0 <= meta.heightPx - dh else {
+                    sdfBox.source = nil
+                    return NativeFogSdfPatchResult(status: .needsFullRebuild)
+                }
                 let rowBytes = Int(dw) * MemoryLayout<UInt16>.size
                 subRectData = Data(count: rowBytes * Int(dh))
                 subRectData.withUnsafeMutableBytes { dstRaw in
@@ -4020,7 +4067,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 status: st,
                 dirtyRect: rect,
                 dirtySubRectR16fData: subRectData,
-                meta: meta.widthPx > 0 ? meta : nil
+                meta: meta
             )
         }
     }
