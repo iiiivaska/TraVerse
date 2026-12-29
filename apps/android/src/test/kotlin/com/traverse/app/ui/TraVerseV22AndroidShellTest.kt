@@ -158,7 +158,7 @@ class TraVerseV22AndroidShellTest {
             assertEquals(expanded.size, resolved3.count)
             assertEquals(2, batchCalls.get(), "Delta unlock must perform only 1 delta batch JNI call")
 
-            // 4. NativeSharpHexFogSession emits raw GeoJSON directly in SHARP_HEX mode (CHAIKIN = 0)
+            // 4. NativeSharpHexFogSession emits amphitheater GeoJSON directly in SHARP_HEX mode (CHAIKIN = 0)
             val session = NativeSharpHexFogSession(
                 bridge = jni.fogUnion,
                 batchCellResolver = graph::resolveFogCellsBatch,
@@ -168,6 +168,9 @@ class TraVerseV22AndroidShellTest {
             val payload = session.buildForViewport(expanded, emptyList(), moscowVp)
             assertTrue(payload.maskGeoJson.contains("\"FeatureCollection\""))
             assertTrue(payload.maskGeoJson.contains("\"Polygon\""))
+            assertTrue(payload.collarMaskGeoJson.contains("\"FeatureCollection\""))
+            assertTrue(payload.macroMaskGeoJson.contains("\"FeatureCollection\""))
+            assertTrue(payload.upperMaskGeoJson.contains("\"FeatureCollection\""))
             assertTrue(payload.frontierGeoJson.contains("\"FeatureCollection\""))
             assertTrue(payload.ringCount > 0, "Expected non-zero sharp-hex rings")
 

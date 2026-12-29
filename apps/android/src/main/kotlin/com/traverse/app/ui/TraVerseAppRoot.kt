@@ -210,6 +210,7 @@ fun TraVerseAppRoot(
     debugInitialSavedRoutesSheet: Boolean = false,
     debugInitialLayersSheet: Boolean = false,
     debugInitialShowRelief: Boolean = false,
+    debugInitialShowFog: Boolean = true,
     debugInitialScrubFraction: Float? = null,
     debugInitialHudMapOverlay: Boolean = false,
     debugInitialSearchQuery: String? = null,
@@ -390,9 +391,14 @@ fun TraVerseAppRoot(
         }
     }
     var showMapLayersSheet by remember(debugInitialLayersSheet) { mutableStateOf(debugInitialLayersSheet) }
-    LaunchedEffect(debugInitialLayersSheet, debugInitialShowRelief, mapHost) {
-        if (debugInitialLayersSheet || debugInitialShowRelief) {
-            mapHost?.updateLayerVisibility { it.copy(showRelief = true) }
+    LaunchedEffect(debugInitialLayersSheet, debugInitialShowRelief, debugInitialShowFog, mapHost) {
+        if (debugInitialLayersSheet || debugInitialShowRelief || !debugInitialShowFog) {
+            mapHost?.updateLayerVisibility { current ->
+                current.copy(
+                    showRelief = if (debugInitialLayersSheet || debugInitialShowRelief) true else current.showRelief,
+                    showFog = debugInitialShowFog,
+                )
+            }
         }
     }
     val activeCameraCenter by (mapHost?.activeCameraCenter ?: emptyCameraCenterFlow).collectAsStateWithLifecycle()

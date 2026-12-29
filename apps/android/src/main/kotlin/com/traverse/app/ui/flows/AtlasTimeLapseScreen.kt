@@ -100,6 +100,7 @@ import com.traverse.designsystem.components.TvTactileScrubber
 import com.traverse.designsystem.components.TvToast
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
@@ -1054,6 +1055,7 @@ private fun AtlasTimeLapseLiveMapView(
             regionalPackBBox = packBBox,
             theme = theme,
             relief = false,
+            initialPitchDeg = if (reduceMotion) 0.0 else 32.0,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),
@@ -1106,7 +1108,10 @@ private fun AtlasTimeLapseLiveMapView(
     }
     var nativeFogGeoJson by remember(view) { mutableStateOf<FogGeoJsonPayload?>(null) }
     var unionGeometry by remember(view) { mutableStateOf(FogUnionGeometry.EMPTY) }
-    LaunchedEffect(nativeTimeLapseFogSession, visibleHexes, maskedPrivacyZones, fogViewportBounds) {
+    LaunchedEffect(nativeTimeLapseFogSession, visibleHexes, maskedPrivacyZones, fogViewportBounds, theme) {
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+        val insetMacroM = if (isSunlightHud) 0.0 else theme.mapFog.cloudAmphitheaterInsetMacroM.toDouble()
+        val insetUpperM = if (isSunlightHud) 0.0 else theme.mapFog.cloudAmphitheaterInsetUpperM.toDouble()
         withContext(Dispatchers.Default) {
             val hexIds = visibleHexes.map { it.hexId }
             if (nativeTimeLapseFogSession != null) {
@@ -1114,6 +1119,8 @@ private fun AtlasTimeLapseLiveMapView(
                     hexIds = hexIds,
                     maskedPrivacyZones = maskedPrivacyZones,
                     viewport = fogViewportBounds,
+                    insetMacroM = insetMacroM,
+                    insetUpperM = insetUpperM,
                 )
             } else {
                 val rev = SparseFogUnionBuilder.computeHexIdsRevision(hexIds)
@@ -1137,6 +1144,9 @@ private fun AtlasTimeLapseLiveMapView(
         val zeroGcPayload = nativeFogGeoJson
         if (zeroGcPayload != null) {
             loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(zeroGcPayload.maskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID)?.setGeoJson(zeroGcPayload.collarMaskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID)?.setGeoJson(zeroGcPayload.macroMaskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID)?.setGeoJson(zeroGcPayload.upperMaskGeoJson)
             loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(zeroGcPayload.facetsGeoJson)
             loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(zeroGcPayload.frontierGeoJson)
             return@LaunchedEffect
@@ -1149,6 +1159,10 @@ private fun AtlasTimeLapseLiveMapView(
             )
         }
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID)
+            ?.setGeoJson(org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList()))
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID)?.setGeoJson(maskFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(facetsFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(frontierFc)
     }

@@ -572,13 +572,14 @@ private const val HAS_ANY_NAME_FILTER = """["any",["has","name:ru"],["has","name
 private const val SURFACE_ROAD_GUARDS =
     """["!=",["get","brunnel"],"bridge"],["!=",["get","brunnel"],"tunnel"],["!=",["get","subclass"],"subway"],["!=",["get","indoor"],1],["==",["geometry-type"],"LineString"]"""
 
-internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String =
+internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean, initialPitchDeg: Double = 0.0): String =
     offlineStyle(
         overviewTiles = null,
         regionalTiles = tiles,
         regionalPackBBox = null,
         theme = theme,
         relief = relief,
+        initialPitchDeg = initialPitchDeg,
     )
 
 internal fun offlineStyle(
@@ -587,6 +588,7 @@ internal fun offlineStyle(
     regionalPackBBox: RegionPackCatalogBBox?,
     theme: TvTheme,
     relief: Boolean,
+    initialPitchDeg: Double = 0.0,
 ): String {
     val m = theme.mapFog
     val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
@@ -636,7 +638,6 @@ internal fun offlineStyle(
         val maxLat = regionalPackBBox.maxLat
         sources += """"regional-mask":{"type":"geojson","data":{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[$minLon,$minLat],[$maxLon,$minLat],[$maxLon,$maxLat],[$minLon,$maxLat],[$minLon,$minLat]]]}}}"""
     }
-    sources += """"${Cartography35Assets.SOURCE_DEM_TERRACES_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"manual-hex-polygons":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"manual-hex-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
@@ -644,7 +645,11 @@ internal fun offlineStyle(
     sources += """"${LiveMapHost.SOURCE_ELEVATION_SCRUB_CURSOR_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
-    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]}}]}}"""
+    val fullWorldFeatureJson = """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]}}]}"""
+    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}":{"type":"geojson","data":$fullWorldFeatureJson}"""
+    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID}":{"type":"geojson","data":$fullWorldFeatureJson}"""
+    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID}":{"type":"geojson","data":$fullWorldFeatureJson}"""
     sources += """"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
 
@@ -795,23 +800,11 @@ internal fun offlineStyle(
         )
     }
 
-    // Cartography 3.5 Tactile 3D Maquette Relief: strictly ABOVE parks/forest and strictly BELOW water/buildings/roads/fog.
-    // dem-hillshade-raster is inserted dynamically immediately below dem-terraces-3d once async pack DEM PNG is ready.
+    // DEM Relief v3: hillshade raster (inserted dynamically below dem-contours-line) + contours strictly ABOVE parks/forest and BELOW waterways/water.
     val reliefVisibility = if (reliefActive) "visible" else "none"
-    val terraceOpacityExpr = if (isSunlightHud) {
-        "0.0"
-    } else {
-        """["interpolate",["linear"],["zoom"],10.5,0.0,11.5,0.28,14.5,0.18,15.5,0.0]"""
-    }
-    val contourOpacityExpr = if (isSunlightHud) {
-        "0.0"
-    } else {
-        """["case",["==",["get","major"],1],0.52,0.28]"""
-    }
-    val contourLabelOpacity = if (isSunlightHud) "0.0" else "0.82"
-    layers += """{"id":"${Cartography35Assets.LAYER_DEM_TERRACES_ID}","type":"fill-extrusion","source":"${Cartography35Assets.SOURCE_DEM_TERRACES_ID}","minzoom":10.5,"maxzoom":15.6,"layout":{"visibility":"$reliefVisibility"},"paint":{"fill-extrusion-color":"${m.reliefTerraceHex}","fill-extrusion-base":["get","base_m"],"fill-extrusion-height":["get","height_m"],"fill-extrusion-vertical-gradient":true,"fill-extrusion-opacity":$terraceOpacityExpr}}"""
-    layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID}","type":"line","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":11,"layout":{"visibility":"$reliefVisibility","line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.contourHexRgb}","line-width":["case",["==",["get","major"],1],1.15,0.65],"line-opacity":$contourOpacityExpr}}"""
-    layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID}","type":"symbol","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":12.5,"filter":["==",["get","major"],1],"layout":{"visibility":"$reliefVisibility","symbol-placement":"line","symbol-spacing":340,"text-field":["concat",["to-string",["get","ele"]]," м"],"text-font":["Noto Sans Regular"],"text-size":10,"text-max-angle":25},"paint":{"text-color":"${m.contourHexRgb}","text-opacity":$contourLabelOpacity,"text-halo-color":"$labelHaloRgba","text-halo-width":1.4,"text-halo-blur":0.3}}"""
+    val contourOpacityExpr = Cartography35Assets.buildDemContourOpacityExpressionJson(theme)
+    val contourLabelOpacity = if (isSunlightHud) "0.0" else formatJsonFloat(Cartography35Assets.DEM_CONTOURS_LABEL_OPACITY)
+    layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID}","type":"line","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":${formatZoom(Cartography35Assets.DEM_CONTOURS_LINE_MIN_ZOOM)},"layout":{"visibility":"$reliefVisibility","line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.contourHexRgb}","line-width":["case",["==",["get","major"],1],${Cartography35Assets.DEM_CONTOURS_MAJOR_WIDTH},${Cartography35Assets.DEM_CONTOURS_MINOR_WIDTH}],"line-opacity":$contourOpacityExpr}}"""
 
     if (regionalTiles != null) {
         // 3-Layer Sunken Shoreline Water (water-fill -> water-shallow-rim -> water-inner-glow -> water-stroke)
@@ -1122,7 +1115,7 @@ internal fun offlineStyle(
         layers += """{"id":"${LiveMapHost.LAYER_LIVE_SESSION_TRACK_ID}","type":"line","source":"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.trackHex}","line-width":["interpolate",["linear"],["zoom"],10,4.5,15,6.0]}}"""
         layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-width":["interpolate",["linear"],["zoom"],12.2,${formatJsonFloat(m.hexFacetWidthMin)},16,${formatJsonFloat(m.hexFacetWidthMax)}],"line-opacity":$facetOpacityExpr}}"""
 
-        // Sculpted 3-Tier 3D Buildings standing cleanly ABOVE all surface roads, bridges, shadows, facets & Pass-1 cased routes.
+        // Sculpted 3-Tier 3D Buildings with monotonic 54m architectural maquette soft-cap (strictly below 58m cloud deck).
         val building3dColorExpr =
             """["step",["coalesce",["get","render_height"],6],"${m.buildingLowHex}",10,"${m.buildingMidHex}",26,"${m.buildingHighHex}"]"""
         val building3dOpacityMax = when {
@@ -1131,15 +1124,31 @@ internal fun offlineStyle(
             else -> "0.86"
         }
         val roundedCornerExpr = if (isSunlightHud) "0.0" else """["step",["zoom"],0.0,15.2,0.6]"""
+        val buildingMaxH = m.buildingMaxHeightM.toDouble()
+        val buildingBaseExpr = Cartography35Assets.buildBuildingSoftExtrusionExpressionJson(
+            propertyName = "render_min_height",
+            fallbackMeters = 0.0,
+            pitchDeg = initialPitchDeg,
+            maxHeightM = buildingMaxH,
+        )
+        val buildingHeightExpr = Cartography35Assets.buildBuildingSoftExtrusionExpressionJson(
+            propertyName = "render_height",
+            fallbackMeters = 6.0,
+            pitchDeg = initialPitchDeg,
+            maxHeightM = buildingMaxH,
+        )
         layers += layer(
             "buildings-3d",
             "fill-extrusion",
             "regional",
             "building",
-            """"fill-extrusion-color":$building3dColorExpr,"fill-extrusion-base":["coalesce",["get","render_min_height"],0],"fill-extrusion-height":["min",["coalesce",["get","render_height"],6],180],"fill-extrusion-vertical-gradient":true,"fill-extrusion-rounded-corner-distance":$roundedCornerExpr,"fill-extrusion-opacity":["interpolate",["linear"],["zoom"],14.2,0.0,15.2,$building3dOpacityMax]""",
+            """"fill-extrusion-color":$building3dColorExpr,"fill-extrusion-base":$buildingBaseExpr,"fill-extrusion-height":$buildingHeightExpr,"fill-extrusion-vertical-gradient":true,"fill-extrusion-rounded-corner-distance":$roundedCornerExpr,"fill-extrusion-opacity":["interpolate",["linear"],["zoom"],13.8,0.0,14.8,$building3dOpacityMax]""",
             filter = """"filter":["!=",["get","hide_3d"],true],""",
-            minZoom = rZoom(14.2),
+            minZoom = rZoom(Cartography35Assets.BUILDINGS_3D_MIN_ZOOM),
         )
+
+        // DEM Relief v3 elevation labels strictly ABOVE buildings-3d and below water/park/road labels for unobstructed legibility.
+        layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID}","type":"symbol","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":${formatZoom(Cartography35Assets.DEM_CONTOURS_LABEL_MIN_ZOOM)},"filter":["==",["get","major"],1],"layout":{"visibility":"$reliefVisibility","symbol-placement":"line","symbol-spacing":${Cartography35Assets.DEM_CONTOURS_LABEL_SPACING},"text-field":["concat",["to-string",["get","ele"]]," м"],"text-font":["Noto Sans Medium"],"text-size":${formatZoom(Cartography35Assets.DEM_CONTOURS_LABEL_SIZE)},"text-max-angle":25,"text-allow-overlap":false,"text-padding":${Cartography35Assets.DEM_CONTOURS_LABEL_PADDING}},"paint":{"text-color":"${m.contourHexRgb}","text-opacity":$contourLabelOpacity,"text-halo-color":"$labelHaloRgba","text-halo-width":${Cartography35Assets.DEM_CONTOURS_LABEL_HALO_WIDTH},"text-halo-blur":0.4}}"""
 
         // Anti-Slop 100% offline Cyrillic labels BELOW fog (water-matched halo on rivers, disciplined transit POIs)
         layers += layer(
@@ -1214,44 +1223,69 @@ internal fun offlineStyle(
         )
     }
 
-    // Cartography 3.5++ Tomographic 3-Deck 3D Cloud Canopy + Detached z=0m Ground Shadow (1 shared SOURCE_FOG_MASK_ID, 0 fill-translate).
+    // Cartography 3.5++ Stepped Amphitheater 3D Cloud Canopy (M_0 veil/frontier, M_collar = M_0 \ M_1, M_1 macro @ 58m, M_2 crown/micro @ 70/82m).
     val tuning = Cartography35Assets.resolveCloudTuning(theme)
     val fogOpacity = formatJsonFloat(TraVerseFogStylePolicy.fogOpacity(theme))
     val frontierStrokeOpacity = formatJsonFloat(TraVerseFogStylePolicy.frontierStrokeOpacity(theme))
     val use3DClouds = !isSunlightHud && tuning.parallaxLayers >= 2 && tuning.deckBaseHeightM > 0f
     val useCrownDeck = use3DClouds && tuning.parallaxLayers >= 3 && m.cloudCrownOpacity > 0f
-    val cloudMacroOpacity = if (isSunlightHud || m.fogCloudMacroAlpha <= 0f) {
-        "0.0"
-    } else {
-        formatJsonFloat(m.fogCloudMacroAlpha)
-    }
-    val cloudCrownOpacity = if (!useCrownDeck) {
-        "0.0"
-    } else {
-        formatJsonFloat(m.cloudCrownOpacity.coerceIn(0f, 1f))
-    }
-    val cloudMicroOpacityExpr = if (isSunlightHud || tuning.parallaxLayers < 2 || m.fogCloudWispAlpha <= 0f) {
-        "0.0"
-    } else {
-        """["interpolate",["linear"],["zoom"],8.5,0.0,10.0,${formatJsonFloat(m.fogCloudWispAlpha)}]"""
-    }
-    val macroZ13M = if (use3DClouds) tuning.deckBaseHeightM.toDouble() else 0.0
-    val crownZ13M = if (useCrownDeck) {
+    val cloudOpacities = Cartography35Assets.computeCloudDeckOpacities(
+        theme = theme,
+        pitchDeg = initialPitchDeg,
+        reliefActive = reliefActive,
+    )
+    val cloudCollarOpacity = formatJsonFloat(cloudOpacities.collarOpacity)
+    val cloudMacroOpacity = formatJsonFloat(cloudOpacities.macroOpacity)
+    val cloudCrownOpacity = formatJsonFloat(cloudOpacities.crownOpacity)
+    val cloudMicroOpacityExpr = Cartography35Assets.buildCloudMicroOpacityExpressionJson(cloudOpacities.microMaxOpacity)
+    val cloudVisibility = if (isSunlightHud || !use3DClouds) "none" else "visible"
+    val macro3dM = if (use3DClouds) tuning.deckBaseHeightM.toDouble() else 0.0
+    val crown3dM = if (useCrownDeck) {
         tuning.deckBaseHeightM.toDouble() + Cartography35Assets.CROWN_THICKNESS_FRACTION * tuning.deckThicknessM.toDouble()
     } else {
         0.0
     }
-    val microZ13M = if (use3DClouds) {
+    val micro3dM = if (use3DClouds) {
         tuning.deckBaseHeightM.toDouble() + tuning.deckThicknessM.toDouble()
     } else {
         0.0
     }
-    val macroHeightExpr = Cartography35Assets.buildExtrusionAltitudeExpressionJson(macroZ13M, 1.0)
-    val macroBaseExpr = Cartography35Assets.buildExtrusionAltitudeExpressionJson(macroZ13M, Cartography35Assets.ALTITUDE_BASE_RATIO)
-    val crownHeightExpr = Cartography35Assets.buildExtrusionAltitudeExpressionJson(crownZ13M, 1.0)
-    val crownBaseExpr = Cartography35Assets.buildExtrusionAltitudeExpressionJson(crownZ13M, Cartography35Assets.ALTITUDE_BASE_RATIO)
-    val microHeightExpr = Cartography35Assets.buildExtrusionAltitudeExpressionJson(microZ13M, 1.0)
-    val microBaseExpr = Cartography35Assets.buildExtrusionAltitudeExpressionJson(microZ13M, Cartography35Assets.ALTITUDE_BASE_RATIO)
+    val macroHeightExpr = Cartography35Assets.buildPitchCoupledCloudAltitudeExpressionJson(
+        Cartography35Assets.CLOUD_2D_FLOOR_MACRO_M,
+        macro3dM,
+        initialPitchDeg,
+        1.0,
+    )
+    val macroBaseExpr = Cartography35Assets.buildPitchCoupledCloudAltitudeExpressionJson(
+        Cartography35Assets.CLOUD_2D_FLOOR_MACRO_M,
+        macro3dM,
+        initialPitchDeg,
+        Cartography35Assets.ALTITUDE_BASE_RATIO,
+    )
+    val crownHeightExpr = Cartography35Assets.buildPitchCoupledCloudAltitudeExpressionJson(
+        Cartography35Assets.CLOUD_2D_FLOOR_CROWN_M,
+        crown3dM,
+        initialPitchDeg,
+        1.0,
+    )
+    val crownBaseExpr = Cartography35Assets.buildPitchCoupledCloudAltitudeExpressionJson(
+        Cartography35Assets.CLOUD_2D_FLOOR_CROWN_M,
+        crown3dM,
+        initialPitchDeg,
+        Cartography35Assets.ALTITUDE_BASE_RATIO,
+    )
+    val microHeightExpr = Cartography35Assets.buildPitchCoupledCloudAltitudeExpressionJson(
+        Cartography35Assets.CLOUD_2D_FLOOR_MICRO_M,
+        micro3dM,
+        initialPitchDeg,
+        1.0,
+    )
+    val microBaseExpr = Cartography35Assets.buildPitchCoupledCloudAltitudeExpressionJson(
+        Cartography35Assets.CLOUD_2D_FLOOR_MICRO_M,
+        micro3dM,
+        initialPitchDeg,
+        Cartography35Assets.ALTITUDE_BASE_RATIO,
+    )
     val mistOuterOpacity = if (isSunlightHud || m.fogCloudRimAlpha <= 0f) "0.0" else formatJsonFloat(m.fogCloudRimAlpha)
     val frontierBloomOpacity = if (isSunlightHud || m.fogFrontierBloomAlpha <= 0f) "0.0" else formatJsonFloat(m.fogFrontierBloomAlpha)
     if (regionalTiles == null) {
@@ -1262,17 +1296,20 @@ internal fun offlineStyle(
         layers += """{"id":"${LiveMapHost.LAYER_LIVE_SESSION_TRACK_CASING_ID}","type":"line","source":"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.routeCasingHex}","line-width":["interpolate",["linear"],["zoom"],10,8.5,15,11.5],"line-opacity":$routeCasingOpacity}}"""
         layers += """{"id":"${LiveMapHost.LAYER_LIVE_SESSION_TRACK_ID}","type":"line","source":"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.trackHex}","line-width":["interpolate",["linear"],["zoom"],10,4.5,15,6.0]}}"""
         layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-width":["interpolate",["linear"],["zoom"],12.2,${formatJsonFloat(m.hexFacetWidthMin)},16,${formatJsonFloat(m.hexFacetWidthMax)}],"line-opacity":$facetOpacityExpr}}"""
+        layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LABEL_ID}","type":"symbol","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":${formatZoom(Cartography35Assets.DEM_CONTOURS_LABEL_MIN_ZOOM)},"filter":["==",["get","major"],1],"layout":{"visibility":"$reliefVisibility","symbol-placement":"line","symbol-spacing":${Cartography35Assets.DEM_CONTOURS_LABEL_SPACING},"text-field":["concat",["to-string",["get","ele"]]," м"],"text-font":["Noto Sans Medium"],"text-size":${formatZoom(Cartography35Assets.DEM_CONTOURS_LABEL_SIZE)},"text-max-angle":25,"text-allow-overlap":false,"text-padding":${Cartography35Assets.DEM_CONTOURS_LABEL_PADDING}},"paint":{"text-color":"${m.contourHexRgb}","text-opacity":$contourLabelOpacity,"text-halo-color":"$labelHaloRgba","text-halo-width":${Cartography35Assets.DEM_CONTOURS_LABEL_HALO_WIDTH},"text-halo-blur":0.4}}"""
     }
-    // Plane 0 (z = 0 m): Ground veil + detached 135-deg SE cloud cast shadow pattern in non-Sunlight 3D; flat fill-color in Sunlight HUD.
+    // Plane 0 (z = 0 m, M_0): Ground veil + detached 135-deg SE cloud cast shadow pattern in non-Sunlight 3D; flat fill-color in Sunlight HUD.
     if (use3DClouds) {
         layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-pattern":"${Cartography35Assets.IMAGE_FOG_GROUND_SHADOW_704}","fill-opacity":1.0}}"""
     } else {
         layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-color":"${m.fogHexRgb}","fill-opacity":$fogOpacity}}"""
     }
-    // Plane 1..3: Thin-cap 3D fill-extrusion decks (base = 0.996 * height collapses sidewalls to 0 GPU fragments, 0 fill-translate).
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID}","type":"fill-extrusion","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-extrusion-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512}","fill-extrusion-height":$macroHeightExpr,"fill-extrusion-base":$macroBaseExpr,"fill-extrusion-vertical-gradient":false,"fill-extrusion-opacity":$cloudMacroOpacity}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID}","type":"fill-extrusion","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-extrusion-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_CROWN_704}","fill-extrusion-height":$crownHeightExpr,"fill-extrusion-base":$crownBaseExpr,"fill-extrusion-vertical-gradient":false,"fill-extrusion-opacity":$cloudCrownOpacity}}"""
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID}","type":"fill-extrusion","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-extrusion-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256}","fill-extrusion-height":$microHeightExpr,"fill-extrusion-base":$microBaseExpr,"fill-extrusion-vertical-gradient":false,"fill-extrusion-opacity":$cloudMicroOpacityExpr}}"""
+    // Seamless M_collar = M_0 \ M_1 (z = 0 m): 100% macroOpacity in 2D (0 bald moat), fades smoothly to 25% valley mist at 3D pitch.
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_COLLAR_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID}","layout":{"visibility":"$cloudVisibility"},"paint":{"fill-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512}","fill-opacity":$cloudCollarOpacity}}"""
+    // Plane 1..3: Thin-cap pitch-coupled 3D fill-extrusion decks strictly above 54m buildings (M_1 @ 58m, M_2 @ 70/82m).
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID}","type":"fill-extrusion","source":"${SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID}","layout":{"visibility":"$cloudVisibility"},"paint":{"fill-extrusion-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MACRO_512}","fill-extrusion-height":$macroHeightExpr,"fill-extrusion-base":$macroBaseExpr,"fill-extrusion-vertical-gradient":false,"fill-extrusion-opacity":$cloudMacroOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID}","type":"fill-extrusion","source":"${SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID}","layout":{"visibility":"$cloudVisibility"},"paint":{"fill-extrusion-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_CROWN_704}","fill-extrusion-height":$crownHeightExpr,"fill-extrusion-base":$crownBaseExpr,"fill-extrusion-vertical-gradient":false,"fill-extrusion-opacity":$cloudCrownOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID}","type":"fill-extrusion","source":"${SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID}","layout":{"visibility":"$cloudVisibility"},"paint":{"fill-extrusion-pattern":"${Cartography35Assets.IMAGE_FOG_CLOUD_MICRO_256}","fill-extrusion-height":$microHeightExpr,"fill-extrusion-base":$microBaseExpr,"fill-extrusion-vertical-gradient":false,"fill-extrusion-opacity":$cloudMicroOpacityExpr}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.fogCloudRimHex}","line-width":["interpolate",["linear"],["zoom"],10,8.0,15,16.0],"line-blur":["interpolate",["linear"],["zoom"],10,6.0,15,12.0],"line-offset":["interpolate",["linear"],["zoom"],10,3.0,15,6.0],"line-opacity":$mistOuterOpacity}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.fogFrontierBloomHex}","line-width":["interpolate",["linear"],["zoom"],10,2.0,12,2.8,14,3.6,15,4.4,17,5.2],"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierBloomOpacity}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":["interpolate",["linear"],["zoom"],10,${formatJsonFloat(m.frontierWidthZ10)},12,${formatJsonFloat(m.frontierWidthZ12)},14,${formatJsonFloat(m.frontierWidthZ14)},15,${formatJsonFloat(m.frontierWidthZ15)},17,${formatJsonFloat(m.frontierWidthZ17)}]}}"""
@@ -1588,11 +1625,28 @@ internal fun TraVerseLiveMapLibreHost(
     val latestIsActiveRideBackdrop by rememberUpdatedState(isActiveRideBackdrop)
     val latestBackdropForCamera by rememberUpdatedState(backdrop)
     val latestIsPrivacyCenterLocked by rememberUpdatedState(isPrivacyCenterLocked)
+    val latestStyleForCamera by rememberUpdatedState(style)
+    val latestThemeForCamera by rememberUpdatedState(theme)
+    val latestReliefForCamera by rememberUpdatedState(relief)
+    var lastQuantizedPitchDeg by remember(view) { mutableIntStateOf(-1) }
     val emitViewportSnapshot = remember(host) {
         { activeMap: MapLibreMap ->
             val b = activeMap.projection.visibleRegion.latLngBounds
             val target = activeMap.cameraPosition.target
             currentTiltDeg = activeMap.cameraPosition.tilt.toFloat()
+            val quantized = Cartography35Assets.quantizePitchDeg(activeMap.cameraPosition.tilt)
+            if (quantized != lastQuantizedPitchDeg) {
+                lastQuantizedPitchDeg = quantized
+                latestStyleForCamera?.let { loadedStyle ->
+                    Cartography35Assets.syncPitchCoupled3DElevation(
+                        style = loadedStyle,
+                        pitchDeg = quantized.toDouble(),
+                        theme = latestThemeForCamera,
+                        reliefActive = latestReliefForCamera,
+                        animateOpacityTransition = false,
+                    )
+                }
+            }
             val shouldUpdateCenter = latestBackdropForCamera != AtlasBackdropStyle.PRIVACY_ZONE_EDIT ||
                 LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
                     backdrop = latestBackdropForCamera,
@@ -1619,9 +1673,23 @@ internal fun TraVerseLiveMapLibreHost(
             active?.let { emitViewportSnapshot(it) }
         }
         val moveListener = MapLibreMap.OnCameraMoveListener {
-            active?.cameraPosition?.tilt?.toFloat()?.let { tilt ->
+            active?.cameraPosition?.tilt?.let { rawTilt ->
+                val tilt = rawTilt.toFloat()
                 if (kotlin.math.abs(tilt - currentTiltDeg) >= 0.25f) {
                     currentTiltDeg = tilt
+                }
+                val quantized = Cartography35Assets.quantizePitchDeg(rawTilt)
+                if (quantized != lastQuantizedPitchDeg) {
+                    lastQuantizedPitchDeg = quantized
+                    latestStyleForCamera?.let { loadedStyle ->
+                        Cartography35Assets.syncPitchCoupled3DElevation(
+                            style = loadedStyle,
+                            pitchDeg = quantized.toDouble(),
+                            theme = latestThemeForCamera,
+                            reliefActive = latestReliefForCamera,
+                            animateOpacityTransition = false,
+                        )
+                    }
                 }
             }
             if (LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
@@ -1704,12 +1772,16 @@ internal fun TraVerseLiveMapLibreHost(
         val active = map ?: return@LaunchedEffect
         style = null
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
+        val initialPitch = active.cameraPosition.tilt
+            .takeIf { it.isFinite() && it >= 0.0 }
+            ?: currentTiltDeg.toDouble()
         val styleJson = offlineStyle(
             overviewTiles = overviewTilesFile,
             regionalTiles = tilesFile,
             regionalPackBBox = packBBox,
             theme = theme,
             relief = false,
+            initialPitchDeg = initialPitch,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),
@@ -1753,7 +1825,28 @@ internal fun TraVerseLiveMapLibreHost(
             )
         }
         style = loaded
+        lastQuantizedPitchDeg = Cartography35Assets.quantizePitchDeg(active.cameraPosition.tilt)
+        Cartography35Assets.syncPitchCoupled3DElevation(
+            style = loaded,
+            pitchDeg = lastQuantizedPitchDeg.toDouble(),
+            theme = theme,
+            reliefActive = relief,
+            animateOpacityTransition = false,
+        )
         emitViewportSnapshot(active)
+    }
+
+    LaunchedEffect(style, theme, relief) {
+        val loaded = style ?: return@LaunchedEffect
+        val quantized = Cartography35Assets.quantizePitchDeg(map?.cameraPosition?.tilt ?: currentTiltDeg.toDouble())
+        lastQuantizedPitchDeg = quantized
+        Cartography35Assets.syncPitchCoupled3DElevation(
+            style = loaded,
+            pitchDeg = quantized.toDouble(),
+            theme = theme,
+            reliefActive = relief,
+            animateOpacityTransition = true,
+        )
     }
 
     LaunchedEffect(style, relief, installedPackDir, theme) {
@@ -1764,7 +1857,7 @@ internal fun TraVerseLiveMapLibreHost(
                 style = loaded,
                 assets = null,
                 showRelief = false,
-                isSunlightHud = isSunlightHud,
+                theme = theme,
             )
             return@LaunchedEffect
         }
@@ -1781,7 +1874,7 @@ internal fun TraVerseLiveMapLibreHost(
             style = loaded,
             assets = assets,
             showRelief = true,
-            isSunlightHud = false,
+            theme = theme,
         )
     }
 
@@ -1901,16 +1994,19 @@ internal fun TraVerseLiveMapLibreHost(
         if (snap.animateCamera) active.animateCamera(update, 260) else active.moveCamera(update)
     }
 
-    LaunchedEffect(style, atlas.isFogOverlayVisible, atlas.fogDisplayMode, layerVisibility) {
+    LaunchedEffect(style, atlas.isFogOverlayVisible, atlas.fogDisplayMode, layerVisibility, theme) {
         val loaded = style ?: return@LaunchedEffect
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
         val fogVisible = layerVisibility.showFog &&
             atlas.isFogOverlayVisible &&
             atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
         val fogVisProp = PropertyFactory.visibility(if (fogVisible) "visible" else "none")
+        val cloudVisProp = PropertyFactory.visibility(if (fogVisible && !isSunlightHud) "visible" else "none")
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(fogVisProp)
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(fogVisProp)
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)?.setProperties(fogVisProp)
-        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_COLLAR_ID)?.setProperties(cloudVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MACRO_ID)?.setProperties(cloudVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_CROWN_ID)?.setProperties(cloudVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_CLOUD_MICRO_ID)?.setProperties(cloudVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_MIST_OUTER_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_HEX_FACETS_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(fogVisProp)
@@ -2346,7 +2442,7 @@ internal fun TraVerseLiveMapLibreHost(
             else -> FogViewportBounds.DEFAULT_WORLD
         }
     }
-    LaunchedEffect(host, nativeFogSession, atlas.territory, liveSessionHexCount, previewLine, backdrop, fogViewportBounds) {
+    LaunchedEffect(host, nativeFogSession, atlas.territory, liveSessionHexCount, previewLine, backdrop, fogViewportBounds, theme) {
         if (activeRide.isRideActive && liveSessionHexCount > 1) {
             val elapsed = System.currentTimeMillis() - lastLiveFogRebuildMs
             val waitMs = LiveMapHost.LIVE_FOG_THROTTLE_MS - elapsed
@@ -2354,6 +2450,9 @@ internal fun TraVerseLiveMapLibreHost(
                 delay(waitMs)
             }
         }
+        val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
+        val insetMacroM = if (isSunlightHud) 0.0 else theme.mapFog.cloudAmphitheaterInsetMacroM.toDouble()
+        val insetUpperM = if (isSunlightHud) 0.0 else theme.mapFog.cloudAmphitheaterInsetUpperM.toDouble()
         withContext(Dispatchers.Default) {
             val ids = if (LiveMapOverlayPolicy.shouldRenderExploredCells(backdrop)) {
                 atlas.territory.unlockedHexes.mapTo(LinkedHashSet()) { it.id }.apply {
@@ -2385,6 +2484,8 @@ internal fun TraVerseLiveMapLibreHost(
                     hexIds = ids,
                     maskedPrivacyZones = emptyList(),
                     viewport = fogViewportBounds,
+                    insetMacroM = insetMacroM,
+                    insetUpperM = insetUpperM,
                 )
             } else {
                 val revision = SparseFogUnionBuilder.computeHexIdsRevision(ids)
@@ -2411,8 +2512,11 @@ internal fun TraVerseLiveMapLibreHost(
         val loaded = style ?: return@LaunchedEffect
         val zeroGcPayload = nativeFogGeoJson
         if (zeroGcPayload != null) {
-            // INVARIANT: Zero-GC path feeds C++20 GeoJSON strings straight into GeoJsonSource (0 Point/Gson allocations).
+            // INVARIANT: Zero-GC path feeds C++20 amphitheater GeoJSON strings straight into GeoJsonSource (0 Point/Gson allocations).
             loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(zeroGcPayload.maskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID)?.setGeoJson(zeroGcPayload.collarMaskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID)?.setGeoJson(zeroGcPayload.macroMaskGeoJson)
+            loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID)?.setGeoJson(zeroGcPayload.upperMaskGeoJson)
             loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(zeroGcPayload.facetsGeoJson)
             loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(zeroGcPayload.frontierGeoJson)
             return@LaunchedEffect
@@ -2425,6 +2529,10 @@ internal fun TraVerseLiveMapLibreHost(
             )
         }
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_COLLAR_ID)
+            ?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MACRO_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_UPPER_ID)?.setGeoJson(maskFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_HEX_FACETS_ID)?.setGeoJson(facetsFc)
         loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(frontierFc)
     }
