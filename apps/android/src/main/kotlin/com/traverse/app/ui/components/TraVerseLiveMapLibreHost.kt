@@ -2443,9 +2443,7 @@ internal fun TraVerseLiveMapLibreHost(
             val regionName = latestRegionName
             dragDebounceJob = tapScope.launch {
                 if (!immediate) delay(LiveMapCameraPolicy.WAYPOINT_DRAG_DEBOUNCE_MS)
-                withContext(Dispatchers.IO) {
-                    runCatching { graph.ensureRoutingOpenForPack() }
-                }
+                // RegionPackRouting mounts from all waypoints under its compute lock.
                 graph.atlasMapViewModel.onIntent(
                     AtlasMapIntent.MoveExactWaypoint(
                         id = pinId,

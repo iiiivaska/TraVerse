@@ -91,6 +91,42 @@ class RegionPackRoutingTest {
     }
 
     @Test
+    fun repeatedMovesInNonPreferredPackReuseGraphUntilVersionOrRegionChanges() = runTest {
+        val root = createTempDirectory("routing-moves").toFile()
+        fun install(id: String, lon: Int, epoch: String) {
+            val dir = File(root, id).apply { mkdirs() }
+            File(dir, "routing.tar").writeText(epoch)
+            File(dir, "manifest.json").writeText(
+                """{"graph_epoch_id":"$epoch","bbox":{"min_lon":$lon,"max_lon":${lon + 1},"min_lat":0,"max_lat":1}}""",
+            )
+        }
+        try {
+            install("west", 0, "v1")
+            install("east", 2, "v1")
+            val actor = PausingActor().apply { resume.complete(Unit) }
+            val routing = RegionPackRouting(
+                packDirectoryProvider = { File(root, "west") },
+                cache = File(root, "cache"),
+                adapter = actor,
+                regionPacksRootProvider = { root },
+                multiAssembler = { paths, epochs, _ -> File(paths.single()).parentFile!!.name + epochs.single() },
+            )
+            repeat(8) { i ->
+                val moved = listOf(east.first(), GeoCoordinate(0.5 + i * 0.01, 2.9))
+                routing.computeRouteWithPreferences(moved, BikeValhallaProfile.CITY, RoutingPreferences.DEFAULT, 0)
+            }
+            assertEquals(listOf("open:eastv1") + List(8) { "preferences:eastv1:CITY:0" }, actor.events)
+            install("east", 2, "v2")
+            routing.computeRoute(east)
+            routing.computeRoute(west)
+            assertEquals(listOf("open:eastv2", "basic:eastv2", "open:westv1", "basic:westv1"), actor.events.takeLast(4))
+            routing.close()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun concurrentAtlasAndHudKeepTheirOwnGraphAcrossAllPortMethods() = runTest {
         withInstalledPacks { routing, actor ->
             val atlas = async(start = CoroutineStart.UNDISPATCHED) {
