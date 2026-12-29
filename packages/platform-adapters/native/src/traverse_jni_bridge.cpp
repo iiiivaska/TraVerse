@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include "tv_fog_core.h"
+#include "tv_fog_volumetric_sdf.h"
 #include "tv_gazetteer.h"
 #include "tv_rec_core.h"
 #include "tv_rec_mobile.h"
@@ -430,6 +431,10 @@ void destroy_fog_union_raw(tv_fog_union_t* u) noexcept {
     tv_fog_union_destroy(u);
 }
 
+void destroy_fog_sdf_session_raw(tv_fog_sdf_session_t* s) noexcept {
+    tv_fog_sdf_session_destroy(s);
+}
+
 void destroy_world_router_raw(tv_world_tile_router_t* r) noexcept {
     tv_world_tile_router_destroy(r);
 }
@@ -452,6 +457,36 @@ HandleRegistry<tv_fog_prep_t, destroy_fog_raw>& fog_registry() {
 HandleRegistry<tv_fog_union_t, destroy_fog_union_raw>& fog_union_registry() {
     static HandleRegistry<tv_fog_union_t, destroy_fog_union_raw> instance;
     return instance;
+}
+
+HandleRegistry<tv_fog_sdf_session_t, destroy_fog_sdf_session_raw>& fog_sdf_registry() {
+    static HandleRegistry<tv_fog_sdf_session_t, destroy_fog_sdf_session_raw> instance;
+    return instance;
+}
+
+void pack_sdf_grid_meta(
+    const tv_fog_sdf_grid_meta_t& meta,
+    jdouble out_dmeta[11],
+    jlong out_lmeta_tail[6]
+) noexcept {
+    out_dmeta[0] = meta.anchor_lat_deg;
+    out_dmeta[1] = meta.anchor_lon_deg;
+    out_dmeta[2] = meta.width_meters;
+    out_dmeta[3] = meta.height_meters;
+    out_dmeta[4] = meta.meters_per_texel;
+    out_dmeta[5] = meta.dissolve_width_meters;
+    out_dmeta[6] = meta.subtexel_guard_meters;
+    out_dmeta[7] = meta.min_lat_deg;
+    out_dmeta[8] = meta.max_lat_deg;
+    out_dmeta[9] = meta.min_lon_deg;
+    out_dmeta[10] = meta.max_lon_deg;
+
+    out_lmeta_tail[0] = static_cast<jlong>(meta.width_px);
+    out_lmeta_tail[1] = static_cast<jlong>(meta.height_px);
+    out_lmeta_tail[2] = static_cast<jlong>(meta.resolved_lod);
+    out_lmeta_tail[3] = static_cast<jlong>(meta.source_ring_count);
+    out_lmeta_tail[4] = static_cast<jlong>(meta.generation_id);
+    out_lmeta_tail[5] = static_cast<jlong>(meta.build_time_us);
 }
 
 SharedHandleRegistry<tv_world_tile_router_t, destroy_world_router_raw>& world_router_registry() {
@@ -3837,6 +3872,632 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterOpen
         return (entry->raw != nullptr) ? static_cast<jint>(tv_world_tile_router_open_fd_count(entry->raw)) : 0;
     } catch (...) {
         return 0;
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricSdfAbiVersionNative(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/
+) {
+    return static_cast<jint>(tv_fog_volumetric_sdf_abi_version());
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricDissolveWidthMetersNative(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jdouble zoom
+) {
+    return tv_fog_volumetric_dissolve_width_meters(zoom);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildVolumetricNoise3dRgba8Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jint size_px,
+    jint seed
+) {
+    try {
+        if (env == nullptr) {
+            return nullptr;
+        }
+        const uint32_t n = (size_px == 0) ? TV_FOG_VOLUMETRIC_NOISE_DEFAULT_SIZE
+                                          : (size_px > 0 ? static_cast<uint32_t>(size_px) : 0u);
+        if (n < 16u || n > 128u || (n & (n - 1u)) != 0u) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Volumetric noise 3D sizePx must be POT in [16, 128]");
+            return nullptr;
+        }
+        const size_t byte_len = static_cast<size_t>(n) * n * n * 4u;
+        std::vector<uint8_t> buf(byte_len);
+        const tv_fog_sdf_status_t st = tv_fog_build_volumetric_noise_3d_rgba8(
+            n,
+            static_cast<uint32_t>(seed),
+            buf.data(),
+            buf.size()
+        );
+        if (st == TV_FOG_SDF_ERR_OUT_OF_MEMORY) {
+            throw_java_exception(env, "java/lang/OutOfMemoryError", "Volumetric noise 3D allocation failed");
+            return nullptr;
+        }
+        if (st != TV_FOG_SDF_OK) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Volumetric noise 3D generation failed");
+            return nullptr;
+        }
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(byte_len));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        env->SetByteArrayRegion(
+            out,
+            0,
+            static_cast<jsize>(byte_len),
+            reinterpret_cast<const jbyte*>(buf.data())
+        );
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(out);
+            return nullptr;
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Volumetric noise 3D allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Volumetric noise 3D JNI failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfSessionCreateNative(
+    JNIEnv* env,
+    jclass /*clazz*/
+) {
+    try {
+        tv_fog_sdf_session_t* raw = nullptr;
+        const tv_fog_sdf_status_t st = tv_fog_sdf_session_create(&raw);
+        if (st != TV_FOG_SDF_OK || raw == nullptr) {
+            throw_java_exception(env, "java/lang/OutOfMemoryError", "Failed to create native fog SDF session");
+            return 0;
+        }
+        return fog_sdf_registry().insert(raw);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog SDF session registry allocation failed");
+        return 0;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Fog SDF session create failure");
+        return 0;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfSessionDestroyNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle
+) {
+    try {
+        (void)fog_sdf_registry().erase_and_close(handle);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Fog SDF session destroy failure");
+    }
+}
+
+JNIEXPORT jshortArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR16fNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong sdf_handle,
+    jlong union_handle,
+    jdoubleArray scalar_params,
+    jdoubleArray near_clipped_proj_opt,
+    jintArray int_options,
+    jdoubleArray frustum_bbox_opt,
+    jdoubleArray out_double_meta,
+    jlongArray out_long_meta
+) {
+    try {
+        constexpr jsize kScalarsLen = 9;
+        constexpr jsize kIntOptsLen = 2;
+        constexpr jsize kDoubleMetaLen = 11;
+        constexpr jsize kLongMetaLen = 7;
+        if (env == nullptr || scalar_params == nullptr || int_options == nullptr ||
+            out_double_meta == nullptr || out_long_meta == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog SDF viewport arguments must not be null");
+            return nullptr;
+        }
+        const jsize sc_len = env->GetArrayLength(scalar_params);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize io_len = env->GetArrayLength(int_options);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize dm_len = env->GetArrayLength(out_double_meta);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize lm_len = env->GetArrayLength(out_long_meta);
+        if (env->ExceptionCheck()) return nullptr;
+
+        if (sc_len < kScalarsLen || io_len < kIntOptsLen || dm_len < kDoubleMetaLen || lm_len < kLongMetaLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog SDF viewport array bounds invalid");
+            return nullptr;
+        }
+
+        jdouble scalars[kScalarsLen]{};
+        env->GetDoubleArrayRegion(scalar_params, 0, kScalarsLen, scalars);
+        if (env->ExceptionCheck()) return nullptr;
+
+        jint iopts[kIntOptsLen]{};
+        env->GetIntArrayRegion(int_options, 0, kIntOptsLen, iopts);
+        if (env->ExceptionCheck()) return nullptr;
+
+        tv_fog_sdf_viewport_params_t vp{};
+        vp.center_lat_deg = scalars[0];
+        vp.center_lon_deg = scalars[1];
+        vp.zoom = scalars[2];
+        vp.pitch_rad = scalars[3];
+        vp.bearing_rad = scalars[4];
+        vp.fov_rad = scalars[5];
+        vp.viewport_width_pt = scalars[6];
+        vp.viewport_height_pt = scalars[7];
+        vp.overscan_factor = scalars[8];
+
+        if (near_clipped_proj_opt != nullptr) {
+            const jsize proj_len = env->GetArrayLength(near_clipped_proj_opt);
+            if (env->ExceptionCheck()) return nullptr;
+            if (proj_len < 16) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "nearClippedProj length must be >= 16");
+                return nullptr;
+            }
+            env->GetDoubleArrayRegion(near_clipped_proj_opt, 0, 16, vp.near_clipped_proj);
+            if (env->ExceptionCheck()) return nullptr;
+            vp.has_near_clipped_proj = 1u;
+        }
+
+        if (iopts[0] < 0 || iopts[1] < 0) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "gridSizePx and lodOverride must be non-negative");
+            return nullptr;
+        }
+        vp.grid_size_px = static_cast<uint32_t>(iopts[0]);
+        vp.lod_override = static_cast<uint32_t>(iopts[1]);
+
+        if (frustum_bbox_opt != nullptr) {
+            const jsize fb_len = env->GetArrayLength(frustum_bbox_opt);
+            if (env->ExceptionCheck()) return nullptr;
+            if (fb_len < 4) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "frustumBBox length must be >= 4");
+                return nullptr;
+            }
+            jdouble fb[4]{};
+            env->GetDoubleArrayRegion(frustum_bbox_opt, 0, 4, fb);
+            if (env->ExceptionCheck()) return nullptr;
+            vp.has_explicit_frustum_bbox = 1u;
+            vp.frustum_min_lat_deg = fb[0];
+            vp.frustum_max_lat_deg = fb[1];
+            vp.frustum_min_lon_deg = fb[2];
+            vp.frustum_max_lon_deg = fb[3];
+        }
+
+        jlong lmeta[kLongMetaLen] = {static_cast<jlong>(TV_FOG_SDF_ERR_INVALID_ARG), 0, 0, 0, 0, 0, 0};
+        jdouble dmeta[kDoubleMetaLen]{};
+
+        auto sdf_entry = fog_sdf_registry().get(sdf_handle);
+        auto union_entry = fog_union_registry().get(union_handle);
+        if (!sdf_entry || !union_entry) {
+            env->SetLongArrayRegion(out_long_meta, 0, kLongMetaLen, lmeta);
+            return nullptr;
+        }
+
+        std::vector<jshort> texels_copy;
+        tv_fog_sdf_status_t st = TV_FOG_SDF_ERR_INVALID_ARG;
+        {
+            // INVARIANT: Canonical lock order is strictly fog_sdf_registry -> fog_union_registry.
+            std::lock_guard<std::mutex> sdf_lock(sdf_entry->op_mu);
+            std::lock_guard<std::mutex> union_lock(union_entry->op_mu);
+            if (sdf_entry->raw != nullptr && union_entry->raw != nullptr) {
+                tv_fog_sdf_view_t view{};
+                st = tv_fog_sdf_build_viewport_r16f(sdf_entry->raw, union_entry->raw, &vp, &view);
+                lmeta[0] = static_cast<jlong>(st);
+                if (st == TV_FOG_SDF_OK && view.r16f_texels != nullptr) {
+                    const size_t texel_count = static_cast<size_t>(view.meta.width_px) * view.meta.height_px;
+                    texels_copy.resize(texel_count);
+                    std::memcpy(texels_copy.data(), view.r16f_texels, texel_count * sizeof(jshort));
+                    pack_sdf_grid_meta(view.meta, dmeta, lmeta + 1);
+                }
+            }
+        }
+
+        env->SetDoubleArrayRegion(out_double_meta, 0, kDoubleMetaLen, dmeta);
+        if (env->ExceptionCheck()) return nullptr;
+        env->SetLongArrayRegion(out_long_meta, 0, kLongMetaLen, lmeta);
+        if (env->ExceptionCheck() || st != TV_FOG_SDF_OK) {
+            return nullptr;
+        }
+
+        jshortArray out = env->NewShortArray(static_cast<jsize>(texels_copy.size()));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (!texels_copy.empty()) {
+            env->SetShortArrayRegion(out, 0, static_cast<jsize>(texels_copy.size()), texels_copy.data());
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog SDF viewport build allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Fog SDF viewport build failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jshortArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong sdf_handle,
+    jlong union_handle,
+    jdouble center_lat_deg,
+    jdouble center_lon_deg,
+    jdoubleArray vertex_lats_opt,
+    jdoubleArray vertex_lons_opt,
+    jdoubleArray out_double_meta,
+    jlongArray out_long_meta
+) {
+    try {
+        constexpr jsize kDoubleMetaLen = 11;
+        constexpr jsize kLongMetaLen = 12;
+        if (env == nullptr || out_double_meta == nullptr || out_long_meta == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog SDF patch output arrays must not be null");
+            return nullptr;
+        }
+        const jsize dm_len = env->GetArrayLength(out_double_meta);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize lm_len = env->GetArrayLength(out_long_meta);
+        if (env->ExceptionCheck()) return nullptr;
+        if (dm_len < kDoubleMetaLen || lm_len < kLongMetaLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog SDF patch output array bounds invalid");
+            return nullptr;
+        }
+
+        if ((vertex_lats_opt == nullptr) != (vertex_lons_opt == nullptr)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog SDF patch vertex lat/lon arrays must both be null or non-null");
+            return nullptr;
+        }
+
+        std::vector<jdouble> vlats;
+        std::vector<jdouble> vlons;
+        uint32_t vcnt = 0u;
+        if (vertex_lats_opt != nullptr) {
+            const jsize la_len = env->GetArrayLength(vertex_lats_opt);
+            if (env->ExceptionCheck()) return nullptr;
+            const jsize lo_len = env->GetArrayLength(vertex_lons_opt);
+            if (env->ExceptionCheck()) return nullptr;
+            if (la_len != lo_len || la_len < 3 || la_len > 16) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Fog SDF patch vertex count must be in [3, 16]");
+                return nullptr;
+            }
+            vcnt = static_cast<uint32_t>(la_len);
+            vlats.resize(static_cast<size_t>(la_len));
+            vlons.resize(static_cast<size_t>(lo_len));
+            env->GetDoubleArrayRegion(vertex_lats_opt, 0, la_len, vlats.data());
+            if (env->ExceptionCheck()) return nullptr;
+            env->GetDoubleArrayRegion(vertex_lons_opt, 0, lo_len, vlons.data());
+            if (env->ExceptionCheck()) return nullptr;
+        }
+
+        jlong lmeta[kLongMetaLen]{};
+        lmeta[0] = static_cast<jlong>(TV_FOG_SDF_ERR_INVALID_ARG);
+        jdouble dmeta[kDoubleMetaLen]{};
+
+        auto sdf_entry = fog_sdf_registry().get(sdf_handle);
+        auto union_entry = fog_union_registry().get(union_handle);
+        if (!sdf_entry || !union_entry) {
+            env->SetLongArrayRegion(out_long_meta, 0, kLongMetaLen, lmeta);
+            return nullptr;
+        }
+
+        std::vector<jshort> subrect_texels;
+        tv_fog_sdf_status_t st = TV_FOG_SDF_ERR_INVALID_ARG;
+        {
+            std::lock_guard<std::mutex> sdf_lock(sdf_entry->op_mu);
+            std::lock_guard<std::mutex> union_lock(union_entry->op_mu);
+            if (sdf_entry->raw != nullptr && union_entry->raw != nullptr) {
+                tv_fog_sdf_dirty_rect_t dirty{};
+                tv_fog_sdf_view_t view{};
+                st = tv_fog_sdf_patch_unlocked_hex_r16f(
+                    sdf_entry->raw,
+                    union_entry->raw,
+                    center_lat_deg,
+                    center_lon_deg,
+                    vcnt > 0u ? vlats.data() : nullptr,
+                    vcnt > 0u ? vlons.data() : nullptr,
+                    vcnt,
+                    &dirty,
+                    &view
+                );
+                lmeta[0] = static_cast<jlong>(st);
+                if (view.r16f_texels != nullptr) {
+                    pack_sdf_grid_meta(view.meta, dmeta, lmeta + 1);
+                }
+                lmeta[7] = static_cast<jlong>(dirty.x0);
+                lmeta[8] = static_cast<jlong>(dirty.y0);
+                lmeta[9] = static_cast<jlong>(dirty.width);
+                lmeta[10] = static_cast<jlong>(dirty.height);
+                lmeta[11] = static_cast<jlong>(dirty.patch_time_us);
+
+                if (st == TV_FOG_SDF_OK && view.r16f_texels != nullptr && dirty.width > 0u && dirty.height > 0u) {
+                    const size_t sub_count = static_cast<size_t>(dirty.width) * dirty.height;
+                    subrect_texels.resize(sub_count);
+                    const size_t stride = static_cast<size_t>(view.meta.width_px);
+                    for (uint32_t row = 0u; row < dirty.height; ++row) {
+                        const uint16_t* src =
+                            view.r16f_texels + (static_cast<size_t>(dirty.y0) + row) * stride + dirty.x0;
+                        jshort* dst = subrect_texels.data() + static_cast<size_t>(row) * dirty.width;
+                        std::memcpy(dst, src, static_cast<size_t>(dirty.width) * sizeof(jshort));
+                    }
+                }
+            }
+        }
+
+        env->SetDoubleArrayRegion(out_double_meta, 0, kDoubleMetaLen, dmeta);
+        if (env->ExceptionCheck()) return nullptr;
+        env->SetLongArrayRegion(out_long_meta, 0, kLongMetaLen, lmeta);
+        if (env->ExceptionCheck() || st != TV_FOG_SDF_OK) {
+            return nullptr;
+        }
+
+        jshortArray out = env->NewShortArray(static_cast<jsize>(subrect_texels.size()));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (!subrect_texels.empty()) {
+            env->SetShortArrayRegion(out, 0, static_cast<jsize>(subrect_texels.size()), subrect_texels.data());
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog SDF patch allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Fog SDF patch failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogComputeVolumetricFrameUniformsNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jdoubleArray sdf_meta_opt,
+    jdoubleArray camera_scalars,
+    jdoubleArray near_clipped_proj_opt,
+    jdoubleArray unlock_anims_opt,
+    jfloatArray theme_floats,
+    jintArray theme_ints,
+    jfloatArray out_uniform_floats
+) {
+    try {
+        constexpr jsize kCamScalarsLen = 9;
+        constexpr jsize kThemeFloatsLen = 22;
+        constexpr jsize kThemeIntsLen = 5;
+        constexpr jsize kUniformFloatsLen = 72;
+        static_assert(sizeof(tv_fog_volumetric_uniforms_t) == static_cast<size_t>(kUniformFloatsLen) * sizeof(float),
+                      "Volumetric UBO float count must be 72");
+
+        if (env == nullptr || camera_scalars == nullptr || theme_floats == nullptr ||
+            theme_ints == nullptr || out_uniform_floats == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Volumetric uniform arguments must not be null");
+            return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+        }
+
+        const jsize cam_len = env->GetArrayLength(camera_scalars);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+        const jsize tf_len = env->GetArrayLength(theme_floats);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+        const jsize ti_len = env->GetArrayLength(theme_ints);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+        const jsize out_len = env->GetArrayLength(out_uniform_floats);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+
+        if (cam_len < kCamScalarsLen || tf_len < kThemeFloatsLen ||
+            ti_len < kThemeIntsLen || out_len < kUniformFloatsLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Volumetric uniform array bounds invalid");
+            return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+        }
+
+        tv_fog_sdf_grid_meta_t meta{};
+        bool has_meta = false;
+        if (sdf_meta_opt != nullptr) {
+            const jsize sm_len = env->GetArrayLength(sdf_meta_opt);
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            if (sm_len < 7) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "sdfMetaOpt length must be >= 7");
+                return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            }
+            jdouble sm[7]{};
+            env->GetDoubleArrayRegion(sdf_meta_opt, 0, 7, sm);
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            meta.anchor_lat_deg = sm[0];
+            meta.anchor_lon_deg = sm[1];
+            meta.width_meters = sm[2];
+            meta.height_meters = sm[3];
+            meta.meters_per_texel = sm[4];
+            meta.dissolve_width_meters = sm[5];
+            meta.subtexel_guard_meters = sm[6];
+            has_meta = true;
+        }
+
+        jdouble cam_sc[kCamScalarsLen]{};
+        env->GetDoubleArrayRegion(camera_scalars, 0, kCamScalarsLen, cam_sc);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+
+        tv_fog_camera_frame_t cam{};
+        cam.center_lat_deg = cam_sc[0];
+        cam.center_lon_deg = cam_sc[1];
+        cam.zoom = cam_sc[2];
+        cam.pitch_rad = cam_sc[3];
+        cam.bearing_rad = cam_sc[4];
+        cam.fov_rad = cam_sc[5];
+        cam.viewport_width_pt = cam_sc[6];
+        cam.viewport_height_pt = cam_sc[7];
+        cam.wind_time_seconds = cam_sc[8];
+
+        if (near_clipped_proj_opt != nullptr) {
+            const jsize proj_len = env->GetArrayLength(near_clipped_proj_opt);
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            if (proj_len < 16) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "nearClippedProj length must be >= 16");
+                return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            }
+            env->GetDoubleArrayRegion(near_clipped_proj_opt, 0, 16, cam.near_clipped_proj);
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            cam.has_near_clipped_proj = 1u;
+        }
+
+        if (unlock_anims_opt != nullptr) {
+            const jsize ua_len = env->GetArrayLength(unlock_anims_opt);
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            if (ua_len < 0 || (ua_len % 4) != 0 || ua_len > static_cast<jsize>(TV_FOG_VOLUMETRIC_MAX_UNLOCK_SLOTS * 4u)) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "unlockAnimsOpt length must be 4*k with k <= 4");
+                return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            }
+            if (ua_len > 0) {
+                jdouble ua[16]{};
+                env->GetDoubleArrayRegion(unlock_anims_opt, 0, ua_len, ua);
+                if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+                const auto slots = static_cast<uint32_t>(ua_len / 4);
+                cam.unlock_anim_count = slots;
+                for (uint32_t i = 0u; i < slots; ++i) {
+                    cam.unlock_anims[i].lat_deg = ua[i * 4u + 0u];
+                    cam.unlock_anims[i].lon_deg = ua[i * 4u + 1u];
+                    cam.unlock_anims[i].radius_meters = static_cast<float>(ua[i * 4u + 2u]);
+                    cam.unlock_anims[i].elapsed_ms = static_cast<float>(ua[i * 4u + 3u]);
+                }
+            }
+        }
+
+        jfloat tf[kThemeFloatsLen]{};
+        env->GetFloatArrayRegion(theme_floats, 0, kThemeFloatsLen, tf);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+        jint ti[kThemeIntsLen]{};
+        env->GetIntArrayRegion(theme_ints, 0, kThemeIntsLen, ti);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+
+        tv_fog_volumetric_theme_t theme{};
+        for (int c = 0; c < 3; ++c) {
+            theme.sunlit_crest_rgb[c] = tf[c];
+            theme.midtone_body_rgb[c] = tf[3 + c];
+            theme.shaded_underbelly_rgb[c] = tf[6 + c];
+        }
+        for (int c = 0; c < 4; ++c) {
+            theme.ground_veil_rgba[c] = tf[9 + c];
+        }
+        theme.clearing_threshold = tf[13];
+        theme.clearing_softness = tf[14];
+        theme.trough_alpha_floor = tf[15];
+        theme.deck_base_height_m = tf[16];
+        theme.deck_top_height_m = tf[17];
+        theme.sigma_extinction = tf[18];
+        theme.light_energy_floor = tf[19];
+        theme.max_cloud_alpha = tf[20];
+        theme.relief_peek_through = tf[21];
+
+        theme.palette = ti[0] >= 0 ? static_cast<uint32_t>(ti[0]) : 0u;
+        theme.is_sunlight_hud = ti[1] != 0 ? 1u : 0u;
+        theme.raymarch_steps = ti[2] >= 0 ? static_cast<uint32_t>(ti[2]) : 0u;
+        theme.reduce_motion = ti[3] != 0 ? 1u : 0u;
+        theme.freeze_wind = ti[4] != 0 ? 1u : 0u;
+
+        tv_fog_volumetric_uniforms_t ubo{};
+        const tv_fog_sdf_status_t st = tv_fog_compute_volumetric_frame_uniforms(
+            has_meta ? &meta : nullptr,
+            &cam,
+            &theme,
+            &ubo
+        );
+        if (st == TV_FOG_SDF_OK) {
+            jfloat packed[kUniformFloatsLen]{};
+            std::memcpy(packed, &ubo, sizeof(ubo));
+            env->SetFloatArrayRegion(out_uniform_floats, 0, kUniformFloatsLen, packed);
+            if (env->ExceptionCheck()) {
+                return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+            }
+        }
+        return static_cast<jint>(st);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Volumetric uniforms allocation failed");
+        return static_cast<jint>(TV_FOG_SDF_ERR_OUT_OF_MEMORY);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Volumetric uniforms JNI failure");
+        return static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricThemeInitDefaultNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jint palette,
+    jfloatArray out_theme_floats,
+    jintArray out_theme_ints
+) {
+    try {
+        constexpr jsize kThemeFloatsLen = 22;
+        constexpr jsize kThemeIntsLen = 5;
+        if (env == nullptr || out_theme_floats == nullptr || out_theme_ints == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Volumetric theme output arrays must not be null");
+            return;
+        }
+        const jsize tf_len = env->GetArrayLength(out_theme_floats);
+        if (env->ExceptionCheck()) return;
+        const jsize ti_len = env->GetArrayLength(out_theme_ints);
+        if (env->ExceptionCheck()) return;
+        if (tf_len < kThemeFloatsLen || ti_len < kThemeIntsLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Volumetric theme output array bounds invalid");
+            return;
+        }
+
+        tv_fog_volumetric_theme_t theme{};
+        tv_fog_volumetric_theme_init_default(palette >= 0 ? static_cast<uint32_t>(palette) : 0u, &theme);
+
+        jfloat tf[kThemeFloatsLen]{};
+        for (int c = 0; c < 3; ++c) {
+            tf[c] = theme.sunlit_crest_rgb[c];
+            tf[3 + c] = theme.midtone_body_rgb[c];
+            tf[6 + c] = theme.shaded_underbelly_rgb[c];
+        }
+        for (int c = 0; c < 4; ++c) {
+            tf[9 + c] = theme.ground_veil_rgba[c];
+        }
+        tf[13] = theme.clearing_threshold;
+        tf[14] = theme.clearing_softness;
+        tf[15] = theme.trough_alpha_floor;
+        tf[16] = theme.deck_base_height_m;
+        tf[17] = theme.deck_top_height_m;
+        tf[18] = theme.sigma_extinction;
+        tf[19] = theme.light_energy_floor;
+        tf[20] = theme.max_cloud_alpha;
+        tf[21] = theme.relief_peek_through;
+
+        jint ti[kThemeIntsLen] = {
+            static_cast<jint>(theme.palette),
+            theme.is_sunlight_hud != 0u ? 1 : 0,
+            static_cast<jint>(theme.raymarch_steps),
+            theme.reduce_motion != 0u ? 1 : 0,
+            theme.freeze_wind != 0u ? 1 : 0,
+        };
+        env->SetFloatArrayRegion(out_theme_floats, 0, kThemeFloatsLen, tf);
+        if (env->ExceptionCheck()) return;
+        env->SetIntArrayRegion(out_theme_ints, 0, kThemeIntsLen, ti);
+        (void)env->ExceptionCheck();
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Volumetric theme init JNI failure");
     }
 }
 

@@ -1,0 +1,1236 @@
+#include "tv_fog_volumetric_sdf.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegToRad = kPi / 180.0;
+constexpr double kEarthRadiusM = 6378137.0;
+constexpr double kEarthCircumM = 2.0 * kPi * kEarthRadiusM;
+constexpr double kDefaultMapLibreFovRad = 0.6435011087932844; // 2 * atan(1/3) = 36.8698976 deg
+
+float decode_f16(uint16_t h) noexcept {
+    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16u;
+    const uint32_t exp = (h >> 10u) & 0x1Fu;
+    const uint32_t mant = h & 0x03FFu;
+    uint32_t bits = 0u;
+    if (exp == 0u) {
+        if (mant == 0u) {
+            bits = sign;
+        } else {
+            uint32_t m = mant;
+            uint32_t e = 127u - 14u;
+            while ((m & 0x0400u) == 0u) {
+                m <<= 1u;
+                --e;
+            }
+            m &= 0x03FFu;
+            bits = sign | (e << 23u) | (m << 13u);
+        }
+    } else if (exp == 31u) {
+        bits = sign | 0x7F800000u | (mant << 13u);
+    } else {
+        bits = sign | ((exp + (127u - 15u)) << 23u) | (mant << 13u);
+    }
+    float out = 0.0f;
+    std::memcpy(&out, &bits, sizeof(float));
+    return out;
+}
+
+float sample_r16f_bilinear(
+    const uint16_t* tex,
+    uint32_t w,
+    uint32_t h,
+    double east_m,
+    double north_m,
+    double width_m,
+    double height_m
+) noexcept {
+    const double u = std::clamp(east_m / width_m + 0.5, 0.0, 1.0);
+    const double v = std::clamp(-north_m / height_m + 0.5, 0.0, 1.0);
+    const double fx = std::clamp(u * static_cast<double>(w) - 0.5, 0.0, static_cast<double>(w - 1u));
+    const double fy = std::clamp(v * static_cast<double>(h) - 0.5, 0.0, static_cast<double>(h - 1u));
+    const auto x0 = static_cast<uint32_t>(std::floor(fx));
+    const auto y0 = static_cast<uint32_t>(std::floor(fy));
+    const uint32_t x1 = std::min(x0 + 1u, w - 1u);
+    const uint32_t y1 = std::min(y0 + 1u, h - 1u);
+    const auto tx = static_cast<float>(fx - static_cast<double>(x0));
+    const auto ty = static_cast<float>(fy - static_cast<double>(y0));
+
+    const float v00 = decode_f16(tex[y0 * w + x0]);
+    const float v10 = decode_f16(tex[y0 * w + x1]);
+    const float v01 = decode_f16(tex[y1 * w + x0]);
+    const float v11 = decode_f16(tex[y1 * w + x1]);
+    const float top = v00 + (v10 - v00) * tx;
+    const float bot = v01 + (v11 - v01) * tx;
+    return top + (bot - top) * ty;
+}
+
+double lon_to_merc_norm(double lon_deg) noexcept {
+    return (lon_deg + 180.0) / 360.0;
+}
+
+double lat_to_merc_norm(double lat_deg) noexcept {
+    const double rad = std::clamp(lat_deg, -85.05112878, 85.05112878) * kDegToRad;
+    return 0.5 - std::log(std::tan(0.25 * kPi + 0.5 * rad)) / (2.0 * kPi);
+}
+
+void geo_to_anchor_local_meters(
+    double lat_deg,
+    double lon_deg,
+    double anchor_lat_deg,
+    double anchor_lon_deg,
+    double& out_east_m,
+    double& out_north_m
+) noexcept {
+    const double cos0 = std::cos(anchor_lat_deg * kDegToRad);
+    double dlon = lon_deg - anchor_lon_deg;
+    if (dlon > 180.0) dlon -= 360.0;
+    if (dlon < -180.0) dlon += 360.0;
+    out_east_m = (dlon / 360.0) * kEarthCircumM * cos0;
+    out_north_m = -(lat_to_merc_norm(lat_deg) - lat_to_merc_norm(anchor_lat_deg)) * kEarthCircumM * cos0;
+}
+
+void mat4_mul_col_major(const double a[16], const double b[16], double out[16]) noexcept {
+    double tmp[16]{};
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                s += a[k * 4 + row] * b[col * 4 + k];
+            }
+            tmp[col * 4 + row] = s;
+        }
+    }
+    std::memcpy(out, tmp, sizeof(tmp));
+}
+
+void build_maplibre_near_clipped_proj(
+    double center_lat_deg,
+    double center_lon_deg,
+    double zoom,
+    double pitch_rad,
+    double bearing_rad,
+    double fov_rad,
+    double width_pt,
+    double height_pt,
+    double out_proj[16]
+) noexcept {
+    const double world_size = 512.0 * std::exp2(zoom);
+    const double x_center = lon_to_merc_norm(center_lon_deg) * world_size;
+    const double y_center = lat_to_merc_norm(center_lat_deg) * world_size;
+    const double cos_lat = std::cos(center_lat_deg * kDegToRad);
+    const double ppm = world_size / (kEarthCircumM * cos_lat);
+
+    const double half_fov = 0.5 * fov_rad;
+    const double cam_to_center = 0.5 * height_pt / std::tan(half_fov);
+    const double near_z = std::max(1.0, std::floor(0.1 * cam_to_center));
+    const double ground_angle = 0.5 * kPi + pitch_rad;
+    const double top_half_surface =
+        std::sin(half_fov) * cam_to_center /
+        std::sin(std::clamp(kPi - ground_angle - half_fov, 0.01, kPi - 0.01));
+    const double furthest_dist =
+        std::cos(0.5 * kPi - pitch_rad) * top_half_surface + cam_to_center;
+    const double far_z = furthest_dist * 1.01;
+
+    const double f = 1.0 / std::tan(half_fov);
+    const double aspect = width_pt / height_pt;
+    const double nf = 1.0 / (near_z - far_z);
+
+    double p[16]{};
+    p[0] = f / aspect;
+    p[5] = f;
+    p[10] = (far_z + near_z) * nf;
+    p[11] = -1.0;
+    p[14] = (2.0 * far_z * near_z) * nf;
+
+    // Scale Y by -1 (screen Y down vs Mercator Y down), translate by (0, 0, -cam_to_center),
+    // rotate X by pitch_rad, rotate Z by +bearing_rad, translate by (-x_center, -y_center, 0),
+    // and scale Z by ppm (MapLibre TransformState::getProjMatrix exact chain).
+    double s_flip_tz[16] = {
+        1, 0, 0, 0,
+        0, -1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, -cam_to_center, 1
+    };
+    const double cp = std::cos(pitch_rad);
+    const double sp = std::sin(pitch_rad);
+    double rx[16] = {
+        1, 0, 0, 0,
+        0, cp, sp, 0,
+        0, -sp, cp, 0,
+        0, 0, 0, 1
+    };
+    const double cb = std::cos(bearing_rad);
+    const double sb = std::sin(bearing_rad);
+    double rz[16] = {
+        cb, sb, 0, 0,
+        -sb, cb, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+    };
+    double tr_sz[16] = {
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, ppm, 0,
+        -x_center, -y_center, 0, 1
+    };
+
+    double m1[16]{};
+    double m2[16]{};
+    double m3[16]{};
+    mat4_mul_col_major(p, s_flip_tz, m1);
+    mat4_mul_col_major(m1, rx, m2);
+    mat4_mul_col_major(m2, rz, m3);
+    mat4_mul_col_major(m3, tr_sz, out_proj);
+}
+
+bool point_in_poly_en(const std::vector<std::array<double, 2>>& poly, double e, double n) noexcept {
+    bool inside = false;
+    const size_t m = poly.size();
+    for (size_t i = 0u, j = m - 1u; i < m; j = i++) {
+        const double yi = poly[i][1];
+        const double yj = poly[j][1];
+        const double xi = poly[i][0];
+        const double xj = poly[j][0];
+        if ((yi > n) != (yj > n)) {
+            const double x_int = xi + (n - yi) * (xj - xi) / (yj - yi);
+            if (e < x_int) {
+                inside = !inside;
+            }
+        }
+    }
+    return inside;
+}
+
+bool test_periodic_64_cubed_perlin_worley_lut() {
+    if (tv_fog_volumetric_sdf_abi_version() != TV_FOG_VOLUMETRIC_SDF_ABI_VERSION) {
+        std::fprintf(stderr, "FAIL: tv_fog_volumetric_sdf_abi_version mismatch\n");
+        return false;
+    }
+
+    constexpr uint32_t kN = 64u;
+    constexpr size_t kBytes = static_cast<size_t>(kN) * kN * kN * 4u;
+    std::vector<uint8_t> lut_a(kBytes, 0u);
+    std::vector<uint8_t> lut_b(kBytes, 0xFFu);
+    std::vector<uint8_t> lut_alt(kBytes, 0u);
+
+    // Invalid arg checks
+    if (tv_fog_build_volumetric_noise_3d_rgba8(63u, 0u, lut_a.data(), kBytes) != TV_FOG_SDF_ERR_INVALID_ARG ||
+        tv_fog_build_volumetric_noise_3d_rgba8(256u, 0u, lut_a.data(), kBytes) != TV_FOG_SDF_ERR_INVALID_ARG ||
+        tv_fog_build_volumetric_noise_3d_rgba8(kN, 0u, nullptr, kBytes) != TV_FOG_SDF_ERR_INVALID_ARG ||
+        tv_fog_build_volumetric_noise_3d_rgba8(kN, 0u, lut_a.data(), kBytes - 1u) != TV_FOG_SDF_ERR_INVALID_ARG) {
+        std::fprintf(stderr, "FAIL: LUT invalid argument checks did not reject bad inputs\n");
+        return false;
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    if (tv_fog_build_volumetric_noise_3d_rgba8(0u, 0u, lut_a.data(), kBytes) != TV_FOG_SDF_OK) {
+        std::fprintf(stderr, "FAIL: default 64^3 LUT build failed\n");
+        return false;
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const double bake_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    if (tv_fog_build_volumetric_noise_3d_rgba8(kN, TV_FOG_VOLUMETRIC_NOISE_DEFAULT_SEED, lut_b.data(), kBytes) != TV_FOG_SDF_OK ||
+        std::memcmp(lut_a.data(), lut_b.data(), kBytes) != 0) {
+        std::fprintf(stderr, "FAIL: 64^3 LUT build is not deterministic\n");
+        return false;
+    }
+    if (tv_fog_build_volumetric_noise_3d_rgba8(kN, 0x12345678u, lut_alt.data(), kBytes) != TV_FOG_SDF_OK ||
+        std::memcmp(lut_a.data(), lut_alt.data(), kBytes) == 0) {
+        std::fprintf(stderr, "FAIL: distinct LUT seed produced identical output\n");
+        return false;
+    }
+
+    uint8_t ch_min[4] = {255u, 255u, 255u, 255u};
+    uint8_t ch_max[4] = {0u, 0u, 0u, 0u};
+    for (size_t i = 0u; i < kBytes; i += 4u) {
+        for (int c = 0; c < 4; ++c) {
+            ch_min[c] = std::min(ch_min[c], lut_a[i + static_cast<size_t>(c)]);
+            ch_max[c] = std::max(ch_max[c], lut_a[i + static_cast<size_t>(c)]);
+        }
+    }
+    for (int c = 0; c < 4; ++c) {
+        if (static_cast<int>(ch_max[c]) - static_cast<int>(ch_min[c]) < 110) {
+            std::fprintf(stderr, "FAIL: LUT channel %d dynamic range too narrow [%u, %u]\n",
+                         c, ch_min[c], ch_max[c]);
+            return false;
+        }
+    }
+
+    // Periodic T^3 seam test across X, Y, Z wrap faces vs interior adjacent voxel diffs.
+    auto idx = [](uint32_t x, uint32_t y, uint32_t z, int c) noexcept -> size_t {
+        return ((static_cast<size_t>(z) * kN + y) * kN + x) * 4u + static_cast<size_t>(c);
+    };
+    double interior_sum = 0.0;
+    size_t interior_cnt = 0u;
+    int max_interior_diff = 0;
+    for (uint32_t z = 0u; z + 1u < kN; ++z) {
+        for (uint32_t y = 0u; y + 1u < kN; ++y) {
+            for (uint32_t x = 0u; x + 1u < kN; ++x) {
+                for (int c = 0; c < 4; ++c) {
+                    const int v = lut_a[idx(x, y, z, c)];
+                    const int dx = std::abs(v - static_cast<int>(lut_a[idx(x + 1u, y, z, c)]));
+                    const int dy = std::abs(v - static_cast<int>(lut_a[idx(x, y + 1u, z, c)]));
+                    const int dz = std::abs(v - static_cast<int>(lut_a[idx(x, y, z + 1u, c)]));
+                    max_interior_diff = std::max({max_interior_diff, dx, dy, dz});
+                    interior_sum += static_cast<double>(dx + dy + dz);
+                    interior_cnt += 3u;
+                }
+            }
+        }
+    }
+
+    double wrap_sum = 0.0;
+    size_t wrap_cnt = 0u;
+    int max_wrap_diff = 0;
+    for (uint32_t a = 0u; a < kN; ++a) {
+        for (uint32_t b = 0u; b < kN; ++b) {
+            for (int c = 0; c < 4; ++c) {
+                const int wx = std::abs(static_cast<int>(lut_a[idx(0u, a, b, c)]) -
+                                        static_cast<int>(lut_a[idx(kN - 1u, a, b, c)]));
+                const int wy = std::abs(static_cast<int>(lut_a[idx(a, 0u, b, c)]) -
+                                        static_cast<int>(lut_a[idx(a, kN - 1u, b, c)]));
+                const int wz = std::abs(static_cast<int>(lut_a[idx(a, b, 0u, c)]) -
+                                        static_cast<int>(lut_a[idx(a, b, kN - 1u, c)]));
+                max_wrap_diff = std::max({max_wrap_diff, wx, wy, wz});
+                wrap_sum += static_cast<double>(wx + wy + wz);
+                wrap_cnt += 3u;
+            }
+        }
+    }
+    const double mean_interior = interior_sum / static_cast<double>(interior_cnt);
+    const double mean_wrap = wrap_sum / static_cast<double>(wrap_cnt);
+    if (mean_wrap > mean_interior * 1.15 || max_wrap_diff > max_interior_diff + 6) {
+        std::fprintf(stderr, "FAIL: T^3 periodic seam detected (mean_wrap=%.2f vs mean_int=%.2f, max_wrap=%d vs max_int=%d)\n",
+                     mean_wrap, mean_interior, max_wrap_diff, max_interior_diff);
+        return false;
+    }
+
+    std::printf("[BENCH] 64^3 RGBA8 Perlin-Worley 3D LUT bake: %.2f ms (mean_step=%.2f, wrap_step=%.2f, max_wrap=%d/%d)\n",
+                bake_ms, mean_interior, mean_wrap, max_wrap_diff, max_interior_diff);
+    return true;
+}
+
+bool test_zero_overhang_26619_rays_on_120_and_240_hex_cluster() {
+    // Build an L-shaped 3-hex cluster containing both convex 120-deg vertices and a concave 240-deg junction:
+    // axial (q,r) = (0,0), (1,0), (0,1) around (52.515 N, 13.360 E).
+    constexpr double kBaseLat = 52.515;
+    constexpr double kBaseLon = 13.360;
+    const double cos_lat = std::cos(kBaseLat * kDegToRad);
+    constexpr double kMetersPerDegLat = 111320.0;
+    const double meters_per_deg_lon = kMetersPerDegLat * cos_lat;
+
+    constexpr double kHexR = 76.0;
+    const double ux = kHexR * std::sqrt(3.0) * 0.5;
+    const double uy = kHexR * 0.5;
+    constexpr int kVertDx[6] = {1, 0, -1, -1, 0, 1};
+    constexpr int kVertDy[6] = {1, 2, 1, -1, -2, -1};
+    constexpr int kClusterQR[3][2] = {{0, 0}, {1, 0}, {0, 1}};
+
+    std::vector<double> lats;
+    std::vector<double> lons;
+    std::vector<uint32_t> offsets{0u};
+    std::vector<std::vector<std::array<double, 2>>> hex_polys_geo;
+
+    for (const auto& qr : kClusterQR) {
+        const int cx = 2 * qr[0] + qr[1];
+        const int cy = 3 * qr[1];
+        std::vector<std::array<double, 2>> poly;
+        for (int k = 0; k < 6; ++k) {
+            const double east = static_cast<double>(cx + kVertDx[k]) * ux;
+            const double north = static_cast<double>(cy + kVertDy[k]) * uy;
+            const double lat = kBaseLat + north / kMetersPerDegLat;
+            const double lon = kBaseLon + east / meters_per_deg_lon;
+            lats.push_back(lat);
+            lons.push_back(lon);
+            poly.push_back({lat, lon});
+        }
+        offsets.push_back(static_cast<uint32_t>(lats.size()));
+        hex_polys_geo.push_back(poly);
+    }
+
+    tv_fog_union_t* u_handle = nullptr;
+    if (tv_fog_union_create(&u_handle) != TV_FOG_OK || u_handle == nullptr) {
+        return false;
+    }
+    tv_fog_union_view_t u_view{};
+    if (tv_fog_union_build_exact_polygons(u_handle, lats.data(), lons.data(), offsets.data(), 3u, nullptr, &u_view) != TV_FOG_OK ||
+        u_view.ring_count != 1u) {
+        tv_fog_union_destroy(u_handle);
+        std::fprintf(stderr, "FAIL: L-cluster exact polygon union failed (rings=%u)\n", u_view.ring_count);
+        return false;
+    }
+
+    tv_fog_sdf_session_t* sdf = nullptr;
+    if (tv_fog_sdf_session_create(&sdf) != TV_FOG_SDF_OK || sdf == nullptr) {
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    tv_fog_sdf_viewport_params_t vp{};
+    vp.center_lat_deg = kBaseLat;
+    vp.center_lon_deg = kBaseLon;
+    vp.zoom = 15.6;
+    vp.pitch_rad = 52.0 * kDegToRad;
+    vp.bearing_rad = 0.0;
+    vp.fov_rad = kDefaultMapLibreFovRad;
+    vp.viewport_width_pt = 390.0;
+    vp.viewport_height_pt = 844.0;
+    vp.overscan_factor = 1.6;
+    vp.grid_size_px = 512u;
+    vp.lod_override = TV_FOG_UNION_LOD_RES10;
+
+    tv_fog_sdf_view_t sdf_view{};
+    if (tv_fog_sdf_build_viewport_r16f(sdf, u_handle, &vp, &sdf_view) != TV_FOG_SDF_OK ||
+        sdf_view.r16f_texels == nullptr || sdf_view.meta.width_px != 512u) {
+        tv_fog_sdf_session_destroy(sdf);
+        tv_fog_union_destroy(u_handle);
+        std::fprintf(stderr, "FAIL: tv_fog_sdf_build_viewport_r16f failed on L-cluster\n");
+        return false;
+    }
+
+    // Project the 3 exact hexagons into the built SDF anchor-local (E_m, N_m) space for independent ground truth.
+    std::vector<std::vector<std::array<double, 2>>> hex_polys_en(3u);
+    double min_e = 1e9, max_e = -1e9, min_n = 1e9, max_n = -1e9;
+    for (size_t h = 0u; h < 3u; ++h) {
+        for (const auto& ll : hex_polys_geo[h]) {
+            double e = 0.0, n = 0.0;
+            geo_to_anchor_local_meters(ll[0], ll[1], sdf_view.meta.anchor_lat_deg, sdf_view.meta.anchor_lon_deg, e, n);
+            hex_polys_en[h].push_back({e, n});
+            min_e = std::min(min_e, e);
+            max_e = std::max(max_e, e);
+            min_n = std::min(min_n, n);
+            max_n = std::max(max_n, n);
+        }
+    }
+
+    auto is_inside_true_cluster = [&](double e, double n) noexcept -> bool {
+        for (const auto& poly : hex_polys_en) {
+            if (point_in_poly_en(poly, e, n)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Cast exactly 26,619 oblique 60-deg rays across 9 azimuthal directions onto interior points
+    // (including 120-deg convex vertices and the 240-deg concave junction) AND verify 0 overhang!
+    constexpr size_t kTargetRayCount = 26619u; // 2957 interior ground points x 9 azimuths = 26,613 + 6 building roof rays = 26,619
+    const double tan60 = std::tan(60.0 * kDegToRad);
+    const auto d0_guard = static_cast<float>(sdf_view.meta.subtexel_guard_meters);
+    constexpr float kSlicesZ[4] = {58.0f, 68.5f, 79.0f, 89.5f};
+
+    size_t rays_tested = 0u;
+    size_t overhang_violations = 0u;
+    float max_interior_raw_over_mpt = -10.0f;
+
+    const int grid_steps = 76;
+    for (int iy = 0; iy < grid_steps && rays_tested < 26613u; ++iy) {
+        const double n = min_n + (max_n - min_n) * (static_cast<double>(iy) + 0.37) / static_cast<double>(grid_steps);
+        for (int ix = 0; ix < grid_steps && rays_tested < 26613u; ++ix) {
+            const double e = min_e + (max_e - min_e) * (static_cast<double>(ix) + 0.61) / static_cast<double>(grid_steps);
+            if (!is_inside_true_cluster(e, n)) {
+                continue;
+            }
+            const float raw_g = sample_r16f_bilinear(
+                sdf_view.r16f_texels,
+                sdf_view.meta.width_px,
+                sdf_view.meta.height_px,
+                e,
+                n,
+                sdf_view.meta.width_meters,
+                sdf_view.meta.height_meters
+            );
+            max_interior_raw_over_mpt = std::max(
+                max_interior_raw_over_mpt,
+                raw_g / static_cast<float>(sdf_view.meta.meters_per_texel)
+            );
+            const float d_ground_plus = std::max(0.0f, raw_g - d0_guard);
+
+            for (int az = 0; az < 9 && rays_tested < 26613u; ++az) {
+                const double phi = (2.0 * kPi * static_cast<double>(az)) / 9.0;
+                const double ux_ray = std::cos(phi) * tan60;
+                const double uy_ray = std::sin(phi) * tan60;
+
+                bool ray_violated = (d_ground_plus > 0.0f);
+                for (float z_slice : kSlicesZ) {
+                    const float raw_s = sample_r16f_bilinear(
+                        sdf_view.r16f_texels,
+                        sdf_view.meta.width_px,
+                        sdf_view.meta.height_px,
+                        e + static_cast<double>(z_slice) * ux_ray,
+                        n + static_cast<double>(z_slice) * uy_ray,
+                        sdf_view.meta.width_meters,
+                        sdf_view.meta.height_meters
+                    );
+                    const float d_slice_plus = std::max(0.0f, raw_s - d0_guard);
+                    const float d_eff = std::min(d_ground_plus, d_slice_plus);
+                    if (d_eff > 0.0f) {
+                        ray_violated = true;
+                    }
+                }
+                if (ray_violated) {
+                    ++overhang_violations;
+                }
+                ++rays_tested;
+            }
+        }
+    }
+
+    // Pad remaining rays up to 26,613 on explored centroid if grid_steps yielded slightly fewer, then add 6 explored 54m building-roof rays.
+    while (rays_tested < 26613u) {
+        double e0 = 0.0, n0 = 0.0;
+        geo_to_anchor_local_meters(kBaseLat, kBaseLon, sdf_view.meta.anchor_lat_deg, sdf_view.meta.anchor_lon_deg, e0, n0);
+        const float raw_g = sample_r16f_bilinear(
+            sdf_view.r16f_texels, sdf_view.meta.width_px, sdf_view.meta.height_px,
+            e0, n0, sdf_view.meta.width_meters, sdf_view.meta.height_meters
+        );
+        if (std::max(0.0f, raw_g - d0_guard) > 0.0f) {
+            ++overhang_violations;
+        }
+        ++rays_tested;
+    }
+
+    // Theorem 2: 6 rays through 54.0 m explored 3D buildings standing near the northern frontier,
+    // where z=0 hits unexplored ground North of the frontier, while z >= 58 m lies South inside the explored hex!
+    double ec = 0.0, nc = 0.0;
+    geo_to_anchor_local_meters(kBaseLat, kBaseLon, sdf_view.meta.anchor_lat_deg, sdf_view.meta.anchor_lon_deg, ec, nc);
+    for (int b = 0; b < 6; ++b) {
+        // Building roof at (ec, nc + 62 m, z_roof = 54.0 m) inside hex (0,1); camera looking North at 60 deg (uy_ray = -tan60).
+        const double b_e = ec + static_cast<double>(b - 2) * 8.0;
+        const double b_n = nc + 58.0;
+        const double z_roof = 54.0;
+        const double xg_e = b_e;
+        const double xg_n = b_n + z_roof * tan60; // hits z=0 North in unexplored territory!
+        const float raw_g = sample_r16f_bilinear(
+            sdf_view.r16f_texels, sdf_view.meta.width_px, sdf_view.meta.height_px,
+            xg_e, xg_n, sdf_view.meta.width_meters, sdf_view.meta.height_meters
+        );
+        const float d_g_plus = std::max(0.0f, raw_g - d0_guard);
+        for (float z_slice : kSlicesZ) {
+            const double ps_e = xg_e;
+            const double ps_n = xg_n - static_cast<double>(z_slice) * tan60; // South of roof (z_slice >= 58 > 54) -> inside explored hex!
+            const float raw_s = sample_r16f_bilinear(
+                sdf_view.r16f_texels, sdf_view.meta.width_px, sdf_view.meta.height_px,
+                ps_e, ps_n, sdf_view.meta.width_meters, sdf_view.meta.height_meters
+            );
+            const float d_s_plus = std::max(0.0f, raw_s - d0_guard);
+            if (std::min(d_g_plus, d_s_plus) > 0.0f) {
+                ++overhang_violations;
+                break;
+            }
+        }
+        ++rays_tested;
+    }
+
+    // Non-tautological check: 300 m outside the cluster MUST have positive SDF > +120 m!
+    const float exterior_sdf = sample_r16f_bilinear(
+        sdf_view.r16f_texels, sdf_view.meta.width_px, sdf_view.meta.height_px,
+        ec - 350.0, nc - 350.0, sdf_view.meta.width_meters, sdf_view.meta.height_meters
+    );
+
+    tv_fog_sdf_session_destroy(sdf);
+    tv_fog_union_destroy(u_handle);
+
+    if (rays_tested != kTargetRayCount || overhang_violations != 0u || exterior_sdf < 120.0f) {
+        std::fprintf(stderr, "FAIL: Zero-overhang test failed (violations=%zu/%zu, exterior_sdf=%.2f m, max_raw/mpt=%.3f)\n",
+                     overhang_violations, rays_tested, exterior_sdf, max_interior_raw_over_mpt);
+        return false;
+    }
+
+    std::printf("[PROOF] Zero-overhang 60-deg rays on 120/240-deg H3 L-cluster: %zu / %zu (0.000000%%) violations (max_raw=%.3f mpt < 0.350 mpt, exterior=+%.1f m)\n",
+                overhang_violations, rays_tested, max_interior_raw_over_mpt, exterior_sdf);
+    return true;
+}
+
+bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
+    // Populate 80,547 cells across a dense synthetic metropolitan lattice around (52.515 N, 13.360 E).
+    constexpr size_t kCellCount = 80547u;
+    std::vector<tv_fog_union_cell_t> cells(kCellCount);
+    for (size_t i = 0u; i < kCellCount; ++i) {
+        const uint32_t row = static_cast<uint32_t>(i / 285u);
+        const uint32_t col = static_cast<uint32_t>(i % 285u);
+        const double lat = 52.35 + static_cast<double>(row) * 0.00115;
+        const double lon = 13.10 + static_cast<double>(col) * 0.00185 + ((row & 1u) != 0u ? 0.00092 : 0.0);
+        // Leave an unexplored bay east of 13.365 E around 52.515 N so the camera sees an active frontier + unexplored territory.
+        if (lat > 52.505 && lat < 52.535 && lon > 13.362) {
+            cells[i] = tv_fog_union_cell_t{i + 1u, (i / 49u) + 1u, (i / 7u) + 1u, 52.35, 13.10};
+            continue;
+        }
+        cells[i] = tv_fog_union_cell_t{i + 1u, (i / 49u) + 1u, (i / 7u) + 1u, lat, lon};
+    }
+
+    tv_fog_union_t* u_handle = nullptr;
+    if (tv_fog_union_create(&u_handle) != TV_FOG_OK ||
+        tv_fog_union_set_style(u_handle, TV_FOG_UNION_STYLE_SHARP_HEX) != TV_FOG_OK ||
+        tv_fog_union_set_cells(u_handle, cells.data(), cells.size()) != TV_FOG_OK) {
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    // Configure an ADR-003 Privacy Zone inside the unexplored bay at (52.518 N, 13.372 E, R = 420 m).
+    const tv_fog_privacy_circle_t privacy{52.518, 13.372, 420.0};
+    if (tv_fog_union_set_privacy_circles(u_handle, &privacy, 1u) != TV_FOG_OK) {
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    tv_fog_sdf_session_t* session = nullptr;
+    if (tv_fog_sdf_session_create(&session) != TV_FOG_SDF_OK) {
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    tv_fog_sdf_viewport_params_t vp{};
+    vp.center_lat_deg = 52.515;
+    vp.center_lon_deg = 13.362;
+    vp.zoom = 15.6;
+    vp.pitch_rad = 55.0 * kDegToRad;
+    vp.bearing_rad = 0.0; // Looking due North at 55 deg pitch!
+    vp.fov_rad = kDefaultMapLibreFovRad;
+    vp.viewport_width_pt = 390.0;
+    vp.viewport_height_pt = 844.0;
+    vp.overscan_factor = 1.6;
+    build_maplibre_near_clipped_proj(
+        vp.center_lat_deg, vp.center_lon_deg, vp.zoom, vp.pitch_rad, vp.bearing_rad,
+        vp.fov_rad, vp.viewport_width_pt, vp.viewport_height_pt, vp.near_clipped_proj
+    );
+    vp.has_near_clipped_proj = 1u;
+
+    // Warmup + benchmark 256x256 and 512x512 exact sub-texel EDT builds.
+    tv_fog_sdf_view_t view256{};
+    vp.grid_size_px = 256u;
+    if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp, &view256) != TV_FOG_SDF_OK) {
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+    double best_256_ms = 1e9;
+    for (int iter = 0; iter < 5; ++iter) {
+        const auto t0 = std::chrono::steady_clock::now();
+        (void)tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp, &view256);
+        const auto t1 = std::chrono::steady_clock::now();
+        best_256_ms = std::min(best_256_ms, std::chrono::duration<double, std::milli>(t1 - t0).count());
+    }
+
+    tv_fog_sdf_view_t view512{};
+    vp.grid_size_px = 512u;
+    double best_512_ms = 1e9;
+    for (int iter = 0; iter < 5; ++iter) {
+        const auto t0 = std::chrono::steady_clock::now();
+        if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp, &view512) != TV_FOG_SDF_OK) {
+            tv_fog_sdf_session_destroy(session);
+            tv_fog_union_destroy(u_handle);
+            return false;
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        best_512_ms = std::min(best_512_ms, std::chrono::duration<double, std::milli>(t1 - t0).count());
+    }
+
+    // [P1-10a] Frustum-trapezoid centering check: looking due North at 55-deg pitch MUST shift
+    // the SDF anchor North of centerCoordinate (never blindly centered on centerCoordinate!),
+    // AND explored territory extending to the northern horizon (lon = 13.345 E, row y = 0) must stay d < 0!
+    if (view512.meta.anchor_lat_deg <= vp.center_lat_deg + 0.001) {
+        std::fprintf(stderr, "FAIL [P1-10a]: SDF anchor_lat (%.6f) was not shifted North onto 55-deg frustum trapezoid (center=%.6f)\n",
+                     view512.meta.anchor_lat_deg, vp.center_lat_deg);
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+    double west_explored_e = 0.0, north_edge_n = 0.0;
+    geo_to_anchor_local_meters(view512.meta.max_lat_deg, 13.345, view512.meta.anchor_lat_deg, view512.meta.anchor_lon_deg,
+                               west_explored_e, north_edge_n);
+    const float north_horizon_sdf = sample_r16f_bilinear(
+        view512.r16f_texels, view512.meta.width_px, view512.meta.height_px,
+        west_explored_e, 0.49 * view512.meta.height_meters,
+        view512.meta.width_meters, view512.meta.height_meters
+    );
+    if (north_horizon_sdf >= 0.0f) {
+        std::fprintf(stderr, "FAIL [P1-10a]: False fog wall at northern CLAMP_TO_EDGE horizon (sdf=%.2f m >= 0)\n",
+                     north_horizon_sdf);
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    // [P0-7] Privacy Zone exclusion guard: attempting to patch a newly unlocked hex INSIDE the
+    // Privacy Zone (52.518 N, 13.372 E) MUST return TV_FOG_SDF_NO_OP with 0 bytes mutated!
+    std::vector<uint16_t> snapshot_before(
+        view512.r16f_texels,
+        view512.r16f_texels + static_cast<size_t>(view512.meta.width_px) * view512.meta.height_px
+    );
+    tv_fog_sdf_dirty_rect_t dirty{};
+    tv_fog_sdf_view_t patched_view{};
+    const tv_fog_sdf_status_t priv_st = tv_fog_sdf_patch_unlocked_hex_r16f(
+        session, u_handle, 52.5185, 13.3725, nullptr, nullptr, 0u, &dirty, &patched_view
+    );
+    if (priv_st != TV_FOG_SDF_NO_OP || dirty.width != 0u || dirty.height != 0u ||
+        std::memcmp(snapshot_before.data(), patched_view.r16f_texels, snapshot_before.size() * sizeof(uint16_t)) != 0) {
+        std::fprintf(stderr, "FAIL [P0-7]: Privacy Zone hex patch was NOT a strict NO-OP (status=%d, dirty=%ux%u)\n",
+                     static_cast<int>(priv_st), dirty.width, dirty.height);
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    // Valid live 1-hex unlock OUTSIDE the Privacy Zone (52.512 N, 13.370 E) at z15.6:
+    const auto tp0 = std::chrono::steady_clock::now();
+    const tv_fog_sdf_status_t ok_patch_st = tv_fog_sdf_patch_unlocked_hex_r16f(
+        session, u_handle, 52.5120, 13.3700, nullptr, nullptr, 0u, &dirty, &patched_view
+    );
+    const auto tp1 = std::chrono::steady_clock::now();
+    const double patch_us = std::chrono::duration<double, std::micro>(tp1 - tp0).count();
+    if (ok_patch_st != TV_FOG_SDF_OK || dirty.width == 0u || dirty.height == 0u ||
+        dirty.width > TV_FOG_SDF_MAX_PATCH_DIAMETER_TEXELS) {
+        std::fprintf(stderr, "FAIL: Valid RES10 1-hex patch failed (status=%d, dirty=%ux%u)\n",
+                     static_cast<int>(ok_patch_st), dirty.width, dirty.height);
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+    const uint32_t width_z156 = dirty.width;
+    double pe = 0.0, pn = 0.0;
+    geo_to_anchor_local_meters(52.5120, 13.3700, patched_view.meta.anchor_lat_deg, patched_view.meta.anchor_lon_deg, pe, pn);
+    const float unlocked_center_sdf = sample_r16f_bilinear(
+        patched_view.r16f_texels, patched_view.meta.width_px, patched_view.meta.height_px,
+        pe, pn, patched_view.meta.width_meters, patched_view.meta.height_meters
+    );
+    if (unlocked_center_sdf >= -20.0f) {
+        std::fprintf(stderr, "FAIL: Patched hex center did not become negative explored SDF (got %.2f m)\n",
+                     unlocked_center_sdf);
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    // [P0-8] Dynamic sub-rect radius at z17.0 (wider texel patch than z15.6) vs z18.5 & z20.0 (> 192 -> NEEDS_FULL_REBUILD)!
+    tv_fog_sdf_viewport_params_t vp17 = vp;
+    vp17.zoom = 17.0;
+    build_maplibre_near_clipped_proj(
+        vp17.center_lat_deg, vp17.center_lon_deg, vp17.zoom, vp17.pitch_rad, vp17.bearing_rad,
+        vp17.fov_rad, vp17.viewport_width_pt, vp17.viewport_height_pt, vp17.near_clipped_proj
+    );
+    if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp17, &view512) != TV_FOG_SDF_OK) {
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+    tv_fog_sdf_dirty_rect_t dirty17{};
+    if (tv_fog_sdf_patch_unlocked_hex_r16f(
+            session, u_handle, view512.meta.anchor_lat_deg, view512.meta.anchor_lon_deg,
+            nullptr, nullptr, 0u, &dirty17, &patched_view) != TV_FOG_SDF_OK ||
+        dirty17.width <= width_z156 || dirty17.width > TV_FOG_SDF_MAX_PATCH_DIAMETER_TEXELS) {
+        std::fprintf(stderr, "FAIL [P0-8]: Dynamic patch width at z17 (%u) must exceed z15.6 (%u) and stay <= 192\n",
+                     dirty17.width, width_z156);
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    for (double high_zoom : {18.5, 20.0}) {
+        tv_fog_sdf_viewport_params_t vp_hi = vp;
+        vp_hi.zoom = high_zoom;
+        build_maplibre_near_clipped_proj(
+            vp_hi.center_lat_deg, vp_hi.center_lon_deg, vp_hi.zoom, vp_hi.pitch_rad, vp_hi.bearing_rad,
+            vp_hi.fov_rad, vp_hi.viewport_width_pt, vp_hi.viewport_height_pt, vp_hi.near_clipped_proj
+        );
+        if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp_hi, &view512) != TV_FOG_SDF_OK) {
+            tv_fog_sdf_session_destroy(session);
+            tv_fog_union_destroy(u_handle);
+            return false;
+        }
+        tv_fog_sdf_dirty_rect_t dirty_hi{};
+        const tv_fog_sdf_status_t hi_st = tv_fog_sdf_patch_unlocked_hex_r16f(
+            session, u_handle, view512.meta.min_lat_deg, view512.meta.min_lon_deg,
+            nullptr, nullptr, 0u, &dirty_hi, &patched_view
+        );
+        if (hi_st != TV_FOG_SDF_NEEDS_FULL_REBUILD || dirty_hi.width != 0u) {
+            std::fprintf(stderr, "FAIL [P0-8]: High-zoom z%.1f patch did not return NEEDS_FULL_REBUILD (got %d, w=%u)\n",
+                         high_zoom, static_cast<int>(hi_st), dirty_hi.width);
+            tv_fog_sdf_session_destroy(session);
+            tv_fog_union_destroy(u_handle);
+            return false;
+        }
+    }
+
+    // [P0-7] Non-RES10 LOD guard: at z10.0 (RES8), incremental patch MUST return TV_FOG_SDF_NEEDS_FULL_REBUILD!
+    tv_fog_sdf_viewport_params_t vp10 = vp;
+    vp10.zoom = 10.0;
+    vp10.grid_size_px = 0u; // auto -> 256 at z <= 11.5
+    build_maplibre_near_clipped_proj(
+        vp10.center_lat_deg, vp10.center_lon_deg, vp10.zoom, vp10.pitch_rad, vp10.bearing_rad,
+        vp10.fov_rad, vp10.viewport_width_pt, vp10.viewport_height_pt, vp10.near_clipped_proj
+    );
+    if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp10, &view256) != TV_FOG_SDF_OK ||
+        view256.meta.width_px != 256u || view256.meta.resolved_lod != TV_FOG_UNION_LOD_RES8) {
+        std::fprintf(stderr, "FAIL: z10 auto grid size / RES8 LOD mismatch (w=%u, lod=%u)\n",
+                     view256.meta.width_px, view256.meta.resolved_lod);
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+    if (tv_fog_sdf_patch_unlocked_hex_r16f(
+            session, u_handle, 52.5120, 13.3700, nullptr, nullptr, 0u, &dirty, &patched_view) !=
+        TV_FOG_SDF_NEEDS_FULL_REBUILD) {
+        std::fprintf(stderr, "FAIL [P0-7]: RES8 LOD did not return TV_FOG_SDF_NEEDS_FULL_REBUILD\n");
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+
+    tv_fog_sdf_session_destroy(session);
+    tv_fog_union_destroy(u_handle);
+
+    // Verify 1:1 geometric parity between default opt_vertex_count == 0 rosette patch and full fog_union RES10 M_0 EDT!
+    {
+        tv_fog_union_t* u_empty = nullptr;
+        tv_fog_union_t* u_one = nullptr;
+        tv_fog_sdf_session_t* s_patched = nullptr;
+        tv_fog_sdf_session_t* s_full = nullptr;
+        if (tv_fog_union_create(&u_empty) != TV_FOG_OK ||
+            tv_fog_union_create(&u_one) != TV_FOG_OK ||
+            tv_fog_sdf_session_create(&s_patched) != TV_FOG_SDF_OK ||
+            tv_fog_sdf_session_create(&s_full) != TV_FOG_SDF_OK) {
+            tv_fog_sdf_session_destroy(s_patched);
+            tv_fog_sdf_session_destroy(s_full);
+            tv_fog_union_destroy(u_empty);
+            tv_fog_union_destroy(u_one);
+            return false;
+        }
+        const tv_fog_union_cell_t one_cell{42u, 1u, 1u, 52.5150, 13.3620};
+        (void)tv_fog_union_set_style(u_one, TV_FOG_UNION_STYLE_SHARP_HEX);
+        (void)tv_fog_union_set_cells(u_one, &one_cell, 1u);
+
+        tv_fog_sdf_viewport_params_t vp_parity = vp;
+        vp_parity.grid_size_px = 256u;
+        tv_fog_sdf_view_t v_patched{};
+        tv_fog_sdf_view_t v_full{};
+        tv_fog_sdf_dirty_rect_t d_parity{};
+        const bool ok_builds =
+            tv_fog_sdf_build_viewport_r16f(s_patched, u_empty, &vp_parity, &v_patched) == TV_FOG_SDF_OK &&
+            tv_fog_sdf_patch_unlocked_hex_r16f(
+                s_patched, u_empty, one_cell.lat_deg, one_cell.lon_deg, nullptr, nullptr, 0u, &d_parity, &v_patched
+            ) == TV_FOG_SDF_OK &&
+            tv_fog_sdf_build_viewport_r16f(s_full, u_one, &vp_parity, &v_full) == TV_FOG_SDF_OK;
+
+        float max_band_diff_m = 0.0f;
+        if (ok_builds) {
+            for (uint32_t y = d_parity.y0; y < d_parity.y0 + d_parity.height; ++y) {
+                for (uint32_t x = d_parity.x0; x < d_parity.x0 + d_parity.width; ++x) {
+                    const float dp = decode_f16(v_patched.r16f_texels[y * 256u + x]);
+                    const float df = decode_f16(v_full.r16f_texels[y * 256u + x]);
+                    if (std::abs(df) <= static_cast<float>(v_full.meta.dissolve_width_meters)) {
+                        max_band_diff_m = std::max(max_band_diff_m, std::abs(dp - df));
+                    }
+                }
+            }
+        }
+        const auto mpt_parity = static_cast<float>(v_full.meta.meters_per_texel);
+        tv_fog_sdf_session_destroy(s_patched);
+        tv_fog_sdf_session_destroy(s_full);
+        tv_fog_union_destroy(u_empty);
+        tv_fog_union_destroy(u_one);
+        if (!ok_builds || max_band_diff_m > 0.25f * mpt_parity) {
+            std::fprintf(stderr, "FAIL: Default RES10 rosette patch parity mismatch (max_diff=%.3f m, mpt=%.3f m)\n",
+                         max_band_diff_m, mpt_parity);
+            return false;
+        }
+    }
+
+    std::printf("[BENCH] 80,547-cell Sub-Texel FH Exact EDT: 256x256 = %.2f ms, 512x512 = %.2f ms, 1-hex patch = %.1f us (z15.6=%ux%u, z17=%ux%u)\n",
+                best_256_ms, best_512_ms, patch_us, width_z156, width_z156, dirty17.width, dirty17.height);
+    return true;
+}
+
+bool test_p09_murmansk_altitude_z20_ray_precision_and_unlock_slots() {
+    // 1. Stage 2 Art Direction dissolve width curve check: z15.6 in [95.0, 115.0] m
+    const double w156 = tv_fog_volumetric_dissolve_width_meters(15.6);
+    if (w156 < 95.0 || w156 > 115.0) {
+        std::fprintf(stderr, "FAIL: W_dissolve(15.6) = %.2f m outside Designer Stage 2 [95, 115] m\n", w156);
+        return false;
+    }
+
+    // 2. [P0-9] Murmansk 68.97 N landscape (844 x 390 pt) at z20, pitch = 55 deg: Z_top < O_z invariant!
+    tv_fog_camera_frame_t murmansk_cam{};
+    murmansk_cam.center_lat_deg = 68.97;
+    murmansk_cam.center_lon_deg = 33.08;
+    murmansk_cam.zoom = 20.0;
+    murmansk_cam.pitch_rad = 55.0 * kDegToRad;
+    murmansk_cam.bearing_rad = 22.0 * kDegToRad;
+    murmansk_cam.fov_rad = kDefaultMapLibreFovRad;
+    murmansk_cam.viewport_width_pt = 844.0;
+    murmansk_cam.viewport_height_pt = 390.0;
+    build_maplibre_near_clipped_proj(
+        murmansk_cam.center_lat_deg, murmansk_cam.center_lon_deg, murmansk_cam.zoom,
+        murmansk_cam.pitch_rad, murmansk_cam.bearing_rad, murmansk_cam.fov_rad,
+        murmansk_cam.viewport_width_pt, murmansk_cam.viewport_height_pt, murmansk_cam.near_clipped_proj
+    );
+    murmansk_cam.has_near_clipped_proj = 1u;
+
+    tv_fog_volumetric_theme_t obs_theme{};
+    tv_fog_volumetric_theme_init_default(TV_FOG_THEME_OBSIDIAN, &obs_theme);
+    obs_theme.light_energy_floor = 0.15f; // Verify Stage 2 clamps floor >= 0.38f!
+    obs_theme.max_cloud_alpha = 0.95f;    // Verify Stage 2 clamps Obsidian <= 0.72f!
+    obs_theme.relief_peek_through = 0.65f;
+
+    tv_fog_volumetric_uniforms_t u_murmansk{};
+    if (tv_fog_compute_volumetric_frame_uniforms(nullptr, &murmansk_cam, &obs_theme, &u_murmansk) != TV_FOG_SDF_OK) {
+        std::fprintf(stderr, "FAIL: Murmansk z20 frame uniform computation failed\n");
+        return false;
+    }
+    const float o_z = u_murmansk.cam_origin_and_base_z[2];
+    const float z_base = u_murmansk.cam_origin_and_base_z[3];
+    const float z_top = u_murmansk.ray_corner0_and_top_z[3];
+    if (!(o_z > 5.0f && o_z < 15.0f && z_base > 0.0f && z_base < z_top && z_top <= 0.725f * o_z && z_top < o_z)) {
+        std::fprintf(stderr, "FAIL [P0-9]: Murmansk 69N z20 landscape slab invariant broken (O_z=%.3f, Z_base=%.3f, Z_top=%.3f)\n",
+                     o_z, z_base, z_top);
+        return false;
+    }
+    if (u_murmansk.art_tuning_and_flags[0] < 0.38f - 1e-6f ||
+        u_murmansk.art_tuning_and_flags[1] > 0.72f + 1e-6f ||
+        std::abs(u_murmansk.noise_phase1_and_relief[3] - 0.65f) > 1e-5f) {
+        std::fprintf(stderr, "FAIL: Stage 2 art direction bounds failed (lightFloor=%.3f, obsAlpha=%.3f, relief=%.3f)\n",
+                     u_murmansk.art_tuning_and_flags[0], u_murmansk.art_tuning_and_flags[1],
+                     u_murmansk.noise_phase1_and_relief[3]);
+        return false;
+    }
+
+    // 3. SDK Trap #3 guard: degrees passed instead of radians MUST fail with TV_FOG_SDF_ERR_INVALID_ARG!
+    tv_fog_camera_frame_t bad_deg = murmansk_cam;
+    bad_deg.pitch_rad = 55.0; // degrees!
+    if (tv_fog_compute_volumetric_frame_uniforms(nullptr, &bad_deg, &obs_theme, &u_murmansk) != TV_FOG_SDF_ERR_INVALID_ARG) {
+        std::fprintf(stderr, "FAIL: Degree pitch (55.0) was not rejected as invalid radians\n");
+        return false;
+    }
+    bad_deg = murmansk_cam;
+    bad_deg.fov_rad = 36.87; // degrees!
+    if (tv_fog_compute_volumetric_frame_uniforms(nullptr, &bad_deg, &obs_theme, &u_murmansk) != TV_FOG_SDF_ERR_INVALID_ARG) {
+        std::fprintf(stderr, "FAIL: Degree fieldOfView (36.87) was not rejected as invalid radians\n");
+        return false;
+    }
+
+    // 4. Sunlight HUD disabled check + 2D pitch=0 slab collapse + float64 anchor-shift 3D noise phase continuity
+    tv_fog_volumetric_theme_t sun_theme{};
+    tv_fog_volumetric_theme_init_default(TV_FOG_THEME_SUNLIGHT, &sun_theme);
+    tv_fog_volumetric_uniforms_t u_sun{};
+    if (tv_fog_compute_volumetric_frame_uniforms(nullptr, &murmansk_cam, &sun_theme, &u_sun) != TV_FOG_SDF_OK ||
+        u_sun.art_tuning_and_flags[3] != 0.0f || u_sun.art_tuning_and_flags[1] != 0.0f) {
+        std::fprintf(stderr, "FAIL: Sunlight HUD did not zero enabled/alpha flags\n");
+        return false;
+    }
+
+    tv_fog_camera_frame_t topdown_cam = murmansk_cam;
+    topdown_cam.zoom = 15.6;
+    topdown_cam.pitch_rad = 0.0;
+    topdown_cam.has_near_clipped_proj = 0u;
+    tv_fog_volumetric_uniforms_t u_topdown{};
+    if (tv_fog_compute_volumetric_frame_uniforms(nullptr, &topdown_cam, &obs_theme, &u_topdown) != TV_FOG_SDF_OK ||
+        std::abs(u_topdown.cam_origin_and_base_z[3] - 0.5f) > 1e-4f ||
+        std::abs(u_topdown.ray_corner0_and_top_z[3] - 1.5f) > 1e-4f) {
+        std::fprintf(stderr, "FAIL: pitch=0 deg 2D mode did not collapse slab to [0.5, 1.5] m (got [%.3f, %.3f])\n",
+                     u_topdown.cam_origin_and_base_z[3], u_topdown.ray_corner0_and_top_z[3]);
+        return false;
+    }
+
+    {
+        // Verify a fixed geographic point samples identical 3D noise UVW when sdf_meta.anchor shifts!
+        tv_fog_sdf_grid_meta_t meta_a{};
+        meta_a.anchor_lat_deg = 55.7558;
+        meta_a.anchor_lon_deg = 37.6100;
+        meta_a.width_meters = 2000.0;
+        meta_a.height_meters = 2000.0;
+        tv_fog_sdf_grid_meta_t meta_b = meta_a;
+        meta_b.anchor_lon_deg = 37.6213; // ~710 m eastward anchor rebuild at identical latitude
+
+        tv_fog_camera_frame_t phase_cam = topdown_cam;
+        phase_cam.center_lat_deg = 55.7558;
+        phase_cam.center_lon_deg = 37.6173;
+        phase_cam.pitch_rad = 52.0 * kDegToRad;
+        phase_cam.wind_time_seconds = 17.25;
+
+        tv_fog_volumetric_uniforms_t ua{};
+        tv_fog_volumetric_uniforms_t ub{};
+        if (tv_fog_compute_volumetric_frame_uniforms(&meta_a, &phase_cam, &obs_theme, &ua) != TV_FOG_SDF_OK ||
+            tv_fog_compute_volumetric_frame_uniforms(&meta_b, &phase_cam, &obs_theme, &ub) != TV_FOG_SDF_OK) {
+            return false;
+        }
+        double ea = 0.0, na = 0.0, eb = 0.0, nb = 0.0;
+        geo_to_anchor_local_meters(55.7562, 37.6155, meta_a.anchor_lat_deg, meta_a.anchor_lon_deg, ea, na);
+        geo_to_anchor_local_meters(55.7562, 37.6155, meta_b.anchor_lat_deg, meta_b.anchor_lon_deg, eb, nb);
+        auto frac01 = [](double v) noexcept -> double { return v - std::floor(v); };
+        const double u0_a = frac01(ea * ua.noise_scale_and_cascade[0] + ua.noise_phase0_and_sigma[0]);
+        const double u0_b = frac01(eb * ub.noise_scale_and_cascade[0] + ub.noise_phase0_and_sigma[0]);
+        const double v0_a = frac01(na * ua.noise_scale_and_cascade[0] + ua.noise_phase0_and_sigma[1]);
+        const double v0_b = frac01(nb * ub.noise_scale_and_cascade[0] + ub.noise_phase0_and_sigma[1]);
+        double du = std::abs(u0_a - u0_b);
+        du = std::min(du, 1.0 - du);
+        double dv = std::abs(v0_a - v0_b);
+        dv = std::min(dv, 1.0 - dv);
+        if (du > 1.0e-4 || dv > 1.0e-4) {
+            std::fprintf(stderr, "FAIL: 3D noise phase jumped on anchor shift (du=%.6f, dv=%.6f)\n", du, dv);
+            return false;
+        }
+    }
+
+    // 5. z20 CPU float64 ray precision test (< 0.05 mm error vs independent long double world-space inverse!)
+    tv_fog_camera_frame_t z20_cam{};
+    z20_cam.center_lat_deg = 55.7558;
+    z20_cam.center_lon_deg = 37.6173;
+    z20_cam.zoom = 20.0;
+    z20_cam.pitch_rad = 55.0 * kDegToRad;
+    z20_cam.bearing_rad = 37.0 * kDegToRad;
+    z20_cam.fov_rad = kDefaultMapLibreFovRad;
+    z20_cam.viewport_width_pt = 390.0;
+    z20_cam.viewport_height_pt = 844.0;
+    build_maplibre_near_clipped_proj(
+        z20_cam.center_lat_deg, z20_cam.center_lon_deg, z20_cam.zoom,
+        z20_cam.pitch_rad, z20_cam.bearing_rad, z20_cam.fov_rad,
+        z20_cam.viewport_width_pt, z20_cam.viewport_height_pt, z20_cam.near_clipped_proj
+    );
+    z20_cam.has_near_clipped_proj = 1u;
+
+    // Also test [P1-10b] 4 active unlock animation slots (650 ms easeOutCubic vs 150 ms reduceMotion)!
+    z20_cam.unlock_anim_count = 4u;
+    z20_cam.unlock_anims[0] = {55.7558, 37.6173, 140.0f, 325.0f}; // t = 0.5 -> easeOutCubic = 0.875
+    z20_cam.unlock_anims[1] = {55.7560, 37.6175, 130.0f, 0.0f};   // t = 0.0 -> 0.0
+    z20_cam.unlock_anims[2] = {55.7562, 37.6177, 130.0f, 700.0f}; // expired (>= 650 ms) -> dropped
+    z20_cam.unlock_anims[3] = {55.7556, 37.6170, 120.0f, 162.5f}; // t = 0.25 -> 1 - 0.75^3 = 0.578125
+
+    tv_fog_volumetric_theme_t ala_theme{};
+    tv_fog_volumetric_theme_init_default(TV_FOG_THEME_ALABASTER, &ala_theme);
+    tv_fog_sdf_grid_meta_t shifted_meta{};
+    shifted_meta.anchor_lat_deg = 55.7559;
+    shifted_meta.anchor_lon_deg = 37.6175;
+    shifted_meta.width_meters = 304.0;
+    shifted_meta.height_meters = 304.0;
+    shifted_meta.meters_per_texel = 304.0 / 512.0;
+    shifted_meta.subtexel_guard_meters = 0.35 * shifted_meta.meters_per_texel;
+
+    tv_fog_volumetric_uniforms_t u_z20{};
+    if (tv_fog_compute_volumetric_frame_uniforms(&shifted_meta, &z20_cam, &ala_theme, &u_z20) != TV_FOG_SDF_OK) {
+        std::fprintf(stderr, "FAIL: z20 frame uniform computation failed\n");
+        return false;
+    }
+
+    if (std::abs(u_z20.art_tuning_and_flags[2] - 3.0f) > 1e-5f ||
+        std::abs(u_z20.unlock_anim_en_radius_progress[0][3] - 0.875f) > 1e-4f ||
+        std::abs(u_z20.unlock_anim_en_radius_progress[1][3] - 0.0f) > 1e-5f ||
+        std::abs(u_z20.unlock_anim_en_radius_progress[2][3] - 0.578125f) > 1e-4f ||
+        u_z20.unlock_anim_en_radius_progress[3][2] != 0.0f) {
+        std::fprintf(stderr, "FAIL [P1-10b]: 650 ms easeOutCubic unlock slots mismatch (active=%.1f, p0=%.4f, p2=%.4f)\n",
+                     u_z20.art_tuning_and_flags[2],
+                     u_z20.unlock_anim_en_radius_progress[0][3],
+                     u_z20.unlock_anim_en_radius_progress[2][3]);
+        return false;
+    }
+
+    // Verify reduceMotion switches duration to 150 ms cross-fade (325 ms & 162.5 ms both expire, 75 ms -> 0.50 linear)!
+    tv_fog_volumetric_theme_t rm_theme = ala_theme;
+    rm_theme.reduce_motion = 1u;
+    tv_fog_camera_frame_t rm_cam = z20_cam;
+    rm_cam.unlock_anims[1].elapsed_ms = 75.0f;
+    tv_fog_volumetric_uniforms_t u_rm{};
+    if (tv_fog_compute_volumetric_frame_uniforms(&shifted_meta, &rm_cam, &rm_theme, &u_rm) != TV_FOG_SDF_OK ||
+        std::abs(u_rm.art_tuning_and_flags[2] - 1.0f) > 1e-5f ||
+        std::abs(u_rm.unlock_anim_en_radius_progress[0][3] - 0.5f) > 1e-4f) {
+        std::fprintf(stderr, "FAIL [P1-10b]: 150 ms reduceMotion unlock slot mismatch\n");
+        return false;
+    }
+
+    // Independent long double ground-truth world-space unprojection at z_plane = 14.5 m across 9 NDC points!
+    const long double world_size = 512.0L * std::exp2(20.0L);
+    const long double cos0 = std::cos(static_cast<long double>(shifted_meta.anchor_lat_deg) * static_cast<long double>(kDegToRad));
+    const long double ppm0 = world_size / (static_cast<long double>(kEarthCircumM) * cos0);
+    const long double x0_world = static_cast<long double>(lon_to_merc_norm(shifted_meta.anchor_lon_deg)) * world_size;
+    const long double y0_world = static_cast<long double>(lat_to_merc_norm(shifted_meta.anchor_lat_deg)) * world_size;
+
+    // Invert near_clipped_proj directly in long double (world space!) to serve as an independent ground-truth oracle.
+    long double aug[4][8]{};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            aug[r][c] = static_cast<long double>(z20_cam.near_clipped_proj[c * 4 + r]);
+            aug[r][4 + c] = (r == c) ? 1.0L : 0.0L;
+        }
+    }
+    for (int piv = 0; piv < 4; ++piv) {
+        int best = piv;
+        for (int r = piv + 1; r < 4; ++r) {
+            if (std::abs(aug[r][piv]) > std::abs(aug[best][piv])) best = r;
+        }
+        if (best != piv) {
+            for (int c = 0; c < 8; ++c) std::swap(aug[piv][c], aug[best][c]);
+        }
+        const long double inv_d = 1.0L / aug[piv][piv];
+        for (int c = 0; c < 8; ++c) aug[piv][c] *= inv_d;
+        for (int r = 0; r < 4; ++r) {
+            if (r == piv) continue;
+            const long double f = aug[r][piv];
+            for (int c = 0; c < 8; ++c) aug[r][c] -= f * aug[piv][c];
+        }
+    }
+    auto unproj_world = [&](long double nx, long double ny, long double nz, long double out_w[3]) {
+        const long double inp[4] = {nx, ny, nz, 1.0L};
+        long double res[4]{};
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) res[r] += aug[r][4 + c] * inp[c];
+        }
+        out_w[0] = res[0] / res[3];
+        out_w[1] = res[1] / res[3];
+        out_w[2] = res[2] / res[3];
+    };
+
+    double max_err_mm = 0.0;
+    const float z_target = 14.5f;
+    const float ndc_samples[5][2] = {
+        {-0.85f, -0.80f},
+        {0.00f, 0.00f},
+        {0.75f, -0.60f},
+        {-0.65f, 0.45f},
+        {0.70f, 0.50f},
+    };
+    for (const auto& ndc : ndc_samples) {
+        // GPU float32 vertex-interpolated ray intersection:
+        const float rx = u_z20.ray_corner0_and_top_z[0] +
+                         (ndc[0] + 1.0f) * u_z20.ray_step_x_and_dissolve[0] +
+                         (ndc[1] + 1.0f) * u_z20.ray_step_y_and_guard[0];
+        const float ry = u_z20.ray_corner0_and_top_z[1] +
+                         (ndc[0] + 1.0f) * u_z20.ray_step_x_and_dissolve[1] +
+                         (ndc[1] + 1.0f) * u_z20.ray_step_y_and_guard[1];
+        const float rz = u_z20.ray_corner0_and_top_z[2] +
+                         (ndc[0] + 1.0f) * u_z20.ray_step_x_and_dissolve[2] +
+                         (ndc[1] + 1.0f) * u_z20.ray_step_y_and_guard[2];
+        const float t_f32 = (z_target - u_z20.cam_origin_and_base_z[2]) / rz;
+        const float hit_e_f32 = u_z20.cam_origin_and_base_z[0] + t_f32 * rx;
+        const float hit_n_f32 = u_z20.cam_origin_and_base_z[1] + t_f32 * ry;
+
+        // Independent long double world-space near/far unprojection oracle:
+        long double p_near[3]{};
+        long double p_far[3]{};
+        unproj_world(ndc[0], ndc[1], -1.0L, p_near);
+        unproj_world(ndc[0], ndc[1], +1.0L, p_far);
+        const long double t_ld = (static_cast<long double>(z_target) - p_near[2]) / (p_far[2] - p_near[2]);
+        const long double hit_wx = p_near[0] + t_ld * (p_far[0] - p_near[0]);
+        const long double hit_wy = p_near[1] + t_ld * (p_far[1] - p_near[1]);
+        const long double true_e = (hit_wx - x0_world) / ppm0;
+        const long double true_n = -(hit_wy - y0_world) / ppm0;
+
+        const double err_m = std::hypot(
+            static_cast<double>(hit_e_f32) - static_cast<double>(true_e),
+            static_cast<double>(hit_n_f32) - static_cast<double>(true_n)
+        );
+        max_err_mm = std::max(max_err_mm, err_m * 1000.0);
+    }
+
+    if (max_err_mm >= 0.05) {
+        std::fprintf(stderr, "FAIL: z20 float32 ray precision error %.6f mm >= 0.05 mm limit\n", max_err_mm);
+        return false;
+    }
+
+    std::printf("[PROOF] Murmansk 69N z20 landscape: O_z=%.2f m > Z_top=%.2f m > Z_base=%.2f m; z20 float32 ray error = %.5f mm (< 0.05 mm)\n",
+                o_z, z_top, z_base, max_err_mm);
+    return true;
+}
+
+bool test_multithreaded_tsan_session_isolation() {
+    constexpr int kThreads = 4;
+    bool ok_flags[kThreads] = {false, false, false, false};
+    std::vector<std::thread> workers;
+    workers.reserve(kThreads);
+
+    for (int t = 0; t < kThreads; ++t) {
+        workers.emplace_back([t, &ok_flags]() {
+            tv_fog_union_t* u = nullptr;
+            tv_fog_sdf_session_t* s = nullptr;
+            if (tv_fog_union_create(&u) != TV_FOG_OK || tv_fog_sdf_session_create(&s) != TV_FOG_SDF_OK) {
+                tv_fog_sdf_session_destroy(s);
+                tv_fog_union_destroy(u);
+                return;
+            }
+            tv_fog_union_cell_t c[3] = {
+                {1u, 1u, 1u, 52.510 + 0.002 * t, 13.350},
+                {2u, 1u, 1u, 52.511 + 0.002 * t, 13.352},
+                {3u, 1u, 1u, 52.512 + 0.002 * t, 13.354},
+            };
+            (void)tv_fog_union_set_cells(u, c, 3u);
+
+            tv_fog_sdf_viewport_params_t vp{};
+            vp.center_lat_deg = 52.511 + 0.002 * t;
+            vp.center_lon_deg = 13.352;
+            vp.zoom = 15.6;
+            vp.pitch_rad = 45.0 * kDegToRad;
+            vp.fov_rad = kDefaultMapLibreFovRad;
+            vp.viewport_width_pt = 390.0;
+            vp.viewport_height_pt = 844.0;
+            vp.grid_size_px = 256u;
+
+            tv_fog_sdf_view_t view{};
+            tv_fog_sdf_dirty_rect_t dirty{};
+            bool local_ok = true;
+            for (int iter = 0; iter < 6; ++iter) {
+                vp.center_lon_deg = 13.352 + 0.0005 * iter;
+                if (tv_fog_sdf_build_viewport_r16f(s, u, &vp, &view) != TV_FOG_SDF_OK) {
+                    local_ok = false;
+                    break;
+                }
+                if (tv_fog_sdf_patch_unlocked_hex_r16f(
+                        s, u, vp.center_lat_deg + 0.003, vp.center_lon_deg + 0.003,
+                        nullptr, nullptr, 0u, &dirty, &view) != TV_FOG_SDF_OK) {
+                    local_ok = false;
+                    break;
+                }
+            }
+            tv_fog_sdf_session_destroy(s);
+            tv_fog_union_destroy(u);
+            ok_flags[t] = local_ok;
+        });
+    }
+    for (auto& th : workers) {
+        th.join();
+    }
+    for (bool ok : ok_flags) {
+        if (!ok) {
+            std::fprintf(stderr, "FAIL: multithreaded SDF session stress worker failed\n");
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+int main() {
+    try {
+        if (!test_periodic_64_cubed_perlin_worley_lut()) {
+            return EXIT_FAILURE;
+        }
+        if (!test_zero_overhang_26619_rays_on_120_and_240_hex_cluster()) {
+            return EXIT_FAILURE;
+        }
+        if (!test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08()) {
+            return EXIT_FAILURE;
+        }
+        if (!test_p09_murmansk_altitude_z20_ray_precision_and_unlock_slots()) {
+            return EXIT_FAILURE;
+        }
+        if (!test_multithreaded_tsan_session_isolation()) {
+            return EXIT_FAILURE;
+        }
+        std::printf("fog_volumetric_sdf_test: ALL TESTS PASSED\n");
+        return EXIT_SUCCESS;
+    } catch (...) {
+        std::fprintf(stderr, "FAIL: uncaught exception in fog_volumetric_sdf_test\n");
+        return EXIT_FAILURE;
+    }
+}

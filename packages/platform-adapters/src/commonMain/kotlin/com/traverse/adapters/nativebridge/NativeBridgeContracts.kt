@@ -1106,3 +1106,477 @@ class NativeWorldTileRouter(
         return true
     }
 }
+
+enum class TvFogSdfStatus(val code: Int) {
+    OK(0),
+    NO_OP(1),
+    NEEDS_FULL_REBUILD(2),
+    ERR_INVALID_ARG(3),
+    ERR_OUT_OF_MEMORY(4),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvFogSdfStatus =
+            entries.firstOrNull { it.code == code } ?: ERR_INVALID_ARG
+    }
+}
+
+enum class TvFogThemePalette(val code: Int) {
+    ALABASTER(0),
+    ALPINE(1),
+    OBSIDIAN(2),
+    SUNLIGHT(3),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvFogThemePalette =
+            entries.firstOrNull { it.code == code } ?: ALABASTER
+    }
+}
+
+data class NativeFogSdfViewportParams(
+    val centerLatDeg: Double,
+    val centerLonDeg: Double,
+    val zoom: Double,
+    val pitchRad: Double,
+    val bearingRad: Double = 0.0,
+    val fovRad: Double = DEFAULT_MAPLIBRE_FOV_RAD,
+    val viewportWidthPt: Double,
+    val viewportHeightPt: Double,
+    val overscanFactor: Double = 1.6,
+    val nearClippedProjColMajor: DoubleArray? = null,
+    val gridSizePx: Int = 0,
+    val lodOverride: TvFogUnionLod = TvFogUnionLod.AUTO,
+    val explicitFrustumBBox: NativeFogUnionViewportBBox? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeFogSdfViewportParams &&
+                centerLatDeg == other.centerLatDeg &&
+                centerLonDeg == other.centerLonDeg &&
+                zoom == other.zoom &&
+                pitchRad == other.pitchRad &&
+                bearingRad == other.bearingRad &&
+                fovRad == other.fovRad &&
+                viewportWidthPt == other.viewportWidthPt &&
+                viewportHeightPt == other.viewportHeightPt &&
+                overscanFactor == other.overscanFactor &&
+                ((nearClippedProjColMajor == null && other.nearClippedProjColMajor == null) ||
+                    (nearClippedProjColMajor != null && other.nearClippedProjColMajor != null &&
+                        nearClippedProjColMajor.contentEquals(other.nearClippedProjColMajor))) &&
+                gridSizePx == other.gridSizePx &&
+                lodOverride == other.lodOverride &&
+                explicitFrustumBBox == other.explicitFrustumBBox
+            )
+
+    override fun hashCode(): Int {
+        var result = centerLatDeg.hashCode()
+        result = 31 * result + centerLonDeg.hashCode()
+        result = 31 * result + zoom.hashCode()
+        result = 31 * result + pitchRad.hashCode()
+        result = 31 * result + bearingRad.hashCode()
+        result = 31 * result + fovRad.hashCode()
+        result = 31 * result + viewportWidthPt.hashCode()
+        result = 31 * result + viewportHeightPt.hashCode()
+        result = 31 * result + overscanFactor.hashCode()
+        result = 31 * result + (nearClippedProjColMajor?.contentHashCode() ?: 0)
+        result = 31 * result + gridSizePx
+        result = 31 * result + lodOverride.hashCode()
+        result = 31 * result + (explicitFrustumBBox?.hashCode() ?: 0)
+        return result
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact camera coordinates and frustum bounds from logs.
+    override fun toString(): String =
+        "NativeFogSdfViewportParams(grid=$gridSizePx, lod=$lodOverride, overscan=$overscanFactor)"
+
+    companion object {
+        const val DEFAULT_MAPLIBRE_FOV_RAD: Double = 0.6435011087932844
+    }
+}
+
+data class NativeFogSdfGridMeta(
+    val anchorLatDeg: Double,
+    val anchorLonDeg: Double,
+    val widthMeters: Double,
+    val heightMeters: Double,
+    val metersPerTexel: Double,
+    val dissolveWidthMeters: Double,
+    val subtexelGuardMeters: Double,
+    val minLatDeg: Double,
+    val maxLatDeg: Double,
+    val minLonDeg: Double,
+    val maxLonDeg: Double,
+    val widthPx: Int,
+    val heightPx: Int,
+    val resolvedLod: TvFogUnionLod,
+    val sourceRingCount: Int,
+    val generationId: Long,
+    val buildTimeUs: Long,
+) {
+    // INVARIANT: ADR-006 §5.2 — redact anchor and viewport coordinates from logs.
+    override fun toString(): String =
+        "NativeFogSdfGridMeta(size=${widthPx}x$heightPx, lod=$resolvedLod, rings=$sourceRingCount, gen=$generationId, us=$buildTimeUs)"
+}
+
+data class NativeFogSdfBuildResult(
+    val status: TvFogSdfStatus,
+    val r16fTexels: ShortArray = ShortArray(0),
+    val meta: NativeFogSdfGridMeta? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeFogSdfBuildResult &&
+                status == other.status &&
+                r16fTexels.contentEquals(other.r16fTexels) &&
+                meta == other.meta
+            )
+
+    override fun hashCode(): Int {
+        var result = status.hashCode()
+        result = 31 * result + r16fTexels.contentHashCode()
+        result = 31 * result + (meta?.hashCode() ?: 0)
+        return result
+    }
+
+    override fun toString(): String =
+        "NativeFogSdfBuildResult(status=$status, texels=${r16fTexels.size}, meta=$meta)"
+}
+
+data class NativeFogSdfDirtyRect(
+    val x0: Int = 0,
+    val y0: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val patchTimeUs: Long = 0L,
+)
+
+data class NativeFogSdfPatchResult(
+    val status: TvFogSdfStatus,
+    val dirtyRect: NativeFogSdfDirtyRect = NativeFogSdfDirtyRect(),
+    val dirtySubRectTexels: ShortArray = ShortArray(0),
+    val meta: NativeFogSdfGridMeta? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeFogSdfPatchResult &&
+                status == other.status &&
+                dirtyRect == other.dirtyRect &&
+                dirtySubRectTexels.contentEquals(other.dirtySubRectTexels) &&
+                meta == other.meta
+            )
+
+    override fun hashCode(): Int {
+        var result = status.hashCode()
+        result = 31 * result + dirtyRect.hashCode()
+        result = 31 * result + dirtySubRectTexels.contentHashCode()
+        result = 31 * result + (meta?.hashCode() ?: 0)
+        return result
+    }
+
+    override fun toString(): String =
+        "NativeFogSdfPatchResult(status=$status, dirty=${dirtyRect.width}x${dirtyRect.height}, us=${dirtyRect.patchTimeUs})"
+}
+
+data class NativeFogUnlockAnimInput(
+    val latDeg: Double,
+    val lonDeg: Double,
+    val radiusMeters: Float = 140.0f,
+    val elapsedMs: Float,
+) {
+    // INVARIANT: ADR-006 §5.2 — redact unlocked cell coordinates from logs.
+    override fun toString(): String = "NativeFogUnlockAnimInput(<redacted>)"
+}
+
+data class NativeFogVolumetricTheme(
+    val sunlitCrestRgb: FloatArray,
+    val midtoneBodyRgb: FloatArray,
+    val shadedUnderbellyRgb: FloatArray,
+    val groundVeilRgba: FloatArray,
+    val clearingThreshold: Float = 0.34f,
+    val clearingSoftness: Float = 0.30f,
+    val troughAlphaFloor: Float = 0.22f,
+    val deckBaseHeightM: Float = 58.0f,
+    val deckTopHeightM: Float = 90.0f,
+    val sigmaExtinction: Float = 0.048f,
+    val lightEnergyFloor: Float = 0.38f,
+    val maxCloudAlpha: Float = 0.94f,
+    val reliefPeekThrough: Float = 0.0f,
+    val palette: TvFogThemePalette = TvFogThemePalette.ALABASTER,
+    val isSunlightHud: Boolean = false,
+    val raymarchSteps: Int = 4,
+    val reduceMotion: Boolean = false,
+    val freezeWind: Boolean = false,
+) {
+    init {
+        require(sunlitCrestRgb.size == 3 && midtoneBodyRgb.size == 3 && shadedUnderbellyRgb.size == 3) {
+            "Cloud lighting RGB arrays must have length 3"
+        }
+        require(groundVeilRgba.size == 4) {
+            "groundVeilRgba must have length 4"
+        }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeFogVolumetricTheme &&
+                sunlitCrestRgb.contentEquals(other.sunlitCrestRgb) &&
+                midtoneBodyRgb.contentEquals(other.midtoneBodyRgb) &&
+                shadedUnderbellyRgb.contentEquals(other.shadedUnderbellyRgb) &&
+                groundVeilRgba.contentEquals(other.groundVeilRgba) &&
+                clearingThreshold == other.clearingThreshold &&
+                clearingSoftness == other.clearingSoftness &&
+                troughAlphaFloor == other.troughAlphaFloor &&
+                deckBaseHeightM == other.deckBaseHeightM &&
+                deckTopHeightM == other.deckTopHeightM &&
+                sigmaExtinction == other.sigmaExtinction &&
+                lightEnergyFloor == other.lightEnergyFloor &&
+                maxCloudAlpha == other.maxCloudAlpha &&
+                reliefPeekThrough == other.reliefPeekThrough &&
+                palette == other.palette &&
+                isSunlightHud == other.isSunlightHud &&
+                raymarchSteps == other.raymarchSteps &&
+                reduceMotion == other.reduceMotion &&
+                freezeWind == other.freezeWind
+            )
+
+    override fun hashCode(): Int {
+        var result = sunlitCrestRgb.contentHashCode()
+        result = 31 * result + midtoneBodyRgb.contentHashCode()
+        result = 31 * result + shadedUnderbellyRgb.contentHashCode()
+        result = 31 * result + groundVeilRgba.contentHashCode()
+        result = 31 * result + clearingThreshold.hashCode()
+        result = 31 * result + clearingSoftness.hashCode()
+        result = 31 * result + troughAlphaFloor.hashCode()
+        result = 31 * result + deckBaseHeightM.hashCode()
+        result = 31 * result + deckTopHeightM.hashCode()
+        result = 31 * result + sigmaExtinction.hashCode()
+        result = 31 * result + lightEnergyFloor.hashCode()
+        result = 31 * result + maxCloudAlpha.hashCode()
+        result = 31 * result + reliefPeekThrough.hashCode()
+        result = 31 * result + palette.hashCode()
+        result = 31 * result + isSunlightHud.hashCode()
+        result = 31 * result + raymarchSteps
+        result = 31 * result + reduceMotion.hashCode()
+        result = 31 * result + freezeWind.hashCode()
+        return result
+    }
+}
+
+data class NativeFogCameraFrame(
+    val centerLatDeg: Double,
+    val centerLonDeg: Double,
+    val zoom: Double,
+    val pitchRad: Double,
+    val bearingRad: Double = 0.0,
+    val fovRad: Double = NativeFogSdfViewportParams.DEFAULT_MAPLIBRE_FOV_RAD,
+    val viewportWidthPt: Double,
+    val viewportHeightPt: Double,
+    val windTimeSeconds: Double = 0.0,
+    val nearClippedProjColMajor: DoubleArray? = null,
+    val unlockAnims: List<NativeFogUnlockAnimInput> = emptyList(),
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeFogCameraFrame &&
+                centerLatDeg == other.centerLatDeg &&
+                centerLonDeg == other.centerLonDeg &&
+                zoom == other.zoom &&
+                pitchRad == other.pitchRad &&
+                bearingRad == other.bearingRad &&
+                fovRad == other.fovRad &&
+                viewportWidthPt == other.viewportWidthPt &&
+                viewportHeightPt == other.viewportHeightPt &&
+                windTimeSeconds == other.windTimeSeconds &&
+                ((nearClippedProjColMajor == null && other.nearClippedProjColMajor == null) ||
+                    (nearClippedProjColMajor != null && other.nearClippedProjColMajor != null &&
+                        nearClippedProjColMajor.contentEquals(other.nearClippedProjColMajor))) &&
+                unlockAnims == other.unlockAnims
+            )
+
+    override fun hashCode(): Int {
+        var result = centerLatDeg.hashCode()
+        result = 31 * result + centerLonDeg.hashCode()
+        result = 31 * result + zoom.hashCode()
+        result = 31 * result + pitchRad.hashCode()
+        result = 31 * result + bearingRad.hashCode()
+        result = 31 * result + fovRad.hashCode()
+        result = 31 * result + viewportWidthPt.hashCode()
+        result = 31 * result + viewportHeightPt.hashCode()
+        result = 31 * result + windTimeSeconds.hashCode()
+        result = 31 * result + (nearClippedProjColMajor?.contentHashCode() ?: 0)
+        result = 31 * result + unlockAnims.hashCode()
+        return result
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact live camera coordinates from logs.
+    override fun toString(): String =
+        "NativeFogCameraFrame(unlocks=${unlockAnims.size})"
+}
+
+data class NativeFogVolumetricUniforms(
+    val status: TvFogSdfStatus,
+    val floats: FloatArray = FloatArray(NativeVolumetricFogSdfBridge.UNIFORM_FLOAT_COUNT),
+) {
+    val cameraAltitudeMeters: Float get() = if (floats.size > 2) floats[2] else 0f
+    val scaledBaseHeightMeters: Float get() = if (floats.size > 3) floats[3] else 0f
+    val scaledTopHeightMeters: Float get() = if (floats.size > 7) floats[7] else 0f
+    val dissolveWidthMeters: Float get() = if (floats.size > 11) floats[11] else 0f
+    val subtexelGuardMeters: Float get() = if (floats.size > 15) floats[15] else 0f
+    val lightEnergyFloor: Float get() = if (floats.size > 52) floats[52] else 0f
+    val maxCloudAlpha: Float get() = if (floats.size > 53) floats[53] else 0f
+    val activeUnlockSlotCount: Int get() = if (floats.size > 54) floats[54].toInt() else 0
+    val isEnabled: Boolean get() = if (floats.size > 55) floats[55] > 0.5f else false
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeFogVolumetricUniforms &&
+                status == other.status &&
+                floats.contentEquals(other.floats)
+            )
+
+    override fun hashCode(): Int = 31 * status.hashCode() + floats.contentHashCode()
+
+    override fun toString(): String =
+        "NativeFogVolumetricUniforms(status=$status, floats=${floats.size}, enabled=$isEnabled, unlocks=$activeUnlockSlotCount)"
+}
+
+interface NativeVolumetricFogSdfBridge {
+    fun abiVersion(): Int
+
+    fun dissolveWidthMeters(zoom: Double): Double
+
+    fun defaultTheme(palette: TvFogThemePalette): NativeFogVolumetricTheme
+
+    fun buildNoise3dRgba8(
+        sizePx: Int = DEFAULT_NOISE_3D_SIZE_PX,
+        seed: Int = DEFAULT_NOISE_3D_SEED,
+    ): ByteArray?
+
+    fun createSession(): Long
+
+    fun destroySession(sdfHandle: Long)
+
+    fun buildViewportR16f(
+        sdfHandle: Long,
+        unionHandle: Long,
+        viewport: NativeFogSdfViewportParams,
+    ): NativeFogSdfBuildResult
+
+    fun patchUnlockedHexR16f(
+        sdfHandle: Long,
+        unionHandle: Long,
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        vertexLatsDeg: DoubleArray? = null,
+        vertexLonsDeg: DoubleArray? = null,
+    ): NativeFogSdfPatchResult
+
+    fun computeFrameUniforms(
+        sdfMeta: NativeFogSdfGridMeta?,
+        camera: NativeFogCameraFrame,
+        theme: NativeFogVolumetricTheme,
+        outUniformFloats: FloatArray = FloatArray(UNIFORM_FLOAT_COUNT),
+    ): NativeFogVolumetricUniforms
+
+    companion object {
+        const val EXPECTED_ABI_VERSION: Int = 1
+        const val DEFAULT_NOISE_3D_SIZE_PX: Int = 64
+        const val DEFAULT_NOISE_3D_SEED: Int = 0x54564647
+        const val UNIFORM_FLOAT_COUNT: Int = 72
+        const val MAX_UNLOCK_ANIM_SLOTS: Int = 4
+        const val MAX_PATCH_DIAMETER_TEXELS: Int = 192
+    }
+}
+
+class NativeVolumetricFogSdfSession(
+    private val bridge: NativeVolumetricFogSdfBridge,
+) : AutoCloseable {
+    private val lock = createPlatformLock()
+    private var handle: Long
+    private var activeTexels: ShortArray = ShortArray(0)
+    private var activeMeta: NativeFogSdfGridMeta? = null
+
+    init {
+        val created = bridge.createSession()
+        check(created > 0L) { "Failed to create native volumetric fog SDF session" }
+        handle = created
+    }
+
+    val isClosed: Boolean
+        get() = lock.withLock { handle <= 0L }
+
+    val currentMeta: NativeFogSdfGridMeta?
+        get() = lock.withLock { activeMeta }
+
+    fun currentGridSnapshot(): ShortArray = lock.withLock { activeTexels.copyOf() }
+
+    fun buildViewportR16f(
+        unionEngine: NativeFogUnionEngine,
+        viewport: NativeFogSdfViewportParams,
+    ): NativeFogSdfBuildResult = lock.withLock {
+        val sdfH = handle
+        if (sdfH <= 0L) return@withLock NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+        val res = unionEngine.withLiveHandle { unionH ->
+            bridge.buildViewportR16f(sdfH, unionH, viewport)
+        } ?: return@withLock NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+        if (res.status == TvFogSdfStatus.OK && res.meta != null) {
+            activeTexels = res.r16fTexels
+            activeMeta = res.meta
+        }
+        res
+    }
+
+    fun patchUnlockedHexR16f(
+        unionEngine: NativeFogUnionEngine,
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        vertexLatsDeg: DoubleArray? = null,
+        vertexLonsDeg: DoubleArray? = null,
+    ): NativeFogSdfPatchResult = lock.withLock {
+        val sdfH = handle
+        if (sdfH <= 0L) return@withLock NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+        val res = unionEngine.withLiveHandle { unionH ->
+            bridge.patchUnlockedHexR16f(
+                sdfHandle = sdfH,
+                unionHandle = unionH,
+                centerLatDeg = centerLatDeg,
+                centerLonDeg = centerLonDeg,
+                vertexLatsDeg = vertexLatsDeg,
+                vertexLonsDeg = vertexLonsDeg,
+            )
+        } ?: return@withLock NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+        if (res.status == TvFogSdfStatus.OK && res.meta != null) {
+            activeMeta = res.meta
+            val w = res.meta.widthPx
+            val rect = res.dirtyRect
+            if (activeTexels.size == w * res.meta.heightPx &&
+                rect.width > 0 && rect.height > 0 &&
+                res.dirtySubRectTexels.size == rect.width * rect.height
+            ) {
+                for (row in 0 until rect.height) {
+                    res.dirtySubRectTexels.copyInto(
+                        destination = activeTexels,
+                        destinationOffset = (rect.y0 + row) * w + rect.x0,
+                        startIndex = row * rect.width,
+                        endIndex = (row + 1) * rect.width,
+                    )
+                }
+            }
+        }
+        res
+    }
+
+    override fun close() {
+        val toDestroy = lock.withLock {
+            val h = handle
+            handle = 0L
+            activeTexels = ShortArray(0)
+            activeMeta = null
+            h
+        }
+        if (toDestroy > 0L) {
+            bridge.destroySession(toDestroy)
+        }
+    }
+}

@@ -168,61 +168,64 @@ class TvColorTokens internal constructor(
     val mapCycleway: Color get() = Color(packed[82].toULong())
     val mapFog: Color get() = Color(packed[83].toULong())
     val mapFogCloudMacro: Color get() = Color(packed[84].toULong())
-    val mapFogCloudRim: Color get() = Color(packed[85].toULong())
-    val mapFogCloudWisp: Color get() = Color(packed[86].toULong())
-    val mapFogFill: Color get() = Color(packed[87].toULong())
-    val mapFogFrontier: Color get() = Color(packed[88].toULong())
-    val mapFogFrontierBloom: Color get() = Color(packed[89].toULong())
-    val mapForest: Color get() = Color(packed[90].toULong())
-    val mapForestOutline: Color get() = Color(packed[91].toULong())
-    val mapFrontierHalo: Color get() = Color(packed[92].toULong())
-    val mapFrontierStroke: Color get() = Color(packed[93].toULong())
-    val mapGrass: Color get() = Color(packed[94].toULong())
-    val mapGround: Color get() = Color(packed[95].toULong())
-    val mapLabelHalo: Color get() = Color(packed[96].toULong())
-    val mapLabelPark: Color get() = Color(packed[97].toULong())
-    val mapLabelPrimary: Color get() = Color(packed[98].toULong())
-    val mapLabelSecondary: Color get() = Color(packed[99].toULong())
-    val mapLabelTransit: Color get() = Color(packed[100].toULong())
-    val mapLabelWater: Color get() = Color(packed[101].toULong())
-    val mapLand: Color get() = Color(packed[102].toULong())
-    val mapLanduseIndustrial: Color get() = Color(packed[103].toULong())
-    val mapLanduseResidential: Color get() = Color(packed[104].toULong())
-    val mapLightSun: Color get() = Color(packed[105].toULong())
-    val mapPark: Color get() = Color(packed[106].toULong())
-    val mapPath: Color get() = Color(packed[107].toULong())
-    val mapPinBorder: Color get() = Color(packed[108].toULong())
-    val mapPinFill: Color get() = Color(packed[109].toULong())
-    val mapPinInk: Color get() = Color(packed[110].toULong())
-    val mapPlannedRoute: Color get() = Color(packed[111].toULong())
-    val mapPrivacyZone: Color get() = Color(packed[112].toULong())
-    val mapRail: Color get() = Color(packed[113].toULong())
-    val mapReliefContour: Color get() = Color(packed[114].toULong())
-    val mapReliefHighlight: Color get() = Color(packed[115].toULong())
-    val mapReliefShadow: Color get() = Color(packed[116].toULong())
-    val mapReliefTerrace: Color get() = Color(packed[117].toULong())
-    val mapReliefTintHigh: Color get() = Color(packed[118].toULong())
-    val mapRoadCasing: Color get() = Color(packed[119].toULong())
-    val mapRoadFill: Color get() = Color(packed[120].toULong())
-    val mapRoadMajor: Color get() = Color(packed[121].toULong())
-    val mapRoadMinor: Color get() = Color(packed[122].toULong())
-    val mapRoadMinorCasing: Color get() = Color(packed[123].toULong())
-    val mapRoadMotorway: Color get() = Color(packed[124].toULong())
-    val mapRoadMotorwayCasing: Color get() = Color(packed[125].toULong())
-    val mapRoadPrimary: Color get() = Color(packed[126].toULong())
-    val mapRoadPrimaryCasing: Color get() = Color(packed[127].toULong())
-    val mapRoadService: Color get() = Color(packed[128].toULong())
-    val mapRouteCasing: Color get() = Color(packed[129].toULong())
-    val mapRouteHighlight: Color get() = Color(packed[130].toULong())
-    val mapRouteStroke: Color get() = Color(packed[131].toULong())
-    val mapSand: Color get() = Color(packed[132].toULong())
-    val mapSkyHorizonTop: Color get() = Color(packed[133].toULong())
-    val mapTrack: Color get() = Color(packed[134].toULong())
-    val mapTrackActive: Color get() = Color(packed[135].toULong())
-    val mapWater: Color get() = Color(packed[136].toULong())
-    val mapWaterDepthShadow: Color get() = Color(packed[137].toULong())
-    val mapWaterShallowRim: Color get() = Color(packed[138].toULong())
-    val mapWaterStroke: Color get() = Color(packed[139].toULong())
+    val mapFogCloudMidtoneBody: Color get() = Color(packed[85].toULong())
+    val mapFogCloudRim: Color get() = Color(packed[86].toULong())
+    val mapFogCloudShadedUnderbelly: Color get() = Color(packed[87].toULong())
+    val mapFogCloudSunlitCrest: Color get() = Color(packed[88].toULong())
+    val mapFogCloudWisp: Color get() = Color(packed[89].toULong())
+    val mapFogFill: Color get() = Color(packed[90].toULong())
+    val mapFogFrontier: Color get() = Color(packed[91].toULong())
+    val mapFogFrontierBloom: Color get() = Color(packed[92].toULong())
+    val mapForest: Color get() = Color(packed[93].toULong())
+    val mapForestOutline: Color get() = Color(packed[94].toULong())
+    val mapFrontierHalo: Color get() = Color(packed[95].toULong())
+    val mapFrontierStroke: Color get() = Color(packed[96].toULong())
+    val mapGrass: Color get() = Color(packed[97].toULong())
+    val mapGround: Color get() = Color(packed[98].toULong())
+    val mapLabelHalo: Color get() = Color(packed[99].toULong())
+    val mapLabelPark: Color get() = Color(packed[100].toULong())
+    val mapLabelPrimary: Color get() = Color(packed[101].toULong())
+    val mapLabelSecondary: Color get() = Color(packed[102].toULong())
+    val mapLabelTransit: Color get() = Color(packed[103].toULong())
+    val mapLabelWater: Color get() = Color(packed[104].toULong())
+    val mapLand: Color get() = Color(packed[105].toULong())
+    val mapLanduseIndustrial: Color get() = Color(packed[106].toULong())
+    val mapLanduseResidential: Color get() = Color(packed[107].toULong())
+    val mapLightSun: Color get() = Color(packed[108].toULong())
+    val mapPark: Color get() = Color(packed[109].toULong())
+    val mapPath: Color get() = Color(packed[110].toULong())
+    val mapPinBorder: Color get() = Color(packed[111].toULong())
+    val mapPinFill: Color get() = Color(packed[112].toULong())
+    val mapPinInk: Color get() = Color(packed[113].toULong())
+    val mapPlannedRoute: Color get() = Color(packed[114].toULong())
+    val mapPrivacyZone: Color get() = Color(packed[115].toULong())
+    val mapRail: Color get() = Color(packed[116].toULong())
+    val mapReliefContour: Color get() = Color(packed[117].toULong())
+    val mapReliefHighlight: Color get() = Color(packed[118].toULong())
+    val mapReliefShadow: Color get() = Color(packed[119].toULong())
+    val mapReliefTerrace: Color get() = Color(packed[120].toULong())
+    val mapReliefTintHigh: Color get() = Color(packed[121].toULong())
+    val mapRoadCasing: Color get() = Color(packed[122].toULong())
+    val mapRoadFill: Color get() = Color(packed[123].toULong())
+    val mapRoadMajor: Color get() = Color(packed[124].toULong())
+    val mapRoadMinor: Color get() = Color(packed[125].toULong())
+    val mapRoadMinorCasing: Color get() = Color(packed[126].toULong())
+    val mapRoadMotorway: Color get() = Color(packed[127].toULong())
+    val mapRoadMotorwayCasing: Color get() = Color(packed[128].toULong())
+    val mapRoadPrimary: Color get() = Color(packed[129].toULong())
+    val mapRoadPrimaryCasing: Color get() = Color(packed[130].toULong())
+    val mapRoadService: Color get() = Color(packed[131].toULong())
+    val mapRouteCasing: Color get() = Color(packed[132].toULong())
+    val mapRouteHighlight: Color get() = Color(packed[133].toULong())
+    val mapRouteStroke: Color get() = Color(packed[134].toULong())
+    val mapSand: Color get() = Color(packed[135].toULong())
+    val mapSkyHorizonTop: Color get() = Color(packed[136].toULong())
+    val mapTrack: Color get() = Color(packed[137].toULong())
+    val mapTrackActive: Color get() = Color(packed[138].toULong())
+    val mapWater: Color get() = Color(packed[139].toULong())
+    val mapWaterDepthShadow: Color get() = Color(packed[140].toULong())
+    val mapWaterShallowRim: Color get() = Color(packed[141].toULong())
+    val mapWaterStroke: Color get() = Color(packed[142].toULong())
     val canvas: Color get() = surfaceCanvas
 
     fun copy(
@@ -893,141 +896,150 @@ class TvMapFogTokens internal constructor(
     val fogCloudRim: Color get() = Color(packedColors[3].toULong())
     val fogCloudRimHex: String get() = hexStrings[4]
     val fogCloudRimAlpha: Float get() = alphas[3]
-    val fogFrontierBloom: Color get() = Color(packedColors[4].toULong())
-    val fogFrontierBloomHex: String get() = hexStrings[5]
-    val fogFrontierBloomAlpha: Float get() = alphas[4]
-    val privacyZone: Color get() = Color(packedColors[5].toULong())
-    val privacyZoneHex: String get() = hexStrings[6]
-    val privacyZoneAlpha: Float get() = alphas[5]
-    val routeHighlight: Color get() = Color(packedColors[6].toULong())
-    val corridorStroke: Color get() = Color(packedColors[7].toULong())
-    val ground: Color get() = Color(packedColors[8].toULong())
-    val groundHex: String get() = hexStrings[7]
-    val landuseResidential: Color get() = Color(packedColors[9].toULong())
-    val landuseResidentialHex: String get() = hexStrings[8]
-    val landuseIndustrial: Color get() = Color(packedColors[10].toULong())
-    val landuseIndustrialHex: String get() = hexStrings[9]
-    val forest: Color get() = Color(packedColors[11].toULong())
-    val forestHex: String get() = hexStrings[10]
-    val forestOutline: Color get() = Color(packedColors[12].toULong())
-    val forestOutlineHex: String get() = hexStrings[11]
-    val forestOutlineAlpha: Float get() = alphas[6]
-    val park: Color get() = Color(packedColors[13].toULong())
-    val parkHex: String get() = hexStrings[12]
-    val grass: Color get() = Color(packedColors[14].toULong())
-    val grassHex: String get() = hexStrings[13]
-    val sand: Color get() = Color(packedColors[15].toULong())
-    val sandHex: String get() = hexStrings[14]
-    val water: Color get() = Color(packedColors[16].toULong())
-    val waterHex: String get() = hexStrings[15]
-    val waterStroke: Color get() = Color(packedColors[17].toULong())
-    val waterStrokeHex: String get() = hexStrings[16]
-    val waterShallowRim: Color get() = Color(packedColors[18].toULong())
-    val waterShallowRimHex: String get() = hexStrings[17]
-    val waterShallowRimAlpha: Float get() = alphas[7]
-    val waterDepthShadow: Color get() = Color(packedColors[19].toULong())
-    val waterDepthShadowHex: String get() = hexStrings[18]
-    val waterDepthShadowAlpha: Float get() = alphas[8]
-    val building: Color get() = Color(packedColors[20].toULong())
-    val buildingHex: String get() = hexStrings[19]
-    val buildingLow: Color get() = Color(packedColors[21].toULong())
-    val buildingLowHex: String get() = hexStrings[20]
-    val buildingMid: Color get() = Color(packedColors[22].toULong())
-    val buildingMidHex: String get() = hexStrings[21]
-    val buildingHigh: Color get() = Color(packedColors[23].toULong())
-    val buildingHighHex: String get() = hexStrings[22]
-    val buildingShadow: Color get() = Color(packedColors[24].toULong())
-    val buildingShadowHex: String get() = hexStrings[23]
-    val buildingShadowAlpha: Float get() = alphas[9]
-    val buildingOutline: Color get() = Color(packedColors[25].toULong())
-    val buildingOutlineHex: String get() = hexStrings[24]
-    val buildingOutlineAlpha: Float get() = alphas[10]
-    val roadMotorway: Color get() = Color(packedColors[26].toULong())
-    val roadMotorwayHex: String get() = hexStrings[25]
-    val roadMotorwayCasing: Color get() = Color(packedColors[27].toULong())
-    val roadMotorwayCasingHex: String get() = hexStrings[26]
-    val roadPrimary: Color get() = Color(packedColors[28].toULong())
-    val roadPrimaryHex: String get() = hexStrings[27]
-    val roadPrimaryCasing: Color get() = Color(packedColors[29].toULong())
-    val roadPrimaryCasingHex: String get() = hexStrings[28]
-    val roadFill: Color get() = Color(packedColors[30].toULong())
-    val roadFillHex: String get() = hexStrings[29]
-    val roadCasing: Color get() = Color(packedColors[31].toULong())
-    val roadCasingHex: String get() = hexStrings[30]
-    val roadMinor: Color get() = Color(packedColors[32].toULong())
-    val roadMinorHex: String get() = hexStrings[31]
-    val roadMinorCasing: Color get() = Color(packedColors[33].toULong())
-    val roadMinorCasingHex: String get() = hexStrings[32]
-    val roadService: Color get() = Color(packedColors[34].toULong())
-    val roadServiceHex: String get() = hexStrings[33]
-    val roadServiceAlpha: Float get() = alphas[11]
-    val path: Color get() = Color(packedColors[35].toULong())
-    val pathHex: String get() = hexStrings[34]
-    val cycleway: Color get() = Color(packedColors[36].toULong())
-    val cyclewayHex: String get() = hexStrings[35]
-    val cyclewayAlpha: Float get() = alphas[12]
-    val rail: Color get() = Color(packedColors[37].toULong())
-    val railHex: String get() = hexStrings[36]
-    val bridgeCasing: Color get() = Color(packedColors[38].toULong())
-    val bridgeCasingHex: String get() = hexStrings[37]
-    val bridgeShadow: Color get() = Color(packedColors[39].toULong())
-    val bridgeShadowHex: String get() = hexStrings[38]
-    val bridgeShadowAlpha: Float get() = alphas[13]
-    val lightSun: Color get() = Color(packedColors[40].toULong())
-    val lightSunHex: String get() = hexStrings[39]
-    val reliefTerrace: Color get() = Color(packedColors[41].toULong())
-    val reliefTerraceHex: String get() = hexStrings[40]
-    val reliefTerraceAlpha: Float get() = alphas[14]
-    val skyHorizonTop: Color get() = Color(packedColors[42].toULong())
-    val skyHorizonTopHex: String get() = hexStrings[41]
-    val skyHorizonTopAlpha: Float get() = alphas[15]
-    val contour: Color get() = Color(packedColors[43].toULong())
-    val contourHexRgb: String get() = hexStrings[42]
-    val contourAlpha: Float get() = alphas[16]
-    val labelPrimary: Color get() = Color(packedColors[44].toULong())
-    val labelPrimaryHex: String get() = hexStrings[43]
-    val labelSecondary: Color get() = Color(packedColors[45].toULong())
-    val labelSecondaryHex: String get() = hexStrings[44]
-    val labelHalo: Color get() = Color(packedColors[46].toULong())
-    val labelHaloHex: String get() = hexStrings[45]
-    val labelHaloAlpha: Float get() = alphas[17]
-    val labelWater: Color get() = Color(packedColors[47].toULong())
-    val labelWaterHex: String get() = hexStrings[46]
-    val labelPark: Color get() = Color(packedColors[48].toULong())
-    val labelParkHex: String get() = hexStrings[47]
-    val labelTransit: Color get() = Color(packedColors[49].toULong())
-    val labelTransitHex: String get() = hexStrings[48]
-    val frontierStroke: Color get() = Color(packedColors[50].toULong())
-    val frontierStrokeHex: String get() = hexStrings[49]
-    val frontierStrokeAlpha: Float get() = alphas[18]
-    val frontierHalo: Color get() = Color(packedColors[51].toULong())
-    val frontierHaloHex: String get() = hexStrings[50]
-    val frontierHaloAlpha: Float get() = alphas[19]
-    val reliefShadow: Color get() = Color(packedColors[52].toULong())
-    val reliefShadowHex: String get() = hexStrings[51]
-    val reliefShadowAlpha: Float get() = alphas[20]
-    val reliefHighlight: Color get() = Color(packedColors[53].toULong())
-    val reliefHighlightHex: String get() = hexStrings[52]
-    val reliefHighlightAlpha: Float get() = alphas[21]
-    val reliefTintHigh: Color get() = Color(packedColors[54].toULong())
-    val reliefTintHighHex: String get() = hexStrings[53]
-    val reliefTintHighAlpha: Float get() = alphas[22]
-    val track: Color get() = Color(packedColors[55].toULong())
-    val trackHex: String get() = hexStrings[54]
-    val plannedRoute: Color get() = Color(packedColors[56].toULong())
-    val plannedRouteHex: String get() = hexStrings[55]
-    val routeCasing: Color get() = Color(packedColors[57].toULong())
-    val routeCasingHex: String get() = hexStrings[56]
-    val routeCasingAlpha: Float get() = alphas[23]
-    val routeAlt: Color get() = Color(packedColors[58].toULong())
-    val routeAltHex: String get() = hexStrings[57]
-    val routeAltAlpha: Float get() = alphas[24]
-    val pinFill: Color get() = Color(packedColors[59].toULong())
-    val pinFillHex: String get() = hexStrings[58]
-    val pinInk: Color get() = Color(packedColors[60].toULong())
-    val pinInkHex: String get() = hexStrings[59]
-    val pinBorder: Color get() = Color(packedColors[61].toULong())
-    val pinBorderHex: String get() = hexStrings[60]
+    val fogCloudSunlitCrest: Color get() = Color(packedColors[4].toULong())
+    val fogCloudSunlitCrestHex: String get() = hexStrings[5]
+    val fogCloudSunlitCrestAlpha: Float get() = alphas[4]
+    val fogCloudMidtoneBody: Color get() = Color(packedColors[5].toULong())
+    val fogCloudMidtoneBodyHex: String get() = hexStrings[6]
+    val fogCloudMidtoneBodyAlpha: Float get() = alphas[5]
+    val fogCloudShadedUnderbelly: Color get() = Color(packedColors[6].toULong())
+    val fogCloudShadedUnderbellyHex: String get() = hexStrings[7]
+    val fogCloudShadedUnderbellyAlpha: Float get() = alphas[6]
+    val fogFrontierBloom: Color get() = Color(packedColors[7].toULong())
+    val fogFrontierBloomHex: String get() = hexStrings[8]
+    val fogFrontierBloomAlpha: Float get() = alphas[7]
+    val privacyZone: Color get() = Color(packedColors[8].toULong())
+    val privacyZoneHex: String get() = hexStrings[9]
+    val privacyZoneAlpha: Float get() = alphas[8]
+    val routeHighlight: Color get() = Color(packedColors[9].toULong())
+    val corridorStroke: Color get() = Color(packedColors[10].toULong())
+    val ground: Color get() = Color(packedColors[11].toULong())
+    val groundHex: String get() = hexStrings[10]
+    val landuseResidential: Color get() = Color(packedColors[12].toULong())
+    val landuseResidentialHex: String get() = hexStrings[11]
+    val landuseIndustrial: Color get() = Color(packedColors[13].toULong())
+    val landuseIndustrialHex: String get() = hexStrings[12]
+    val forest: Color get() = Color(packedColors[14].toULong())
+    val forestHex: String get() = hexStrings[13]
+    val forestOutline: Color get() = Color(packedColors[15].toULong())
+    val forestOutlineHex: String get() = hexStrings[14]
+    val forestOutlineAlpha: Float get() = alphas[9]
+    val park: Color get() = Color(packedColors[16].toULong())
+    val parkHex: String get() = hexStrings[15]
+    val grass: Color get() = Color(packedColors[17].toULong())
+    val grassHex: String get() = hexStrings[16]
+    val sand: Color get() = Color(packedColors[18].toULong())
+    val sandHex: String get() = hexStrings[17]
+    val water: Color get() = Color(packedColors[19].toULong())
+    val waterHex: String get() = hexStrings[18]
+    val waterStroke: Color get() = Color(packedColors[20].toULong())
+    val waterStrokeHex: String get() = hexStrings[19]
+    val waterShallowRim: Color get() = Color(packedColors[21].toULong())
+    val waterShallowRimHex: String get() = hexStrings[20]
+    val waterShallowRimAlpha: Float get() = alphas[10]
+    val waterDepthShadow: Color get() = Color(packedColors[22].toULong())
+    val waterDepthShadowHex: String get() = hexStrings[21]
+    val waterDepthShadowAlpha: Float get() = alphas[11]
+    val building: Color get() = Color(packedColors[23].toULong())
+    val buildingHex: String get() = hexStrings[22]
+    val buildingLow: Color get() = Color(packedColors[24].toULong())
+    val buildingLowHex: String get() = hexStrings[23]
+    val buildingMid: Color get() = Color(packedColors[25].toULong())
+    val buildingMidHex: String get() = hexStrings[24]
+    val buildingHigh: Color get() = Color(packedColors[26].toULong())
+    val buildingHighHex: String get() = hexStrings[25]
+    val buildingShadow: Color get() = Color(packedColors[27].toULong())
+    val buildingShadowHex: String get() = hexStrings[26]
+    val buildingShadowAlpha: Float get() = alphas[12]
+    val buildingOutline: Color get() = Color(packedColors[28].toULong())
+    val buildingOutlineHex: String get() = hexStrings[27]
+    val buildingOutlineAlpha: Float get() = alphas[13]
+    val roadMotorway: Color get() = Color(packedColors[29].toULong())
+    val roadMotorwayHex: String get() = hexStrings[28]
+    val roadMotorwayCasing: Color get() = Color(packedColors[30].toULong())
+    val roadMotorwayCasingHex: String get() = hexStrings[29]
+    val roadPrimary: Color get() = Color(packedColors[31].toULong())
+    val roadPrimaryHex: String get() = hexStrings[30]
+    val roadPrimaryCasing: Color get() = Color(packedColors[32].toULong())
+    val roadPrimaryCasingHex: String get() = hexStrings[31]
+    val roadFill: Color get() = Color(packedColors[33].toULong())
+    val roadFillHex: String get() = hexStrings[32]
+    val roadCasing: Color get() = Color(packedColors[34].toULong())
+    val roadCasingHex: String get() = hexStrings[33]
+    val roadMinor: Color get() = Color(packedColors[35].toULong())
+    val roadMinorHex: String get() = hexStrings[34]
+    val roadMinorCasing: Color get() = Color(packedColors[36].toULong())
+    val roadMinorCasingHex: String get() = hexStrings[35]
+    val roadService: Color get() = Color(packedColors[37].toULong())
+    val roadServiceHex: String get() = hexStrings[36]
+    val roadServiceAlpha: Float get() = alphas[14]
+    val path: Color get() = Color(packedColors[38].toULong())
+    val pathHex: String get() = hexStrings[37]
+    val cycleway: Color get() = Color(packedColors[39].toULong())
+    val cyclewayHex: String get() = hexStrings[38]
+    val cyclewayAlpha: Float get() = alphas[15]
+    val rail: Color get() = Color(packedColors[40].toULong())
+    val railHex: String get() = hexStrings[39]
+    val bridgeCasing: Color get() = Color(packedColors[41].toULong())
+    val bridgeCasingHex: String get() = hexStrings[40]
+    val bridgeShadow: Color get() = Color(packedColors[42].toULong())
+    val bridgeShadowHex: String get() = hexStrings[41]
+    val bridgeShadowAlpha: Float get() = alphas[16]
+    val lightSun: Color get() = Color(packedColors[43].toULong())
+    val lightSunHex: String get() = hexStrings[42]
+    val reliefTerrace: Color get() = Color(packedColors[44].toULong())
+    val reliefTerraceHex: String get() = hexStrings[43]
+    val reliefTerraceAlpha: Float get() = alphas[17]
+    val skyHorizonTop: Color get() = Color(packedColors[45].toULong())
+    val skyHorizonTopHex: String get() = hexStrings[44]
+    val skyHorizonTopAlpha: Float get() = alphas[18]
+    val contour: Color get() = Color(packedColors[46].toULong())
+    val contourHexRgb: String get() = hexStrings[45]
+    val contourAlpha: Float get() = alphas[19]
+    val labelPrimary: Color get() = Color(packedColors[47].toULong())
+    val labelPrimaryHex: String get() = hexStrings[46]
+    val labelSecondary: Color get() = Color(packedColors[48].toULong())
+    val labelSecondaryHex: String get() = hexStrings[47]
+    val labelHalo: Color get() = Color(packedColors[49].toULong())
+    val labelHaloHex: String get() = hexStrings[48]
+    val labelHaloAlpha: Float get() = alphas[20]
+    val labelWater: Color get() = Color(packedColors[50].toULong())
+    val labelWaterHex: String get() = hexStrings[49]
+    val labelPark: Color get() = Color(packedColors[51].toULong())
+    val labelParkHex: String get() = hexStrings[50]
+    val labelTransit: Color get() = Color(packedColors[52].toULong())
+    val labelTransitHex: String get() = hexStrings[51]
+    val frontierStroke: Color get() = Color(packedColors[53].toULong())
+    val frontierStrokeHex: String get() = hexStrings[52]
+    val frontierStrokeAlpha: Float get() = alphas[21]
+    val frontierHalo: Color get() = Color(packedColors[54].toULong())
+    val frontierHaloHex: String get() = hexStrings[53]
+    val frontierHaloAlpha: Float get() = alphas[22]
+    val reliefShadow: Color get() = Color(packedColors[55].toULong())
+    val reliefShadowHex: String get() = hexStrings[54]
+    val reliefShadowAlpha: Float get() = alphas[23]
+    val reliefHighlight: Color get() = Color(packedColors[56].toULong())
+    val reliefHighlightHex: String get() = hexStrings[55]
+    val reliefHighlightAlpha: Float get() = alphas[24]
+    val reliefTintHigh: Color get() = Color(packedColors[57].toULong())
+    val reliefTintHighHex: String get() = hexStrings[56]
+    val reliefTintHighAlpha: Float get() = alphas[25]
+    val track: Color get() = Color(packedColors[58].toULong())
+    val trackHex: String get() = hexStrings[57]
+    val plannedRoute: Color get() = Color(packedColors[59].toULong())
+    val plannedRouteHex: String get() = hexStrings[58]
+    val routeCasing: Color get() = Color(packedColors[60].toULong())
+    val routeCasingHex: String get() = hexStrings[59]
+    val routeCasingAlpha: Float get() = alphas[26]
+    val routeAlt: Color get() = Color(packedColors[61].toULong())
+    val routeAltHex: String get() = hexStrings[60]
+    val routeAltAlpha: Float get() = alphas[27]
+    val pinFill: Color get() = Color(packedColors[62].toULong())
+    val pinFillHex: String get() = hexStrings[61]
+    val pinInk: Color get() = Color(packedColors[63].toULong())
+    val pinInkHex: String get() = hexStrings[62]
+    val pinBorder: Color get() = Color(packedColors[64].toULong())
+    val pinBorderHex: String get() = hexStrings[63]
     val hexInteriorOpacity: Float get() = scalars[0]
     val routeWidth: Float get() = scalars[1]
     val routeCasingWidth: Float get() = scalars[2]
@@ -1202,7 +1214,10 @@ data class TvTheme(
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
                     Color(0x38D8E4F4L).value.toLong(), // mapFog
                     Color(0xF5FFFFFFL).value.toLong(), // mapFogCloudMacro
+                    Color(0xFFEEF4FCL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x57FFFFFFL).value.toLong(), // mapFogCloudRim
+                    Color(0xFFC2D3E8L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFFFFFFFFL).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xB8F4F8FDL).value.toLong(), // mapFogCloudWisp
                     Color(0x38D8E4F4L).value.toLong(), // mapFogFill
                     Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
@@ -1287,6 +1302,9 @@ data class TvTheme(
                     Color(0xF5FFFFFFL).value.toLong(), // fogCloudMacro
                     Color(0xB8F4F8FDL).value.toLong(), // fogCloudWisp
                     Color(0x57FFFFFFL).value.toLong(), // fogCloudRim
+                    Color(0xFFFFFFFFL).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFFEEF4FCL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFFC2D3E8L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x24E05A22L).value.toLong(), // fogFrontierBloom
                     Color(0x290E7A55L).value.toLong(), // privacyZone
                     Color(0xFF0052E6L).value.toLong(), // routeHighlight
@@ -1352,6 +1370,9 @@ data class TvTheme(
                     "#FFFFFF", // fogCloudMacro
                     "#F4F8FD", // fogCloudWisp
                     "#FFFFFF", // fogCloudRim
+                    "#FFFFFF", // fogCloudSunlitCrest
+                    "#EEF4FC", // fogCloudMidtoneBody
+                    "#C2D3E8", // fogCloudShadedUnderbelly
                     "#E05A22", // fogFrontierBloom
                     "#0E7A5529", // privacyZoneHex
                     "#F5F3EE", // ground
@@ -1414,6 +1435,9 @@ data class TvTheme(
                     0.960784f, // fogCloudMacroAlpha
                     0.721569f, // fogCloudWispAlpha
                     0.341176f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.141176f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.219608f, // forestOutlineAlpha
@@ -1567,7 +1591,10 @@ data class TvTheme(
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
                     Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0xFF17233BL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xFF0D1528L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFF35496EL).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
                     Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
@@ -1652,6 +1679,9 @@ data class TvTheme(
                     Color(0xED7492C4L).value.toLong(), // fogCloudMacro
                     Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
                     Color(0x5246618FL).value.toLong(), // fogCloudRim
+                    Color(0xFF35496EL).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFF17233BL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFF0D1528L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -1717,6 +1747,9 @@ data class TvTheme(
                     "#7492C4", // fogCloudMacro
                     "#5272A8", // fogCloudWisp
                     "#46618F", // fogCloudRim
+                    "#35496E", // fogCloudSunlitCrest
+                    "#17233B", // fogCloudMidtoneBody
+                    "#0D1528", // fogCloudShadedUnderbelly
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -1779,6 +1812,9 @@ data class TvTheme(
                     0.929412f, // fogCloudMacroAlpha
                     0.678431f, // fogCloudWispAlpha
                     0.321569f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -1932,7 +1968,10 @@ data class TvTheme(
                     Color(0xFF0B6B46L).value.toLong(), // mapCycleway
                     Color(0x94D5DCE6L).value.toLong(), // mapFog
                     Color(0x00000000L).value.toLong(), // mapFogCloudMacro
+                    Color(0x00000000L).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x00000000L).value.toLong(), // mapFogCloudRim
+                    Color(0x00000000L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0x00000000L).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0x00000000L).value.toLong(), // mapFogCloudWisp
                     Color(0x94D5DCE6L).value.toLong(), // mapFogFill
                     Color(0xFF002A80L).value.toLong(), // mapFogFrontier
@@ -2017,6 +2056,9 @@ data class TvTheme(
                     Color(0x00000000L).value.toLong(), // fogCloudMacro
                     Color(0x00000000L).value.toLong(), // fogCloudWisp
                     Color(0x00000000L).value.toLong(), // fogCloudRim
+                    Color(0x00000000L).value.toLong(), // fogCloudSunlitCrest
+                    Color(0x00000000L).value.toLong(), // fogCloudMidtoneBody
+                    Color(0x00000000L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x00000000L).value.toLong(), // fogFrontierBloom
                     Color(0x290E7A55L).value.toLong(), // privacyZone
                     Color(0xFF002A80L).value.toLong(), // routeHighlight
@@ -2082,6 +2124,9 @@ data class TvTheme(
                     "#000000", // fogCloudMacro
                     "#000000", // fogCloudWisp
                     "#000000", // fogCloudRim
+                    "#000000", // fogCloudSunlitCrest
+                    "#000000", // fogCloudMidtoneBody
+                    "#000000", // fogCloudShadedUnderbelly
                     "#000000", // fogFrontierBloom
                     "#0E7A5529", // privacyZoneHex
                     "#FFFFFF", // ground
@@ -2144,6 +2189,9 @@ data class TvTheme(
                     0.000000f, // fogCloudMacroAlpha
                     0.000000f, // fogCloudWispAlpha
                     0.000000f, // fogCloudRimAlpha
+                    0.000000f, // fogCloudSunlitCrestAlpha
+                    0.000000f, // fogCloudMidtoneBodyAlpha
+                    0.000000f, // fogCloudShadedUnderbellyAlpha
                     0.000000f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.000000f, // forestOutlineAlpha
@@ -2297,7 +2345,10 @@ data class TvTheme(
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
                     Color(0x38D8E4F4L).value.toLong(), // mapFog
                     Color(0xF5FFFFFFL).value.toLong(), // mapFogCloudMacro
+                    Color(0xFFEEF4FCL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x57FFFFFFL).value.toLong(), // mapFogCloudRim
+                    Color(0xFFC2D3E8L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFFFFFFFFL).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xB8F4F8FDL).value.toLong(), // mapFogCloudWisp
                     Color(0x38D8E4F4L).value.toLong(), // mapFogFill
                     Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
@@ -2382,6 +2433,9 @@ data class TvTheme(
                     Color(0xF5FFFFFFL).value.toLong(), // fogCloudMacro
                     Color(0xB8F4F8FDL).value.toLong(), // fogCloudWisp
                     Color(0x57FFFFFFL).value.toLong(), // fogCloudRim
+                    Color(0xFFFFFFFFL).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFFEEF4FCL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFFC2D3E8L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x24E05A22L).value.toLong(), // fogFrontierBloom
                     Color(0x290E7A55L).value.toLong(), // privacyZone
                     Color(0xFF0052E6L).value.toLong(), // routeHighlight
@@ -2447,6 +2501,9 @@ data class TvTheme(
                     "#FFFFFF", // fogCloudMacro
                     "#F4F8FD", // fogCloudWisp
                     "#FFFFFF", // fogCloudRim
+                    "#FFFFFF", // fogCloudSunlitCrest
+                    "#EEF4FC", // fogCloudMidtoneBody
+                    "#C2D3E8", // fogCloudShadedUnderbelly
                     "#E05A22", // fogFrontierBloom
                     "#0E7A5529", // privacyZoneHex
                     "#F5F3EE", // ground
@@ -2509,6 +2566,9 @@ data class TvTheme(
                     0.960784f, // fogCloudMacroAlpha
                     0.721569f, // fogCloudWispAlpha
                     0.341176f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.141176f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.219608f, // forestOutlineAlpha
@@ -2662,7 +2722,10 @@ data class TvTheme(
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
                     Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0xFF17233BL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xFF0D1528L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFF35496EL).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
                     Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
@@ -2747,6 +2810,9 @@ data class TvTheme(
                     Color(0xED7492C4L).value.toLong(), // fogCloudMacro
                     Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
                     Color(0x5246618FL).value.toLong(), // fogCloudRim
+                    Color(0xFF35496EL).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFF17233BL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFF0D1528L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -2812,6 +2878,9 @@ data class TvTheme(
                     "#7492C4", // fogCloudMacro
                     "#5272A8", // fogCloudWisp
                     "#46618F", // fogCloudRim
+                    "#35496E", // fogCloudSunlitCrest
+                    "#17233B", // fogCloudMidtoneBody
+                    "#0D1528", // fogCloudShadedUnderbelly
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -2874,6 +2943,9 @@ data class TvTheme(
                     0.929412f, // fogCloudMacroAlpha
                     0.678431f, // fogCloudWispAlpha
                     0.321569f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -3027,7 +3099,10 @@ data class TvTheme(
                     Color(0xFF0B6B46L).value.toLong(), // mapCycleway
                     Color(0x94D5DCE6L).value.toLong(), // mapFog
                     Color(0x00000000L).value.toLong(), // mapFogCloudMacro
+                    Color(0x00000000L).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x00000000L).value.toLong(), // mapFogCloudRim
+                    Color(0x00000000L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0x00000000L).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0x00000000L).value.toLong(), // mapFogCloudWisp
                     Color(0x94D5DCE6L).value.toLong(), // mapFogFill
                     Color(0xFF002A80L).value.toLong(), // mapFogFrontier
@@ -3112,6 +3187,9 @@ data class TvTheme(
                     Color(0x00000000L).value.toLong(), // fogCloudMacro
                     Color(0x00000000L).value.toLong(), // fogCloudWisp
                     Color(0x00000000L).value.toLong(), // fogCloudRim
+                    Color(0x00000000L).value.toLong(), // fogCloudSunlitCrest
+                    Color(0x00000000L).value.toLong(), // fogCloudMidtoneBody
+                    Color(0x00000000L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x00000000L).value.toLong(), // fogFrontierBloom
                     Color(0x29004D33L).value.toLong(), // privacyZone
                     Color(0xFF002A80L).value.toLong(), // routeHighlight
@@ -3177,6 +3255,9 @@ data class TvTheme(
                     "#000000", // fogCloudMacro
                     "#000000", // fogCloudWisp
                     "#000000", // fogCloudRim
+                    "#000000", // fogCloudSunlitCrest
+                    "#000000", // fogCloudMidtoneBody
+                    "#000000", // fogCloudShadedUnderbelly
                     "#000000", // fogFrontierBloom
                     "#004D3329", // privacyZoneHex
                     "#FFFFFF", // ground
@@ -3239,6 +3320,9 @@ data class TvTheme(
                     0.000000f, // fogCloudMacroAlpha
                     0.000000f, // fogCloudWispAlpha
                     0.000000f, // fogCloudRimAlpha
+                    0.000000f, // fogCloudSunlitCrestAlpha
+                    0.000000f, // fogCloudMidtoneBodyAlpha
+                    0.000000f, // fogCloudShadedUnderbellyAlpha
                     0.000000f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.000000f, // forestOutlineAlpha
@@ -3392,7 +3476,10 @@ data class TvTheme(
                     Color(0xF20B7553L).value.toLong(), // mapCycleway
                     Color(0x36D6E2D9L).value.toLong(), // mapFog
                     Color(0xF2FFFDF7L).value.toLong(), // mapFogCloudMacro
+                    Color(0xFFEEF3ECL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x52F7FAF5L).value.toLong(), // mapFogCloudRim
+                    Color(0xFFB8CBC1L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFFFFFDF7L).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xB3F0F5EEL).value.toLong(), // mapFogCloudWisp
                     Color(0x36D6E2D9L).value.toLong(), // mapFogFill
                     Color(0xE0C85A17L).value.toLong(), // mapFogFrontier
@@ -3477,6 +3564,9 @@ data class TvTheme(
                     Color(0xF2FFFDF7L).value.toLong(), // fogCloudMacro
                     Color(0xB3F0F5EEL).value.toLong(), // fogCloudWisp
                     Color(0x52F7FAF5L).value.toLong(), // fogCloudRim
+                    Color(0xFFFFFDF7L).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFFEEF3ECL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFFB8CBC1L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x29D46522L).value.toLong(), // fogFrontierBloom
                     Color(0x290B7553L).value.toLong(), // privacyZone
                     Color(0xFF0B7553L).value.toLong(), // routeHighlight
@@ -3542,6 +3632,9 @@ data class TvTheme(
                     "#FFFDF7", // fogCloudMacro
                     "#F0F5EE", // fogCloudWisp
                     "#F7FAF5", // fogCloudRim
+                    "#FFFDF7", // fogCloudSunlitCrest
+                    "#EEF3EC", // fogCloudMidtoneBody
+                    "#B8CBC1", // fogCloudShadedUnderbelly
                     "#D46522", // fogFrontierBloom
                     "#0B755329", // privacyZoneHex
                     "#F2EFE5", // ground
@@ -3604,6 +3697,9 @@ data class TvTheme(
                     0.949020f, // fogCloudMacroAlpha
                     0.701961f, // fogCloudWispAlpha
                     0.321569f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.160784f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -3757,7 +3853,10 @@ data class TvTheme(
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
                     Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0xFF17233BL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xFF0D1528L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFF35496EL).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
                     Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
@@ -3842,6 +3941,9 @@ data class TvTheme(
                     Color(0xED7492C4L).value.toLong(), // fogCloudMacro
                     Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
                     Color(0x5246618FL).value.toLong(), // fogCloudRim
+                    Color(0xFF35496EL).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFF17233BL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFF0D1528L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -3907,6 +4009,9 @@ data class TvTheme(
                     "#7492C4", // fogCloudMacro
                     "#5272A8", // fogCloudWisp
                     "#46618F", // fogCloudRim
+                    "#35496E", // fogCloudSunlitCrest
+                    "#17233B", // fogCloudMidtoneBody
+                    "#0D1528", // fogCloudShadedUnderbelly
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -3969,6 +4074,9 @@ data class TvTheme(
                     0.929412f, // fogCloudMacroAlpha
                     0.678431f, // fogCloudWispAlpha
                     0.321569f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -4122,7 +4230,10 @@ data class TvTheme(
                     Color(0xFF0B6B46L).value.toLong(), // mapCycleway
                     Color(0x94D5DCE6L).value.toLong(), // mapFog
                     Color(0x00000000L).value.toLong(), // mapFogCloudMacro
+                    Color(0x00000000L).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x00000000L).value.toLong(), // mapFogCloudRim
+                    Color(0x00000000L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0x00000000L).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0x00000000L).value.toLong(), // mapFogCloudWisp
                     Color(0x94D5DCE6L).value.toLong(), // mapFogFill
                     Color(0xFF002A80L).value.toLong(), // mapFogFrontier
@@ -4207,6 +4318,9 @@ data class TvTheme(
                     Color(0x00000000L).value.toLong(), // fogCloudMacro
                     Color(0x00000000L).value.toLong(), // fogCloudWisp
                     Color(0x00000000L).value.toLong(), // fogCloudRim
+                    Color(0x00000000L).value.toLong(), // fogCloudSunlitCrest
+                    Color(0x00000000L).value.toLong(), // fogCloudMidtoneBody
+                    Color(0x00000000L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x00000000L).value.toLong(), // fogFrontierBloom
                     Color(0x29004D33L).value.toLong(), // privacyZone
                     Color(0xFF002A80L).value.toLong(), // routeHighlight
@@ -4272,6 +4386,9 @@ data class TvTheme(
                     "#000000", // fogCloudMacro
                     "#000000", // fogCloudWisp
                     "#000000", // fogCloudRim
+                    "#000000", // fogCloudSunlitCrest
+                    "#000000", // fogCloudMidtoneBody
+                    "#000000", // fogCloudShadedUnderbelly
                     "#000000", // fogFrontierBloom
                     "#004D3329", // privacyZoneHex
                     "#FFFFFF", // ground
@@ -4334,6 +4451,9 @@ data class TvTheme(
                     0.000000f, // fogCloudMacroAlpha
                     0.000000f, // fogCloudWispAlpha
                     0.000000f, // fogCloudRimAlpha
+                    0.000000f, // fogCloudSunlitCrestAlpha
+                    0.000000f, // fogCloudMidtoneBodyAlpha
+                    0.000000f, // fogCloudShadedUnderbellyAlpha
                     0.000000f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.000000f, // forestOutlineAlpha
@@ -4487,7 +4607,10 @@ data class TvTheme(
                     Color(0xE60E7A55L).value.toLong(), // mapCycleway
                     Color(0x38D8E4F4L).value.toLong(), // mapFog
                     Color(0xF5FFFFFFL).value.toLong(), // mapFogCloudMacro
+                    Color(0xFFEEF4FCL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x57FFFFFFL).value.toLong(), // mapFogCloudRim
+                    Color(0xFFC2D3E8L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFFFFFFFFL).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xB8F4F8FDL).value.toLong(), // mapFogCloudWisp
                     Color(0x38D8E4F4L).value.toLong(), // mapFogFill
                     Color(0xDBD9531EL).value.toLong(), // mapFogFrontier
@@ -4572,6 +4695,9 @@ data class TvTheme(
                     Color(0xF5FFFFFFL).value.toLong(), // fogCloudMacro
                     Color(0xB8F4F8FDL).value.toLong(), // fogCloudWisp
                     Color(0x57FFFFFFL).value.toLong(), // fogCloudRim
+                    Color(0xFFFFFFFFL).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFFEEF4FCL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFFC2D3E8L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x24E05A22L).value.toLong(), // fogFrontierBloom
                     Color(0x290E7A55L).value.toLong(), // privacyZone
                     Color(0xFF0052E6L).value.toLong(), // routeHighlight
@@ -4637,6 +4763,9 @@ data class TvTheme(
                     "#FFFFFF", // fogCloudMacro
                     "#F4F8FD", // fogCloudWisp
                     "#FFFFFF", // fogCloudRim
+                    "#FFFFFF", // fogCloudSunlitCrest
+                    "#EEF4FC", // fogCloudMidtoneBody
+                    "#C2D3E8", // fogCloudShadedUnderbelly
                     "#E05A22", // fogFrontierBloom
                     "#0E7A5529", // privacyZoneHex
                     "#F5F3EE", // ground
@@ -4699,6 +4828,9 @@ data class TvTheme(
                     0.960784f, // fogCloudMacroAlpha
                     0.721569f, // fogCloudWispAlpha
                     0.341176f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.141176f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.219608f, // forestOutlineAlpha
@@ -4852,7 +4984,10 @@ data class TvTheme(
                     Color(0xC72DD4BFL).value.toLong(), // mapCycleway
                     Color(0x5C050914L).value.toLong(), // mapFog
                     Color(0xED7492C4L).value.toLong(), // mapFogCloudMacro
+                    Color(0xFF17233BL).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x5246618FL).value.toLong(), // mapFogCloudRim
+                    Color(0xFF0D1528L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0xFF35496EL).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0xAD5272A8L).value.toLong(), // mapFogCloudWisp
                     Color(0x5C050914L).value.toLong(), // mapFogFill
                     Color(0xE02DD4BFL).value.toLong(), // mapFogFrontier
@@ -4937,6 +5072,9 @@ data class TvTheme(
                     Color(0xED7492C4L).value.toLong(), // fogCloudMacro
                     Color(0xAD5272A8L).value.toLong(), // fogCloudWisp
                     Color(0x5246618FL).value.toLong(), // fogCloudRim
+                    Color(0xFF35496EL).value.toLong(), // fogCloudSunlitCrest
+                    Color(0xFF17233BL).value.toLong(), // fogCloudMidtoneBody
+                    Color(0xFF0D1528L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x332DD4BFL).value.toLong(), // fogFrontierBloom
                     Color(0x2E2DD4BFL).value.toLong(), // privacyZone
                     Color(0xFF5CA0FFL).value.toLong(), // routeHighlight
@@ -5002,6 +5140,9 @@ data class TvTheme(
                     "#7492C4", // fogCloudMacro
                     "#5272A8", // fogCloudWisp
                     "#46618F", // fogCloudRim
+                    "#35496E", // fogCloudSunlitCrest
+                    "#17233B", // fogCloudMidtoneBody
+                    "#0D1528", // fogCloudShadedUnderbelly
                     "#2DD4BF", // fogFrontierBloom
                     "#2DD4BF2E", // privacyZoneHex
                     "#0D121D", // ground
@@ -5064,6 +5205,9 @@ data class TvTheme(
                     0.929412f, // fogCloudMacroAlpha
                     0.678431f, // fogCloudWispAlpha
                     0.321569f, // fogCloudRimAlpha
+                    1.000000f, // fogCloudSunlitCrestAlpha
+                    1.000000f, // fogCloudMidtoneBodyAlpha
+                    1.000000f, // fogCloudShadedUnderbellyAlpha
                     0.200000f, // fogFrontierBloomAlpha
                     0.180392f, // privacyZoneAlpha
                     0.278431f, // forestOutlineAlpha
@@ -5217,7 +5361,10 @@ data class TvTheme(
                     Color(0xFF0B6B46L).value.toLong(), // mapCycleway
                     Color(0x94D5DCE6L).value.toLong(), // mapFog
                     Color(0x00000000L).value.toLong(), // mapFogCloudMacro
+                    Color(0x00000000L).value.toLong(), // mapFogCloudMidtoneBody
                     Color(0x00000000L).value.toLong(), // mapFogCloudRim
+                    Color(0x00000000L).value.toLong(), // mapFogCloudShadedUnderbelly
+                    Color(0x00000000L).value.toLong(), // mapFogCloudSunlitCrest
                     Color(0x00000000L).value.toLong(), // mapFogCloudWisp
                     Color(0x94D5DCE6L).value.toLong(), // mapFogFill
                     Color(0xFF002A80L).value.toLong(), // mapFogFrontier
@@ -5302,6 +5449,9 @@ data class TvTheme(
                     Color(0x00000000L).value.toLong(), // fogCloudMacro
                     Color(0x00000000L).value.toLong(), // fogCloudWisp
                     Color(0x00000000L).value.toLong(), // fogCloudRim
+                    Color(0x00000000L).value.toLong(), // fogCloudSunlitCrest
+                    Color(0x00000000L).value.toLong(), // fogCloudMidtoneBody
+                    Color(0x00000000L).value.toLong(), // fogCloudShadedUnderbelly
                     Color(0x00000000L).value.toLong(), // fogFrontierBloom
                     Color(0x29004D33L).value.toLong(), // privacyZone
                     Color(0xFF002A80L).value.toLong(), // routeHighlight
@@ -5367,6 +5517,9 @@ data class TvTheme(
                     "#000000", // fogCloudMacro
                     "#000000", // fogCloudWisp
                     "#000000", // fogCloudRim
+                    "#000000", // fogCloudSunlitCrest
+                    "#000000", // fogCloudMidtoneBody
+                    "#000000", // fogCloudShadedUnderbelly
                     "#000000", // fogFrontierBloom
                     "#004D3329", // privacyZoneHex
                     "#FFFFFF", // ground
@@ -5429,6 +5582,9 @@ data class TvTheme(
                     0.000000f, // fogCloudMacroAlpha
                     0.000000f, // fogCloudWispAlpha
                     0.000000f, // fogCloudRimAlpha
+                    0.000000f, // fogCloudSunlitCrestAlpha
+                    0.000000f, // fogCloudMidtoneBodyAlpha
+                    0.000000f, // fogCloudShadedUnderbellyAlpha
                     0.000000f, // fogFrontierBloomAlpha
                     0.160784f, // privacyZoneAlpha
                     0.000000f, // forestOutlineAlpha

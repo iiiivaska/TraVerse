@@ -1,4 +1,5 @@
 #include "tv_fog_core.h"
+#include "tv_fog_volumetric_sdf.h"
 #include "tv_rec_core.h"
 #include "tv_route_core.h"
 #include "tv_world_tile_router.h"
@@ -10,7 +11,7 @@
 #include <cstring>
 #include <vector>
 
-int main() {
+int run_unified_smoke_tests() {
     if (tv_rec_abi_version() != TV_REC_CORE_ABI_VERSION) {
         std::fprintf(stderr, "FAIL: tv_rec_abi_version mismatch\n");
         return EXIT_FAILURE;
@@ -175,6 +176,85 @@ int main() {
         tv_fog_build_stipple_tile_rgba(64u, 42u, TV_FOG_THEME_ALPINE, tile_buf, sizeof(tile_buf)) != TV_FOG_OK) {
         std::fprintf(stderr, "FAIL: tv_fog_build_*_tile_rgba failed\n");
         return EXIT_FAILURE;
+    }
+
+    // Verify Live GPU 3D Volumetric Fog C11 exports (tv_fog_volumetric_sdf.h) in unified binary.
+    {
+        if (tv_fog_volumetric_sdf_abi_version() != TV_FOG_VOLUMETRIC_SDF_ABI_VERSION) {
+            std::fprintf(stderr, "FAIL: tv_fog_volumetric_sdf_abi_version mismatch\n");
+            return EXIT_FAILURE;
+        }
+        const double w156 = tv_fog_volumetric_dissolve_width_meters(15.6);
+        if (w156 < 95.0 || w156 > 115.0) {
+            std::fprintf(stderr, "FAIL: tv_fog_volumetric_dissolve_width_meters(15.6) out of range\n");
+            return EXIT_FAILURE;
+        }
+        std::vector<uint8_t> lut16(size_t{16} * 16u * 16u * 4u, 0u);
+        if (tv_fog_build_volumetric_noise_3d_rgba8(16u, 0u, lut16.data(), lut16.size()) != TV_FOG_SDF_OK) {
+            std::fprintf(stderr, "FAIL: tv_fog_build_volumetric_noise_3d_rgba8 failed\n");
+            return EXIT_FAILURE;
+        }
+
+        tv_fog_union_t* u_sdf = nullptr;
+        tv_fog_sdf_session_t* sdf_sess = nullptr;
+        if (tv_fog_union_create(&u_sdf) != TV_FOG_OK ||
+            tv_fog_union_set_cells(u_sdf, fog_cells, 2u) != TV_FOG_OK ||
+            tv_fog_sdf_session_create(&sdf_sess) != TV_FOG_SDF_OK) {
+            tv_fog_sdf_session_destroy(sdf_sess);
+            tv_fog_union_destroy(u_sdf);
+            std::fprintf(stderr, "FAIL: create volumetric SDF session failed\n");
+            return EXIT_FAILURE;
+        }
+
+        tv_fog_sdf_viewport_params_t vp{};
+        vp.center_lat_deg = 55.7544;
+        vp.center_lon_deg = 37.6218;
+        vp.zoom = 15.6;
+        vp.pitch_rad = 0.85;
+        vp.bearing_rad = 0.0;
+        vp.fov_rad = 0.6435011;
+        vp.viewport_width_pt = 390.0;
+        vp.viewport_height_pt = 844.0;
+        vp.grid_size_px = 128u;
+
+        tv_fog_sdf_view_t sdf_view{};
+        tv_fog_sdf_view_t cur_view{};
+        tv_fog_sdf_dirty_rect_t dirty{};
+        if (tv_fog_sdf_build_viewport_r16f(sdf_sess, u_sdf, &vp, &sdf_view) != TV_FOG_SDF_OK ||
+            tv_fog_sdf_session_current_view(sdf_sess, &cur_view) != TV_FOG_SDF_OK ||
+            cur_view.r16f_texels != sdf_view.r16f_texels ||
+            tv_fog_sdf_patch_unlocked_hex_r16f(
+                sdf_sess, u_sdf, 55.7565, 37.6250, nullptr, nullptr, 0u, &dirty, &sdf_view
+            ) != TV_FOG_SDF_OK ||
+            dirty.width == 0u) {
+            tv_fog_sdf_session_destroy(sdf_sess);
+            tv_fog_union_destroy(u_sdf);
+            std::fprintf(stderr, "FAIL: volumetric SDF build/current_view/patch smoke failed\n");
+            return EXIT_FAILURE;
+        }
+
+        tv_fog_volumetric_theme_t theme{};
+        tv_fog_volumetric_theme_init_default(TV_FOG_THEME_OBSIDIAN, &theme);
+        tv_fog_camera_frame_t cam{};
+        cam.center_lat_deg = vp.center_lat_deg;
+        cam.center_lon_deg = vp.center_lon_deg;
+        cam.zoom = vp.zoom;
+        cam.pitch_rad = vp.pitch_rad;
+        cam.bearing_rad = vp.bearing_rad;
+        cam.fov_rad = vp.fov_rad;
+        cam.viewport_width_pt = vp.viewport_width_pt;
+        cam.viewport_height_pt = vp.viewport_height_pt;
+        tv_fog_volumetric_uniforms_t ubo{};
+        if (tv_fog_compute_volumetric_frame_uniforms(&sdf_view.meta, &cam, &theme, &ubo) != TV_FOG_SDF_OK ||
+            ubo.art_tuning_and_flags[1] > 0.72f + 1e-5f) {
+            tv_fog_sdf_session_destroy(sdf_sess);
+            tv_fog_union_destroy(u_sdf);
+            std::fprintf(stderr, "FAIL: tv_fog_compute_volumetric_frame_uniforms smoke failed\n");
+            return EXIT_FAILURE;
+        }
+
+        tv_fog_sdf_session_destroy(sdf_sess);
+        tv_fog_union_destroy(u_sdf);
     }
 
     // D-5 multi-latitude connectivity regression with real Uber H3 Res-10 cells:
@@ -342,4 +422,13 @@ int main() {
     std::printf("Unified TraVerseNativeCore smoke test: PASS (ABI rec=%u route=%u fog=%u, H3=%u)\n",
                 tv_rec_abi_version(), tv_route_abi_version(), tv_fog_abi_version(), tv_rec_h3_pin_major());
     return EXIT_SUCCESS;
+}
+
+int main() {
+    try {
+        return run_unified_smoke_tests();
+    } catch (...) {
+        std::fprintf(stderr, "FAIL: uncaught exception in unified_smoke_test\n");
+        return EXIT_FAILURE;
+    }
 }

@@ -33,6 +33,11 @@ class NativeFogUnionEngine(
     val activeStyle: TvFogUnionStyle
         get() = lock.withLock { currentStyle }
 
+    internal fun <R> withLiveHandle(action: (Long) -> R): R? = lock.withLock {
+        val h = handle
+        if (h <= 0L) null else action(h)
+    }
+
     fun setStyle(style: TvFogUnionStyle = TvFogUnionStyle.SHARP_HEX): TvFogStatus = lock.withLock {
         val h = handle
         if (h <= 0L) return@withLock TvFogStatus.ERR_INVALID_ARG

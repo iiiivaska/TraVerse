@@ -864,6 +864,447 @@ public final class NativeFogUnionSession: @unchecked Sendable {
     public func close() {
         bridge.fogUnionSessionClose(box: box)
     }
+
+    internal var handleBox: FogUnionHandleBox {
+        box
+    }
+}
+
+public enum NativeFogSdfStatus: Int32, Equatable, Sendable {
+    case ok = 0
+    case noOp = 1
+    case needsFullRebuild = 2
+    case invalidArg = 3
+    case outOfMemory = 4
+}
+
+public enum NativeFogThemePalette: UInt32, Equatable, Hashable, Sendable {
+    case alabaster = 0
+    case alpine = 1
+    case obsidian = 2
+    case sunlight = 3
+}
+
+public struct NativeFogSdfViewportParams: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public static let defaultMapLibreFovRad: Double = 0.6435011087932844
+
+    public let centerLatDeg: Double
+    public let centerLonDeg: Double
+    public let zoom: Double
+    public let pitchRad: Double
+    public let bearingRad: Double
+    public let fovRad: Double
+    public let viewportWidthPt: Double
+    public let viewportHeightPt: Double
+    public let overscanFactor: Double
+    public let nearClippedProjColMajor: [Double]?
+    public let gridSizePx: UInt32
+    public let lodOverride: NativeFogUnionLod
+    public let explicitFrustumBBox: NativeFogViewportBBox?
+
+    public init(
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        zoom: Double,
+        pitchRad: Double,
+        bearingRad: Double = 0.0,
+        fovRad: Double = Self.defaultMapLibreFovRad,
+        viewportWidthPt: Double,
+        viewportHeightPt: Double,
+        overscanFactor: Double = 1.6,
+        nearClippedProjColMajor: [Double]? = nil,
+        gridSizePx: UInt32 = 0,
+        lodOverride: NativeFogUnionLod = .auto,
+        explicitFrustumBBox: NativeFogViewportBBox? = nil
+    ) {
+        self.centerLatDeg = centerLatDeg
+        self.centerLonDeg = centerLonDeg
+        self.zoom = zoom
+        self.pitchRad = pitchRad
+        self.bearingRad = bearingRad
+        self.fovRad = fovRad
+        self.viewportWidthPt = viewportWidthPt
+        self.viewportHeightPt = viewportHeightPt
+        self.overscanFactor = overscanFactor
+        self.nearClippedProjColMajor = nearClippedProjColMajor
+        self.gridSizePx = gridSizePx
+        self.lodOverride = lodOverride
+        self.explicitFrustumBBox = explicitFrustumBBox
+    }
+
+    // INVARIANT: ADR-006 §5.2 — redact camera coordinates from logs.
+    public var description: String {
+        "NativeFogSdfViewportParams(grid=\(gridSizePx), lod=\(lodOverride.rawValue), overscan=\(overscanFactor))"
+    }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogSdfGridMeta: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let anchorLatDeg: Double
+    public let anchorLonDeg: Double
+    public let widthMeters: Double
+    public let heightMeters: Double
+    public let metersPerTexel: Double
+    public let dissolveWidthMeters: Double
+    public let subtexelGuardMeters: Double
+    public let minLatDeg: Double
+    public let maxLatDeg: Double
+    public let minLonDeg: Double
+    public let maxLonDeg: Double
+    public let widthPx: UInt32
+    public let heightPx: UInt32
+    public let resolvedLod: NativeFogUnionLod
+    public let sourceRingCount: UInt32
+    public let generationId: UInt64
+    public let buildTimeUs: UInt64
+
+    public init(
+        anchorLatDeg: Double,
+        anchorLonDeg: Double,
+        widthMeters: Double,
+        heightMeters: Double,
+        metersPerTexel: Double,
+        dissolveWidthMeters: Double,
+        subtexelGuardMeters: Double,
+        minLatDeg: Double,
+        maxLatDeg: Double,
+        minLonDeg: Double,
+        maxLonDeg: Double,
+        widthPx: UInt32,
+        heightPx: UInt32,
+        resolvedLod: NativeFogUnionLod,
+        sourceRingCount: UInt32,
+        generationId: UInt64,
+        buildTimeUs: UInt64
+    ) {
+        self.anchorLatDeg = anchorLatDeg
+        self.anchorLonDeg = anchorLonDeg
+        self.widthMeters = widthMeters
+        self.heightMeters = heightMeters
+        self.metersPerTexel = metersPerTexel
+        self.dissolveWidthMeters = dissolveWidthMeters
+        self.subtexelGuardMeters = subtexelGuardMeters
+        self.minLatDeg = minLatDeg
+        self.maxLatDeg = maxLatDeg
+        self.minLonDeg = minLonDeg
+        self.maxLonDeg = maxLonDeg
+        self.widthPx = widthPx
+        self.heightPx = heightPx
+        self.resolvedLod = resolvedLod
+        self.sourceRingCount = sourceRingCount
+        self.generationId = generationId
+        self.buildTimeUs = buildTimeUs
+    }
+
+    public var description: String {
+        "NativeFogSdfGridMeta(size=\(widthPx)x\(heightPx), lod=\(resolvedLod.rawValue), rings=\(sourceRingCount), gen=\(generationId), us=\(buildTimeUs))"
+    }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogSdfBuildResult: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let r16fData: Data
+    public let meta: NativeFogSdfGridMeta
+
+    public init(r16fData: Data, meta: NativeFogSdfGridMeta) {
+        self.r16fData = r16fData
+        self.meta = meta
+    }
+
+    public var description: String {
+        "NativeFogSdfBuildResult(bytes=\(r16fData.count), meta=\(meta))"
+    }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogSdfDirtyRect: Equatable, Sendable {
+    public let x0: UInt32
+    public let y0: UInt32
+    public let width: UInt32
+    public let height: UInt32
+    public let patchTimeUs: UInt64
+
+    public init(x0: UInt32 = 0, y0: UInt32 = 0, width: UInt32 = 0, height: UInt32 = 0, patchTimeUs: UInt64 = 0) {
+        self.x0 = x0
+        self.y0 = y0
+        self.width = width
+        self.height = height
+        self.patchTimeUs = patchTimeUs
+    }
+}
+
+public struct NativeFogSdfPatchResult: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let status: NativeFogSdfStatus
+    public let dirtyRect: NativeFogSdfDirtyRect
+    public let dirtySubRectR16fData: Data
+    public let meta: NativeFogSdfGridMeta?
+
+    public init(
+        status: NativeFogSdfStatus,
+        dirtyRect: NativeFogSdfDirtyRect = NativeFogSdfDirtyRect(),
+        dirtySubRectR16fData: Data = Data(),
+        meta: NativeFogSdfGridMeta? = nil
+    ) {
+        self.status = status
+        self.dirtyRect = dirtyRect
+        self.dirtySubRectR16fData = dirtySubRectR16fData
+        self.meta = meta
+    }
+
+    public var description: String {
+        "NativeFogSdfPatchResult(status=\(status), dirty=\(dirtyRect.width)x\(dirtyRect.height), bytes=\(dirtySubRectR16fData.count))"
+    }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogUnlockAnimInput: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let latDeg: Double
+    public let lonDeg: Double
+    public let radiusMeters: Float
+    public let elapsedMs: Float
+
+    public init(latDeg: Double, lonDeg: Double, radiusMeters: Float = 140.0, elapsedMs: Float) {
+        self.latDeg = latDeg
+        self.lonDeg = lonDeg
+        self.radiusMeters = radiusMeters
+        self.elapsedMs = elapsedMs
+    }
+
+    public var description: String { "NativeFogUnlockAnimInput(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogVolumetricTheme: Equatable, Sendable {
+    public var sunlitCrestRgb: (Float, Float, Float)
+    public var midtoneBodyRgb: (Float, Float, Float)
+    public var shadedUnderbellyRgb: (Float, Float, Float)
+    public var groundVeilRgba: (Float, Float, Float, Float)
+    public var clearingThreshold: Float
+    public var clearingSoftness: Float
+    public var troughAlphaFloor: Float
+    public var deckBaseHeightM: Float
+    public var deckTopHeightM: Float
+    public var sigmaExtinction: Float
+    public var lightEnergyFloor: Float
+    public var maxCloudAlpha: Float
+    public var reliefPeekThrough: Float
+    public var palette: NativeFogThemePalette
+    public var isSunlightHud: Bool
+    public var raymarchSteps: UInt32
+    public var reduceMotion: Bool
+    public var freezeWind: Bool
+
+    public init(
+        sunlitCrestRgb: (Float, Float, Float),
+        midtoneBodyRgb: (Float, Float, Float),
+        shadedUnderbellyRgb: (Float, Float, Float),
+        groundVeilRgba: (Float, Float, Float, Float),
+        clearingThreshold: Float = 0.34,
+        clearingSoftness: Float = 0.30,
+        troughAlphaFloor: Float = 0.22,
+        deckBaseHeightM: Float = 58.0,
+        deckTopHeightM: Float = 90.0,
+        sigmaExtinction: Float = 0.048,
+        lightEnergyFloor: Float = 0.38,
+        maxCloudAlpha: Float = 0.94,
+        reliefPeekThrough: Float = 0.0,
+        palette: NativeFogThemePalette = .alabaster,
+        isSunlightHud: Bool = false,
+        raymarchSteps: UInt32 = 4,
+        reduceMotion: Bool = false,
+        freezeWind: Bool = false
+    ) {
+        self.sunlitCrestRgb = sunlitCrestRgb
+        self.midtoneBodyRgb = midtoneBodyRgb
+        self.shadedUnderbellyRgb = shadedUnderbellyRgb
+        self.groundVeilRgba = groundVeilRgba
+        self.clearingThreshold = clearingThreshold
+        self.clearingSoftness = clearingSoftness
+        self.troughAlphaFloor = troughAlphaFloor
+        self.deckBaseHeightM = deckBaseHeightM
+        self.deckTopHeightM = deckTopHeightM
+        self.sigmaExtinction = sigmaExtinction
+        self.lightEnergyFloor = lightEnergyFloor
+        self.maxCloudAlpha = maxCloudAlpha
+        self.reliefPeekThrough = reliefPeekThrough
+        self.palette = palette
+        self.isSunlightHud = isSunlightHud
+        self.raymarchSteps = raymarchSteps
+        self.reduceMotion = reduceMotion
+        self.freezeWind = freezeWind
+    }
+
+    public static func == (lhs: NativeFogVolumetricTheme, rhs: NativeFogVolumetricTheme) -> Bool {
+        lhs.sunlitCrestRgb == rhs.sunlitCrestRgb &&
+            lhs.midtoneBodyRgb == rhs.midtoneBodyRgb &&
+            lhs.shadedUnderbellyRgb == rhs.shadedUnderbellyRgb &&
+            lhs.groundVeilRgba == rhs.groundVeilRgba &&
+            lhs.clearingThreshold == rhs.clearingThreshold &&
+            lhs.clearingSoftness == rhs.clearingSoftness &&
+            lhs.troughAlphaFloor == rhs.troughAlphaFloor &&
+            lhs.deckBaseHeightM == rhs.deckBaseHeightM &&
+            lhs.deckTopHeightM == rhs.deckTopHeightM &&
+            lhs.sigmaExtinction == rhs.sigmaExtinction &&
+            lhs.lightEnergyFloor == rhs.lightEnergyFloor &&
+            lhs.maxCloudAlpha == rhs.maxCloudAlpha &&
+            lhs.reliefPeekThrough == rhs.reliefPeekThrough &&
+            lhs.palette == rhs.palette &&
+            lhs.isSunlightHud == rhs.isSunlightHud &&
+            lhs.raymarchSteps == rhs.raymarchSteps &&
+            lhs.reduceMotion == rhs.reduceMotion &&
+            lhs.freezeWind == rhs.freezeWind
+    }
+}
+
+public struct NativeFogCameraFrame: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let centerLatDeg: Double
+    public let centerLonDeg: Double
+    public let zoom: Double
+    public let pitchRad: Double
+    public let bearingRad: Double
+    public let fovRad: Double
+    public let viewportWidthPt: Double
+    public let viewportHeightPt: Double
+    public let windTimeSeconds: Double
+    public let nearClippedProjColMajor: [Double]?
+    public let unlockAnims: [NativeFogUnlockAnimInput]
+
+    public init(
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        zoom: Double,
+        pitchRad: Double,
+        bearingRad: Double = 0.0,
+        fovRad: Double = NativeFogSdfViewportParams.defaultMapLibreFovRad,
+        viewportWidthPt: Double,
+        viewportHeightPt: Double,
+        windTimeSeconds: Double = 0.0,
+        nearClippedProjColMajor: [Double]? = nil,
+        unlockAnims: [NativeFogUnlockAnimInput] = []
+    ) {
+        self.centerLatDeg = centerLatDeg
+        self.centerLonDeg = centerLonDeg
+        self.zoom = zoom
+        self.pitchRad = pitchRad
+        self.bearingRad = bearingRad
+        self.fovRad = fovRad
+        self.viewportWidthPt = viewportWidthPt
+        self.viewportHeightPt = viewportHeightPt
+        self.windTimeSeconds = windTimeSeconds
+        self.nearClippedProjColMajor = nearClippedProjColMajor
+        self.unlockAnims = unlockAnims
+    }
+
+    public var description: String { "NativeFogCameraFrame(unlocks=\(unlockAnims.count))" }
+    public var debugDescription: String { description }
+}
+
+public struct NativeFogVolumetricUniforms: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public static let byteSize: Int = 288
+    public static let floatCount: Int = 72
+
+    public let rawBytes: Data
+    public let floats: [Float]
+
+    public init(rawBytes: Data, floats: [Float]) {
+        self.rawBytes = rawBytes
+        self.floats = floats
+    }
+
+    public var cameraAltitudeMeters: Float { floats.count > 2 ? floats[2] : 0 }
+    public var scaledBaseHeightMeters: Float { floats.count > 3 ? floats[3] : 0 }
+    public var scaledTopHeightMeters: Float { floats.count > 7 ? floats[7] : 0 }
+    public var dissolveWidthMeters: Float { floats.count > 11 ? floats[11] : 0 }
+    public var subtexelGuardMeters: Float { floats.count > 15 ? floats[15] : 0 }
+    public var lightEnergyFloor: Float { floats.count > 52 ? floats[52] : 0 }
+    public var maxCloudAlpha: Float { floats.count > 53 ? floats[53] : 0 }
+    public var activeUnlockSlotCount: Int { floats.count > 54 ? Int(floats[54]) : 0 }
+    public var isEnabled: Bool { floats.count > 55 ? floats[55] > 0.5 : false }
+
+    public var description: String {
+        "NativeFogVolumetricUniforms(bytes=\(rawBytes.count), enabled=\(isEnabled), unlocks=\(activeUnlockSlotCount))"
+    }
+    public var debugDescription: String { description }
+}
+
+internal final class FogSdfHandleBox: @unchecked Sendable {
+    let id: UInt64
+    let lock = NSLock()
+    var rawHandle: OpaquePointer?
+
+    init(id: UInt64, rawHandle: OpaquePointer) {
+        self.id = id
+        self.rawHandle = rawHandle
+    }
+}
+
+public final class NativeFogSdfSession: @unchecked Sendable {
+    private let bridge: DlopenNativeCoreBridge
+    private let box: FogSdfHandleBox
+
+    internal init(bridge: DlopenNativeCoreBridge, box: FogSdfHandleBox) {
+        self.bridge = bridge
+        self.box = box
+    }
+
+    deinit {
+        close()
+    }
+
+    public var isClosed: Bool {
+        box.lock.lock()
+        defer { box.lock.unlock() }
+        return box.rawHandle == nil
+    }
+
+    public func currentView() throws -> NativeFogSdfBuildResult {
+        try bridge.fogSdfSessionCurrentView(box: box)
+    }
+
+    public func buildViewportR16f(
+        unionSession: NativeFogUnionSession,
+        viewport: NativeFogSdfViewportParams
+    ) throws -> NativeFogSdfBuildResult {
+        try bridge.fogSdfSessionBuildViewportR16f(
+            sdfBox: box,
+            unionBox: unionSession.handleBox,
+            viewport: viewport
+        )
+    }
+
+    public func patchUnlockedHexR16f(
+        unionSession: NativeFogUnionSession,
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        vertexCoordsDeg: [(lat: Double, lon: Double)]? = nil
+    ) throws -> NativeFogSdfPatchResult {
+        try bridge.fogSdfSessionPatchUnlockedHexR16f(
+            sdfBox: box,
+            unionBox: unionSession.handleBox,
+            centerLatDeg: centerLatDeg,
+            centerLonDeg: centerLonDeg,
+            vertexCoordsDeg: vertexCoordsDeg
+        )
+    }
+
+    public func patchUnlockedHexR16f(
+        unionSession: NativeFogUnionSession,
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        vertexPoints: [RedactedGeoPoint]
+    ) throws -> NativeFogSdfPatchResult {
+        let coords = vertexPoints.map { (lat: $0.latDeg, lon: $0.lonDeg) }
+        return try patchUnlockedHexR16f(
+            unionSession: unionSession,
+            centerLatDeg: centerLatDeg,
+            centerLonDeg: centerLonDeg,
+            vertexCoordsDeg: coords
+        )
+    }
+
+    public func close() {
+        bridge.fogSdfSessionClose(box: box)
+    }
 }
 
 public enum NativeWorldTileStatus: Int32, Equatable, Sendable {
@@ -1187,6 +1628,16 @@ public protocol NativeCoreBridging: Sendable {
         options: NativeDemReliefV2Options
     ) throws -> NativeDemReliefV2Output
     func makeWorldTileRouter(maxOpenFiles: UInt32) throws -> NativeWorldTileRouterSession
+    func volumetricFogSdfAbiVersion() throws -> UInt32
+    func volumetricFogDissolveWidthMeters(zoom: Double) throws -> Double
+    func defaultVolumetricFogTheme(_ palette: NativeFogThemePalette) throws -> NativeFogVolumetricTheme
+    func buildVolumetricNoise3dRgba8(sizePx: UInt32, seed: UInt32) throws -> Data
+    func makeFogSdfSession() throws -> NativeFogSdfSession
+    func computeVolumetricFrameUniforms(
+        sdfMeta: NativeFogSdfGridMeta?,
+        camera: NativeFogCameraFrame,
+        theme: NativeFogVolumetricTheme
+    ) throws -> NativeFogVolumetricUniforms
     func close()
 }
 
@@ -1311,6 +1762,28 @@ public extension NativeCoreBridging {
     func makeWorldTileRouter(maxOpenFiles: UInt32 = 16) throws -> NativeWorldTileRouterSession {
         throw NativeCoreBridgeError.unavailable
     }
+    func volumetricFogSdfAbiVersion() throws -> UInt32 {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func volumetricFogDissolveWidthMeters(zoom: Double) throws -> Double {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func defaultVolumetricFogTheme(_ palette: NativeFogThemePalette) throws -> NativeFogVolumetricTheme {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func buildVolumetricNoise3dRgba8(sizePx: UInt32 = 64, seed: UInt32 = 0x54564647) throws -> Data {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func makeFogSdfSession() throws -> NativeFogSdfSession {
+        throw NativeCoreBridgeError.unavailable
+    }
+    func computeVolumetricFrameUniforms(
+        sdfMeta: NativeFogSdfGridMeta? = nil,
+        camera: NativeFogCameraFrame,
+        theme: NativeFogVolumetricTheme
+    ) throws -> NativeFogVolumetricUniforms {
+        throw NativeCoreBridgeError.unavailable
+    }
 }
 
 public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendable {
@@ -1324,6 +1797,9 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     private let activeFogBoxesLock = NSLock()
     private var nextFogBoxId: UInt64 = 1
     private var activeFogBoxes: [UInt64: FogUnionHandleBox] = [:]
+    private let activeFogSdfBoxesLock = NSLock()
+    private var nextFogSdfBoxId: UInt64 = 1
+    private var activeFogSdfBoxes: [UInt64: FogSdfHandleBox] = [:]
     private let activeWorldRouterBoxesLock = NSLock()
     private var nextWorldRouterBoxId: UInt64 = 1
     private var activeWorldRouterBoxes: [UInt64: WorldTileRouterHandleBox] = [:]
@@ -3203,12 +3679,515 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         }
     }
 
+    public func volumetricFogSdfAbiVersion() throws -> UInt32 {
+        try withLibrary { lib in
+            try resolveUint32(lib, symbol: "tv_fog_volumetric_sdf_abi_version")
+        }
+    }
+
+    public func volumetricFogDissolveWidthMeters(zoom: Double) throws -> Double {
+        typealias DissolveFn = @convention(c) (Double) -> Double
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_volumetric_dissolve_width_meters", as: DissolveFn.self)
+            return fn(zoom)
+        }
+    }
+
+    public func defaultVolumetricFogTheme(_ palette: NativeFogThemePalette) throws -> NativeFogVolumetricTheme {
+        typealias InitThemeFn = @convention(c) (UInt32, UnsafeMutableRawPointer?) -> Void
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_volumetric_theme_init_default", as: InitThemeFn.self)
+            let themeRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 112, alignment: 8)
+            defer { themeRaw.deallocate() }
+            if let base = themeRaw.baseAddress { memset(base, 0, 112) }
+            fn(palette.rawValue, themeRaw.baseAddress)
+            return NativeFogVolumetricTheme(
+                sunlitCrestRgb: (
+                    themeRaw.load(fromByteOffset: 0, as: Float.self),
+                    themeRaw.load(fromByteOffset: 4, as: Float.self),
+                    themeRaw.load(fromByteOffset: 8, as: Float.self)
+                ),
+                midtoneBodyRgb: (
+                    themeRaw.load(fromByteOffset: 12, as: Float.self),
+                    themeRaw.load(fromByteOffset: 16, as: Float.self),
+                    themeRaw.load(fromByteOffset: 20, as: Float.self)
+                ),
+                shadedUnderbellyRgb: (
+                    themeRaw.load(fromByteOffset: 24, as: Float.self),
+                    themeRaw.load(fromByteOffset: 28, as: Float.self),
+                    themeRaw.load(fromByteOffset: 32, as: Float.self)
+                ),
+                groundVeilRgba: (
+                    themeRaw.load(fromByteOffset: 36, as: Float.self),
+                    themeRaw.load(fromByteOffset: 40, as: Float.self),
+                    themeRaw.load(fromByteOffset: 44, as: Float.self),
+                    themeRaw.load(fromByteOffset: 48, as: Float.self)
+                ),
+                clearingThreshold: themeRaw.load(fromByteOffset: 52, as: Float.self),
+                clearingSoftness: themeRaw.load(fromByteOffset: 56, as: Float.self),
+                troughAlphaFloor: themeRaw.load(fromByteOffset: 60, as: Float.self),
+                deckBaseHeightM: themeRaw.load(fromByteOffset: 64, as: Float.self),
+                deckTopHeightM: themeRaw.load(fromByteOffset: 68, as: Float.self),
+                sigmaExtinction: themeRaw.load(fromByteOffset: 72, as: Float.self),
+                lightEnergyFloor: themeRaw.load(fromByteOffset: 76, as: Float.self),
+                maxCloudAlpha: themeRaw.load(fromByteOffset: 80, as: Float.self),
+                reliefPeekThrough: themeRaw.load(fromByteOffset: 84, as: Float.self),
+                palette: NativeFogThemePalette(rawValue: themeRaw.load(fromByteOffset: 88, as: UInt32.self)) ?? palette,
+                isSunlightHud: themeRaw.load(fromByteOffset: 92, as: UInt32.self) != 0,
+                raymarchSteps: themeRaw.load(fromByteOffset: 96, as: UInt32.self),
+                reduceMotion: themeRaw.load(fromByteOffset: 100, as: UInt32.self) != 0,
+                freezeWind: themeRaw.load(fromByteOffset: 104, as: UInt32.self) != 0
+            )
+        }
+    }
+
+    public func buildVolumetricNoise3dRgba8(
+        sizePx: UInt32 = 64,
+        seed: UInt32 = 0x54564647
+    ) throws -> Data {
+        typealias NoiseFn = @convention(c) (UInt32, UInt32, UnsafeMutablePointer<UInt8>?, Int) -> Int32
+        let n = (sizePx == 0) ? UInt32(64) : sizePx
+        guard n >= 16, n <= 128, (n & (n - 1)) == 0 else {
+            throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+        }
+        let byteLen = Int(n) * Int(n) * Int(n) * 4
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_build_volumetric_noise_3d_rgba8", as: NoiseFn.self)
+            var out = Data(count: byteLen)
+            let st: Int32 = out.withUnsafeMutableBytes { raw in
+                let ptr = raw.bindMemory(to: UInt8.self).baseAddress
+                return fn(n, seed, ptr, byteLen)
+            }
+            try check(st)
+            return out
+        }
+    }
+
+    public func makeFogSdfSession() throws -> NativeFogSdfSession {
+        typealias CreateFn = @convention(c) (UnsafeMutablePointer<OpaquePointer?>?) -> Int32
+        return try withLibrary { lib in
+            let createFn = try symbol(lib, "tv_fog_sdf_session_create", as: CreateFn.self)
+            var raw: OpaquePointer?
+            let st = createFn(&raw)
+            try check(st)
+            guard let raw else {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.outOfMemory.rawValue)
+            }
+            activeFogSdfBoxesLock.lock()
+            let id = nextFogSdfBoxId
+            nextFogSdfBoxId &+= 1
+            let box = FogSdfHandleBox(id: id, rawHandle: raw)
+            activeFogSdfBoxes[id] = box
+            activeFogSdfBoxesLock.unlock()
+            return NativeFogSdfSession(bridge: self, box: box)
+        }
+    }
+
+    private static func unpackFogSdfGridMeta(
+        raw: UnsafeMutableRawBufferPointer,
+        baseOffset: Int
+    ) -> NativeFogSdfGridMeta {
+        let anchorLat = raw.load(fromByteOffset: baseOffset + 0, as: Double.self)
+        let anchorLon = raw.load(fromByteOffset: baseOffset + 8, as: Double.self)
+        let widthM = raw.load(fromByteOffset: baseOffset + 16, as: Double.self)
+        let heightM = raw.load(fromByteOffset: baseOffset + 24, as: Double.self)
+        let mpt = raw.load(fromByteOffset: baseOffset + 32, as: Double.self)
+        let dissolveM = raw.load(fromByteOffset: baseOffset + 40, as: Double.self)
+        let guardM = raw.load(fromByteOffset: baseOffset + 48, as: Double.self)
+        let minLat = raw.load(fromByteOffset: baseOffset + 56, as: Double.self)
+        let maxLat = raw.load(fromByteOffset: baseOffset + 64, as: Double.self)
+        let minLon = raw.load(fromByteOffset: baseOffset + 72, as: Double.self)
+        let maxLon = raw.load(fromByteOffset: baseOffset + 80, as: Double.self)
+        let widthPx = raw.load(fromByteOffset: baseOffset + 88, as: UInt32.self)
+        let heightPx = raw.load(fromByteOffset: baseOffset + 92, as: UInt32.self)
+        let lodRaw = raw.load(fromByteOffset: baseOffset + 96, as: UInt32.self)
+        let ringCount = raw.load(fromByteOffset: baseOffset + 100, as: UInt32.self)
+        let genId = raw.load(fromByteOffset: baseOffset + 104, as: UInt64.self)
+        let buildUs = raw.load(fromByteOffset: baseOffset + 112, as: UInt64.self)
+        return NativeFogSdfGridMeta(
+            anchorLatDeg: anchorLat,
+            anchorLonDeg: anchorLon,
+            widthMeters: widthM,
+            heightMeters: heightM,
+            metersPerTexel: mpt,
+            dissolveWidthMeters: dissolveM,
+            subtexelGuardMeters: guardM,
+            minLatDeg: minLat,
+            maxLatDeg: maxLat,
+            minLonDeg: minLon,
+            maxLonDeg: maxLon,
+            widthPx: widthPx,
+            heightPx: heightPx,
+            resolvedLod: NativeFogUnionLod(rawValue: lodRaw) ?? .res10,
+            sourceRingCount: ringCount,
+            generationId: genId,
+            buildTimeUs: buildUs
+        )
+    }
+
+    private static func unpackFogSdfView(
+        viewRaw: UnsafeMutableRawBufferPointer
+    ) -> NativeFogSdfBuildResult {
+        let texPtr = viewRaw.load(fromByteOffset: 0, as: UnsafeRawPointer?.self)
+        let byteLen = viewRaw.load(fromByteOffset: 8, as: Int.self)
+        let meta = unpackFogSdfGridMeta(raw: viewRaw, baseOffset: 16)
+        let r16fData = (texPtr != nil && byteLen > 0)
+            ? Data(bytes: texPtr!, count: byteLen)
+            : Data()
+        return NativeFogSdfBuildResult(r16fData: r16fData, meta: meta)
+    }
+
+    internal func fogSdfSessionCurrentView(box: FogSdfHandleBox) throws -> NativeFogSdfBuildResult {
+        typealias CurrentViewFn = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?) -> Int32
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_sdf_session_current_view", as: CurrentViewFn.self)
+            let viewRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 136, alignment: 8)
+            defer { viewRaw.deallocate() }
+            if let base = viewRaw.baseAddress { memset(base, 0, 136) }
+
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(fn(raw, viewRaw.baseAddress))
+            return Self.unpackFogSdfView(viewRaw: viewRaw)
+        }
+    }
+
+    internal func fogSdfSessionBuildViewportR16f(
+        sdfBox: FogSdfHandleBox,
+        unionBox: FogUnionHandleBox,
+        viewport: NativeFogSdfViewportParams
+    ) throws -> NativeFogSdfBuildResult {
+        if let proj = viewport.nearClippedProjColMajor, proj.count < 16 {
+            throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+        }
+        typealias BuildFn = @convention(c) (
+            OpaquePointer?,
+            OpaquePointer?,
+            UnsafeRawPointer?,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+
+        return try withLibrary { lib in
+            let buildFn = try symbol(lib, "tv_fog_sdf_build_viewport_r16f", as: BuildFn.self)
+
+            let vpRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 248, alignment: 8)
+            defer { vpRaw.deallocate() }
+            if let base = vpRaw.baseAddress { memset(base, 0, 248) }
+
+            vpRaw.storeBytes(of: viewport.centerLatDeg, toByteOffset: 0, as: Double.self)
+            vpRaw.storeBytes(of: viewport.centerLonDeg, toByteOffset: 8, as: Double.self)
+            vpRaw.storeBytes(of: viewport.zoom, toByteOffset: 16, as: Double.self)
+            vpRaw.storeBytes(of: viewport.pitchRad, toByteOffset: 24, as: Double.self)
+            vpRaw.storeBytes(of: viewport.bearingRad, toByteOffset: 32, as: Double.self)
+            vpRaw.storeBytes(of: viewport.fovRad, toByteOffset: 40, as: Double.self)
+            vpRaw.storeBytes(of: viewport.viewportWidthPt, toByteOffset: 48, as: Double.self)
+            vpRaw.storeBytes(of: viewport.viewportHeightPt, toByteOffset: 56, as: Double.self)
+            vpRaw.storeBytes(of: viewport.overscanFactor, toByteOffset: 64, as: Double.self)
+
+            if let proj = viewport.nearClippedProjColMajor {
+                for i in 0..<16 {
+                    vpRaw.storeBytes(of: proj[i], toByteOffset: 72 + i * 8, as: Double.self)
+                }
+                vpRaw.storeBytes(of: UInt32(1), toByteOffset: 200, as: UInt32.self)
+            }
+            vpRaw.storeBytes(of: viewport.gridSizePx, toByteOffset: 204, as: UInt32.self)
+            vpRaw.storeBytes(of: viewport.lodOverride.rawValue, toByteOffset: 208, as: UInt32.self)
+
+            if let fb = viewport.explicitFrustumBBox {
+                vpRaw.storeBytes(of: UInt32(1), toByteOffset: 212, as: UInt32.self)
+                vpRaw.storeBytes(of: fb.minLat, toByteOffset: 216, as: Double.self)
+                vpRaw.storeBytes(of: fb.maxLat, toByteOffset: 224, as: Double.self)
+                vpRaw.storeBytes(of: fb.minLon, toByteOffset: 232, as: Double.self)
+                vpRaw.storeBytes(of: fb.maxLon, toByteOffset: 240, as: Double.self)
+            }
+
+            let viewRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 136, alignment: 8)
+            defer { viewRaw.deallocate() }
+            if let base = viewRaw.baseAddress { memset(base, 0, 136) }
+
+            // INVARIANT: Canonical lock hierarchy is rwLock -> FogSdfHandleBox.lock -> FogUnionHandleBox.lock.
+            sdfBox.lock.lock()
+            defer { sdfBox.lock.unlock() }
+            unionBox.lock.lock()
+            defer { unionBox.lock.unlock() }
+
+            guard let sdfRaw = sdfBox.rawHandle, let unionRaw = unionBox.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            try check(buildFn(sdfRaw, unionRaw, vpRaw.baseAddress, viewRaw.baseAddress))
+            return Self.unpackFogSdfView(viewRaw: viewRaw)
+        }
+    }
+
+    internal func fogSdfSessionPatchUnlockedHexR16f(
+        sdfBox: FogSdfHandleBox,
+        unionBox: FogUnionHandleBox,
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        vertexCoordsDeg: [(lat: Double, lon: Double)]?
+    ) throws -> NativeFogSdfPatchResult {
+        var vLats: [Double] = []
+        var vLons: [Double] = []
+        if let vertexCoordsDeg {
+            guard (3...16).contains(vertexCoordsDeg.count) else {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+            }
+            vLats = vertexCoordsDeg.map(\.lat)
+            vLons = vertexCoordsDeg.map(\.lon)
+        }
+
+        typealias PatchFn = @convention(c) (
+            OpaquePointer?,
+            OpaquePointer?,
+            Double,
+            Double,
+            UnsafePointer<Double>?,
+            UnsafePointer<Double>?,
+            UInt32,
+            UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+
+        return try withLibrary { lib in
+            let patchFn = try symbol(lib, "tv_fog_sdf_patch_unlocked_hex_r16f", as: PatchFn.self)
+
+            let dirtyRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 24, alignment: 8)
+            defer { dirtyRaw.deallocate() }
+            if let base = dirtyRaw.baseAddress { memset(base, 0, 24) }
+
+            let viewRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 136, alignment: 8)
+            defer { viewRaw.deallocate() }
+            if let base = viewRaw.baseAddress { memset(base, 0, 136) }
+
+            sdfBox.lock.lock()
+            defer { sdfBox.lock.unlock() }
+            unionBox.lock.lock()
+            defer { unionBox.lock.unlock() }
+
+            guard let sdfRaw = sdfBox.rawHandle, let unionRaw = unionBox.rawHandle else {
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+
+            let vCount = UInt32(vLats.count)
+            let code = vLats.withUnsafeBufferPointer { latBuf in
+                vLons.withUnsafeBufferPointer { lonBuf in
+                    patchFn(
+                        sdfRaw,
+                        unionRaw,
+                        centerLatDeg,
+                        centerLonDeg,
+                        vCount == 0 ? nil : latBuf.baseAddress,
+                        vCount == 0 ? nil : lonBuf.baseAddress,
+                        vCount,
+                        dirtyRaw.baseAddress,
+                        viewRaw.baseAddress
+                    )
+                }
+            }
+
+            let st = NativeFogSdfStatus(rawValue: code) ?? .invalidArg
+            if st == .invalidArg || st == .outOfMemory {
+                throw NativeCoreBridgeError.nativeStatus(code)
+            }
+
+            let x0 = dirtyRaw.load(fromByteOffset: 0, as: UInt32.self)
+            let y0 = dirtyRaw.load(fromByteOffset: 4, as: UInt32.self)
+            let dw = dirtyRaw.load(fromByteOffset: 8, as: UInt32.self)
+            let dh = dirtyRaw.load(fromByteOffset: 12, as: UInt32.self)
+            let patchUs = dirtyRaw.load(fromByteOffset: 16, as: UInt64.self)
+            let rect = NativeFogSdfDirtyRect(x0: x0, y0: y0, width: dw, height: dh, patchTimeUs: patchUs)
+
+            let texPtr = viewRaw.load(fromByteOffset: 0, as: UnsafePointer<UInt16>?.self)
+            let meta = Self.unpackFogSdfGridMeta(raw: viewRaw, baseOffset: 16)
+            var subRectData = Data()
+            if st == .ok, let texPtr, dw > 0, dh > 0, meta.widthPx > 0 {
+                let rowBytes = Int(dw) * MemoryLayout<UInt16>.size
+                subRectData = Data(count: rowBytes * Int(dh))
+                subRectData.withUnsafeMutableBytes { dstRaw in
+                    guard let dstBase = dstRaw.baseAddress else { return }
+                    let stride = Int(meta.widthPx)
+                    for row in 0..<Int(dh) {
+                        let srcRow = texPtr.advanced(by: (Int(y0) + row) * stride + Int(x0))
+                        memcpy(dstBase.advanced(by: row * rowBytes), srcRow, rowBytes)
+                    }
+                }
+            }
+
+            return NativeFogSdfPatchResult(
+                status: st,
+                dirtyRect: rect,
+                dirtySubRectR16fData: subRectData,
+                meta: meta.widthPx > 0 ? meta : nil
+            )
+        }
+    }
+
+    internal func fogSdfSessionClose(box: FogSdfHandleBox) {
+        typealias DestroyFn = @convention(c) (OpaquePointer?) -> Void
+        pthread_rwlock_rdlock(rwLock)
+        defer { pthread_rwlock_unlock(rwLock) }
+
+        box.lock.lock()
+        let raw = box.rawHandle
+        box.rawHandle = nil
+        box.lock.unlock()
+
+        activeFogSdfBoxesLock.lock()
+        activeFogSdfBoxes.removeValue(forKey: box.id)
+        activeFogSdfBoxesLock.unlock()
+
+        if let raw, let lib = handle, let destroySym = dlsym(lib, "tv_fog_sdf_session_destroy") {
+            let destroyFn = unsafeBitCast(destroySym, to: DestroyFn.self)
+            destroyFn(raw)
+        }
+    }
+
+    public func computeVolumetricFrameUniforms(
+        sdfMeta: NativeFogSdfGridMeta? = nil,
+        camera: NativeFogCameraFrame,
+        theme: NativeFogVolumetricTheme
+    ) throws -> NativeFogVolumetricUniforms {
+        if let proj = camera.nearClippedProjColMajor, proj.count < 16 {
+            throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+        }
+        typealias UniformsFn = @convention(c) (
+            UnsafeRawPointer?,
+            UnsafeRawPointer?,
+            UnsafeRawPointer?,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+
+        return try withLibrary { lib in
+            let fn = try symbol(lib, "tv_fog_compute_volumetric_frame_uniforms", as: UniformsFn.self)
+
+            let metaRaw: UnsafeMutableRawBufferPointer?
+            if let sdfMeta {
+                let buf = UnsafeMutableRawBufferPointer.allocate(byteCount: 120, alignment: 8)
+                if let base = buf.baseAddress { memset(base, 0, 120) }
+                buf.storeBytes(of: sdfMeta.anchorLatDeg, toByteOffset: 0, as: Double.self)
+                buf.storeBytes(of: sdfMeta.anchorLonDeg, toByteOffset: 8, as: Double.self)
+                buf.storeBytes(of: sdfMeta.widthMeters, toByteOffset: 16, as: Double.self)
+                buf.storeBytes(of: sdfMeta.heightMeters, toByteOffset: 24, as: Double.self)
+                buf.storeBytes(of: sdfMeta.metersPerTexel, toByteOffset: 32, as: Double.self)
+                buf.storeBytes(of: sdfMeta.dissolveWidthMeters, toByteOffset: 40, as: Double.self)
+                buf.storeBytes(of: sdfMeta.subtexelGuardMeters, toByteOffset: 48, as: Double.self)
+                buf.storeBytes(of: sdfMeta.minLatDeg, toByteOffset: 56, as: Double.self)
+                buf.storeBytes(of: sdfMeta.maxLatDeg, toByteOffset: 64, as: Double.self)
+                buf.storeBytes(of: sdfMeta.minLonDeg, toByteOffset: 72, as: Double.self)
+                buf.storeBytes(of: sdfMeta.maxLonDeg, toByteOffset: 80, as: Double.self)
+                buf.storeBytes(of: sdfMeta.widthPx, toByteOffset: 88, as: UInt32.self)
+                buf.storeBytes(of: sdfMeta.heightPx, toByteOffset: 92, as: UInt32.self)
+                buf.storeBytes(of: sdfMeta.resolvedLod.rawValue, toByteOffset: 96, as: UInt32.self)
+                buf.storeBytes(of: sdfMeta.sourceRingCount, toByteOffset: 100, as: UInt32.self)
+                buf.storeBytes(of: sdfMeta.generationId, toByteOffset: 104, as: UInt64.self)
+                buf.storeBytes(of: sdfMeta.buildTimeUs, toByteOffset: 112, as: UInt64.self)
+                metaRaw = buf
+            } else {
+                metaRaw = nil
+            }
+            defer { metaRaw?.deallocate() }
+
+            let camRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 304, alignment: 8)
+            defer { camRaw.deallocate() }
+            if let base = camRaw.baseAddress { memset(base, 0, 304) }
+            camRaw.storeBytes(of: camera.centerLatDeg, toByteOffset: 0, as: Double.self)
+            camRaw.storeBytes(of: camera.centerLonDeg, toByteOffset: 8, as: Double.self)
+            camRaw.storeBytes(of: camera.zoom, toByteOffset: 16, as: Double.self)
+            camRaw.storeBytes(of: camera.pitchRad, toByteOffset: 24, as: Double.self)
+            camRaw.storeBytes(of: camera.bearingRad, toByteOffset: 32, as: Double.self)
+            camRaw.storeBytes(of: camera.fovRad, toByteOffset: 40, as: Double.self)
+            camRaw.storeBytes(of: camera.viewportWidthPt, toByteOffset: 48, as: Double.self)
+            camRaw.storeBytes(of: camera.viewportHeightPt, toByteOffset: 56, as: Double.self)
+            camRaw.storeBytes(of: camera.windTimeSeconds, toByteOffset: 64, as: Double.self)
+            if let proj = camera.nearClippedProjColMajor {
+                for i in 0..<16 {
+                    camRaw.storeBytes(of: proj[i], toByteOffset: 72 + i * 8, as: Double.self)
+                }
+                camRaw.storeBytes(of: UInt32(1), toByteOffset: 200, as: UInt32.self)
+            }
+            let slotCount = min(camera.unlockAnims.count, 4)
+            camRaw.storeBytes(of: UInt32(slotCount), toByteOffset: 204, as: UInt32.self)
+            for i in 0..<slotCount {
+                let off = 208 + i * 24
+                let slot = camera.unlockAnims[i]
+                camRaw.storeBytes(of: slot.latDeg, toByteOffset: off + 0, as: Double.self)
+                camRaw.storeBytes(of: slot.lonDeg, toByteOffset: off + 8, as: Double.self)
+                camRaw.storeBytes(of: slot.radiusMeters, toByteOffset: off + 16, as: Float.self)
+                camRaw.storeBytes(of: slot.elapsedMs, toByteOffset: off + 20, as: Float.self)
+            }
+
+            let themeRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 112, alignment: 8)
+            defer { themeRaw.deallocate() }
+            if let base = themeRaw.baseAddress { memset(base, 0, 112) }
+            themeRaw.storeBytes(of: theme.sunlitCrestRgb.0, toByteOffset: 0, as: Float.self)
+            themeRaw.storeBytes(of: theme.sunlitCrestRgb.1, toByteOffset: 4, as: Float.self)
+            themeRaw.storeBytes(of: theme.sunlitCrestRgb.2, toByteOffset: 8, as: Float.self)
+            themeRaw.storeBytes(of: theme.midtoneBodyRgb.0, toByteOffset: 12, as: Float.self)
+            themeRaw.storeBytes(of: theme.midtoneBodyRgb.1, toByteOffset: 16, as: Float.self)
+            themeRaw.storeBytes(of: theme.midtoneBodyRgb.2, toByteOffset: 20, as: Float.self)
+            themeRaw.storeBytes(of: theme.shadedUnderbellyRgb.0, toByteOffset: 24, as: Float.self)
+            themeRaw.storeBytes(of: theme.shadedUnderbellyRgb.1, toByteOffset: 28, as: Float.self)
+            themeRaw.storeBytes(of: theme.shadedUnderbellyRgb.2, toByteOffset: 32, as: Float.self)
+            themeRaw.storeBytes(of: theme.groundVeilRgba.0, toByteOffset: 36, as: Float.self)
+            themeRaw.storeBytes(of: theme.groundVeilRgba.1, toByteOffset: 40, as: Float.self)
+            themeRaw.storeBytes(of: theme.groundVeilRgba.2, toByteOffset: 44, as: Float.self)
+            themeRaw.storeBytes(of: theme.groundVeilRgba.3, toByteOffset: 48, as: Float.self)
+            themeRaw.storeBytes(of: theme.clearingThreshold, toByteOffset: 52, as: Float.self)
+            themeRaw.storeBytes(of: theme.clearingSoftness, toByteOffset: 56, as: Float.self)
+            themeRaw.storeBytes(of: theme.troughAlphaFloor, toByteOffset: 60, as: Float.self)
+            themeRaw.storeBytes(of: theme.deckBaseHeightM, toByteOffset: 64, as: Float.self)
+            themeRaw.storeBytes(of: theme.deckTopHeightM, toByteOffset: 68, as: Float.self)
+            themeRaw.storeBytes(of: theme.sigmaExtinction, toByteOffset: 72, as: Float.self)
+            themeRaw.storeBytes(of: theme.lightEnergyFloor, toByteOffset: 76, as: Float.self)
+            themeRaw.storeBytes(of: theme.maxCloudAlpha, toByteOffset: 80, as: Float.self)
+            themeRaw.storeBytes(of: theme.reliefPeekThrough, toByteOffset: 84, as: Float.self)
+            themeRaw.storeBytes(of: theme.palette.rawValue, toByteOffset: 88, as: UInt32.self)
+            themeRaw.storeBytes(of: UInt32(theme.isSunlightHud ? 1 : 0), toByteOffset: 92, as: UInt32.self)
+            themeRaw.storeBytes(of: theme.raymarchSteps, toByteOffset: 96, as: UInt32.self)
+            themeRaw.storeBytes(of: UInt32(theme.reduceMotion ? 1 : 0), toByteOffset: 100, as: UInt32.self)
+            themeRaw.storeBytes(of: UInt32(theme.freezeWind ? 1 : 0), toByteOffset: 104, as: UInt32.self)
+
+            let uboRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 288, alignment: 16)
+            defer { uboRaw.deallocate() }
+            if let base = uboRaw.baseAddress { memset(base, 0, 288) }
+
+            try check(fn(metaRaw?.baseAddress, camRaw.baseAddress, themeRaw.baseAddress, uboRaw.baseAddress))
+
+            let rawBytes = Data(bytes: uboRaw.baseAddress!, count: 288)
+            var floats = [Float](repeating: 0, count: 72)
+            for i in 0..<72 {
+                floats[i] = uboRaw.load(fromByteOffset: i * 4, as: Float.self)
+            }
+            return NativeFogVolumetricUniforms(rawBytes: rawBytes, floats: floats)
+        }
+    }
+
     public func close() {
         typealias DestroyFogFn = @convention(c) (OpaquePointer?) -> Void
+        typealias DestroyFogSdfFn = @convention(c) (OpaquePointer?) -> Void
         typealias DestroyWorldRouterFn = @convention(c) (OpaquePointer?) -> Void
         pthread_rwlock_wrlock(rwLock)
-        // INVARIANT: close any cached tv_route_actor_t, tv_fog_union_t, and tv_world_tile_router_t sessions BEFORE dlclose() unmaps the native library.
+        // INVARIANT: close any cached tv_route_actor_t, tv_fog_sdf_session_t, tv_fog_union_t, and tv_world_tile_router_t sessions BEFORE dlclose() unmaps the native library.
         routeActorCache.invalidate()
+        activeFogSdfBoxesLock.lock()
+        let remainingSdfBoxes = Array(activeFogSdfBoxes.values)
+        activeFogSdfBoxes.removeAll()
+        activeFogSdfBoxesLock.unlock()
+        if let lib = handle, !remainingSdfBoxes.isEmpty, let destroySym = dlsym(lib, "tv_fog_sdf_session_destroy") {
+            let destroyFn = unsafeBitCast(destroySym, to: DestroyFogSdfFn.self)
+            for box in remainingSdfBoxes {
+                box.lock.lock()
+                let raw = box.rawHandle
+                box.rawHandle = nil
+                box.lock.unlock()
+                if let raw {
+                    destroyFn(raw)
+                }
+            }
+        }
         activeFogBoxesLock.lock()
         let remainingBoxes = Array(activeFogBoxes.values)
         activeFogBoxes.removeAll()

@@ -1,4 +1,5 @@
 #include "tv_fog_core.h"
+#include "fog_volumetric_internal.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1016,6 +1017,7 @@ struct tv_fog_union_t {
     uint32_t style{TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH};
     uint32_t max_facets{kDefaultMaxFacets};
     bool last_emit_geojson{false};
+    bool has_exact_polygon_snapshot{false};
 
     // Reusable heap scratch arenas (zero large stack arrays, zero steady-state allocations).
     std::vector<GeoPt> active_points;
@@ -3229,6 +3231,149 @@ struct tv_fog_union_t {
         }
         facets_geojson.append("]}");
     }
+
+    void collect_active_points_for_query(
+        const tv_fog_union_query_t& q,
+        uint32_t lod,
+        double guard_m
+    ) {
+        if (buckets.empty()) {
+            return;
+        }
+        const double pad_lat = guard_m / kMetersPerDegLat;
+        const double max_abs_lat = std::min(
+            kMaxMercatorLat,
+            std::max(std::abs(q.min_lat), std::abs(q.max_lat))
+        );
+        const double cos_guard = std::max(0.05, std::cos(max_abs_lat * kDegToRad));
+        const double pad_lon = guard_m / (kMetersPerDegLat * cos_guard);
+
+        const double q_min_lat = clamp_lat(q.min_lat - pad_lat);
+        const double q_max_lat = clamp_lat(q.max_lat + pad_lat);
+        const bool wraps_lon = (q.min_lon > q.max_lon);
+        const double lon_span = wraps_lon
+            ? (180.0 - q.min_lon) + (q.max_lon + 180.0)
+            : (q.max_lon - q.min_lon);
+        const bool full_lon = (lon_span + 2.0 * pad_lon) >= 359.5;
+        const double q_min_lon = full_lon ? -180.0 : normalize_lon(q.min_lon - pad_lon);
+        const double q_max_lon = full_lon ? 180.0 : normalize_lon(q.max_lon + pad_lon);
+        const bool eff_wraps_lon = !full_lon && (q_min_lon > q_max_lon);
+
+        auto lon_in_query = [full_lon, eff_wraps_lon, q_min_lon, q_max_lon](double lon) noexcept -> bool {
+            if (full_lon) {
+                return true;
+            }
+            if (eff_wraps_lon) {
+                return lon >= q_min_lon || lon <= q_max_lon;
+            }
+            return lon >= q_min_lon && lon <= q_max_lon;
+        };
+
+        const auto min_by = static_cast<int32_t>(std::floor(q_min_lat / kBucketDegLat));
+        const auto max_by = static_cast<int32_t>(std::floor(q_max_lat / kBucketDegLat));
+        const auto min_bx = static_cast<int32_t>(std::floor(q_min_lon / kBucketDegLon));
+        const auto max_bx = static_cast<int32_t>(std::floor(q_max_lon / kBucketDegLon));
+        const bool has_privacy = !privacy_circles.empty();
+
+        const bool use_parent_dedup = (lod == TV_FOG_UNION_LOD_RES7 || lod == TV_FOG_UNION_LOD_RES8);
+        if (use_parent_dedup) {
+            parent_dedup.reset(lod == TV_FOG_UNION_LOD_RES7 ? 512u : 2048u);
+        }
+
+        auto collect_bucket = [&](const SpatialBucket& b) {
+            const uint32_t end = b.offset + b.count;
+            for (uint32_t i = b.offset; i < end; ++i) {
+                const auto& cell = cells[i];
+                if (cell.lat_deg < q_min_lat || cell.lat_deg > q_max_lat ||
+                    !lon_in_query(cell.lon_deg)) {
+                    continue;
+                }
+                if (has_privacy && is_privacy_excluded(cell.lat_deg, cell.lon_deg)) {
+                    continue;
+                }
+                if (!use_parent_dedup) {
+                    active_points.push_back(GeoPt{cell.lat_deg, cell.lon_deg});
+                } else {
+                    uint64_t pid = (lod == TV_FOG_UNION_LOD_RES7)
+                        ? cell.res7_parent
+                        : cell.res8_parent;
+                    if (pid == 0u) {
+                        const double deg = (lod == TV_FOG_UNION_LOD_RES7) ? 0.012 : 0.0045;
+                        const auto gx = static_cast<int32_t>(std::floor(cell.lon_deg / deg));
+                        const auto gy = static_cast<int32_t>(std::floor(cell.lat_deg / deg));
+                        pid = static_cast<uint64_t>(pack_grid_key(gx, gy)) | (UINT64_C(1) << 62u);
+                    }
+                    parent_dedup.accumulate(pid, cell.lat_deg, cell.lon_deg);
+                }
+            }
+        };
+
+        const size_t bucket_span_x = full_lon
+            ? buckets.size() + 1u
+            : (eff_wraps_lon
+                   ? static_cast<size_t>((INT64_C(1500) - static_cast<int64_t>(min_bx)) +
+                                         (static_cast<int64_t>(max_bx) + INT64_C(1501)))
+                   : static_cast<size_t>(static_cast<int64_t>(max_bx) - static_cast<int64_t>(min_bx) + 1));
+        const size_t bucket_span_y =
+            static_cast<size_t>(static_cast<int64_t>(max_by) - static_cast<int64_t>(min_by) + 1);
+
+        if (full_lon || bucket_span_x * bucket_span_y > buckets.size()) {
+            for (const auto& b : buckets) {
+                int32_t bx = 0;
+                int32_t by = 0;
+                unpack_grid_key(b.bucket_key, bx, by);
+                if (by < min_by || by > max_by) {
+                    continue;
+                }
+                if (!full_lon) {
+                    const bool bx_ok = eff_wraps_lon
+                        ? (bx >= min_bx || bx <= max_bx)
+                        : (bx >= min_bx && bx <= max_bx);
+                    if (!bx_ok) {
+                        continue;
+                    }
+                }
+                collect_bucket(b);
+            }
+        } else {
+            auto query_bx_range = [&](int32_t bx_lo, int32_t bx_hi) {
+                for (int32_t bx = bx_lo; bx <= bx_hi; ++bx) {
+                    const int64_t k_lo = pack_bucket_key(bx, min_by);
+                    const int64_t k_hi = pack_bucket_key(bx, max_by);
+                    auto it = std::lower_bound(
+                        buckets.begin(),
+                        buckets.end(),
+                        k_lo,
+                        [](const SpatialBucket& b, int64_t key) {
+                            return b.bucket_key < key;
+                        }
+                    );
+                    while (it != buckets.end() && it->bucket_key <= k_hi) {
+                        collect_bucket(*it);
+                        ++it;
+                    }
+                }
+            };
+            if (eff_wraps_lon) {
+                const auto max_world_bx = static_cast<int32_t>(std::floor(180.0 / kBucketDegLon));
+                const auto min_world_bx = static_cast<int32_t>(std::floor(-180.0 / kBucketDegLon));
+                query_bx_range(min_bx, max_world_bx);
+                query_bx_range(min_world_bx, max_bx);
+            } else {
+                query_bx_range(min_bx, max_bx);
+            }
+        }
+
+        if (use_parent_dedup) {
+            active_points.reserve(parent_dedup.entries.size());
+            for (const auto& e : parent_dedup.entries) {
+                const double inv_c = 1.0 / static_cast<double>(e.count);
+                const double lat = clamp_lat(e.ref_lat + e.sum_dlat * inv_c);
+                const double lon = normalize_lon(e.ref_lon + e.sum_dlon * inv_c);
+                active_points.push_back(GeoPt{lat, lon});
+            }
+        }
+    }
 };
 
 extern "C" {
@@ -3265,6 +3410,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
     try {
         handle->cells.clear();
         handle->buckets.clear();
+        handle->has_exact_polygon_snapshot = false;
         if (count == 0u) {
             return TV_FOG_OK;
         }
@@ -3312,6 +3458,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
     } catch (...) {
         handle->cells.clear();
         handle->buckets.clear();
+        handle->has_exact_polygon_snapshot = false;
         return TV_FOG_ERR_OUT_OF_MEMORY;
     }
 }
@@ -3386,6 +3533,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
         handle->out_facet_segments.clear();
         handle->facets_geojson.clear();
         handle->last_emit_geojson = (query->emit_geojson != 0u);
+        handle->has_exact_polygon_snapshot = false;
         handle->active_points.clear();
 
         const ViewportCullBounds vp_cull{
@@ -3398,141 +3546,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
 
         if (!handle->buckets.empty()) {
             const double guard_m = kGuardBandMeters + params.radius_m * 1.5;
-            const double pad_lat = guard_m / kMetersPerDegLat;
-            const double max_abs_lat = std::min(
-                kMaxMercatorLat,
-                std::max(std::abs(query->min_lat), std::abs(query->max_lat))
-            );
-            const double cos_guard = std::max(0.05, std::cos(max_abs_lat * kDegToRad));
-            const double pad_lon = guard_m / (kMetersPerDegLat * cos_guard);
-
-            const double q_min_lat = clamp_lat(query->min_lat - pad_lat);
-            const double q_max_lat = clamp_lat(query->max_lat + pad_lat);
-            const bool wraps_lon = (query->min_lon > query->max_lon);
-            const double lon_span = wraps_lon
-                ? (180.0 - query->min_lon) + (query->max_lon + 180.0)
-                : (query->max_lon - query->min_lon);
-            const bool full_lon = (lon_span + 2.0 * pad_lon) >= 359.5;
-            const double q_min_lon = full_lon ? -180.0 : normalize_lon(query->min_lon - pad_lon);
-            const double q_max_lon = full_lon ? 180.0 : normalize_lon(query->max_lon + pad_lon);
-            const bool eff_wraps_lon = !full_lon && (q_min_lon > q_max_lon);
-
-            auto lon_in_query = [full_lon, eff_wraps_lon, q_min_lon, q_max_lon](double lon) noexcept -> bool {
-                if (full_lon) {
-                    return true;
-                }
-                if (eff_wraps_lon) {
-                    return lon >= q_min_lon || lon <= q_max_lon;
-                }
-                return lon >= q_min_lon && lon <= q_max_lon;
-            };
-
-            const auto min_by = static_cast<int32_t>(std::floor(q_min_lat / kBucketDegLat));
-            const auto max_by = static_cast<int32_t>(std::floor(q_max_lat / kBucketDegLat));
-            const auto min_bx = static_cast<int32_t>(std::floor(q_min_lon / kBucketDegLon));
-            const auto max_bx = static_cast<int32_t>(std::floor(q_max_lon / kBucketDegLon));
-            const bool has_privacy = !handle->privacy_circles.empty();
-
-            const bool use_parent_dedup = (lod == TV_FOG_UNION_LOD_RES7 || lod == TV_FOG_UNION_LOD_RES8);
-            if (use_parent_dedup) {
-                handle->parent_dedup.reset(lod == TV_FOG_UNION_LOD_RES7 ? 512u : 2048u);
-            }
-
-            auto collect_bucket = [&](const SpatialBucket& b) {
-                const uint32_t end = b.offset + b.count;
-                for (uint32_t i = b.offset; i < end; ++i) {
-                    const auto& cell = handle->cells[i];
-                    if (cell.lat_deg < q_min_lat || cell.lat_deg > q_max_lat ||
-                        !lon_in_query(cell.lon_deg)) {
-                        continue;
-                    }
-                    if (has_privacy && handle->is_privacy_excluded(cell.lat_deg, cell.lon_deg)) {
-                        continue;
-                    }
-                    if (!use_parent_dedup) {
-                        handle->active_points.push_back(GeoPt{cell.lat_deg, cell.lon_deg});
-                    } else {
-                        uint64_t pid = (lod == TV_FOG_UNION_LOD_RES7)
-                            ? cell.res7_parent
-                            : cell.res8_parent;
-                        if (pid == 0u) {
-                            // Synthetic inputs without H3 parent IDs fall back to metric spatial bucket.
-                            const double deg = (lod == TV_FOG_UNION_LOD_RES7) ? 0.012 : 0.0045;
-                            const auto gx = static_cast<int32_t>(std::floor(cell.lon_deg / deg));
-                            const auto gy = static_cast<int32_t>(std::floor(cell.lat_deg / deg));
-                            pid = static_cast<uint64_t>(pack_grid_key(gx, gy)) | (UINT64_C(1) << 62u);
-                        }
-                        handle->parent_dedup.accumulate(pid, cell.lat_deg, cell.lon_deg);
-                    }
-                }
-            };
-
-            const size_t bucket_span_x = full_lon
-                ? handle->buckets.size() + 1u
-                : (eff_wraps_lon
-                       ? static_cast<size_t>((INT64_C(1500) - static_cast<int64_t>(min_bx)) +
-                                             (static_cast<int64_t>(max_bx) + INT64_C(1501)))
-                       : static_cast<size_t>(static_cast<int64_t>(max_bx) - static_cast<int64_t>(min_bx) + 1));
-            const size_t bucket_span_y =
-                static_cast<size_t>(static_cast<int64_t>(max_by) - static_cast<int64_t>(min_by) + 1);
-
-            if (full_lon || bucket_span_x * bucket_span_y > handle->buckets.size()) {
-                for (const auto& b : handle->buckets) {
-                    int32_t bx = 0;
-                    int32_t by = 0;
-                    unpack_grid_key(b.bucket_key, bx, by);
-                    if (by < min_by || by > max_by) {
-                        continue;
-                    }
-                    if (!full_lon) {
-                        const bool bx_ok = eff_wraps_lon
-                            ? (bx >= min_bx || bx <= max_bx)
-                            : (bx >= min_bx && bx <= max_bx);
-                        if (!bx_ok) {
-                            continue;
-                        }
-                    }
-                    collect_bucket(b);
-                }
-            } else {
-                auto query_bx_range = [&](int32_t bx_lo, int32_t bx_hi) {
-                    for (int32_t bx = bx_lo; bx <= bx_hi; ++bx) {
-                        const int64_t k_lo = pack_bucket_key(bx, min_by);
-                        const int64_t k_hi = pack_bucket_key(bx, max_by);
-                        auto it = std::lower_bound(
-                            handle->buckets.begin(),
-                            handle->buckets.end(),
-                            k_lo,
-                            [](const SpatialBucket& b, int64_t key) {
-                                return b.bucket_key < key;
-                            }
-                        );
-                        while (it != handle->buckets.end() && it->bucket_key <= k_hi) {
-                            collect_bucket(*it);
-                            ++it;
-                        }
-                    }
-                };
-                if (eff_wraps_lon) {
-                    const auto max_world_bx = static_cast<int32_t>(std::floor(180.0 / kBucketDegLon));
-                    const auto min_world_bx = static_cast<int32_t>(std::floor(-180.0 / kBucketDegLon));
-                    query_bx_range(min_bx, max_world_bx);
-                    query_bx_range(min_world_bx, max_bx);
-                } else {
-                    query_bx_range(min_bx, max_bx);
-                }
-            }
-
-            if (use_parent_dedup) {
-                handle->active_points.reserve(handle->parent_dedup.entries.size());
-                for (const auto& e : handle->parent_dedup.entries) {
-                    const double inv_c = 1.0 / static_cast<double>(e.count);
-                    const double lat = clamp_lat(e.ref_lat + e.sum_dlat * inv_c);
-                    const double lon = normalize_lon(e.ref_lon + e.sum_dlon * inv_c);
-                    handle->active_points.push_back(GeoPt{lat, lon});
-                }
-            }
-
+            handle->collect_active_points_for_query(*query, lod, guard_m);
             if (!handle->active_points.empty()) {
                 handle->cluster_and_extract(params, lod, vp_cull);
             }
@@ -3682,6 +3696,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
         handle->out_facet_segments.clear();
         handle->facets_geojson.clear();
         handle->last_emit_geojson = true;
+        handle->has_exact_polygon_snapshot = true;
 
         if (cell_count > 0u) {
             const size_t approx_edges = static_cast<size_t>(cell_count) * 6u + 32u;
@@ -3919,6 +3934,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
         handle->macro_geojson.clear();
         handle->upper_geojson.clear();
         handle->last_emit_geojson = (base.emit_geojson != 0u);
+        handle->has_exact_polygon_snapshot = false;
         handle->active_points.clear();
 
         const ViewportCullBounds vp_cull{
@@ -3931,140 +3947,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
 
         if (!handle->buckets.empty()) {
             const double guard_m = kGuardBandMeters + (params.radius_m + b2_m) * 1.5;
-            const double pad_lat = guard_m / kMetersPerDegLat;
-            const double max_abs_lat = std::min(
-                kMaxMercatorLat,
-                std::max(std::abs(base.min_lat), std::abs(base.max_lat))
-            );
-            const double cos_guard = std::max(0.05, std::cos(max_abs_lat * kDegToRad));
-            const double pad_lon = guard_m / (kMetersPerDegLat * cos_guard);
-
-            const double q_min_lat = clamp_lat(base.min_lat - pad_lat);
-            const double q_max_lat = clamp_lat(base.max_lat + pad_lat);
-            const bool wraps_lon = (base.min_lon > base.max_lon);
-            const double lon_span = wraps_lon
-                ? (180.0 - base.min_lon) + (base.max_lon + 180.0)
-                : (base.max_lon - base.min_lon);
-            const bool full_lon = (lon_span + 2.0 * pad_lon) >= 359.5;
-            const double q_min_lon = full_lon ? -180.0 : normalize_lon(base.min_lon - pad_lon);
-            const double q_max_lon = full_lon ? 180.0 : normalize_lon(base.max_lon + pad_lon);
-            const bool eff_wraps_lon = !full_lon && (q_min_lon > q_max_lon);
-
-            auto lon_in_query = [full_lon, eff_wraps_lon, q_min_lon, q_max_lon](double lon) noexcept -> bool {
-                if (full_lon) {
-                    return true;
-                }
-                if (eff_wraps_lon) {
-                    return lon >= q_min_lon || lon <= q_max_lon;
-                }
-                return lon >= q_min_lon && lon <= q_max_lon;
-            };
-
-            const auto min_by = static_cast<int32_t>(std::floor(q_min_lat / kBucketDegLat));
-            const auto max_by = static_cast<int32_t>(std::floor(q_max_lat / kBucketDegLat));
-            const auto min_bx = static_cast<int32_t>(std::floor(q_min_lon / kBucketDegLon));
-            const auto max_bx = static_cast<int32_t>(std::floor(q_max_lon / kBucketDegLon));
-            const bool has_privacy = !handle->privacy_circles.empty();
-
-            const bool use_parent_dedup = (lod == TV_FOG_UNION_LOD_RES7 || lod == TV_FOG_UNION_LOD_RES8);
-            if (use_parent_dedup) {
-                handle->parent_dedup.reset(lod == TV_FOG_UNION_LOD_RES7 ? 512u : 2048u);
-            }
-
-            auto collect_bucket = [&](const SpatialBucket& b) {
-                const uint32_t end = b.offset + b.count;
-                for (uint32_t i = b.offset; i < end; ++i) {
-                    const auto& cell = handle->cells[i];
-                    if (cell.lat_deg < q_min_lat || cell.lat_deg > q_max_lat ||
-                        !lon_in_query(cell.lon_deg)) {
-                        continue;
-                    }
-                    if (has_privacy && handle->is_privacy_excluded(cell.lat_deg, cell.lon_deg)) {
-                        continue;
-                    }
-                    if (!use_parent_dedup) {
-                        handle->active_points.push_back(GeoPt{cell.lat_deg, cell.lon_deg});
-                    } else {
-                        uint64_t pid = (lod == TV_FOG_UNION_LOD_RES7)
-                            ? cell.res7_parent
-                            : cell.res8_parent;
-                        if (pid == 0u) {
-                            const double deg = (lod == TV_FOG_UNION_LOD_RES7) ? 0.012 : 0.0045;
-                            const auto gx = static_cast<int32_t>(std::floor(cell.lon_deg / deg));
-                            const auto gy = static_cast<int32_t>(std::floor(cell.lat_deg / deg));
-                            pid = static_cast<uint64_t>(pack_grid_key(gx, gy)) | (UINT64_C(1) << 62u);
-                        }
-                        handle->parent_dedup.accumulate(pid, cell.lat_deg, cell.lon_deg);
-                    }
-                }
-            };
-
-            const size_t bucket_span_x = full_lon
-                ? handle->buckets.size() + 1u
-                : (eff_wraps_lon
-                       ? static_cast<size_t>((INT64_C(1500) - static_cast<int64_t>(min_bx)) +
-                                             (static_cast<int64_t>(max_bx) + INT64_C(1501)))
-                       : static_cast<size_t>(static_cast<int64_t>(max_bx) - static_cast<int64_t>(min_bx) + 1));
-            const size_t bucket_span_y =
-                static_cast<size_t>(static_cast<int64_t>(max_by) - static_cast<int64_t>(min_by) + 1);
-
-            if (full_lon || bucket_span_x * bucket_span_y > handle->buckets.size()) {
-                for (const auto& b : handle->buckets) {
-                    int32_t bx = 0;
-                    int32_t by = 0;
-                    unpack_grid_key(b.bucket_key, bx, by);
-                    if (by < min_by || by > max_by) {
-                        continue;
-                    }
-                    if (!full_lon) {
-                        const bool bx_ok = eff_wraps_lon
-                            ? (bx >= min_bx || bx <= max_bx)
-                            : (bx >= min_bx && bx <= max_bx);
-                        if (!bx_ok) {
-                            continue;
-                        }
-                    }
-                    collect_bucket(b);
-                }
-            } else {
-                auto query_bx_range = [&](int32_t bx_lo, int32_t bx_hi) {
-                    for (int32_t bx = bx_lo; bx <= bx_hi; ++bx) {
-                        const int64_t k_lo = pack_bucket_key(bx, min_by);
-                        const int64_t k_hi = pack_bucket_key(bx, max_by);
-                        auto it = std::lower_bound(
-                            handle->buckets.begin(),
-                            handle->buckets.end(),
-                            k_lo,
-                            [](const SpatialBucket& b, int64_t key) {
-                                return b.bucket_key < key;
-                            }
-                        );
-                        while (it != handle->buckets.end() && it->bucket_key <= k_hi) {
-                            collect_bucket(*it);
-                            ++it;
-                        }
-                    }
-                };
-                if (eff_wraps_lon) {
-                    const auto max_world_bx = static_cast<int32_t>(std::floor(180.0 / kBucketDegLon));
-                    const auto min_world_bx = static_cast<int32_t>(std::floor(-180.0 / kBucketDegLon));
-                    query_bx_range(min_bx, max_world_bx);
-                    query_bx_range(min_world_bx, max_bx);
-                } else {
-                    query_bx_range(min_bx, max_bx);
-                }
-            }
-
-            if (use_parent_dedup) {
-                handle->active_points.reserve(handle->parent_dedup.entries.size());
-                for (const auto& e : handle->parent_dedup.entries) {
-                    const double inv_c = 1.0 / static_cast<double>(e.count);
-                    const double lat = clamp_lat(e.ref_lat + e.sum_dlat * inv_c);
-                    const double lon = normalize_lon(e.ref_lon + e.sum_dlon * inv_c);
-                    handle->active_points.push_back(GeoPt{lat, lon});
-                }
-            }
-
+            handle->collect_active_points_for_query(base, lod, guard_m);
             if (!handle->active_points.empty()) {
                 handle->cluster_and_extract_amphitheater(params, lod, vp_cull, b1_m, b2_m);
             }
@@ -4128,3 +4011,111 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
 }
 
 } // extern "C"
+
+namespace traverse::fog::detail {
+
+bool union_is_privacy_excluded(
+    const tv_fog_union_t* handle,
+    double lat_deg,
+    double lon_deg
+) noexcept {
+    if (handle == nullptr || !std::isfinite(lat_deg) || !std::isfinite(lon_deg)) {
+        return false;
+    }
+    return handle->is_privacy_excluded(clamp_lat(lat_deg), normalize_lon(lon_deg));
+}
+
+tv_fog_status_t union_build_sharp_rings_for_sdf(
+    tv_fog_union_t* handle,
+    const tv_fog_union_query_t* query,
+    double extra_guard_meters,
+    tv_fog_union_view_t* out_view
+) noexcept {
+    if (handle == nullptr || query == nullptr || out_view == nullptr) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+    *out_view = tv_fog_union_view_t{};
+
+    if (!std::isfinite(query->min_lat) || !std::isfinite(query->max_lat) ||
+        !std::isfinite(query->min_lon) || !std::isfinite(query->max_lon) ||
+        !std::isfinite(query->zoom) ||
+        query->min_lat < -90.0 || query->max_lat > 90.0 ||
+        query->min_lat > query->max_lat ||
+        query->min_lon < -180.0 || query->min_lon > 180.0 ||
+        query->max_lon < -180.0 || query->max_lon > 180.0 ||
+        query->zoom < 0.0 || query->zoom > 24.0 ||
+        query->lod_override > TV_FOG_UNION_LOD_RES10) {
+        return TV_FOG_ERR_INVALID_ARG;
+    }
+
+    if (handle->buckets.empty() && handle->has_exact_polygon_snapshot) {
+        const uint32_t lod = handle->resolve_lod(query->zoom, query->lod_override);
+        out_view->coords_lat_lon =
+            handle->out_coords_lat_lon.empty() ? nullptr : handle->out_coords_lat_lon.data();
+        out_view->total_coord_pairs =
+            static_cast<uint32_t>(handle->out_coords_lat_lon.size() / 2u);
+        out_view->ring_start_indices =
+            handle->out_ring_starts.empty() ? nullptr : handle->out_ring_starts.data();
+        out_view->ring_point_counts =
+            handle->out_ring_counts.empty() ? nullptr : handle->out_ring_counts.data();
+        out_view->ring_kinds =
+            handle->out_ring_kinds.empty() ? nullptr : handle->out_ring_kinds.data();
+        out_view->ring_count = static_cast<uint32_t>(handle->out_ring_starts.size());
+        out_view->resolved_lod = lod;
+        return TV_FOG_OK;
+    }
+
+    try {
+        const auto t0 = std::chrono::steady_clock::now();
+        const uint32_t lod = handle->resolve_lod(query->zoom, query->lod_override);
+        const LodParams params = lod_params_for(lod);
+
+        handle->out_coords_lat_lon.clear();
+        handle->out_ring_starts.clear();
+        handle->out_ring_counts.clear();
+        handle->out_ring_kinds.clear();
+        handle->out_facet_segments.clear();
+        handle->facets_geojson.clear();
+        handle->last_emit_geojson = false;
+        handle->active_points.clear();
+
+        if (!handle->buckets.empty()) {
+            const double safe_extra = (std::isfinite(extra_guard_meters) && extra_guard_meters > 0.0)
+                ? std::min(extra_guard_meters, 50000.0)
+                : 0.0;
+            const double guard_m = std::max(kGuardBandMeters, safe_extra) + params.radius_m * 2.0;
+            handle->collect_active_points_for_query(*query, lod, guard_m);
+
+            if (!handle->active_points.empty()) {
+                // INVARIANT: Always extract exact 120-deg sharp-hex M_0 rings (CHAIKIN = 0) and skip facets.
+                const uint32_t prev_style = handle->style;
+                const ViewportCullBounds empty_facet_vp{91.0, -91.0, 0.0, 0.0, false};
+                handle->style = static_cast<uint32_t>(TV_FOG_UNION_STYLE_SHARP_HEX);
+                handle->cluster_and_extract(params, lod, empty_facet_vp);
+                handle->style = prev_style;
+            }
+        }
+
+        const auto t1 = std::chrono::steady_clock::now();
+        out_view->coords_lat_lon =
+            handle->out_coords_lat_lon.empty() ? nullptr : handle->out_coords_lat_lon.data();
+        out_view->total_coord_pairs =
+            static_cast<uint32_t>(handle->out_coords_lat_lon.size() / 2u);
+        out_view->ring_start_indices =
+            handle->out_ring_starts.empty() ? nullptr : handle->out_ring_starts.data();
+        out_view->ring_point_counts =
+            handle->out_ring_counts.empty() ? nullptr : handle->out_ring_counts.data();
+        out_view->ring_kinds =
+            handle->out_ring_kinds.empty() ? nullptr : handle->out_ring_kinds.data();
+        out_view->ring_count = static_cast<uint32_t>(handle->out_ring_starts.size());
+        out_view->resolved_lod = lod;
+        out_view->build_time_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
+        );
+        return TV_FOG_OK;
+    } catch (...) {
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
+
+} // namespace traverse::fog::detail
