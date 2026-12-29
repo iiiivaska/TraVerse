@@ -93,9 +93,11 @@ import kotlin.math.sinh
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1172,9 +1174,11 @@ class WorldMultiPackAndroidPr4Test {
         val native: NativeWorldTileRouterBridge,
     ) : NativeWorldTileRouterBridge by native {
         var reject = false
+        var fatal: Error? = null
         var reads = 0
 
         override fun setPacks(handle: Long, packs: List<NativeWorldPackEntry>): NativeWorldSetPacksResult {
+            fatal?.let { throw it }
             if (!reject) return native.setPacks(handle, packs)
             reject = false
             return native.setPacks(handle, packs + packs.first())
@@ -1213,7 +1217,11 @@ class WorldMultiPackAndroidPr4Test {
     @Test
     fun nativePackLimitCannotRestoreARevokedPath() = verifyFailedWithdrawal(overflow = true)
 
-    private fun verifyFailedWithdrawal(overflow: Boolean) {
+    @Test
+    fun allocationErrorDuringWithdrawalPropagatesWithoutReopeningRejectedTiles() =
+        verifyFailedWithdrawal(overflow = false, fatal = OutOfMemoryError("Synthetic JNI failure"))
+
+    private fun verifyFailedWithdrawal(overflow: Boolean, fatal: Error? = null) {
         val temp = Files.createTempDirectory("withdrawal").toFile()
         try {
             val root = File(temp, "packs")
@@ -1230,16 +1238,26 @@ class WorldMultiPackAndroidPr4Test {
                 assertNull(WorldPackPathCanonicalizer.canonicalizeBasemapPmtiles(root, "west"))
                 if (overflow) {
                     repeat(NativeWorldTileRouterBridge.MAX_PACK_COUNT) { writeWorldFixture(root, "other-$it", 623, 44) }
+                } else if (fatal != null) {
+                    bridge.fatal = fatal
                 } else {
                     bridge.reject = true
                 }
-                val rejected = coordinator.refreshFromDisk()
+                val rejected = if (fatal == null) {
+                    coordinator.refreshFromDisk()
+                } else {
+                    assertSame(fatal, assertFailsWith<Error> { coordinator.refreshFromDisk() })
+                    bridge.fatal = null
+                    coordinator.state.value
+                }
+                assertEquals(0L, rejected.generation)
                 assertNull(coordinator.getTile(10, 618, 320).bytes)
                 TraVerseWorldTileCallFactory.shared.newCall(request).execute().use { assertEquals(204, it.code) }
                 assertEquals(0, bridge.reads)
                 assertTrue(rejected.mountedPacks.isEmpty())
                 if (overflow) root.listFiles()!!.filter { it.name.startsWith("other-") }.forEach { it.deleteRecursively() }
                 val recovered = coordinator.refreshFromDisk()
+                assertEquals(2L, recovered.generation)
                 assertEquals(listOf("east"), recovered.mountedPacks.map { it.packId })
                 assertNull(coordinator.getTile(10, 618, 320).bytes)
                 assertContentEquals(encodeSingleLayerMvt("test", 22), coordinator.getTile(10, 623, 320).bytes)

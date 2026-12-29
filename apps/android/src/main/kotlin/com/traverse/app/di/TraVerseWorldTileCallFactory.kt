@@ -2,7 +2,6 @@ package com.traverse.app.di
 
 import android.content.Context
 import com.traverse.adapters.nativebridge.NativeWorldPackEntry
-import com.traverse.adapters.nativebridge.NativeWorldSetPacksResult
 import com.traverse.adapters.nativebridge.NativeWorldTileResult
 import com.traverse.adapters.nativebridge.NativeWorldTileRouter
 import com.traverse.adapters.nativebridge.NativeWorldTileRouterBridge
@@ -125,7 +124,10 @@ class WorldTileRouterCoordinator(
         }.getOrNull()
     }
 
-    private val _state = MutableStateFlow(WorldMountedPacksSnapshot())
+    private val inactive = WorldMountedPacksSnapshot()
+    private val notFound = NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
+    private var readsEnabled = false
+    private val _state = MutableStateFlow(inactive)
     val state: StateFlow<WorldMountedPacksSnapshot> = _state.asStateFlow()
 
     init {
@@ -137,8 +139,8 @@ class WorldTileRouterCoordinator(
 
     fun getTile(z: Int, x: Int, y: Int): NativeWorldTileResult = lock.read {
         val active = router
-        if (closed.get() || active == null || active.isClosed || _state.value.mountedPacks.isEmpty()) {
-            NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
+        if (!readsEnabled || closed.get() || active == null || active.isClosed) {
+            notFound
         } else {
             active.getTile(z, x, y)
         }
@@ -147,6 +149,8 @@ class WorldTileRouterCoordinator(
     fun refreshFromDisk(force: Boolean = false): WorldMountedPacksSnapshot {
         lock.write {
             if (closed.get()) return _state.value
+            // Revalidation may abort before JNI. Never let a reader lazily open an unchecked path.
+            readsEnabled = false
             val catalogById = catalogProvider()?.packs?.associateBy { it.packId }.orEmpty()
             val discoveredDirs = regionPacksRoot.listFiles()
                 ?.filter { it.isDirectory && RegionPackPathValidator.isValidPackId(it.name) }
@@ -209,8 +213,17 @@ class WorldTileRouterCoordinator(
 
             val signature = candidates.map { it.signaturePart }
             if (!force && signature == lastSignature) {
+                readsEnabled = _state.value.mountedPacks.isNotEmpty()
                 return _state.value
             }
+
+            lastSignature = null
+            val withdrawn = _state.value.mountedPacks.any { previous ->
+                candidates.none { it.canonicalPmtiles == previous.canonicalPmtilesFile }
+            }
+            // Revoke before the fallible swap: even an allocation failure must propagate without cleanup.
+            if (withdrawn) _state.value = inactive
+            readsEnabled = _state.value.mountedPacks.isNotEmpty()
 
             val mounted = ArrayList<MountedWorldPack>(candidates.size)
             val nativeEntries = ArrayList<NativeWorldPackEntry>(candidates.size)
@@ -248,25 +261,13 @@ class WorldTileRouterCoordinator(
             }
 
             val nextGeneration: Long = if (router != null && !router.isClosed) {
-                // A failed native swap can lazily reopen revoked paths from its previous snapshot.
-                val withdrawn = _state.value.mountedPacks.any { previous ->
-                    candidates.none { it.canonicalPmtiles == previous.canonicalPmtilesFile }
-                }
-                val res: NativeWorldSetPacksResult = try {
-                    router.setPacks(nativeEntries)
-                } catch (failure: Exception) {
-                    lastSignature = null
-                    if (withdrawn) _state.value = WorldMountedPacksSnapshot()
-                    throw failure
-                }
+                val res = router.setPacks(nativeEntries)
                 if (res.status == TvWorldTileStatus.OK && res.generation > 0L) {
                     if (bindGlobalCallFactory) {
                         TraVerseWorldTileCallFactory.bindActiveRouter(this)
                     }
                     res.generation
                 } else {
-                    lastSignature = null
-                    if (withdrawn) _state.value = WorldMountedPacksSnapshot()
                     onDiagnostic?.invoke("world-tile-router: setPacks status=${res.status}")
                     return _state.value
                 }
@@ -274,12 +275,13 @@ class WorldTileRouterCoordinator(
                 syntheticGeneration.incrementAndGet()
             }
 
-            lastSignature = signature
             val snapshot = WorldMountedPacksSnapshot(
                 generation = nextGeneration.coerceAtLeast(1L),
                 mountedPacks = mounted,
             )
             _state.value = snapshot
+            lastSignature = signature
+            readsEnabled = mounted.isNotEmpty()
             return snapshot
         }
     }
