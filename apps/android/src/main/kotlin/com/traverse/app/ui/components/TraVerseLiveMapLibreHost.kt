@@ -62,6 +62,7 @@ import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.di.TraVerseWorldMapLibreBootstrap
 import com.traverse.app.di.TraVerseWorldTileCallFactory
+import com.traverse.app.di.WorldPackPathCanonicalizer
 import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.CompassHeadingSample
 import com.traverse.designsystem.components.TvHapticCue
@@ -282,6 +283,13 @@ enum class MapCameraCycleStage {
     OVERVIEW_2D,
 }
 
+// Identity distinguishes repeated requests for the same place and protects against late acknowledgements.
+internal sealed class MapCameraCommand {
+    class FlyTo(val coordinate: GeoCoordinate) : MapCameraCommand()
+    class FitBounds(val bbox: RegionBBox) : MapCameraCommand()
+    class Recenter : MapCameraCommand()
+}
+
 internal class LiveMapHost(
     val graph: TraVerseAppGraph,
     val preview: Boolean,
@@ -303,14 +311,12 @@ internal class LiveMapHost(
     private val _cameraCycleStage = MutableStateFlow(MapCameraCycleStage.CENTER_2D)
     val cameraCycleStage: StateFlow<MapCameraCycleStage> = _cameraCycleStage.asStateFlow()
 
-    private val _recenterTrigger = MutableStateFlow(0L)
-    val recenterTrigger: StateFlow<Long> = _recenterTrigger.asStateFlow()
+    private val _pendingCameraCommand = MutableStateFlow<MapCameraCommand?>(null)
+    val pendingCameraCommand = _pendingCameraCommand.asStateFlow()
 
-    private val _flyToTarget = MutableStateFlow<Pair<Long, GeoCoordinate>?>(null)
-    val flyToTarget: StateFlow<Pair<Long, GeoCoordinate>?> = _flyToTarget.asStateFlow()
-
-    private val _flyToBounds = MutableStateFlow<Pair<Long, RegionBBox>?>(null)
-    val flyToBounds: StateFlow<Pair<Long, RegionBBox>?> = _flyToBounds.asStateFlow()
+    fun acknowledgeCameraCommand(command: MapCameraCommand) {
+        _pendingCameraCommand.compareAndSet(command, null)
+    }
 
     private val _hasLocationPermission = MutableStateFlow(false)
     val hasLocationPermission: StateFlow<Boolean> = _hasLocationPermission.asStateFlow()
@@ -344,7 +350,7 @@ internal class LiveMapHost(
     }
 
     fun requestRecenter() {
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        _pendingCameraCommand.value = MapCameraCommand.Recenter()
     }
 
     fun requestFlyTo(
@@ -358,8 +364,7 @@ internal class LiveMapHost(
                 isActiveRideRecording = false,
             )
         }
-        val nextSeq = (_flyToTarget.value?.first ?: 0L) + 1L
-        _flyToTarget.value = nextSeq to coordinate
+        _pendingCameraCommand.value = MapCameraCommand.FlyTo(coordinate)
     }
 
     fun requestFlyToBounds(
@@ -373,8 +378,7 @@ internal class LiveMapHost(
                 isActiveRideRecording = false,
             )
         }
-        val nextSeq = (_flyToBounds.value?.first ?: 0L) + 1L
-        _flyToBounds.value = nextSeq to bbox
+        _pendingCameraCommand.value = MapCameraCommand.FitBounds(bbox)
     }
 
     // 3-state camera cycle (B8): Центр (2D) -> 3D-курс (50°) -> 2D-обзор -> Центр
@@ -402,7 +406,7 @@ internal class LiveMapHost(
             }
         }
         _cameraSnapshot.value = next
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        requestRecenter()
         return next
     }
 
@@ -427,7 +431,7 @@ internal class LiveMapHost(
             }
         }
         _cameraSnapshot.value = next
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        requestRecenter()
         return next
     }
 
@@ -464,7 +468,7 @@ internal class LiveMapHost(
             cameraEngine.onManualRecenterInHud(nowMs, isActiveRideRecording = true)
         }
         _cameraSnapshot.value = next
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        requestRecenter()
         return next
     }
 
@@ -557,17 +561,11 @@ internal class LiveMapHost(
     fun resolveInstalledPackDir(state: RegionPackDownloadUiState): File? {
         val focusedId = graph.atlasMapViewModel.uiState.value.focusedRegionPackId
         val mounted = graph.worldMountedPacks.value.mountedPacks
-        if (focusedId != null) {
-            mounted.firstOrNull { it.packId == focusedId }?.canonicalPackDir?.let { return it }
-        }
-        mounted.firstOrNull()?.canonicalPackDir?.let { return it }
-        if (state is RegionPackDownloadUiState.Installed) {
-            if (File(state.packDir, "basemap.pmtiles").isFile) {
-                return state.packDir
-            }
-        }
-        val fallback = graph.regionPackDirectory
-        return if (File(fallback, "basemap.pmtiles").isFile) fallback else null
+        val packId = mounted.firstOrNull { it.packId == focusedId }?.packId
+            ?: mounted.firstOrNull()?.packId
+            ?: (state as? RegionPackDownloadUiState.Installed)?.packDir?.name
+            ?: graph.localPreferences.activeRegionPackId
+        return WorldPackPathCanonicalizer.canonicalizeBasemapPmtiles(graph.regionPacksRoot, packId)?.parentFile
     }
 
     fun resolvePackBBox(state: RegionPackDownloadUiState): RegionPackCatalogBBox? {
@@ -645,19 +643,7 @@ internal fun offlineWorldStyle(
     theme: TvTheme,
     relief: Boolean,
     initialPitchDeg: Double = 0.0,
-    fallbackRegionalTiles: File? = null,
-    fallbackPackBBox: RegionPackCatalogBBox? = null,
 ): String {
-    if (installedPackBBoxes.isEmpty() && fallbackRegionalTiles != null) {
-        return offlineStyle(
-            overviewTiles = overviewTiles,
-            regionalTiles = fallbackRegionalTiles,
-            regionalPackBBox = fallbackPackBBox,
-            theme = theme,
-            relief = relief,
-            initialPitchDeg = initialPitchDeg,
-        )
-    }
     return offlineStyleInternal(
         overviewTiles = overviewTiles,
         regionalTiles = null,
@@ -1647,9 +1633,6 @@ internal fun TraVerseLiveMapLibreHost(
         TraVerseWorldMapLibreBootstrap.install(context)
         true
     }
-    val tilesFile = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
-    }
     var overviewTilesFile by remember(context) {
         mutableStateOf(
             OverviewBasemapExtractor.destinationFile(context.noBackupFilesDir)
@@ -1666,9 +1649,7 @@ internal fun TraVerseLiveMapLibreHost(
     }
     val downloadState by host.downloadState.collectAsStateWithLifecycle()
     val hasLocationPermission by host.hasLocationPermission.collectAsStateWithLifecycle()
-    val recenterTrigger by host.recenterTrigger.collectAsStateWithLifecycle()
-    val flyToTarget by host.flyToTarget.collectAsStateWithLifecycle()
-    val flyToBounds by host.flyToBounds.collectAsStateWithLifecycle()
+    val cameraCommand by host.pendingCameraCommand.collectAsStateWithLifecycle()
     val cameraSnapshot by host.cameraSnapshot.collectAsStateWithLifecycle()
     val cameraCycleStage by host.cameraCycleStage.collectAsStateWithLifecycle()
     val layerVisibility by host.layerVisibility.collectAsStateWithLifecycle()
@@ -1700,7 +1681,7 @@ internal fun TraVerseLiveMapLibreHost(
     val packBBox = remember(host, downloadState, installedPackDir, atlas.installedPackBBoxes) {
         if (atlas.installedPackBBoxes.isNotEmpty()) {
             null
-        } else if (tilesFile != null) {
+        } else if (installedPackDir != null) {
             host.resolvePackBBox(downloadState)
         } else {
             null
@@ -1925,7 +1906,7 @@ internal fun TraVerseLiveMapLibreHost(
                 lastKnownUserLocation = null,
                 installedPackBBox = worldSnapshot.bboxes.firstOrNull() ?: packBBox,
             )
-            val hasRegionalPacks = worldSnapshot.mountedPacks.isNotEmpty() || tilesFile != null
+            val hasRegionalPacks = worldSnapshot.mountedPacks.isNotEmpty()
             val initialZoom = if (hasRegionalPacks) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else 4.5
             // INVARIANT: Cartography 3.5 decouples Relief toggle from forced camera tilt so relief works cleanly in both 2D (0°) and 3D (50°).
             val resolvedTilt = when {
@@ -1962,9 +1943,8 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
 
-    val fallbackSingleTiles = tilesFile?.takeIf { worldSnapshot.mountedPacks.isEmpty() }
     // INVARIANT: Reload style ONLY when theme, overview extract, or mounted pack generation changes — zero reloads on pan/zoom or DEM toggle.
-    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, fallbackSingleTiles) {
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation) {
         val active = map ?: return@LaunchedEffect
         style = null
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
@@ -1978,8 +1958,6 @@ internal fun TraVerseLiveMapLibreHost(
             theme = theme,
             relief = false,
             initialPitchDeg = initialPitch,
-            fallbackRegionalTiles = fallbackSingleTiles,
-            fallbackPackBBox = packBBox,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),
@@ -2115,36 +2093,6 @@ internal fun TraVerseLiveMapLibreHost(
         active.setPadding(0, 0, 0, effectiveBottomMapPaddingPx)
     }
 
-    LaunchedEffect(map, style, flyToBounds) {
-        val targetBox = flyToBounds?.second ?: return@LaunchedEffect
-        val active = map ?: return@LaunchedEffect
-        if (style == null) return@LaunchedEffect
-        val paddingPx = with(density) { (theme.metrics.touchMin + theme.metrics.spacingXs).roundToPx() }
-        val latSpan = (targetBox.maxLat - targetBox.minLat).coerceAtLeast(1e-4)
-        val lonSpan = (targetBox.maxLon - targetBox.minLon).coerceAtLeast(1e-4)
-        val bounds = LatLngBounds.from(
-            targetBox.minLat + latSpan,
-            targetBox.minLon + lonSpan,
-            targetBox.minLat,
-            targetBox.minLon,
-        )
-        val update = CameraUpdateFactory.newLatLngBounds(
-            bounds,
-            paddingPx,
-            paddingPx,
-            paddingPx,
-            maxOf(paddingPx, bottomMapPaddingPx + paddingPx / 2),
-        )
-        runCatching {
-            if (cameraSnapshot.animateCamera) active.animateCamera(update, 540) else active.moveCamera(update)
-        }.onFailure {
-            val center = targetBox.center
-            active.moveCamera(
-                CameraUpdateFactory.newLatLngZoom(LatLng(center.latDeg, center.lonDeg), 11.2),
-            )
-        }
-    }
-
     LaunchedEffect(map, style, hasLocationPermission) {
         val active = map ?: return@LaunchedEffect
         val loaded = style ?: return@LaunchedEffect
@@ -2164,56 +2112,86 @@ internal fun TraVerseLiveMapLibreHost(
         )
     }
 
-    LaunchedEffect(map, style, recenterTrigger, backdrop) {
-        if (recenterTrigger <= 0L) return@LaunchedEffect
-        if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
+    LaunchedEffect(map, style, cameraCommand, backdrop) {
+        val command = cameraCommand ?: return@LaunchedEffect
         val active = map ?: return@LaunchedEffect
-        if (style == null) return@LaunchedEffect
-        val userLocation = if (hasLocationPermission) {
-            resolveLastKnownUserLocation(context, active) ?: lastLiveCoordinate
-        } else {
-            null
+        if (style == null || command !== host.pendingCameraCommand.value) return@LaunchedEffect
+        when (command) {
+            is MapCameraCommand.FitBounds -> {
+                val targetBox = command.bbox
+                val paddingPx = with(density) { (theme.metrics.touchMin + theme.metrics.spacingXs).roundToPx() }
+                val latSpan = (targetBox.maxLat - targetBox.minLat).coerceAtLeast(1e-4)
+                val lonSpan = (targetBox.maxLon - targetBox.minLon).coerceAtLeast(1e-4)
+                val bounds = LatLngBounds.from(
+                    targetBox.minLat + latSpan,
+                    targetBox.minLon + lonSpan,
+                    targetBox.minLat,
+                    targetBox.minLon,
+                )
+                val update = CameraUpdateFactory.newLatLngBounds(
+                    bounds,
+                    paddingPx,
+                    paddingPx,
+                    paddingPx,
+                    maxOf(paddingPx, bottomMapPaddingPx + paddingPx / 2),
+                )
+                runCatching {
+                    if (cameraSnapshot.animateCamera) active.animateCamera(update, 540) else active.moveCamera(update)
+                }.onFailure {
+                    val center = targetBox.center
+                    active.moveCamera(
+                        CameraUpdateFactory.newLatLngZoom(LatLng(center.latDeg, center.lonDeg), 11.2),
+                    )
+                }
+            }
+            is MapCameraCommand.Recenter -> {
+                if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
+                val userLocation = if (hasLocationPermission) {
+                    resolveLastKnownUserLocation(context, active) ?: lastLiveCoordinate
+                } else {
+                    null
+                }
+                val target = LiveMapCameraPolicy.resolveRecenterTarget(
+                    hasLocationPermission = hasLocationPermission,
+                    lastKnownUserLocation = userLocation,
+                    installedPackBBox = host.resolvePackBBox(downloadState),
+                )
+                val snap = cameraSnapshot
+                val targetZoom = when (cameraCycleStage) {
+                    MapCameraCycleStage.OVERVIEW_2D -> LiveMapHost.OVERVIEW_2D_ZOOM
+                    MapCameraCycleStage.COURSE_3D_50 -> maxOf(active.cameraPosition.zoom, 15.2)
+                    MapCameraCycleStage.CENTER_2D -> maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
+                }
+                val targetTilt = when {
+                    cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ->
+                        if (snap.animateCamera) LiveMapHost.COURSE_3D_PITCH_DEG else 0.0
+                    else -> snap.cameraPitchDeg
+                }.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
+                val nextCamera = CameraPosition.Builder(active.cameraPosition)
+                    .target(LatLng(target.latDeg, target.lonDeg))
+                    .zoom(targetZoom)
+                    .bearing(if (cameraCycleStage == MapCameraCycleStage.OVERVIEW_2D) 0.0 else snap.cameraBearingDeg)
+                    .tilt(targetTilt)
+                    .build()
+                val update = CameraUpdateFactory.newCameraPosition(nextCamera)
+                if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
+            }
+            is MapCameraCommand.FlyTo -> {
+                val targetCoord = command.coordinate
+                val nextCamera = CameraPosition.Builder(active.cameraPosition)
+                    .target(LatLng(targetCoord.latDeg, targetCoord.lonDeg))
+                    .zoom(maxOf(active.cameraPosition.zoom, LiveMapHost.FLY_TO_ZOOM))
+                    .tilt(0.0)
+                    .build()
+                val update = CameraUpdateFactory.newCameraPosition(nextCamera)
+                if (cameraSnapshot.animateCamera) active.animateCamera(update, 480) else active.moveCamera(update)
+            }
         }
-        val target = LiveMapCameraPolicy.resolveRecenterTarget(
-            hasLocationPermission = hasLocationPermission,
-            lastKnownUserLocation = userLocation,
-            installedPackBBox = host.resolvePackBBox(downloadState),
-        )
-        val snap = cameraSnapshot
-        val targetZoom = when (cameraCycleStage) {
-            MapCameraCycleStage.OVERVIEW_2D -> LiveMapHost.OVERVIEW_2D_ZOOM
-            MapCameraCycleStage.COURSE_3D_50 -> maxOf(active.cameraPosition.zoom, 15.2)
-            MapCameraCycleStage.CENTER_2D -> maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
-        }
-        val targetTilt = when {
-            cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ->
-                if (snap.animateCamera) LiveMapHost.COURSE_3D_PITCH_DEG else 0.0
-            else -> snap.cameraPitchDeg
-        }.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
-        val nextCamera = CameraPosition.Builder(active.cameraPosition)
-            .target(LatLng(target.latDeg, target.lonDeg))
-            .zoom(targetZoom)
-            .bearing(if (cameraCycleStage == MapCameraCycleStage.OVERVIEW_2D) 0.0 else snap.cameraBearingDeg)
-            .tilt(targetTilt)
-            .build()
-        val update = CameraUpdateFactory.newCameraPosition(nextCamera)
-        if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
-    }
-
-    LaunchedEffect(map, style, flyToTarget) {
-        val targetCoord = flyToTarget?.second ?: return@LaunchedEffect
-        val active = map ?: return@LaunchedEffect
-        if (style == null) return@LaunchedEffect
-        val nextCamera = CameraPosition.Builder(active.cameraPosition)
-            .target(LatLng(targetCoord.latDeg, targetCoord.lonDeg))
-            .zoom(maxOf(active.cameraPosition.zoom, LiveMapHost.FLY_TO_ZOOM))
-            .tilt(0.0)
-            .build()
-        val update = CameraUpdateFactory.newCameraPosition(nextCamera)
-        if (cameraSnapshot.animateCamera) active.animateCamera(update, 480) else active.moveCamera(update)
+        host.acknowledgeCameraCommand(command)
     }
 
     LaunchedEffect(map, style, backdrop, cameraSnapshot, lastLiveCoordinate) {
+        if (cameraCommand != null || host.pendingCameraCommand.value != null) return@LaunchedEffect
         if (host.debugCameraOverride != null) return@LaunchedEffect
         if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
         val active = map ?: return@LaunchedEffect

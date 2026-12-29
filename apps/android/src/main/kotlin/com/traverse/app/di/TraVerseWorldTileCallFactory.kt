@@ -251,8 +251,9 @@ class WorldTileRouterCoordinator(
                     }
                     res.generation
                 } else {
+                    lastSignature = null
                     onDiagnostic?.invoke("world-tile-router: setPacks status=${res.status}")
-                    syntheticGeneration.incrementAndGet()
+                    return _state.value
                 }
             } else {
                 syntheticGeneration.incrementAndGet()

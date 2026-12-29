@@ -2195,16 +2195,6 @@ internal fun RideDetailLiveMapLibreView(
     val topOverlayPaddingPx = remember(density, theme.metrics.spacing3xl, theme.metrics.touchMin) {
         with(density) { (theme.metrics.spacing3xl + theme.metrics.touchMin).roundToPx() }
     }
-    val downloadState by host.downloadState.collectAsStateWithLifecycle()
-    val installedPackDir = remember(host, downloadState) {
-        host.resolveInstalledPackDir(downloadState)
-    }
-    val regionalTiles = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
-    }
-    val packBBox = remember(host, downloadState, regionalTiles) {
-        if (regionalTiles != null) host.resolvePackBBox(downloadState) else null
-    }
     var overviewTilesFile by remember(context) {
         mutableStateOf(
             OverviewBasemapExtractor.destinationFile(context.noBackupFilesDir)
@@ -2283,8 +2273,7 @@ internal fun RideDetailLiveMapLibreView(
         RideDetailTrackGeoJsonBuilder.computeBounds(displaySegments)
     }
 
-    val fallbackSingleTiles = regionalTiles?.takeIf { worldSnapshot.mountedPacks.isEmpty() }
-    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, fallbackSingleTiles) {
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation) {
         val active = map ?: return@LaunchedEffect
         style = null
         active.uiSettings.isLogoEnabled = false
@@ -2296,8 +2285,6 @@ internal fun RideDetailLiveMapLibreView(
             installedPackBBoxes = worldSnapshot.bboxes,
             theme = theme,
             relief = false,
-            fallbackRegionalTiles = fallbackSingleTiles,
-            fallbackPackBBox = packBBox,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),

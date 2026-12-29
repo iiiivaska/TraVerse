@@ -10,6 +10,7 @@ import com.traverse.app.BuildConfig
 import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.flows.deduplicateGazetteerResults
+import com.traverse.app.ui.generateAndroidSmartLoop
 import com.traverse.app.ui.loadRegionPacks
 import com.traverse.app.ui.model.InlineRegionDownloadOfferPolicy
 import com.traverse.app.ui.model.ManualRoutePackChangePolicy
@@ -29,6 +30,7 @@ import com.traverse.domain.model.HexId
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
+import com.traverse.domain.model.Route
 import com.traverse.domain.model.Territory
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.navigation.CameraTrackingSnapshot
@@ -40,14 +42,18 @@ import com.traverse.domain.packs.CameraRegionContext
 import com.traverse.domain.packs.RegionGroup
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
+import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.search.GazetteerEntry
 import com.traverse.domain.search.GazetteerKind
 import com.traverse.domain.search.GazetteerSearchResult
 import com.traverse.domain.search.MultiPackGazetteerMerger
 import com.traverse.domain.search.PackGazetteerSource
+import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapUiState
+import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.packs.RegionPackCatalogDescriptor
 import com.traverse.presentation.packs.RegionPackDownloadOutcome
 import com.traverse.presentation.packs.RegionPackManagerEffect
@@ -890,6 +896,148 @@ class WorldMultiPackAndroidPr4Test {
         vm.loadRegionPacks(null, debugProOverride = false)
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isProUnlocked)
+    }
+
+    @Test
+    fun smartLoopChecksTheRidersPackBeforeRoutingAfterDowngrade() = runTest {
+        val now = 1_765_100_000_000L
+        val clock = Clock { now }
+        val home = RegionPack(
+            "ru-mow-moscow", "Москва", "v1", "epoch", 1, emptyList(), 500, 1000,
+            isDownloaded = true, isHomePack = true,
+        )
+        val minsk = home.copy(packId = "by-hm-minsk", name = "Минск", isHomePack = false)
+        val quota = QuotaState(homeRegionPackId = home.packId)
+        val annual = PersistedEntitlementState(
+            planType = PlanType.PRO_ANNUAL,
+            paidThroughEpochMs = now + EntitlementEngine.DAY_MS,
+            lastVerifiedOnlineEpochMs = now,
+            maxSeenWallClockMs = now,
+        )
+        val storage = FakePackStorage().apply {
+            saveRegionPack(home)
+            saveRegionPack(minsk)
+            saveQuotaState(quota)
+            saveEntitlementState(annual)
+        }
+        val calls = mutableListOf<List<GeoCoordinate>>()
+        val snapshots = mutableListOf<String>()
+        val vm = AtlasMapViewModel(
+            riderId = UuidV7.generate(now),
+            storagePort = storage,
+            routingEngine = object : RoutingEnginePort {
+                override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route {
+                    calls.add(waypoints)
+                    return Route(
+                        id = UuidV7.generate(now + calls.size),
+                        name = "Loop",
+                        encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(waypoints, 6),
+                        polylinePrecision = 6,
+                        distanceMeters = 15_200.0,
+                        createdAtMs = now,
+                    )
+                }
+            },
+            redactor = object : RedactorPort {
+                override fun redactMessage(raw: String) = raw
+                override fun redactAttributes(attributes: Map<String, String>) = attributes
+            },
+            scope = this,
+            clock = clock,
+            entitlementEngine = EntitlementEngine(clock),
+            rideableHexSnapshotProvider = {
+                snapshots.add(it)
+                null
+            },
+        )
+        vm.onIntent(AtlasMapIntent.Load)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.remainingFreeSmartQuests)
+        storage.saveEntitlementState(PersistedEntitlementState())
+        vm.onIntent(AtlasMapIntent.Load)
+        advanceUntilIdle()
+        assertEquals(home.packId, vm.uiState.value.activeRegionPackId)
+        assertEquals(2, vm.uiState.value.installedPackBBoxes.size)
+        assertEquals(3, vm.uiState.value.remainingFreeSmartQuests)
+        val bounds = mapOf(
+            home.packId to RegionBBox(55.60, 55.90, 37.35, 37.85),
+            minsk.packId to RegionBBox(53.75, 54.05, 27.30, 27.85),
+        )
+        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(53.90, 27.56), shuffle = true, bounds = bounds))
+        advanceUntilIdle()
+        assertEquals(0, calls.size, "Remaining quota: ${vm.uiState.value.remainingFreeSmartQuests}")
+        assertTrue(snapshots.isEmpty())
+        assertTrue(vm.uiState.value.smartLoopPaywallRequired)
+        assertNull(vm.uiState.value.plannedRoute)
+        assertEquals(quota, storage.getQuotaState())
+        assertEquals(3, vm.uiState.value.remainingFreeSmartQuests)
+
+        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(55.75, 37.62), shuffle = false, bounds = bounds))
+        advanceUntilIdle()
+        assertEquals(listOf(home.packId), snapshots)
+        assertTrue(calls.isNotEmpty())
+        assertNotNull(vm.uiState.value.plannedRoute)
+        assertEquals(2, vm.uiState.value.remainingFreeSmartQuests)
+        assertTrue(calls.flatten().all(bounds.getValue(home.packId)::contains))
+        calls.clear()
+        storage.saveEntitlementState(annual)
+        val afterFreeLoop = storage.getQuotaState()
+        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(53.90, 27.56), shuffle = false, bounds = bounds))
+        advanceUntilIdle()
+        assertEquals(listOf(home.packId, minsk.packId), snapshots)
+        assertTrue(calls.isNotEmpty())
+        assertTrue(calls.flatten().all(bounds.getValue(minsk.packId)::contains))
+        assertEquals(afterFreeLoop, storage.getQuotaState())
+    }
+
+    @Test
+    fun failedMountKeepsLastSnapshotAndRetriesUnchangedFiles() {
+        val root = Files.createTempDirectory("mount-retry").toFile()
+        val bridge = object : NativeWorldTileRouterBridge {
+            var calls = 0
+            var mounted = emptyList<String>()
+            override fun create(maxOpenFiles: Int) = 1L
+            override fun destroy(handle: Long) = Unit
+            override fun openFdCount(handle: Long) = 0
+            override fun generation(handle: Long) = 1L
+            override fun getTile(handle: Long, z: Int, x: Int, y: Int) =
+                NativeWorldTileResult(status = TvWorldTileStatus.NOT_FOUND)
+
+            override fun setPacks(handle: Long, packs: List<NativeWorldPackEntry>): NativeWorldSetPacksResult {
+                calls++
+                if (calls == 2 || calls == 4) return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_OOM)
+                mounted = packs.map { it.packId }
+                return NativeWorldSetPacksResult(status = TvWorldTileStatus.OK, generation = calls.toLong())
+            }
+        }
+        fun add(id: String) {
+            val dir = File(root, id).apply { mkdir() }
+            File(dir, "basemap.pmtiles").writeText("fixture")
+            File(dir, "manifest.json").writeText(
+                """{"pack_id":"$id","graph_epoch_id":"one","bbox":{"min_lon":0,"max_lon":1,"min_lat":0,"max_lat":1}}""",
+            )
+        }
+        try {
+            add("west")
+            WorldTileRouterCoordinator(root, bridge, bindGlobalCallFactory = false).use { coordinator ->
+                val before = coordinator.state.value
+                assertEquals(listOf("west"), bridge.mounted)
+                add("east")
+                assertEquals(before, coordinator.refreshFromDisk())
+                assertEquals(before, coordinator.state.value)
+                assertEquals(listOf("west"), bridge.mounted)
+                val retried = coordinator.refreshFromDisk()
+                assertEquals(3L, retried.generation)
+                assertEquals(listOf("east", "west"), bridge.mounted)
+                assertEquals(bridge.mounted, retried.mountedPacks.map { it.packId })
+                assertEquals(retried, coordinator.refreshFromDisk())
+                assertEquals(3, bridge.calls)
+                assertEquals(retried, coordinator.refreshFromDisk(force = true))
+                assertEquals(5L, coordinator.refreshFromDisk().generation)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     private class FakePackStorage : StoragePort {

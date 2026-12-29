@@ -105,6 +105,7 @@ import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.TraVerseOsmAttributionBadge
 import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.PostcardGeometryLayout
@@ -138,7 +139,6 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.privacy.UnifiedExportSnapshot
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -1260,6 +1260,9 @@ fun PostRideAntiCheatQuarantineScreen(
                     maskedPrivacyZones = maskedPrivacyZones,
                     allowSegmentFallback = !isPrivacyMaskApplied,
                 )
+                TraVerseOsmAttributionBadge(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(theme.metrics.spacingSm),
+                )
             } else {
                 AtlasMapBackdrop(
                     style = if (summary.hasQuarantinedTail) {
@@ -2005,19 +2008,11 @@ private fun PostcardLiveMapLibreSnapshot(
     val boundsPaddingPx = remember(density, theme.metrics.spacing3xl) {
         with(density) { theme.metrics.spacing3xl.roundToPx() }
     }
-    val downloadState by host.downloadState.collectAsStateWithLifecycle()
-    val installedPackDir = remember(host, downloadState) { host.resolveInstalledPackDir(downloadState) }
-    val regionalTiles = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
-    }
     remember(context) {
         TraVerseWorldMapLibreBootstrap.install(context)
         true
     }
     val worldSnapshot by host.graph.worldMountedPacks.collectAsStateWithLifecycle()
-    val packBBox = remember(host, downloadState, regionalTiles) {
-        if (regionalTiles != null) host.resolvePackBBox(downloadState) else null
-    }
     var overviewTilesFile by remember(context) {
         mutableStateOf(
             OverviewBasemapExtractor.destinationFile(context.noBackupFilesDir)
@@ -2093,8 +2088,7 @@ private fun PostcardLiveMapLibreSnapshot(
         }
     }
 
-    val fallbackSingleTiles = regionalTiles?.takeIf { worldSnapshot.mountedPacks.isEmpty() }
-    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, fallbackSingleTiles, trackGeoJson) {
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, trackGeoJson) {
         val active = map ?: return@LaunchedEffect
         style = null
         fogReady = false
@@ -2109,8 +2103,6 @@ private fun PostcardLiveMapLibreSnapshot(
             installedPackBBoxes = worldSnapshot.bboxes,
             theme = theme,
             relief = false,
-            fallbackRegionalTiles = fallbackSingleTiles,
-            fallbackPackBBox = packBBox,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),

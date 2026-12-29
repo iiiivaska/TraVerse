@@ -196,8 +196,7 @@ class TraVerseV22AndroidShellTest {
         assertEquals(240L, Cartography35Assets.DEM_CROSSFADE_MS)
         val cleanStyle = AndroidTimeLapseMp4Exporter.buildCleanBaseMapStyleJson(
             overviewTiles = null,
-            regionalTiles = File("/tmp/basemap.pmtiles"),
-            packBBox = RegionPackCatalogBBox(55.55, 55.95, 37.30, 37.90),
+            installedPackBBoxes = listOf(RegionPackCatalogBBox(37.30, 55.55, 37.90, 55.95)),
             theme = TvTheme.Alabaster,
         )
         assertFalse(

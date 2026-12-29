@@ -139,12 +139,14 @@ import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.quest.RoutingPreferences
+import com.traverse.domain.quest.SmartFogLoopGenerator
 import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.domain.territory.TerritoryIslandStats
 import com.traverse.domain.territory.TerritoryMilestoneEvaluation
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.atlas.AtlasMapEffect
 import com.traverse.presentation.atlas.AtlasMapIntent
+import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.garage.BikeGarageEffect
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.history.RideDetailEffect
@@ -841,23 +843,15 @@ fun TraVerseAppRoot(
     val triggerSmartFogLoop: (LoopDistancePreset?, FogLoopStrategy?, Boolean) -> Unit = { preset, strategy, shuffle ->
         manualRouteExportStatusMessage = null
         scrubbedElevationFraction = null
-        val regionBBox = resolvePlannerPackBBoxOverride()
-        uiScope.launch {
-            if (preset != null) {
-                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetSmartLoopPreset(preset))
-            }
-            if (strategy != null) {
-                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetSmartLoopStrategy(strategy))
-            }
-            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
-            appGraph.atlasMapViewModel.onIntent(
-                AtlasMapIntent.GenerateSmartFogLoop(
-                    shuffleNextSector = shuffle,
-                    riderOrigin = lastLiveCoordinate,
-                    packBBox = regionBBox,
-                    regionName = atlasRootState.activeRegionPack?.name,
-                ),
-            )
+        val vm = appGraph.atlasMapViewModel
+        if (preset != null) vm.onIntent(AtlasMapIntent.SetSmartLoopPreset(preset))
+        if (strategy != null) vm.onIntent(AtlasMapIntent.SetSmartLoopStrategy(strategy))
+        val bounds = appGraph.worldMountedPacks.value.mountedPacks.associate { pack ->
+            val box = pack.bbox
+            pack.packId to RegionBBox(box.minLat, box.maxLat, box.minLon, box.maxLon)
+        }
+        if (!vm.generateAndroidSmartLoop(appGraph.lastLiveCoordinate.value, shuffle, bounds)) {
+            manualRouteExportStatusMessage = "Для умной петли загрузите офлайн-карту региона"
         }
     }
 
@@ -3728,4 +3722,35 @@ internal fun RegionPackManagerViewModel.loadRegionPacks(
             devProUnlocked = BuildConfig.DEBUG && debugProOverride,
         ),
     )
+}
+
+internal fun AtlasMapViewModel.generateAndroidSmartLoop(
+    origin: GeoCoordinate?,
+    shuffle: Boolean,
+    bounds: Map<String, RegionBBox>,
+): Boolean {
+    val state = uiState.value
+    val candidates = state.regionPacks.filter { it.isDownloaded }.mapNotNull { pack ->
+        bounds[pack.packId]?.let { box -> pack to box }
+    }
+    val resolvedOrigin = SmartFogLoopGenerator.resolveOrigin(
+        riderOrigin = origin,
+        activePackBBox = null,
+        installedPackBBoxes = candidates.map { it.second },
+    ) ?: return false
+    val (target, bbox) = candidates.filter { (_, box) -> box.contains(resolvedOrigin) }
+        .maxByOrNull { (_, box) -> box.areaDeg2 } ?: return false
+
+    // Atlas captures the active ID synchronously for both entitlement and the hex snapshot.
+    if (target.packId != state.activeRegionPackId) onIntent(AtlasMapIntent.SelectRegionPack(target.packId))
+    if (uiState.value.activeRegionPackId != target.packId) return false
+    onIntent(
+        AtlasMapIntent.GenerateSmartFogLoop(
+            shuffleNextSector = shuffle,
+            riderOrigin = resolvedOrigin,
+            packBBox = bbox,
+            regionName = target.name,
+        ),
+    )
+    return true
 }

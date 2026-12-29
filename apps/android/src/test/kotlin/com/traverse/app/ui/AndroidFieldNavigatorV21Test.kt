@@ -6,13 +6,18 @@ import com.traverse.adapters.nativebridge.NativeRoutingBridge
 import com.traverse.app.di.AndroidLocalPreferences
 import com.traverse.app.di.AndroidRegionPackDownloadAdapter
 import com.traverse.app.di.RegionPackManifestParser
+import com.traverse.app.di.RegionPackDownloadUiState
+import com.traverse.domain.quest.RegionBBox
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.di.TraVerseNativeBridges
 import com.traverse.app.di.TraVerseStoragePaths
 import com.traverse.app.ui.components.LiveMapHost
+import com.traverse.app.ui.components.MapCameraCommand
 import com.traverse.app.ui.components.MapCameraCycleStage
 import com.traverse.app.ui.components.buildLiveSessionTrackFeatureCollection
 import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.offlineWorldStyle
+import com.traverse.app.ui.io.AndroidTimeLapseMp4Exporter
 import com.traverse.app.ui.flows.RideSilhouetteBuilder
 import com.traverse.app.ui.flows.deduplicateGazetteerResults
 import com.traverse.app.ui.io.AndroidLocationSignalSample
@@ -827,7 +832,64 @@ class AndroidFieldNavigatorV21Test {
     }
 
     @Test
-    fun requestFlyToSwitchesToFreePanPreservingBearingAndIgnoresSubsequentLocationSignals() {
+    fun rejectedBasemapCannotReturnThroughInstalledStateOrPreferences() = withMapHost { host ->
+        val packDir = host.graph.regionPackDirectory.apply { mkdirs() }
+        val installed = RegionPackDownloadUiState.Installed(packDir, null)
+        val artifact = File(packDir, "basemap.pmtiles")
+        val overview = File(packDir.parentFile, "overview.pmtiles")
+        fun verifyOverviewOnly() {
+            assertNull(host.resolveInstalledPackDir(installed))
+            assertNull(host.resolveInstalledPackDir(RegionPackDownloadUiState.Idle))
+            val snapshot = host.graph.worldTileRouterCoordinator.refreshFromDisk()
+            assertTrue(snapshot.mountedPacks.isEmpty())
+            val styles = listOf(
+                offlineWorldStyle(overview, snapshot.generation, snapshot.bboxes, TvTheme.Alabaster, false),
+                AndroidTimeLapseMp4Exporter.buildCleanBaseMapStyleJson(
+                    overview, TvTheme.Alabaster, snapshot.generation, snapshot.bboxes,
+                ),
+            )
+            for (style in styles) {
+                assertTrue(style.contains(overview.absolutePath))
+                assertFalse(style.contains("basemap.pmtiles"))
+                assertFalse(style.contains("world.traverse.local"))
+            }
+        }
+        artifact.createNewFile()
+        verifyOverviewOnly()
+        artifact.delete()
+        val outside = File(host.graph.regionPacksRoot.parentFile, "outside").apply { writeText("fixture") }
+        Files.createSymbolicLink(artifact.toPath(), outside.toPath())
+        verifyOverviewOnly()
+    }
+
+    @Test
+    fun newCameraRequestsReplaceOlderCommandsAcrossMapRecreation() = withMapHost { host ->
+        val minsk = GeoCoordinate(53.9, 27.56)
+        val moscow = RegionBBox(55.6, 55.9, 37.35, 37.85)
+        host.requestFlyTo(minsk)
+        val old = assertNotNull(host.pendingCameraCommand.value)
+        host.requestFlyToBounds(moscow)
+        host.acknowledgeCameraCommand(old)
+        val bounds = host.pendingCameraCommand.value as MapCameraCommand.FitBounds
+        assertEquals(moscow, bounds.bbox)
+        host.acknowledgeCameraCommand(bounds)
+        assertNull(host.pendingCameraCommand.value)
+
+        host.requestFlyToBounds(moscow)
+        host.requestFlyTo(minsk)
+        val search = host.pendingCameraCommand.value as MapCameraCommand.FlyTo
+        assertEquals(minsk, search.coordinate)
+        host.requestRecenter()
+        host.acknowledgeCameraCommand(search)
+        val recenter = host.pendingCameraCommand.value as MapCameraCommand.Recenter
+        host.requestRecenter()
+        host.acknowledgeCameraCommand(recenter)
+        assertTrue(host.pendingCameraCommand.value is MapCameraCommand.Recenter)
+        host.requestFlyToBounds(moscow)
+        assertTrue(host.pendingCameraCommand.value is MapCameraCommand.FitBounds)
+    }
+
+    private fun withMapHost(block: (LiveMapHost) -> Unit) {
         val tempRoot = Files.createTempDirectory("traverse-v21-flyto-freepan").toFile()
         try {
             val paths = TraVerseStoragePaths(
@@ -850,64 +912,67 @@ class AndroidFieldNavigatorV21Test {
                 ),
             )
             try {
-                val host = LiveMapHost(graph = graph, preview = false)
-
-                // 1. From FOLLOW_NORTH_UP -> requestFlyTo enters FREE_PAN and subsequent 1 Hz GPS fixes keep FREE_PAN.
-                assertEquals(MapCameraTrackingMode.FOLLOW_NORTH_UP, host.cameraSnapshot.value.mode)
-                val targetNorthUp = GeoCoordinate(55.7558, 37.6173)
-                host.requestFlyTo(targetNorthUp, nowMs = 1_000L)
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-                assertEquals(targetNorthUp, host.flyToTarget.value?.second)
-
-                host.onLocationSignal(
-                    signal = AndroidLocationSignalSample(
-                        coordinate = GeoCoordinate(55.7310, 37.6010),
-                        horizontalAccuracyMeters = 5.0,
-                        speedMps = 4.5,
-                        bearingDeg = 90.0,
-                        timestampMs = 2_000L,
-                    ),
-                )
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-
-                // 2. From FOLLOW_HEADING_UP -> requestFlyTo enters FREE_PAN preserving non-zero cameraBearingDeg, and subsequent GPS fixes keep FREE_PAN + bearing.
-                host.cycleTrackingMode(nowMs = 3_000L)
-                assertEquals(MapCameraTrackingMode.FOLLOW_HEADING_UP, host.cameraSnapshot.value.mode)
-                host.onLocationSignal(
-                    signal = AndroidLocationSignalSample(
-                        coordinate = GeoCoordinate(55.7320, 37.6020),
-                        horizontalAccuracyMeters = 5.0,
-                        speedMps = 6.0,
-                        bearingDeg = 135.0,
-                        timestampMs = 4_000L,
-                    ),
-                )
-                val bearingBeforeFlyTo = host.cameraSnapshot.value.cameraBearingDeg
-                assertTrue(bearingBeforeFlyTo != 0.0, "Expected non-zero heading bearing in FOLLOW_HEADING_UP")
-
-                val targetHeadingUp = GeoCoordinate(55.7290, 37.6010)
-                host.requestFlyTo(targetHeadingUp, nowMs = 5_000L)
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-                assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
-                assertEquals(targetHeadingUp, host.flyToTarget.value?.second)
-
-                host.onLocationSignal(
-                    signal = AndroidLocationSignalSample(
-                        coordinate = GeoCoordinate(55.7330, 37.6030),
-                        horizontalAccuracyMeters = 5.0,
-                        speedMps = 6.0,
-                        bearingDeg = 220.0,
-                        timestampMs = 6_000L,
-                    ),
-                )
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-                assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
+                block(LiveMapHost(graph = graph, preview = false))
             } finally {
                 graph.close()
             }
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun requestFlyToSwitchesToFreePanPreservingBearingAndIgnoresSubsequentLocationSignals() = withMapHost { host ->
+        // 1. From FOLLOW_NORTH_UP -> requestFlyTo enters FREE_PAN and subsequent 1 Hz GPS fixes keep FREE_PAN.
+        assertEquals(MapCameraTrackingMode.FOLLOW_NORTH_UP, host.cameraSnapshot.value.mode)
+        val targetNorthUp = GeoCoordinate(55.7558, 37.6173)
+        host.requestFlyTo(targetNorthUp, nowMs = 1_000L)
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+        assertEquals(targetNorthUp, (host.pendingCameraCommand.value as MapCameraCommand.FlyTo).coordinate)
+
+        host.onLocationSignal(
+            signal = AndroidLocationSignalSample(
+                coordinate = GeoCoordinate(55.7310, 37.6010),
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 4.5,
+                bearingDeg = 90.0,
+                timestampMs = 2_000L,
+            ),
+        )
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+
+        // 2. From FOLLOW_HEADING_UP -> requestFlyTo enters FREE_PAN preserving non-zero cameraBearingDeg, and subsequent GPS fixes keep FREE_PAN + bearing.
+        host.cycleTrackingMode(nowMs = 3_000L)
+        assertEquals(MapCameraTrackingMode.FOLLOW_HEADING_UP, host.cameraSnapshot.value.mode)
+        host.onLocationSignal(
+            signal = AndroidLocationSignalSample(
+                coordinate = GeoCoordinate(55.7320, 37.6020),
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 6.0,
+                bearingDeg = 135.0,
+                timestampMs = 4_000L,
+            ),
+        )
+        val bearingBeforeFlyTo = host.cameraSnapshot.value.cameraBearingDeg
+        assertTrue(bearingBeforeFlyTo != 0.0, "Expected non-zero heading bearing in FOLLOW_HEADING_UP")
+
+        val targetHeadingUp = GeoCoordinate(55.7290, 37.6010)
+        host.requestFlyTo(targetHeadingUp, nowMs = 5_000L)
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+        assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
+        assertEquals(targetHeadingUp, (host.pendingCameraCommand.value as MapCameraCommand.FlyTo).coordinate)
+
+        host.onLocationSignal(
+            signal = AndroidLocationSignalSample(
+                coordinate = GeoCoordinate(55.7330, 37.6030),
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 6.0,
+                bearingDeg = 220.0,
+                timestampMs = 6_000L,
+            ),
+        )
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+        assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
     }
 
     @Test

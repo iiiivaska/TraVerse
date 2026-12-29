@@ -1213,23 +1213,9 @@ class TraVerseAppGraph private constructor(
                 gazetteerIndex = gazetteerIndex,
                 activePackDirProvider = {
                     val state = regionPackInstallCoordinator.uiState.value
-                    if (state is RegionPackDownloadUiState.Installed && File(state.packDir, "basemap.pmtiles").isFile) {
-                        state.packDir
-                    } else {
-                        File(regionPacksRoot, localPreferences.activeRegionPackId)
-                            .takeIf { File(it, "basemap.pmtiles").isFile }
-                    }
-                },
-                activePackBBoxProvider = {
-                    val state = regionPackInstallCoordinator.uiState.value
-                    if (state is RegionPackDownloadUiState.Installed && state.bbox != null) {
-                        state.bbox
-                    } else {
-                        regionPackInstallCoordinator.catalog.value
-                            ?.packs
-                            ?.firstOrNull { it.packId == localPreferences.activeRegionPackId }
-                            ?.bbox
-                    }
+                    val packId = (state as? RegionPackDownloadUiState.Installed)?.packDir?.name
+                        ?: localPreferences.activeRegionPackId
+                    WorldPackPathCanonicalizer.canonicalizeBasemapPmtiles(regionPacksRoot, packId)?.parentFile
                 },
                 worldSnapshotProvider = {
                     worldTileRouterCoordinator.state.value

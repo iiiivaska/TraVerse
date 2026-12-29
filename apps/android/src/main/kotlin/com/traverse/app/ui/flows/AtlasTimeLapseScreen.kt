@@ -120,7 +120,6 @@ import com.traverse.presentation.timelapse.AtlasTimeLapseShareSnapshot
 import com.traverse.presentation.timelapse.AtlasTimeLapseUiState
 import com.traverse.presentation.timelapse.TimeLapsePeriodFilter
 import com.traverse.presentation.timelapse.TimeLapseVideoExportState
-import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.coroutines.resume
@@ -933,14 +932,8 @@ private fun AtlasTimeLapseLiveMapView(
     val graph = host.graph
     val downloadState by host.downloadState.collectAsStateWithLifecycle()
     val worldSnapshot by graph.worldMountedPacks.collectAsStateWithLifecycle()
-    val installedPackDir = remember(host, downloadState) {
-        host.resolveInstalledPackDir(downloadState)
-    }
-    val tilesFile = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
-    }
-    val packBBox = remember(host, downloadState, tilesFile) {
-        if (tilesFile != null) host.resolvePackBBox(downloadState) else null
+    val packBBox = remember(host, downloadState, worldSnapshot) {
+        if (worldSnapshot.mountedPacks.isNotEmpty()) host.resolvePackBBox(downloadState) else null
     }
     var overviewTilesFile by remember(context) {
         mutableStateOf(
@@ -1031,7 +1024,7 @@ private fun AtlasTimeLapseLiveMapView(
         }
     }
 
-    DisposableEffect(map, theme, tilesFile, packBBox) {
+    DisposableEffect(map, theme, packBBox) {
         val active = map
         val idleListener = MapLibreMap.OnCameraIdleListener {
             active?.let { emitTimeLapseViewportSnapshot(it) }
@@ -1045,8 +1038,7 @@ private fun AtlasTimeLapseLiveMapView(
         }
     }
 
-    val fallbackSingleTiles = tilesFile?.takeIf { worldSnapshot.mountedPacks.isEmpty() }
-    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, fallbackSingleTiles, reduceMotion) {
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, reduceMotion) {
         val active = map ?: return@LaunchedEffect
         style = null
         active.uiSettings.isLogoEnabled = false
@@ -1058,7 +1050,7 @@ private fun AtlasTimeLapseLiveMapView(
             lastKnownUserLocation = null,
             installedPackBBox = worldSnapshot.bboxes.firstOrNull() ?: packBBox,
         )
-        val hasRegional = worldSnapshot.mountedPacks.isNotEmpty() || tilesFile != null
+        val hasRegional = worldSnapshot.mountedPacks.isNotEmpty()
         if (active.cameraPosition.zoom < 1.0) {
             active.moveCamera(
                 CameraUpdateFactory.newCameraPosition(
@@ -1078,8 +1070,6 @@ private fun AtlasTimeLapseLiveMapView(
             theme = theme,
             relief = false,
             initialPitchDeg = if (reduceMotion) 0.0 else 32.0,
-            fallbackRegionalTiles = fallbackSingleTiles,
-            fallbackPackBBox = packBBox,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),

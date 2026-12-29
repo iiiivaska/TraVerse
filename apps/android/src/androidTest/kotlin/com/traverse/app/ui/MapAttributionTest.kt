@@ -12,12 +12,34 @@ import org.junit.Test
 
 class MapAttributionTest {
     @Test
+    fun completedRideWithTrackHasOneInteractiveAttribution() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
+            .putExtra("start_screen", "PostRideAntiCheatQuarantine")
+            .putExtra("seed_ride_history_fixture", true)
+            .putExtra("debug_post_ride_clean", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        try {
+            assertTrue(device.wait(Until.hasObject(By.textStartsWith("Дом скрыт")), 15_000))
+            val credits = device.findObjects(By.text("© OpenStreetMap"))
+            assertEquals(1, credits.size)
+            credits.single().click()
+            assertTrue(device.wait(Until.hasObject(By.textContains("ODbL 1.0")), 5_000))
+            assertTrue(device.hasObject(By.text("MapLibre (BSD)")))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test
     fun mapAndPrivacyEditorEachShowOneOsmAttribution() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
         val screens = mapOf(
-            "MapHomeDefault" to "ПРИВАТНОСТЬ",
-            "SettingsPrivacyZoneEdit" to "СОХРАНИТЬ PRIVACY ZONE",
+            "MapHomeDefault" to By.desc("Офлайн-поиск мест и улиц"),
+            "SettingsPrivacyZoneEdit" to By.text("Сохранить"),
         )
         for ((screen, button) in screens) {
             val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
@@ -25,8 +47,8 @@ class MapAttributionTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val activity = instrumentation.startActivitySync(intent)
             try {
-                assertTrue(device.wait(Until.hasObject(By.text(button)), 5_000))
-                val credits = device.findObjects(By.text("© OpenStreetMap contributors"))
+                assertTrue(device.wait(Until.hasObject(button), 15_000))
+                val credits = device.findObjects(By.text("© OpenStreetMap"))
                 assertEquals(screen, 1, credits.size)
                 assertTrue(!credits.single().visibleBounds.isEmpty)
             } finally {
