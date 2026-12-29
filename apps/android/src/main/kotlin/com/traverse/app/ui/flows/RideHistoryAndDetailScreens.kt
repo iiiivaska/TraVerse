@@ -2179,6 +2179,7 @@ internal fun RideDetailLiveMapLibreView(
     unlockedHexIds: Set<HexId> = emptySet(),
     maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
     allowSegmentFallback: Boolean = true,
+    bottomOverlayHeightPx: Int = 0,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -2511,7 +2512,8 @@ internal fun RideDetailLiveMapLibreView(
             ?.setGeoJson(scrubGeoJson)
     }
 
-    LaunchedEffect(map, style, trackBounds, boundsPaddingPx, topOverlayPaddingPx) {
+    val bottomPaddingPx = maxOf(boundsPaddingPx, bottomOverlayHeightPx)
+    LaunchedEffect(map, style, trackBounds, boundsPaddingPx, topOverlayPaddingPx, bottomPaddingPx) {
         val active = map ?: return@LaunchedEffect
         if (style == null || trackBounds == null) return@LaunchedEffect
         if (trackBounds.isDegenerate) {
@@ -2534,7 +2536,7 @@ internal fun RideDetailLiveMapLibreView(
                     boundsPaddingPx,
                     topOverlayPaddingPx,
                     boundsPaddingPx,
-                    boundsPaddingPx,
+                    bottomPaddingPx,
                 ),
             )
         }

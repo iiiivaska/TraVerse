@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -1252,6 +1253,7 @@ fun PostRideAntiCheatQuarantineScreen(
                 .weight(0.95f),
         ) {
             if (host != null && rideSegments.isNotEmpty()) {
+                var attributionHeightPx by remember { mutableIntStateOf(0) }
                 RideDetailLiveMapLibreView(
                     host = host,
                     displaySegments = rideSegments,
@@ -1259,9 +1261,13 @@ fun PostRideAntiCheatQuarantineScreen(
                     unlockedHexIds = rideUnlockedHexIds,
                     maskedPrivacyZones = maskedPrivacyZones,
                     allowSegmentFallback = !isPrivacyMaskApplied,
+                    bottomOverlayHeightPx = attributionHeightPx,
                 )
                 TraVerseOsmAttributionBadge(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(theme.metrics.spacingSm),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .onSizeChanged { attributionHeightPx = it.height }
+                        .padding(theme.metrics.spacingSm),
                 )
             } else {
                 AtlasMapBackdrop(

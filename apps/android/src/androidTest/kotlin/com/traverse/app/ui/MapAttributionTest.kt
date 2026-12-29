@@ -1,11 +1,18 @@
 package com.traverse.app.ui
 
 import android.content.Intent
+import android.graphics.RectF
+import android.view.ViewGroup
+import androidx.core.view.descendants
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.traverse.app.MainActivity
+import com.traverse.app.ui.flows.RideDetailTrackGeoJsonBuilder
+import org.maplibre.android.maps.MapView
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +33,26 @@ class MapAttributionTest {
             val credits = device.findObjects(By.text("© OpenStreetMap"))
             assertEquals(1, credits.size)
             assertAttributionHitArea(device, activity.resources.displayMetrics.density)
+
+            val target = device.findObject(By.desc("Атрибуция карты OpenStreetMap и MapLibre")).visibleBounds
+            val trackCoverage = CompletableFuture<Pair<Boolean, Boolean>>()
+            instrumentation.runOnMainSync {
+                val root = activity.window.decorView as ViewGroup
+                val view = root.descendants.filterIsInstance<MapView>().first { it.isShown }
+                val offset = IntArray(2)
+                view.getLocationOnScreen(offset)
+                val badge = RectF(target).apply { offset(-offset[0].toFloat(), -offset[1].toFloat()) }
+                val viewport = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
+                view.getMapAsync { map ->
+                    val layer = RideDetailTrackGeoJsonBuilder.LINE_LAYER_ID
+                    val visible = map.queryRenderedFeatures(viewport, layer).isNotEmpty()
+                    val covered = map.queryRenderedFeatures(badge, layer).isNotEmpty()
+                    trackCoverage.complete(visible to covered)
+                }
+            }
+            val (visible, covered) = trackCoverage.get(5, TimeUnit.SECONDS)
+            assertTrue("The recorded track must be rendered", visible)
+            assertTrue("Attribution must not cover the recorded track", !covered)
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }
