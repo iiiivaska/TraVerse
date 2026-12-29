@@ -262,42 +262,35 @@ internal fun TraVerseOsmAttributionBadge(
         theme.colors.surfaceGlassBorder
     }
 
-    Surface(
-        modifier = modifier.then(
-            if (interactive) {
-                Modifier.semantics {
-                    role = Role.Button
-                    contentDescription = "Атрибуция карты OpenStreetMap и MapLibre"
-                }
-            } else {
-                Modifier
-            },
-        ),
-        shape = RoundedCornerShape(theme.metrics.radiusPill),
-        color = badgeSurface,
-        border = BorderStroke(theme.hairlineBorder, badgeBorder),
-    ) {
-        Text(
-            text = CLEAN_OSM_ATTRIBUTION_BADGE,
-            style = theme.typography.bodyCaption.textStyle,
-            color = theme.colors.inkSecondary,
-            maxLines = 1,
-            modifier = Modifier
-                .then(
-                    if (interactive) {
-                        Modifier.clickable {
-                            TvHaptics.perform(view, TvHapticCue.LightImpact)
-                            showDialog = true
-                        }
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(
+    val touchSize = theme.metrics.touchMin + theme.metrics.spacingXs
+    val target = if (interactive) {
+        Modifier
+            .semantics { contentDescription = "Атрибуция карты OpenStreetMap и MapLibre" }
+            .clickable(role = Role.Button) {
+                TvHaptics.perform(view, TvHapticCue.LightImpact)
+                showDialog = true
+            }
+            .defaultMinSize(minWidth = touchSize, minHeight = touchSize)
+    } else {
+        Modifier
+    }
+    Box(modifier = modifier.then(target), contentAlignment = Alignment.Center) {
+        Surface(
+            shape = RoundedCornerShape(theme.metrics.radiusPill),
+            color = badgeSurface,
+            border = BorderStroke(theme.hairlineBorder, badgeBorder),
+        ) {
+            Text(
+                text = CLEAN_OSM_ATTRIBUTION_BADGE,
+                style = theme.typography.bodyCaption.textStyle,
+                color = theme.colors.inkSecondary,
+                maxLines = 1,
+                modifier = Modifier.padding(
                     horizontal = theme.metrics.spacingSm,
                     vertical = theme.strongBorder,
                 ),
-        )
+            )
+        }
     }
 }
 

@@ -25,9 +25,7 @@ class MapAttributionTest {
             assertTrue(device.wait(Until.hasObject(By.textStartsWith("Дом скрыт")), 15_000))
             val credits = device.findObjects(By.text("© OpenStreetMap"))
             assertEquals(1, credits.size)
-            credits.single().click()
-            assertTrue(device.wait(Until.hasObject(By.textContains("ODbL 1.0")), 5_000))
-            assertTrue(device.hasObject(By.text("MapLibre (BSD)")))
+            assertAttributionHitArea(device, activity.resources.displayMetrics.density)
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }
@@ -51,9 +49,25 @@ class MapAttributionTest {
                 val credits = device.findObjects(By.text("© OpenStreetMap"))
                 assertEquals(screen, 1, credits.size)
                 assertTrue(!credits.single().visibleBounds.isEmpty)
+                if (screen == "MapHomeDefault") assertAttributionHitArea(device, activity.resources.displayMetrics.density)
             } finally {
                 instrumentation.runOnMainSync { activity.finish() }
             }
+        }
+    }
+
+    private fun assertAttributionHitArea(device: UiDevice, density: Float) {
+        val button = device.findObject(By.desc("Атрибуция карты OpenStreetMap и MapLibre"))
+        val bounds = button.visibleBounds
+        val minimum = (48 * density).toInt()
+        assertTrue("Attribution hit area: $bounds", bounds.width() >= minimum && bounds.height() >= minimum)
+        val x = bounds.centerX()
+        for (y in listOf(bounds.centerY(), bounds.top, bounds.bottom - 1)) {
+            device.click(x, y)
+            assertTrue(device.wait(Until.hasObject(By.textContains("ODbL 1.0")), 5_000))
+            assertTrue(device.hasObject(By.text("MapLibre (BSD)")))
+            device.pressBack()
+            assertTrue(device.wait(Until.gone(By.textContains("ODbL 1.0")), 5_000))
         }
     }
 }
