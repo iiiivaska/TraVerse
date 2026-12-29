@@ -96,6 +96,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.di.TraVerseWorldMapLibreBootstrap
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.Cartography35Assets
@@ -104,7 +105,7 @@ import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.hairlineBorder
-import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.PostcardGeometryLayout
 import com.traverse.app.ui.model.HudBannerDirection
@@ -2009,6 +2010,11 @@ private fun PostcardLiveMapLibreSnapshot(
     val regionalTiles = remember(installedPackDir) {
         installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
     }
+    remember(context) {
+        TraVerseWorldMapLibreBootstrap.install(context)
+        true
+    }
+    val worldSnapshot by host.graph.worldMountedPacks.collectAsStateWithLifecycle()
     val packBBox = remember(host, downloadState, regionalTiles) {
         if (regionalTiles != null) host.resolvePackBBox(downloadState) else null
     }
@@ -2087,7 +2093,8 @@ private fun PostcardLiveMapLibreSnapshot(
         }
     }
 
-    LaunchedEffect(map, theme, regionalTiles, overviewTilesFile, packBBox, trackGeoJson) {
+    val fallbackSingleTiles = regionalTiles?.takeIf { worldSnapshot.mountedPacks.isEmpty() }
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, fallbackSingleTiles, trackGeoJson) {
         val active = map ?: return@LaunchedEffect
         style = null
         fogReady = false
@@ -2096,12 +2103,14 @@ private fun PostcardLiveMapLibreSnapshot(
         active.uiSettings.isCompassEnabled = false
         active.uiSettings.setAllGesturesEnabled(false)
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(host.graph.nativeFogPrepBridge, theme)
-        val styleJson = offlineStyle(
+        val styleJson = offlineWorldStyle(
             overviewTiles = overviewTilesFile,
-            regionalTiles = regionalTiles,
-            regionalPackBBox = packBBox,
+            worldTileGeneration = worldSnapshot.generation,
+            installedPackBBoxes = worldSnapshot.bboxes,
             theme = theme,
             relief = false,
+            fallbackRegionalTiles = fallbackSingleTiles,
+            fallbackPackBBox = packBBox,
         )
         val styleBuilder = Cartography35Assets.attachPatterns(
             Style.Builder().fromJson(styleJson),

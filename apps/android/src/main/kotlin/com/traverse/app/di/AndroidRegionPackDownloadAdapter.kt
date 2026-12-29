@@ -37,6 +37,8 @@ data class InstalledRegionPackMetadata(
     val sizeBytes: Long,
     val bbox: RegionPackCatalogBBox?,
     val packDirectory: File,
+    val isClippedPoly: Boolean = false,
+    val regionGroup: String? = null,
 ) {
     fun toRegionPack(
         downloadedAtMs: Long,
@@ -76,6 +78,14 @@ object RegionPackManifestParser {
             ?: com.traverse.presentation.packs.RegionPackDisplayNames.localizedName(packId)
 
     fun fallbackBBoxFor(packId: String): RegionPackCatalogBBox? {
+        com.traverse.presentation.packs.RegionPackDisplayNames.knownBBoxOrNull(packId)?.let { known ->
+            return RegionPackCatalogBBox(
+                minLon = known.minLon,
+                minLat = known.minLat,
+                maxLon = known.maxLon,
+                maxLat = known.maxLat,
+            )
+        }
         val desc = com.traverse.presentation.packs.RegionPackDisplayNames.DEFAULT_FALLBACK_CATALOG
             .firstOrNull { it.packId == packId }
             ?: return null
@@ -143,6 +153,8 @@ object RegionPackManifestParser {
         val parsedBBox = parseOptionalBBox(manifestObj["bbox"] as? JsonObject)
             ?: catalogEntry?.bbox
             ?: fallbackBBoxFor(packId)
+        val isClippedPoly = (manifestObj["is_clipped_poly"] as? JsonPrimitive)?.booleanOrNull ?: false
+        val regionGroup = manifestObj.optionalString("region_group") ?: catalogEntry?.regionGroup
 
         return InstalledRegionPackMetadata(
             packId = packId,
@@ -155,6 +167,8 @@ object RegionPackManifestParser {
             sizeBytes = resolvedTotalBytes,
             bbox = parsedBBox,
             packDirectory = packDirectory,
+            isClippedPoly = isClippedPoly,
+            regionGroup = regionGroup,
         )
     }
 

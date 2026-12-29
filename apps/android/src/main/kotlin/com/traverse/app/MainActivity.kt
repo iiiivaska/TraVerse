@@ -41,6 +41,7 @@ import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.garage.BikeGarageIntent
+import com.traverse.presentation.packs.RegionPackManagerIntent
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.summary.PostRideSummaryIntent
 import com.traverse.presentation.summary.PostRideSummaryModel
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private var requestedDebugGarageHistorySheet by mutableStateOf(false)
     private var requestedDebugGarageTriggerUndo by mutableStateOf(false)
     private var requestedDebugTimeLapseExportMp4 by mutableStateOf(false)
+    private var requestedDebugProOverride by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +86,28 @@ class MainActivity : ComponentActivity() {
         applyDebugVisualPresetIfDebuggable(intent, appGraph)
         if (!requestedActivePackId.isNullOrBlank()) {
             applyDebugActivePackIfDebuggable(appGraph, requestedActivePackId!!)
+        }
+        if (requestedDebugProOverride) {
+            runBlocking {
+                appGraph.regionPackInstallCoordinator.syncAllInstalledPacksOnDisk()
+            }
+            appGraph.regionPackManagerViewModel.onIntent(
+                RegionPackManagerIntent.UpdateDevProOverride(true),
+            )
+        }
+        requestedDebugCamera?.let { dbgCam ->
+            appGraph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.UpdateViewportContext(
+                    centerLatDeg = dbgCam.latDeg,
+                    centerLonDeg = dbgCam.lonDeg,
+                    zoom = dbgCam.zoom,
+                ),
+            )
+            appGraph.regionPackManagerViewModel.onIntent(
+                RegionPackManagerIntent.UpdateReferenceLocation(
+                    GeoCoordinate(dbgCam.latDeg, dbgCam.lonDeg),
+                ),
+            )
         }
         if (requestedSeedPr6Fixture) {
             seedDebugPr6FixtureIfNeeded(appGraph)
@@ -133,6 +157,7 @@ class MainActivity : ComponentActivity() {
                     debugInitialGarageAddSheet = requestedDebugGarageAddSheet,
                     debugInitialGarageHistorySheet = requestedDebugGarageHistorySheet,
                     debugAutoStartTimeLapseVideoExport = requestedDebugTimeLapseExportMp4,
+                    debugProOverride = requestedDebugProOverride,
                     onActiveThemeChanged = { mode ->
                         val useLightBars = mode != TvThemeMode.AtlasDark
                         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -204,6 +229,7 @@ class MainActivity : ComponentActivity() {
         requestedDebugGarageHistorySheet = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_HISTORY_SHEET, false)
         requestedDebugGarageTriggerUndo = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_TRIGGER_UNDO, false)
         requestedDebugTimeLapseExportMp4 = intent.getBooleanExtra(EXTRA_DEBUG_TIMELAPSE_EXPORT_MP4, false)
+        requestedDebugProOverride = intent.getBooleanExtra(EXTRA_DEBUG_PRO_OVERRIDE, false)
         val camLat = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LAT, Double.NaN)
         val camLon = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LON, Double.NaN)
         val camZoom = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_ZOOM, Double.NaN)
@@ -1037,5 +1063,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEBUG_GARAGE_HISTORY_SHEET: String = "debug_garage_history_sheet"
         const val EXTRA_DEBUG_GARAGE_TRIGGER_UNDO: String = "debug_garage_trigger_undo"
         const val EXTRA_DEBUG_TIMELAPSE_EXPORT_MP4: String = "debug_timelapse_export_mp4"
+        const val EXTRA_DEBUG_PRO_OVERRIDE: String = "debug_pro_override"
     }
 }

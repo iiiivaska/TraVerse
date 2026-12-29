@@ -43,6 +43,7 @@ import com.traverse.domain.territory.AchievementPillar
 import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryMilestoneEvaluation
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
+import com.traverse.domain.packs.CameraRegionContext
 import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapUiState
@@ -70,6 +71,55 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 @Immutable
+data class InlineRegionDownloadOfferUiModel(
+    val packId: String,
+    val displayName: String,
+    val sizeBytes: Long,
+    val sizeLabelRu: String,
+    val isDownloading: Boolean = false,
+    val downloadFraction: Double = 0.0,
+) {
+    // INVARIANT: ADR-006 §5.2 — never leak viewed region names or pack IDs in logs/breadcrumbs.
+    override fun toString(): String = "InlineRegionDownloadOfferUiModel(<redacted>)"
+}
+
+object InlineRegionDownloadOfferPolicy {
+    const val MIN_ZOOM: Double = 8.5
+
+    fun resolve(
+        state: AtlasMapUiState,
+        cameraZoom: Double,
+        downloadingPackId: String? = null,
+        downloadingFraction: Double? = null,
+    ): InlineRegionDownloadOfferUiModel? {
+        if (!cameraZoom.isFinite() || cameraZoom < MIN_ZOOM) return null
+        val offer = state.activeInlinePackOffer ?: return null
+        if (state.regionPacks.any { it.packId == offer.packId && it.isDownloaded }) return null
+        val isActivelyDownloading = downloadingPackId == offer.packId || offer.downloadProgressFraction != null
+        val rawFraction = when {
+            downloadingPackId == offer.packId && downloadingFraction != null -> downloadingFraction
+            offer.downloadProgressFraction != null -> offer.downloadProgressFraction
+            else -> null
+        }
+        val clampedFraction = (rawFraction ?: 0.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
+        val sizeMiB = offer.sizeBytes.toDouble() / (1024.0 * 1024.0)
+        val sizeLabel = when {
+            !sizeMiB.isFinite() || sizeMiB <= 0.0 -> "офлайн"
+            sizeMiB >= 10.0 -> "${sizeMiB.roundToInt()} МБ"
+            else -> String.format(Locale.US, "%.1f МБ", sizeMiB).replace('.', ',')
+        }
+        return InlineRegionDownloadOfferUiModel(
+            packId = offer.packId,
+            displayName = offer.displayName,
+            sizeBytes = offer.sizeBytes,
+            sizeLabelRu = sizeLabel,
+            isDownloading = isActivelyDownloading && rawFraction != null,
+            downloadFraction = clampedFraction,
+        )
+    }
+}
+
+@Immutable
 data class AtlasDisplayProjection(
     val unlockedHexCount: Int,
     val explorationPercent: Int,
@@ -83,16 +133,35 @@ data class AtlasDisplayProjection(
     val errorMessage: String?,
     val activePrivacyZoneCount: Int = 0,
     val explorationPercentPrecise: Double = explorationPercent.toDouble(),
+    val topPillTitleRu: String = activePackName.takeUnless { it == "Нет загруженного пака" } ?: "Весь мир",
+    val topPillMetricRu: String = "${TraVerseUiProjector.formatDecimalCommaRu(explorationPercentPrecise, 1)}%",
+    val downloadedPackCount: Int = if (activePackSizeMb > 0) 1 else 0,
+    val downloadedTotalSizeMb: Int = activePackSizeMb,
+    val searchableRegionCount: Int = 0,
+    val inlinePackOffer: InlineRegionDownloadOfferUiModel? = null,
 ) {
     val privacyOverlayLabel: String?
         get() = if (activePrivacyZoneCount > 0) "Privacy Zone скрыта" else null
 
     val passiveTopPillText: String
-        get() {
-            val pctText = TraVerseUiProjector.formatDecimalCommaRu(explorationPercentPrecise, 1)
-            val city = activePackName.takeUnless { it == "Нет загруженного пака" } ?: "Атлас"
-            return "$city · открыто $pctText%"
+        get() = "$topPillTitleRu · $topPillMetricRu"
+
+    val offlineSettingsSummaryRu: String
+        get() = when {
+            downloadedPackCount >= 2 -> {
+                val noun = TraVerseUiProjector.russianRegionCountNoun(downloadedPackCount)
+                "$downloadedPackCount $noun на карте · $downloadedTotalSizeMb МБ"
+            }
+            downloadedPackCount == 1 && activePackSizeMb > 0 ->
+                "$activePackName · $activePackSizeMb МБ"
+            activePackSizeMb > 0 ->
+                "$activePackName · $activePackSizeMb МБ"
+            else ->
+                "Скачать карту региона"
         }
+
+    // INVARIANT: ADR-006 §5.2 — prevent viewed/home region names in logs/crash breadcrumbs.
+    override fun toString(): String = "AtlasDisplayProjection(<redacted>)"
 }
 
 @Immutable
@@ -140,14 +209,6 @@ data class MapSignalHudProjection(
 ) {
     val degradedPillText: String?
         get() = when {
-            coverageAssessment != null &&
-                coverageAssessment.status == OfflineCoverageStatus.OTHER_DOWNLOADED_PACK_AVAILABLE ->
-                "Открыть ${coverageAssessment.suggestedPackName}"
-            coverageAssessment != null &&
-                (coverageAssessment.status == OfflineCoverageStatus.WORLD_OVERVIEW_ONLY ||
-                    coverageAssessment.status == OfflineCoverageStatus.NO_PACK_INSTALLED) ->
-                "Скачать карту города"
-            isOffline -> "Офлайн"
             gpsQuality == GpsSignalQuality.POOR_FILTERED || gpsQuality == GpsSignalQuality.WEAK ->
                 gpsPillText
             else -> null
@@ -285,7 +346,9 @@ class RideHudActiveTimer {
 }
 
 object ManualRoutePackChangePolicy {
+    @Suppress("DEPRECATION")
     fun shouldClearManualRoute(effect: RegionPackManagerEffect): Boolean = when (effect) {
+        is RegionPackManagerEffect.FlyToRegion -> false
         is RegionPackManagerEffect.PackInstalled,
         is RegionPackManagerEffect.PackActivated,
         is RegionPackManagerEffect.PackDeleted,
@@ -929,43 +992,105 @@ object TraVerseUiProjector {
     private const val PREVIEW_ATLAS_HEXES = 538
     private const val PREVIEW_ATLAS_PERCENT = 49
 
+    fun russianRegionCountNoun(count: Int): String {
+        val absMod100 = kotlin.math.abs(count) % 100
+        val mod10 = absMod100 % 10
+        return when {
+            absMod100 in 11..19 -> "регионов"
+            mod10 == 1 -> "регион"
+            mod10 in 2..4 -> "региона"
+            else -> "регионов"
+        }
+    }
+
     fun projectAtlas(
         state: AtlasMapUiState,
         usePreviewFixtures: Boolean = false,
         activePrivacyZoneCount: Int = 0,
+        cameraZoom: Double = 0.0,
+        downloadingPackId: String? = null,
+        downloadingFraction: Double? = null,
     ): AtlasDisplayProjection {
         val realHexes = state.territory.unlockedHexes.size
-        val activePack = state.activeRegionPack
-        val hasLiveAtlas = realHexes > 0 || activePack != null
+        val downloadedPacks = state.regionPacks.filter { it.isDownloaded }
+        val focusedPack = state.focusedRegionPackId?.let { id ->
+            downloadedPacks.firstOrNull { it.packId == id }
+        } ?: state.activeRegionPack ?: downloadedPacks.firstOrNull()
+        val hasLiveAtlas = realHexes > 0 || downloadedPacks.isNotEmpty()
         val displayHexes = if (realHexes > 0 || !usePreviewFixtures) realHexes else PREVIEW_ATLAS_HEXES
+        val focusedUnlocked = focusedPack?.let { state.unlockedHexCountByPackId[it.packId] ?: 0 } ?: 0
+        val focusedFraction = if (focusedPack != null && focusedPack.totalRideableHexCount > 0L) {
+            (focusedUnlocked.toDouble() / focusedPack.totalRideableHexCount.toDouble()).coerceIn(0.0, 1.0)
+        } else {
+            state.explorationProgressFraction
+        }
         val displayPercent = when {
-            activePack != null && activePack.totalRideableHexCount > 0L ->
-                (state.explorationProgressFraction * 100.0).roundToInt().coerceIn(0, 100)
+            focusedPack != null && focusedPack.totalRideableHexCount > 0L ->
+                (focusedFraction * 100.0).roundToInt().coerceIn(0, 100)
             realHexes > 0 ->
                 (realHexes.coerceAtMost(1000) / 10).coerceIn(1, 100)
             usePreviewFixtures -> PREVIEW_ATLAS_PERCENT
             else -> 0
         }
-        val packSizeMb = activePack?.let { (it.sizeBytes / (1024L * 1024L)).toInt().coerceAtLeast(1) }
+        val packSizeMb = focusedPack?.let { (it.sizeBytes / (1024L * 1024L)).toInt().coerceAtLeast(1) }
             ?: if (usePreviewFixtures) 68 else 0
-        val packName = activePack?.name
-            ?: if (usePreviewFixtures) "Амстердам и окрестности" else "Нет загруженного пака"
-        val packSummary = if (activePack != null) {
-            "$packSizeMb МБ · Активен офлайн (${activePack.packVersion})"
-        } else if (usePreviewFixtures) {
-            "68 МБ · Активен офлайн (v2026.12)"
+        val totalDownloadedSizeMb = if (downloadedPacks.isNotEmpty()) {
+            (downloadedPacks.sumOf { it.sizeBytes.coerceAtLeast(0L) } / (1024L * 1024L)).toInt().coerceAtLeast(1)
         } else {
-            "Загрузите Region Pack для офлайн-маршрутов"
+            packSizeMb
+        }
+        val packName = focusedPack?.name
+            ?: if (usePreviewFixtures) "Амстердам и окрестности" else "Нет загруженного пака"
+        val packSummary = if (focusedPack != null) {
+            "$packSizeMb МБ · На карте (${focusedPack.packVersion})"
+        } else if (usePreviewFixtures) {
+            "68 МБ · На карте (v2026.12)"
+        } else {
+            "Загрузите карту региона для офлайн-маршрутов"
         }
 
         val displayPercentPrecise = when {
-            activePack != null && activePack.totalRideableHexCount > 0L ->
-                (state.explorationProgressFraction * 100.0).coerceIn(0.0, 100.0)
+            focusedPack != null && focusedPack.totalRideableHexCount > 0L ->
+                (focusedFraction * 100.0).coerceIn(0.0, 100.0)
             realHexes > 0 ->
                 (realHexes.coerceAtMost(1000) / 10.0).coerceIn(0.1, 100.0)
             usePreviewFixtures -> PREVIEW_ATLAS_PERCENT.toDouble()
             else -> 0.0
         }
+
+        val (topTitle, topMetric) = when (val ctx = state.cameraContext) {
+            is CameraRegionContext.InstalledRegion -> {
+                val pct = if (ctx.totalRideableHexCount > 0L) {
+                    "${formatDecimalCommaRu((ctx.unlockedFraction * 100.0).coerceIn(0.0, 100.0), 1)}%"
+                } else {
+                    russianHexNounPhrase(ctx.unlockedHexCountInPack)
+                }
+                ctx.displayName to pct
+            }
+            is CameraRegionContext.UndownloadedCatalogRegion -> {
+                ctx.displayName to "обзор"
+            }
+            is CameraRegionContext.WorldOverview -> {
+                if (usePreviewFixtures && downloadedPacks.isEmpty()) {
+                    packName to "${formatDecimalCommaRu(displayPercentPrecise, 1)}%"
+                } else {
+                    val metric = when {
+                        displayHexes > 0 -> russianHexNounPhrase(displayHexes)
+                        downloadedPacks.isNotEmpty() -> "${downloadedPacks.size} ${russianRegionCountNoun(downloadedPacks.size)}"
+                        else -> "обзор"
+                    }
+                    "Весь мир" to metric
+                }
+            }
+        }
+
+        val inlineOffer = InlineRegionDownloadOfferPolicy.resolve(
+            state = state,
+            cameraZoom = cameraZoom,
+            downloadingPackId = downloadingPackId,
+            downloadingFraction = downloadingFraction,
+        )
+
         return AtlasDisplayProjection(
             unlockedHexCount = displayHexes,
             explorationPercent = displayPercent,
@@ -979,6 +1104,12 @@ object TraVerseUiProjector {
             errorMessage = state.errorMessage,
             activePrivacyZoneCount = activePrivacyZoneCount.coerceAtLeast(0),
             explorationPercentPrecise = displayPercentPrecise,
+            topPillTitleRu = topTitle,
+            topPillMetricRu = topMetric,
+            downloadedPackCount = downloadedPacks.size,
+            downloadedTotalSizeMb = totalDownloadedSizeMb,
+            searchableRegionCount = maxOf(state.searchableRegionCount, downloadedPacks.size),
+            inlinePackOffer = inlineOffer,
         )
     }
 

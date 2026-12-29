@@ -10,3 +10,7 @@
 -keepclassmembers class com.traverse.adapters.observability.NativeFlightRecorderBridge {
     native <methods>;
 }
+
+-keepclassmembers class com.traverse.app.di.RegionPackRouting {
+    native <methods>;
+}

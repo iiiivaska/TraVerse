@@ -1,6 +1,8 @@
 package com.traverse.app.ui.components
 
 import android.animation.ValueAnimator
+import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -27,15 +29,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,24 +151,155 @@ fun AtlasMapBackdrop(
         if (overlayLabel != null) {
             TvOverlayBadge(
                 leadingText = overlayLabel,
-                trailingText = if (isLiveMapLibreActive) null else OSM_ATTRIBUTION,
+                trailingText = if (isLiveMapLibreActive) null else CLEAN_OSM_ATTRIBUTION_BADGE,
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
             )
         } else if (!isLiveMapLibreActive && style != AtlasBackdropStyle.SHARE_POSTCARD) {
-            Text(
-                text = OSM_ATTRIBUTION,
-                style = theme.typography.bodyCaption.textStyle,
-                color = theme.colors.inkPrimary,
-                modifier = Modifier.align(Alignment.BottomEnd)
-                    .background(theme.colors.surfaceCard)
-                    .padding(horizontal = theme.metrics.spacingXs),
+            TraVerseOsmAttributionBadge(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(theme.metrics.spacingSm),
             )
         }
     }
 }
 
 internal const val OSM_ATTRIBUTION = "© OpenStreetMap contributors"
+internal const val CLEAN_OSM_ATTRIBUTION_BADGE = "© OpenStreetMap"
+private const val OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"
+private const val MAPLIBRE_URL = "https://maplibre.org"
+
+@Composable
+internal fun TraVerseOsmAttributionBadge(
+    modifier: Modifier = Modifier,
+    interactive: Boolean = true,
+) {
+    val theme = LocalTvTheme.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    var showDialog by remember { mutableStateOf(false) }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            containerColor = theme.colors.surfacePrimary,
+            titleContentColor = theme.colors.inkPrimary,
+            textContentColor = theme.colors.inkSecondary,
+            title = {
+                Text(
+                    text = "Картографические данные",
+                    style = theme.typography.sectionTitle.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
+                    Text(
+                        text = "© Участники OpenStreetMap. Геоданные распространяются по открытой лицензии Open Database License (ODbL 1.0).",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                    Text(
+                        text = "Векторный рендеринг офлайн-карт выполнен на движке MapLibre Native (лицензия BSD).",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd)) {
+                        Text(
+                            text = "OpenStreetMap (ODbL)",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.accentPrimary,
+                            modifier = Modifier
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(OSM_COPYRIGHT_URL))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                }
+                                .padding(vertical = theme.metrics.spacingXs),
+                        )
+                        Text(
+                            text = "MapLibre (BSD)",
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.accentPrimary,
+                            modifier = Modifier
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(MAPLIBRE_URL))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                }
+                                .padding(vertical = theme.metrics.spacingXs),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text(
+                        text = "Закрыть",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.accentPrimary,
+                    )
+                }
+            },
+        )
+    }
+
+    val badgeSurface = if (theme.isOpaqueSurfaceRequired) {
+        theme.colors.surfaceHudCard
+    } else {
+        theme.colors.surfaceGlass.copy(alpha = 0.82f)
+    }
+    val badgeBorder = if (theme.isOpaqueSurfaceRequired) {
+        theme.colors.borderControl
+    } else {
+        theme.colors.surfaceGlassBorder
+    }
+
+    Surface(
+        modifier = modifier.then(
+            if (interactive) {
+                Modifier.semantics {
+                    role = Role.Button
+                    contentDescription = "Атрибуция карты OpenStreetMap и MapLibre"
+                }
+            } else {
+                Modifier
+            },
+        ),
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = badgeSurface,
+        border = BorderStroke(theme.hairlineBorder, badgeBorder),
+    ) {
+        Text(
+            text = CLEAN_OSM_ATTRIBUTION_BADGE,
+            style = theme.typography.bodyCaption.textStyle,
+            color = theme.colors.inkSecondary,
+            maxLines = 1,
+            modifier = Modifier
+                .then(
+                    if (interactive) {
+                        Modifier.clickable {
+                            TvHaptics.perform(view, TvHapticCue.LightImpact)
+                            showDialog = true
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(
+                    horizontal = theme.metrics.spacingSm,
+                    vertical = theme.strongBorder,
+                ),
+        )
+    }
+}
 
 @Composable
 private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFraction: Float) {

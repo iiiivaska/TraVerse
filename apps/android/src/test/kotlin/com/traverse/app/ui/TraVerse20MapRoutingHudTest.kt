@@ -313,7 +313,7 @@ class TraVerse20MapRoutingHudTest {
         assertEquals(GpsSignalQuality.EXCELLENT, hudSignal.gpsQuality)
         assertEquals(5, hudSignal.autoRecenterRemainingSeconds)
         assertEquals("↺ К КУРСУ · 5с", hudSignal.autoRecenterPillText)
-        assertEquals("Открыть Санкт-Петербург", hudSignal.degradedPillText)
+        assertNull(hudSignal.degradedPillText)
         assertTrue(panned.shouldShowCompassRose)
     }
 

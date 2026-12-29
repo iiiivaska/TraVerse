@@ -217,6 +217,7 @@ fun TraVerseAppRoot(
     debugInitialGarageAddSheet: Boolean = false,
     debugInitialGarageHistorySheet: Boolean = false,
     debugAutoStartTimeLapseVideoExport: Boolean = false,
+    debugProOverride: Boolean = false,
     onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -369,6 +370,7 @@ fun TraVerseAppRoot(
     val emptyCycleStageFlow = remember { MutableStateFlow(MapCameraCycleStage.CENTER_2D) }
     val emptyLayerFlow = remember { MutableStateFlow(MapLayerVisibility()) }
     val emptyCameraCenterFlow = remember { MutableStateFlow<GeoCoordinate?>(null) }
+    val emptyCameraZoomFlow = remember { MutableStateFlow(LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM) }
     val cameraSnapshot by (mapHost?.cameraSnapshot ?: emptyCameraFlow).collectAsStateWithLifecycle()
     val cameraCycleStage by (mapHost?.cameraCycleStage ?: emptyCycleStageFlow).collectAsStateWithLifecycle()
     val is3dPitchActive = cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ||
@@ -402,6 +404,7 @@ fun TraVerseAppRoot(
         }
     }
     val activeCameraCenter by (mapHost?.activeCameraCenter ?: emptyCameraCenterFlow).collectAsStateWithLifecycle()
+    val activeCameraZoom by (mapHost?.activeCameraZoom ?: emptyCameraZoomFlow).collectAsStateWithLifecycle()
     val atlasRootState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
     val rideHudRootState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val garageRootState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
@@ -436,6 +439,14 @@ fun TraVerseAppRoot(
                 ?.packs
                 ?.firstOrNull { it.packId == packId }
                 ?.bbox
+        }
+    }
+
+    val resolvePlannerPackBBoxOverride: () -> RegionBBox? = {
+        if (appGraph.atlasMapViewModel.uiState.value.installedPackBBoxes.isNotEmpty()) {
+            null
+        } else {
+            resolveInstalledPackBBox()?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
         }
     }
 
@@ -604,11 +615,10 @@ fun TraVerseAppRoot(
     }
 
     LaunchedEffect(packDownloadState, atlasRootState.regionPacks) {
+        if (atlasRootState.activeRegionPackId != null) return@LaunchedEffect
         val installedDir = (packDownloadState as? RegionPackDownloadUiState.Installed)?.packDir ?: return@LaunchedEffect
         val installedPackId = installedDir.name
-        if (atlasRootState.activeRegionPackId != installedPackId &&
-            atlasRootState.regionPacks.any { it.packId == installedPackId }
-        ) {
+        if (atlasRootState.regionPacks.any { it.packId == installedPackId }) {
             appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SelectRegionPack(installedPackId))
         }
     }
@@ -803,8 +813,7 @@ fun TraVerseAppRoot(
 
     val removeExactWaypoint: (UuidV7) -> Unit = { waypointId ->
         manualRouteExportStatusMessage = null
-        val bboxRaw = resolveInstalledPackBBox()
-        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+        val regionBBox = resolvePlannerPackBBoxOverride()
         uiScope.launch {
             withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
             appGraph.atlasMapViewModel.onIntent(
@@ -830,8 +839,7 @@ fun TraVerseAppRoot(
     val triggerSmartFogLoop: (LoopDistancePreset?, FogLoopStrategy?, Boolean) -> Unit = { preset, strategy, shuffle ->
         manualRouteExportStatusMessage = null
         scrubbedElevationFraction = null
-        val bboxRaw = resolveInstalledPackBBox()
-        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+        val regionBBox = resolvePlannerPackBBoxOverride()
         uiScope.launch {
             if (preset != null) {
                 appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetSmartLoopPreset(preset))
@@ -867,10 +875,7 @@ fun TraVerseAppRoot(
 
     val removeManualRouteHex: (com.traverse.domain.model.HexId) -> Unit = { hexId ->
         manualRouteExportStatusMessage = null
-        val bboxRaw = resolveInstalledPackBBox()
-        val regionBBox = bboxRaw?.let {
-            RegionBBox(minLat = it.minLat, maxLat = it.maxLat, minLon = it.minLon, maxLon = it.maxLon)
-        }
+        val regionBBox = resolvePlannerPackBBoxOverride()
         uiScope.launch {
             withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
             appGraph.atlasMapViewModel.onIntent(
@@ -886,10 +891,7 @@ fun TraVerseAppRoot(
 
     val toggleManualRouteLoop: () -> Unit = {
         manualRouteExportStatusMessage = null
-        val bboxRaw = resolveInstalledPackBBox()
-        val regionBBox = bboxRaw?.let {
-            RegionBBox(minLat = it.minLat, maxLat = it.maxLat, minLon = it.minLon, maxLon = it.maxLon)
-        }
+        val regionBBox = resolvePlannerPackBBoxOverride()
         uiScope.launch {
             withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
             appGraph.atlasMapViewModel.onIntent(
@@ -973,6 +975,13 @@ fun TraVerseAppRoot(
                 totalRideableHexCount = entry.hexCount.toLong(),
                 packVersion = entry.epoch,
                 graphEpochId = entry.epoch,
+                centerLatDeg = (entry.bbox.minLat + entry.bbox.maxLat) * 0.5,
+                centerLonDeg = (entry.bbox.minLon + entry.bbox.maxLon) * 0.5,
+                minLatDeg = entry.bbox.minLat,
+                maxLatDeg = entry.bbox.maxLat,
+                minLonDeg = entry.bbox.minLon,
+                maxLonDeg = entry.bbox.maxLon,
+                regionGroup = entry.regionGroup,
             )
         }
         val activeId = (packDownloadState as? RegionPackDownloadUiState.Installed)?.packDir?.name
@@ -986,7 +995,10 @@ fun TraVerseAppRoot(
             )
         } else if (navState.current == TraVerseDestination.MapHomeOffline) {
             appGraph.regionPackManagerViewModel.onIntent(
-                RegionPackManagerIntent.Load(activePackId = activeId),
+                RegionPackManagerIntent.Load(
+                    activePackId = activeId,
+                    devProUnlocked = debugProOverride || appGraph.regionPackManagerViewModel.uiState.value.isProUnlocked,
+                ),
             )
         }
     }
@@ -1396,7 +1408,10 @@ fun TraVerseAppRoot(
         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
         appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
         appGraph.regionPackManagerViewModel.onIntent(
-            RegionPackManagerIntent.Load(activePackId = appGraph.localPreferences.activeRegionPackId),
+            RegionPackManagerIntent.Load(
+                activePackId = appGraph.localPreferences.activeRegionPackId,
+                devProUnlocked = debugProOverride || appGraph.regionPackManagerViewModel.uiState.value.isProUnlocked,
+            ),
         )
         try {
             withTimeoutOrNull(3_000L) { initialLoadSettled.await() }
@@ -1440,10 +1455,18 @@ fun TraVerseAppRoot(
             }
         }
         launch {
+            @Suppress("DEPRECATION")
             appGraph.regionPackManagerViewModel.effects.collect { effect ->
                 when (effect) {
                     is RegionPackManagerEffect.PaywallRequired -> {
                         navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                    }
+                    is RegionPackManagerEffect.FlyToRegion -> {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                        val box = effect.bbox
+                        if (box != null) {
+                            mapHost?.requestFlyToBounds(box)
+                        }
                     }
                     is RegionPackManagerEffect.PackInstalled,
                     is RegionPackManagerEffect.PackActivated,
@@ -1456,7 +1479,9 @@ fun TraVerseAppRoot(
                             appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearExactRoute)
                             appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ExitExactRouteBuilder)
                         }
+                        appGraph.worldTileRouterCoordinator.refreshFromDisk(force = true)
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshMultiPackGazetteer())
                         refreshDatabaseSummary()
                     }
                 }
@@ -2118,8 +2143,27 @@ fun TraVerseAppRoot(
             }
 
             TraVerseDestination.MapHomeDefault -> {
-                val atlas = remember(atlasRootState, usePreviewFixtures, activePrivacyZoneCount) {
-                    TraVerseUiProjector.projectAtlas(atlasRootState, usePreviewFixtures, activePrivacyZoneCount)
+                val activeDownloadingFraction = remember(packManagerState.packs, packManagerState.downloadingPackId) {
+                    packManagerState.downloadingPackId?.let { id ->
+                        packManagerState.packs.firstOrNull { it.packId == id }?.downloadFraction
+                    }
+                }
+                val atlas = remember(
+                    atlasRootState,
+                    usePreviewFixtures,
+                    activePrivacyZoneCount,
+                    activeCameraZoom,
+                    packManagerState.downloadingPackId,
+                    activeDownloadingFraction,
+                ) {
+                    TraVerseUiProjector.projectAtlas(
+                        state = atlasRootState,
+                        usePreviewFixtures = usePreviewFixtures,
+                        activePrivacyZoneCount = activePrivacyZoneCount,
+                        cameraZoom = activeCameraZoom,
+                        downloadingPackId = packManagerState.downloadingPackId,
+                        downloadingFraction = activeDownloadingFraction,
+                    )
                 }
                 val garageBikePills = remember(garageRootState.bikes) {
                     garageRootState.bikes.map { item ->
@@ -2165,8 +2209,7 @@ fun TraVerseAppRoot(
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SelectSearchResultFlyTo(res))
                     },
                     onSelectSearchResultAddWaypoint = { res ->
-                        val bboxRaw = resolveInstalledPackBBox()
-                        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+                        val regionBBox = resolvePlannerPackBBoxOverride()
                         uiScope.launch {
                             withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
                             appGraph.atlasMapViewModel.onIntent(
@@ -2208,16 +2251,18 @@ fun TraVerseAppRoot(
                     onLayersSheetOpenChange = { showMapLayersSheet = it },
                     is3dPitchActive = is3dPitchActive,
                     onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
+                    onDownloadInlineOffer = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.DownloadPack(packId))
+                    },
+                    onCancelInlineOfferDownload = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.CancelDownload(packId))
+                    },
+                    onDismissInlineOffer = { packId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.DismissInlinePackOffer(packId))
+                    },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
-                        val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
-                        if (mapSignalHud.coverageAssessment?.status == OfflineCoverageStatus.OTHER_DOWNLOADED_PACK_AVAILABLE &&
-                            !suggestedPackId.isNullOrBlank()
-                        ) {
-                            appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.ActivatePack(suggestedPackId))
-                        } else {
-                            navigateTo(TraVerseDestination.MapHomeOffline)
-                        }
+                        navigateTo(TraVerseDestination.MapHomeOffline)
                     },
                     onSelectTheme = selectAppTheme,
                     onUpdateLayerVisibility = { transform -> mapHost?.updateLayerVisibility(transform) },
@@ -2274,8 +2319,27 @@ fun TraVerseAppRoot(
             }
 
             TraVerseDestination.MapHomeDark -> {
-                val atlas = remember(atlasRootState, usePreviewFixtures, activePrivacyZoneCount) {
-                    TraVerseUiProjector.projectAtlas(atlasRootState, usePreviewFixtures, activePrivacyZoneCount)
+                val activeDownloadingFraction = remember(packManagerState.packs, packManagerState.downloadingPackId) {
+                    packManagerState.downloadingPackId?.let { id ->
+                        packManagerState.packs.firstOrNull { it.packId == id }?.downloadFraction
+                    }
+                }
+                val atlas = remember(
+                    atlasRootState,
+                    usePreviewFixtures,
+                    activePrivacyZoneCount,
+                    activeCameraZoom,
+                    packManagerState.downloadingPackId,
+                    activeDownloadingFraction,
+                ) {
+                    TraVerseUiProjector.projectAtlas(
+                        state = atlasRootState,
+                        usePreviewFixtures = usePreviewFixtures,
+                        activePrivacyZoneCount = activePrivacyZoneCount,
+                        cameraZoom = activeCameraZoom,
+                        downloadingPackId = packManagerState.downloadingPackId,
+                        downloadingFraction = activeDownloadingFraction,
+                    )
                 }
                 val garageBikePills = remember(garageRootState.bikes) {
                     garageRootState.bikes.map { item ->
@@ -2321,8 +2385,7 @@ fun TraVerseAppRoot(
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SelectSearchResultFlyTo(res))
                     },
                     onSelectSearchResultAddWaypoint = { res ->
-                        val bboxRaw = resolveInstalledPackBBox()
-                        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+                        val regionBBox = resolvePlannerPackBBoxOverride()
                         uiScope.launch {
                             withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
                             appGraph.atlasMapViewModel.onIntent(
@@ -2364,16 +2427,18 @@ fun TraVerseAppRoot(
                     onLayersSheetOpenChange = { showMapLayersSheet = it },
                     is3dPitchActive = is3dPitchActive,
                     onToggle2d3dPitch = { mapHost?.toggle2d3dPitch(isActiveRideRecording = false) },
+                    onDownloadInlineOffer = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.DownloadPack(packId))
+                    },
+                    onCancelInlineOfferDownload = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.CancelDownload(packId))
+                    },
+                    onDismissInlineOffer = { packId ->
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.DismissInlinePackOffer(packId))
+                    },
                     onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
                     onDegradedStatusClick = {
-                        val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
-                        if (mapSignalHud.coverageAssessment?.status == OfflineCoverageStatus.OTHER_DOWNLOADED_PACK_AVAILABLE &&
-                            !suggestedPackId.isNullOrBlank()
-                        ) {
-                            appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.ActivatePack(suggestedPackId))
-                        } else {
-                            navigateTo(TraVerseDestination.MapHomeOffline)
-                        }
+                        navigateTo(TraVerseDestination.MapHomeOffline)
                     },
                     onSelectTheme = selectAppTheme,
                     onUpdateLayerVisibility = { transform -> mapHost?.updateLayerVisibility(transform) },
@@ -2489,8 +2554,11 @@ fun TraVerseAppRoot(
                     onCancelDownload = { packId ->
                         appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.CancelDownload(packId))
                     },
-                    onActivatePack = { packId ->
-                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.ActivatePack(packId))
+                    onFocusRegionOnMap = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.FocusRegionOnMap(packId))
+                    },
+                    onUpdateSearchQuery = { query ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.UpdateSearchQuery(query))
                     },
                     onDeletePack = { packId ->
                         appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.DeletePack(packId))
