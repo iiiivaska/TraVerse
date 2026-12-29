@@ -56,10 +56,16 @@ import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.seconds
 import java.util.concurrent.CopyOnWriteArrayList
 import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.presentation.summary.PostRideSummaryUiState
@@ -683,6 +689,7 @@ class AndroidFieldNavigatorV21Test {
     }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun bufferedHudLifecycleChannelDeletesWalImmediatelyAndDeliversRideFinalizedAndEmptyRideDiscardedAfterZeroSubscriberGap() {
         val tempRoot = Files.createTempDirectory("traverse-v21-buffered-lifecycle").toFile()
         try {
@@ -701,35 +708,47 @@ class AndroidFieldNavigatorV21Test {
             )
             val nowBaseMs = 1_770_000_000_000L
             var fakeNowMs = nowBaseMs
-            val graph = TraVerseAppGraph.create(
-                riderId = UuidV7.generate(nowBaseMs),
-                storageHandle = storageHandle,
-                nativeBridges = TraVerseNativeBridges(
-                    recording = jni.recording,
-                    routing = NoOpRoutingBridge,
-                    fogPrep = NoOpFogPrepBridge,
-                ),
-                localPreferences = AndroidLocalPreferences.inMemory(),
-                clock = Clock { fakeNowMs },
-            )
-            try {
-                runBlocking {
-                    // Case 1: RideFinalized emitted with ZERO active UI collectors (simulating Activity recreation during finishRide()).
-                    graph.activeRideHudViewModel.onIntent(
-                        ActiveRideHudIntent.StartRide(
-                            riderId = graph.riderId,
-                            title = "Заезд без активного UI",
-                        ),
-                    )
-                    withTimeout(3_000L) {
-                        while (graph.activeRideHudViewModel.uiState.value.phase != RideRecordingPhase.RECORDING) {
-                            delay(10L)
-                        }
+            runTest(timeout = 3.seconds) {
+                val graph = TraVerseAppGraph.create(
+                    riderId = UuidV7.generate(nowBaseMs),
+                    storageHandle = storageHandle,
+                    nativeBridges = TraVerseNativeBridges(
+                        recording = jni.recording,
+                        routing = NoOpRoutingBridge,
+                        fogPrep = NoOpFogPrepBridge,
+                    ),
+                    localPreferences = AndroidLocalPreferences.inMemory(),
+                    clock = Clock { fakeNowMs },
+                    parentScope = this,
+                    ownsScope = false,
+                )
+                try {
+                    val hud = graph.activeRideHudViewModel
+                    suspend fun startRide(title: String): UuidV7 {
+                        hud.onIntent(ActiveRideHudIntent.StartRide(riderId = graph.riderId, title = title))
+                        hud.uiState.first { it.phase == RideRecordingPhase.RECORDING }
+                        // RECORDING is published before StartRide releases its transition gate.
+                        runCurrent()
+                        assertEquals(RideRecordingPhase.RECORDING, hud.uiState.value.phase)
+                        return assertNotNull(hud.uiState.value.activeRideId)
                     }
-                    val finalizedRideId = assertNotNull(graph.activeRideHudViewModel.uiState.value.activeRideId)
+
+                    suspend fun collectBufferedEffects(): List<ActiveRideHudEffect> {
+                        val effects = mutableListOf<ActiveRideHudEffect>()
+                        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+                            graph.activeRideHudEffects.collect { effects.add(it) }
+                        }
+                        try {
+                            runCurrent()
+                        } finally {
+                            collector.cancelAndJoin()
+                        }
+                        return effects
+                    }
+
+                    val finalizedRideId = startRide("Заезд без активного UI")
                     val finalizedWal = AndroidWalCrashRecovery.walFileFor(paths.walDirectory, finalizedRideId)
                     assertTrue(finalizedWal.isFile, "WAL file must exist while recording")
-
                     val rideFixes = listOf(
                         Triple(55.7330, 37.6020, 2_000L),
                         Triple(55.7332, 37.6023, 7_000L),
@@ -737,7 +756,7 @@ class AndroidFieldNavigatorV21Test {
                     )
                     rideFixes.forEachIndexed { idx, (lat, lon, offsetMs) ->
                         fakeNowMs = nowBaseMs + offsetMs
-                        graph.activeRideHudViewModel.onIntent(
+                        hud.onIntent(
                             ActiveRideHudIntent.RecordFix(
                                 point = TrackPoint(
                                     latDeg = lat,
@@ -749,82 +768,46 @@ class AndroidFieldNavigatorV21Test {
                                 discoveredHexId = HexId(0x8a1f1d480000010L + idx),
                             ),
                         )
-                    }
-                    withTimeout(3_000L) {
-                        while (graph.activeRideHudViewModel.uiState.value.confirmedFixCount < rideFixes.size) {
-                            delay(10L)
-                        }
+                        runCurrent()
+                        assertEquals(idx + 1, hud.uiState.value.confirmedFixCount)
                     }
 
-                    // Finalize while ZERO UI subscribers are attached to graph.activeRideHudEffects!
                     fakeNowMs = nowBaseMs + 20_000L
-                    graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
-                    withTimeout(3_000L) {
-                        while (finalizedWal.exists()) {
-                            delay(10L)
-                        }
-                    }
-                    assertFalse(finalizedWal.exists(), "ADR-003 §2.3: WAL must be deleted immediately in TraVerseAppGraph even with 0 UI subscribers")
-
-                    // Attach UI collector AFTER finishRide() completed -> must still receive buffered RideFinalized!
-                    val reattachedEffects = CopyOnWriteArrayList<ActiveRideHudEffect>()
-                    val collector1 = launch(start = CoroutineStart.UNDISPATCHED) {
-                        graph.activeRideHudEffects.collect { reattachedEffects.add(it) }
-                    }
-                    try {
-                        withTimeout(3_000L) {
-                            while (reattachedEffects.none { it is ActiveRideHudEffect.RideFinalized && it.ride.id == finalizedRideId }) {
-                                delay(10L)
-                            }
-                        }
-                    } finally {
-                        collector1.cancel()
-                    }
-                    assertTrue(reattachedEffects.any { it is ActiveRideHudEffect.RideFinalized && it.ride.id == finalizedRideId })
-
-                    // Case 2: EmptyRideDiscarded emitted while ZERO UI subscribers are attached (collector1 was cancelled).
-                    fakeNowMs = nowBaseMs + 30_000L
-                    graph.activeRideHudViewModel.onIntent(
-                        ActiveRideHudIntent.StartRide(
-                            riderId = graph.riderId,
-                            title = "Пустой заезд без UI",
-                        ),
+                    hud.onIntent(ActiveRideHudIntent.FinishRide)
+                    hud.uiState.first { it.phase == RideRecordingPhase.SUMMARY || it.phase == RideRecordingPhase.PAUSED }
+                    runCurrent()
+                    assertFalse(finalizedWal.exists(), "Finalized WAL must be removed before UI reattaches")
+                    assertEquals(RideRecordingPhase.SUMMARY, hud.uiState.value.phase)
+                    val completed = assertNotNull(hud.uiState.value.completedRide)
+                    assertEquals(finalizedRideId, completed.id)
+                    assertNotNull(graph.storage.getRideById(finalizedRideId))
+                    val first = collectBufferedEffects()
+                    val expectedFirst = listOf(
+                        ActiveRideHudEffect.RideStarted(finalizedRideId),
+                        ActiveRideHudEffect.RideFinalized(completed),
                     )
-                    withTimeout(3_000L) {
-                        while (graph.activeRideHudViewModel.uiState.value.phase != RideRecordingPhase.RECORDING) {
-                            delay(10L)
-                        }
-                    }
-                    val emptyRideId = assertNotNull(graph.activeRideHudViewModel.uiState.value.activeRideId)
+                    assertEquals(expectedFirst, first)
+
+                    fakeNowMs = nowBaseMs + 30_000L
+                    val emptyRideId = startRide("Пустой заезд без UI")
                     val emptyWal = AndroidWalCrashRecovery.walFileFor(paths.walDirectory, emptyRideId)
                     assertTrue(emptyWal.isFile, "WAL file must exist for started empty ride")
-
                     fakeNowMs = nowBaseMs + 35_000L
-                    graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
-                    withTimeout(3_000L) {
-                        while (emptyWal.exists()) {
-                            delay(10L)
-                        }
-                    }
-                    assertFalse(emptyWal.exists(), "ADR-003 §2.3: Empty ride WAL must be deleted immediately even with 0 UI subscribers")
-
-                    val reattachedEffects2 = CopyOnWriteArrayList<ActiveRideHudEffect>()
-                    val collector2 = launch(start = CoroutineStart.UNDISPATCHED) {
-                        graph.activeRideHudEffects.collect { reattachedEffects2.add(it) }
-                    }
-                    try {
-                        withTimeout(3_000L) {
-                            while (reattachedEffects2.none { it is ActiveRideHudEffect.EmptyRideDiscarded && it.rideId == emptyRideId }) {
-                                delay(10L)
-                            }
-                        }
-                    } finally {
-                        collector2.cancel()
-                    }
-                    assertTrue(reattachedEffects2.any { it is ActiveRideHudEffect.EmptyRideDiscarded && it.rideId == emptyRideId })
+                    hud.onIntent(ActiveRideHudIntent.FinishRide)
+                    hud.uiState.first { it.phase == RideRecordingPhase.IDLE || it.phase == RideRecordingPhase.PAUSED }
+                    runCurrent()
+                    assertFalse(emptyWal.exists(), "Empty ride WAL must be removed before UI reattaches")
+                    assertEquals(RideRecordingPhase.IDLE, hud.uiState.value.phase)
+                    assertNull(graph.storage.getRideById(emptyRideId))
+                    assertEquals(
+                        listOf(ActiveRideHudEffect.RideStarted(emptyRideId), ActiveRideHudEffect.EmptyRideDiscarded(emptyRideId)),
+                        collectBufferedEffects(),
+                    )
+                    assertEquals(expectedFirst, first)
+                    assertTrue(collectBufferedEffects().isEmpty())
+                } finally {
+                    graph.close()
                 }
-            } finally {
-                graph.close()
             }
         } finally {
             tempRoot.deleteRecursively()
