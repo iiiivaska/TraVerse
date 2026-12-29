@@ -122,6 +122,7 @@ import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.designsystem.generated.TvVisualPreset
+import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7
@@ -131,6 +132,7 @@ import com.traverse.domain.navigation.MapCameraTrackingEngine
 import com.traverse.domain.navigation.MapCameraTrackingMode
 import com.traverse.domain.navigation.OfflineCoverageStatus
 import com.traverse.domain.navigation.PackCoverageCandidate
+import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.FogLoopStrategy
 import com.traverse.domain.quest.LoopDistancePreset
@@ -178,6 +180,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -840,18 +843,36 @@ fun TraVerseAppRoot(
         }
     }
 
+    var smartLoopAccessJob by remember(appGraph) { mutableStateOf<Job?>(null) }
     val triggerSmartFogLoop: (LoopDistancePreset?, FogLoopStrategy?, Boolean) -> Unit = { preset, strategy, shuffle ->
         manualRouteExportStatusMessage = null
         scrubbedElevationFraction = null
         val vm = appGraph.atlasMapViewModel
         if (preset != null) vm.onIntent(AtlasMapIntent.SetSmartLoopPreset(preset))
         if (strategy != null) vm.onIntent(AtlasMapIntent.SetSmartLoopStrategy(strategy))
-        val bounds = appGraph.worldMountedPacks.value.mountedPacks.associate { pack ->
-            val box = pack.bbox
-            pack.packId to RegionBBox(box.minLat, box.maxLat, box.minLon, box.maxLon)
-        }
-        if (!vm.generateAndroidSmartLoop(appGraph.lastLiveCoordinate.value, shuffle, bounds)) {
-            manualRouteExportStatusMessage = "Для умной петли загрузите офлайн-карту региона"
+        smartLoopAccessJob?.cancel()
+        smartLoopAccessJob = uiScope.launch {
+            val bounds = appGraph.worldMountedPacks.value.mountedPacks.associate { pack ->
+                val box = pack.bbox
+                pack.packId to RegionBBox(box.minLat, box.maxLat, box.minLon, box.maxLon)
+            }
+            val dispatched = try {
+                vm.generateAndroidSmartLoop(
+                    origin = appGraph.lastLiveCoordinate.value,
+                    shuffle = shuffle,
+                    bounds = bounds,
+                    storage = appGraph.storage,
+                    entitlementEngine = appGraph.entitlementEngine,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                manualRouteExportStatusMessage = "Не удалось проверить доступ к умным петлям"
+                return@launch
+            }
+            if (!dispatched) {
+                manualRouteExportStatusMessage = "Для умной петли загрузите офлайн-карту региона"
+            }
         }
     }
 
@@ -3724,22 +3745,37 @@ internal fun RegionPackManagerViewModel.loadRegionPacks(
     )
 }
 
-internal fun AtlasMapViewModel.generateAndroidSmartLoop(
+internal suspend fun AtlasMapViewModel.generateAndroidSmartLoop(
     origin: GeoCoordinate?,
     shuffle: Boolean,
     bounds: Map<String, RegionBBox>,
+    storage: StoragePort,
+    entitlementEngine: EntitlementEngine,
 ): Boolean {
+    val freeQuota = withContext(Dispatchers.IO) {
+        val access = entitlementEngine.reconcile(storage.getEntitlementState(), remote = null).accessState
+        if (access.hasProAccess) null else storage.getQuotaState()
+    }
     val state = uiState.value
     val candidates = state.regionPacks.filter { it.isDownloaded }.mapNotNull { pack ->
         bounds[pack.packId]?.let { box -> pack to box }
     }
-    val resolvedOrigin = SmartFogLoopGenerator.resolveOrigin(
-        riderOrigin = origin,
-        activePackBBox = null,
-        installedPackBBoxes = candidates.map { it.second },
-    ) ?: return false
-    val (target, bbox) = candidates.filter { (_, box) -> box.contains(resolvedOrigin) }
-        .maxByOrNull { (_, box) -> box.areaDeg2 } ?: return false
+    val homeId = freeQuota?.let { quota ->
+        quota.homeRegionPackId ?: state.regionPacks.firstOrNull { it.isHomePack }?.packId
+    }
+    val home = candidates.firstOrNull { (pack, _) -> pack.packId == homeId }
+    // Never clamp an out-of-coverage GPS fix into Home before the Free access check.
+    val resolvedOrigin = if (homeId != null) {
+        origin ?: home?.second?.center
+    } else {
+        SmartFogLoopGenerator.resolveOrigin(origin, null, candidates.map { it.second })
+    } ?: return false
+    val (target, bbox) = home?.takeIf { (_, box) -> box.contains(resolvedOrigin) }
+        ?: candidates.filter { (_, box) -> box.contains(resolvedOrigin) }
+            .maxByOrNull { (_, box) -> box.areaDeg2 }
+        ?: return false
+    // Atlas can enforce the paywall only when the quota already has a persisted Home ID.
+    if (homeId != null && target.packId != homeId && freeQuota.homeRegionPackId == null) return false
 
     // Atlas captures the active ID synchronously for both entitlement and the hex snapshot.
     if (target.packId != state.activeRegionPackId) onIntent(AtlasMapIntent.SelectRegionPack(target.packId))

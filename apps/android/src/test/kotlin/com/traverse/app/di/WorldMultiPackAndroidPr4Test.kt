@@ -55,6 +55,7 @@ import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapUiState
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.packs.RegionPackCatalogDescriptor
+import com.traverse.presentation.packs.RegionPackDisplayNames
 import com.traverse.presentation.packs.RegionPackDownloadOutcome
 import com.traverse.presentation.packs.RegionPackManagerEffect
 import com.traverse.presentation.packs.RegionPackManagerIntent
@@ -64,6 +65,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -922,7 +924,208 @@ class WorldMultiPackAndroidPr4Test {
         }
         val calls = mutableListOf<List<GeoCoordinate>>()
         val snapshots = mutableListOf<String>()
-        val vm = AtlasMapViewModel(
+        val engine = EntitlementEngine(clock)
+        val vm = loopViewModel(storage, clock, calls, snapshots)
+        vm.onIntent(AtlasMapIntent.Load)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.remainingFreeSmartQuests)
+        storage.saveEntitlementState(PersistedEntitlementState())
+        vm.onIntent(AtlasMapIntent.Load)
+        advanceUntilIdle()
+        assertEquals(home.packId, vm.uiState.value.activeRegionPackId)
+        assertEquals(2, vm.uiState.value.installedPackBBoxes.size)
+        assertEquals(3, vm.uiState.value.remainingFreeSmartQuests)
+        val bounds = mapOf(
+            home.packId to RegionBBox(55.60, 55.90, 37.35, 37.85),
+            minsk.packId to RegionBBox(53.75, 54.05, 27.30, 27.85),
+        )
+        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(53.90, 27.56), shuffle = true, bounds, storage, engine))
+        advanceUntilIdle()
+        assertEquals(0, calls.size, "Remaining quota: ${vm.uiState.value.remainingFreeSmartQuests}")
+        assertTrue(snapshots.isEmpty())
+        assertTrue(vm.uiState.value.smartLoopPaywallRequired)
+        assertNull(vm.uiState.value.plannedRoute)
+        assertEquals(quota, storage.getQuotaState())
+        assertEquals(3, vm.uiState.value.remainingFreeSmartQuests)
+
+        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(55.75, 37.62), shuffle = false, bounds, storage, engine))
+        advanceUntilIdle()
+        assertEquals(listOf(home.packId), snapshots)
+        assertTrue(calls.isNotEmpty())
+        assertNotNull(vm.uiState.value.plannedRoute)
+        assertEquals(2, vm.uiState.value.remainingFreeSmartQuests)
+        assertTrue(calls.flatten().all(bounds.getValue(home.packId)::contains))
+        calls.clear()
+        storage.saveEntitlementState(annual)
+        val afterFreeLoop = storage.getQuotaState()
+        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(53.90, 27.56), shuffle = false, bounds, storage, engine))
+        advanceUntilIdle()
+        assertEquals(listOf(home.packId, minsk.packId), snapshots)
+        assertTrue(calls.isNotEmpty())
+        assertTrue(calls.flatten().all(bounds.getValue(minsk.packId)::contains))
+        assertEquals(afterFreeLoop, storage.getQuotaState())
+    }
+
+    @Test
+    fun freeLoopUsesHomeInsideLargerRegionWithHomeFirst() = runTest {
+        verifyNestedLoop(homeFirst = true, downgrade = false)
+    }
+
+    @Test
+    fun freeLoopUsesHomeInsideLargerRegionWithHomeLast() = runTest {
+        verifyNestedLoop(homeFirst = false, downgrade = false)
+    }
+
+    @Test
+    fun downgradeUsesCurrentHomeWithHomeFirstAndStaleProUi() = runTest {
+        verifyNestedLoop(homeFirst = true, downgrade = true)
+    }
+
+    @Test
+    fun downgradeUsesCurrentHomeWithHomeLastAndStaleProUi() = runTest {
+        verifyNestedLoop(homeFirst = false, downgrade = true)
+    }
+
+    private suspend fun TestScope.verifyNestedLoop(homeFirst: Boolean, downgrade: Boolean) {
+        var now = 1_765_100_000_000L
+        val clock = Clock { now }
+        val engine = EntitlementEngine(clock)
+        val home = RegionPack(
+            "ru-mow-moscow", "Москва", "v1", "epoch", 1, emptyList(), 500, 1000,
+            isDownloaded = true, isHomePack = !downgrade,
+        )
+        val outer = home.copy(packId = "ru-mos-region", name = "Region", isHomePack = downgrade)
+        val packs = if (homeFirst) listOf(home, outer) else listOf(outer, home)
+        val bounds = packs.associate { it.packId to assertNotNull(RegionPackDisplayNames.knownBBoxOrNull(it.packId)) }
+        val city = bounds.getValue(home.packId)
+        val region = bounds.getValue(outer.packId)
+        val inside = GeoCoordinate(city.maxLat - 0.0001, city.maxLon - 0.0001)
+        val outside = GeoCoordinate(city.maxLat + 0.0001, inside.lonDeg)
+        assertTrue(city.contains(inside) && !city.contains(outside) && region.contains(outside))
+        val quota = QuotaState(homeRegionPackId = home.packId, lastHomePackSwitchEpochMs = now - 1000)
+        val annual = PersistedEntitlementState(
+            planType = PlanType.PRO_ANNUAL,
+            paidThroughEpochMs = now + EntitlementEngine.DAY_MS,
+            lastVerifiedOnlineEpochMs = now,
+            maxSeenWallClockMs = now,
+        )
+        val storage = FakePackStorage().apply {
+            packs.forEach { saveRegionPack(it) }
+            saveQuotaState(quota)
+            if (downgrade) saveEntitlementState(annual)
+        }
+        val calls = mutableListOf<List<GeoCoordinate>>()
+        val snapshots = mutableListOf<String>()
+        val vm = loopViewModel(storage, clock, calls, snapshots)
+        vm.onIntent(AtlasMapIntent.Load)
+        advanceUntilIdle()
+        assertEquals(packs.map { it.packId }, vm.uiState.value.regionPacks.map { it.packId })
+        assertEquals(setOf(city, region), vm.uiState.value.installedPackBBoxes.toSet())
+        if (downgrade) {
+            assertNull(vm.uiState.value.remainingFreeSmartQuests)
+            storage.saveEntitlementState(PersistedEntitlementState())
+        }
+
+        suspend fun generate(origin: GeoCoordinate) {
+            assertTrue(vm.generateAndroidSmartLoop(origin, shuffle = false, bounds, storage, engine))
+            advanceUntilIdle()
+        }
+        suspend fun assertOutsideDenied(expected: QuotaState) {
+            generate(outside)
+            assertEquals(outer.packId, vm.uiState.value.activeRegionPackId)
+            assertTrue(vm.uiState.value.smartLoopPaywallRequired)
+            assertNull(vm.uiState.value.plannedRoute)
+            assertTrue(calls.isEmpty())
+            assertTrue(snapshots.isEmpty())
+            assertEquals(expected, storage.getQuotaState())
+        }
+        if (!downgrade) assertOutsideDenied(quota)
+        generate(inside)
+        assertEquals(home.packId, vm.uiState.value.activeRegionPackId)
+        assertFalse(vm.uiState.value.smartLoopPaywallRequired)
+        assertNotNull(vm.uiState.value.plannedRoute)
+        assertEquals(listOf(home.packId), snapshots)
+        assertTrue(calls.isNotEmpty())
+        assertTrue(calls.all { it.first() == inside && it.last() == inside && it.all(city::contains) })
+        assertEquals(2, vm.uiState.value.remainingFreeSmartQuests)
+        val spent = storage.getQuotaState()
+        assertEquals(quota.copy(smartQuestUsageEpochMs = listOf(now), maxSeenWallClockMs = now), spent)
+
+        snapshots.clear()
+        calls.clear()
+        assertOutsideDenied(spent)
+
+        storage.saveEntitlementState(annual)
+        generate(inside)
+        assertEquals(outer.packId, vm.uiState.value.activeRegionPackId)
+        assertEquals(listOf(outer.packId), snapshots)
+        assertTrue(calls.flatten().all(region::contains))
+        assertTrue(calls.flatten().any { !city.contains(it) })
+        assertEquals(spent, storage.getQuotaState())
+
+        now += EntitlementEngine.OFFLINE_GRACE_DURATION_MS
+        calls.clear()
+        snapshots.clear()
+        generate(outside)
+        assertEquals(listOf(outer.packId), snapshots)
+        assertTrue(calls.isNotEmpty() && calls.all { it.first() == outside && it.all(region::contains) })
+        assertEquals(spent, storage.getQuotaState())
+
+        now++
+        calls.clear()
+        snapshots.clear()
+        assertOutsideDenied(spent)
+        generate(inside)
+        assertEquals(listOf(home.packId), snapshots)
+        assertTrue(calls.isNotEmpty() && calls.flatten().all(city::contains))
+        assertEquals(1, vm.uiState.value.remainingFreeSmartQuests)
+        assertEquals(home.packId, storage.getQuotaState().homeRegionPackId)
+        assertEquals(quota.lastHomePackSwitchEpochMs, storage.getQuotaState().lastHomePackSwitchEpochMs)
+        assertEquals(packs, storage.getAllRegionPacks())
+    }
+
+    @Test
+    fun freeOriginOutsideCoverageIsNotClampedIntoHome() = runTest {
+        val now = 1_765_100_000_000L
+        val home = RegionPack(
+            "ru-mow-moscow", "Москва", "v1", "epoch", 1, emptyList(), 500, 1000,
+            isDownloaded = true, isHomePack = true,
+        )
+        val quota = QuotaState(homeRegionPackId = home.packId)
+        val storage = FakePackStorage().apply {
+            saveRegionPack(home)
+            saveQuotaState(quota)
+        }
+        val calls = mutableListOf<List<GeoCoordinate>>()
+        val snapshots = mutableListOf<String>()
+        val clock = Clock { now }
+        val vm = loopViewModel(storage, clock, calls, snapshots)
+        vm.onIntent(AtlasMapIntent.Load)
+        advanceUntilIdle()
+        val box = assertNotNull(RegionPackDisplayNames.knownBBoxOrNull(home.packId))
+        assertFalse(
+            vm.generateAndroidSmartLoop(
+                origin = GeoCoordinate(box.maxLat + 0.0001, box.center.lonDeg),
+                shuffle = false,
+                bounds = mapOf(home.packId to box),
+                storage = storage,
+                entitlementEngine = EntitlementEngine(clock),
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(snapshots.isEmpty() && calls.isEmpty())
+        assertNull(vm.uiState.value.plannedRoute)
+        assertEquals(quota, storage.getQuotaState())
+    }
+
+    private fun TestScope.loopViewModel(
+        storage: StoragePort,
+        clock: Clock,
+        calls: MutableList<List<GeoCoordinate>>,
+        snapshots: MutableList<String>,
+    ): AtlasMapViewModel {
+        val now = clock.nowEpochMs()
+        return AtlasMapViewModel(
             riderId = UuidV7.generate(now),
             storagePort = storage,
             routingEngine = object : RoutingEnginePort {
@@ -950,44 +1153,6 @@ class WorldMultiPackAndroidPr4Test {
                 null
             },
         )
-        vm.onIntent(AtlasMapIntent.Load)
-        advanceUntilIdle()
-        assertNull(vm.uiState.value.remainingFreeSmartQuests)
-        storage.saveEntitlementState(PersistedEntitlementState())
-        vm.onIntent(AtlasMapIntent.Load)
-        advanceUntilIdle()
-        assertEquals(home.packId, vm.uiState.value.activeRegionPackId)
-        assertEquals(2, vm.uiState.value.installedPackBBoxes.size)
-        assertEquals(3, vm.uiState.value.remainingFreeSmartQuests)
-        val bounds = mapOf(
-            home.packId to RegionBBox(55.60, 55.90, 37.35, 37.85),
-            minsk.packId to RegionBBox(53.75, 54.05, 27.30, 27.85),
-        )
-        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(53.90, 27.56), shuffle = true, bounds = bounds))
-        advanceUntilIdle()
-        assertEquals(0, calls.size, "Remaining quota: ${vm.uiState.value.remainingFreeSmartQuests}")
-        assertTrue(snapshots.isEmpty())
-        assertTrue(vm.uiState.value.smartLoopPaywallRequired)
-        assertNull(vm.uiState.value.plannedRoute)
-        assertEquals(quota, storage.getQuotaState())
-        assertEquals(3, vm.uiState.value.remainingFreeSmartQuests)
-
-        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(55.75, 37.62), shuffle = false, bounds = bounds))
-        advanceUntilIdle()
-        assertEquals(listOf(home.packId), snapshots)
-        assertTrue(calls.isNotEmpty())
-        assertNotNull(vm.uiState.value.plannedRoute)
-        assertEquals(2, vm.uiState.value.remainingFreeSmartQuests)
-        assertTrue(calls.flatten().all(bounds.getValue(home.packId)::contains))
-        calls.clear()
-        storage.saveEntitlementState(annual)
-        val afterFreeLoop = storage.getQuotaState()
-        assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(53.90, 27.56), shuffle = false, bounds = bounds))
-        advanceUntilIdle()
-        assertEquals(listOf(home.packId, minsk.packId), snapshots)
-        assertTrue(calls.isNotEmpty())
-        assertTrue(calls.flatten().all(bounds.getValue(minsk.packId)::contains))
-        assertEquals(afterFreeLoop, storage.getQuotaState())
     }
 
     @Test
