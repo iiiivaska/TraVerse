@@ -192,6 +192,7 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
     private var lruKeys: [String] = []
     private var activeConsumers: Int = 0
     private var profileGeneration: UInt64 = 0
+    private var firstGenerationForProfile: UInt64 = 0
     private var activeProfile: BikeValhallaProfile?
     private var cachedManifestStorage: GarageBikeManifest?
     private var manifestLoaded: Bool = false
@@ -276,7 +277,7 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
     public func release() -> Int {
         lock.withLock {
             activeConsumers = max(0, activeConsumers - 1)
-            if activeConsumers == 0 { clearFramesLocked() }
+            if activeConsumers == 0 { endProfileSessionLocked() }
             return activeConsumers
         }
     }
@@ -286,7 +287,7 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
         lock.withLock {
             if activeProfile != profile {
                 activeProfile = profile
-                clearFramesLocked()
+                endProfileSessionLocked()
             }
             return profileGeneration
         }
@@ -409,6 +410,19 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
 
     public func clearFrames() {
         lock.withLock { clearFramesLocked() }
+    }
+
+    func visibleFrameGeneration(for profile: BikeValhallaProfile, since generation: UInt64) -> UInt64? {
+        lock.withLock {
+            guard activeConsumers > 0, activeProfile == profile,
+                  generation >= firstGenerationForProfile else { return nil }
+            return profileGeneration
+        }
+    }
+
+    private func endProfileSessionLocked() {
+        clearFramesLocked()
+        firstGenerationForProfile = profileGeneration
     }
 
     private func clearFramesLocked() {

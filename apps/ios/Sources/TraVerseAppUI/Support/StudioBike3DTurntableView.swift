@@ -25,7 +25,7 @@ public final class StudioBikeTurntableController: ObservableObject {
         private var isRetained: Bool = false
 
         var currentLoader: StudioBikeTurntableAssetLoader? {
-            lock.withLock { loader }
+            lock.withLock { isRetained ? loader : nil }
         }
 
         func attach(_ nextLoader: StudioBikeTurntableAssetLoader) {
@@ -60,6 +60,7 @@ public final class StudioBikeTurntableController: ObservableObject {
     private var assetLoader: StudioBikeTurntableAssetLoader? {
         loaderLease.currentLoader
     }
+    private var displayedFrameIndex: Int?
     private var activeLoadTask: Task<Void, Never>?
     private var angularVelocityDegPerSec: Double = 0.0
     private var targetUnwrappedAngleDeg: Double?
@@ -110,9 +111,8 @@ public final class StudioBikeTurntableController: ObservableObject {
         profile: BikeValhallaProfile,
         initialAngleDeg: Double? = nil
     ) {
-        if assetLoader !== loader {
-            detach()
-        }
+        let replacingLoader = assetLoader !== loader
+        if replacingLoader { detach() }
         loaderLease.attach(loader)
 
         if let initialAngleDeg, !hasDraggedStage, displayedFrame == nil {
@@ -128,10 +128,7 @@ public final class StudioBikeTurntableController: ObservableObject {
         activeProfile = profile
         manifest = loader.currentManifestOrNull()
         let generation = loader.switchActiveProfile(profile)
-        if displayedFrameProfile != profile {
-            displayedFrame = nil
-            displayedFrameProfile = nil
-        }
+        if replacingLoader || displayedFrameProfile != profile { clearDisplayedFrame() }
         syncFrameForCurrentAngle(profile: profile, generation: generation)
     }
 
@@ -148,10 +145,7 @@ public final class StudioBikeTurntableController: ObservableObject {
         activeLoadTask?.cancel()
         activeLoadTask = nil
 
-        if displayedFrameProfile != newProfile {
-            displayedFrame = nil
-            displayedFrameProfile = nil
-        }
+        clearDisplayedFrame()
 
         let generation = assetLoader?.switchActiveProfile(newProfile) ?? 0
         if !reduceMotion {
@@ -278,14 +272,42 @@ public final class StudioBikeTurntableController: ObservableObject {
         }
     }
 
+    private func clearDisplayedFrame() {
+        displayedFrameIndex = nil
+        displayedFrameProfile = nil
+        displayedFrame = nil
+    }
+
+    private func display(_ frame: StudioBikeDecodedFrame, profile: BikeValhallaProfile, index: Int) {
+        displayedFrameIndex = index
+        displayedFrameProfile = profile
+        displayedFrame = frame.cgImage
+    }
+
+    func displayedPins(
+        profile: BikeValhallaProfile,
+        wearInputs: [StudioBikeWearInput],
+        selectedAnchorKey: GarageBikeAnchorKey?,
+        contentRect: TurntableContentRect
+    ) -> [ProjectedStudioWearPin] {
+        guard displayedFrame != nil, displayedFrameProfile == profile, let displayedFrameIndex else { return [] }
+        return StudioBikeTurntableProjection.resolveWearPins(
+            manifest: manifest,
+            profile: profile,
+            frameIndex: displayedFrameIndex,
+            wearInputs: wearInputs,
+            selectedAnchorKey: selectedAnchorKey,
+            contentRect: contentRect
+        )
+    }
+
     private func syncFrameForCurrentAngle(profile: BikeValhallaProfile, generation: UInt64) {
         guard let loader = assetLoader else { return }
         let idx = currentFrameIndex
         let count = frameCount
 
         if let cached = loader.getCachedFrame(profile: profile, frameIndex: idx, frameCount: count) {
-            displayedFrame = cached.cgImage
-            displayedFrameProfile = profile
+            display(cached, profile: profile, index: idx)
         }
 
         activeLoadTask?.cancel()
@@ -302,25 +324,27 @@ public final class StudioBikeTurntableController: ObservableObject {
             let activeCount = self.frameCount
             let targetIdx = self.currentFrameIndex
 
-            if self.displayedFrame == nil || self.displayedFrameProfile != profile ||
-                loader.getCachedFrame(profile: profile, frameIndex: targetIdx, frameCount: activeCount) == nil {
-                if let loaded = await loader.loadFrame(
+            var requestGeneration = generation
+            while self.displayedFrameIndex != targetIdx || self.displayedFrameProfile != profile {
+                let loaded = await loader.loadFrame(
                     profile: profile,
                     frameIndex: targetIdx,
                     frameCount: activeCount,
-                    expectedGeneration: generation
-                ) {
-                    guard !Task.isCancelled,
-                          self.activeProfile == profile,
-                          generation == loader.currentProfileGeneration() else { return }
-                    self.displayedFrame = loaded.cgImage
-                    self.displayedFrameProfile = profile
+                    expectedGeneration: requestGeneration
+                )
+                guard !Task.isCancelled, self.activeProfile == profile, self.currentFrameIndex == targetIdx,
+                      let current = loader.visibleFrameGeneration(for: profile, since: requestGeneration) else { return }
+                if current != requestGeneration {
+                    requestGeneration = current
+                    continue
                 }
+                guard let loaded else { return }
+                self.display(loaded, profile: profile, index: targetIdx)
+                break
             }
 
-            guard !Task.isCancelled,
-                  self.activeProfile == profile,
-                  generation == loader.currentProfileGeneration() else { return }
+            // After a memory warning, restore only the visible frame.
+            guard !Task.isCancelled, requestGeneration == generation else { return }
             await loader.prefetchWindow(
                 profile: profile,
                 centerFrameIndex: targetIdx,
@@ -525,10 +549,9 @@ public struct StudioBike3DTurntableView: View {
             frameWidth: controller.manifest?.width ?? 800,
             frameHeight: controller.manifest?.height ?? 480
         )
-        let visiblePins = StudioBikeTurntableProjection.resolveWearPins(
-            manifest: controller.manifest,
+        let visibleFrame = controller.displayedFrameProfile == payload.profile ? controller.displayedFrame : nil
+        let visiblePins = controller.displayedPins(
             profile: payload.profile,
-            frameIndex: controller.currentFrameIndex,
             wearInputs: payload.wearInputs,
             selectedAnchorKey: activeSelectedAnchor,
             contentRect: contentRect
@@ -540,11 +563,11 @@ public struct StudioBike3DTurntableView: View {
         ZStack(alignment: .topTrailing) {
             TimelineView(.animation(paused: !shouldPulse)) { timeline in
                 StudioTurntableStageCanvasView(
-                    cgImage: controller.displayedFrameProfile == payload.profile ? controller.displayedFrame : nil,
+                    cgImage: visibleFrame,
                     contentRect: contentRect,
                     visiblePins: visiblePins,
                     haloPulseProgress: StudioBikeHalo.progress(at: timeline.date, isPulsing: shouldPulse),
-                    frameOpacity: controller.displayedFrame != nil ? controller.frameRevealOpacity : 0.0,
+                    frameOpacity: visibleFrame != nil ? controller.frameRevealOpacity : 0.0,
                     scale: controller.profileTransitionScale
                 )
             }

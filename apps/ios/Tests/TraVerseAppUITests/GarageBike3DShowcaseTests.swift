@@ -1,9 +1,14 @@
+import Combine
 import CoreGraphics
 import Foundation
+import os
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
 import XCTest
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import TraVerseAppUI
 
 final class GarageBike3DShowcaseTests: XCTestCase {
@@ -639,6 +644,119 @@ final class GarageBike3DShowcaseTests: XCTestCase {
             "deinit after explicit detach() must never double-release assetLoader"
         )
         _ = baselineLoader.release()
+    }
+
+    private final class PausedAssetSource: StudioBikeAssetSource {
+        let started = XCTestExpectation(description: "Visible WebP requested")
+        let resume = DispatchSemaphore(value: 0)
+        private let pending = OSAllocatedUnfairLock(initialState: true)
+        private let source: StudioBikeDirectoryAssetSource
+        private let target: String
+
+        init(root: URL, profile: BikeValhallaProfile, index: Int) {
+            source = StudioBikeDirectoryAssetSource(rootDirectoryURL: root)
+            target = StudioBikeTurntableAssetLoader.frameAssetPath(profile: profile, frameIndex: index)
+        }
+
+        func assetFileURL(assetPath: String) -> URL? {
+            if assetPath == target, pending.withLock({ first in
+                defer { first = false }
+                return first
+            }) {
+                started.fulfill()
+                XCTAssertEqual(resume.wait(timeout: .now() + 5), .success)
+            }
+            return source.assetFileURL(assetPath: assetPath)
+        }
+    }
+
+    func testMemoryWarningDuringAttachRestoresMTBHeroAndPins() async throws {
+        try await assertVisibleFrameRecovery(.attach)
+    }
+
+    func testMemoryWarningDuringProfileSwitchRestoresMTBHeroAndPins() async throws {
+        try await assertVisibleFrameRecovery(.switchProfile)
+    }
+
+    func testMemoryWarningDuringRotationKeepsPinsWithRoadFrameUntilStepLoads() async throws {
+        try await assertVisibleFrameRecovery(.rotate)
+    }
+
+    private enum VisibleRead { case attach, switchProfile, rotate }
+
+    @MainActor
+    private func assertVisibleFrameRecovery(_ scenario: VisibleRead) async throws {
+        let root = try resolveRepoGarageBikesRoot()
+        let profile: BikeValhallaProfile = scenario == .rotate ? .road : .mtb
+        let index = scenario == .rotate ? 8 : 44
+        let gate = PausedAssetSource(root: root, profile: profile, index: index)
+        let loader = StudioBikeTurntableAssetLoader(assetSource: gate, decoder: ImageIOStudioBikeFrameDecoder())
+        let controller = StudioBikeTurntableController()
+        defer {
+            controller.detach()
+            XCTAssertEqual(loader.activeConsumerCount(), 0)
+            XCTAssertEqual(loader.cachedFrameCount(), 0)
+        }
+
+        if scenario != .attach {
+            let ready = expectation(description: "Road 44")
+            let token = controller.$displayedFrame.compactMap { $0 }.first().sink { _ in ready.fulfill() }
+            controller.attach(loader: loader, profile: .road)
+            await fulfillment(of: [ready], timeout: 5)
+            token.cancel()
+        }
+
+        let inputs = GarageBikeAnchorKey.allCases.map { StudioBikeWearInput(anchorKey: $0, wearRatio: 0.91) }
+        let rect = StudioBikeTurntableProjection.computeContentRect(stageWidthPt: 330, stageHeightPt: 220)
+        func visiblePins() -> [ProjectedStudioWearPin] {
+            controller.displayedPins(profile: profile, wearInputs: inputs, selectedAnchorKey: nil, contentRect: rect)
+        }
+        func referencePins(_ frame: Int) -> [ProjectedStudioWearPin] {
+            StudioBikeTurntableProjection.resolveWearPins(
+                manifest: controller.manifest, profile: profile, frameIndex: frame,
+                wearInputs: inputs, selectedAnchorKey: nil, contentRect: rect
+            )
+        }
+
+        let previous = controller.displayedFrame
+        let restored = expectation(description: "\(scenario) visible frame")
+        let token = controller.$displayedFrame.dropFirst().compactMap { $0 }.first().sink { _ in restored.fulfill() }
+        switch scenario {
+        case .attach: controller.attach(loader: loader, profile: profile)
+        case .switchProfile: controller.switchProfile(profile, reduceMotion: true)
+        case .rotate: controller.rotateByStep(degrees: 90, reduceMotion: true)
+        }
+        await fulfillment(of: [gate.started], timeout: 5)
+        let generation = loader.currentProfileGeneration()
+        #if canImport(UIKit)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #else
+        loader.clearFrames()
+        #endif
+        XCTAssertNotEqual(loader.currentProfileGeneration(), generation)
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
+        if scenario == .rotate {
+            XCTAssertTrue(controller.displayedFrame === previous)
+            XCTAssertEqual(visiblePins(), referencePins(44))
+            XCTAssertNotEqual(visiblePins(), referencePins(index))
+        } else {
+            XCTAssertNil(controller.displayedFrame)
+            XCTAssertTrue(visiblePins().isEmpty)
+        }
+        gate.resume.signal()
+        await fulfillment(of: [restored], timeout: 3)
+        token.cancel()
+
+        let expected = try XCTUnwrap(loader.getCachedFrame(profile: profile, frameIndex: index))
+        XCTAssertTrue(controller.displayedFrame === expected.cgImage, "\(scenario)")
+        let file = root.appendingPathComponent(scenario == .rotate ? "road/frame_08.webp" : "mtb/frame_44.webp")
+        let reference = ImageIOStudioBikeFrameDecoder().decode(fileURL: file, fallbackData: nil)
+        let pixels = try XCTUnwrap(controller.displayedFrame?.dataProvider?.data)
+        XCTAssertEqual(pixels as Data, try XCTUnwrap(reference?.cgImage.dataProvider?.data) as Data)
+        XCTAssertFalse(visiblePins().isEmpty)
+        XCTAssertEqual(visiblePins(), referencePins(index))
+        XCTAssertEqual(controller.displayedFrameProfile, profile)
+        XCTAssertEqual(loader.cachedFrameCount(), 1)
     }
 
     func testInvalidationDuringCostEstimationPreventsLateCachePublication() async {
