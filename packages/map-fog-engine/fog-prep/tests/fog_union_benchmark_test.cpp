@@ -887,6 +887,67 @@ void test_sharp_hex_exact_geometry_facets_and_benchmark() {
     tv_fog_union_destroy(handle);
 }
 
+void test_center_privacy_footprints() {
+    tv_fog_union_t* h = nullptr;
+    CHECK(tv_fog_union_create(&h) == TV_FOG_OK);
+    tv_fog_union_view_t view{};
+    tv_fog_amphitheater_view_t amph{};
+    for (double lat : {0., 52.515, 69.}) {
+        for (double lon : {13.36, -179.9999, 179.9999}) {
+            const double meters = 6378137. * (3.141592653589793 / 180.) * std::cos(lat * (3.141592653589793 / 180.));
+            const tv_fog_union_cell_t cell{1, 7, 8, lat, lon};
+            CHECK(tv_fog_union_set_cells(h, &cell, 1) == TV_FOG_OK);
+            for (auto lod : {TV_FOG_UNION_LOD_RES7, TV_FOG_UNION_LOD_RES8, TV_FOG_UNION_LOD_RES10}) {
+                tv_fog_amphitheater_query_t query{{lat - 0.1, lat + 0.1, std::remainder(lon - .1, 360.),
+                    std::remainder(lon + .1, 360.), 15.6, static_cast<uint32_t>(lod), 1}, 68, 96};
+                for (double shift : {-520., 520., 5000.}) {
+                    const tv_fog_privacy_circle_t mask{lat, std::remainder(lon + shift / meters, 360.), 500.};
+                    CHECK(tv_fog_union_set_privacy_circles(h, &mask, 1) == TV_FOG_OK);
+                    for (auto style : {TV_FOG_UNION_STYLE_SHARP_HEX, TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH}) {
+                        CHECK(tv_fog_union_set_style(h, style) == TV_FOG_OK);
+                        CHECK(tv_fog_union_build(h, &query.base, &view) == TV_FOG_OK);
+                        CHECK((view.ring_count == 0) == (std::abs(shift) == 520.));
+                    }
+                    CHECK(tv_fog_union_build_amphitheater(h, &query, &amph) == TV_FOG_OK);
+                    CHECK((amph.base_mask.ring_count == 0) == (std::abs(shift) == 520.));
+                    if (std::abs(shift) == 520.) {
+                        CHECK(amph.collar_mask.ring_count == 0 && amph.macro_mask.ring_count == 0 && amph.upper_mask.ring_count == 0);
+                    }
+                }
+            }
+        }
+    }
+    const tv_fog_union_cell_t pair[] = {{1, 7, 8, 0, -.01}, {2, 7, 8, 0, .01}};
+    const tv_fog_privacy_circle_t inside{0, 0, 1};
+    CHECK(tv_fog_union_set_cells(h, pair, 2) == TV_FOG_OK);
+    CHECK(tv_fog_union_set_privacy_circles(h, &inside, 1) == TV_FOG_OK);
+    const tv_fog_amphitheater_query_t aggregate{{-.1, .1, -.1, .1, 10., TV_FOG_UNION_LOD_RES8, 1}, 68, 96};
+    CHECK(tv_fog_union_build(h, &aggregate.base, &view) == TV_FOG_OK && !view.ring_count);
+    CHECK(tv_fog_union_build_amphitheater(h, &aggregate, &amph) == TV_FOG_OK && !amph.base_mask.ring_count);
+    const tv_fog_union_cell_t origin{1, 7, 8, 0, 0};
+    CHECK(tv_fog_union_set_cells(h, &origin, 1) == TV_FOG_OK);
+    CHECK(tv_fog_union_set_style(h, TV_FOG_UNION_STYLE_SHARP_HEX) == TV_FOG_OK);
+    const tv_fog_amphitheater_query_t local{{-.1, .1, -.1, .1, 16., TV_FOG_UNION_LOD_RES10, 1}, 68, 96};
+    constexpr double meters_per_degree = 6378137. * (3.141592653589793 / 180.);
+    for (double gap : {0., .01}) {
+        const tv_fog_privacy_circle_t tangent{0, 180. / 304440. + (500. + gap) / meters_per_degree, 500.};
+        CHECK(tv_fog_union_set_privacy_circles(h, &tangent, 1) == TV_FOG_OK);
+        CHECK(tv_fog_union_build(h, &local.base, &view) == TV_FOG_OK);
+        CHECK((view.ring_count == 0) == (gap == 0.));
+        CHECK(tv_fog_union_build_amphitheater(h, &local, &amph) == TV_FOG_OK);
+        CHECK((amph.base_mask.ring_count == 0) == (gap == 0.));
+        if (gap > 0) {
+            for (const auto& layer : {amph.macro_mask, amph.upper_mask, amph.collar_mask}) {
+                CHECK(layer.ring_count > 0);
+                for (uint32_t i = 0; i < layer.total_coord_pairs; ++i) {
+                    CHECK(layer.coords_lat_lon[2 * i + 1] < tangent.effective_lon_deg - 500. / meters_per_degree);
+                }
+            }
+        }
+    }
+    tv_fog_union_destroy(h);
+}
+
 void test_exact_privacy() {
     // Synthetic H3 Res10 boundary, fixed so this SDK stays independent of H3.
     constexpr double lat = 52.51466616819253, lon = 13.36021614066510;
@@ -1699,6 +1760,7 @@ void test_stepped_amphitheater_disjointness_lat_invariance_antimeridian_and_perf
 
 int main() {
     try {
+        test_center_privacy_footprints();
         test_exact_privacy();
         test_validation_and_empty();
         test_lod_hysteresis();

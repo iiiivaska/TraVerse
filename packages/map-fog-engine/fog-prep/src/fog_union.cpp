@@ -1180,6 +1180,67 @@ struct tv_fog_union_t {
         return false;
     }
 
+    bool masked_lattice_hex(int32_t q, int32_t r, double dx, double radius) const noexcept {
+        const double x = dx * (static_cast<double>(q) + 0.5 * r);
+        const double y = 1.5 * radius * r;
+        for (const auto& c : privacy_circles) {
+            const double ex = lon_to_merc_m(wrap_lon_delta(merc_m_to_lon(x) - c.lon_deg));
+            const double ny = y - lat_to_merc_m(c.lat_deg);
+            const double reach = std::sqrt(c.radius_sq_m) / c.cos_lat + 1e-7;
+            if (std::abs(ex) > reach + radius || std::abs(ny) > reach + radius) continue;
+            // Fold into the first quadrant of the pointy-top hexagon in the circle's local Mercator frame.
+            const Vec2 p{std::abs(ex), std::abs(ny)};
+            const Vec2 tip{0., radius}, corner{0.5 * dx, 0.5 * radius};
+            if ((p.x <= corner.x && p.y <= radius - p.x / kSqrt3) ||
+                point_to_segment_dist_sq(p, tip, corner) <= reach * reach ||
+                point_to_segment_dist_sq(p, corner, {corner.x, 0.}) <= reach * reach) return true;
+        }
+        return false;
+    }
+
+    bool masked_stamp(const GeoPt& c, uint32_t lod, bool sharp) const noexcept {
+        if (privacy_circles.empty()) return false;
+        const double dx = kEarthCircumferenceMercMeters / sharp_hex_world_cols_for_lod(lod);
+        const double radius = dx / kSqrt3;
+        const double ground = sharp_hex_ground_radius_for_lod(lod);
+        const double margin = ground / std::cos(82. * kDegToRad) + 2. * radius + 1.;
+        bool nearby = false;
+        for (const auto& zone : privacy_circles) {
+            const double reach = std::sqrt(zone.radius_sq_m);
+            const double north = (c.lat - zone.lat_deg) * (kEarthCircumferenceMercMeters / 360.);
+            if (std::abs(north) > reach + margin) continue;
+            const double east = lon_to_merc_m(wrap_lon_delta(c.lon - zone.lon_deg)) * zone.cos_lat;
+            if (std::abs(east) > reach + margin) continue;
+            if (sharp) {
+                nearby = true;
+                break;
+            }
+            if (std::hypot(east, north) <= reach + ground) return true;
+        }
+        if (!nearby) return false;
+        const double px = lon_to_merc_m(c.lon), py = lat_to_merc_m(c.lat);
+        const double stamp_radius = ground / std::cos(std::clamp(c.lat, -82., 82.) * kDegToRad);
+        const double row_step = 1.5 * radius;
+        const int32_t k = std::clamp(static_cast<int32_t>(std::floor((stamp_radius + radius) / row_step)), 0, 8);
+        int32_t q0 = 0, r0 = 0;
+        pixel_to_axial_hex(px, py, radius, q0, r0);
+        for (int32_t dq = -k; dq <= k; ++dq) {
+            for (int32_t dr = std::max(-k, -k - dq); dr <= std::min(k, k - dq); ++dr) {
+                const int32_t q = q0 + dq, r = r0 + dr;
+                const double ex = dx * (static_cast<double>(q) + 0.5 * r) - px, ny = row_step * r - py;
+                if ((dq || dr) && ex * ex + ny * ny > stamp_radius * stamp_radius) continue;
+                if (masked_lattice_hex(q, r, dx, radius)) return true;
+            }
+        }
+        return false;
+    }
+
+    void filter_stamps(uint32_t lod, bool sharp) {
+        if (privacy_circles.empty()) return;
+        // Deduplication may move a parent center into a zone even when all of its children are outside.
+        std::erase_if(active_points, [&](const GeoPt& c) { return masked_stamp(c, lod, sharp); });
+    }
+
     void simplify_open_polyline(
         const std::vector<Vec2>& pts,
         double tol,
@@ -2297,7 +2358,7 @@ struct tv_fog_union_t {
                                 const double ddx = dx_col * (static_cast<double>(dq) + 0.5 * static_cast<double>(dr));
                                 const double ddy = row_step_y * static_cast<double>(dr);
                                 const double d2 = ddx * ddx + ddy * ddy;
-                                if (d2 > r2_sq) {
+                                if (d2 > r2_sq || (!privacy_circles.empty() && masked_lattice_hex(q, r, dx_col, hex_radius))) {
                                     continue;
                                 }
                                 if (b1_m > 0.0 && d2 <= r1_sq) {
@@ -2378,6 +2439,8 @@ struct tv_fog_union_t {
                             const float norm_r2 = static_cast<float>(d2 * inv_r2_sq);
                             if (norm_r2 + 1e-6f < best_norm_r2[nb_idx]) {
                                 best_norm_r2[nb_idx] = norm_r2;
+                                bfs_queue.push_back(BfsNode{nq, nr, si});
+                                if (!privacy_circles.empty() && masked_lattice_hex(nq, nr, dx_col, hex_radius)) continue;
                                 const uint8_t cur = dense_hex_grid[nb_idx];
                                 if (b1_m > 0.0 && d2 <= r1_sq) {
                                     if ((cur & 0x02u) == 0u) {
@@ -2390,7 +2453,6 @@ struct tv_fog_union_t {
                                     amph_h2_extra_qs.push_back(nq);
                                     amph_h2_extra_rs.push_back(nr);
                                 }
-                                bfs_queue.push_back(BfsNode{nq, nr, si});
                             }
                         }
                     }
@@ -2561,6 +2623,7 @@ struct tv_fog_union_t {
                             if (d2 > r2_sq) {
                                 continue;
                             }
+                            if (!privacy_circles.empty() && masked_lattice_hex(q, r, dx_col, hex_radius)) continue;
                             const int64_t hk = pack_grid_key(q, r);
                             occupied_hexes_m2.insert(hk);
                             if (b1_m > 0.0 && d2 <= r1_sq) {
@@ -2641,6 +2704,7 @@ struct tv_fog_union_t {
         double b1_m,
         double b2_m
     ) {
+        filter_stamps(lod, true);
         const size_t n = active_points.size();
         if (n == 0u) {
             return;
@@ -2742,6 +2806,7 @@ struct tv_fog_union_t {
         uint32_t lod,
         const ViewportCullBounds& vp
     ) {
+        filter_stamps(lod, style == TV_FOG_UNION_STYLE_SHARP_HEX);
         const size_t n = active_points.size();
         if (n == 0u) {
             return;
