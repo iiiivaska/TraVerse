@@ -412,6 +412,7 @@ public struct DataMilestoneShareCardView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
     @State private var shareItem: MilestonePostcardShareItem?
+    @State private var lastPresentedShareURL: URL?
     @State private var isHideHomeEnabled: Bool = true
 
     public init(store: TraVerseUiStore) {
@@ -491,7 +492,7 @@ public struct DataMilestoneShareCardView: View {
                 TvIconView(
                     .shield,
                     size: theme.metrics.spacingLg,
-                    color: (hasConfiguredZone && isHideHomeEnabled) ? theme.colors.wearOk : theme.colors.inkSecondary
+                    color: effectiveHideHome ? theme.colors.wearOk : theme.colors.inkSecondary
                 )
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
                     Text(spec.privacyStatusLabelRu)
@@ -532,7 +533,7 @@ public struct DataMilestoneShareCardView: View {
                             .tint(theme.colors.accentPrimary)
                             .accessibilityLabel(HealthKitVisualExportCopy.optInToggleLabelRu)
                     }
-                    Text(HealthKitVisualExportCopy.honestHelperCaptionRu)
+                    Text(HealthKitVisualExportCopy.honestHelperCaptionRu(hasActivePrivacyZone: hasConfiguredZone))
                         .tvTextStyle(theme.typography.bodySecondary)
                         .foregroundStyle(theme.colors.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -551,6 +552,7 @@ public struct DataMilestoneShareCardView: View {
                 if let pngURL = Self.renderMilestonePostcardPng(spec: spec, theme: theme) {
                     store.milestoneShareErrorMessage = nil
                     store.milestoneShareStatusMessage = "Открытка 9:16 готова к отправке"
+                    lastPresentedShareURL = pngURL
                     shareItem = MilestonePostcardShareItem(fileURL: pngURL)
                 } else {
                     store.milestoneShareErrorMessage = "Не удалось подготовить открытку 9:16."
@@ -558,9 +560,18 @@ public struct DataMilestoneShareCardView: View {
             }
         }
         #if canImport(UIKit)
-        .sheet(item: $shareItem) { item in
+        .sheet(
+            item: $shareItem,
+            onDismiss: {
+                TraVerseShareTempStorage.cleanupExportedFile(at: lastPresentedShareURL)
+                lastPresentedShareURL = nil
+            }
+        ) { item in
             MilestonePostcardActivityShareSheet(items: [item.fileURL]) {
                 TraVerseShareTempStorage.cleanupExportedFile(at: item.fileURL)
+                if lastPresentedShareURL == item.fileURL {
+                    lastPresentedShareURL = nil
+                }
             }
         }
         #endif
@@ -577,7 +588,7 @@ public struct DataMilestoneShareCardView: View {
         renderer.scale = 2.0
 
         let fileURL = TraVerseShareTempStorage.shareTempDirectory()
-            .appendingPathComponent("traverse-milestone-9x16.png")
+            .appendingPathComponent("traverse-milestone-9x16-\(UUID().uuidString.lowercased()).png")
 
         #if canImport(UIKit)
         guard let uiImage = renderer.uiImage, let data = uiImage.pngData() else { return nil }

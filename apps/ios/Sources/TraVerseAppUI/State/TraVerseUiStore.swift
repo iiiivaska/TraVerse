@@ -5712,8 +5712,14 @@ public final class TraVerseUiStore: ObservableObject {
         timeLapseVideoExportTask = nil
         timeLapseVideoEncodingTask?.cancel()
         timeLapseVideoEncodingTask = nil
-        if timeLapse.videoExportState.isInProgress {
+        switch timeLapse.videoExportState {
+        case .ready(let outputURL):
+            TraVerseShareTempStorage.cleanupExportedFile(at: outputURL)
             timeLapse.videoExportState = .idle
+        case .preparing, .encoding:
+            timeLapse.videoExportState = .idle
+        case .idle, .error:
+            break
         }
     }
 
@@ -5976,7 +5982,8 @@ public final class TraVerseUiStore: ObservableObject {
             shareableHexIds: hexIds,
             activePrivacyZones: effectiveZones,
             hexCenterResolver: centerResolver,
-            neighborsOf: neighborsProvider
+            neighborsOf: neighborsProvider,
+            includesHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice
         )
     }
 

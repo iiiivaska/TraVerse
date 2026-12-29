@@ -143,6 +143,8 @@ private final class TraVerseAppController: ObservableObject {
     }
 
     private func bootstrap() async throws {
+        // INVARIANT: Purge any stale ephemeral share PNG/MP4 files left in Caches/TraVerseShareTemp/ after a prior crash or termination.
+        TraVerseShareTempStorage.purgeAll()
         let fm = FileManager.default
         let libraryURL = try fm.url(for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let appSupportURL = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -1595,15 +1597,29 @@ private final class TraVerseAppController: ObservableObject {
             return
         }
         let title = RideHistoryUiFormatter.formatRideTitle(title: ride.title, startedAtMs: ride.startedAtMs)
+        let activeZones = (store.onActivePrivacyZones?() ?? store.rideDetail.activePrivacyZones).filter(\.active)
+        let nativeCore = appGraph?.nativeCore
+        let gazetteer = runtimeBridge?.ensureGazetteerEngine().macroPlaceEntries() ?? []
+        let preRenderedMap = await TimeLapseMp4Exporter.renderRidePostcardMapImage(
+            ride: ride,
+            maskedSegments: masked,
+            activePrivacyZones: activeZones,
+            theme: store.resolvedTheme,
+            mapProvider: mapProvider,
+            nativeCore: nativeCore,
+            hexCenterResolver: store.onResolveH3Center,
+            gazetteerEntries: gazetteer
+        )
         guard let pngURL = RideDetailView.renderRideDetailPostcardPng(
             ride: ride,
             displayTitle: title,
             maskedSegments: masked,
             elevationProfile: store.rideDetail.elevationProfile,
-            activePrivacyZoneCount: store.rideDetail.activePrivacyZoneCount,
-            activePrivacyRadiusMeters: store.rideDetail.activePrivacyRadiusMeters,
+            activePrivacyZoneCount: activeZones.count,
+            activePrivacyRadiusMeters: activeZones.map { Int($0.radiusMeters.rounded()) }.max(),
             theme: store.resolvedTheme,
-            includeHealthKitVisualsOnDevice: true
+            includeHealthKitVisualsOnDevice: true,
+            preRenderedMapImage: preRenderedMap
         ) else {
             try? "POSTCARD_RENDER_ERROR".write(to: doneURL, atomically: true, encoding: .utf8)
             return
@@ -1623,13 +1639,25 @@ private final class TraVerseAppController: ObservableObject {
         bridge: TraVerseLiveRuntimeBridge,
         nativeCore: any NativeCoreBridging
     ) -> String {
-        if bridge.persistedZonesSnapshot().isEmpty {
+        // Under --qa-seed-hk-export only: ensure an active Home Privacy Zone overlaps the demo HK route start (55.7445, 37.5990)
+        // even if persisted zones are non-empty, so 02-hk-postcard-9x16.png visibly proves Privacy Zone masking.
+        let routeStartAnchor = RedactedGeoPoint(latDeg: 55.7445, lonDeg: 37.5990)
+        let hasOverlappingZone = bridge.persistedZonesSnapshot().contains { zone in
+            guard zone.active else { return false }
+            let d = LiveLocationFixFilter.haversineMeters(
+                lat1: zone.centerLatDeg, lon1: zone.centerLonDeg,
+                lat2: routeStartAnchor.latDeg, lon2: routeStartAnchor.lonDeg
+            )
+            return d <= max(zone.radiusMeters, 500.0)
+        }
+        if !hasOverlappingZone {
+            let existingHome = bridge.persistedZonesSnapshot().first(where: { $0.kind == "HOME" })
             _ = bridge.savePrivacyZoneReturningId(
                 name: "Дом",
-                radiusMeters: 650.0,
-                center: RedactedGeoPoint(latDeg: 55.7600, lonDeg: 37.6260),
-                updateExisting: false,
-                targetZoneId: nil
+                radiusMeters: 500.0,
+                center: routeStartAnchor,
+                updateExisting: existingHome != nil,
+                targetZoneId: existingHome?.id
             )
         }
         let existingSummaries = (try? bridge.allRideSummaries()) ?? []

@@ -234,7 +234,8 @@ final class HealthKitLocalVisualExportTests: XCTestCase {
             theme: TvTheme.resolve(.atlasLight),
             includeHealthKitVisualsOnDevice: true
         ))
-        XCTAssertEqual(pngURL.lastPathComponent, "traverse-ride-detail-9x16.png")
+        XCTAssertTrue(pngURL.lastPathComponent.hasPrefix("traverse-ride-detail-9x16-"))
+        XCTAssertTrue(pngURL.lastPathComponent.hasSuffix(".png"))
         XCTAssertTrue(pngURL.path.contains(TraVerseShareTempStorage.directoryName))
         let pngData = try Data(contentsOf: pngURL)
         XCTAssertEqual(Array(pngData.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -270,7 +271,8 @@ final class HealthKitLocalVisualExportTests: XCTestCase {
         let defaultSpec = store.prepareMilestonePostcard(includeHealthKitVisualsOnDevice: false)
         XCTAssertTrue(defaultSpec.dots.isEmpty)
 
-        // Opt-in ON: even if caller requests maskPrivacyZones: false, HK export MUST force Privacy Zone masking!
+        // Opt-in ON: even if caller requests maskPrivacyZones: false, HK export MUST force Privacy Zone masking
+        // and privacySummaryText MUST honestly reflect HK local inclusion (NEVER "без данных Apple Health" — DEF-2).
         let optInSpec = store.buildLiveMilestonePostcardSpec(
             includeHealthKitVisualsOnDevice: true,
             maskPrivacyZones: false
@@ -278,14 +280,156 @@ final class HealthKitLocalVisualExportTests: XCTestCase {
         XCTAssertTrue(optInSpec.showPrivacyZoneChip, "Privacy Zone masking MUST be forced ON when HK hexes are included")
         XCTAssertEqual(optInSpec.maskedOutHexCount, 1, "Home hex must be masked out")
         XCTAssertEqual(optInSpec.dots.count, 2, "Only the 2 outer HK hexes should render")
+        XCTAssertFalse(optInSpec.privacySummaryText.contains("без данных Apple Health"), "HK opt-in footer must never claim 'без данных Apple Health'")
+        XCTAssertTrue(optInSpec.privacySummaryText.contains("локально, без биометрии"))
+        XCTAssertTrue(optInSpec.privacySummaryText.contains("Зона «Дом» скрыта"))
+
+        // Also check 0-zone HK opt-in Milestone footer never claims Home is hidden
+        store.onActivePrivacyZones = { [] }
+        let zeroZoneOptInSpec = store.buildLiveMilestonePostcardSpec(
+            includeHealthKitVisualsOnDevice: true,
+            maskPrivacyZones: true
+        )
+        XCTAssertFalse(zeroZoneOptInSpec.showPrivacyZoneChip)
+        XCTAssertFalse(zeroZoneOptInSpec.privacySummaryText.contains("без данных Apple Health"))
+        XCTAssertTrue(zeroZoneOptInSpec.privacySummaryText.contains("Зона «Дом» не настроена"))
+        XCTAssertFalse(zeroZoneOptInSpec.privacySummaryText.contains("Зона «Дом» скрыта"))
 
         let pngURL = try XCTUnwrap(DataMilestoneShareCardView.renderMilestonePostcardPng(
             spec: optInSpec,
             theme: TvTheme.resolve(.atlasLight)
         ))
-        XCTAssertEqual(pngURL.lastPathComponent, "traverse-milestone-9x16.png")
+        XCTAssertTrue(pngURL.lastPathComponent.hasPrefix("traverse-milestone-9x16-"))
+        XCTAssertTrue(pngURL.lastPathComponent.hasSuffix(".png"))
         XCTAssertTrue(pngURL.path.contains(TraVerseShareTempStorage.directoryName))
         TraVerseShareTempStorage.cleanupExportedFile(at: pngURL)
+    }
+
+    func testHealthKitConsentDispatchStateDefersExportUntilDismissAndResetsOnCancel() {
+        var state = HealthKitConsentDispatchState()
+        XCTAssertNil(state.presentedKind)
+        XCTAssertNil(state.consumeConfirmedActionOnDismiss())
+
+        // Request -> confirm -> presentedKind closes immediately while action waits for onDismiss
+        state.requestConsent(for: .rideDetailPostcard)
+        XCTAssertEqual(state.presentedKind, .rideDetailPostcard)
+        state.confirmConsent()
+        XCTAssertNil(state.presentedKind)
+        XCTAssertEqual(state.confirmedActionPendingDismiss, .rideDetailPostcard)
+        XCTAssertEqual(state.consumeConfirmedActionOnDismiss(), .rideDetailPostcard)
+        XCTAssertNil(state.consumeConfirmedActionOnDismiss(), "Confirmed action must be consumed exactly once")
+
+        // Request -> cancel -> nothing runs on dismiss
+        state.requestConsent(for: .timeLapseVideo)
+        state.cancelConsent()
+        XCTAssertNil(state.presentedKind)
+        XCTAssertNil(state.consumeConfirmedActionOnDismiss())
+
+        // Request -> interactive swipe-down dismissal (binding cleared to nil directly) -> nothing runs on dismiss
+        state.requestConsent(for: .timeLapsePostcard)
+        state.presentedKind = nil
+        XCTAssertNil(state.consumeConfirmedActionOnDismiss())
+    }
+
+    func testPrivacyZoneCopyParameterizedByActivePrivacyZoneCountWithZeroContradiction() {
+        let captionWithZone = HealthKitVisualExportCopy.honestHelperCaptionRu(hasActivePrivacyZone: true)
+        let captionWithoutZone = HealthKitVisualExportCopy.honestHelperCaptionRu(hasActivePrivacyZone: false)
+        XCTAssertTrue(captionWithZone.contains("зона «Дом» скрыта"))
+        XCTAssertFalse(captionWithoutZone.localizedCaseInsensitiveContains("Дом» скрыта"))
+        XCTAssertTrue(captionWithoutZone.contains("Зона «Дом» не настроена"))
+
+        let statusLineWithZone = HealthKitVisualExportCopy.privacyStatusLineRu(
+            activePrivacyZoneCount: 1,
+            activePrivacyRadiusMeters: 500
+        )
+        let statusLineWithoutZone = HealthKitVisualExportCopy.privacyStatusLineRu(
+            activePrivacyZoneCount: 0,
+            activePrivacyRadiusMeters: nil
+        )
+        XCTAssertEqual(statusLineWithZone, "Зона «Дом» скрыта (500 м)")
+        XCTAssertFalse(statusLineWithoutZone.localizedCaseInsensitiveContains("Дом» скрыта"))
+        XCTAssertTrue(statusLineWithoutZone.contains("Зона «Дом» не настроена"))
+
+        let rideNoteWithZone = RideDetailUiSnapshot.healthKitGpxAndRepeatBlockedNoteRu(hasActivePrivacyZone: true)
+        let rideNoteWithoutZone = RideDetailUiSnapshot.healthKitGpxAndRepeatBlockedNoteRu(hasActivePrivacyZone: false)
+        XCTAssertTrue(rideNoteWithZone.contains("зона «Дом» скрыта"))
+        XCTAssertFalse(rideNoteWithoutZone.localizedCaseInsensitiveContains("Дом» скрыта"))
+        XCTAssertTrue(rideNoteWithoutZone.contains("Зона «Дом» не настроена"))
+    }
+
+    @MainActor
+    func testShareTempStoragePurgeAllAndCancelReadyVideoCleanupAndRealRidePostcardMapCompositor() async throws {
+        // 1. TraVerseShareTempStorage.purgeAll() removes stale crash artifacts
+        let tempDir = TraVerseShareTempStorage.shareTempDirectory()
+        let staleFile = tempDir.appendingPathComponent("stale-crash-\(UUID().uuidString).png")
+        try Data("stale".utf8).write(to: staleFile, options: .atomic)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staleFile.path))
+        TraVerseShareTempStorage.purgeAll()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleFile.path))
+
+        // 2. cancelTimeLapseVideoExport() deletes unconsumed .ready(outputURL) file
+        let readyMp4 = tempDir.appendingPathComponent("traverse-timelapse-\(UUID().uuidString.lowercased()).mp4")
+        try Data("mp4bytes".utf8).write(to: readyMp4, options: .atomic)
+        let store = TraVerseUiStore(initialRoute: .atlasTimeLapse)
+        store.timeLapse.videoExportState = .ready(outputURL: readyMp4)
+        store.cancelTimeLapseVideoExport()
+        XCTAssertEqual(store.timeLapse.videoExportState, .idle)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: readyMp4.path), "Unconsumed .ready MP4 must be deleted on cancel")
+
+        // 3. Real 1080x1920 Ride Postcard map compositor + UUID PNG naming
+        let hkId = TraVerseUuidV7Generator.generate()
+        let outerHex = try XCTUnwrap(H3CellGeometry.latLngToCell(lat: 55.7750, lon: 37.6450))
+        let pts = [
+            PersistedTrackPoint(latDeg: 55.7700, lonDeg: 37.6400, timestampMs: 1_700_000_000_000, altitudeMeters: 145),
+            PersistedTrackPoint(latDeg: 55.7800, lonDeg: 37.6550, timestampMs: 1_700_000_120_000, altitudeMeters: 162),
+        ]
+        let seg = PersistedTrackSegment(index: 0, points: pts)
+        let hkRide = PersistedRideDetail(
+            id: hkId,
+            riderId: "rider-1",
+            title: "Apple Watch · Набережные",
+            startedAtMs: 1_700_000_000_000,
+            endedAtMs: 1_700_001_800_000,
+            distanceMeters: 12_400.0,
+            unlockedHexIds: [outerHex],
+            track: PersistedTrack(id: "t1", rideId: hkId, segments: [seg]),
+            provenance: PersistedRideProvenance(sourceProvider: .appleHealthKit)
+        )
+        let mapImg = await TimeLapseMp4Exporter.renderRidePostcardMapImage(
+            ride: hkRide,
+            maskedSegments: [seg],
+            activePrivacyZones: [homeZone],
+            theme: TvTheme.resolve(.atlasLight)
+        )
+        let cgMap = try XCTUnwrap(mapImg)
+        XCTAssertEqual(cgMap.width, 1080)
+        XCTAssertEqual(cgMap.height, 1920)
+
+        let url1 = try XCTUnwrap(RideDetailView.renderRideDetailPostcardPng(
+            ride: hkRide,
+            displayTitle: "Apple Watch · Набережные",
+            maskedSegments: [seg],
+            elevationProfile: RideElevationProfileSnapshot(elevationGainMeters: 42, elevationProfileMeters: [145, 162]),
+            activePrivacyZoneCount: 1,
+            activePrivacyRadiusMeters: 500,
+            theme: TvTheme.resolve(.atlasLight),
+            includeHealthKitVisualsOnDevice: true,
+            preRenderedMapImage: cgMap
+        ))
+        let url2 = try XCTUnwrap(RideDetailView.renderRideDetailPostcardPng(
+            ride: hkRide,
+            displayTitle: "Apple Watch · Набережные",
+            maskedSegments: [seg],
+            elevationProfile: RideElevationProfileSnapshot(elevationGainMeters: 42, elevationProfileMeters: [145, 162]),
+            activePrivacyZoneCount: 1,
+            activePrivacyRadiusMeters: 500,
+            theme: TvTheme.resolve(.atlasLight),
+            includeHealthKitVisualsOnDevice: true,
+            preRenderedMapImage: cgMap
+        ))
+        XCTAssertNotEqual(url1, url2, "Exported PNGs must use unique UUID filenames")
+        TraVerseShareTempStorage.cleanupExportedFile(at: url1)
+        TraVerseShareTempStorage.cleanupExportedFile(at: url2)
     }
 
     func testApple513IsolationUnchangedForBackupMainSqliteAndRedactorAndInfoPlistWordingUpdated() throws {

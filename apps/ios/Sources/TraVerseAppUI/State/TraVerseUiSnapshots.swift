@@ -1993,7 +1993,14 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
     public static let healthKitShareBlockedMessageRu =
         "Данные Apple Health хранятся только локально (Apple 5.1.3)"
     public static let healthKitGpxAndRepeatBlockedNoteRu =
-        "Открытка 9:16 создаётся локально без биометрии (зона «Дом» скрыта). Экспорт GPX и «Повторить маршрут» отключены для поездок Apple Health."
+        healthKitGpxAndRepeatBlockedNoteRu(hasActivePrivacyZone: true)
+
+    public static func healthKitGpxAndRepeatBlockedNoteRu(hasActivePrivacyZone: Bool) -> String {
+        if hasActivePrivacyZone {
+            return "Открытка 9:16 создаётся локально без биометрии (зона «Дом» скрыта). Экспорт GPX и «Повторить маршрут» отключены для поездок Apple Health."
+        }
+        return "Открытка 9:16 создаётся локально без биометрии. Зона «Дом» не настроена — можно добавить в Настройках. Экспорт GPX и «Повторить маршрут» отключены для поездок Apple Health."
+    }
 
     public var isLoading: Bool
     public var isSavingMetadata: Bool

@@ -517,7 +517,8 @@ public enum TerritoryMilestoneEvaluator {
         shareableHexIds: Set<UInt64>,
         activePrivacyZones: [PersistedPrivacyZone],
         hexCenterResolver: (UInt64) -> RedactedGeoPoint?,
-        neighborsOf: (UInt64) -> [UInt64]
+        neighborsOf: (UInt64) -> [UInt64],
+        includesHealthKitVisualsOnDevice: Bool = false
     ) -> MilestonePostcardSpec {
         let activeZones = activePrivacyZones.filter(\.active)
         let hasPrivacyZone = !activeZones.isEmpty
@@ -620,6 +621,17 @@ public enum TerritoryMilestoneEvaluator {
             .max()
         let formattedRadius = primaryZoneRadiusMeters.map { PrivacyZoneUiSnapshot.formatRadiusRu(Double($0)) }
 
+        let privacySummaryText: String
+        if includesHealthKitVisualsOnDevice {
+            privacySummaryText = hasPrivacyZone
+                ? "Зона «Дом» скрыта (\(formattedRadius ?? "500 м")) · локально, без биометрии"
+                : "Зона «Дом» не настроена · локально, без биометрии (задайте зону в Настройках)"
+        } else {
+            privacySummaryText = hasPrivacyZone
+                ? "Зона «Дом» скрыта (\(formattedRadius ?? "500 м")) · без данных Apple Health"
+                : "Зона «Дом» не настроена · можно добавить в Настройках"
+        }
+
         return MilestonePostcardSpec(
             regionName: safeRegion,
             headlineText: headline,
@@ -630,9 +642,7 @@ public enum TerritoryMilestoneEvaluator {
             privacyBadgeText: hasPrivacyZone
                 ? "Дом скрыт (\(formattedRadius ?? "500 м"))"
                 : "Зона «Дом» не настроена",
-            privacySummaryText: hasPrivacyZone
-                ? "Зона «Дом» скрыта (\(formattedRadius ?? "500 м")) · без данных Apple Health"
-                : "Зона «Дом» не настроена · можно добавить в Настройках",
+            privacySummaryText: privacySummaryText,
             privacyRadiusMeters: primaryZoneRadiusMeters,
             showPrivacyZoneChip: hasPrivacyZone,
             attributionText: osmAttributionText,
