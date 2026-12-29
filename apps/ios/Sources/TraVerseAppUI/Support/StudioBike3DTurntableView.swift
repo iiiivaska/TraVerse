@@ -479,7 +479,6 @@ public struct StudioBike3DTurntableView: View {
     @StateObject private var controller = StudioBikeTurntableController()
     @State private var internalSelectedAnchor: GarageBikeAnchorKey?
     @State private var stageSize: CGSize = .zero
-    @State private var haloPulseActive: Bool = false
 
     private let payload: Payload
 
@@ -536,19 +535,19 @@ public struct StudioBike3DTurntableView: View {
         )
         let expandedPin = visiblePins.first(where: { $0.presentation.showExpandedPill })
         let hasCriticalHalo = visiblePins.contains(where: { $0.presentation.showSoftHalo })
-        let pulseProgress: CGFloat = (hasCriticalHalo && !effectiveReduceMotion)
-            ? (haloPulseActive ? 1.0 : 0.0)
-            : 0.45
+        let shouldPulse = hasCriticalHalo && !effectiveReduceMotion
 
         ZStack(alignment: .topTrailing) {
-            StudioTurntableStageCanvasView(
-                cgImage: controller.displayedFrameProfile == payload.profile ? controller.displayedFrame : nil,
-                contentRect: contentRect,
-                visiblePins: visiblePins,
-                haloPulseProgress: pulseProgress,
-                frameOpacity: controller.displayedFrame != nil ? controller.frameRevealOpacity : 0.0,
-                scale: controller.profileTransitionScale
-            )
+            TimelineView(.animation(paused: !shouldPulse)) { timeline in
+                StudioTurntableStageCanvasView(
+                    cgImage: controller.displayedFrameProfile == payload.profile ? controller.displayedFrame : nil,
+                    contentRect: contentRect,
+                    visiblePins: visiblePins,
+                    haloPulseProgress: StudioBikeHalo.progress(at: timeline.date, isPulsing: shouldPulse),
+                    frameOpacity: controller.displayedFrame != nil ? controller.frameRevealOpacity : 0.0,
+                    scale: controller.profileTransitionScale
+                )
+            }
 
             StudioTurntableInteractiveLayer(
                 controller: controller,
@@ -629,7 +628,6 @@ public struct StudioBike3DTurntableView: View {
                 profile: payload.profile,
                 initialAngleDeg: resolvedInitialAngle
             )
-            updateHaloPulseAnimation(hasCriticalHalo: hasCriticalHalo)
         }
         .onDisappear {
             controller.detach()
@@ -642,14 +640,10 @@ public struct StudioBike3DTurntableView: View {
                 controller.orientToPreferredAngle(for: nextAnchor, reduceMotion: effectiveReduceMotion)
             }
         }
-        .onChange(of: hasCriticalHalo) { active in
-            updateHaloPulseAnimation(hasCriticalHalo: active)
-        }
         .onChange(of: effectiveReduceMotion) { nextReduceMotion in
             if nextReduceMotion {
                 controller.stopAllMotion()
             }
-            updateHaloPulseAnimation(hasCriticalHalo: hasCriticalHalo)
         }
     }
 
@@ -665,19 +659,13 @@ public struct StudioBike3DTurntableView: View {
             internalSelectedAnchor = next
         }
     }
+}
 
-    private func updateHaloPulseAnimation(hasCriticalHalo: Bool) {
-        var resetTransaction = Transaction()
-        resetTransaction.disablesAnimations = true
-        withTransaction(resetTransaction) {
-            haloPulseActive = false
-        }
-        guard hasCriticalHalo, !effectiveReduceMotion else {
-            return
-        }
-        withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {
-            haloPulseActive = true
-        }
+enum StudioBikeHalo {
+    static func progress(at date: Date, isPulsing: Bool) -> CGFloat {
+        guard isPulsing else { return 0.45 }
+        let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4)
+        return 0.5 - 0.5 * cos(phase * .pi / 2)
     }
 }
 
@@ -687,16 +675,13 @@ private struct StudioTurntableStageCanvasView: View, Animatable {
     let cgImage: CGImage?
     let contentRect: TurntableContentRect
     let visiblePins: [ProjectedStudioWearPin]
-    var haloPulseProgress: CGFloat
+    let haloPulseProgress: CGFloat
     var frameOpacity: CGFloat
     let scale: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(haloPulseProgress, frameOpacity) }
-        set {
-            haloPulseProgress = newValue.first
-            frameOpacity = newValue.second
-        }
+    var animatableData: CGFloat {
+        get { frameOpacity }
+        set { frameOpacity = newValue }
     }
 
     var body: some View {

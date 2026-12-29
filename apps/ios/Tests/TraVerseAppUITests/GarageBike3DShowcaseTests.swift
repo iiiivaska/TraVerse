@@ -403,6 +403,68 @@ final class GarageBike3DShowcaseTests: XCTestCase {
         XCTAssertEqual(controller.currentFrameIndex, 20)
     }
 
+    func testHaloFreezesWithReduceMotionAndResumesItsFourSecondCycle() {
+        func sample(_ seconds: TimeInterval, reduceMotion: Bool) -> CGFloat {
+            StudioBikeHalo.progress(at: Date(timeIntervalSinceReferenceDate: seconds), isPulsing: !reduceMotion)
+        }
+
+        XCTAssertEqual(sample(0, reduceMotion: false), 0)
+        XCTAssertEqual(sample(1, reduceMotion: true), 0.45)
+        XCTAssertEqual(sample(2, reduceMotion: true), 0.45)
+        XCTAssertEqual(sample(2, reduceMotion: false), 1)
+        XCTAssertEqual(sample(3, reduceMotion: false), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(sample(4, reduceMotion: false), 0)
+    }
+
+    private func forkInput(km: Double, days: Double) throws -> StudioBikeWearInput {
+        let now: Int64 = 1_760_000_000_000
+        let schedule = PersistedMaintenanceSchedule(
+            id: "01900000-0000-7000-8000-000000000352",
+            bikeId: "01900000-0000-7000-8000-000000000351",
+            componentName: MaintenanceComponentPreset.forkService.defaultTitleRu,
+            intervalMeters: 1_000_000,
+            intervalDays: 180,
+            lastServicedAtMs: now - Int64((days * Double(SmartGarage22Evaluator.millisPerDay)).rounded()),
+            lastServicedOdometerMeters: 0
+        )
+        let status = SmartGarage22Evaluator.evaluateComponent(
+            schedule: schedule,
+            meta: .init(scheduleId: schedule.id, presetKind: MaintenanceComponentPreset.forkService.rawValue),
+            backupEligibleBikeOdometerMeters: km * 1_000,
+            nowEpochMs: now
+        )
+        return try XCTUnwrap(StudioBikeWearInput.build(
+            from: [status], fallbackChainWearFraction: 0, fallbackPadsWearFraction: 0
+        ).first)
+    }
+
+    func testPinsUseRawBindingWearOnBothAxesBeforeRoundingRemainingPercent() throws {
+        let cases: [(Double, GarageWearTier)] = [
+            (0.599, .healthy), (0.600, .dueSoon), (0.601, .dueSoon),
+            (0.846, .dueSoon), (0.849, .dueSoon), (0.850, .critical), (0.851, .critical),
+            (0.998, .critical), (1.0, .overdue), (1.001, .overdue),
+        ]
+        for (wear, tier) in cases {
+            for input in try [forkInput(km: wear * 1_000, days: 30), forkInput(km: 100, days: wear * 180)] {
+                XCTAssertEqual(input.wearRatio, wear, accuracy: 1e-10)
+                XCTAssertEqual(GarageWearHighlightPolicy.evaluatePin(wearRatio: input.wearRatio).tier, tier, "wear=\(wear)")
+            }
+        }
+        let rounded = try forkInput(km: 846, days: 150)
+        XCTAssertEqual(rounded.remainingPercent, 15)
+        XCTAssertEqual(GarageWearHighlightPolicy.pinVisibility(rounded.wearRatio), .compactDotAmber)
+    }
+
+    func testPillDistinguishesRoundedZeroFromExactLimitAndOverrun() throws {
+        XCTAssertEqual(try forkInput(km: 998, days: 150).remainingDetailRu, "2 км")
+        XCTAssertEqual(try forkInput(km: 999.8, days: 150).remainingDetailRu, "<1 км")
+        XCTAssertEqual(try forkInput(km: 1_000, days: 150).remainingDetailRu, "0 км")
+        XCTAssertEqual(try forkInput(km: 1_002, days: 150).remainingDetailRu, "−2 км")
+        XCTAssertEqual(try forkInput(km: 900, days: 179.5).remainingDetailRu, "1 дн.")
+        XCTAssertEqual(try forkInput(km: 900, days: 180).remainingDetailRu, "0 дн.")
+        XCTAssertEqual(try forkInput(km: 900, days: 180.5).remainingDetailRu, "просрочено на 1 дн.")
+    }
+
     func testDualAxisForkServiceWearDetailRespectsTimeVsDistanceBindingAxis() throws {
         let bikeId = "01900000-0000-7000-8000-000000000351"
         let dayMs = SmartGarage22Evaluator.millisPerDay
@@ -579,64 +641,106 @@ final class GarageBike3DShowcaseTests: XCTestCase {
         _ = baselineLoader.release()
     }
 
-    func testInFlightDecodeFromPreviousProfileCannotInsertIntoCacheAfterProfileSwitch() async throws {
-        final class GatedFrameDecoder: StudioBikeFrameDecoding, @unchecked Sendable {
-            private let decodeStarted = DispatchSemaphore(value: 0)
-            private let allowFinish = DispatchSemaphore(value: 0)
-
-            func waitForDecodeStart(timeoutSec: TimeInterval = 5.0) -> Bool {
-                decodeStarted.wait(timeout: .now() + timeoutSec) == .success
-            }
-
-            func resumeDecode() {
-                allowFinish.signal()
-            }
+    func testInvalidationDuringCostEstimationPreventsLateCachePublication() async {
+        final class CostGate: StudioBikeFrameDecoding, Sendable {
+            let started = XCTestExpectation(description: "Computing frame cost")
+            let resume = DispatchSemaphore(value: 0)
 
             func decode(fileURL: URL?, fallbackData: @autoclosure () -> Data?) -> CountingFrameBox? {
-                decodeStarted.signal()
-                _ = allowFinish.wait(timeout: .now() + 5.0)
-                return CountingFrameBox(byteSize: 1024)
+                CountingFrameBox(byteSize: 1024)
             }
 
             func estimatedByteCost(for output: CountingFrameBox) -> Int {
-                800 * 480 * 4
+                started.fulfill()
+                XCTAssertEqual(resume.wait(timeout: .now() + 5), .success)
+                return output.byteSize
             }
         }
 
-        struct SyntheticFrameAssetSource: StudioBikeAssetSource {
-            func assetFileURL(assetPath: String) -> URL? { nil }
-            func readAssetData(assetPath: String) -> Data? { Data([0x01, 0x02, 0x03, 0x04]) }
+        enum Invalidation: CaseIterable { case cancel, release, reacquire, clear, switchProfile }
+        for action in Invalidation.allCases {
+            let gate = CostGate()
+            let loader = StudioBikeTurntableFrameLoader(assetSource: EmptyAssetSource(), decoder: gate)
+            loader.retain()
+            let generation = loader.switchActiveProfile(.road)
+            let task = Task {
+                await loader.loadFrame(profile: .road, frameIndex: 44, expectedGeneration: action == .clear ? nil : generation)
+            }
+            await fulfillment(of: [gate.started], timeout: 5)
+            switch action {
+            case .cancel: task.cancel()
+            case .release: loader.release()
+            case .reacquire:
+                loader.release()
+                loader.retain()
+                XCTAssertNotEqual(loader.switchActiveProfile(.road), generation)
+            case .clear: loader.clearFrames()
+            case .switchProfile: loader.switchActiveProfile(.mtb)
+            }
+            gate.resume.signal()
+            let result = await task.value
+            XCTAssertNil(result, "\(action)")
+            XCTAssertEqual(loader.cachedFrameCount(), 0, "\(action)")
+            XCTAssertNil(loader.getCachedFrame(profile: .road, frameIndex: 44), "\(action)")
+        }
+    }
+
+    private final class GatedFrameDecoder: StudioBikeFrameDecoding, Sendable {
+        let started = XCTestExpectation(description: "Decoding first frame")
+        let resume = DispatchSemaphore(value: 0)
+        private let firstDecode = DispatchSemaphore(value: 1)
+
+        func decode(fileURL: URL?, fallbackData: @autoclosure () -> Data?) -> CountingFrameBox? {
+            if firstDecode.wait(timeout: .now()) == .success {
+                defer { firstDecode.signal() }
+                started.fulfill()
+                XCTAssertEqual(resume.wait(timeout: .now() + 5), .success)
+                return CountingFrameBox(byteSize: 1024)
+            }
+            return CountingFrameBox(byteSize: 2048)
         }
 
-        let gatedDecoder = GatedFrameDecoder()
-        let loader = StudioBikeTurntableFrameLoader(
-            assetSource: SyntheticFrameAssetSource(),
-            decoder: gatedDecoder,
-            cacheCapacity: 12
-        )
+        func estimatedByteCost(for output: CountingFrameBox) -> Int { output.byteSize }
+    }
 
-        let genGravel = loader.switchActiveProfile(.lightGravel)
+    func testInFlightDecodeFromPreviousProfileCannotInsertIntoCacheAfterProfileSwitch() async {
+        let gate = GatedFrameDecoder()
+        let loader = StudioBikeTurntableFrameLoader(assetSource: EmptyAssetSource(), decoder: gate)
+        let generation = loader.switchActiveProfile(.lightGravel)
         let staleTask = Task {
-            await loader.loadFrame(
-                profile: .lightGravel,
-                frameIndex: 44,
-                frameCount: 48,
-                expectedGeneration: genGravel
-            )
+            await loader.loadFrame(profile: .lightGravel, frameIndex: 44, expectedGeneration: generation)
         }
-
-        let started = await Task.detached {
-            gatedDecoder.waitForDecodeStart()
-        }.value
-        XCTAssertTrue(started)
-
-        let genRoad = loader.switchActiveProfile(.road)
-        XCTAssertNotEqual(genGravel, genRoad)
-        gatedDecoder.resumeDecode()
+        await fulfillment(of: [gate.started], timeout: 5)
+        XCTAssertNotEqual(loader.switchActiveProfile(.road), generation)
+        gate.resume.signal()
 
         let staleResult = await staleTask.value
         XCTAssertNil(staleResult)
         XCTAssertEqual(loader.cachedFrameCount(), 0)
-        XCTAssertNil(loader.getCachedFrame(profile: .lightGravel, frameIndex: 44, frameCount: 48))
+        XCTAssertNil(loader.getCachedFrame(profile: .lightGravel, frameIndex: 44))
+    }
+
+    func testSameProfileReacquireCannotCoalesceWithOrLoseFrameToOldDecode() async {
+        let gate = GatedFrameDecoder()
+        let loader = StudioBikeTurntableFrameLoader(assetSource: EmptyAssetSource(), decoder: gate)
+        loader.retain()
+        loader.switchActiveProfile(.road)
+        let staleTask = Task {
+            await loader.loadFrame(profile: .road, frameIndex: 44)
+        }
+        await fulfillment(of: [gate.started], timeout: 5)
+        loader.release()
+        loader.retain()
+        let generation = loader.switchActiveProfile(.road)
+        let fresh = await loader.loadFrame(profile: .road, frameIndex: 44, expectedGeneration: generation)
+        gate.resume.signal()
+        let stale = await staleTask.value
+
+        XCTAssertNil(stale)
+        XCTAssertEqual(fresh?.byteSize, 2048)
+        XCTAssertTrue(loader.getCachedFrame(profile: .road, frameIndex: 44) === fresh)
+        XCTAssertEqual(loader.cachedFrameCount(), 1)
+        loader.release()
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
     }
 }

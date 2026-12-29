@@ -468,7 +468,6 @@ public struct GaragePinPresentation: Equatable, Sendable {
 }
 
 public enum GarageWearHighlightPolicy {
-    // INVARIANT: Unified TraVerse Studio Garage wear thresholds (<=40% remaining amber, <=15% critical, 0% overdue).
     public static let warningWearRatio: Double = 0.60
     public static let criticalWearRatio: Double = 0.85
     public static let overdueWearRatio: Double = 1.0
@@ -799,17 +798,14 @@ public struct StudioBikeWearInput: Equatable, Sendable {
 
         for status in statuses {
             guard let anchorKey = GarageBikeAnchorKey.fromPreset(status.preset) else { continue }
-            let rawWear = status.bindingWearFraction.isFinite ? max(0.0, status.bindingWearFraction) : 0.0
-            let effectiveWear = (status.isOverdue || status.remainingPercent == 0)
-                ? max(rawWear, GarageWearHighlightPolicy.overdueWearRatio)
-                : rawWear
+            // The maintenance badge uses rounded percentages, but pin thresholds use raw wear.
             let title = SmartGarage22Evaluator.displayComponentName(status.schedule.componentName, preset: status.preset)
             let detail = compactRemainingDetailRu(for: status)
             let candidate = StudioBikeWearInput(
                 anchorKey: anchorKey,
                 scheduleId: status.schedule.id,
                 labelRu: title,
-                wearRatio: effectiveWear,
+                wearRatio: status.bindingWearFraction,
                 remainingPercent: status.remainingPercent,
                 remainingDetailRu: detail,
                 serviceActionLabelRu: status.actionVerbRu
@@ -827,54 +823,26 @@ public struct StudioBikeWearInput: Equatable, Sendable {
     }
 
     private static func compactRemainingDetailRu(for status: SmartGarageComponentStatus) -> String {
-        let pct = min(max(status.remainingPercent, 0), 100)
-        if status.bindingAxis == .time {
-            if pct == 0 {
-                if let daysOver = status.overdueByDays, daysOver > 0 {
-                    return "просрочено на \(daysOver) дн."
-                }
-                if status.remainingDays != nil {
-                    return "0 дн."
-                }
-                if let kmOver = status.overdueByKm, kmOver >= 1.0 {
-                    return "−\(SmartGarage22Evaluator.formatGroupedInt(Int(kmOver.rounded()))) км"
-                }
-                if status.remainingKm != nil {
-                    return "0 км"
-                }
-                return "0%"
+        func timeDetail() -> String? {
+            if let days = status.overdueByDays, days > 0 {
+                return "просрочено на \(days) дн."
             }
-            if let remDays = status.remainingDays {
-                return "\(max(0, remDays)) дн."
-            }
-            if let remKm = status.remainingKm {
-                return "\(SmartGarage22Evaluator.formatGroupedInt(max(0, Int(remKm.rounded())))) км"
-            }
-            return "\(pct)%"
+            return status.remainingDays.map { "\(max(0, $0)) дн." }
         }
 
-        if pct == 0 {
-            if let kmOver = status.overdueByKm, kmOver >= 1.0 {
-                return "−\(SmartGarage22Evaluator.formatGroupedInt(Int(kmOver.rounded()))) км"
+        func distanceDetail() -> String? {
+            if let km = status.overdueByKm, km >= 1, let rounded = Int(exactly: km.rounded()) {
+                return "−\(SmartGarage22Evaluator.formatGroupedInt(rounded)) км"
             }
-            if status.remainingKm != nil {
-                return "0 км"
-            }
-            if let daysOver = status.overdueByDays, daysOver > 0 {
-                return "просрочено на \(daysOver) дн."
-            }
-            if status.remainingDays != nil {
-                return "0 дн."
-            }
-            return "0 км"
+            guard let km = status.remainingKm, let rounded = Int(exactly: km.rounded()) else { return nil }
+            if km > 0 && km < 1 { return "<1 км" }
+            return "\(SmartGarage22Evaluator.formatGroupedInt(max(0, rounded))) км"
         }
-        if let remKm = status.remainingKm {
-            return "\(SmartGarage22Evaluator.formatGroupedInt(max(0, Int(remKm.rounded())))) км"
-        }
-        if let remDays = status.remainingDays {
-            return "\(max(0, remDays)) дн."
-        }
-        return "\(pct)%"
+
+        let detail = status.bindingAxis == .time
+            ? timeDetail() ?? distanceDetail()
+            : distanceDetail() ?? timeDetail()
+        return detail ?? "\(min(max(status.remainingPercent, 0), 100))%"
     }
 }
 
