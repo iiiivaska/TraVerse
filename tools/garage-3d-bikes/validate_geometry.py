@@ -195,6 +195,8 @@ def _islands_within_surface_gap(isl_a: dict, isl_b: dict, max_gap: float = 0.002
         return False
     if isl_a["bvh"].overlap(isl_b["bvh"]):
         return True
+    if max_gap == 0.0:
+        return False
     # Check nearest surface distance from vertices of smaller island to BVH of larger island and vice versa
     bvh_b = isl_b["bvh"]
     for v in isl_a["verts"]:
@@ -267,7 +269,7 @@ def check_tire_clearance(
     bike_objs: Sequence[bpy.types.Object],
     depsgraph: bpy.types.Depsgraph,
 ) -> Tuple[bool, str]:
-    """Verify >= 8mm clearance between tires and frame/fork/front+rear fender structural surfaces."""
+    """Verify >= 8mm at the frame and fork, >= 10mm at both fenders."""
     r_out = spec.tire_outer_radius
     half_tw = spec.tire_width * 0.5
     front_ax = Vector(kp.front_axle)
@@ -311,11 +313,13 @@ def check_tire_clearance(
     clr_frame_front = _min_clearance_for_obj("bike_frame", front_ax)
     fork_names = [o.name for o in bike_objs if o.name.startswith("part_fork") or o.name.startswith("fork_")]
     clr_fork = min((_min_clearance_for_obj(fn, front_ax) for fn in fork_names), default=1.0)
+    if spec.has_fenders and not any(o.name == "city_fenders" for o in bike_objs):
+        return False, "missing fenders"
     clr_fender_rear = _min_clearance_for_obj("city_fenders", rear_ax, lambda x: x < 0.0) if spec.has_fenders else 1.0
     clr_fender_front = _min_clearance_for_obj("city_fenders", front_ax, lambda x: x >= 0.0) if spec.has_fenders else 1.0
 
     min_overall = min(clr_frame_rear, clr_frame_front, clr_fork, clr_fender_rear, clr_fender_front)
-    ok = min_overall >= 0.008
+    ok = min_overall >= 0.008 and min(clr_fender_rear, clr_fender_front) >= 0.010
     detail = (
         f"min={min_overall*1000:.1f}mm "
         f"(frame_rear={clr_frame_rear*1000:.1f}mm, frame_front={clr_frame_front*1000:.1f}mm, "
@@ -438,7 +442,7 @@ def validate_profile(profile: str) -> ValidationReport:
 
     checks: Dict[str, Tuple[bool, str]] = {}
     checks["1_ground_contact"] = check_ground_contact(bike_objs, depsgraph)
-    checks["2_zero_floating_parts"] = check_connectivity(bike_objs, depsgraph)
+    checks["2_zero_floating_parts"] = check_connectivity(bike_objs, depsgraph, max_gap=0.0)
     checks["3_tire_clearance"] = check_tire_clearance(spec, kp, bike_objs, depsgraph)
     checks["4_alpha_framing_margin"] = check_alpha_framing(scene, rig)
     checks["5_anchor_projections"] = check_anchors_projection(scene, rig, cam_obj, spec, kp)

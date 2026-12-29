@@ -9,7 +9,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-from bike_geometry import BikeKeypoints, BikeSpec
+from bike_geometry import BikeKeypoints, BikeSpec, cassette_cog, chain_path
 
 Vec3 = Tuple[float, float, float]
 
@@ -20,7 +20,8 @@ def _v(p: Vec3) -> Vector:
 
 def _set_smooth(mesh: bpy.types.Mesh) -> None:
     if len(mesh.polygons) > 0:
-        mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+        # Keep end caps flat so their normals do not bend the whole length of a tube.
+        mesh.polygons.foreach_set("use_smooth", [len(f.vertices) == 4 for f in mesh.polygons])
     mesh.update()
 
 
@@ -99,6 +100,7 @@ def _add_swept_tube(
     aero_kamm: bool = False,
     up_hint: Vector | None = None,
     mat_index: int = 0,
+    bands: Dict[int, int] | None = None,
 ) -> None:
     """Sweep an elliptical or aero cross-section smoothly along a 3D polyline using parallel transport."""
     n_pts = len(points)
@@ -157,7 +159,7 @@ def _add_swept_tube(
         for s in range(radial_segs):
             sn = (s + 1) % radial_segs
             f = bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
-            f.material_index = mat_index
+            f.material_index = bands.get(i, mat_index) if bands else mat_index
 
     if cap_ends:
         f_start = bm.faces.new(list(reversed(rings[0])))
@@ -307,8 +309,9 @@ def build_wheel(
                 r_val = r_val * (1.0 - pinch) + bead_r * pinch
             prof_pts.append((r_val, y_val))
             # Tan-wall on sidewalls (0.18..0.34 and 0.66..0.82 along arc)
-            is_sidewall = (0.12 <= u <= 0.34) or (0.66 <= u <= 0.88)
-            prof_mats.append(1 if (is_sidewall and spec.finish.tire_sidewall_hex) else 0)
+            is_sidewall = 1 <= k <= 6 or 16 <= k <= 21
+            stripe = spec.profile == "city" and k in (2, 20)
+            prof_mats.append(int(stripe or (is_sidewall and bool(spec.finish.tire_sidewall_hex))))
         else:
             # Close inside rim bed smoothly
             u_in = (k - 24) / 3.0
@@ -321,7 +324,7 @@ def build_wheel(
 
     # 3D molded tread knobs for Gravel and MTB (guaranteed bottom knob touches z = 0.000!)
     if spec.tread_style in ("gravel", "mtb") and spec.knob_height > 0.0:
-        n_lugs = 56 if spec.tread_style == "mtb" else 84
+        n_lugs = 76 if spec.tread_style == "mtb" else 132
         # Start at -pi/2 so lug #0 sits directly at the bottom ground contact point!
         for i in range(n_lugs):
             theta = -math.pi * 0.5 + 2.0 * math.pi * i / n_lugs
@@ -336,16 +339,16 @@ def build_wheel(
                 # Center lugs (alternating wide block and twin split blocks)
                 if i % 2 == 0:
                     lug_c = c + radial * (r_carcass + spec.knob_height - kh * 0.5)
-                    _add_box_local(bm_tire, lug_c, tang, lat, radial, 0.0052, 0.0095, kh * 0.5, 0, taper_top=0.72)
+                    _add_box_local(bm_tire, lug_c, tang, lat, radial, 0.0075, 0.0105, kh * 0.5, 0, taper_top=0.72)
                 else:
                     for sgn in (-1.0, 1.0):
                         y_off = sgn * 0.0085
                         r_loc = r_carcass - 0.0012
                         lug_c = c + radial * (r_loc + spec.knob_height - kh * 0.5) + lat * y_off
-                        _add_box_local(bm_tire, lug_c, tang, lat, radial, 0.0062, 0.0046, kh * 0.5, 0, taper_top=0.72)
+                        _add_box_local(bm_tire, lug_c, tang, lat, radial, 0.0075, 0.0052, kh * 0.5, 0, taper_top=0.72)
 
                 # Aggressive shoulder cornering lugs (angled outward ~28 deg)
-                sh_ang = math.radians(30.0)
+                sh_ang = math.radians(42.0 if i % 2 else 32.0)
                 for sgn in (-1.0, 1.0):
                     sh_dir = (radial * math.cos(sh_ang) + lat * (sgn * math.sin(sh_ang))).normalized()
                     sh_lat = (lat * math.cos(sh_ang) - radial * (sgn * math.sin(sh_ang))).normalized()
@@ -359,7 +362,7 @@ def build_wheel(
                         tang,
                         sh_lat,
                         sh_dir,
-                        0.0068 if i % 2 == 0 else 0.0052,
+                        0.0090 if i % 2 == 0 else 0.0075,
                         0.0046,
                         (spec.knob_height + 0.0018) * 0.5,
                         0,
@@ -383,6 +386,8 @@ def build_wheel(
                         _add_box_local(bm_tire, lug_c, tang, sh_lat, sh_dir, 0.0042, 0.0034, kh * 0.46, 0, taper_top=0.70)
 
     tire_mats = [mats["tire_rubber"], mats["tire_sidewall"]] if spec.finish.tire_sidewall_hex else [mats["tire_rubber"]]
+    if spec.profile == "city":
+        tire_mats.append(mats["reflector"])
     objs.append(_create_mesh_obj(f"part_tires_{side_tag}", bm_tire, collection, parent, tire_mats, smooth=True))
 
     # 2. Sculpted Rim (128 major segments, toroidal 52mm deep aero on Road!)
@@ -475,7 +480,7 @@ def build_wheel(
     # 4. 24-28 Tangential 2-Cross Spokes + Nipples (NEVER radial!)
     bm_spokes = bmesh.new()
     n_per_side = spec.spoke_count // 2
-    tangent_shift = math.radians(40.0)  # True 2-cross tangential lacing
+    tangent_shift = 2 * math.tau / n_per_side
     spoke_r = 0.00115  # 2.3mm studio diameter for clean specular capture without aliasing
 
     for side in (-1.0, 1.0):
@@ -495,6 +500,32 @@ def build_wheel(
 
     objs.append(_create_mesh_obj(f"wheel_spokes_{side_tag}", bm_spokes, collection, parent, mats["spokes"], smooth=True))
     return objs
+
+
+def _add_rear_suspension(
+    objs: List[bpy.types.Object], collection: bpy.types.Collection, parent: bpy.types.Object,
+    mats: Dict[str, bpy.types.Material], pivot: Vector, bb: Vector, mount: Vector,
+) -> None:
+    bm = bmesh.new()
+    lateral = Vector((0, 1, 0))
+    eye = pivot + Vector((0.058, 0, -0.064))
+    foot = mount + Vector((-0.022, 0, 0.026))
+    axis = (foot - eye).normalized()
+    for side in (-1, 1):
+        offset = lateral * side * 0.024
+        _add_swept_tube(bm, [pivot + offset, eye + offset], [(0.022, 0.005), (0.013, 0.005)],
+                        up_hint=Vector((0, 0, 1)))
+        _add_cylinder_between(bm, foot + offset, mount + offset * 0.6, 0.010, 0.014)
+    for pin in (pivot, eye, foot, bb + Vector((-0.020, 0, 0.014))):
+        _add_cylinder_between(bm, pin - lateral * 0.032, pin + lateral * 0.032, 0.013)
+        _add_cylinder_between(bm, pin - lateral * 0.034, pin + lateral * 0.034, 0.007, mat_index=1)
+    seal = eye.lerp(foot, 0.63)
+    _add_cylinder_between(bm, eye, seal, 0.023, 0.021)
+    _add_cylinder_between(bm, seal - axis * 0.008, seal + axis * 0.004, 0.024)
+    _add_cylinder_between(bm, seal, foot, 0.013, mat_index=2)
+    _add_cylinder_between(bm, eye + axis * 0.024, eye + axis * 0.030, 0.0235, mat_index=2)
+    objs.append(_create_mesh_obj("rear_air_shock", bm, collection, parent,
+                                 [mats["dark_alloy"], mats["steel_satin"], mats["kashima"]]))
 
 
 def build_frame(
@@ -531,52 +562,61 @@ def build_frame(
         (0.0235 * s, 0.0230 * s),
         (0.0245 * s, 0.0240 * s),
     ]
-    _add_swept_tube(bm, ht_pts, ht_rads, radial_segs=32, aero_kamm=aero, up_hint=Vector((0.0, 1.0, 0.0)))
+    if aero:
+        ht_rads = [(depth * 1.42, width) for depth, width in ht_rads]
+    _add_swept_tube(bm, ht_pts, ht_rads, radial_segs=36, aero_kamm=aero, up_hint=Vector((1, 0, 0)))
 
-    # 2. Hydroformed Down Tube (flares cleanly into head tube & wide BB shell)
-    dt_pts = [dt_front.lerp(bb, i / 8.0) for i in range(9)]
+    trail = spec.profile == "mtb"
+    step_through = spec.profile == "city"
+    if step_through:
+        dt_pts = _sample_cubic_bezier(dt_front, dt_front + Vector((-0.15, 0, -0.10)),
+                                      bb + Vector((0.19, 0, -0.045)), bb, 28)
+    else:
+        dt_pts = _sample_cubic_bezier(dt_front, dt_front.lerp(bb, 0.24),
+                                      dt_front.lerp(bb, 0.74) + Vector((0, 0, -0.032 if trail else -0.010)), bb, 18)
+    depth = {"road": 0.040, "mtb": 0.036, "gravel": 0.027, "city": 0.030}[spec.profile]
     dt_rads = []
-    for i in range(9):
-        t = i / 8.0
-        # Slight upward flare at head tube and lateral widening toward BB
-        rn = (0.0285 - 0.003 * math.sin(math.pi * t)) * s
-        rb = (0.0205 + 0.0085 * t) * s
-        if aero:
-            rn *= 1.18
-            rb *= 0.90
-        dt_rads.append((rn, rb))
-    _add_swept_tube(bm, dt_pts, dt_rads, radial_segs=32, aero_kamm=aero, up_hint=Vector((0.0, 1.0, 0.0)))
+    for i in range(len(dt_pts)):
+        t = i / (len(dt_pts) - 1)
+        dt_rads.append((depth * (1.13 - 0.21 * math.sin(math.pi * t)), (0.020 + 0.010 * t) * s))
+    bands = {"gravel": {3: 1}, "road": {15: 2, 16: 2, 17: 2}, "mtb": {16: 2, 17: 2}}
+    _add_swept_tube(bm, dt_pts, dt_rads, radial_segs=36, aero_kamm=aero,
+                    up_hint=Vector((1, 0, 0)), bands=bands.get(spec.profile))
 
-    # 3. Tapered Top Tube (slightly wider at head tube, sleek toward seat tube)
-    tt_pts = [tt_front.lerp(tt_rear, i / 8.0) for i in range(9)]
+    if step_through:
+        tt_front = ht_bot.lerp(ht_top, 0.66)
+        tt_pts = _sample_cubic_bezier(tt_front, tt_front + Vector((-0.16, 0, -0.12)),
+                                      tt_rear + Vector((0.21, 0, -0.030)), tt_rear, 28)
+    else:
+        bend = -0.057 if trail else 0.004
+        tt_pts = _sample_cubic_bezier(tt_front, tt_front.lerp(tt_rear, 0.36),
+                                      tt_front.lerp(tt_rear, 0.76) + Vector((0, 0, bend)), tt_rear, 18)
     tt_rads = []
-    for i in range(9):
-        t = i / 8.0
-        rn = (0.0215 * (1.0 - t) + 0.0155 * t) * s
-        rb = (0.0225 * (1.0 - t) + 0.0165 * t) * s
+    for i in range(len(tt_pts)):
+        t = i / (len(tt_pts) - 1)
+        width = (0.023 - 0.008 * t) * s
+        height = (0.023 - 0.012 * t) * s
+        tt_rads.append((width, height * (0.72 if aero else 1.0)))
+    _add_swept_tube(bm, tt_pts, tt_rads, radial_segs=32, up_hint=Vector((0, 1, 0)))
+
+    st_pts = []
+    st_rads = []
+    for i in range(17):
+        t = i / 16
+        pt = bb.lerp(st_top, t)
+        bulge = math.sin(math.pi * t)
         if aero:
-            rn *= 0.86
-            rb *= 1.12
-        tt_rads.append((rn, rb))
-    _add_swept_tube(bm, tt_pts, tt_rads, radial_segs=32, up_hint=Vector((0.0, 1.0, 0.0)))
+            pt.x += 0.013 * bulge
+        st_pts.append(pt)
+        st_rads.append(((0.024 + 0.012 * bulge if aero else 0.0175 + 0.008 * (1 - t)**4) * s,
+                        (0.016 + 0.010 * (1 - t)**3) * s))
+    _add_swept_tube(bm, st_pts, st_rads, radial_segs=32, aero_kamm=aero, up_hint=Vector((1, 0, 0)))
 
-    # 4. Seat Tube
-    st_pts = [bb.lerp(st_top, i / 6.0) for i in range(7)]
-    st_rads = [((0.0195 if i == 0 else 0.0172) * s, (0.0195 if i == 0 else 0.0172) * s) for i in range(7)]
-    _add_swept_tube(bm, st_pts, st_rads, radial_segs=32, aero_kamm=aero, up_hint=Vector((0.0, 1.0, 0.0)))
+    bb_half_w = 0.039 if trail else 0.036
+    shell = [(0.017, -bb_half_w), (0.028, -bb_half_w), (0.030, -bb_half_w + 0.003),
+             (0.033, 0), (0.030, bb_half_w - 0.003), (0.028, bb_half_w), (0.017, bb_half_w)]
+    _add_revolved_y(bm, bb, shell, major_segs=48)
 
-    # 5. Bottom Bracket Shell (machined horizontal shell)
-    bb_half_w = 0.036 if spec.profile != "mtb" else 0.039
-    _add_cylinder_between(
-        bm,
-        bb + Vector((0.0, -bb_half_w, 0.0)),
-        bb + Vector((0.0, bb_half_w, 0.0)),
-        0.0240 * s,
-        0.0240 * s,
-        segs=32,
-    )
-
-    # 6. Curved Chainstays & Seatstays clearing tire cleanly (>= 14mm radial & lateral clearance!)
     dropout_y = 0.074 if spec.profile == "mtb" else 0.068
     tire_clear_y = spec.tire_width * 0.5 + (0.038 if spec.profile == "mtb" else 0.032)
     ss_curves: Dict[float, List[Vector]] = {}
@@ -592,8 +632,9 @@ def build_frame(
             t = i / (len(cs_pts) - 1)
             rn = (0.0145 * (1.0 - t) + 0.0085 * t) * s
             rb = (0.0092 * (1.0 - t) + 0.0065 * t) * s
-            cs_rads.append((rn, rb))
-        _add_swept_tube(bm, cs_pts, cs_rads, radial_segs=20, up_hint=Vector((0.0, 1.0, 0.0)))
+            cs_rads.append((rb, rn * (1.35 if trail else 1.0)))
+        _add_swept_tube(bm, cs_pts, cs_rads, radial_segs=20, up_hint=Vector((0.0, 1.0, 0.0)),
+                        mat_index=2 if trail else 0)
 
         # Seatstay graceful curve arching cleanly around rear tire shoulders
         ss_p0 = ss_junc + Vector((-0.006, side * 0.014, 0.0))
@@ -607,7 +648,7 @@ def build_frame(
             t = i / (len(ss_pts) - 1)
             rn = (0.0085 * (1.0 - t) + 0.0066 * t) * s
             rb = (0.0068 * (1.0 - t) + 0.0058 * t) * s
-            ss_rads.append((rn, rb))
+            ss_rads.append((rb, rn * (1.62 if trail else 1.0)))
         _add_swept_tube(bm, ss_pts, ss_rads, radial_segs=18, up_hint=Vector((0.0, 1.0, 0.0)))
 
         # Sculpted Rear Dropout boss enclosing axle end
@@ -633,6 +674,8 @@ def build_frame(
         )
 
     # Fender-mount seatstay bridge ONLY on city bike, strictly anchored between exact points on left/right seatstays
+    if trail:
+        _add_rear_suspension(objs, collection, parent, mats, ss_junc, bb, dt_pts[9])
     if spec.has_fenders:
         min_bridge_r = spec.tire_outer_radius + 0.028  # clears tire + rear fender (>= 12mm radial clearance)
         chosen_idx = None
@@ -650,13 +693,20 @@ def build_frame(
                 segs=14,
             )
 
-    objs.append(_create_mesh_obj("bike_frame", bm, collection, parent, mats["frame"], smooth=True))
+    objs.append(_create_mesh_obj("bike_frame", bm, collection, parent,
+                                 [mats["frame"], mats["kashima"], mats["dark_alloy"]]))
 
     # 7. Frame hardware: Headset cups, BB external bearing cups, Seatpost clamp, Derailleur hanger
     bm_hw = bmesh.new()
     # Upper & lower headset cups
     _add_cylinder_between(bm_hw, ht_top - steer_up * 0.002, ht_top + steer_up * 0.012, 0.0252 * s, 0.0225 * s, segs=28)
     _add_cylinder_between(bm_hw, ht_bot + steer_up * 0.002, ht_bot - steer_up * 0.010, 0.0282 * s, 0.0272 * s, segs=28)
+    if spec.profile in ("gravel", "road"):
+        for i in (9, 11):
+            normal = Vector((0, 1, 0)).cross(dt_pts[i + 1] - dt_pts[i - 1]).normalized()
+            pos = dt_pts[i] + normal * dt_rads[i][0] * (0.72 if aero else 1.0)
+            _add_cylinder_between(bm_hw, pos - normal * 0.005, pos + normal * 0.003, 0.005)
+
     # BB bearing cups
     for side in (-1.0, 1.0):
         _add_cylinder_between(
@@ -777,14 +827,9 @@ def build_fork(
             _add_swept_tube(bm_low, low_pts, low_rads, radial_segs=26)
 
         # Sculpted Fork Arch ("горилла") clearing the 2.35" MTB tire by >= 28 mm!
-        arch_z_clear = front_axle.z + spec.tire_outer_radius + 0.032
+        arch_z_clear = front_axle.z + spec.tire_outer_radius + 0.004
         p_w_l = wiper_pts[1] - steer_up * 0.016 + steer_fwd * 0.012
         p_w_r = wiper_pts[0] - steer_up * 0.016 + steer_fwd * 0.012
-        arch_apex = Vector((
-            0.5 * (p_w_l.x + p_w_r.x) + steer_fwd.x * 0.024,
-            0.0,
-            max(0.5 * (p_w_l.z + p_w_r.z) + 0.032, arch_z_clear),
-        ))
         arch_pts = _sample_cubic_bezier(
             p_w_r,
             p_w_r + Vector((0.014, 0.015, 0.036)),
@@ -836,8 +881,8 @@ def build_fork(
             t = i / (len(pts) - 1)
             rn = (0.021 if aero else 0.0175) * (1.0 - t) + (0.0130 if aero else 0.0110) * t
             rb = (0.0088 if aero else 0.0100) * (1.0 - t) + (0.0072 if aero else 0.0078) * t
-            rads.append((rn, rb))
-        _add_swept_tube(bm, pts, rads, radial_segs=24, aero_kamm=aero, up_hint=Vector((0.0, 1.0, 0.0)))
+            rads.append((rn * (1.34 if aero else 1.05), rb))
+        _add_swept_tube(bm, pts, rads, radial_segs=28, aero_kamm=aero, up_hint=Vector((1, 0, 0)))
 
         # Front dropout boss overlapping hub endcap
         _add_cylinder_between(
@@ -874,7 +919,7 @@ def build_saddle_and_seatpost(
     _add_swept_tube(
         bm_post,
         [st_top - st_dir * 0.025, s_clamp],
-        [(post_r, post_r * (0.82 if spec.aero_tubes else 1.0)), (post_r, post_r * (0.82 if spec.aero_tubes else 1.0))],
+        [(post_r, post_r * (1.64 if spec.aero_tubes else 1.0)), (post_r, post_r * (1.64 if spec.aero_tubes else 1.0))],
         radial_segs=24,
         aero_kamm=spec.aero_tubes,
         up_hint=Vector((0.0, 1.0, 0.0)),
@@ -930,7 +975,8 @@ def build_saddle_and_seatpost(
         (1.00, 0.09, -0.007, 0.008),
     ]
     half_w = spec.saddle_width * 0.5
-    n_cross = 16
+    thick_scale = 1.65 if spec.profile == "city" else 1.12
+    n_cross = 32
     rings: List[List[bmesh.types.BMVert]] = []
     for u, wf, z_off, thick in stations:
         x = s_center.x - half_len + u * spec.saddle_len
@@ -943,12 +989,12 @@ def build_saddle_and_seatpost(
             cz = math.sin(ang)
             y = w * cy
             # Subtle ergonomic center relief dip on top surface
-            relief = -0.0030 * math.exp(-((cy / 0.35) ** 2)) if (cz > 0.2 and 0.15 < u < 0.78) else 0.0
+            relief = -0.0080 * math.exp(-((cy / 0.35) ** 2)) if (cz > 0.2 and 0.15 < u < 0.78) else 0.0
             if cz >= 0.0:
-                z = s_center.z + z_off + (thick * 0.55) * (cz ** 0.75) + relief
+                z = s_center.z + z_off + (thick * thick_scale * 0.55) * (cz ** 0.75) + relief
             else:
                 # Curved lower shell skirt
-                z = s_center.z + z_off - (thick * 0.45) * ((-cz) ** 0.85)
+                z = s_center.z + z_off - (thick * thick_scale * 0.45) * ((-cz) ** 0.85)
             ring.append(bm_sad.verts.new(Vector((x, y, z))))
         rings.append(ring)
 
@@ -1025,7 +1071,7 @@ def build_cockpit(
             p_hood = stem_clamp + Vector((reach, side * half_w, -0.006))
             p_mid_drop = stem_clamp + Vector((reach + 0.026, side * (half_w + math.sin(flare_rad) * drop * 0.55), -drop * 0.58))
             p_bot_drop = stem_clamp + Vector((reach - 0.018, side * (half_w + math.sin(flare_rad) * drop * 0.95), -drop))
-            p_tail = stem_clamp + Vector((reach - 0.088, side * (half_w + math.sin(flare_rad) * drop * 1.10), -drop + 0.006))
+            p_tail = stem_clamp + Vector((reach - 0.104, side * (half_w + math.sin(flare_rad) * drop * 1.10), -drop + 0.006))
 
             seg1 = _sample_cubic_bezier(
                 p_start,
@@ -1037,7 +1083,7 @@ def build_cockpit(
             seg2 = _sample_cubic_bezier(
                 p_hood,
                 p_hood + Vector((0.045, side * math.sin(flare_rad) * 0.025, -0.010)),
-                p_mid_drop + Vector((0.022, side * math.sin(flare_rad) * 0.020, 0.032)),
+                p_mid_drop + Vector((0.032, side * math.sin(flare_rad) * 0.020, -0.046)),
                 p_bot_drop,
                 12,
             )
@@ -1050,6 +1096,9 @@ def build_cockpit(
             )
             full_pts = seg1[:-1] + seg2[:-1] + seg3
             bar_rads = [(0.0142, 0.0142) for _ in full_pts]
+            for a, b in zip(full_pts, full_pts[1:]):
+                normal = (b - a).normalized()
+                _add_cylinder_between(bm_grip, a, a + normal * 0.002, 0.0149, 0.0142, segs=20)
             _add_swept_tube(bm_grip, full_pts, bar_rads, radial_segs=20)
 
             # Sculpted 3D STI Hood (ergonomic top horn!)
@@ -1057,26 +1106,27 @@ def build_cockpit(
                 p_hood + Vector((-0.006, 0.0, 0.002)),
                 p_hood + Vector((0.022, side * 0.002, 0.014)),
                 p_hood + Vector((0.044, side * 0.004, 0.034)),
-                p_hood + Vector((0.046, side * 0.005, 0.056)),
+                p_hood + Vector((0.048, side * 0.005, 0.053)),
+                p_hood + Vector((0.049, side * 0.005, 0.060)),
             ]
-            hood_rads = [(0.0165, 0.0155), (0.0185, 0.0160), (0.0170, 0.0145), (0.0120, 0.0110)]
+            hood_rads = [(0.0165, 0.0155), (0.021, 0.018), (0.021, 0.017), (0.015, 0.014), (0.007, 0.009)]
             _add_swept_tube(bm_grip, hood_pts, hood_rads, radial_segs=18)
 
             # Curved Brake / Shift Lever Blade hanging below STI hood
             lev_pts = _sample_cubic_bezier(
                 p_hood + Vector((0.036, side * 0.004, 0.012)),
-                p_hood + Vector((0.056, side * 0.006, -0.028)),
-                p_hood + Vector((0.048, side * (0.008 + math.sin(flare_rad) * 0.018), -0.072)),
-                p_hood + Vector((0.032, side * (0.012 + math.sin(flare_rad) * 0.028), -0.104)),
+                p_hood + Vector((0.084, side * 0.006, -0.028)),
+                p_hood + Vector((0.068, side * (0.008 + math.sin(flare_rad) * 0.018), -0.072)),
+                p_hood + Vector((0.049, side * (0.012 + math.sin(flare_rad) * 0.028), -0.104)),
                 10,
             )
-            lev_rads = [(0.0065 * (1.0 - 0.35 * (i / 10.0)), 0.0038) for i in range(len(lev_pts))]
+            lev_rads = [(0.0095 * (1.0 - 0.35 * (i / 10.0)), 0.0038) for i in range(len(lev_pts))]
             _add_swept_tube(bm_lever, lev_pts, lev_rads, radial_segs=12)
 
     elif spec.bar_style == "swept_city":
         # Graceful 22-deg backswept comfort city handlebar + warm cognac leather grips
-        rise = 0.034
-        sweep = 0.105
+        rise = 0.049
+        sweep = 0.155
         for side in (-1.0, 1.0):
             p0 = stem_clamp
             p1 = stem_clamp + Vector((0.008, side * (half_w * 0.35), rise * 0.55))
@@ -1089,6 +1139,9 @@ def build_cockpit(
             _add_swept_tube(bm_bar, bar_pts, bar_rads, radial_segs=20)
             # Cognac leather ergonomic grips (outer 45%)
             grip_pts = pts[8:]
+            end = grip_pts[-1]
+            direction = (end - grip_pts[-2]).normalized()
+            _add_cylinder_between(bm_lever, end - direction * 0.005, end + direction * 0.002, 0.017)
             grip_rads = [(0.0160, 0.0160) for _ in grip_pts]
             _add_swept_tube(bm_grip, grip_pts, grip_rads, radial_segs=22)
 
@@ -1096,7 +1149,7 @@ def build_cockpit(
             cl_pt = pts[7]
             _add_cylinder_between(bm_lever, cl_pt + Vector((0.0, -side * 0.012, 0.0)), cl_pt + Vector((0.0, side * 0.012, 0.0)), 0.015, 0.015, segs=14)
             l_pts = [
-                cl_pt + Vector((0.018, 0.0, -0.004)),
+                cl_pt + Vector((0.011, 0.0, -0.004)),
                 cl_pt + Vector((0.036, side * 0.042, -0.012)),
                 cl_pt + Vector((0.020, side * 0.088, -0.018)),
             ]
@@ -1120,6 +1173,9 @@ def build_cockpit(
             _add_swept_tube(bm_bar, bar_pts, bar_rads, radial_segs=20)
             # Lock-on trail grips
             grip_pts = pts[9:]
+            end = grip_pts[-1]
+            direction = (end - grip_pts[-2]).normalized()
+            _add_cylinder_between(bm_lever, end - direction * 0.005, end + direction * 0.002, 0.017)
             _add_swept_tube(bm_grip, grip_pts, [(0.0162, 0.0162) for _ in grip_pts], radial_segs=20)
             # Hydraulic master cylinder + 2-finger brake lever
             cl_pt = pts[8]
@@ -1218,7 +1274,8 @@ def build_drivetrain(
     )
 
     # Classic showroom crank angle: drive arm slightly forward-down (-8 deg), non-drive opposite (+172 deg)
-    crank_ang = math.radians(-8.0)
+    crank_ang = math.radians(-27.0)
+    x, y, z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
     for is_drive in (True, False):
         ang = crank_ang if is_drive else (crank_ang + math.pi)
         cy = crank_y_d if is_drive else crank_y_nd
@@ -1227,7 +1284,7 @@ def build_drivetrain(
         p1 = p0 + c_dir * spec.crank_len
         # Sculpted tapered crank arm
         arm_pts = [p0.lerp(p1, t) for t in (0.0, 0.25, 0.75, 1.0)]
-        arm_rads = [(0.0185, 0.0075), (0.0165, 0.0065), (0.0145, 0.0060), (0.0135, 0.0065)]
+        arm_rads = [(0.009, 0.021), (0.008, 0.018), (0.007, 0.014), (0.008, 0.014)]
         _add_swept_tube(bm_crank, arm_pts, arm_rads, radial_segs=16, up_hint=Vector((0.0, 1.0, 0.0)))
 
         # Pedal spindle + 3D pedal platform
@@ -1237,35 +1294,38 @@ def build_drivetrain(
         _add_cylinder_between(bm_crank, ped_in, ped_out, 0.0052, 0.0046, segs=12)
         ped_c = p1 + Vector((0.0, side_out * 0.056, 0.0))
         if spec.pedal_style == "clipless":
-            hx, hy, hz = 0.044, 0.032, 0.0085
-        elif spec.pedal_style == "mtb_flat":
-            hx, hy, hz = 0.054, 0.046, 0.0095
+            _add_swept_tube(bm_crank, [ped_c + x * dx for dx in (-0.038, -0.018, 0, 0.032)],
+                            [(0.007, 0.019), (0.010, 0.025), (0.007, 0.030), (0.004, 0.016)])
+            for dx in (-0.026, 0.024):
+                _add_box_local(bm_crank, ped_c + x * dx + z * 0.007, x, y, z, 0.006, 0.016, 0.006, 1)
         else:
-            hx, hy, hz = 0.048, 0.038, 0.0105
-        _add_box_local(
-            bm_crank,
-            ped_c,
-            Vector((1.0, 0.0, 0.0)),
-            Vector((0.0, 1.0, 0.0)),
-            Vector((0.0, 0.0, 1.0)),
-            hx,
-            hy,
-            hz,
-        )
+            width = 0.045 if spec.pedal_style == "mtb_flat" else 0.037
+            for sign in (-1, 1):
+                _add_box_local(bm_crank, ped_c + x * (sign * 0.046), x, y, z, 0.006, width, 0.009)
+                _add_box_local(bm_crank, ped_c + y * (sign * width), x, y, z, 0.050, 0.005, 0.008)
+                for pin in (-1, 0, 1):
+                    pos = ped_c + x * (sign * 0.046) + y * width * pin
+                    _add_cylinder_between(bm_crank, pos - z * 0.012, pos + z * 0.012, 0.002, segs=8, mat_index=1)
 
     # 4-Arm sculpted chainring spider on drive side
     cr_center = bb + Vector((0.0, chain_y, 0.0))
     for k in range(4):
-        sa = crank_ang + k * (math.pi * 0.5)
+        sa = crank_ang + 0.65 + k * (math.pi * 0.5)
         s_dir = Vector((math.cos(sa), 0.0, math.sin(sa)))
         _add_swept_tube(
             bm_crank,
             [bb + Vector((0.0, crank_y_d + 0.005, 0.0)), cr_center + s_dir * (spec.chainring_outer_radius * 0.80)],
-            [(0.012, 0.005), (0.009, 0.004)],
+            [(0.007, 0.022), (0.005, 0.011)],
             radial_segs=10,
             up_hint=Vector((0.0, 1.0, 0.0)),
         )
-    objs.append(_create_mesh_obj("drivetrain_crankset", bm_crank, collection, parent, mats["dark_alloy"], smooth=True))
+        bolt = cr_center + s_dir * (spec.chainring_outer_radius * 0.78)
+        _add_cylinder_between(bm_crank, bolt - y * 0.007, bolt + y * 0.004, 0.0045, mat_index=1)
+        if spec.chainring_count == 2:
+            boss = cr_center + s_dir * (spec.chainring_inner_radius * 0.84)
+            _add_cylinder_between(bm_crank, boss - y * 0.006, boss + y * 0.009, 0.006)
+    objs.append(_create_mesh_obj("drivetrain_crankset", bm_crank, collection, parent,
+                                 [mats["dark_alloy"], mats["steel_satin"]], bevel_width=0.001))
 
     # 2. Toothed Chainring(s) (1x or 2x on Road!)
     bm_ring = bmesh.new()
@@ -1291,39 +1351,26 @@ def build_drivetrain(
             n_teeth_in,
             tooth_h=0.0038,
         )
-    ring_mat = mats["dark_alloy"] if spec.profile in ("road", "mtb") else mats["steel_satin"]
+    ring_mat = mats["dark_alloy"]
     objs.append(_create_mesh_obj("drivetrain_chainring", bm_ring, collection, parent, ring_mat, smooth=False, bevel_width=0.0005))
 
     # 3. Stepped Multi-Cog Cassette (`part_cassette`)
     bm_cas = bmesh.new()
-    cas_y_in = -0.028  # largest cog closest to rear spokes
-    cas_y_out = -0.060  # smallest cog near dropout
-    n_cogs = spec.cassette_cogs
-    # Remember middle cog position for chain wrap
-    chain_cog_idx = min(4, n_cogs - 2)
-    chain_cog_r = 0.045
-    chain_cog_y = chain_y
-
-    for i in range(n_cogs):
-        t = i / max(1, n_cogs - 1)
-        # Non-linear realistic cassette progression (wider jump on largest cogs!)
-        r_cog = spec.cassette_max_radius * ((spec.cassette_min_radius / spec.cassette_max_radius) ** (t ** 0.85))
-        y_cog = cas_y_in + (cas_y_out - cas_y_in) * t
-        n_t = max(11, int(round(r_cog * 480)))
-        mat_idx = 1 if (spec.profile == "mtb" and i == 0) else 0
-        _add_toothed_ring_y(
-            bm_cas,
-            Vector((rear_axle.x, y_cog, rear_axle.z)),
-            r_cog,
-            max(0.015, r_cog * 0.48),
-            0.0011,
-            n_t,
-            tooth_h=0.0032,
-            mat_index=mat_idx,
-        )
-        if i == chain_cog_idx:
-            chain_cog_r = r_cog
-            chain_cog_y = y_cog
+    cas_y_in = cassette_cog(spec, 0)[1]
+    cas_y_out = cassette_cog(spec, spec.cassette_cogs - 1)[1]
+    for i in range(spec.cassette_cogs):
+        r_cog, y_cog = cassette_cog(spec, i)
+        center = Vector((rear_axle.x, y_cog, rear_axle.z))
+        inner = max(0.015, r_cog - 0.009)
+        _add_toothed_ring_y(bm_cas, center, r_cog, inner, 0.0011, max(11, round(r_cog * 490)),
+                            tooth_h=0.0032, mat_index=int(i % 3 == 0))
+        if inner > 0.017:
+            for j in range(6):
+                a = j * math.tau / 6
+                start = center + Vector((0.016 * math.cos(a), 0, 0.016 * math.sin(a)))
+                tip = center + Vector(((inner + 0.002) * math.cos(a + 0.28), 0, (inner + 0.002) * math.sin(a + 0.28)))
+                _add_swept_tube(bm_cas, [start, tip], [(0.0011, 0.006), (0.0011, 0.004)],
+                                up_hint=Vector((0, 1, 0)), radial_segs=8, mat_index=1)
 
     # Freehub spacer core & lockring
     _add_cylinder_between(
@@ -1335,14 +1382,14 @@ def build_drivetrain(
         segs=20,
         mat_index=0,
     )
-    cas_mats = [mats["steel_satin"], mats["dark_alloy"]] if spec.profile == "mtb" else [mats["steel_satin"]]
+    cas_mats = [mats["steel_satin"], mats["dark_alloy"]]
     objs.append(_create_mesh_obj("part_cassette", bm_cas, collection, parent, cas_mats, smooth=False))
 
     # 4. Rear Derailleur + Two Jockey Wheels (anchored cleanly to drive-side rear dropout hanger!)
     bm_rd = bmesh.new()
     hanger_bot = rear_axle + Vector((0.006, -0.071, -0.032))
-    upper_pulley = Vector((rear_axle.x + 0.008, chain_cog_y, rear_axle.z - chain_cog_r - 0.028))
-    lower_pulley = Vector((rear_axle.x + 0.038, chain_cog_y, rear_axle.z - chain_cog_r - 0.082))
+    loop, _, guide, tension = chain_path(spec, kp)
+    upper_pulley, lower_pulley = _v(guide), _v(tension)
 
     # B-knuckle + Parallelogram body from hanger to upper pulley
     _add_swept_tube(
@@ -1375,38 +1422,7 @@ def build_drivetrain(
         )
     objs.append(_create_mesh_obj("drivetrain_derailleur", bm_rd, collection, parent, mats["dark_alloy"], smooth=True))
 
-    # 5. Continuous Sculpted Roller Chain (`part_chain`) following exact tangent wrap!
-    r_cr = spec.chainring_outer_radius - 0.0015
-    r_cg = chain_cog_r - 0.0012
-
-    # Build ordered 2D (x, z) polyline with lateral y interpolation along the closed loop
-    chain_pts: List[Vector] = []
-
-    def _add_arc(cx: float, cz: float, cy: float, rad: float, a0: float, a1: float, steps: int) -> None:
-        for k in range(steps):
-            a = a0 + (a1 - a0) * (k / steps)
-            chain_pts.append(Vector((cx + rad * math.cos(a), cy, cz + rad * math.sin(a))))
-
-    # Upper chainring arc (from bottom-front -pi/2 around front 0 to top +pi/2)
-    _add_arc(bb.x, bb.z, chain_y, r_cr, -math.pi * 0.52, math.pi * 0.52, 22)
-    # Straight upper run from chainring top to cassette cog top
-    p_u0 = Vector((bb.x, chain_y, bb.z + r_cr))
-    p_u1 = Vector((rear_axle.x, chain_cog_y, rear_axle.z + r_cg))
-    for k in range(1, 20):
-        chain_pts.append(p_u0.lerp(p_u1, k / 20.0))
-    # Rear cassette cog wrap (top +pi/2 around back pi to bottom -pi/2)
-    _add_arc(rear_axle.x, rear_axle.z, chain_cog_y, r_cg, math.pi * 0.50, math.pi * 1.48, 14)
-    # S-wrap around upper jockey wheel (front side)
-    _add_arc(upper_pulley.x, upper_pulley.z, chain_cog_y, r_pulley_u, math.pi * 0.45, -math.pi * 0.35, 8)
-    # Around lower tension pulley (back & bottom)
-    _add_arc(lower_pulley.x, lower_pulley.z, chain_cog_y, r_pulley_l, math.pi * 0.35, math.pi * 1.55, 10)
-    # Straight lower run from lower pulley bottom back to chainring bottom
-    p_l0 = Vector((lower_pulley.x, chain_cog_y, lower_pulley.z - r_pulley_l))
-    p_l1 = Vector((bb.x, chain_y, bb.z - r_cr))
-    for k in range(1, 20):
-        chain_pts.append(p_l0.lerp(p_l1, k / 20.0))
-
-    # Resample closed loop uniformly at 12.7mm link pitch and place real chain link plates + rollers!
+    chain_pts = [_v(point) for point in loop]
     seg_lens = []
     total_len = 0.0
     n_c = len(chain_pts)
@@ -1416,7 +1432,7 @@ def build_drivetrain(
         total_len += d
 
     pitch = 0.0127
-    n_links = max(60, int(round(total_len / pitch)))
+    n_links = 2 * round(total_len / (2 * pitch))
     actual_pitch = total_len / n_links
 
     def _sample_loop(dist: float) -> Tuple[Vector, Vector]:
@@ -1434,7 +1450,10 @@ def build_drivetrain(
     bm_chain = bmesh.new()
     y_axis = Vector((0.0, 1.0, 0.0))
     for i in range(n_links):
-        p_mid, tang = _sample_loop((i + 0.5) * actual_pitch)
+        p_pin, _ = _sample_loop(i * actual_pitch)
+        next_pin, _ = _sample_loop((i + 1) * actual_pitch)
+        p_mid = p_pin.lerp(next_pin, 0.5)
+        tang = (next_pin - p_pin).normalized()
         norm = tang.cross(y_axis).normalized()
         is_outer = (i % 2 == 0)
         plate_y_off = 0.0030 if is_outer else 0.0020
@@ -1452,7 +1471,6 @@ def build_drivetrain(
                 plate_h,
             )
         # Steel cylindrical roller pin at link joint
-        p_pin, _ = _sample_loop(i * actual_pitch)
         _add_cylinder_between(
             bm_chain,
             p_pin - y_axis * 0.0032,
@@ -1464,6 +1482,27 @@ def build_drivetrain(
 
     objs.append(_create_mesh_obj("part_chain", bm_chain, collection, parent, mats["chain_steel"], smooth=True))
     return objs
+
+
+def _vented_track(bm: bmesh.types.BMesh, center: Vector, radius: float) -> None:
+    # Shared webs close the steel track between through-slots without boolean cutters.
+    rows = []
+    for i in range(120):
+        angle = math.tau * i / 120
+        radial = Vector((math.cos(angle), 0, math.sin(angle)))
+        rows.append([[bm.verts.new(center + radial * (radius - inset) + Vector((0, y, 0)))
+                      for y in (-0.001, 0.001)] for inset in (0, 0.004, 0.010, 0.015)])
+    for i, start in enumerate(rows):
+        end = rows[(i + 1) % len(rows)]
+        for band in range(3):
+            if band == 1 and i % 4 < 2:
+                continue
+            for face in (0, 1):
+                bm.faces.new((start[band][face], end[band][face], end[band + 1][face], start[band + 1][face]))
+        for line in ((0, 1, 2, 3) if i % 4 < 2 else (0, 3)):
+            bm.faces.new((*start[line], *reversed(end[line])))
+        if i % 2 == 0:
+            bm.faces.new((*start[1], *reversed(start[2])))
 
 
 def build_disc_brakes(
@@ -1485,7 +1524,7 @@ def build_disc_brakes(
         bm_rot = bmesh.new()
         rc = Vector((axle_p.x, ry, axle_p.z))
         # Outer stainless braking ring (with slight wavy outer margin)
-        _add_toothed_ring_y(bm_rot, rc, rotor_r, rotor_r - 0.015, 0.0011, 36, tooth_h=0.0012, mat_index=0)
+        _vented_track(bm_rot, rc, rotor_r)
         # Dark anodized centerlock hub carrier + 6 sculpted spider arms
         _add_cylinder_between(
             bm_rot,
@@ -1501,7 +1540,7 @@ def build_disc_brakes(
             a1 = a0 + 0.34  # swept braking-torque spider arms!
             p0 = rc + Vector((0.020 * math.cos(a0), 0.0, 0.020 * math.sin(a0)))
             p1 = rc + Vector(((rotor_r - 0.011) * math.cos(a1), 0.0, (rotor_r - 0.011) * math.sin(a1)))
-            _add_swept_tube(bm_rot, [p0, p1], [(0.0052, 0.0018), (0.0045, 0.0016)], radial_segs=8, mat_index=1)
+            _add_swept_tube(bm_rot, [p0, p1], [(0.0018, 0.0062), (0.0016, 0.0045)], radial_segs=8, up_hint=Vector((0, 1, 0)), mat_index=1)
 
         objs.append(
             _create_mesh_obj(
@@ -1626,8 +1665,9 @@ def build_city_accessories(
             cg_pts.append(Vector((bb.x + r_cg * math.cos(a), cy, bb.z + r_cg * math.sin(a))))
         cg_pts.append(Vector((rear_axle.x + 0.12, cy + 0.004, rear_axle.z + 0.058)))
         _add_swept_tube(bm_cg, cg_pts, [(0.0085, 0.0045) for _ in cg_pts], radial_segs=12)
-        # Mounting tab to BB shell
-        _add_cylinder_between(bm_cg, bb + Vector((0.0, cy + 0.012, 0.025)), bb + Vector((0.0, cy, 0.025)), 0.008, 0.008, segs=10)
+        seat_mount = bb.lerp(_v(kp.seat_tube_top), 0.23)
+        guard_mount = cg_pts[-2].lerp(cg_pts[-1], 0.075)
+        _add_cylinder_between(bm_cg, seat_mount, guard_mount, 0.007, 0.005, segs=14)
         objs.append(_create_mesh_obj("city_chain_guard", bm_cg, collection, parent, mats["frame"], smooth=True))
 
     # 3. Minimalist Rear Alloy Rack (tubular rails + stays to dropouts & seatstays)
@@ -1665,9 +1705,17 @@ def build_city_accessories(
         objs.append(_create_mesh_obj("city_rear_rack", bm_rack, collection, parent, mats["dark_alloy"], smooth=True))
 
     # 4. Compact Front LED Lamp mounted on fork crown
+        tail = Vector((rack_x_rear - 0.012, 0, rack_z - 0.010))
+        bm_tail = bmesh.new()
+        x, y, z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
+        _add_box_local(bm_tail, tail, x, y, z, 0.012, 0.046, 0.012)
+        _add_box_local(bm_tail, tail - x * 0.012, x, y, z, 0.005, 0.041, 0.008, 1)
+        objs.append(_create_mesh_obj("city_tail_lamp", bm_tail, collection, parent,
+                                     [mats["dark_alloy"], mats["tail_lens"]], bevel_width=0.003))
+
     if spec.has_front_lamp:
         bm_lamp = bmesh.new()
-        lamp_c = crown + Vector((0.052, 0.0, 0.012))
+        lamp_c = crown + Vector((0.056, 0.0, 0.024))
         # Forged L-bracket from fork crown to lamp body
         _add_swept_tube(
             bm_lamp,
@@ -1677,7 +1725,7 @@ def build_city_accessories(
             mat_index=0,
         )
         # Sleek cylindrical housing
-        _add_cylinder_between(bm_lamp, lamp_c - Vector((0.024, 0.0, 0.0)), lamp_c + Vector((0.022, 0.0, 0.0)), 0.017, 0.019, segs=24, mat_index=0)
+        _add_cylinder_between(bm_lamp, lamp_c - Vector((0.024, 0.0, 0.0)), lamp_c + Vector((0.022, 0.0, 0.0)), 0.020, 0.022, segs=24, mat_index=0)
         # Glowing glass lens face
         _add_cylinder_between(bm_lamp, lamp_c + Vector((0.021, 0.0, 0.0)), lamp_c + Vector((0.025, 0.0, 0.0)), 0.0165, 0.0155, segs=24, mat_index=1)
         objs.append(_create_mesh_obj("city_front_lamp", bm_lamp, collection, parent, [mats["dark_alloy"], mats["lamp_lens"]], smooth=True))

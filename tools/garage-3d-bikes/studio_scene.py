@@ -1,4 +1,4 @@
-"""Cycles Metal studio scene, PBR materials, 5-light rim rig, Shadow Catcher, and 65mm camera."""
+"""Cycles Metal studio scene, PBR materials, six-light rim rig, Shadow Catcher, and 65mm camera."""
 
 from __future__ import annotations
 
@@ -190,6 +190,8 @@ def create_bike_materials(spec: BikeSpec) -> Dict[str, bpy.types.Material]:
         metallic=0.92,
         roughness=0.20,
         specular_ior=0.72,
+        bump_scale=650.0,
+        bump_strength=0.025,
     )
     # Nickel-steel roller chain (high glint contrast!)
     mats["chain_steel"] = _make_pbr_material(
@@ -226,6 +228,11 @@ def create_bike_materials(spec: BikeSpec) -> Dict[str, bpy.types.Material]:
         emission_hex="#FFF2D6",
         emission_strength=1.4,
     )
+    mats["reflector"] = _make_pbr_material(f"Mat_{p}_Reflector", "#CBD1C8", metallic=0.45, roughness=0.32)
+    mats["tail_lens"] = _make_pbr_material(
+        f"Mat_{p}_TailLens", "#990510", roughness=0.18, coat_weight=0.6,
+        emission_hex="#FF0710", emission_strength=1.2,
+    )
     return mats
 
 
@@ -248,6 +255,8 @@ def configure_cycles_metal(
     scene.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences
     prefs.compute_device_type = "METAL"
+    # Asynchronous shader specialization can switch the tire BSDF mid-turn on Metal.
+    prefs.kernel_optimization_level = "OFF"
     prefs.get_devices()
     has_gpu = False
     for dev in prefs.devices:
@@ -256,9 +265,16 @@ def configure_cycles_metal(
             has_gpu = True
         else:
             dev.use = False
-    scene.cycles.device = "GPU" if has_gpu else "CPU"
+    if not has_gpu:
+        raise RuntimeError("The studio renderer requires a Cycles Metal device")
+    print("[Cycles] METAL:", ", ".join(d.name for d in prefs.devices if d.use))
+    scene.cycles.device = "GPU"
+    scene.cycles.seed = 59
+    scene.cycles.use_animated_seed = False
+    scene.render.dither_intensity = 0.0
+    scene.render.use_persistent_data = True
     scene.cycles.samples = samples
-    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.use_adaptive_sampling = samples > 32
     scene.cycles.adaptive_threshold = 0.012
     scene.cycles.use_denoising = True
     scene.cycles.denoiser = "OPENIMAGEDENOISE"
@@ -274,7 +290,7 @@ def configure_cycles_metal(
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = True
     scene.cycles.pixel_filter_type = "BLACKMAN_HARRIS"
-    scene.cycles.filter_width = 1.4
+    scene.cycles.filter_width = 1.08
 
     scene.render.image_settings.file_format = file_format
     scene.render.image_settings.color_mode = "RGBA"
@@ -346,7 +362,7 @@ def setup_shadow_catcher(
     """Create a z=0 Cycles Shadow Catcher with smooth radial alpha falloff so shadows never clip edges."""
     bm = bmesh.new()
     rx = wheelbase * 0.5 + 0.34
-    ry = 0.36
+    ry = 0.235
     bmesh.ops.create_grid(bm, x_segments=16, y_segments=16, size=1.0)
     for v in bm.verts:
         v.co.x *= rx
@@ -475,7 +491,7 @@ def setup_camera_and_lighting_rig(
     focal_mm: float = 65.0,
     margin_ratio: float = 0.068,
 ) -> Tuple[bpy.types.Object, bpy.types.Object, Vector, float]:
-    """Create a 360-degree rotating StudioRig holding the 65mm camera + 5-light rim studio rig."""
+    """Create a 360-degree rotating StudioRig holding the 65mm camera + six-light rim studio rig."""
     # Compute exact 360-degree bounding cylinder across all bike meshes
     depsgraph = bpy.context.evaluated_depsgraph_get()
     max_r_xy = 0.0
@@ -541,12 +557,12 @@ def setup_camera_and_lighting_rig(
         "Key_OverheadSoftbox",
         collection,
         rig,
-        location=(-0.55, -1.50, 2.55),
+        location=(-1.05, -1.70, 2.45),
         target=target + Vector((0.0, 0.0, 0.05)),
-        energy=260.0,
+        energy=165.0,
         color_hex="#FFFBF4",
         size_x=2.30,
-        size_y=0.95,
+        size_y=0.68,
         spread_deg=82.0,
     )
     # 2. Front-Right Soft Fill (controlled fill so dark rubber & carbon keep rich velvety contrast)
@@ -556,8 +572,8 @@ def setup_camera_and_lighting_rig(
         rig,
         location=(1.85, -2.10, 0.95),
         target=target,
-        energy=52.0,
-        color_hex="#DCE9FF",
+        energy=72.0,
+        color_hex="#F0F5FF",
         size_x=2.10,
         size_y=1.35,
         spread_deg=105.0,
@@ -569,9 +585,9 @@ def setup_camera_and_lighting_rig(
         rig,
         location=(-1.95, 1.40, 1.25),
         target=target + Vector((-0.35, 0.0, 0.0)),
-        energy=295.0,
+        energy=126.0,
         color_hex="#C4DCFF",
-        size_x=0.36,
+        size_x=0.22,
         size_y=1.80,
         spread_deg=65.0,
     )
@@ -582,9 +598,9 @@ def setup_camera_and_lighting_rig(
         rig,
         location=(1.95, 1.40, 1.25),
         target=target + Vector((0.35, 0.0, 0.0)),
-        energy=295.0,
+        energy=126.0,
         color_hex="#D8E9FF",
-        size_x=0.36,
+        size_x=0.22,
         size_y=1.80,
         spread_deg=65.0,
     )
@@ -595,8 +611,8 @@ def setup_camera_and_lighting_rig(
         rig,
         location=(0.0, 1.60, 2.05),
         target=target + Vector((0.0, 0.0, 0.25)),
-        energy=240.0,
-        color_hex="#B4D2FF",
+        energy=95.0,
+        color_hex="#EFF6FF",
         size_x=2.35,
         size_y=0.28,
         spread_deg=62.0,
@@ -608,7 +624,7 @@ def setup_camera_and_lighting_rig(
         rig,
         location=(0.0, -2.30, 0.28),
         target=Vector((0.0, 0.0, 0.26)),
-        energy=24.0,
+        energy=16.0,
         color_hex="#C8DCFF",
         size_x=2.00,
         size_y=0.28,
