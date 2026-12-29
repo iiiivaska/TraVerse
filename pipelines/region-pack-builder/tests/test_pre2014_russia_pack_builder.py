@@ -719,6 +719,106 @@ class TestPre2014SourceAllowlist(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_download_rejects_truncated_content_length_and_falls_back_to_mirror(self) -> None:
+        try:
+            from region_pack_builder.moscow_live import download
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Live OSM input dependencies unavailable ({exc.name})")
+
+        truncated_hits = 0
+
+        class _TruncatedHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                nonlocal truncated_hits
+                if self.path == "/truncated":
+                    truncated_hits += 1
+                    self.send_response(200)
+                    self.send_header("Content-Length", "256")
+                    self.end_headers()
+                    self.wfile.write(b"partial-48-byte-payload-before-tcp-connection-drop"[:48])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                if self.path == "/truncated-gzip":
+                    self.send_response(200)
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", "128")
+                    self.end_headers()
+                    self.wfile.write(b"\x1f\x8b\x08\x00" + b"x" * 20)
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                if self.path == "/bad-cl":
+                    self.send_response(200)
+                    self.send_header("Content-Length", "100, 200")
+                    self.end_headers()
+                    self.wfile.write(b"x" * 100)
+                    self.close_connection = True
+                    return
+                if self.path == "/mirror-ok":
+                    payload = b"complete-payload-24bytes"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _TruncatedHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            with tempfile.TemporaryDirectory() as tmp:
+                dest_fail = Path(tmp) / "truncated.osm.pbf"
+                with patch("region_pack_builder.moscow_live.time.sleep"):
+                    with self.assertRaises(OSError):
+                        download(
+                            f"http://127.0.0.1:{port}/truncated",
+                            dest_fail,
+                            retries=2,
+                            quiet=True,
+                        )
+                self.assertEqual(truncated_hits, 2)
+                self.assertFalse(dest_fail.exists())
+
+                dest_gzip = Path(tmp) / "truncated.pbf"
+                with self.assertRaises(OSError):
+                    download(
+                        f"http://127.0.0.1:{port}/truncated-gzip",
+                        dest_gzip,
+                        retries=1,
+                        quiet=True,
+                    )
+                self.assertFalse(dest_gzip.exists())
+
+                dest_bad_cl = Path(tmp) / "bad-cl.bin"
+                with self.assertRaises(OSError):
+                    download(
+                        f"http://127.0.0.1:{port}/bad-cl",
+                        dest_bad_cl,
+                        retries=1,
+                        quiet=True,
+                    )
+                self.assertFalse(dest_bad_cl.exists())
+
+                dest_mirror = Path(tmp) / "recovered.osm.pbf"
+                download(
+                    f"http://127.0.0.1:{port}/truncated",
+                    dest_mirror,
+                    retries=1,
+                    fallback_urls=(f"http://127.0.0.1:{port}/mirror-ok",),
+                    quiet=True,
+                )
+                self.assertEqual(dest_mirror.read_bytes(), b"complete-payload-24bytes")
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_download_blocks_http_302_redirect_to_forbidden_url(self) -> None:
         """D-04 regression: HTTP 302 redirect to russia-latest/crimea must be rejected before following."""
         try:
@@ -1656,6 +1756,40 @@ class TestBorderGateVerification(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(c_fail.returncode, 1)
+
+    def test_pre2014_border_gate_passes_on_sparse_missing_l0_ancestor_pack(self) -> None:
+        epoch_cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+        yar_bbox = BBox.from_values(38.0, 56.75, 40.25, 58.5)
+        l2_city = CanonicalTile.from_rel_path("2/000/850/479.gph")
+        l2_ne_sliver = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        resolver = lambda cell: _H3_COORDS[cell]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tiles_dir = root / "tiles"
+            for ct in (l2_city, l2_city.ancestor(1), l2_city.ancestor(0), l2_ne_sliver, l2_ne_sliver.ancestor(1)):
+                fp = tiles_dir / ct.rel_path
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(b"TVTILEv1" + ct.rel_path.encode("ascii") * 32)
+
+            pack_dir = root / "ru-yar-yaroslavl"
+            build_region_pack(
+                pack_id="ru-yar-yaroslavl",
+                pack_version="2026.12.29",
+                bbox=yar_bbox,
+                output_dir=pack_dir,
+                epoch_config=epoch_cfg,
+                tiles_dir=tiles_dir,
+                owned_l2_tile_ids=[l2_city.tile_id, l2_ne_sliver.tile_id],
+                hex_records=[HexRecord(0x8A11AA78521FFFF, 108)],
+                synthetic_basemap=True,
+                codec_prefer="zlib-fallback",
+            )
+            val_report = validate_region_pack(pack_dir)
+            self.assertEqual(val_report["status"], "PASS")
+            border_report = verify_pack_pre2014_borders(pack_dir, cell_to_latlng=resolver)
+            self.assertEqual(border_report["status"], "PASS")
+            self.assertEqual(border_report["total_violations"], 0)
 
 
 class TestPublishR2SkipRoutingZstAndWorkflow(unittest.TestCase):

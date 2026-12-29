@@ -67,9 +67,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--mutate-shared-l1-byte", action="store_true", help="Test helper: flip 1 byte in a shared L1 tile")
     p_build.add_argument("--codec", default="auto", choices=("auto", "zstd", "zlib-fallback"))
     p_build.add_argument("--valhalla-config-out", default=None, help="Optional path to emit valhalla.json")
+    p_build.add_argument(
+        "--require-covering-ancestors",
+        action="store_true",
+        help="Require every L2 tile to have both L1 and L0 covering ancestors present",
+    )
 
     p_val = sub.add_parser("validate", help="Validate a single Region Pack directory")
     p_val.add_argument("--pack-dir", required=True, help="Region Pack directory containing manifest.json")
+    p_val.add_argument(
+        "--require-covering-ancestors",
+        action="store_true",
+        help="Require every L2 tile in routing.tar to have both L1 and L0 covering ancestors present",
+    )
     p_val.add_argument(
         "--strict-pre2014",
         action="store_true",
@@ -195,13 +205,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                     hex_input_json=Path(args.hex_input_json) if args.hex_input_json else None,
                     codec_prefer=args.codec,
                     valhalla_config_out=Path(args.valhalla_config_out) if args.valhalla_config_out else None,
+                    require_covering_ancestors=args.require_covering_ancestors,
                 )
             sys.stdout.write(json.dumps(res, indent=2, sort_keys=True) + "\n")
             return 0
 
         if args.command == "validate":
             pack_dir = Path(args.pack_dir)
-            report = validate_region_pack(pack_dir)
+            report = validate_region_pack(
+                pack_dir,
+                require_covering_ancestors=args.require_covering_ancestors,
+            )
             printable = {k: v for k, v in report.items() if k != "manifest"}
             if args.strict_pre2014:
                 border_report = verify_pack_pre2014_borders(

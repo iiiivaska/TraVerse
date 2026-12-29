@@ -229,6 +229,68 @@ class TestManifestAndVerifyEpoch(unittest.TestCase):
             self.assertEqual(epoch_res["total_unique_l2_tiles"], 4)
             self.assertGreaterEqual(epoch_res["shared_ancestor_count"], 2)
 
+    def test_verify_epoch_and_strict_validate_handle_sparse_missing_l0_l1_ancestors(self) -> None:
+        from region_pack_builder.routing_tar import CanonicalTile
+
+        cfg = self._epoch_config()
+        yar_bbox = BBox.from_values(38.0, 56.75, 40.25, 58.5)
+        vla_bbox = BBox.from_values(40.25, 55.25, 42.5, 58.5)
+        yar_l2_west = CanonicalTile.from_rel_path("2/000/853/359.gph")
+        yar_l2_east = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        vla_l2 = CanonicalTile.from_rel_path("2/000/853/361.gph")
+
+        present_tiles = {
+            yar_l2_west,
+            yar_l2_west.ancestor(1),
+            yar_l2_west.ancestor(0),
+            yar_l2_east,
+            yar_l2_east.ancestor(1),
+            vla_l2,
+            vla_l2.ancestor(1),
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unified_dir = Path(tmp) / "unified_tiles"
+            for ct in sorted(present_tiles):
+                fp = unified_dir / ct.rel_path
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(f"TVTILEv1:{ct.rel_path}".encode("ascii") * 16)
+
+            pack_yar = Path(tmp) / "ru-yar-yaroslavl"
+            pack_vla = Path(tmp) / "ru-vla-ivanovo-kostroma"
+            build_region_pack(
+                pack_id="ru-yar-yaroslavl",
+                pack_version="2026.12.29",
+                bbox=yar_bbox,
+                output_dir=pack_yar,
+                epoch_config=cfg,
+                tiles_dir=unified_dir,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                owned_l2_tile_ids=[yar_l2_west.tile_id, yar_l2_east.tile_id],
+                hex_records=[HexRecord(make_synthetic_h3_res10_index(21, 1), 112)],
+                synthetic_basemap=True,
+            )
+            build_region_pack(
+                pack_id="ru-vla-ivanovo-kostroma",
+                pack_version="2026.12.29",
+                bbox=vla_bbox,
+                output_dir=pack_vla,
+                epoch_config=cfg,
+                tiles_dir=unified_dir,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                owned_l2_tile_ids=[vla_l2.tile_id],
+                hex_records=[HexRecord(make_synthetic_h3_res10_index(22, 1), 118)],
+                synthetic_basemap=True,
+            )
+
+            self.assertEqual(validate_region_pack(pack_yar)["status"], "PASS")
+            with self.assertRaises(ManifestError):
+                validate_region_pack(pack_yar, require_covering_ancestors=True)
+
+            epoch_res = verify_epoch_packs([pack_yar, pack_vla])
+            self.assertEqual(epoch_res["status"], "PASS")
+            self.assertEqual(epoch_res["shared_ancestors"], ["1/053/500.gph"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -190,6 +190,90 @@ class TestRoutingTarBuilderAndValidator(unittest.TestCase):
             with self.assertRaises(RoutingTarError):
                 build_routing_tar(src, out, require_covering_ancestors=True)
 
+    def test_sparse_edge_l0_and_l1_ancestors_succeed_by_default_and_reject_orphan_or_l2_empty_archives(self) -> None:
+        def _ustar_member(member_name: str, data: bytes) -> bytes:
+            pad_len = (512 - (len(data) % 512)) % 512
+            return build_ustar_header(member_name, len(data)) + data + (b"\x00" * pad_len)
+
+        yar_bbox = BBox.from_values(38.0, 56.75, 40.25, 58.5)
+        l2_city = CanonicalTile.from_rel_path("2/000/850/479.gph")
+        l2_ne_sliver = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        l2_se_corner = CanonicalTile.from_rel_path("2/000/846/160.gph")
+        self.assertEqual(l2_ne_sliver.ancestor(0).rel_path, "0/003/385.gph")
+        self.assertEqual(l2_se_corner.ancestor(1).rel_path, "1/052/780.gph")
+
+        present_tiles = {
+            l2_city: b"YAR-CITY-L2" * 32,
+            l2_city.ancestor(1): b"YAR-CITY-L1" * 32,
+            l2_city.ancestor(0): b"YAR-CITY-L0" * 32,
+            l2_ne_sliver: b"YAR-NE-SLIVER-L2" * 32,
+            l2_ne_sliver.ancestor(1): b"YAR-NE-SLIVER-L1" * 32,
+            l2_se_corner: b"YAR-SE-CORNER-L2" * 32,
+        }
+        owned_ids = [l2_se_corner.tile_id, l2_city.tile_id, l2_ne_sliver.tile_id]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tiles_dir = Path(tmp) / "yar_tiles"
+            _create_tile_tree(tiles_dir, present_tiles)
+
+            selected = select_tiles_for_bbox(tiles_dir, yar_bbox, owned_l2_tile_ids=owned_ids)
+            self.assertEqual(selected, sorted(present_tiles.keys()))
+
+            with self.assertRaises(RoutingTarError):
+                select_tiles_for_bbox(
+                    tiles_dir,
+                    yar_bbox,
+                    owned_l2_tile_ids=owned_ids,
+                    require_covering_ancestors=True,
+                )
+
+            tar_path = Path(tmp) / "yar_routing.tar"
+            built = build_routing_tar(tiles_dir, tar_path, tiles=selected)
+            self.assertEqual(built.tiles_by_level, {"0": 1, "1": 2, "2": 3})
+            self.assertEqual(built.owned_l2_tile_ids, sorted(owned_ids))
+            self.assertEqual(
+                built.ancestor_l0_l1_tile_ids,
+                ["0/003/294", "1/053/139", "1/053/500"],
+            )
+
+            validated = validate_routing_tar(tar_path)
+            self.assertEqual(validated.tar_sha256, built.tar_sha256)
+            self.assertEqual(validated.tiles_by_level, {"0": 1, "1": 2, "2": 3})
+
+            with self.assertRaises(RoutingTarError):
+                validate_routing_tar(tar_path, require_covering_ancestors=True)
+
+            no_l2_dir = Path(tmp) / "no_l2"
+            _create_tile_tree(
+                no_l2_dir,
+                {
+                    l2_city.ancestor(0): b"ONLY-L0" * 32,
+                    l2_city.ancestor(1): b"ONLY-L1" * 32,
+                },
+            )
+            with self.assertRaises(RoutingTarError):
+                build_routing_tar(no_l2_dir, Path(tmp) / "no_l2.tar")
+
+            no_l2_raw = Path(tmp) / "no_l2_raw.tar"
+            no_l2_raw.write_bytes(_ustar_member("0/003/294.gph", b"ONLY-L0" * 32) + (b"\x00" * 1024))
+            with self.assertRaises(RoutingTarError):
+                validate_routing_tar(no_l2_raw)
+
+            foreign_l0 = CanonicalTile.from_rel_path("0/003/198.gph")
+            orphan_dir = Path(tmp) / "with_orphan_l0"
+            _create_tile_tree(orphan_dir, {**present_tiles, foreign_l0: b"FOREIGN-BERLIN-L0" * 32})
+            with self.assertRaises(RoutingTarError):
+                build_routing_tar(orphan_dir, Path(tmp) / "orphan.tar")
+
+            orphan_raw = Path(tmp) / "orphan_raw.tar"
+            orphan_raw.write_bytes(
+                _ustar_member("0/003/198.gph", b"FOREIGN-L0" * 32)
+                + _ustar_member("2/000/850/479.gph", b"YAR-CITY-L2" * 32)
+                + (b"\x00" * 1024)
+            )
+            with self.assertRaises(RoutingTarError):
+                validate_routing_tar(orphan_raw)
+
     def test_select_tiles_for_bbox_rejects_narrow_subtile_bbox_without_l2_center(self) -> None:
         l2 = tile_for_lat_lon(52.375, 13.125, 2)
         tiles = {
