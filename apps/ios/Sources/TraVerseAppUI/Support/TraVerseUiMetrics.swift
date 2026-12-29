@@ -18,10 +18,16 @@ struct TraVerseScrollableColumn<Content: View>: View {
     @Environment(\.tvTheme) private var theme
     @Environment(\.tvSnapshotDisableScroll) private var disableScroll
     private let bottomInsetExtra: TvDimension
+    private let showsTopSafeAreaShield: Bool
     private let content: Content
 
-    init(bottomInsetExtra: TvDimension = 0, @ViewBuilder content: () -> Content) {
+    init(
+        bottomInsetExtra: TvDimension = 0,
+        showsTopSafeAreaShield: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) {
         self.bottomInsetExtra = bottomInsetExtra
+        self.showsTopSafeAreaShield = showsTopSafeAreaShield
         self.content = content()
     }
 
@@ -41,6 +47,26 @@ struct TraVerseScrollableColumn<Content: View>: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(theme.colors.surfaceBase)
+        } else if showsTopSafeAreaShield {
+            ZStack(alignment: .top) {
+                ScrollView {
+                    inner
+                }
+
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: 0)
+                        .background(theme.colors.surfaceBase)
+                    LinearGradient(
+                        colors: [theme.colors.surfaceBase, theme.colors.surfaceBase.opacity(0.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.spacingSm, maxHeight: theme.metrics.spacingSm)
+                }
+                .allowsHitTesting(false)
+            }
             .background(theme.colors.surfaceBase)
         } else {
             ScrollView {
@@ -988,244 +1014,111 @@ struct TraVerseLocationDeniedBanner: View {
 }
 
 struct BikeShowcaseSlot3DReady: View {
-    #if !canImport(UIKit)
-    private enum DragAxisLock {
-        case undecided
-        case horizontal
-        case vertical
-    }
-    #endif
-
-    @Environment(\.tvTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-
+    let bikeName: String
     let profile: BikeValhallaProfile
-    let chainWearFraction: Double
-    let padsWearFraction: Double
-    let initialPreset: Bike3DCameraPreset
+    let wearInputs: [StudioBikeWearInput]
+    let selectedAnchorKey: GarageBikeAnchorKey?
+    let initialAngleDeg: Double?
     let reduceMotionOverride: Bool?
+    let onSelectedAnchorChanged: ((GarageBikeAnchorKey?) -> Void)?
     let onFocusComponent: ((BikeMaintenanceFocus) -> Void)?
-
-    @State private var showcaseState: Bike3DShowcaseState
-    @State private var animatedYaw: Double
-    @State private var animatedPitch: Double
-    @State private var fromProfile: BikeValhallaProfile
-    @State private var targetProfile: BikeValhallaProfile
-    @State private var morphProgress: Double = 1.0
-    @State private var dragStartYaw: Double?
-    @State private var hasInteractedWithStage: Bool = false
-    #if !canImport(UIKit)
-    @State private var dragAxisLock: DragAxisLock = .undecided
-    #endif
+    let onQuickServicePin: ((ProjectedStudioWearPin) -> Void)?
 
     init(
+        bikeName: String = "Велосипед",
         profile: BikeValhallaProfile,
         chainWearFraction: Double = 0.0,
         padsWearFraction: Double = 0.0,
-        initialPreset: Bike3DCameraPreset = .threeQuarter,
+        wearInputs: [StudioBikeWearInput]? = nil,
+        selectedAnchorKey: GarageBikeAnchorKey? = nil,
+        initialAngleDeg: Double? = nil,
         reduceMotionOverride: Bool? = nil,
-        onFocusComponent: ((BikeMaintenanceFocus) -> Void)? = nil
+        onSelectedAnchorChanged: ((GarageBikeAnchorKey?) -> Void)? = nil,
+        onFocusComponent: ((BikeMaintenanceFocus) -> Void)? = nil,
+        onQuickServicePin: ((ProjectedStudioWearPin) -> Void)? = nil
     ) {
+        self.bikeName = bikeName
         self.profile = profile
-        self.chainWearFraction = chainWearFraction
-        self.padsWearFraction = padsWearFraction
-        self.initialPreset = initialPreset
+        self.wearInputs = wearInputs ?? StudioBikeWearInput.build(
+            from: [],
+            fallbackChainWearFraction: chainWearFraction,
+            fallbackPadsWearFraction: padsWearFraction
+        )
+        self.selectedAnchorKey = selectedAnchorKey
+        self.initialAngleDeg = initialAngleDeg
         self.reduceMotionOverride = reduceMotionOverride
+        self.onSelectedAnchorChanged = onSelectedAnchorChanged
         self.onFocusComponent = onFocusComponent
-        let initial = Bike3DShowcaseState(preset: initialPreset, showPresetLabel: false)
-        _showcaseState = State(initialValue: initial)
-        _animatedYaw = State(initialValue: Double(initial.yawRadians))
-        _animatedPitch = State(initialValue: Double(initial.pitchRadians))
-        _fromProfile = State(initialValue: profile)
-        _targetProfile = State(initialValue: profile)
-    }
-
-    private var effectiveReduceMotion: Bool {
-        reduceMotionOverride ?? systemReduceMotion
+        self.onQuickServicePin = onQuickServicePin
     }
 
     var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let slotShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
-        let chainFloat = Float(chainWearFraction)
-        let padsFloat = Float(padsWearFraction)
-        let chainSeverity = ProceduralBike3DModel.wearSeverity(chainFloat)
-        let padsSeverity = ProceduralBike3DModel.wearSeverity(padsFloat)
-        let wearAccessibility = "Интерактивный 3D-велосипед. Цепь: \(Bike3DShowcaseLogic.wearStatusLabelRu(chainSeverity)); тормозные колодки: \(Bike3DShowcaseLogic.wearStatusLabelRu(padsSeverity)). Свайпните горизонтально для вращения или нажмите на узел для перехода к износу."
-
-        let bikeCanvas = ProceduralBike3DCanvas(
-            fromProfile: fromProfile,
-            targetProfile: targetProfile,
-            morphProgress: morphProgress,
-            yawRadians: animatedYaw,
-            pitchRadians: animatedPitch,
-            chainWearFraction: chainFloat,
-            padsWearFraction: padsFloat,
-            theme: theme
+        StudioBike3DTurntableView(
+            bikeName: bikeName,
+            profile: profile,
+            wearInputs: wearInputs,
+            selectedAnchorKey: selectedAnchorKey,
+            initialAngleDeg: initialAngleDeg,
+            reduceMotionOverride: reduceMotionOverride,
+            onSelectedAnchorChanged: onSelectedAnchorChanged,
+            onWearPinTapped: { anchor in
+                onFocusComponent?(anchor.maintenanceFocus)
+            },
+            onQuickServicePin: onQuickServicePin
         )
-        .accessibilityHidden(true)
-
-        GeometryReader { geometry in
-            let canvasSize = geometry.size
-            #if !canImport(UIKit)
-            let slotWidth = max(Float(canvasSize.width), 1.0)
-            #endif
-
-            ZStack(alignment: .topTrailing) {
-                bikeCanvas
-
-                #if canImport(UIKit)
-                Bike3DHorizontalPanOverlay(
-                    onDragStart: {
-                        dragStartYaw = animatedYaw
-                        if !hasInteractedWithStage {
-                            withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: effectiveReduceMotion)) {
-                                hasInteractedWithStage = true
-                            }
-                        }
-                    },
-                    onDragChanged: { translationX, width in
-                        let baseYaw = dragStartYaw ?? animatedYaw
-                        let deltaYaw = (Float(translationX) / Float(max(width, 1.0))) * ProceduralBike3DModel.twoPi
-                        animatedYaw = baseYaw + Double(deltaYaw)
-                    },
-                    onDragEnded: { velocityX, width in
-                        dragStartYaw = nil
-                        let velocityRadPerSec = (Float(velocityX) / Float(max(width, 1.0))) * ProceduralBike3DModel.twoPi
-                        let inertiaDelta = Bike3DShowcaseLogic.resolveInertiaDeltaYaw(
-                            velocityRadPerSec: velocityRadPerSec,
-                            reduceMotion: effectiveReduceMotion
-                        )
-                        if inertiaDelta != 0.0 {
-                            withAnimation(.interactiveSpring(response: 0.36, dampingFraction: 0.92)) {
-                                animatedYaw += Double(inertiaDelta)
-                            }
-                        }
-                        showcaseState.yawRadians = ProceduralBike3DModel.normalizeYawRadians(Float(animatedYaw))
-                    }
-                )
-                .simultaneousGesture(
-                    SpatialTapGesture()
-                        .onEnded { value in
-                            handleStageTap(at: value.location, canvasSize: canvasSize)
-                        }
-                )
-                #else
-                Color.clear
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(
-                        SpatialTapGesture()
-                            .onEnded { value in
-                                handleStageTap(at: value.location, canvasSize: canvasSize)
-                            }
-                    )
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 10, coordinateSpace: .local)
-                            .onChanged { value in
-                                let dx = value.translation.width
-                                let dy = value.translation.height
-                                if dragAxisLock == .undecided {
-                                    if abs(dx) >= abs(dy) * 1.15 {
-                                        dragAxisLock = .horizontal
-                                        dragStartYaw = animatedYaw
-                                        if !hasInteractedWithStage {
-                                            hasInteractedWithStage = true
-                                        }
-                                    } else {
-                                        dragAxisLock = .vertical
-                                    }
-                                }
-                                guard dragAxisLock == .horizontal, let baseYaw = dragStartYaw else { return }
-                                let deltaYaw = (Float(dx) / slotWidth) * ProceduralBike3DModel.twoPi
-                                animatedYaw = baseYaw + Double(deltaYaw)
-                            }
-                            .onEnded { value in
-                                defer {
-                                    dragAxisLock = .undecided
-                                    dragStartYaw = nil
-                                }
-                                guard dragAxisLock == .horizontal else { return }
-                                let extraWidth = Float(value.predictedEndTranslation.width - value.translation.width)
-                                let velocityProxy = (extraWidth / slotWidth) * ProceduralBike3DModel.twoPi * 2.5
-                                let inertiaDelta = Bike3DShowcaseLogic.resolveInertiaDeltaYaw(
-                                    velocityRadPerSec: velocityProxy,
-                                    reduceMotion: effectiveReduceMotion
-                                )
-                                if inertiaDelta != 0.0 {
-                                    withAnimation(.interactiveSpring(response: 0.36, dampingFraction: 0.92)) {
-                                        animatedYaw += Double(inertiaDelta)
-                                    }
-                                }
-                                showcaseState.yawRadians = ProceduralBike3DModel.normalizeYawRadians(Float(animatedYaw))
-                            }
-                    )
-                #endif
-
-                // TraVerse 2.0 §5.5: Zero 4-corner badge clutter — ONLY 1 quiet rotate.3d cue fading out after first drag.
-                if !hasInteractedWithStage {
-                    TvIconView(.rotate3d, size: theme.metrics.spacingXl, color: theme.colors.inkTertiary, weight: .medium)
-                        .padding(theme.metrics.spacingMd)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: sizing.bikeShowcaseHeight, maxHeight: sizing.bikeShowcaseHeight)
-        .background(theme.colors.surfaceCard, in: slotShape)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(wearAccessibility)
-        .onChange(of: profile) { newProfile in
-            guard newProfile != targetProfile else { return }
-            fromProfile = targetProfile
-            targetProfile = newProfile
-            if Bike3DShowcaseLogic.shouldAnimateTransition(reduceMotion: effectiveReduceMotion) {
-                morphProgress = 0.0
-                withAnimation(TvMotion.resolved(TvMotion.profileMorph, reduceMotion: effectiveReduceMotion)) {
-                    morphProgress = 1.0
-                }
-            } else {
-                fromProfile = newProfile
-                morphProgress = 1.0
-            }
-        }
-    }
-
-    private func handleStageTap(at point: CGPoint, canvasSize: CGSize) {
-        guard let onFocusComponent else { return }
-        if let hitRole = Bike3DShowcaseLogic.hitTestWearComponent(
-            tapPoint: point,
-            canvasSize: canvasSize,
-            profile: targetProfile,
-            yawRadians: Float(animatedYaw),
-            pitchRadians: Float(animatedPitch)
-        ) {
-            TvHaptics.trigger(.selection)
-            switch hitRole {
-            case .chainDrivetrain:
-                onFocusComponent(.chain)
-            case .brakeCalipersRotors:
-                onFocusComponent(.pads)
-            default:
-                break
-            }
-        }
     }
 }
 
 struct TraVerseGarageBikeHeroCard: View {
+    private final class Payload {
+        let bikeName: String
+        let profile: BikeValhallaProfile
+        let totalDistanceLabel: String
+        let rideCount: Int
+        let isDefault: Bool
+        let wearInputs: [StudioBikeWearInput]
+        let selectedAnchorKey: GarageBikeAnchorKey?
+        let initialAngleDeg: Double?
+        let onEdit: () -> Void
+        let onSelectProfile: (BikeValhallaProfile) -> Void
+        let onSelectedAnchorChanged: ((GarageBikeAnchorKey?) -> Void)?
+        let onFocusComponent: ((BikeMaintenanceFocus) -> Void)?
+        let onQuickServicePin: ((ProjectedStudioWearPin) -> Void)?
+
+        init(
+            bikeName: String,
+            profile: BikeValhallaProfile,
+            totalDistanceLabel: String,
+            rideCount: Int,
+            isDefault: Bool,
+            wearInputs: [StudioBikeWearInput],
+            selectedAnchorKey: GarageBikeAnchorKey?,
+            initialAngleDeg: Double?,
+            onEdit: @escaping () -> Void,
+            onSelectProfile: @escaping (BikeValhallaProfile) -> Void,
+            onSelectedAnchorChanged: ((GarageBikeAnchorKey?) -> Void)?,
+            onFocusComponent: ((BikeMaintenanceFocus) -> Void)?,
+            onQuickServicePin: ((ProjectedStudioWearPin) -> Void)?
+        ) {
+            self.bikeName = bikeName
+            self.profile = profile
+            self.totalDistanceLabel = totalDistanceLabel
+            self.rideCount = rideCount
+            self.isDefault = isDefault
+            self.wearInputs = wearInputs
+            self.selectedAnchorKey = selectedAnchorKey
+            self.initialAngleDeg = initialAngleDeg
+            self.onEdit = onEdit
+            self.onSelectProfile = onSelectProfile
+            self.onSelectedAnchorChanged = onSelectedAnchorChanged
+            self.onFocusComponent = onFocusComponent
+            self.onQuickServicePin = onQuickServicePin
+        }
+    }
+
     @Environment(\.tvTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let bikeName: String
-    let profile: BikeValhallaProfile
-    let totalDistanceLabel: String
-    let rideCount: Int
-    let isDefault: Bool
-    let chainWearFraction: Double
-    let padsWearFraction: Double
-    let onEdit: () -> Void
-    let onSelectProfile: (BikeValhallaProfile) -> Void
-    let onFocusComponent: ((BikeMaintenanceFocus) -> Void)?
+    private let payload: Payload
 
     init(
         bikeName: String,
@@ -1235,39 +1128,58 @@ struct TraVerseGarageBikeHeroCard: View {
         isDefault: Bool,
         chainWearFraction: Double = 0.0,
         padsWearFraction: Double = 0.0,
+        wearInputs: [StudioBikeWearInput]? = nil,
+        selectedAnchorKey: GarageBikeAnchorKey? = nil,
+        initialAngleDeg: Double? = nil,
         onEdit: @escaping () -> Void,
         onSelectProfile: @escaping (BikeValhallaProfile) -> Void,
-        onFocusComponent: ((BikeMaintenanceFocus) -> Void)? = nil
+        onSelectedAnchorChanged: ((GarageBikeAnchorKey?) -> Void)? = nil,
+        onFocusComponent: ((BikeMaintenanceFocus) -> Void)? = nil,
+        onQuickServicePin: ((ProjectedStudioWearPin) -> Void)? = nil
     ) {
-        self.bikeName = bikeName
-        self.profile = profile
-        self.totalDistanceLabel = totalDistanceLabel
-        self.rideCount = rideCount
-        self.isDefault = isDefault
-        self.chainWearFraction = chainWearFraction
-        self.padsWearFraction = padsWearFraction
-        self.onEdit = onEdit
-        self.onSelectProfile = onSelectProfile
-        self.onFocusComponent = onFocusComponent
+        let resolvedInputs = wearInputs ?? StudioBikeWearInput.build(
+            from: [],
+            fallbackChainWearFraction: chainWearFraction,
+            fallbackPadsWearFraction: padsWearFraction
+        )
+        self.payload = Payload(
+            bikeName: bikeName,
+            profile: profile,
+            totalDistanceLabel: totalDistanceLabel,
+            rideCount: rideCount,
+            isDefault: isDefault,
+            wearInputs: resolvedInputs,
+            selectedAnchorKey: selectedAnchorKey,
+            initialAngleDeg: initialAngleDeg,
+            onEdit: onEdit,
+            onSelectProfile: onSelectProfile,
+            onSelectedAnchorChanged: onSelectedAnchorChanged,
+            onFocusComponent: onFocusComponent,
+            onQuickServicePin: onQuickServicePin
+        )
     }
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let segmentShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let segmentContainerShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous)
-        let distanceSubtitle = Self.formatTotalDistanceSubtitle(totalDistanceLabel)
+        let distanceSubtitle = Self.formatTotalDistanceSubtitle(payload.totalDistanceLabel)
 
         VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
             BikeShowcaseSlot3DReady(
-                profile: profile,
-                chainWearFraction: chainWearFraction,
-                padsWearFraction: padsWearFraction,
-                onFocusComponent: onFocusComponent
+                bikeName: payload.bikeName,
+                profile: payload.profile,
+                wearInputs: payload.wearInputs,
+                selectedAnchorKey: payload.selectedAnchorKey,
+                initialAngleDeg: payload.initialAngleDeg,
+                onSelectedAnchorChanged: payload.onSelectedAnchorChanged,
+                onFocusComponent: payload.onFocusComponent,
+                onQuickServicePin: payload.onQuickServicePin
             )
 
             HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text(bikeName)
+                    Text(payload.bikeName)
                         .font(theme.typography.symbolFont(size: theme.typography.titleScreen.fontSize, weight: .bold))
                         .foregroundStyle(theme.colors.inkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1278,7 +1190,7 @@ struct TraVerseGarageBikeHeroCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button(action: onEdit) {
+                Button(action: payload.onEdit) {
                     Image(systemName: "pencil")
                         .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .medium))
                         .foregroundStyle(theme.colors.inkPrimary)
@@ -1292,7 +1204,7 @@ struct TraVerseGarageBikeHeroCard: View {
 
             HStack(spacing: theme.metrics.spacingXs) {
                 ForEach([BikeValhallaProfile.lightGravel, .road, .city, .mtb]) { item in
-                    let isSelected = item == profile
+                    let isSelected = item == payload.profile
                     let shortTitle: String = {
                         switch item {
                         case .lightGravel: return "Гравел"
@@ -1305,7 +1217,7 @@ struct TraVerseGarageBikeHeroCard: View {
                     Button {
                         TvHaptics.trigger(.selection)
                         withAnimation(TvMotion.resolved(TvMotion.profileMorph, reduceMotion: reduceMotion)) {
-                            onSelectProfile(item)
+                            payload.onSelectProfile(item)
                         }
                     } label: {
                         Text(shortTitle)

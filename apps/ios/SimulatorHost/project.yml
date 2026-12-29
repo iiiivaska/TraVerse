@@ -30,6 +30,9 @@ targets:
       - path: ../../../assets/map-resources/glyphs
         type: folder
         buildPhase: resources
+      - path: ../../../assets/garage-bikes
+        type: folder
+        buildPhase: resources
     entitlements:
       path: AtlasSimulator.entitlements
       properties:

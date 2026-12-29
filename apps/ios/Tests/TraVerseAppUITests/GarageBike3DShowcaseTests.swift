@@ -1,191 +1,405 @@
-import XCTest
+import CoreGraphics
+import Foundation
+import SwiftUI
+import TraVerseAppCore
 import TraVerseDesignSystem
+import XCTest
 @testable import TraVerseAppUI
 
 final class GarageBike3DShowcaseTests: XCTestCase {
-
-    private struct ProfileBounds: Equatable, Hashable {
-        let sideWidthBucket: Int
-        let frontBarWidthBucket: Int
-        let tireThicknessBucket: Int
-        let frameSegmentCount: Int
+    private final class CountingFrameBox: @unchecked Sendable {
+        let byteSize: Int
+        init(byteSize: Int) { self.byteSize = byteSize }
     }
 
-    func testAllFourValhallaProfilesProduceDistinctProjectedSilhouettesAndBounds() {
-        var boundsByProfile: [BikeValhallaProfile: (sideW: Float, barW: Float, tireAvg: Double, frameCount: Int)] = [:]
+    private final class CountingFrameDecoder: StudioBikeFrameDecoding, @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var decodeCount: Int = 0
 
-        for profile in BikeValhallaProfile.allCases {
-            let side = ProceduralBike3DModel.projectPreset(profile: profile, preset: .side)
-            let front = ProceduralBike3DModel.projectPreset(profile: profile, preset: .front)
-
-            let tireSegs = side.filter { $0.role == .tire }
-            let tireAvg = tireSegs.reduce(0.0) { $0 + Double($1.thicknessFactor) } / Double(max(1, tireSegs.count))
-            let barW = horizontalSpan(front.filter { $0.role == .contactPoints })
-            let sideW = horizontalSpan(side)
-            let frameCount = side.filter { $0.role == .frame }.count
-
-            boundsByProfile[profile] = (sideW: sideW, barW: barW, tireAvg: tireAvg, frameCount: frameCount)
+        func decode(fileURL: URL?, fallbackData: @autoclosure () -> Data?) -> CountingFrameBox? {
+            let data: Data?
+            if let fileURL {
+                data = try? Data(contentsOf: fileURL)
+            } else {
+                data = fallbackData()
+            }
+            guard let data, !data.isEmpty else { return nil }
+            lock.lock()
+            decodeCount += 1
+            lock.unlock()
+            return CountingFrameBox(byteSize: data.count)
         }
 
-        let road = boundsByProfile[.road]!
-        let gravel = boundsByProfile[.lightGravel]!
-        let city = boundsByProfile[.city]!
-        let mtb = boundsByProfile[.mtb]!
-
-        XCTAssertGreaterThan(mtb.tireAvg, gravel.tireAvg, "MTB tires must be thicker than Gravel")
-        XCTAssertGreaterThan(gravel.tireAvg, road.tireAvg, "Gravel tires must be thicker than Road")
-        XCTAssertGreaterThan(mtb.barW, road.barW, "MTB flat bar must be wider than compact Road drop bar")
-        XCTAssertGreaterThan(mtb.sideW, road.sideW, "MTB wheelbase silhouette must be wider than Road")
-        XCTAssertGreaterThan(city.frameCount, road.frameCount, "City bike must include rear rack frame segments")
-
-        let uniqueSignatures = Set(boundsByProfile.values.map {
-            ProfileBounds(
-                sideWidthBucket: Int(($0.sideW * 1000).rounded()),
-                frontBarWidthBucket: Int(($0.barW * 1000).rounded()),
-                tireThicknessBucket: Int(($0.tireAvg * 1000).rounded()),
-                frameSegmentCount: $0.frameCount
-            )
-        })
-        XCTAssertEqual(uniqueSignatures.count, 4)
+        func estimatedByteCost(for output: CountingFrameBox) -> Int {
+            800 * 480 * 4
+        }
     }
 
-    func testFull360YawRotationKeepsFiniteCoordinatesAndSwapsDriveVsNonDriveDepth() {
-        let steps = 36
-        for i in 0...steps {
-            let yaw = (ProceduralBike3DModel.twoPi * Float(i)) / Float(steps)
-            let segments = ProceduralBike3DModel.projectRig(
-                profile: .lightGravel,
-                yawRadians: yaw,
-                pitchRadians: 0.16
-            )
-            XCTAssertGreaterThanOrEqual(segments.count, 150)
+    private struct EmptyAssetSource: StudioBikeAssetSource {
+        func assetFileURL(assetPath: String) -> URL? { nil }
+        func readAssetData(assetPath: String) -> Data? { nil }
+    }
 
-            let firstNonShadow = segments.firstIndex(where: { $0.role != .groundShadow }) ?? 0
-            XCTAssertGreaterThan(firstNonShadow, 0)
+    private struct CorruptManifestAssetSource: StudioBikeAssetSource {
+        func assetFileURL(assetPath: String) -> URL? { nil }
+        func readAssetData(assetPath: String) -> Data? {
+            if assetPath == StudioBikeTurntableAssetLoader.manifestAssetPath {
+                return Data("{broken json".utf8)
+            }
+            return nil
+        }
+    }
 
-            for idx in 0..<segments.count {
-                let seg = segments[idx]
-                XCTAssertTrue(seg.startX.isFinite && seg.startY.isFinite)
-                XCTAssertTrue(seg.endX.isFinite && seg.endY.isFinite)
-                XCTAssertTrue(seg.depthZ.isFinite)
-                XCTAssertTrue(seg.thicknessFactor.isFinite && seg.thicknessFactor > 0)
-                XCTAssertTrue(seg.normalLightFactor.isFinite && seg.normalLightFactor >= 0 && seg.normalLightFactor <= 1)
-                if idx > firstNonShadow {
-                    XCTAssertLessThanOrEqual(segments[idx - 1].depthZ, seg.depthZ + 1e-5)
+    private func resolveRepoGarageBikesRoot() throws -> URL {
+        if let root = StudioBikeBundleAssetSource.resolveRepoAssetsInDebugWorkingTree() {
+            return root
+        }
+        throw XCTSkip("Unable to resolve repo assets/garage-bikes from \(FileManager.default.currentDirectoryPath)")
+    }
+
+    func testAllFourProfilesAnd192WebPFramesLoadAndDecodeRGBAWithAlphaViaImageIO() async throws {
+        let assetRoot = try resolveRepoGarageBikesRoot()
+        let loader = StudioBikeTurntableAssetLoader(
+            assetSource: StudioBikeDirectoryAssetSource(rootDirectoryURL: assetRoot),
+            decoder: ImageIOStudioBikeFrameDecoder(),
+            cacheCapacity: StudioBikeTurntableAssetLoader.defaultFrameCacheCapacity
+        )
+
+        let rawManifest = await loader.loadManifest()
+        let manifest = try XCTUnwrap(rawManifest)
+        XCTAssertEqual(manifest.version, GarageBikeManifest.supportedVersion)
+        XCTAssertEqual(manifest.frameCount, 48)
+        XCTAssertEqual(manifest.width, 800)
+        XCTAssertEqual(manifest.height, 480)
+        XCTAssertEqual(manifest.defaultHeroFrame, 44)
+        XCTAssertEqual(loader.nsCacheCountLimit(), 12)
+
+        let expectedMapping: [(BikeValhallaProfile, String)] = [
+            (.lightGravel, "gravel"),
+            (.road, "road"),
+            (.city, "city"),
+            (.mtb, "mtb"),
+        ]
+
+        var verifiedCount = 0
+        var totalAssetBytes: Int64 = 0
+        if let manifestAttrs = try? FileManager.default.attributesOfItem(
+            atPath: assetRoot.appendingPathComponent("manifest.json").path
+        ), let sz = manifestAttrs[.size] as? NSNumber {
+            totalAssetBytes += sz.int64Value
+        }
+
+        for (profile, key) in expectedMapping {
+            XCTAssertEqual(GarageBikeProfileKey.fromValhallaProfile(profile).manifestKey, key)
+            let profileManifest = try XCTUnwrap(manifest.profile(profile))
+            XCTAssertEqual(profileManifest.frames.count, 48)
+
+            for frameIdx in 0..<manifest.frameCount {
+                for anchorKey in GarageBikeAnchorKey.allCases {
+                    let anchor = try XCTUnwrap(manifest.anchor(for: profile, frameIndex: frameIdx, anchorKey: anchorKey))
+                    XCTAssertTrue((0.0...1.0).contains(anchor.u))
+                    XCTAssertTrue((0.0...1.0).contains(anchor.v))
+                    XCTAssertTrue((0.0...1.0).contains(anchor.radius))
                 }
+
+                let relPath = String(format: "garage-bikes/%@/frame_%02d.webp", key, frameIdx)
+                XCTAssertEqual(StudioBikeTurntableAssetLoader.frameAssetPath(profile: profile, frameIndex: frameIdx, frameCount: 48), relPath)
+
+                let fileURL = try XCTUnwrap(
+                    StudioBikeDirectoryAssetSource(rootDirectoryURL: assetRoot).assetFileURL(assetPath: relPath)
+                )
+                let data = try Data(contentsOf: fileURL)
+                XCTAssertGreaterThanOrEqual(data.count, 12)
+                XCTAssertEqual(String(data: data.subdata(in: 0..<4), encoding: .ascii), "RIFF")
+                XCTAssertEqual(String(data: data.subdata(in: 8..<12), encoding: .ascii), "WEBP")
+                totalAssetBytes += Int64(data.count)
+                verifiedCount += 1
+            }
+
+            for sampleFrame in [manifest.defaultHeroFrame, 20] {
+                let rawDecoded = await loader.loadFrame(profile: profile, frameIndex: sampleFrame, frameCount: 48)
+                let decoded = try XCTUnwrap(rawDecoded)
+                XCTAssertEqual(decoded.width, 800)
+                XCTAssertEqual(decoded.height, 480)
+                let coverage = try XCTUnwrap(ImageIOStudioBikeFrameDecoder.inspectAlphaCoverage(decoded.cgImage))
+                XCTAssertTrue(coverage.hasTransparentPixels, "\(key) frame_\(sampleFrame) must preserve transparent WebP studio background")
+                XCTAssertTrue(coverage.hasOpaquePixels, "\(key) frame_\(sampleFrame) must decode opaque bike body pixels")
             }
         }
 
-        let side0 = ProceduralBike3DModel.projectRig(profile: .road, yawRadians: 0.0, pitchRadians: 0.0)
-        let sidePi = ProceduralBike3DModel.projectRig(profile: .road, yawRadians: Float.pi, pitchRadians: 0.0)
-
-        let drive0 = averageDepth(side0.filter { $0.role == .chainDrivetrain })
-        let brake0 = averageDepth(side0.filter { $0.role == .brakeCalipersRotors })
-        XCTAssertGreaterThan(drive0, brake0, "Drive-side chain must be nearer than non-drive rotors at yaw=0")
-
-        let drivePi = averageDepth(sidePi.filter { $0.role == .chainDrivetrain })
-        let brakePi = averageDepth(sidePi.filter { $0.role == .brakeCalipersRotors })
-        XCTAssertGreaterThan(brakePi, drivePi, "Non-drive brake rotors must rotate nearer than chain at yaw=PI")
+        XCTAssertEqual(verifiedCount, 192)
+        // Gate 3 budget invariant: total garage-bikes pack <= 5.5 MiB (5_767_168 bytes).
+        XCTAssertLessThanOrEqual(totalAssetBytes, Int64(5.5 * 1_048_576.0))
+        XCTAssertLessThanOrEqual(loader.cachedFrameCount(), 12)
     }
 
-    func testWearColorTokensMapIndependentlyForChainAndPadsAcrossLightAndDarkThemes() {
-        for theme in [TvTheme.atlasLight, TvTheme.atlasDark] {
-            let raw = theme.colors.raw
-            let colors = theme.colors
+    func testBoundedNSCache12EvictionWraparoundPrefetchProfileSwitchAndRefCountCleanup() async throws {
+        let assetRoot = try resolveRepoGarageBikesRoot()
+        let decoder = CountingFrameDecoder()
+        let loader = StudioBikeTurntableFrameLoader(
+            assetSource: StudioBikeDirectoryAssetSource(rootDirectoryURL: assetRoot),
+            decoder: decoder,
+            cacheCapacity: 12
+        )
 
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.0, rawColors: raw), raw.wearOk)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.59, rawColors: raw), raw.wearOk)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.60, rawColors: raw), raw.wearSoon)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.84, rawColors: raw), raw.wearSoon)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.85, rawColors: raw), raw.wearOverdue)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(1.25, rawColors: raw), raw.wearOverdue)
+        XCTAssertEqual(loader.cacheCapacity, 12)
+        XCTAssertEqual(loader.nsCacheCountLimit(), 12)
+        XCTAssertEqual(StudioBikeTurntableAssetLoader.buildPrefetchIndices(centerFrameIndex: 0, frameCount: 48, radius: 2), [0, 1, 47, 2, 46])
+        XCTAssertEqual(StudioBikeTurntableAssetLoader.buildPrefetchIndices(centerFrameIndex: 47, frameCount: 48, radius: 2), [47, 0, 46, 1, 45])
+        XCTAssertEqual(StudioBikeTurntableAssetLoader.buildPrefetchIndices(centerFrameIndex: 44, frameCount: 48, radius: 2), [44, 45, 43, 46, 42])
 
-            let chainOverdue = Bike3DShowcaseLogic.roleBaseColor(
-                .chainDrivetrain,
-                colors: colors,
-                chainWearFraction: 0.90,
-                padsWearFraction: 0.18
-            )
-            let padsOk = Bike3DShowcaseLogic.roleBaseColor(
-                .brakeCalipersRotors,
-                colors: colors,
-                chainWearFraction: 0.90,
-                padsWearFraction: 0.18
-            )
-            XCTAssertEqual(chainOverdue, colors.wearOverdue)
-            XCTAssertEqual(padsOk, colors.wearOk)
-            XCTAssertNotEqual(chainOverdue, padsOk)
+        let genGravel = loader.switchActiveProfile(.lightGravel)
+        await loader.prefetchWindow(profile: .lightGravel, centerFrameIndex: 44, frameCount: 48, radius: 2, expectedGeneration: genGravel)
+        XCTAssertEqual(loader.cachedFrameCount(), 5)
+        XCTAssertEqual(decoder.decodeCount, 5)
 
-            let chainOk = Bike3DShowcaseLogic.roleBaseColor(
-                .chainDrivetrain,
-                colors: colors,
-                chainWearFraction: 0.25,
-                padsWearFraction: 0.72
+        for idx in [42, 43, 44, 45, 46] {
+            XCTAssertNotNil(loader.getCachedFrame(profile: .lightGravel, frameIndex: idx, frameCount: 48))
+            _ = await loader.loadFrame(profile: .lightGravel, frameIndex: idx, frameCount: 48, expectedGeneration: genGravel)
+        }
+        XCTAssertEqual(decoder.decodeCount, 5)
+
+        let genRoad = loader.switchActiveProfile(.road)
+        XCTAssertNotEqual(genGravel, genRoad)
+        XCTAssertEqual(loader.cachedFrameCount(), 0, "Switching profiles must evict stale previous-profile frames")
+        let staleLoad = await loader.loadFrame(profile: .lightGravel, frameIndex: 10, frameCount: 48, expectedGeneration: genGravel)
+        XCTAssertNil(staleLoad, "Stale generation load must cancel cleanly without polluting NSCache")
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
+
+        let preCoalesceDecodes = decoder.decodeCount
+        await withTaskGroup(of: CountingFrameBox?.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    await loader.loadFrame(profile: .road, frameIndex: 44, frameCount: 48, expectedGeneration: genRoad)
+                }
+            }
+            for await item in group {
+                XCTAssertNotNil(item)
+            }
+        }
+        XCTAssertEqual(decoder.decodeCount, preCoalesceDecodes + 1, "Coalesced concurrent loadFrame must decode once")
+        XCTAssertEqual(loader.cachedFrameCount(), 1, "Coalesced concurrent loadFrame must keep lruKeys synced with NSCache")
+
+        for idx in -3...50 {
+            let loaded = await loader.loadFrame(profile: .road, frameIndex: idx, frameCount: 48, expectedGeneration: genRoad)
+            XCTAssertNotNil(loaded)
+            XCTAssertLessThanOrEqual(loader.cachedFrameCount(), 12, "NSCache exceeded 12 frames at idx=\(idx)")
+        }
+        XCTAssertEqual(loader.cachedFrameCount(), 12)
+
+        XCTAssertEqual(loader.retain(), 1)
+        XCTAssertEqual(loader.retain(), 2)
+        XCTAssertEqual(loader.release(), 1)
+        XCTAssertEqual(loader.cachedFrameCount(), 12)
+        XCTAssertEqual(loader.release(), 0)
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
+        XCTAssertEqual(loader.release(), 0)
+    }
+
+    func testMissingOrCorruptManifestFailsGracefullyWithoutCrashing() async {
+        let missingLoader = StudioBikeTurntableAssetLoader(
+            assetSource: EmptyAssetSource(),
+            decoder: ImageIOStudioBikeFrameDecoder()
+        )
+        let missingManifest = await missingLoader.loadManifest()
+        XCTAssertNil(missingManifest)
+        let missingFrame = await missingLoader.loadFrame(profile: .lightGravel, frameIndex: 44, frameCount: 48)
+        XCTAssertNil(missingFrame)
+
+        let corruptLoader = StudioBikeTurntableAssetLoader(
+            assetSource: CorruptManifestAssetSource(),
+            decoder: ImageIOStudioBikeFrameDecoder()
+        )
+        let corruptManifest = await corruptLoader.loadManifest()
+        XCTAssertNil(corruptManifest)
+    }
+
+    func testUnified060And085WearPinPolicyZeroGreenPaintOnHealthyAndExactAspectFitProjection() async throws {
+        let assetRoot = try resolveRepoGarageBikesRoot()
+        let manifestData = try Data(contentsOf: assetRoot.appendingPathComponent("manifest.json"))
+        let manifest = try XCTUnwrap(GarageBikeManifest.parseManifestData(manifestData))
+
+        // 360x220 stage -> 800x480 (5:3) aspect-fits to 360x216 centered vertically with offsetY = 2.0 pt!
+        let contentRect = StudioBikeTurntableProjection.computeContentRect(
+            stageWidthPt: 360.0,
+            stageHeightPt: 220.0,
+            frameWidth: 800,
+            frameHeight: 480
+        )
+        XCTAssertEqual(contentRect.width, 360.0, accuracy: 1e-6)
+        XCTAssertEqual(contentRect.height, 216.0, accuracy: 1e-6)
+        XCTAssertEqual(contentRect.offsetX, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(contentRect.offsetY, 2.0, accuracy: 1e-6)
+
+        // 1. Healthy parts (wear < 0.60, >40% remaining): ZERO visible pins, ZERO green paint across all 5 components!
+        let healthyInputs = [
+            StudioBikeWearInput(anchorKey: .chain, wearRatio: 0.0),
+            StudioBikeWearInput(anchorKey: .brakePads, wearRatio: 0.46),
+            StudioBikeWearInput(anchorKey: .tires, wearRatio: 0.59),
+            StudioBikeWearInput(anchorKey: .cassette, wearRatio: 0.25),
+            StudioBikeWearInput(anchorKey: .forkService, wearRatio: 0.10),
+        ]
+        let healthyPins = StudioBikeTurntableProjection.resolveWearPins(
+            manifest: manifest,
+            profile: .lightGravel,
+            frameIndex: manifest.defaultHeroFrame,
+            wearInputs: healthyInputs,
+            selectedAnchorKey: .chain,
+            contentRect: contentRect
+        )
+        XCTAssertTrue(healthyPins.isEmpty, "Healthy parts (< 0.60 wear) must render 0 dots / 0 green paint on studio bike")
+
+        // 2. MTB Hero frame 44 (drive-side 3/4): warning tires (0.70) + critical chain (0.92), occluded brakePads (0.75) hidden!
+        let mtbMixedInputs = [
+            StudioBikeWearInput(anchorKey: .chain, labelRu: "Цепь", wearRatio: 0.92, remainingPercent: 8, remainingDetailRu: "40 км", serviceActionLabelRu: "Смазал"),
+            StudioBikeWearInput(anchorKey: .brakePads, labelRu: "Колодки", wearRatio: 0.75, remainingPercent: 25, remainingDetailRu: "375 км", serviceActionLabelRu: "Заменил"),
+            StudioBikeWearInput(anchorKey: .tires, labelRu: "Покрышки", wearRatio: 0.70, remainingPercent: 30, remainingDetailRu: "1 200 км", serviceActionLabelRu: "Заменил"),
+            StudioBikeWearInput(anchorKey: .forkService, labelRu: "ТО вилки", wearRatio: 0.20, remainingPercent: 80, remainingDetailRu: "800 км", serviceActionLabelRu: "Обслужил"),
+        ]
+        let mtbHeroPins = StudioBikeTurntableProjection.resolveWearPins(
+            manifest: manifest,
+            profile: .mtb,
+            frameIndex: 44,
+            wearInputs: mtbMixedInputs,
+            selectedAnchorKey: .chain,
+            contentRect: contentRect
+        )
+        XCTAssertEqual(mtbHeroPins.map(\.anchorKey), [.chain, .tires])
+        let chainPin = try XCTUnwrap(mtbHeroPins.first(where: { $0.anchorKey == .chain }))
+        let tiresPin = try XCTUnwrap(mtbHeroPins.first(where: { $0.anchorKey == .tires }))
+        XCTAssertEqual(chainPin.presentation.visibility, .compactDotCritical)
+        XCTAssertTrue(chainPin.presentation.showSoftHalo)
+        XCTAssertTrue(chainPin.presentation.showExpandedPill)
+        XCTAssertEqual(chainPin.pillText, "Цепь · 40 км")
+        XCTAssertEqual(tiresPin.presentation.visibility, .compactDotAmber)
+        XCTAssertFalse(tiresPin.presentation.showSoftHalo)
+        XCTAssertFalse(tiresPin.presentation.showExpandedPill)
+
+        // Verify exact (u, v) -> viewport coordinate formula!
+        let rawChainAnchor = try XCTUnwrap(manifest.anchor(for: .mtb, frameIndex: 44, anchorKey: .chain))
+        XCTAssertEqual(chainPin.projected.x, contentRect.offsetX + rawChainAnchor.u * contentRect.width, accuracy: 1e-6)
+        XCTAssertEqual(chainPin.projected.y, contentRect.offsetY + rawChainAnchor.v * contentRect.height, accuracy: 1e-6)
+
+        // 3. Road rotated to frame 20 (~150 deg non-drive): brakePads visible & expanded, chain occluded!
+        let roadNonDrivePins = StudioBikeTurntableProjection.resolveWearPins(
+            manifest: manifest,
+            profile: .road,
+            frameIndex: 20,
+            wearInputs: mtbMixedInputs,
+            selectedAnchorKey: .brakePads,
+            contentRect: contentRect
+        )
+        let padsPin = try XCTUnwrap(roadNonDrivePins.first(where: { $0.anchorKey == .brakePads }))
+        XCTAssertNil(roadNonDrivePins.first(where: { $0.anchorKey == .chain }))
+        XCTAssertEqual(padsPin.presentation.visibility, .compactDotAmber)
+        XCTAssertTrue(padsPin.presentation.showExpandedPill)
+        XCTAssertEqual(padsPin.pillText, "Колодки · 375 км")
+
+        // Verify token mapping across Alabaster Light, Obsidian Dark, and SunlightHUD.
+        for preset in TvVisualPreset.allCases {
+            let colors = TvTheme.resolve(preset: preset).colors
+            XCTAssertEqual(GarageWearHighlightPolicy.wearColorByRemainingResource(0.59, colors: colors), colors.wearOk)
+            XCTAssertEqual(GarageWearHighlightPolicy.wearColorByRemainingResource(0.60, colors: colors), colors.wearSoon)
+            XCTAssertEqual(GarageWearHighlightPolicy.wearColorByRemainingResource(0.84, colors: colors), colors.wearSoon)
+            XCTAssertEqual(GarageWearHighlightPolicy.wearColorByRemainingResource(0.85, colors: colors), colors.wearOverdue)
+            XCTAssertEqual(GarageWearHighlightPolicy.studioWearPinColor(.hidden, colors: colors), Color.clear)
+            XCTAssertEqual(GarageWearHighlightPolicy.studioWearPinColor(.compactDotAmber, colors: colors), colors.wearSoon)
+            XCTAssertEqual(GarageWearHighlightPolicy.studioWearPinColor(.compactDotCritical, colors: colors), colors.wearOverdue)
+        }
+    }
+
+    func testExpandedPillClampsInside220PtStageAtAllCornersWithoutClipping() {
+        let stageW = 360.0
+        let stageH = 220.0
+        let pillW = 168.0
+        let pillH = 34.0
+        let clearance = 12.0
+        let pad = 8.0
+
+        let testAnchors: [(Double, Double)] = [
+            (0.0, 0.0),
+            (stageW, 0.0),
+            (0.0, stageH),
+            (stageW, stageH),
+            (180.0, 110.0),
+        ]
+        for (ax, ay) in testAnchors {
+            let origin = StudioBikeTurntableProjection.computeClampedPillOrigin(
+                anchorXPt: ax,
+                anchorYPt: ay,
+                pillWidthPt: pillW,
+                pillHeightPt: pillH,
+                stageWidthPt: stageW,
+                stageHeightPt: stageH,
+                dotClearancePt: clearance,
+                edgePaddingPt: pad
             )
-            let padsDueSoon = Bike3DShowcaseLogic.roleBaseColor(
-                .brakeCalipersRotors,
-                colors: colors,
-                chainWearFraction: 0.25,
-                padsWearFraction: 0.72
-            )
-            XCTAssertEqual(chainOk, colors.wearOk)
-            XCTAssertEqual(padsDueSoon, colors.wearSoon)
+            XCTAssertGreaterThanOrEqual(origin.xPt, pad)
+            XCTAssertLessThanOrEqual(origin.xPt + pillW, stageW - pad)
+            XCTAssertGreaterThanOrEqual(origin.yPt, pad)
+            XCTAssertLessThanOrEqual(origin.yPt + pillH, stageH - pad)
         }
 
-        XCTAssertEqual(Bike3DShowcaseLogic.wearStatusLabelRu(.ok), "норма")
-        XCTAssertEqual(Bike3DShowcaseLogic.wearStatusLabelRu(.dueSoon), "скоро ТО")
-        XCTAssertEqual(Bike3DShowcaseLogic.wearStatusLabelRu(.overdue), "требуется замена")
+        let topFlip = StudioBikeTurntableProjection.computeClampedPillOrigin(
+            anchorXPt: 180.0,
+            anchorYPt: 14.0,
+            pillWidthPt: pillW,
+            pillHeightPt: pillH,
+            stageWidthPt: stageW,
+            stageHeightPt: stageH,
+            dotClearancePt: clearance,
+            edgePaddingPt: pad
+        )
+        XCTAssertFalse(topFlip.placedAboveDot, "Near top edge, pill must flip below pin dot to avoid clipping")
+        XCTAssertGreaterThanOrEqual(topFlip.yPt, pad)
     }
 
-    func testAnglePresetsCycleDeterministicallyAndReduceMotionDisablesInertiaAndAnimation() {
-        var state = Bike3DShowcaseState()
-        XCTAssertEqual(state.preset, .threeQuarter)
-        XCTAssertEqual(state.pillLabel, "3D · 360°")
-        XCTAssertEqual(state.preset.shortLabelRu, "3/4")
+    @MainActor
+    func testTurntableDragWraparoundInertiaTouchDownInterruptionAndReduceMotion() {
+        let heroAngle = GarageBikeTurntableMath.frameIndexToAngleDeg(44, frameCount: 48)
+        XCTAssertEqual(heroAngle, 330.0, accuracy: 1e-6)
 
-        state = Bike3DShowcaseLogic.cyclePreset(state)
-        XCTAssertEqual(state.preset, .side)
-        XCTAssertEqual(state.pillLabel, "3D · Бок")
+        // Full viewport drag advances 240 deg and wraps cleanly across 360 -> 0 -> 210 deg (frame 28).
+        let afterDrag = GarageBikeTurntableMath.advanceAngleFromDrag(
+            currentAngleDeg: heroAngle,
+            dragDeltaPt: 360.0,
+            viewportWidthPt: 360.0
+        )
+        XCTAssertEqual(afterDrag, 210.0, accuracy: 1e-6)
+        XCTAssertEqual(GarageBikeTurntableMath.angleToFrameIndex(afterDrag, frameCount: 48), 28)
 
-        state = Bike3DShowcaseLogic.cyclePreset(state)
-        XCTAssertEqual(state.preset, .front)
-        XCTAssertEqual(state.pillLabel, "3D · Спереди")
+        // Negative drag across 0 deg wraps cleanly to 47..0.
+        let negWrap = GarageBikeTurntableMath.advanceAngleFromDrag(
+            currentAngleDeg: 5.0,
+            dragDeltaPt: -30.0,
+            viewportWidthPt: 360.0
+        )
+        XCTAssertEqual(negWrap, 345.0, accuracy: 1e-6)
+        XCTAssertEqual(GarageBikeTurntableMath.angleToFrameIndex(negWrap, frameCount: 48), 46)
 
-        state = Bike3DShowcaseLogic.cyclePreset(state)
-        XCTAssertEqual(state.preset, .driveSide)
-        XCTAssertEqual(state.pillLabel, "3D · Трансмиссия")
+        // Shortest-arc hero snap from 15 deg crosses 0 deg to -30 deg, NOT +315 deg.
+        let snapTarget = GarageBikeTurntableMath.nearestHeroSnapTarget(currentAngleDeg: 15.0, heroFrame: 44, frameCount: 48)
+        XCTAssertEqual(snapTarget, -30.0, accuracy: 1e-6)
 
-        state = Bike3DShowcaseLogic.cyclePreset(state)
-        XCTAssertEqual(state.preset, .threeQuarter)
-        XCTAssertEqual(state.pillLabel, "3D · 3/4")
+        // Controller touch-down immediately interrupts active inertia, and reduceMotion disables inertia completely.
+        let controller = StudioBikeTurntableController()
+        XCTAssertEqual(controller.currentFrameIndex, 44)
+        XCTAssertFalse(controller.hasDraggedStage)
 
-        let dragged = Bike3DShowcaseLogic.applyHorizontalDrag(state, dragDeltaPt: 163.0, slotWidthPt: 326.0)
-        XCTAssertEqual(dragged.pillLabel, "3D · 360°")
-        XCTAssertGreaterThanOrEqual(dragged.yawRadians, 0.0)
-        XCTAssertLessThan(dragged.yawRadians, ProceduralBike3DModel.twoPi)
+        controller.handleDragChanged(deltaPt: 90.0, viewportWidthPt: 360.0, reduceMotion: false)
+        XCTAssertTrue(controller.hasDraggedStage)
+        XCTAssertEqual(controller.angleDeg, 30.0, accuracy: 1e-6)
 
-        let shortDelta = Bike3DShowcaseLogic.shortestAngularDelta(from: 6.1, to: 0.1)
-        XCTAssertLessThan(abs(shortDelta), 0.35)
+        controller.handleDragEnded(velocityPtPerSec: 1_800.0, viewportWidthPt: 360.0, reduceMotion: false)
+        XCTAssertTrue(controller.isAnimatingMotion)
+        controller.handleTouchDown()
+        XCTAssertFalse(controller.isAnimatingMotion, "Touch-down must immediately interrupt active inertia")
 
-        XCTAssertFalse(Bike3DShowcaseLogic.shouldAnimateTransition(reduceMotion: true))
-        XCTAssertTrue(Bike3DShowcaseLogic.shouldAnimateTransition(reduceMotion: false))
-        XCTAssertEqual(Bike3DShowcaseLogic.resolveInertiaDeltaYaw(velocityRadPerSec: 3.5, reduceMotion: true), 0.0)
-        XCTAssertGreaterThan(Bike3DShowcaseLogic.resolveInertiaDeltaYaw(velocityRadPerSec: 3.5, reduceMotion: false), 0.0)
-        XCTAssertEqual(Bike3DShowcaseLogic.resolveInertiaDeltaYaw(velocityRadPerSec: .nan, reduceMotion: false), 0.0)
-    }
-
-    private func horizontalSpan(_ segments: [Projected3DSegment]) -> Float {
-        var minX = Float.infinity
-        var maxX = -Float.infinity
-        for seg in segments {
-            minX = min(minX, seg.startX, seg.endX)
-            maxX = max(maxX, seg.startX, seg.endX)
-        }
-        return maxX - minX
-    }
-
-    private func averageDepth(_ segments: [Projected3DSegment]) -> Double {
-        guard !segments.isEmpty else { return 0.0 }
-        return segments.reduce(0.0) { $0 + Double($1.depthZ) } / Double(segments.count)
+        // Reduce motion disables inertia spin while keeping direct scrubbing & step rotation instant.
+        controller.handleDragEnded(velocityPtPerSec: 1_800.0, viewportWidthPt: 360.0, reduceMotion: true)
+        XCTAssertFalse(controller.isAnimatingMotion)
+        controller.orientToPreferredAngle(for: .brakePads, reduceMotion: true)
+        XCTAssertEqual(controller.angleDeg, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(controller.currentFrameIndex, 20)
     }
 }

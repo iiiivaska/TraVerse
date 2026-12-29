@@ -971,6 +971,92 @@ private final class TraVerseAppController: ObservableObject {
                 store.selectTab(.garage)
                 store.refreshSelectedBikeSmartGarage()
                 store.bikeGarage.isHistorySheetPresented = true
+            case "garage-g3d-gravel":
+                store.setVisualThemeSelection(.alabaster)
+                seedDebugGarage3DTurntablePreset(
+                    store: store,
+                    bikeName: "Canyon Grail CF SLX",
+                    profile: .lightGravel,
+                    totalKmLabel: "1 840 км",
+                    chainUsedKm: 360,
+                    chainLimitKm: 500,
+                    padsUsedKm: 360,
+                    padsLimitKm: 1500,
+                    tiresUsedKm: 640,
+                    cassetteUsedKm: 600,
+                    forkUsedKm: 120,
+                    initialAngleDeg: nil,
+                    focusedComponent: nil
+                )
+            case "garage-g3d-road-pin":
+                store.setVisualThemeSelection(.alabaster)
+                seedDebugGarage3DTurntablePreset(
+                    store: store,
+                    bikeName: "Specialized Tarmac SL8",
+                    profile: .road,
+                    totalKmLabel: "2 650 км",
+                    chainUsedKm: 140,
+                    chainLimitKm: 500,
+                    padsUsedKm: 1320,
+                    padsLimitKm: 1500,
+                    tiresUsedKm: 900,
+                    cassetteUsedKm: 1100,
+                    forkUsedKm: 180,
+                    initialAngleDeg: 150.0,
+                    focusedComponent: .pads
+                )
+            case "garage-g3d-city-dark":
+                store.setVisualThemeSelection(.obsidian)
+                seedDebugGarage3DTurntablePreset(
+                    store: store,
+                    bikeName: "VanMoof S5 Urban",
+                    profile: .city,
+                    totalKmLabel: "940 км",
+                    chainUsedKm: 110,
+                    chainLimitKm: 500,
+                    padsUsedKm: 280,
+                    padsLimitKm: 1500,
+                    tiresUsedKm: 520,
+                    cassetteUsedKm: 480,
+                    forkUsedKm: 140,
+                    initialAngleDeg: nil,
+                    focusedComponent: nil
+                )
+            case "garage-g3d-mtb-wear":
+                store.setVisualThemeSelection(.alabaster)
+                seedDebugGarage3DTurntablePreset(
+                    store: store,
+                    bikeName: "Santa Cruz Hightower",
+                    profile: .mtb,
+                    totalKmLabel: "1 640 км",
+                    chainUsedKm: 460,
+                    chainLimitKm: 500,
+                    padsUsedKm: 320,
+                    padsLimitKm: 1500,
+                    tiresUsedKm: 720,
+                    cassetteUsedKm: 3600,
+                    forkUsedKm: 720,
+                    initialAngleDeg: nil,
+                    focusedComponent: nil
+                )
+            case "garage-g3d-scrolled":
+                store.setVisualThemeSelection(.alabaster)
+                seedDebugGarage3DTurntablePreset(
+                    store: store,
+                    bikeName: "Canyon Grail CF SLX",
+                    profile: .lightGravel,
+                    totalKmLabel: "1 840 км",
+                    chainUsedKm: 360,
+                    chainLimitKm: 500,
+                    padsUsedKm: 1320,
+                    padsLimitKm: 1500,
+                    tiresUsedKm: 640,
+                    cassetteUsedKm: 600,
+                    forkUsedKm: 120,
+                    initialAngleDeg: nil,
+                    focusedComponent: nil
+                )
+                store.bikeGarage.scrollToMaintenanceOnAppear = true
             case "timelapse-exporting":
                 store.selectTab(.data)
                 store.openAtlasTimeLapse()
@@ -1289,6 +1375,80 @@ private final class TraVerseAppController: ObservableObject {
                 }
             }
         }
+    }
+
+    private func seedDebugGarage3DTurntablePreset(
+        store: TraVerseUiStore,
+        bikeName: String,
+        profile: BikeValhallaProfile,
+        totalKmLabel: String,
+        chainUsedKm: Double,
+        chainLimitKm: Double,
+        padsUsedKm: Double,
+        padsLimitKm: Double,
+        tiresUsedKm: Double,
+        cassetteUsedKm: Double,
+        forkUsedKm: Double,
+        initialAngleDeg: Double?,
+        focusedComponent: BikeMaintenanceFocus?
+    ) {
+        if let bridge = runtimeBridge {
+            for old in bridge.persistedBikesWithMileageSnapshot() {
+                let oldData = bridge.loadSmartGarageData(forBikeId: old.bike.id)
+                for sched in oldData.schedules {
+                    _ = bridge.deleteMaintenanceComponent(scheduleId: sched.id)
+                }
+                _ = bridge.deleteBike(id: old.bike.id)
+            }
+            _ = bridge.saveBike(
+                id: nil,
+                name: bikeName,
+                profile: profile,
+                chainKmOffset: -chainUsedKm,
+                chainKmLimit: chainLimitKm,
+                padsKmOffset: -padsUsedKm,
+                padsKmLimit: padsLimitKm,
+                isDefault: true
+            )
+            store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+            if let bikeId = store.bikeGarage.selectedBikeId ?? store.bikeGarage.bikes.first?.id {
+                _ = bridge.addCustomMaintenanceComponent(
+                    bikeId: bikeId,
+                    preset: .tires,
+                    title: "Покрышки",
+                    intervalKm: 4000,
+                    intervalDays: nil,
+                    alreadyUsedKm: tiresUsedKm,
+                    alreadyElapsedDays: 0,
+                    notes: nil
+                )
+                _ = bridge.addCustomMaintenanceComponent(
+                    bikeId: bikeId,
+                    preset: .cassette,
+                    title: "Кассета",
+                    intervalKm: 5000,
+                    intervalDays: nil,
+                    alreadyUsedKm: cassetteUsedKm,
+                    alreadyElapsedDays: 0,
+                    notes: nil
+                )
+                _ = bridge.addCustomMaintenanceComponent(
+                    bikeId: bikeId,
+                    preset: .forkService,
+                    title: "ТО вилки",
+                    intervalKm: 1000,
+                    intervalDays: nil,
+                    alreadyUsedKm: forkUsedKm,
+                    alreadyElapsedDays: 0,
+                    notes: nil
+                )
+            }
+        }
+        store.selectTab(.garage)
+        store.refreshSelectedBikeSmartGarage()
+        store.bikeGarage.totalDistanceLabel = totalKmLabel
+        store.bikeGarage.turntableInitialAngleDeg = initialAngleDeg
+        store.focusGarageMaintenanceComponent(focusedComponent)
     }
 
     private func seedDebugPr6FixtureIfNeeded(

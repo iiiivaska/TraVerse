@@ -388,42 +388,71 @@ final class TraVerse20Pr7bTests: XCTestCase {
         XCTAssertNil(store.bikeGarage.pendingMaintenanceUndoMessage)
     }
 
-    func testBike3DShowcaseHitTestDistinguishesChainAndBrakePads() {
-        let size = CGSize(width: 320, height: 220)
-        let segments = ProceduralBike3DModel.projectRig(profile: .lightGravel, yawRadians: 0.35, pitchRadians: 0.14)
-        let chainSeg = segments.first { $0.role == .chainDrivetrain }
-        let brakeSeg = segments.first { $0.role == .brakeCalipersRotors }
-        XCTAssertNotNil(chainSeg)
-        XCTAssertNotNil(brakeSeg)
-
-        let scale = min((size.width * 0.86) / 1.92, (size.height * 0.68) / 1.18)
-        let cx = size.width * 0.50
-        let cy = size.height * 0.54
-
-        if let c = chainSeg {
-            let mid = CGPoint(
-                x: cx + CGFloat((c.startX + c.endX) * 0.5) * scale,
-                y: cy + CGFloat((c.startY + c.endY) * 0.5) * scale
-            )
-            let hit = Bike3DShowcaseLogic.hitTestWearComponent(
-                tapPoint: mid,
-                canvasSize: size,
-                profile: .lightGravel,
-                yawRadians: 0.35,
-                pitchRadians: 0.14
-            )
-            XCTAssertEqual(hit, Bike3DComponentRole.chainDrivetrain)
+    func testBike3DShowcaseHitTestDistinguishesChainAndBrakePads() throws {
+        guard let assetRoot = StudioBikeBundleAssetSource.resolveRepoAssetsInDebugWorkingTree() else {
+            XCTFail("Expected repo assets/garage-bikes directory")
+            return
         }
-
-        // Far corner should not hit either wear component.
-        let miss = Bike3DShowcaseLogic.hitTestWearComponent(
-            tapPoint: CGPoint(x: 4, y: 4),
-            canvasSize: size,
-            profile: .lightGravel,
-            yawRadians: 0.35,
-            pitchRadians: 0.14
+        let manifestData = try Data(contentsOf: assetRoot.appendingPathComponent("manifest.json"))
+        let manifest = try XCTUnwrap(GarageBikeManifest.parseManifestData(manifestData))
+        let contentRect = StudioBikeTurntableProjection.computeContentRect(
+            stageWidthPt: 360.0,
+            stageHeightPt: 220.0,
+            frameWidth: manifest.width,
+            frameHeight: manifest.height
         )
-        XCTAssertNil(miss)
+        let inputs = [
+            StudioBikeWearInput(anchorKey: .chain, labelRu: "Цепь", wearRatio: 0.92, remainingPercent: 8),
+            StudioBikeWearInput(anchorKey: .brakePads, labelRu: "Колодки", wearRatio: 0.72, remainingPercent: 28),
+        ]
+
+        let drivePins = StudioBikeTurntableProjection.resolveWearPins(
+            manifest: manifest,
+            profile: .lightGravel,
+            frameIndex: manifest.defaultHeroFrame,
+            wearInputs: inputs,
+            selectedAnchorKey: nil,
+            contentRect: contentRect
+        )
+        let chainPin = try XCTUnwrap(drivePins.first(where: { $0.anchorKey == .chain }))
+        XCTAssertNil(drivePins.first(where: { $0.anchorKey == .brakePads }))
+        XCTAssertEqual(
+            StudioBikeTurntableProjection.hitTestWearPins(
+                tapX: chainPin.projected.x + 6.0,
+                tapY: chainPin.projected.y - 4.0,
+                pins: drivePins,
+                minHitRadiusPt: 22.0
+            ),
+            .chain
+        )
+        XCTAssertNil(
+            StudioBikeTurntableProjection.hitTestWearPins(
+                tapX: 4.0,
+                tapY: 4.0,
+                pins: drivePins,
+                minHitRadiusPt: 22.0
+            )
+        )
+
+        let nonDrivePins = StudioBikeTurntableProjection.resolveWearPins(
+            manifest: manifest,
+            profile: .lightGravel,
+            frameIndex: 20,
+            wearInputs: inputs,
+            selectedAnchorKey: nil,
+            contentRect: contentRect
+        )
+        let padsPin = try XCTUnwrap(nonDrivePins.first(where: { $0.anchorKey == .brakePads }))
+        XCTAssertNil(nonDrivePins.first(where: { $0.anchorKey == .chain }))
+        XCTAssertEqual(
+            StudioBikeTurntableProjection.hitTestWearPins(
+                tapX: padsPin.projected.x,
+                tapY: padsPin.projected.y,
+                pins: nonDrivePins,
+                minHitRadiusPt: 22.0
+            ),
+            .brakePads
+        )
     }
 
     // MARK: - 4. Settings 4-Theme Picker, 65% Privacy Zone Editor & Human Region Names
