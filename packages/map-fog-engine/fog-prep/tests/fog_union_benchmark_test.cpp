@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -886,6 +887,63 @@ void test_sharp_hex_exact_geometry_facets_and_benchmark() {
     tv_fog_union_destroy(handle);
 }
 
+void test_exact_privacy() {
+    // Synthetic H3 Res10 boundary, fixed so this SDK stays independent of H3.
+    constexpr double lat = 52.51466616819253, lon = 13.36021614066510;
+    constexpr double lats[] = {52.51508920292357, 52.51448295590478, 52.51405991863972,
+                               52.51424312472285, 52.51484937092331, 52.51527241185902};
+    constexpr double lons[] = {13.35945825128220, 13.35914221011266, 13.35990009377903,
+                               13.36097402243775, 13.36129008113128, 13.36053219364226};
+    constexpr uint32_t offsets[] = {0, 6};
+    tv_fog_union_t* h = nullptr;
+    CHECK(tv_fog_union_create(&h) == TV_FOG_OK);
+    tv_fog_union_view_t v{};
+    auto build = [&] {
+        CHECK(tv_fog_union_build_exact_polygons(h, lats, lons, offsets, 1, nullptr, &v) == TV_FOG_OK);
+        return std::string(v.mask_geojson_utf8, v.mask_geojson_len);
+    };
+    const auto unmasked = build();
+    CHECK(v.ring_count == 1 && v.total_coord_pairs == 7);
+    const tv_fog_privacy_circle_t home{lat, lon, 500.0};
+    CHECK(tv_fog_union_set_privacy_circles(h, &home, 1) == TV_FOG_OK);
+    const auto masked = build();
+    CHECK(v.ring_count == 0 && v.total_coord_pairs == 0 && masked != unmasked);
+    CHECK(build() == masked && v.ring_count == 0);
+    CHECK(std::string_view(v.frontier_geojson_utf8, v.frontier_geojson_len) ==
+          R"({"type":"FeatureCollection","features":[]})");
+
+    const tv_fog_union_cell_t cell{1, 0, 0, lat, lon};
+    const tv_fog_amphitheater_query_t q{{52.50, 52.53, 13.34, 13.38, 16, TV_FOG_UNION_LOD_RES10, 1}, 68, 96};
+    tv_fog_amphitheater_view_t amph{};
+    CHECK(tv_fog_union_set_cells(h, &cell, 1) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(h, &q.base, &v) == TV_FOG_OK && v.ring_count == 0);
+    CHECK(std::string_view(v.mask_geojson_utf8, v.mask_geojson_len) == masked);
+    CHECK(tv_fog_union_build_amphitheater(h, &q, &amph) == TV_FOG_OK && amph.base_mask.ring_count == 0);
+    CHECK(std::string_view(amph.mask_geojson_utf8, amph.mask_geojson_len) == masked);
+
+    const tv_fog_privacy_circle_t away{lat, lon + 0.02, 500.0};
+    CHECK(tv_fog_union_set_privacy_circles(h, &away, 1) == TV_FOG_OK);
+    CHECK(build() == unmasked && v.ring_count == 1);
+    const tv_fog_privacy_circle_t interior{lat, lon, 5.0};
+    const tv_fog_privacy_circle_t edge{(lats[0] + lats[1]) / 2, (lons[0] + lons[1]) / 2, 2.0};
+    for (const auto& overlap : {interior, edge, home}) {
+        const tv_fog_privacy_circle_t zones[] = {away, overlap};
+        CHECK(tv_fog_union_set_privacy_circles(h, zones, 2) == TV_FOG_OK);
+        CHECK(build() == masked && v.ring_count == 0);
+    }
+    CHECK(tv_fog_union_set_privacy_circles(h, &away, 1) == TV_FOG_OK);
+    CHECK(build() == unmasked);
+    const tv_fog_privacy_circle_t incomplete[] = {away, {lat, lon, -1.0}};
+    CHECK(tv_fog_union_set_privacy_circles(h, incomplete, 2) == TV_FOG_ERR_INVALID_ARG);
+    CHECK(build() == masked && v.ring_count == 0);
+    CHECK(tv_fog_union_set_cells(h, &cell, 1) == TV_FOG_OK);
+    CHECK(tv_fog_union_build(h, &q.base, &v) == TV_FOG_OK && v.ring_count == 0);
+    CHECK(tv_fog_union_build_amphitheater(h, &q, &amph) == TV_FOG_OK && amph.base_mask.ring_count == 0);
+    CHECK(tv_fog_union_set_privacy_circles(h, nullptr, 0) == TV_FOG_OK);
+    CHECK(build() == unmasked && v.ring_count == 1);
+    tv_fog_union_destroy(h);
+}
+
 void test_exact_polygons_union() {
     tv_fog_union_t* handle = nullptr;
     CHECK(tv_fog_union_create(&handle) == TV_FOG_OK);
@@ -993,6 +1051,19 @@ void test_exact_polygons_union() {
     CHECK(v.ring_count == 1u && v.ring_point_counts[0] == 11u);
     CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 1u);
 
+    const tv_fog_privacy_circle_t zone{55.75, 37.62, 20.0};
+    CHECK(tv_fog_union_set_privacy_circles(handle, &zone, 1) == TV_FOG_OK);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 0);
+    CHECK(facets.facets_geojson_len == 0);
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 3, nullptr, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 1 && v.total_coord_pairs == 7);
+    for (size_t i = 0; i < v.total_coord_pairs; ++i) CHECK(v.coords_lat_lon[2 * i + 1] > zone.effective_lon_deg);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 0);
+    CHECK(tv_fog_union_set_privacy_circles(handle, nullptr, 0) == TV_FOG_OK);
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 3, nullptr, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 1 && v.total_coord_pairs == 11);
+    CHECK(tv_fog_union_get_facets(handle, &facets) == TV_FOG_OK && facets.facet_segment_count == 1);
+
     // 5. 6-hex ring around empty center -> 1 outer REVEALED_HOLE (19 pts) + 1 inner ENCLOSED_FOG_ISLAND (7 pts) + 6 facets.
     lats.clear();
     lons.clear();
@@ -1046,6 +1117,10 @@ void test_exact_polygons_union() {
         CHECK(std::abs(lon1 - lon0) < 1.0);
     }
 
+    const tv_fog_privacy_circle_t dateline{10.0, -179.99999, 500.0};
+    CHECK(tv_fog_union_set_privacy_circles(handle, &dateline, 1) == TV_FOG_OK);
+    CHECK(tv_fog_union_build_exact_polygons(handle, lats.data(), lons.data(), offs.data(), 3, &vp_am, &v) == TV_FOG_OK);
+    CHECK(v.ring_count == 0 && v.total_coord_pairs == 0);
     tv_fog_union_destroy(handle);
 }
 
@@ -1624,6 +1699,7 @@ void test_stepped_amphitheater_disjointness_lat_invariance_antimeridian_and_perf
 
 int main() {
     try {
+        test_exact_privacy();
         test_validation_and_empty();
         test_lod_hysteresis();
         test_courtyard_island_privacy_and_antimeridian();

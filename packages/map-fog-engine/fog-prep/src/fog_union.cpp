@@ -1013,6 +1013,7 @@ struct tv_fog_union_t {
     std::vector<IndexedCell> cells;
     std::vector<SpatialBucket> buckets;
     std::vector<PrivacyCircle> privacy_circles;
+    bool privacy_ready{true};
     uint32_t last_resolved_lod{TV_FOG_UNION_LOD_AUTO};
     uint32_t style{TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH};
     uint32_t max_facets{kDefaultMaxFacets};
@@ -1134,6 +1135,30 @@ struct tv_fog_union_t {
             if (dlat * dlat + dlon * dlon <= c.radius_sq_m) {
                 return true;
             }
+        }
+        return false;
+    }
+
+    bool is_privacy_excluded(const GeoPt* poly, uint32_t count) const noexcept {
+        // A cell has no authoritative center here. Test its entire unwrapped footprint before edge cancellation.
+        for (const auto& c : privacy_circles) {
+            const double lon = poly[0].lon + wrap_lon_delta(c.lon_deg - poly[0].lon);
+            const auto local = [&](GeoPt p) {
+                return Vec2{(p.lon - lon) * kMetersPerDegLat * c.cos_lat, (p.lat - c.lat_deg) * kMetersPerDegLat};
+            };
+            bool inside = false;
+            Vec2 a = local(poly[count - 1u]);
+            for (uint32_t i = 0u; i < count; ++i) {
+                const Vec2 b = local(poly[i]);
+                if (point_to_segment_dist_sq({0.0, 0.0}, a, b) <= c.radius_sq_m) {
+                    return true;
+                }
+                if ((a.y > 0.0) != (b.y > 0.0) && a.x + (b.x - a.x) * (-a.y / (b.y - a.y)) > 0.0) {
+                    inside = !inside;
+                }
+                a = b;
+            }
+            if (inside) return true;
         }
         return false;
     }
@@ -3468,9 +3493,12 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
     const tv_fog_privacy_circle_t* circles,
     size_t count
 ) {
-    if (handle == nullptr || (count > 0u && circles == nullptr)) {
-        return TV_FOG_ERR_INVALID_ARG;
-    }
+    if (handle == nullptr) return TV_FOG_ERR_INVALID_ARG;
+    handle->privacy_ready = false;
+    handle->out_facet_segments.clear();
+    handle->facets_geojson.clear();
+    handle->last_emit_geojson = false;
+    if (count > 0u && circles == nullptr) return TV_FOG_ERR_INVALID_ARG;
     try {
         handle->privacy_circles.clear();
         handle->privacy_circles.reserve(count);
@@ -3479,8 +3507,9 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
             if (!std::isfinite(c.effective_lat_deg) ||
                 !std::isfinite(c.effective_lon_deg) ||
                 !std::isfinite(c.effective_radius_m) ||
+                std::abs(c.effective_lat_deg) > 90.0 || std::abs(c.effective_lon_deg) > 180.0 ||
                 c.effective_radius_m <= 0.0) {
-                continue;
+                return TV_FOG_ERR_INVALID_ARG;
             }
             const double lat = clamp_lat(c.effective_lat_deg);
             const double lon = normalize_lon(c.effective_lon_deg);
@@ -3492,6 +3521,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
                 c.effective_radius_m * c.effective_radius_m
             });
         }
+        handle->privacy_ready = true;
         return TV_FOG_OK;
     } catch (...) {
         handle->privacy_circles.clear();
@@ -3544,7 +3574,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build(
             (query->min_lon > query->max_lon)
         };
 
-        if (!handle->buckets.empty()) {
+        if (handle->privacy_ready && !handle->buckets.empty()) {
             const double guard_m = kGuardBandMeters + params.radius_m * 1.5;
             handle->collect_active_points_for_query(*query, lod, guard_m);
             if (!handle->active_points.empty()) {
@@ -3698,7 +3728,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
         handle->last_emit_geojson = true;
         handle->has_exact_polygon_snapshot = true;
 
-        if (cell_count > 0u) {
+        if (handle->privacy_ready && cell_count > 0u) {
             const size_t approx_edges = static_cast<size_t>(cell_count) * 6u + 32u;
             handle->exact_edge_cancel.reset(approx_edges);
 
@@ -3719,6 +3749,8 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
                     const double lo = normalize_lon(vertex_lons_deg[vidx]);
                     poly[k] = GeoPt{la, lon0 + wrap_lon_delta(lo - lon0)};
                 }
+
+                if (handle->is_privacy_excluded(poly, vcnt)) continue;
 
                 // 2. Enforce strict CCW orientation in unwrapped (lon, lat).
                 double area2 = 0.0;
@@ -3945,7 +3977,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
             (base.min_lon > base.max_lon)
         };
 
-        if (!handle->buckets.empty()) {
+        if (handle->privacy_ready && !handle->buckets.empty()) {
             const double guard_m = kGuardBandMeters + (params.radius_m + b2_m) * 1.5;
             handle->collect_active_points_for_query(base, lod, guard_m);
             if (!handle->active_points.empty()) {
