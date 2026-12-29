@@ -759,6 +759,116 @@ final class GarageBike3DShowcaseTests: XCTestCase {
         XCTAssertEqual(loader.cachedFrameCount(), 1)
     }
 
+    private final class PublicationGate: StudioBikeFrameDecoding, Sendable {
+        let started: [XCTestExpectation]
+        let resume: [DispatchSemaphore]
+        private let counts = OSAllocatedUnfairLock(initialState: (decodes: 0, costs: 0))
+
+        init(pauses: Int) {
+            started = (0..<pauses).map { XCTestExpectation(description: "Frame decoded, cost pending for waiter \($0)") }
+            resume = (0..<pauses).map { _ in DispatchSemaphore(value: 0) }
+        }
+
+        var decodeCount: Int { counts.withLock { $0.decodes } }
+
+        func decode(fileURL: URL?, fallbackData: @autoclosure () -> Data?) -> CountingFrameBox? {
+            counts.withLock {
+                $0.decodes += 1
+                return CountingFrameBox(byteSize: $0.decodes)
+            }
+        }
+
+        func estimatedByteCost(for output: CountingFrameBox) -> Int {
+            let index = counts.withLock { counts in
+                defer { counts.costs += 1 }
+                return counts.costs
+            }
+            if started.indices.contains(index) {
+                started[index].fulfill()
+                XCTAssertEqual(resume[index].wait(timeout: .now() + 5), .success)
+            }
+            return output.byteSize
+        }
+    }
+
+    func testSameGenerationSharesDecodedFrameUntilCachePublication() async {
+        let gate = PublicationGate(pauses: 1)
+        let loader = StudioBikeTurntableFrameLoader(assetSource: EmptyAssetSource(), decoder: gate)
+        loader.retain()
+        let generation = loader.switchActiveProfile(.road)
+        let first = Task {
+            await loader.loadFrame(profile: .road, frameIndex: 44, expectedGeneration: generation)
+        }
+        await fulfillment(of: [gate.started[0]], timeout: 5)
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
+        let second = await loader.loadFrame(profile: .road, frameIndex: 44, expectedGeneration: generation)
+        gate.resume[0].signal()
+        let original = await first.value
+
+        XCTAssertEqual(gate.decodeCount, 1)
+        XCTAssertEqual(second?.byteSize, 1)
+        XCTAssertTrue(original === second)
+        XCTAssertTrue(loader.getCachedFrame(profile: .road, frameIndex: 44) === second)
+        XCTAssertEqual(loader.cachedFrameCount(), 1)
+        loader.release()
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
+    }
+
+    func testCancelledWaiterCannotRemoveAnotherPendingPublication() async {
+        for changeGeneration in [false, true] {
+            let gate = PublicationGate(pauses: 2)
+            let loader = StudioBikeTurntableFrameLoader(assetSource: EmptyAssetSource(), decoder: gate)
+            loader.retain()
+            loader.switchActiveProfile(.road)
+            let first = Task { await loader.loadFrame(profile: .road, frameIndex: 44) }
+            await fulfillment(of: [gate.started[0]], timeout: 5)
+            if changeGeneration { loader.clearFrames() }
+            let second = Task { await loader.loadFrame(profile: .road, frameIndex: 44) }
+            await fulfillment(of: [gate.started[1]], timeout: 5)
+            first.cancel()
+            gate.resume[0].signal()
+            let cancelled = await first.value
+            XCTAssertNil(cancelled)
+            XCTAssertEqual(loader.cachedFrameCount(), 0)
+
+            let third = await loader.loadFrame(profile: .road, frameIndex: 44)
+            gate.resume[1].signal()
+            let surviving = await second.value
+            XCTAssertEqual(gate.decodeCount, changeGeneration ? 2 : 1)
+            XCTAssertEqual(third?.byteSize, changeGeneration ? 2 : 1)
+            XCTAssertTrue(surviving === third)
+            XCTAssertTrue(loader.getCachedFrame(profile: .road, frameIndex: 44) === third)
+            loader.release()
+            XCTAssertEqual(loader.cachedFrameCount(), 0)
+        }
+    }
+
+    func testFailedDecodeDoesNotPreventRetryForSameGeneration() async {
+        final class RetryDecoder: StudioBikeFrameDecoding, Sendable {
+            let attempts = OSAllocatedUnfairLock(initialState: 0)
+
+            func decode(fileURL: URL?, fallbackData: @autoclosure () -> Data?) -> CountingFrameBox? {
+                attempts.withLock {
+                    $0 += 1
+                    return $0 == 1 ? nil : CountingFrameBox(byteSize: 1024)
+                }
+            }
+
+            func estimatedByteCost(for output: CountingFrameBox) -> Int { output.byteSize }
+        }
+
+        let decoder = RetryDecoder()
+        let loader = StudioBikeTurntableFrameLoader(assetSource: EmptyAssetSource(), decoder: decoder)
+        let generation = loader.switchActiveProfile(.road)
+        let failed = await loader.loadFrame(profile: .road, frameIndex: 44, expectedGeneration: generation)
+        XCTAssertNil(failed)
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
+        let retried = await loader.loadFrame(profile: .road, frameIndex: 44, expectedGeneration: generation)
+        XCTAssertNotNil(retried)
+        XCTAssertTrue(loader.getCachedFrame(profile: .road, frameIndex: 44) === retried)
+        XCTAssertEqual(decoder.attempts.withLock { $0 }, 2)
+    }
+
     func testInvalidationDuringCostEstimationPreventsLateCachePublication() async {
         final class CostGate: StudioBikeFrameDecoding, Sendable {
             let started = XCTestExpectation(description: "Computing frame cost")

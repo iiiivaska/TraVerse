@@ -197,7 +197,13 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
     private var cachedManifestStorage: GarageBikeManifest?
     private var manifestLoaded: Bool = false
     private let manifestActor = ManifestLoadCoordinator()
-    private let decodeCoordinator = FrameDecodeCoordinator<Frame>()
+
+    private enum FrameLookup {
+        case cached(Frame)
+        case pending(Task<Frame?, Never>)
+    }
+
+    private var inFlight: [String: (task: Task<Frame?, Never>, waiters: Int)] = [:]
     #if canImport(UIKit)
     private var memoryWarningObserver: NSObjectProtocol?
     #endif
@@ -350,38 +356,59 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
         let generation = expectedGeneration ?? currentProfileGeneration()
         let resolvedCount = frameCount ?? currentManifestOrNull()?.frameCount ?? GarageBikeTurntableMath.defaultFrameCount
         let key = Self.frameCacheKey(profile: profile, frameIndex: frameIndex, frameCount: resolvedCount)
-        let lookup = lock.withLock { () -> (valid: Bool, frame: Frame?) in
+        let lookup = lock.withLock { () -> FrameLookup? in
             guard !Task.isCancelled, generation == profileGeneration,
-                  activeProfile == nil || activeProfile == profile else { return (false, nil) }
-            return (true, cachedFrameLocked(key))
-        }
-        guard lookup.valid else { return nil }
-        if let frame = lookup.frame { return frame }
-
-        let assetPath = Self.frameAssetPath(profile: profile, frameIndex: frameIndex, frameCount: resolvedCount)
-        let source = assetSource
-        let localDecoder = decoder
-
-        let decoded = await decodeCoordinator.decodeCoalesced(key: "\(generation)/\(key)") {
-            let url = source.assetFileURL(assetPath: assetPath)
-            return localDecoder.decode(fileURL: url, fallbackData: source.readAssetData(assetPath: assetPath))
-        }
-
-        guard let decoded, !Task.isCancelled else { return nil }
-        let cost = max(1, localDecoder.estimatedByteCost(for: decoded))
-        return lock.withLock {
-            guard !Task.isCancelled, generation == profileGeneration else { return nil }
-            if let existing = cachedFrameLocked(key) { return existing }
-            if lruKeys.count >= cacheCapacity {
-                pruneEvictedKeysLocked()
-                if lruKeys.count >= cacheCapacity {
-                    nsCache.removeObject(forKey: lruKeys.removeFirst() as NSString)
-                }
+                  activeProfile == nil || activeProfile == profile else { return nil }
+            if let cached = cachedFrameLocked(key) { return .cached(cached) }
+            if let pending = inFlight[key] {
+                inFlight[key]?.waiters += 1
+                return .pending(pending.task)
             }
-            nsCache.setObject(decoded, forKey: key as NSString, cost: cost)
-            lruKeys.append(key)
-            return decoded
+            let task = Task.detached(priority: .userInitiated) { [source = assetSource, decoder] in
+                let path = Self.frameAssetPath(profile: profile, frameIndex: frameIndex, frameCount: resolvedCount)
+                let url = source.assetFileURL(assetPath: path)
+                return decoder.decode(fileURL: url, fallbackData: source.readAssetData(assetPath: path))
+            }
+            inFlight[key] = (task, 1)
+            return .pending(task)
         }
+        guard let lookup else { return nil }
+        switch lookup {
+        case .cached(let frame):
+            return frame
+        case .pending(let task):
+            let decoded = await task.value
+            let cost = Task.isCancelled ? nil : decoded.map { max(1, decoder.estimatedByteCost(for: $0)) }
+            return lock.withLock {
+                guard generation == profileGeneration else { return nil }
+                // A late waiter must not republish an evicted frame or remove a newer request.
+                guard let pending = inFlight[key], pending.task == task else {
+                    return Task.isCancelled ? nil : decoded
+                }
+                guard let decoded, let cost, !Task.isCancelled else {
+                    if decoded == nil || pending.waiters == 1 {
+                        inFlight.removeValue(forKey: key)
+                    } else {
+                        inFlight[key]?.waiters -= 1
+                    }
+                    return nil
+                }
+                inFlight.removeValue(forKey: key)
+                cacheFrameLocked(decoded, key: key, cost: cost)
+                return decoded
+            }
+        }
+    }
+
+    private func cacheFrameLocked(_ decoded: Frame, key: String, cost: Int) {
+        if lruKeys.count >= cacheCapacity {
+            pruneEvictedKeysLocked()
+            if lruKeys.count >= cacheCapacity {
+                nsCache.removeObject(forKey: lruKeys.removeFirst() as NSString)
+            }
+        }
+        nsCache.setObject(decoded, forKey: key as NSString, cost: cost)
+        lruKeys.append(key)
     }
 
     public func prefetchWindow(
@@ -427,6 +454,7 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
 
     private func clearFramesLocked() {
         profileGeneration &+= 1
+        inFlight.removeAll()
         lruKeys.removeAll()
         nsCache.removeAllObjects()
     }
@@ -518,25 +546,5 @@ private actor ManifestLoadCoordinator {
         cached = parsed
         loaded = true
         return parsed
-    }
-}
-
-private actor FrameDecodeCoordinator<Frame: AnyObject & Sendable> {
-    private var inFlight: [String: Task<Frame?, Never>] = [:]
-
-    func decodeCoalesced(
-        key: String,
-        work: @Sendable @escaping () -> Frame?
-    ) async -> Frame? {
-        if let existing = inFlight[key] {
-            return await existing.value
-        }
-        let task = Task.detached(priority: .userInitiated) {
-            work()
-        }
-        inFlight[key] = task
-        let result = await task.value
-        inFlight.removeValue(forKey: key)
-        return result
     }
 }
