@@ -357,14 +357,24 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
         return entry.frame
     }
 
-    public func loadManifest() async -> GarageBikeManifest? {
-        lock.lock()
-        if manifestLoaded {
-            let existing = cachedManifestStorage
-            lock.unlock()
-            return existing
+    private func readCachedManifest() -> (loaded: Bool, manifest: GarageBikeManifest?) {
+        lock.withLock {
+            (manifestLoaded, cachedManifestStorage)
         }
-        lock.unlock()
+    }
+
+    private func storeCachedManifest(_ parsed: GarageBikeManifest?) {
+        lock.withLock {
+            cachedManifestStorage = parsed
+            manifestLoaded = true
+        }
+    }
+
+    public func loadManifest() async -> GarageBikeManifest? {
+        let cached = readCachedManifest()
+        if cached.loaded {
+            return cached.manifest
+        }
 
         let source = assetSource
         let parsed = await manifestActor.loadOnce {
@@ -372,10 +382,7 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
             return GarageBikeManifest.parseManifestData(data)
         }
 
-        lock.lock()
-        cachedManifestStorage = parsed
-        manifestLoaded = true
-        lock.unlock()
+        storeCachedManifest(parsed)
         return parsed
     }
 
@@ -406,11 +413,14 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
 
         guard let decoded else { return nil }
         if Task.isCancelled { return nil }
-        if let expectedGeneration, expectedGeneration != currentProfileGeneration() {
+        guard insertCachedFrame(
+            key: key,
+            profile: profile,
+            frame: decoded,
+            expectedGeneration: expectedGeneration
+        ) else {
             return nil
         }
-
-        insertCachedFrame(key: key, profile: profile, frame: decoded)
         return decoded
     }
 
@@ -445,38 +455,68 @@ public final class StudioBikeTurntableFrameLoader<Decoder: StudioBikeFrameDecodi
         nsCache.removeAllObjects()
     }
 
-    private func insertCachedFrame(key: String, profile: BikeValhallaProfile, frame: Frame) {
+    @discardableResult
+    private func insertCachedFrame(
+        key: String,
+        profile: BikeValhallaProfile,
+        frame: Frame,
+        expectedGeneration: UInt64?
+    ) -> Bool {
         if let existing = nsCache.object(forKey: key as NSString), existing.profile == profile {
-            lock.lock()
-            lruTokensByKey[key] = existing.token
-            touchKeyLocked(key)
-            lock.unlock()
-            return
+            return lock.withLock {
+                if let expectedGeneration, expectedGeneration != profileGeneration {
+                    return false
+                }
+                lruTokensByKey[key] = existing.token
+                touchKeyLocked(key)
+                return true
+            }
         }
 
         let cost = max(1, decoder.estimatedByteCost(for: frame))
-        var evictedKeys: [String] = []
-        let entry: CacheEntry
-
-        lock.lock()
-        let token = nextEntryToken
-        nextEntryToken &+= 1
-        entry = CacheEntry(key: key, token: token, profile: profile, frame: frame)
-        lruTokensByKey[key] = token
-        touchKeyLocked(key)
-        while lruKeys.count > cacheCapacity {
-            let oldest = lruKeys.removeFirst()
-            if oldest != key {
-                lruTokensByKey.removeValue(forKey: oldest)
-                evictedKeys.append(oldest)
+        let prepared: (entry: CacheEntry, evictedKeys: [String])? = lock.withLock {
+            if let expectedGeneration, expectedGeneration != profileGeneration {
+                return nil
             }
+            let token = nextEntryToken
+            nextEntryToken &+= 1
+            let entry = CacheEntry(key: key, token: token, profile: profile, frame: frame)
+            lruTokensByKey[key] = token
+            touchKeyLocked(key)
+            var evictedKeys: [String] = []
+            while lruKeys.count > cacheCapacity {
+                let oldest = lruKeys.removeFirst()
+                if oldest != key {
+                    lruTokensByKey.removeValue(forKey: oldest)
+                    evictedKeys.append(oldest)
+                }
+            }
+            return (entry, evictedKeys)
         }
-        lock.unlock()
+        guard let prepared else { return false }
 
-        for evicted in evictedKeys {
+        for evicted in prepared.evictedKeys {
             nsCache.removeObject(forKey: evicted as NSString)
         }
-        nsCache.setObject(entry, forKey: key as NSString, cost: cost)
+        nsCache.setObject(prepared.entry, forKey: key as NSString, cost: cost)
+
+        if let expectedGeneration {
+            let becameStale = lock.withLock { () -> Bool in
+                guard expectedGeneration != profileGeneration else { return false }
+                if lruTokensByKey[key] == prepared.entry.token {
+                    lruTokensByKey.removeValue(forKey: key)
+                    lruKeys.removeAll { $0 == key }
+                }
+                return true
+            }
+            if becameStale {
+                if nsCache.object(forKey: key as NSString) === prepared.entry {
+                    nsCache.removeObject(forKey: key as NSString)
+                }
+                return false
+            }
+        }
+        return true
     }
 
     private func touchKeyLocked(_ key: String) {

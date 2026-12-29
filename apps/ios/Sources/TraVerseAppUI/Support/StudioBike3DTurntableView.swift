@@ -19,8 +19,47 @@ public final class StudioBikeTurntableController: ObservableObject {
     @Published public private(set) var profileTransitionScale: CGFloat = 1.0
     @Published public private(set) var frameRevealOpacity: CGFloat = 1.0
 
-    private var assetLoader: StudioBikeTurntableAssetLoader?
-    private var isRetained: Bool = false
+    private final class LoaderLease: @unchecked Sendable {
+        private let lock = NSLock()
+        private var loader: StudioBikeTurntableAssetLoader?
+        private var isRetained: Bool = false
+
+        var currentLoader: StudioBikeTurntableAssetLoader? {
+            lock.withLock { loader }
+        }
+
+        func attach(_ nextLoader: StudioBikeTurntableAssetLoader) {
+            let previousToRelease: StudioBikeTurntableAssetLoader? = lock.withLock {
+                if loader === nextLoader {
+                    if !isRetained {
+                        nextLoader.retain()
+                        isRetained = true
+                    }
+                    return nil
+                }
+                let old = isRetained ? loader : nil
+                loader = nextLoader
+                nextLoader.retain()
+                isRetained = true
+                return old
+            }
+            previousToRelease?.release()
+        }
+
+        func releaseIfNeeded() {
+            let loaderToRelease: StudioBikeTurntableAssetLoader? = lock.withLock {
+                guard isRetained, let active = loader else { return nil }
+                isRetained = false
+                return active
+            }
+            loaderToRelease?.release()
+        }
+    }
+
+    private let loaderLease = LoaderLease()
+    private var assetLoader: StudioBikeTurntableAssetLoader? {
+        loaderLease.currentLoader
+    }
     private var activeLoadTask: Task<Void, Never>?
     private var angularVelocityDegPerSec: Double = 0.0
     private var targetUnwrappedAngleDeg: Double?
@@ -46,6 +85,10 @@ public final class StudioBikeTurntableController: ObservableObject {
         self.unwrappedCurrentAngleDeg = normalized
     }
 
+    deinit {
+        loaderLease.releaseIfNeeded()
+    }
+
     public var frameCount: Int {
         manifest?.frameCount ?? GarageBikeTurntableMath.defaultFrameCount
     }
@@ -69,13 +112,8 @@ public final class StudioBikeTurntableController: ObservableObject {
     ) {
         if assetLoader !== loader {
             detach()
-            assetLoader = loader
-            loader.retain()
-            isRetained = true
-        } else if !isRetained {
-            loader.retain()
-            isRetained = true
         }
+        loaderLease.attach(loader)
 
         if let initialAngleDeg, !hasDraggedStage, displayedFrame == nil {
             let norm = GarageBikeTurntableMath.normalizeAngleDeg(initialAngleDeg)
@@ -101,10 +139,7 @@ public final class StudioBikeTurntableController: ObservableObject {
         stopAllMotion()
         activeLoadTask?.cancel()
         activeLoadTask = nil
-        if isRetained, let assetLoader {
-            assetLoader.release()
-            isRetained = false
-        }
+        loaderLease.releaseIfNeeded()
     }
 
     public func switchProfile(_ newProfile: BikeValhallaProfile, reduceMotion: Bool) {
@@ -610,6 +645,12 @@ public struct StudioBike3DTurntableView: View {
         .onChange(of: hasCriticalHalo) { active in
             updateHaloPulseAnimation(hasCriticalHalo: active)
         }
+        .onChange(of: effectiveReduceMotion) { nextReduceMotion in
+            if nextReduceMotion {
+                controller.stopAllMotion()
+            }
+            updateHaloPulseAnimation(hasCriticalHalo: hasCriticalHalo)
+        }
     }
 
     private var accessibilityStageDescription: String {
@@ -626,8 +667,12 @@ public struct StudioBike3DTurntableView: View {
     }
 
     private func updateHaloPulseAnimation(hasCriticalHalo: Bool) {
-        guard hasCriticalHalo, !effectiveReduceMotion else {
+        var resetTransaction = Transaction()
+        resetTransaction.disablesAnimations = true
+        withTransaction(resetTransaction) {
             haloPulseActive = false
+        }
+        guard hasCriticalHalo, !effectiveReduceMotion else {
             return
         }
         withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {

@@ -828,12 +828,43 @@ public struct StudioBikeWearInput: Equatable, Sendable {
 
     private static func compactRemainingDetailRu(for status: SmartGarageComponentStatus) -> String {
         let pct = min(max(status.remainingPercent, 0), 100)
+        if status.bindingAxis == .time {
+            if pct == 0 {
+                if let daysOver = status.overdueByDays, daysOver > 0 {
+                    return "просрочено на \(daysOver) дн."
+                }
+                if status.remainingDays != nil {
+                    return "0 дн."
+                }
+                if let kmOver = status.overdueByKm, kmOver >= 1.0 {
+                    return "−\(SmartGarage22Evaluator.formatGroupedInt(Int(kmOver.rounded()))) км"
+                }
+                if status.remainingKm != nil {
+                    return "0 км"
+                }
+                return "0%"
+            }
+            if let remDays = status.remainingDays {
+                return "\(max(0, remDays)) дн."
+            }
+            if let remKm = status.remainingKm {
+                return "\(SmartGarage22Evaluator.formatGroupedInt(max(0, Int(remKm.rounded())))) км"
+            }
+            return "\(pct)%"
+        }
+
         if pct == 0 {
             if let kmOver = status.overdueByKm, kmOver >= 1.0 {
                 return "−\(SmartGarage22Evaluator.formatGroupedInt(Int(kmOver.rounded()))) км"
             }
+            if status.remainingKm != nil {
+                return "0 км"
+            }
             if let daysOver = status.overdueByDays, daysOver > 0 {
-                return "−\(daysOver) дн."
+                return "просрочено на \(daysOver) дн."
+            }
+            if status.remainingDays != nil {
+                return "0 дн."
             }
             return "0 км"
         }

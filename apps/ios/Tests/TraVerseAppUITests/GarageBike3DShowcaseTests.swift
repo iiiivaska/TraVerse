@@ -402,4 +402,241 @@ final class GarageBike3DShowcaseTests: XCTestCase {
         XCTAssertEqual(controller.angleDeg, 150.0, accuracy: 1e-6)
         XCTAssertEqual(controller.currentFrameIndex, 20)
     }
+
+    func testDualAxisForkServiceWearDetailRespectsTimeVsDistanceBindingAxis() throws {
+        let bikeId = "01900000-0000-7000-8000-000000000351"
+        let dayMs = SmartGarage22Evaluator.millisPerDay
+        let nowMs: Int64 = 1_760_000_000_000
+        let forkScheduleId = "01900000-0000-7000-8000-000000000352"
+        let forkMeta = PersistedMaintenanceScheduleMeta(
+            scheduleId: forkScheduleId,
+            presetKind: MaintenanceComponentPreset.forkService.rawValue
+        )
+
+        // 1. Time-bound warning: 150 / 180 days elapsed, only 100 / 1 000 km ridden -> must show "30 дн." (NOT "900 км").
+        let timeWarningSchedule = PersistedMaintenanceSchedule(
+            id: forkScheduleId,
+            bikeId: bikeId,
+            componentName: MaintenanceComponentPreset.forkService.defaultTitleRu,
+            intervalMeters: 1_000_000,
+            intervalDays: 180,
+            lastServicedAtMs: nowMs - 150 * dayMs,
+            lastServicedOdometerMeters: 1_000_000
+        )
+        let timeWarningStatus = SmartGarage22Evaluator.evaluateComponent(
+            schedule: timeWarningSchedule,
+            meta: forkMeta,
+            backupEligibleBikeOdometerMeters: 1_100_000,
+            nowEpochMs: nowMs
+        )
+        XCTAssertEqual(timeWarningStatus.bindingAxis, .time)
+        XCTAssertEqual(timeWarningStatus.remainingDays, 30)
+        XCTAssertEqual(timeWarningStatus.remainingKm ?? -1, 900.0, accuracy: 1e-6)
+        let timeWarningInput = try XCTUnwrap(
+            StudioBikeWearInput.build(
+                from: [timeWarningStatus],
+                fallbackChainWearFraction: 0.0,
+                fallbackPadsWearFraction: 0.0
+            ).first
+        )
+        XCTAssertEqual(timeWarningInput.anchorKey, .forkService)
+        XCTAssertEqual(timeWarningInput.remainingDetailRu, "30 дн.")
+
+        // 2. Time-bound overdue: 195 / 180 days elapsed, only 100 / 1 000 km ridden -> must show "просрочено на 15 дн." (NOT km).
+        let timeOverdueSchedule = PersistedMaintenanceSchedule(
+            id: forkScheduleId,
+            bikeId: bikeId,
+            componentName: MaintenanceComponentPreset.forkService.defaultTitleRu,
+            intervalMeters: 1_000_000,
+            intervalDays: 180,
+            lastServicedAtMs: nowMs - 195 * dayMs,
+            lastServicedOdometerMeters: 1_000_000
+        )
+        let timeOverdueStatus = SmartGarage22Evaluator.evaluateComponent(
+            schedule: timeOverdueSchedule,
+            meta: forkMeta,
+            backupEligibleBikeOdometerMeters: 1_100_000,
+            nowEpochMs: nowMs
+        )
+        XCTAssertEqual(timeOverdueStatus.bindingAxis, .time)
+        XCTAssertEqual(timeOverdueStatus.remainingPercent, 0)
+        XCTAssertEqual(timeOverdueStatus.overdueByDays, 15)
+        let timeOverdueInput = try XCTUnwrap(
+            StudioBikeWearInput.build(
+                from: [timeOverdueStatus],
+                fallbackChainWearFraction: 0.0,
+                fallbackPadsWearFraction: 0.0
+            ).first
+        )
+        XCTAssertEqual(timeOverdueInput.remainingDetailRu, "просрочено на 15 дн.")
+
+        // 3. Exact 180-day boundary on time axis with 100 km ridden -> "0 дн." (NOT "0 км").
+        let timeBoundarySchedule = PersistedMaintenanceSchedule(
+            id: forkScheduleId,
+            bikeId: bikeId,
+            componentName: MaintenanceComponentPreset.forkService.defaultTitleRu,
+            intervalMeters: 1_000_000,
+            intervalDays: 180,
+            lastServicedAtMs: nowMs - 180 * dayMs,
+            lastServicedOdometerMeters: 1_000_000
+        )
+        let timeBoundaryStatus = SmartGarage22Evaluator.evaluateComponent(
+            schedule: timeBoundarySchedule,
+            meta: forkMeta,
+            backupEligibleBikeOdometerMeters: 1_100_000,
+            nowEpochMs: nowMs
+        )
+        XCTAssertEqual(timeBoundaryStatus.bindingAxis, .time)
+        XCTAssertEqual(timeBoundaryStatus.remainingPercent, 0)
+        let timeBoundaryInput = try XCTUnwrap(
+            StudioBikeWearInput.build(
+                from: [timeBoundaryStatus],
+                fallbackChainWearFraction: 0.0,
+                fallbackPadsWearFraction: 0.0
+            ).first
+        )
+        XCTAssertEqual(timeBoundaryInput.remainingDetailRu, "0 дн.")
+
+        // 4. Distance-bound warning & overdue on the same dual-axis fork preset still format km.
+        let distWarningSchedule = PersistedMaintenanceSchedule(
+            id: forkScheduleId,
+            bikeId: bikeId,
+            componentName: MaintenanceComponentPreset.forkService.defaultTitleRu,
+            intervalMeters: 1_000_000,
+            intervalDays: 180,
+            lastServicedAtMs: nowMs - 30 * dayMs,
+            lastServicedOdometerMeters: 1_000_000
+        )
+        let distWarningStatus = SmartGarage22Evaluator.evaluateComponent(
+            schedule: distWarningSchedule,
+            meta: forkMeta,
+            backupEligibleBikeOdometerMeters: 1_750_000,
+            nowEpochMs: nowMs
+        )
+        XCTAssertEqual(distWarningStatus.bindingAxis, .distance)
+        let distWarningInput = try XCTUnwrap(
+            StudioBikeWearInput.build(
+                from: [distWarningStatus],
+                fallbackChainWearFraction: 0.0,
+                fallbackPadsWearFraction: 0.0
+            ).first
+        )
+        XCTAssertEqual(distWarningInput.remainingDetailRu, "250 км")
+
+        let distOverdueStatus = SmartGarage22Evaluator.evaluateComponent(
+            schedule: distWarningSchedule,
+            meta: forkMeta,
+            backupEligibleBikeOdometerMeters: 2_120_000,
+            nowEpochMs: nowMs
+        )
+        XCTAssertEqual(distOverdueStatus.bindingAxis, .distance)
+        let distOverdueInput = try XCTUnwrap(
+            StudioBikeWearInput.build(
+                from: [distOverdueStatus],
+                fallbackChainWearFraction: 0.0,
+                fallbackPadsWearFraction: 0.0
+            ).first
+        )
+        XCTAssertEqual(distOverdueInput.remainingDetailRu, "−120 км")
+    }
+
+    @MainActor
+    func testControllerDeinitSafetyNetReleasesLoaderWithoutExplicitDetachAndAvoidsDoubleRelease() {
+        let loader = StudioBikeTurntableAssetLoader(
+            assetSource: EmptyAssetSource(),
+            decoder: ImageIOStudioBikeFrameDecoder()
+        )
+        XCTAssertEqual(loader.activeConsumerCount(), 0)
+
+        do {
+            let orphanController = StudioBikeTurntableController()
+            orphanController.attach(loader: loader, profile: .lightGravel)
+            XCTAssertEqual(loader.activeConsumerCount(), 1)
+        }
+        XCTAssertEqual(
+            loader.activeConsumerCount(),
+            0,
+            "Deallocating StudioBikeTurntableController without detach() must release its retain on assetLoader"
+        )
+
+        let baselineLoader = StudioBikeTurntableAssetLoader(
+            assetSource: EmptyAssetSource(),
+            decoder: ImageIOStudioBikeFrameDecoder()
+        )
+        _ = baselineLoader.retain()
+        do {
+            let cleanController = StudioBikeTurntableController()
+            cleanController.attach(loader: baselineLoader, profile: .road)
+            XCTAssertEqual(baselineLoader.activeConsumerCount(), 2)
+            cleanController.detach()
+            XCTAssertEqual(baselineLoader.activeConsumerCount(), 1)
+        }
+        XCTAssertEqual(
+            baselineLoader.activeConsumerCount(),
+            1,
+            "deinit after explicit detach() must never double-release assetLoader"
+        )
+        _ = baselineLoader.release()
+    }
+
+    func testInFlightDecodeFromPreviousProfileCannotInsertIntoCacheAfterProfileSwitch() async throws {
+        final class GatedFrameDecoder: StudioBikeFrameDecoding, @unchecked Sendable {
+            private let decodeStarted = DispatchSemaphore(value: 0)
+            private let allowFinish = DispatchSemaphore(value: 0)
+
+            func waitForDecodeStart(timeoutSec: TimeInterval = 5.0) -> Bool {
+                decodeStarted.wait(timeout: .now() + timeoutSec) == .success
+            }
+
+            func resumeDecode() {
+                allowFinish.signal()
+            }
+
+            func decode(fileURL: URL?, fallbackData: @autoclosure () -> Data?) -> CountingFrameBox? {
+                decodeStarted.signal()
+                _ = allowFinish.wait(timeout: .now() + 5.0)
+                return CountingFrameBox(byteSize: 1024)
+            }
+
+            func estimatedByteCost(for output: CountingFrameBox) -> Int {
+                800 * 480 * 4
+            }
+        }
+
+        struct SyntheticFrameAssetSource: StudioBikeAssetSource {
+            func assetFileURL(assetPath: String) -> URL? { nil }
+            func readAssetData(assetPath: String) -> Data? { Data([0x01, 0x02, 0x03, 0x04]) }
+        }
+
+        let gatedDecoder = GatedFrameDecoder()
+        let loader = StudioBikeTurntableFrameLoader(
+            assetSource: SyntheticFrameAssetSource(),
+            decoder: gatedDecoder,
+            cacheCapacity: 12
+        )
+
+        let genGravel = loader.switchActiveProfile(.lightGravel)
+        let staleTask = Task {
+            await loader.loadFrame(
+                profile: .lightGravel,
+                frameIndex: 44,
+                frameCount: 48,
+                expectedGeneration: genGravel
+            )
+        }
+
+        let started = await Task.detached {
+            gatedDecoder.waitForDecodeStart()
+        }.value
+        XCTAssertTrue(started)
+
+        let genRoad = loader.switchActiveProfile(.road)
+        XCTAssertNotEqual(genGravel, genRoad)
+        gatedDecoder.resumeDecode()
+
+        let staleResult = await staleTask.value
+        XCTAssertNil(staleResult)
+        XCTAssertEqual(loader.cachedFrameCount(), 0)
+        XCTAssertNil(loader.getCachedFrame(profile: .lightGravel, frameIndex: 44, frameCount: 48))
+    }
 }
