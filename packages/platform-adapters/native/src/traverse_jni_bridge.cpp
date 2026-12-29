@@ -5,6 +5,7 @@
 #include "tv_rec_core.h"
 #include "tv_rec_mobile.h"
 #include "tv_route_core.h"
+#include "tv_world_tile_router.h"
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -27,6 +29,7 @@ constexpr jsize kMaxCircles = 32;
 constexpr jsize kMaxWaypoints = 64;
 constexpr jsize kMaxFogCells = 200000;
 constexpr jsize kMaxDemSamples = 500000;
+constexpr jsize kMaxWorldPacks = 256;
 constexpr jint kMinTileSizePot = 16;
 constexpr jint kMaxTileSizePot = 512;
 constexpr jint kMinCloudMultipleTileSize = 192;
@@ -127,6 +130,49 @@ struct ScopedDemOutputV2 {
     tv_fog_dem_output_v2_t value{};
     ~ScopedDemOutputV2() noexcept { tv_fog_dem_output_v2_free(&value); }
 };
+
+struct ScopedWorldTileResult {
+    tv_world_tile_result_t value{};
+    ~ScopedWorldTileResult() noexcept { tv_world_tile_result_destroy(&value); }
+};
+
+class ScopedJniLocalRef {
+public:
+    ScopedJniLocalRef(JNIEnv* env, jobject ref) noexcept : env_(env), ref_(ref) {}
+    ~ScopedJniLocalRef() noexcept {
+        if (env_ != nullptr && ref_ != nullptr) {
+            env_->DeleteLocalRef(ref_);
+        }
+    }
+    ScopedJniLocalRef(const ScopedJniLocalRef&) = delete;
+    ScopedJniLocalRef& operator=(const ScopedJniLocalRef&) = delete;
+
+    jobject get() const noexcept { return ref_; }
+
+private:
+    JNIEnv* env_ = nullptr;
+    jobject ref_ = nullptr;
+};
+
+bool is_safe_jni_path(const char* path, size_t len) noexcept {
+    if (path == nullptr || len == 0u || len > static_cast<size_t>(kMaxPathChars)) {
+        return false;
+    }
+    size_t seg_start = 0u;
+    for (size_t i = 0u; i <= len; ++i) {
+        const char ch = (i < len) ? path[i] : '\0';
+        if (ch == '/' || ch == '\\' || ch == '\0') {
+            const size_t seg_len = i - seg_start;
+            if (seg_len == 2u && path[seg_start] == '.' && path[seg_start + 1u] == '.') {
+                return false;
+            }
+            seg_start = i + 1u;
+        } else if (static_cast<unsigned char>(ch) < 0x20u) {
+            return false;
+        }
+    }
+    return true;
+}
 
 struct CoordKey {
     uint64_t lat_bits = 0u;
@@ -324,8 +370,68 @@ void destroy_fog_raw(tv_fog_prep_t* f) noexcept {
     tv_fog_prep_destroy(f);
 }
 
+template <typename T, void (*Closer)(T*)>
+class SharedHandleRegistry {
+public:
+    struct Entry {
+        std::shared_mutex op_mu;
+        T* raw = nullptr;
+
+        ~Entry() noexcept {
+            if (raw != nullptr) {
+                Closer(raw);
+                raw = nullptr;
+            }
+        }
+    };
+
+    jlong insert(T* ptr) {
+        if (ptr == nullptr) return 0;
+        auto entry = std::make_shared<Entry>();
+        entry->raw = ptr;
+        const jlong id = next_id_.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(table_mu_);
+        entries_.emplace(id, std::move(entry));
+        return id;
+    }
+
+    std::shared_ptr<Entry> get(jlong id) {
+        if (id <= 0) return nullptr;
+        std::lock_guard<std::mutex> lock(table_mu_);
+        auto it = entries_.find(id);
+        return (it != entries_.end()) ? it->second : nullptr;
+    }
+
+    bool erase_and_close(jlong id) {
+        if (id <= 0) return false;
+        std::shared_ptr<Entry> entry;
+        {
+            std::lock_guard<std::mutex> lock(table_mu_);
+            auto it = entries_.find(id);
+            if (it == entries_.end()) return false;
+            entry = std::move(it->second);
+            entries_.erase(it);
+        }
+        std::unique_lock<std::shared_mutex> op_lock(entry->op_mu);
+        if (entry->raw != nullptr) {
+            Closer(entry->raw);
+            entry->raw = nullptr;
+        }
+        return true;
+    }
+
+private:
+    std::atomic<jlong> next_id_{1};
+    std::mutex table_mu_;
+    std::unordered_map<jlong, std::shared_ptr<Entry>> entries_;
+};
+
 void destroy_fog_union_raw(tv_fog_union_t* u) noexcept {
     tv_fog_union_destroy(u);
+}
+
+void destroy_world_router_raw(tv_world_tile_router_t* r) noexcept {
+    tv_world_tile_router_destroy(r);
 }
 
 HandleRegistry<tv_rec_wal_t, close_wal_raw>& wal_registry() {
@@ -345,6 +451,11 @@ HandleRegistry<tv_fog_prep_t, destroy_fog_raw>& fog_registry() {
 
 HandleRegistry<tv_fog_union_t, destroy_fog_union_raw>& fog_union_registry() {
     static HandleRegistry<tv_fog_union_t, destroy_fog_union_raw> instance;
+    return instance;
+}
+
+SharedHandleRegistry<tv_world_tile_router_t, destroy_world_router_raw>& world_router_registry() {
+    static SharedHandleRegistry<tv_world_tile_router_t, destroy_world_router_raw> instance;
     return instance;
 }
 
@@ -3407,6 +3518,325 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionBuildAmphithe
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Native amphitheater build failure");
         return nullptr;
+    }
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterCreate(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jint max_open_files
+) {
+    try {
+        if (max_open_files < 0) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "maxOpenFiles must be non-negative");
+            return 0;
+        }
+        tv_world_tile_router_t* router = tv_world_tile_router_create(static_cast<uint32_t>(max_open_files));
+        if (router == nullptr) {
+            throw_java_exception(env, "java/lang/OutOfMemoryError", "World tile router allocation failed");
+            return 0;
+        }
+        return world_router_registry().insert(router);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "World tile router allocation failed");
+        return 0;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "World tile router creation failure");
+        return 0;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterDestroy(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle
+) {
+    try {
+        (void)world_router_registry().erase_and_close(handle);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "World tile router destroy failure");
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterSetPacks(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jobjectArray pack_ids,
+    jobjectArray paths,
+    jdoubleArray bboxes_flat,
+    jintArray priorities,
+    jbyteArray flags,
+    jlongArray out_generation
+) {
+    try {
+        if (env == nullptr || pack_ids == nullptr || paths == nullptr ||
+            bboxes_flat == nullptr || priorities == nullptr || flags == nullptr ||
+            out_generation == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "World router pack arguments must not be null");
+            return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        }
+
+        const jsize n = env->GetArrayLength(pack_ids);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        const jsize paths_len = env->GetArrayLength(paths);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        const jsize bboxes_len = env->GetArrayLength(bboxes_flat);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        const jsize prio_len = env->GetArrayLength(priorities);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        const jsize flags_len = env->GetArrayLength(flags);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        const jsize gen_len = env->GetArrayLength(out_generation);
+        if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+
+        if (n < 0 || n > kMaxWorldPacks ||
+            paths_len != n ||
+            prio_len != n ||
+            bboxes_len != n * 4 ||
+            flags_len != n * 2 ||
+            gen_len < 1) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "World router pack array lengths out of bounds");
+            return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        }
+
+        const auto count = static_cast<size_t>(n);
+        std::vector<jdouble> bboxes(count * 4u);
+        std::vector<jint> prios(count);
+        std::vector<jbyte> raw_flags(count * 2u);
+        if (count > 0u) {
+            env->GetDoubleArrayRegion(bboxes_flat, 0, bboxes_len, bboxes.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+            env->GetIntArrayRegion(priorities, 0, prio_len, prios.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+            env->GetByteArrayRegion(flags, 0, flags_len, raw_flags.data());
+            if (env->ExceptionCheck()) return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        }
+
+        std::vector<std::string> id_storage;
+        std::vector<std::string> path_storage;
+        id_storage.reserve(count);
+        path_storage.reserve(count);
+
+        for (jsize i = 0; i < n; ++i) {
+            const size_t idx = static_cast<size_t>(i);
+            const double min_lon = bboxes[idx * 4u + 0u];
+            const double min_lat = bboxes[idx * 4u + 1u];
+            const double max_lon = bboxes[idx * 4u + 2u];
+            const double max_lat = bboxes[idx * 4u + 3u];
+            if (!std::isfinite(min_lon) || !std::isfinite(min_lat) ||
+                !std::isfinite(max_lon) || !std::isfinite(max_lat) ||
+                min_lon < -180.0 || max_lon > 180.0 ||
+                min_lat < -90.0 || max_lat > 90.0 ||
+                min_lon >= max_lon || min_lat >= max_lat ||
+                prios[idx] < 0) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid world pack bbox or priority");
+                return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+            }
+
+            ScopedJniLocalRef id_ref(env, env->GetObjectArrayElement(pack_ids, i));
+            if (env->ExceptionCheck() || id_ref.get() == nullptr) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "World pack ID must not be null");
+                return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+            }
+            ScopedJniLocalRef path_ref(env, env->GetObjectArrayElement(paths, i));
+            if (env->ExceptionCheck() || path_ref.get() == nullptr) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "World pack path must not be null");
+                return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+            }
+
+            ScopedJniUtfChars id_utf(env, static_cast<jstring>(id_ref.get()));
+            if (env->ExceptionCheck() || !id_utf.valid() || id_utf.size() > 128u) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid world pack ID");
+                return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+            }
+            ScopedJniUtfChars path_utf(env, static_cast<jstring>(path_ref.get()));
+            if (env->ExceptionCheck() || !path_utf.valid() || !is_safe_jni_path(path_utf.c_str(), path_utf.size())) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Unsafe or invalid world pack path");
+                return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+            }
+
+            id_storage.emplace_back(id_utf.c_str(), id_utf.size());
+            path_storage.emplace_back(path_utf.c_str(), path_utf.size());
+        }
+
+        std::vector<tv_world_pack_entry_t> c_entries(count);
+        for (size_t i = 0u; i < count; ++i) {
+            c_entries[i].pack_id = id_storage[i].c_str();
+            c_entries[i].basemap_pmtiles_path = path_storage[i].c_str();
+            c_entries[i].min_lon = bboxes[i * 4u + 0u];
+            c_entries[i].min_lat = bboxes[i * 4u + 1u];
+            c_entries[i].max_lon = bboxes[i * 4u + 2u];
+            c_entries[i].max_lat = bboxes[i * 4u + 3u];
+            c_entries[i].priority_rank = static_cast<uint32_t>(prios[i]);
+            c_entries[i].is_clipped_poly = (raw_flags[i * 2u + 0u] != 0) ? 1u : 0u;
+            c_entries[i].is_world_base = (raw_flags[i * 2u + 1u] != 0) ? 1u : 0u;
+            c_entries[i].reserved[0] = 0u;
+            c_entries[i].reserved[1] = 0u;
+        }
+
+        auto entry = world_router_registry().get(handle);
+        if (!entry) {
+            return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        }
+
+        uint64_t new_gen = 0u;
+        tv_world_tile_status_t st = TV_WORLD_TILE_ERR_INVALID_ARG;
+        {
+            std::shared_lock<std::shared_mutex> lock(entry->op_mu);
+            if (entry->raw != nullptr) {
+                st = tv_world_tile_router_set_packs(
+                    entry->raw,
+                    c_entries.empty() ? nullptr : c_entries.data(),
+                    c_entries.size(),
+                    &new_gen
+                );
+            }
+        }
+
+        const jlong gen_val = static_cast<jlong>(new_gen);
+        env->SetLongArrayRegion(out_generation, 0, 1, &gen_val);
+        if (env->ExceptionCheck()) {
+            return static_cast<jint>(TV_WORLD_TILE_ERR_INVALID_ARG);
+        }
+        return static_cast<jint>(st);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "World router pack table allocation failed");
+        return static_cast<jint>(TV_WORLD_TILE_ERR_OOM);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "World router setPacks failure");
+        return static_cast<jint>(TV_WORLD_TILE_ERR_CORRUPT);
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGetTile(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jint z,
+    jint x,
+    jint y,
+    jlongArray out_meta
+) {
+    try {
+        constexpr jsize kMetaLen = 5;
+        if (env == nullptr || out_meta == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "World router outMeta must not be null");
+            return nullptr;
+        }
+        const jsize meta_len = env->GetArrayLength(out_meta);
+        if (env->ExceptionCheck()) return nullptr;
+        if (meta_len < kMetaLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "World router outMeta length must be >= 5");
+            return nullptr;
+        }
+
+        jlong meta[kMetaLen] = {static_cast<jlong>(TV_WORLD_TILE_ERR_INVALID_ARG), 0, 0, 0, 0};
+        if (z < 0 || z > static_cast<jint>(TV_WORLD_TILE_MAX_ZOOM) || x < 0 || y < 0) {
+            env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+            return nullptr;
+        }
+        const uint64_t limit = 1ull << static_cast<unsigned>(z);
+        if (static_cast<uint64_t>(x) >= limit || static_cast<uint64_t>(y) >= limit) {
+            env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+            return nullptr;
+        }
+
+        auto entry = world_router_registry().get(handle);
+        if (!entry) {
+            env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+            return nullptr;
+        }
+
+        ScopedWorldTileResult scoped_res;
+        tv_world_tile_status_t st = TV_WORLD_TILE_ERR_INVALID_ARG;
+        {
+            std::shared_lock<std::shared_mutex> lock(entry->op_mu);
+            if (entry->raw != nullptr) {
+                st = tv_world_tile_router_get_tile(
+                    entry->raw,
+                    static_cast<uint8_t>(z),
+                    static_cast<uint32_t>(x),
+                    static_cast<uint32_t>(y),
+                    &scoped_res.value
+                );
+            }
+        }
+
+        meta[0] = static_cast<jlong>(st);
+        meta[1] = static_cast<jlong>(scoped_res.value.generation);
+        meta[2] = static_cast<jlong>(scoped_res.value.is_gzipped);
+        meta[3] = static_cast<jlong>(scoped_res.value.was_merged);
+        meta[4] = static_cast<jlong>(scoped_res.value.source_pack_count);
+        env->SetLongArrayRegion(out_meta, 0, kMetaLen, meta);
+        if (env->ExceptionCheck() || st != TV_WORLD_TILE_OK) {
+            return nullptr;
+        }
+
+        if (scoped_res.value.len > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+            throw_java_exception(env, "java/lang/IllegalStateException", "World tile byte size exceeds jsize");
+            return nullptr;
+        }
+        const auto byte_len = static_cast<jsize>(scoped_res.value.len);
+        jbyteArray out = env->NewByteArray(byte_len);
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (byte_len > 0 && scoped_res.value.data != nullptr) {
+            env->SetByteArrayRegion(
+                out,
+                0,
+                byte_len,
+                reinterpret_cast<const jbyte*>(scoped_res.value.data)
+            );
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "World tile allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "World router getTile failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterGeneration(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong handle
+) {
+    try {
+        auto entry = world_router_registry().get(handle);
+        if (!entry) return 0;
+        std::shared_lock<std::shared_mutex> lock(entry->op_mu);
+        return (entry->raw != nullptr) ? static_cast<jlong>(tv_world_tile_router_generation(entry->raw)) : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterOpenFdCount(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong handle
+) {
+    try {
+        auto entry = world_router_registry().get(handle);
+        if (!entry) return 0;
+        std::shared_lock<std::shared_mutex> lock(entry->op_mu);
+        return (entry->raw != nullptr) ? static_cast<jint>(tv_world_tile_router_open_fd_count(entry->raw)) : 0;
+    } catch (...) {
+        return 0;
     }
 }
 

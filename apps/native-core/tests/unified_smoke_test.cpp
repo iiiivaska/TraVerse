@@ -1,6 +1,7 @@
 #include "tv_fog_core.h"
 #include "tv_rec_core.h"
 #include "tv_route_core.h"
+#include "tv_world_tile_router.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,19 @@ int main() {
     if (tv_fog_abi_version() != TV_FOG_CORE_ABI_VERSION) {
         std::fprintf(stderr, "FAIL: tv_fog_abi_version mismatch\n");
         return EXIT_FAILURE;
+    }
+    if (tv_world_tile_router_abi_version() != TV_WORLD_TILE_ROUTER_ABI_VERSION) {
+        std::fprintf(stderr, "FAIL: tv_world_tile_router_abi_version mismatch\n");
+        return EXIT_FAILURE;
+    }
+    {
+        tv_world_tile_router_t* wr = tv_world_tile_router_create(0u);
+        if (wr == nullptr || tv_world_tile_router_max_open_files(wr) != TV_WORLD_TILE_ROUTER_DEFAULT_MAX_OPEN_FILES) {
+            std::fprintf(stderr, "FAIL: tv_world_tile_router_create failed\n");
+            tv_world_tile_router_destroy(wr);
+            return EXIT_FAILURE;
+        }
+        tv_world_tile_router_destroy(wr);
     }
     if (tv_rec_h3_pin_major() != tv_fog_h3_pin_major() || tv_rec_h3_pin_major() != 4u) {
         std::fprintf(stderr, "FAIL: H3 pin parity mismatch\n");

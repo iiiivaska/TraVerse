@@ -1,5 +1,7 @@
 package com.traverse.adapters.nativebridge
 
+import com.traverse.adapters.observability.createPlatformLock
+import com.traverse.adapters.observability.withLock
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.quest.BikeValhallaProfile
 
@@ -906,4 +908,201 @@ interface NativeFogUnionBridge {
         insetUpperM: Double = 96.0,
     ): NativeAmphitheaterGeoJsonPayload =
         NativeAmphitheaterGeoJsonPayload(status = TvFogStatus.ERR_INVALID_ARG)
+}
+
+enum class TvWorldTileStatus(val code: Int) {
+    OK(0),
+    NOT_FOUND(1),
+    ERR_INVALID_ARG(2),
+    ERR_IO(3),
+    ERR_CORRUPT(4),
+    ERR_OOM(5),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvWorldTileStatus =
+            entries.firstOrNull { it.code == code } ?: ERR_INVALID_ARG
+    }
+}
+
+data class NativeWorldPackEntry(
+    val packId: String,
+    val basemapPmtilesPath: String,
+    val minLon: Double,
+    val minLat: Double,
+    val maxLon: Double,
+    val maxLat: Double,
+    val priorityRank: Int = 0,
+    val isClippedPoly: Boolean = false,
+    val isWorldBase: Boolean = false,
+) {
+    // INVARIANT: ADR-006 §5.2 — redact file paths and geographic bboxes from logs.
+    override fun toString(): String =
+        "NativeWorldPackEntry(packId=$packId, priority=$priorityRank, clipped=$isClippedPoly, worldBase=$isWorldBase)"
+}
+
+data class NativeWorldSetPacksResult(
+    val status: TvWorldTileStatus,
+    val generation: Long = 0L,
+)
+
+data class NativeWorldTileResult(
+    val status: TvWorldTileStatus,
+    val bytes: ByteArray? = null,
+    val generation: Long = 0L,
+    val isGzipped: Boolean = false,
+    val wasMerged: Boolean = false,
+    val sourcePackCount: Int = 0,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is NativeWorldTileResult &&
+                status == other.status &&
+                ((bytes == null && other.bytes == null) || (bytes != null && other.bytes != null && bytes.contentEquals(other.bytes))) &&
+                generation == other.generation &&
+                isGzipped == other.isGzipped &&
+                wasMerged == other.wasMerged &&
+                sourcePackCount == other.sourcePackCount
+            )
+
+    override fun hashCode(): Int {
+        var result = status.hashCode()
+        result = 31 * result + (bytes?.contentHashCode() ?: 0)
+        result = 31 * result + generation.hashCode()
+        result = 31 * result + isGzipped.hashCode()
+        result = 31 * result + wasMerged.hashCode()
+        result = 31 * result + sourcePackCount
+        return result
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never dump raw tile payloads into logs.
+    override fun toString(): String =
+        "NativeWorldTileResult(status=$status, len=${bytes?.size ?: 0}, gen=$generation, gzip=$isGzipped, merged=$wasMerged, packs=$sourcePackCount)"
+}
+
+interface NativeWorldTileRouterBridge {
+    fun create(maxOpenFiles: Int = DEFAULT_MAX_OPEN_FILES): Long
+
+    fun destroy(handle: Long)
+
+    fun setPacks(handle: Long, packs: List<NativeWorldPackEntry>): NativeWorldSetPacksResult
+
+    fun getTile(handle: Long, z: Int, x: Int, y: Int): NativeWorldTileResult
+
+    fun generation(handle: Long): Long
+
+    fun openFdCount(handle: Long): Int
+
+    companion object {
+        const val DEFAULT_MAX_OPEN_FILES: Int = 16
+        const val MIN_OPEN_FILES: Int = 4
+        const val MAX_OPEN_FILES: Int = 32
+        const val MAX_PACK_COUNT: Int = 256
+        const val MAX_ZOOM: Int = 22
+    }
+}
+
+class NativeWorldTileRouter(
+    private val bridge: NativeWorldTileRouterBridge,
+    maxOpenFiles: Int = NativeWorldTileRouterBridge.DEFAULT_MAX_OPEN_FILES,
+) : AutoCloseable {
+    private val lock = createPlatformLock()
+    private var handle: Long
+
+    init {
+        require(maxOpenFiles >= 0) { "maxOpenFiles must be non-negative" }
+        val clamped = if (maxOpenFiles == 0) {
+            NativeWorldTileRouterBridge.DEFAULT_MAX_OPEN_FILES
+        } else {
+            maxOpenFiles.coerceIn(
+                NativeWorldTileRouterBridge.MIN_OPEN_FILES,
+                NativeWorldTileRouterBridge.MAX_OPEN_FILES,
+            )
+        }
+        val created = bridge.create(clamped)
+        check(created > 0L) { "Failed to create native world tile router handle" }
+        handle = created
+    }
+
+    val isClosed: Boolean
+        get() = lock.withLock { handle <= 0L }
+
+    fun generation(): Long {
+        val h = lock.withLock { handle }
+        return if (h > 0L) bridge.generation(h) else 0L
+    }
+
+    fun openFdCount(): Int {
+        val h = lock.withLock { handle }
+        return if (h > 0L) bridge.openFdCount(h) else 0
+    }
+
+    fun setPacks(packs: List<NativeWorldPackEntry>): NativeWorldSetPacksResult {
+        val h = lock.withLock { handle }
+        if (h <= 0L) return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+        if (packs.size > NativeWorldTileRouterBridge.MAX_PACK_COUNT) {
+            return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+        }
+        val seenIds = HashSet<String>(packs.size)
+        for (p in packs) {
+            if (p.packId.isBlank() || p.packId.length > 128 || !seenIds.add(p.packId)) {
+                return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+            }
+            if (!isSafePath(p.basemapPmtilesPath) || !isValidBBox(p)) {
+                return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+            }
+            if (p.priorityRank < 0) {
+                return NativeWorldSetPacksResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+            }
+        }
+        return bridge.setPacks(h, packs)
+    }
+
+    fun getTile(z: Int, x: Int, y: Int): NativeWorldTileResult {
+        val h = lock.withLock { handle }
+        if (h <= 0L) return NativeWorldTileResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+        if (z !in 0..NativeWorldTileRouterBridge.MAX_ZOOM || x < 0 || y < 0) {
+            return NativeWorldTileResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+        }
+        val limit = 1L shl z
+        if (x.toLong() >= limit || y.toLong() >= limit) {
+            return NativeWorldTileResult(status = TvWorldTileStatus.ERR_INVALID_ARG)
+        }
+        return bridge.getTile(h, z, x, y)
+    }
+
+    override fun close() {
+        val toDestroy = lock.withLock {
+            val h = handle
+            handle = 0L
+            h
+        }
+        if (toDestroy > 0L) {
+            bridge.destroy(toDestroy)
+        }
+    }
+
+    private fun isValidBBox(p: NativeWorldPackEntry): Boolean =
+        p.minLon.isFinite() && p.minLat.isFinite() &&
+            p.maxLon.isFinite() && p.maxLat.isFinite() &&
+            p.minLon >= -180.0 && p.maxLon <= 180.0 &&
+            p.minLat >= -90.0 && p.maxLat <= 90.0 &&
+            p.minLon < p.maxLon && p.minLat < p.maxLat
+
+    private fun isSafePath(path: String): Boolean {
+        if (path.isBlank() || path.length > 4096) return false
+        var segStart = 0
+        for (i in 0..path.length) {
+            val ch = if (i < path.length) path[i] else '\u0000'
+            if (ch == '/' || ch == '\\' || ch == '\u0000') {
+                if (i - segStart == 2 && path[segStart] == '.' && path[segStart + 1] == '.') {
+                    return false
+                }
+                segStart = i + 1
+            } else if (ch.code < 0x20) {
+                return false
+            }
+        }
+        return true
+    }
 }
