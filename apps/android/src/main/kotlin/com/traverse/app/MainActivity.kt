@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
         requestedDebugGarageHistorySheet = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_HISTORY_SHEET, false)
         requestedDebugGarageTriggerUndo = intent.getBooleanExtra(EXTRA_DEBUG_GARAGE_TRIGGER_UNDO, false)
         requestedDebugTimeLapseExportMp4 = intent.getBooleanExtra(EXTRA_DEBUG_TIMELAPSE_EXPORT_MP4, false)
-        requestedDebugProOverride = intent.getBooleanExtra(EXTRA_DEBUG_PRO_OVERRIDE, false)
+        requestedDebugProOverride = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEBUG_PRO_OVERRIDE, false)
         val camLat = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LAT, Double.NaN)
         val camLon = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LON, Double.NaN)
         val camZoom = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_ZOOM, Double.NaN)

@@ -92,7 +92,7 @@ class DesignV11Pr1Test {
             val routing = RegionPackRouting(
                 packDirectoryProvider = { activePack },
                 cache = cacheDir,
-                adapter = adapter,
+                adapter = NativeRoutingActor(adapter),
                 assembler = { _, epoch, _ ->
                     events += "assemble:$epoch"
                     if (failAssembly) null

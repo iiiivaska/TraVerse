@@ -2609,7 +2609,7 @@ internal fun TraVerseLiveMapLibreHost(
             graph.foregroundRouting.whileInUse {
                 if (host.preview && previewLine == null) {
                     previewLine = withContext(Dispatchers.IO) {
-                        graph.routingAdapter.computeRoute(moscowQuestWaypoints)?.let {
+                        graph.regionPackRouting.computeRoute(moscowQuestWaypoints)?.let {
                             LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
                         }
                     }

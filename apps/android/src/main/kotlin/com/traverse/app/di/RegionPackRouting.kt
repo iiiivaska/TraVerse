@@ -3,6 +3,13 @@ package com.traverse.app.di
 import com.traverse.adapters.nativebridge.NativeLoaderConfig
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.Route
+import com.traverse.domain.ports.ComputedRouteCandidates
+import com.traverse.domain.ports.RoutingEnginePort
+import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.RoutingPreferences
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -23,15 +30,29 @@ internal data class InstalledRoutingPackCandidate(
     override fun toString(): String = "InstalledRoutingPackCandidate(<redacted>)"
 }
 
+internal interface RoutingActor : RoutingEnginePort {
+    suspend fun open(path: String): Boolean
+    suspend fun close()
+    suspend fun isOpen(): Boolean
+}
+
+internal class NativeRoutingActor(
+    private val adapter: NativeRoutingAdapter,
+) : RoutingActor, RoutingEnginePort by adapter {
+    override suspend fun open(path: String) = adapter.open(path)
+    override suspend fun close() = adapter.close()
+    override suspend fun isOpen() = adapter.isOpen()
+}
+
 internal class RegionPackRouting(
     private val packDirectoryProvider: () -> File,
     private val cache: File,
-    private val adapter: NativeRoutingAdapter,
+    private val adapter: RoutingActor,
     private val assembler: ((archivePath: String, epoch: String, outputDir: String) -> String?)? = null,
     private val regionPacksRootProvider: (() -> File?)? = null,
     private val multiAssembler: ((archivePaths: List<String>, epochs: List<String>, outputDir: String) -> String?)? = null,
     private val catalogProvider: () -> RegionPackCatalog? = { null },
-) {
+) : RoutingEnginePort {
     private val mutex = Mutex()
     private var preparedSelectionKey: String? = null
     private var preparedPath: String? = null
@@ -46,20 +67,38 @@ internal class RegionPackRouting(
 
     suspend fun open(): Boolean = openForWaypoints(emptyList())
 
-    suspend fun hasInstalledRoutingPacksOnDisk(): Boolean =
-        discoverInstalledCandidates().isNotEmpty()
+    suspend fun close() = mutex.withLock { adapter.close() }
 
-    suspend fun openForWaypoints(waypoints: List<GeoCoordinate>): Boolean = mutex.withLock {
-        val candidates = discoverInstalledCandidates()
-        if (candidates.isEmpty()) {
-            // Keep pre-opened in-memory test adapters open when no disk packs exist.
-            if (preparedSelectionKey != null && adapter.isOpen()) {
-                adapter.close()
-            }
-            preparedSelectionKey = null
-            preparedPath = null
-            return@withLock false
+    override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? =
+        withGraph(waypoints) { adapter.computeRoute(waypoints) }
+
+    override suspend fun computeRouteForProfile(waypoints: List<GeoCoordinate>, profile: BikeValhallaProfile): Route? =
+        withGraph(waypoints) { adapter.computeRouteForProfile(waypoints, profile) }
+
+    override suspend fun computeRouteWithPreferences(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        preferences: RoutingPreferences,
+        maxAlternates: Int,
+    ): ComputedRouteCandidates? = withGraph(waypoints) {
+        adapter.computeRouteWithPreferences(waypoints, profile, preferences, maxAlternates)
+    }
+
+    private suspend fun <T> withGraph(waypoints: List<GeoCoordinate>, compute: suspend () -> T?): T? =
+        mutex.withLock {
+            currentCoroutineContext().ensureActive()
+            if (!mountLocked(waypoints)) return@withLock null
+            currentCoroutineContext().ensureActive()
+            compute()
         }
+
+    suspend fun openForWaypoints(waypoints: List<GeoCoordinate>): Boolean =
+        mutex.withLock { mountLocked(waypoints) }
+
+    private suspend fun mountLocked(waypoints: List<GeoCoordinate>): Boolean {
+        val candidates = discoverInstalledCandidates()
+        // Tests can supply a pre-opened actor without any disk-backed graph.
+        if (candidates.isEmpty() && preparedSelectionKey == null) return adapter.isOpen()
 
         val preferredId = packDirectoryProvider().name
         val selected = selectCoveringPacks(
@@ -73,18 +112,18 @@ internal class RegionPackRouting(
             }
             preparedSelectionKey = null
             preparedPath = null
-            return@withLock false
+            return false
         }
 
         val selectionKey = selected.joinToString(separator = "|") { item ->
             "${item.packId}:${item.canonicalTarFile.path}:${item.manifestText.hashCode()}:${item.canonicalTarFile.length()}"
         }
         if (preparedSelectionKey == selectionKey && adapter.isOpen()) {
-            return@withLock true
+            return true
         }
         val cached = preparedPath
         if (preparedSelectionKey == selectionKey && cached != null && File(cached).isFile && adapter.open(cached)) {
-            return@withLock true
+            return true
         }
 
         // INVARIANT: close previous 16 MiB Valhalla actor BEFORE assembling/opening new tar so <= 1 actor lives in RAM.
@@ -95,7 +134,7 @@ internal class RegionPackRouting(
         preparedPath = null
 
         val output = File(cache, "routing")
-        if (!output.isDirectory && !output.mkdirs()) return@withLock false
+        if (!output.isDirectory && !output.mkdirs()) return false
 
         val combined = if (selected.size == 1) {
             val single = selected[0]
@@ -126,12 +165,12 @@ internal class RegionPackRouting(
                     assemblePacks(paths.toTypedArray(), epochs.toTypedArray(), output.path)
                 }
             }
-        } ?: return@withLock false
+        } ?: return false
 
-        if (!adapter.open(combined)) return@withLock false
+        if (!adapter.open(combined)) return false
         preparedSelectionKey = selectionKey
         preparedPath = combined
-        true
+        return true
     }
 
     private fun discoverInstalledCandidates(): List<InstalledRoutingPackCandidate> {
@@ -236,7 +275,7 @@ internal class RegionPackRouting(
             preferredPackId: String? = null,
         ): List<InstalledRoutingPackCandidate> {
             if (candidates.isEmpty()) return emptyList()
-            if (candidates.size == 1) return candidates
+            if (candidates.size == 1 && candidates.first().bbox == null) return candidates
 
             val validWaypoints = waypoints.filter {
                 it.latDeg.isFinite() && it.lonDeg.isFinite() &&
@@ -273,36 +312,97 @@ internal class RegionPackRouting(
                 maxLat = maxLat,
             )
 
-            val intersecting = candidates.filter { cand ->
-                val box = cand.bbox
-                box == null || WorldTileRouterCoordinator.bboxesIntersect(box, corridor)
-            }
-            val pool = intersecting.ifEmpty { candidates }
-            val nonNested = pool.filter { cand ->
-                val box = cand.bbox ?: return@filter true
-                pool.none { other ->
-                    val otherBox = other.bbox
-                    other.packId != cand.packId &&
-                        other.graphEpochId == cand.graphEpochId &&
-                        otherBox != null &&
-                        otherBox.areaDegreesSq > box.areaDegreesSq &&
-                        WorldTileRouterCoordinator.bboxContains(otherBox, box)
-                }
-            }.ifEmpty { pool }
+            val known = candidates.filter { it.bbox != null }
+            val nearby = known.filter { WorldTileRouterCoordinator.bboxesIntersect(requireNotNull(it.bbox), corridor) }
+            selectConnectedEpoch(nearby, validWaypoints)?.let { return it }
+            if (nearby.size == known.size) return emptyList()
+            return selectConnectedEpoch(known, validWaypoints).orEmpty()
+        }
 
-            val bestEpochGroup = nonNested
-                .groupBy { it.graphEpochId }
-                .values
-                .maxWithOrNull(
-                    compareBy<List<InstalledRoutingPackCandidate>> { group ->
-                        validWaypoints.count { wp -> group.any { it.bbox?.contains(wp) == true } }
-                    }.thenBy { it.size },
+        private fun selectConnectedEpoch(
+            candidates: List<InstalledRoutingPackCandidate>,
+            waypoints: List<GeoCoordinate>,
+        ): List<InstalledRoutingPackCandidate>? {
+            val groups = candidates.groupBy { it.graphEpochId }.values
+                .sortedWith(
+                    compareByDescending<List<InstalledRoutingPackCandidate>> { it.size }
+                        .thenBy { it.first().graphEpochId },
                 )
-                .orEmpty()
+            for (group in groups) {
+                val packs = group.filter { candidate ->
+                    val box = requireNotNull(candidate.bbox)
+                    group.none { other ->
+                        val outer = requireNotNull(other.bbox)
+                        outer.areaDegreesSq > box.areaDegreesSq && WorldTileRouterCoordinator.bboxContains(outer, box)
+                    }
+                }.sortedBy { it.packId }
+                val boxes = packs.map { requireNotNull(it.bbox) }
+                val targets = waypoints.map { point -> boxes.indices.filter { boxes[it].contains(point) } }.distinct()
+                if (targets.any { it.isEmpty() }) continue
+                val neighbors = boxes.mapIndexed { i, box ->
+                    boxes.indices.filter { j ->
+                        val other = boxes[j]
+                        i != j && box.minLon <= other.maxLon && box.maxLon >= other.minLon &&
+                            box.minLat <= other.maxLat && box.maxLat >= other.minLat
+                    }
+                }
+                if (packs.size <= MAX_MULTI_PACK_ASSEMBLY && distancesTo(listOf(0), neighbors).all { it < packs.size }) {
+                    return packs
+                }
+                val distances = targets.map { distancesTo(it, neighbors) }
+                val starts = targets.minBy { it.size }
+                for (start in starts) {
+                    val connected = connect(listOf(start), neighbors, distances) ?: continue
+                    return connected.sorted().map { packs[it] }
+                }
+            }
+            return null
+        }
 
-            return bestEpochGroup
-                .sortedBy { it.packId }
-                .take(MAX_MULTI_PACK_ASSEMBLY)
+        private fun distancesTo(target: List<Int>, neighbors: List<List<Int>>): IntArray {
+            val distance = IntArray(neighbors.size) { Int.MAX_VALUE }
+            val queue = ArrayDeque(target)
+            for (i in target) distance[i] = 0
+            while (queue.isNotEmpty()) {
+                val i = queue.removeFirst()
+                for (j in neighbors[i]) {
+                    if (distance[j] != Int.MAX_VALUE) continue
+                    distance[j] = distance[i] + 1
+                    queue.addLast(j)
+                }
+            }
+            return distance
+        }
+
+        private fun connect(
+            chosen: List<Int>,
+            neighbors: List<List<Int>>,
+            distances: List<IntArray>,
+        ): List<Int>? {
+            val remaining = MAX_MULTI_PACK_ASSEMBLY - chosen.size
+            val uncovered = distances.filter { d -> chosen.none { d[it] == 0 } }
+            if (uncovered.isEmpty()) return chosen
+            if (uncovered.any { d -> chosen.minOf { d[it] } > remaining }) return null
+
+            // Any feasible set contains a chordless path from the chosen packs to the next waypoint.
+            val target = uncovered.first()
+            fun extend(path: List<Int>): List<Int>? {
+                val frontier = if (path.isEmpty()) chosen.flatMap { neighbors[it] }.distinct() else neighbors[path.last()]
+                val candidates = frontier.filter { next ->
+                    next !in chosen && next !in path && target[next] < remaining - path.size &&
+                        (path.isEmpty() || neighbors[next].none { it in chosen || (it in path && it != path.last()) })
+                }
+                for (next in candidates.sortedBy { target[it] }) {
+                    val result = if (target[next] == 0) {
+                        connect(chosen + path + next, neighbors, uncovered)
+                    } else {
+                        extend(path + next)
+                    }
+                    if (result != null) return result
+                }
+                return null
+            }
+            return extend(emptyList())
         }
     }
 }

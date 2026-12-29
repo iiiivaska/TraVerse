@@ -6,9 +6,11 @@ import com.traverse.adapters.nativebridge.NativeWorldSetPacksResult
 import com.traverse.adapters.nativebridge.NativeWorldTileResult
 import com.traverse.adapters.nativebridge.NativeWorldTileRouterBridge
 import com.traverse.adapters.nativebridge.TvWorldTileStatus
+import com.traverse.app.BuildConfig
 import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.flows.deduplicateGazetteerResults
+import com.traverse.app.ui.loadRegionPacks
 import com.traverse.app.ui.model.InlineRegionDownloadOfferPolicy
 import com.traverse.app.ui.model.ManualRoutePackChangePolicy
 import com.traverse.app.ui.model.TraVerseUiProjector
@@ -18,6 +20,7 @@ import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.AccessState
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.PersistedEntitlementState
+import com.traverse.domain.entitlements.PlanType
 import com.traverse.domain.entitlements.QuotaState
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
@@ -823,6 +826,70 @@ class WorldMultiPackAndroidPr4Test {
         assertEquals("ru-mow-moscow", effect.packId)
         assertNotNull(effect.bbox)
         assertFalse(ManualRoutePackChangePolicy.shouldClearManualRoute(effect))
+    }
+
+    @Test
+    fun recreatedPackManagerReconcilesExpiryRevocationAndOfflineGraceWithoutPromotingPro() = runTest {
+        val storage = FakePackStorage()
+        val start = 1_700_000_000_000L
+        var now = start
+        val vm = RegionPackManagerViewModel(
+            storagePort = storage,
+            transferPort = object : RegionPackTransferPort {
+                override suspend fun loadCatalog() = emptyList<RegionPackCatalogDescriptor>()
+                override suspend fun downloadPack(packId: String, onProgress: (Double) -> Unit) =
+                    RegionPackDownloadOutcome.Cancelled
+                override suspend fun deletePackFiles(packId: String) = true
+            },
+            entitlementEngine = EntitlementEngine(Clock { now }),
+            redactor = object : RedactorPort {
+                override fun redactMessage(raw: String) = raw
+                override fun redactAttributes(attributes: Map<String, String>) = attributes
+            },
+            scope = this,
+        )
+        val annual = PersistedEntitlementState(
+            planType = PlanType.PRO_ANNUAL,
+            paidThroughEpochMs = start + 365 * EntitlementEngine.DAY_MS,
+            lastVerifiedOnlineEpochMs = start,
+            maxSeenWallClockMs = start,
+        )
+        suspend fun recreateWhilePro(state: PersistedEntitlementState) {
+            storage.saveEntitlementState(state)
+            repeat(2) {
+                vm.loadRegionPacks(null, debugProOverride = false)
+                advanceUntilIdle()
+                assertTrue(vm.uiState.value.isProUnlocked)
+            }
+        }
+        fun refresh() {
+            vm.onIntent(RegionPackManagerIntent.RefreshCatalog(emptyList()))
+            advanceUntilIdle()
+        }
+
+        recreateWhilePro(annual)
+        storage.saveEntitlementState(PersistedEntitlementState())
+        refresh()
+        assertFalse(vm.uiState.value.isProUnlocked, "Revoked subscription")
+
+        recreateWhilePro(annual.copy(paidThroughEpochMs = start + EntitlementEngine.DAY_MS))
+        now += 14 * EntitlementEngine.DAY_MS
+        refresh()
+        assertTrue(vm.uiState.value.isProUnlocked)
+        now++
+        refresh()
+        assertFalse(vm.uiState.value.isProUnlocked, "Offline grace elapsed")
+
+        recreateWhilePro(annual)
+        now = annual.paidThroughEpochMs!! + 1
+        refresh()
+        assertFalse(vm.uiState.value.isProUnlocked, "Paid period elapsed")
+        vm.loadRegionPacks(null, debugProOverride = true)
+        advanceUntilIdle()
+        assertEquals(BuildConfig.DEBUG, vm.uiState.value.isProUnlocked)
+        vm.loadRegionPacks(null, debugProOverride = false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isProUnlocked)
     }
 
     private class FakePackStorage : StoragePort {

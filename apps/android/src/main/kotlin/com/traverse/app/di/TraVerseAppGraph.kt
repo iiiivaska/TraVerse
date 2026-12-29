@@ -76,13 +76,9 @@ import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
-import com.traverse.domain.ports.ComputedRouteCandidates
 import com.traverse.domain.ports.RecordingPort
-import com.traverse.domain.ports.RoutingEnginePort
-import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
-import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.search.PackGazetteerSource
 import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.presentation.atlas.AtlasGazetteerPort
@@ -240,6 +236,7 @@ class TraVerseAppGraph private constructor(
     val recordingAdapter: NativeRecordingAdapter,
     val circleClipperAdapter: NativeCircleClipperAdapter,
     val routingAdapter: NativeRoutingAdapter,
+    internal val regionPackRouting: RegionPackRouting,
     val fogPrepAdapter: NativeFogPrepAdapter,
     val entitlementAdapter: RevenueCatEntitlementAdapter,
     val billingClient: AndroidRevenueCatClient?,
@@ -413,14 +410,7 @@ class TraVerseAppGraph private constructor(
     val worldMountedPacks: StateFlow<WorldMountedPacksSnapshot>
         get() = worldTileRouterCoordinator.state
 
-    private val regionPackRouting = RegionPackRouting(
-        packDirectoryProvider = { regionPackDirectory },
-        cache = storagePaths.cacheDbFile.absoluteFile.parentFile?.let { it.parentFile ?: it } ?: storagePaths.cacheDbFile.absoluteFile,
-        adapter = routingAdapter,
-        regionPacksRootProvider = { regionPacksRoot },
-        catalogProvider = { regionPackInstallCoordinator.catalog.value },
-    )
-    internal val foregroundRouting = ForegroundRoutingSession(regionPackRouting::open, routingAdapter::close)
+    internal val foregroundRouting = ForegroundRoutingSession(regionPackRouting::open, regionPackRouting::close)
 
     suspend fun ensureRoutingOpenForPack(): Boolean = regionPackRouting.open()
 
@@ -455,7 +445,7 @@ class TraVerseAppGraph private constructor(
         activeRideHudUiEffectsChannel.close()
         runBlocking {
             recordingAdapter.closeAllActiveSessions()
-            routingAdapter.close()
+            regionPackRouting.close()
             fogPrepAdapter.close()
         }
         worldTileRouterCoordinator.close()
@@ -977,44 +967,21 @@ class TraVerseAppGraph private constructor(
                 onDiagnostic = diagnosticHook,
                 bindGlobalCallFactory = androidContext != null || nativeBridges.worldTileRouter != null,
             )
-            val autoMountingRoutingPort = object : RoutingEnginePort {
-                private suspend fun ensureMountedFor(waypoints: List<GeoCoordinate>) {
-                    val g = graphRef.get() ?: return
-                    if (g.regionPackRouting.hasInstalledRoutingPacksOnDisk()) {
-                        runCatching { g.ensureRoutingOpenForWaypoints(waypoints) }
-                    }
-                }
-
-                override suspend fun computeRoute(waypoints: List<GeoCoordinate>): com.traverse.domain.model.Route? {
-                    ensureMountedFor(waypoints)
-                    return routingAdapter.computeRoute(waypoints)
-                }
-
-                override suspend fun computeRouteForProfile(
-                    waypoints: List<GeoCoordinate>,
-                    profile: BikeValhallaProfile,
-                ): com.traverse.domain.model.Route? {
-                    ensureMountedFor(waypoints)
-                    return routingAdapter.computeRouteForProfile(waypoints, profile)
-                }
-
-                override suspend fun computeRouteWithPreferences(
-                    waypoints: List<GeoCoordinate>,
-                    profile: BikeValhallaProfile,
-                    preferences: RoutingPreferences,
-                    maxAlternates: Int,
-                ): ComputedRouteCandidates? {
-                    ensureMountedFor(waypoints)
-                    return routingAdapter.computeRouteWithPreferences(waypoints, profile, preferences, maxAlternates)
-                }
-            }
+            val cacheFile = storageHandle.paths.cacheDbFile.absoluteFile
+            val regionPackRouting = RegionPackRouting(
+                packDirectoryProvider = { File(regionPacksRoot, localPreferences.activeRegionPackId) },
+                cache = cacheFile.parentFile?.let { it.parentFile ?: it } ?: cacheFile,
+                adapter = NativeRoutingActor(routingAdapter),
+                regionPacksRootProvider = { regionPacksRoot },
+                catalogProvider = { installCoordinatorRef.get()?.catalog?.value },
+            )
             val neighborResolver = HexNeighborResolver { cell ->
                 runCatching { h3.gridDiskK1(cell) }.getOrDefault(emptyList())
             }
             val atlasMapViewModel = AtlasMapViewModel(
                 riderId = riderId,
                 storagePort = storageHandle.repository,
-                routingEngine = autoMountingRoutingPort,
+                routingEngine = regionPackRouting,
                 redactor = redactor,
                 scope = vmScope,
                 regionPackHexIndex = resolvedRegionPackHexIndex,
@@ -1099,7 +1066,7 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
                 startCellResolver = resolvedStart,
-                routingEngine = autoMountingRoutingPort,
+                routingEngine = regionPackRouting,
                 voiceLocale = defaultVoiceLocale(),
                 autoPauseEnabledByDefault = localPreferences.isAutoPauseEnabled,
                 elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
@@ -1362,7 +1329,7 @@ class TraVerseAppGraph private constructor(
 
                 override suspend fun activatePack(packId: String): Boolean {
                     // INVARIANT: close previous Valhalla tile reader before mounting newly activated pack.
-                    runCatching { routingAdapter.close() }
+                    regionPackRouting.close()
                     val activated = regionPackInstallCoordinator.activateInstalledPack(packId)
                     if (activated) {
                         atlasMapViewModel.onIntent(AtlasMapIntent.SelectRegionPack(packId))
@@ -1371,7 +1338,7 @@ class TraVerseAppGraph private constructor(
                 }
 
                 override suspend fun deletePackFiles(packId: String): Boolean {
-                    runCatching { routingAdapter.close() }
+                    regionPackRouting.close()
                     gazetteerSourceCache.remove(packId)
                     val deleted = regionPackDownloader.deletePackFiles(packId)
                     if (deleted) {
@@ -1497,6 +1464,7 @@ class TraVerseAppGraph private constructor(
                 recordingAdapter = recordingAdapter,
                 circleClipperAdapter = circleClipperAdapter,
                 routingAdapter = routingAdapter,
+                regionPackRouting = regionPackRouting,
                 fogPrepAdapter = fogPrepAdapter,
                 entitlementAdapter = entitlementAdapter,
                 billingClient = revenueCatClient as? AndroidRevenueCatClient,

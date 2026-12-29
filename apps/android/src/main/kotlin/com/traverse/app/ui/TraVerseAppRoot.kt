@@ -43,6 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.traverse.app.BuildConfig
 import com.traverse.app.di.AppThemeSelection
 import com.traverse.app.di.BikeWearOffsets
 import com.traverse.app.di.BillingStorefrontCatalog
@@ -155,6 +156,7 @@ import com.traverse.presentation.imports.BulkImportIntent
 import com.traverse.presentation.packs.RegionPackCatalogDescriptor
 import com.traverse.presentation.packs.RegionPackManagerEffect
 import com.traverse.presentation.packs.RegionPackManagerIntent
+import com.traverse.presentation.packs.RegionPackManagerViewModel
 import com.traverse.presentation.paywall.PaywallEffect
 import com.traverse.presentation.paywall.PaywallIntent
 import com.traverse.presentation.privacy.PrivacyZoneEffect
@@ -994,12 +996,7 @@ fun TraVerseAppRoot(
                 ),
             )
         } else if (navState.current == TraVerseDestination.MapHomeOffline) {
-            appGraph.regionPackManagerViewModel.onIntent(
-                RegionPackManagerIntent.Load(
-                    activePackId = activeId,
-                    devProUnlocked = debugProOverride || appGraph.regionPackManagerViewModel.uiState.value.isProUnlocked,
-                ),
-            )
+            appGraph.regionPackManagerViewModel.loadRegionPacks(activeId, debugProOverride)
         }
     }
 
@@ -1407,12 +1404,7 @@ fun TraVerseAppRoot(
         appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
         appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
-        appGraph.regionPackManagerViewModel.onIntent(
-            RegionPackManagerIntent.Load(
-                activePackId = appGraph.localPreferences.activeRegionPackId,
-                devProUnlocked = debugProOverride || appGraph.regionPackManagerViewModel.uiState.value.isProUnlocked,
-            ),
-        )
+        appGraph.regionPackManagerViewModel.loadRegionPacks(appGraph.localPreferences.activeRegionPackId, debugProOverride)
         try {
             withTimeoutOrNull(3_000L) { initialLoadSettled.await() }
         } finally {
@@ -3724,4 +3716,16 @@ fun TraVerseAppRoot(
             }
         }
     }
+}
+
+internal fun RegionPackManagerViewModel.loadRegionPacks(
+    activePackId: String?,
+    debugProOverride: Boolean,
+) {
+    onIntent(
+        RegionPackManagerIntent.Load(
+            activePackId = activePackId,
+            devProUnlocked = BuildConfig.DEBUG && debugProOverride,
+        ),
+    )
 }
