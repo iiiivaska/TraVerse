@@ -59,8 +59,8 @@ def _encode_optimized_webp(
     scene: bpy.types.Scene,
     png_path: str,
     webp_path: str,
-    quality: int = 76,
-    alpha_quality: int = 72,
+    quality: int = 72,
+    alpha_quality: int = 100,
     allow_blender_webp: bool = False,
 ) -> int:
     """Clean <3/255 alpha dust, 3-pass smooth soft shadow-catcher alpha ramp, and encode straight-alpha WebP."""
@@ -70,7 +70,7 @@ def _encode_optimized_webp(
     if not cwebp and not allow_blender_webp:
         raise RuntimeError(
             "cwebp not found in PATH. Install with 'brew install webp' to meet the <= 5.5 MiB Gate 3 "
-            "lossy-alpha WebP budget, or pass --allow-blender-webp explicitly."
+            "WebP budget, or pass --allow-blender-webp explicitly."
         )
 
     img = bpy.data.images.load(png_path)
@@ -82,13 +82,13 @@ def _encode_optimized_webp(
     tiny = a < (3.0 / 255.0)
     arr[tiny, :] = 0.0
     a[tiny] = 0.0
-    # 3-pass smooth + fine 80-level ramp on pure black Shadow Catcher (0 < a < 0.45) for banding-free <=5.5 MiB alpha
+    # Limit smoothing to near-black catcher pixels so dark spokes retain their coverage.
     is_shadow = (
         (a >= (3.0 / 255.0))
         & (a < 0.45)
-        & (arr[:, :, 0] < 0.03)
-        & (arr[:, :, 1] < 0.03)
-        & (arr[:, :, 2] < 0.03)
+        & (arr[:, :, 0] < 0.002)
+        & (arr[:, :, 1] < 0.002)
+        & (arr[:, :, 2] < 0.002)
     )
     if np.any(is_shadow):
         sm = a.copy()
@@ -99,7 +99,7 @@ def _encode_optimized_webp(
                 + pad[1:-1, :-2] + pad[1:-1, 1:-1] + pad[1:-1, 2:]
                 + pad[2:, :-2] + pad[2:, 1:-1] + pad[2:, 2:]
             ) / 9.0
-        a[is_shadow] = np.round(sm[is_shadow] * 80.0) / 80.0
+        a[is_shadow] = np.round(sm[is_shadow] * 64.0) / 64.0
         arr[is_shadow, :3] = 0.0
     a[a > (253.0 / 255.0)] = 1.0
     arr[:, :, 3] = a
@@ -119,11 +119,9 @@ def _encode_optimized_webp(
                     "-q",
                     str(quality),
                     "-m",
-                    "6",
+                    "5",
                     "-alpha_q",
                     str(alpha_quality),
-                    "-alpha_filter",
-                    "best",
                     clean_png,
                     "-o",
                     webp_path,
@@ -539,10 +537,10 @@ def render_poc_sheets(output_dir: str, samples: int = 128) -> dict:
             t_col = "#F4F7FB" if is_dark else "#111827"
             s_col = "#94A3B8" if is_dark else "#526071"
             sub_map = {
-                "gravel": "Flared 16° drop • 44mm tan-wall • 1×12 • Warm Matte Titanium #5C5F5A",
-                "road": "52mm aero carbon rims • 28mm slicks • 2× • Deep Satin Carbon #242B38",
-                "city": "Mid-step • Fenders + rack + LED lamp • Satin Silver #96A0AB + Cognac #865438",
-                "mtb": "66° trail • Kashima Bronze fork #C2985B • 2.35\" knobs • 180mm rotor • 1×12",
+                "gravel": "Flared 21° drop • 44mm tan-wall • 1×12 • Fjord Teal #08655F",
+                "road": "45mm aero carbon rims • 28mm slicks • 2× • Vermilion Pearl #BB201C",
+                "city": "Step-through • Fenders + rack + LED lamp • Celadon #619D92 + Cognac #744327",
+                "mtb": "66° trail • Kashima Bronze fork #BA8A42 • 2.35\" knobs • 180mm rotor • 1×12",
             }
             coords = [(40, 102), (1000, 102), (40, 686), (1000, 686)]
             panels = []
@@ -687,7 +685,7 @@ def render_poc_sheets(output_dir: str, samples: int = 128) -> dict:
                 "height": 1340,
                 "bg_color": "#0E131D",
                 "header_title": "Шоссе & МТБ — Детальный аудит геометрии (1600×960, 160 spp)",
-                "header_subtitle": "Проверка 128-сегм. SubD колёс (0 граней), 52мм аэро-ободов, 2× системы, Kashima-вилки, 180мм ротора и 1×12 кассеты",
+                "header_subtitle": "Проверка 128-сегм. SubD колёс (0 граней), 45мм аэро-ободов, 2× системы, Kashima-вилки, 180мм ротора и 1×12 кассеты",
                 "header_color": "#F8FAFC",
                 "header_sub_color": "#94A3B8",
                 "panels": [
@@ -699,8 +697,8 @@ def render_poc_sheets(output_dir: str, samples: int = 128) -> dict:
                         "h": 584,
                         "card_bg": "#FFFFFF",
                         "card_border": "#E2E8F0",
-                        "title": "Шоссе — Drive-Side (52mm Aero • 2× • STI • Dropped Stays)",
-                        "subtitle": "Deep Satin Carbon #242B38 • 28mm slicks • 24 tangential 2-cross spokes",
+                        "title": "Шоссе — Drive-Side (45mm Aero • 2× • STI • Dropped Stays)",
+                        "subtitle": "Vermilion Pearl #BB201C • 28mm slicks • 24 tangential 2-cross spokes",
                         "title_color": "#111827",
                         "subtitle_color": "#526071",
                     },
@@ -713,7 +711,7 @@ def render_poc_sheets(output_dir: str, samples: int = 128) -> dict:
                         "card_bg": "#FFFFFF",
                         "card_border": "#E2E8F0",
                         "title": "МТБ — Drive-Side (Kashima Bronze • 2.35\" Knobs • 1×12 52T)",
-                        "subtitle": "Tactical Slate-Olive #3C4A43 • 66° head angle • 780mm riser bar",
+                        "subtitle": "Solar Ochre #DE660D • 66° head angle • 780mm riser bar",
                         "title_color": "#111827",
                         "subtitle_color": "#526071",
                     },
@@ -759,7 +757,7 @@ def render_poc_sheets(output_dir: str, samples: int = 128) -> dict:
                 "card_bg": "#FFFFFF",
                 "card_border": "#E2E8F0",
                 "title": "Город — Alabaster Light (Крылья, Коньяк, Багажник, LED-фара)",
-                "subtitle": "Satin Silver #96A0AB • Cognac Leather #865438 • Mid-step urban frame • Chain guard",
+                "subtitle": "Celadon #619D92 • Cognac Leather #744327 • Step-through urban frame • Chain guard",
                 "title_color": "#111827",
                 "subtitle_color": "#526071",
             },
@@ -838,9 +836,9 @@ def render_poc_sheets(output_dir: str, samples: int = 128) -> dict:
 def build_all_turntables(
     output_dir: str,
     frame_count: int = 48,
-    samples: int = 128,
-    quality: int = 76,
-    alpha_quality: int = 72,
+    samples: int = 32,
+    quality: int = 72,
+    alpha_quality: int = 100,
     allow_blender_webp: bool = False,
 ) -> dict:
     """Render full 4x48 production 800x480 RGBA WebP turntables + manifest.json with 3D->2D anchors."""
@@ -849,7 +847,7 @@ def build_all_turntables(
     if not shutil.which("cwebp") and not allow_blender_webp:
         raise RuntimeError(
             "cwebp not found in PATH. Install with 'brew install webp' to meet the <= 5.5 MiB Gate 3 "
-            "lossy-alpha WebP budget, or pass --allow-blender-webp explicitly."
+            "WebP budget, or pass --allow-blender-webp explicitly."
         )
 
     os.makedirs(output_dir, exist_ok=True)
@@ -958,11 +956,23 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
     assert manifest["defaultHeroFrame"] == 44
 
     expected_zones = {"chain", "brakePads", "tires", "cassette", "forkService"}
+    assert set(manifest["profiles"]) == set(BIKE_PROFILES)
+    expected_files = {"manifest.json"} | {
+        os.path.join(prof, f"frame_{i:02d}.webp") for prof in BIKE_PROFILES for i in range(48)
+    }
+    actual_files = {
+        os.path.relpath(os.path.join(root, name), output_dir)
+        for root, _, files in os.walk(output_dir) for name in files
+    }
+    if actual_files != expected_files:
+        print(f"[FAIL] Unexpected or missing pack files: {actual_files ^ expected_files}")
+        return 1
     total_bytes = os.path.getsize(manifest_path)
     worst_margin = 1.0
     worst_desc = ""
     checked = 0
     total_anchors = 0
+    center_hits = 0
     visible_anchors = 0
     visible_hits = 0
 
@@ -973,6 +983,7 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
             anchors = p_entry["frames"][fi]
             assert set(anchors.keys()) == expected_zones, f"{prof} f{fi}: bad anchors {anchors.keys()}"
             for zk, za in anchors.items():
+                assert set(za) == {"u", "v", "visible", "radius"}
                 assert math.isfinite(za["u"]) and math.isfinite(za["v"]) and math.isfinite(za["radius"])
                 assert 0.04 <= za["u"] <= 0.96 and 0.04 <= za["v"] <= 0.96, f"{prof} f{fi} {zk} out of bounds"
                 assert za["radius"] > 0.0 and isinstance(za["visible"], bool)
@@ -993,7 +1004,13 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
             pix = np.empty(w * h * 4, dtype=np.float32)
             img.pixels.foreach_get(pix)
             bpy.data.images.remove(img)
-            alpha = pix.reshape((h, w, 4))[:, :, 3]
+            rgba = pix.reshape((h, w, 4))
+            alpha = rgba[:, :, 3]
+            opaque = rgba[alpha > 0.9]
+            # A failed Metal shader can turn an entire tire black while preserving valid alpha.
+            if not len(opaque) or np.mean(opaque[:, :3].max(axis=1) < 0.0015) > 0.02:
+                print(f"[FAIL] Missing opaque surface or crushed black material in {fpath}")
+                return 1
             mask = alpha > (15.0 / 255.0)
             if not np.any(mask):
                 print(f"[FAIL] {fpath}: empty alpha channel")
@@ -1011,17 +1028,16 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
                 print(f"[FAIL] Alpha edge clipping in {fpath}: min_border={m_min*100:.2f}% (<5%)")
                 return 1
 
-            # Verify visible anchors land on opaque bike pixels (within local hit patch)
             for zk, za in anchors.items():
+                px = int(za["u"] * w)
+                py_bl = h - 1 - int(za["v"] * h)
+                hit = alpha[py_bl, px] > 0.25
+                center_hits += int(hit)
+                if not hit:
+                    print(f"[FAIL] Anchor misses geometry at {prof}/{fi:02d}/{zk}")
                 if za["visible"]:
                     visible_anchors += 1
-                    px = int(round(za["u"] * (w - 1)))
-                    py_bl = int(round((1.0 - za["v"]) * (h - 1)))  # Blender pixel row 0 is bottom
-                    r_px = max(6, int(round(za["radius"] * h * 0.45)))
-                    y0, y1 = max(0, py_bl - r_px), min(h, py_bl + r_px + 1)
-                    x0, x1 = max(0, px - r_px), min(w, px + r_px + 1)
-                    if np.any(alpha[y0:y1, x0:x1] > 0.25):
-                        visible_hits += 1
+                    visible_hits += int(hit)
             checked += 1
 
     total_mib = total_bytes / (1024 * 1024)
@@ -1029,6 +1045,9 @@ def verify_asset_pack(output_dir: str, max_mib: float = 5.5) -> int:
     print(f"[VerifyPack] Anchors: {total_anchors}/960 finite in [0.04..0.96]; visible pixel hits: {visible_hits}/{visible_anchors}")
     print(f"[VerifyPack] Worst alpha border margin: {worst_margin*100:.2f}% at {worst_desc} (req >= 5.0%)")
     print(f"[VerifyPack] Exact total pack size: {total_bytes:,} bytes ({total_mib:.3f} MiB, limit <= {max_mib:.2f} MiB)")
+    print(f"[VerifyPack] Center pixel hits: {center_hits}/{total_anchors}")
+    if center_hits != total_anchors:
+        return 1
     if visible_hits != visible_anchors:
         print(f"[FAIL] Missed visible anchor pixel hits: {visible_hits}/{visible_anchors}")
         return 1
@@ -1047,10 +1066,10 @@ def main() -> int:
     parser.add_argument("--build-all", action="store_true", help="Render full 4x48 production WebP turntables")
     parser.add_argument("--verify-pack", action="store_true", help="Verify generated 192-frame WebP pack + manifest")
     parser.add_argument("--output-dir", required=True, help="Destination output directory")
-    parser.add_argument("--samples", type=int, default=128, help="Cycles samples per pixel")
+    parser.add_argument("--samples", type=int, help="Cycles samples per pixel (32 production, 128 PoC)")
     parser.add_argument("--frames", type=int, default=48, help="Turntable frame count for --build-all")
-    parser.add_argument("--quality", type=int, default=76, help="WebP quality (0..100)")
-    parser.add_argument("--alpha-quality", type=int, default=72, help="WebP lossy alpha quality (0..100)")
+    parser.add_argument("--quality", type=int, default=72, help="WebP quality (0..100)")
+    parser.add_argument("--alpha-quality", type=int, default=100, help="WebP alpha quality (100 is lossless)")
     parser.add_argument(
         "--allow-blender-webp",
         action="store_true",
@@ -1059,12 +1078,12 @@ def main() -> int:
     args = parser.parse_args(user_args)
 
     if args.poc_sheets:
-        render_poc_sheets(args.output_dir, samples=args.samples)
+        render_poc_sheets(args.output_dir, samples=args.samples or 128)
     elif args.build_all:
         build_all_turntables(
             args.output_dir,
             frame_count=args.frames,
-            samples=args.samples,
+            samples=args.samples or 32,
             quality=args.quality,
             alpha_quality=args.alpha_quality,
             allow_blender_webp=args.allow_blender_webp,

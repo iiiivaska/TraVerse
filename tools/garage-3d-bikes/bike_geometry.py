@@ -161,7 +161,7 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             rim_width=0.028,
             tire_width=0.044,
             tire_height=0.041,
-            knob_height=0.0030,
+            knob_height=0.0022,
             tread_style="gravel",
             spoke_count=28,
             wheelbase=1.045,
@@ -183,7 +183,7 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             spacer_height=0.022,
             bar_style="flared_drop",
             bar_width=0.440,
-            bar_flare_deg=16.0,
+            bar_flare_deg=21.0,
             seatpost_exposed=0.190,
             saddle_len=0.270,
             saddle_width=0.144,
@@ -202,18 +202,18 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             has_rear_rack=False,
             has_front_lamp=False,
             finish=FrameFinish(
-                name="Warm Matte Titanium / Sand Graphite",
-                frame_hex="#555852",
+                name="Fjord Teal / Natural Gum",
+                frame_hex="#08655F",
                 frame_metallic=0.40,
-                frame_roughness=0.38,
-                frame_clearcoat=0.10,
-                fork_hex="#4C4F4A",
+                frame_roughness=0.29,
+                frame_clearcoat=0.36,
+                fork_hex="#074E4A",
                 fork_metallic=0.36,
-                fork_roughness=0.40,
+                fork_roughness=0.30,
                 rim_hex="#1D2027",
                 rim_metallic=0.20,
                 rim_roughness=0.34,
-                tire_sidewall_hex="#A4794E",
+                tire_sidewall_hex="#AE7443",
                 saddle_hex="#1B1E24",
                 saddle_roughness=0.80,
                 grip_hex="#1D2027",
@@ -224,7 +224,7 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             profile="road",
             display_name_ru="Шоссе",
             rim_bsd=0.622,
-            rim_depth=0.052,  # Iconic 50mm+ deep aero carbon rim!
+            rim_depth=0.045,
             rim_width=0.027,
             tire_width=0.028,
             tire_height=0.026,
@@ -246,7 +246,7 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             frame_tube_scale=1.08,
             aero_tubes=True,
             stem_len=0.105,
-            stem_angle_deg=-6.0,
+            stem_angle_deg=-14.0,
             spacer_height=0.015,
             bar_style="aero_drop",
             bar_width=0.400,
@@ -269,12 +269,12 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             has_rear_rack=False,
             has_front_lamp=False,
             finish=FrameFinish(
-                name="Deep Satin Carbon Cobalt-Slate",
-                frame_hex="#1F2633",
-                frame_metallic=0.24,
-                frame_roughness=0.30,
-                frame_clearcoat=0.32,
-                fork_hex="#1F2633",
+                name="Vermilion Pearl / Carbon",
+                frame_hex="#BB201C",
+                frame_metallic=0.42,
+                frame_roughness=0.245,
+                frame_clearcoat=0.54,
+                fork_hex="#BB201C",
                 fork_metallic=0.24,
                 fork_roughness=0.30,
                 rim_hex="#181C24",
@@ -302,13 +302,13 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             bb_drop=0.062,
             chainstay_len=0.448,
             seat_tube_deg=72.0,
-            seat_tube_len=0.515,
+            seat_tube_len=0.475,
             head_tube_deg=71.5,
             head_tube_len=0.168,
             fork_offset=0.048,
             fork_a2c=0.422,
             fork_style="city_curved",
-            top_tube_seat_ratio=0.76,  # Mid-step sleek urban silhouette
+            top_tube_seat_ratio=0.28,
             seatstay_seat_ratio=0.88,
             frame_tube_scale=0.96,
             aero_tubes=False,
@@ -336,15 +336,15 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             has_rear_rack=True,
             has_front_lamp=True,
             finish=FrameFinish(
-                name="Satin Silver Aluminum + Cognac Leather",
-                frame_hex="#7E8996",
-                frame_metallic=0.64,
+                name="Celadon / Cognac Leather",
+                frame_hex="#619D92",
+                frame_metallic=0.38,
                 frame_roughness=0.28,
-                frame_clearcoat=0.14,
-                fork_hex="#7E8996",
-                fork_metallic=0.64,
+                frame_clearcoat=0.30,
+                fork_hex="#619D92",
+                fork_metallic=0.38,
                 fork_roughness=0.28,
-                rim_hex="#A8B2BD",
+                rim_hex="#4C555E",
                 rim_metallic=0.76,
                 rim_roughness=0.24,
                 tire_sidewall_hex=None,
@@ -362,7 +362,7 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             rim_width=0.034,
             tire_width=0.060,  # 2.35"
             tire_height=0.054,
-            knob_height=0.0055,
+            knob_height=0.007,
             tread_style="mtb",
             spoke_count=28,
             wheelbase=1.185,
@@ -376,7 +376,7 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             fork_a2c=0.532,       # 130mm travel suspension fork
             fork_style="suspension",
             top_tube_seat_ratio=0.84,
-            seatstay_seat_ratio=0.84,  # Inline with sloped top tube!
+            seatstay_seat_ratio=0.68,
             frame_tube_scale=1.12,
             aero_tubes=False,
             stem_len=0.048,
@@ -403,11 +403,11 @@ def get_bike_specs() -> Dict[str, BikeSpec]:
             has_rear_rack=False,
             has_front_lamp=False,
             finish=FrameFinish(
-                name="Matte Tactical Slate-Olive + Kashima Bronze",
-                frame_hex="#34423B",
+                name="Solar Ochre / Kashima Bronze",
+                frame_hex="#DE660D",
                 frame_metallic=0.28,
-                frame_roughness=0.40,
-                frame_clearcoat=0.10,
+                frame_roughness=0.31,
+                frame_clearcoat=0.36,
                 fork_hex="#1A1E24",
                 fork_metallic=0.28,
                 fork_roughness=0.34,
@@ -515,32 +515,51 @@ def compute_keypoints(spec: BikeSpec) -> BikeKeypoints:
     )
 
 
+def cassette_cog(spec: BikeSpec, index: int) -> Tuple[float, float]:
+    t = index / (spec.cassette_cogs - 1)
+    ratio = spec.cassette_min_radius / spec.cassette_max_radius
+    return spec.cassette_max_radius * ratio ** (t ** 0.85), -0.028 - 0.032 * t
+
+
+def chain_path(spec: BikeSpec, kp: BikeKeypoints) -> Tuple[list[Vec3], Vec3, Vec3, Vec3]:
+    radius, y = cassette_cog(spec, 4)
+    rear = _add(kp.rear_axle, (0, y, 0))
+    upper = _add(rear, (0.008, 0, -radius - 0.030))
+    lower = _add(rear, (0.049, 0, -radius - 0.102))
+    centers = [_add(kp.bb, (0, kp.chain_drive_y, 0)), rear, upper, lower]
+    # Signed pitch radii reverse the wrap at the guide pulley.
+    radii = [spec.chainring_outer_radius - 0.0015, radius - 0.0012, -0.020, 0.022]
+    normals = []
+    for i, center in enumerate(centers):
+        j = (i + 1) % 4
+        dx, _, dz = _sub(centers[j], center)
+        turn = math.asin((radii[i] - radii[j]) / math.hypot(dx, dz))
+        normals.append(math.atan2(dz, dx) - math.pi / 2 + turn)
+
+    points = []
+    for i, center in enumerate(centers):
+        start = normals[i - 1]
+        sweep = (normals[i] - start) % math.copysign(math.tau, radii[i])
+        steps = math.ceil(abs(sweep) * 12)
+        for k in range(steps + 1):
+            angle = start + sweep * k / steps
+            points.append(_add(center, _scale((math.cos(angle), 0, math.sin(angle)), radii[i])))
+        if i == 0:
+            end = _add(rear, _scale((math.cos(normals[0]), 0, math.sin(normals[0])), radii[1]))
+            midpoint = _lerp(points[-1], end, 0.5)
+    return points, midpoint, upper, lower
+
+
 def get_service_anchors_3d(spec: BikeSpec, kp: BikeKeypoints) -> Dict[str, dict]:
     """Return exact 3D anchor points and visibility-normal hints for all 5 Smart Garage 2.2 zones."""
-    # Midpoint of upper chain run (between chainring top and cassette top)
-    chain_mid: Vec3 = (
-        0.5 * (kp.bb[0] + kp.rear_axle[0]),
-        kp.chain_drive_y,
-        0.5 * ((kp.bb[2] + spec.chainring_outer_radius) + (kp.rear_axle[2] + spec.cassette_max_radius * 0.55)),
-    )
-    cassette_pos: Vec3 = (
-        kp.rear_axle[0],
-        kp.chain_drive_y + 0.008,
-        kp.rear_axle[2],
-    )
-    # Front brake caliper / rotor on non-drive side
-    brake_pos: Vec3 = kp.front_caliper
-    # Front tire shoulder (visible from all angles)
-    tire_pos: Vec3 = (
-        kp.front_axle[0] + spec.tire_outer_radius * 0.62,
-        0.0,
-        kp.front_axle[2] + spec.tire_outer_radius * 0.62,
-    )
-    # Fork stanchion / fork crown center
+    _, chain_mid, _, _ = chain_path(spec, kp)
+    cassette_pos = _add(kp.rear_axle, (0.0, -0.044, 0.0))
+    brake_pos = kp.front_caliper
+    tire_r = (spec.rim_outer_radius + spec.tire_height * 0.5) / math.sqrt(2)
+    tire_pos = _add(kp.front_axle, (tire_r, 0.0, tire_r))
+    fork_pos = kp.fork_crown
     if spec.fork_style == "suspension":
-        fork_pos = _lerp(kp.front_axle, kp.fork_crown, 0.72)
-    else:
-        fork_pos = _lerp(kp.front_axle, kp.fork_crown, 0.78)
+        fork_pos = _add(_add(kp.fork_crown, (0.0, -0.065, 0.0)), _scale(kp.steer_axis_up, -0.095))
 
     return {
         "chain": {
