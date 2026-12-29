@@ -455,8 +455,9 @@ final class RideHistoryAndDetailTests: XCTestCase {
             activePrivacyZoneCount: 1,
             theme: TvTheme.resolve(.atlasLight)
         ))
-        defer { try? FileManager.default.removeItem(at: pngURL) }
-        XCTAssertEqual(pngURL.lastPathComponent, "traverse-ride-detail-9x16.png")
+        defer { TraVerseShareTempStorage.cleanupExportedFile(at: pngURL) }
+        XCTAssertTrue(pngURL.lastPathComponent.hasPrefix("traverse-ride-detail-9x16-"))
+        XCTAssertTrue(pngURL.lastPathComponent.hasSuffix(".png"))
         let pngData = try Data(contentsOf: pngURL)
         XCTAssertGreaterThan(pngData.count, 1024)
         // PNG magic header

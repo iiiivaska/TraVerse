@@ -143,6 +143,8 @@ private final class TraVerseAppController: ObservableObject {
     }
 
     private func bootstrap() async throws {
+        // INVARIANT: Purge any stale ephemeral share PNG/MP4 files left in Caches/TraVerseShareTemp/ after a prior crash or termination.
+        TraVerseShareTempStorage.purgeAll()
         let fm = FileManager.default
         let libraryURL = try fm.url(for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let appSupportURL = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -748,6 +750,10 @@ private final class TraVerseAppController: ObservableObject {
         if args.contains("--qa-seed-pr6b"), let bridge = runtimeBridge, let nativeCore = appGraph?.nativeCore {
             seededPr6bRideIds = seedDebugPr6bFixtureIfNeeded(store: store, bridge: bridge, nativeCore: nativeCore)
         }
+        var seededHkOnlyRideId: String?
+        if args.contains("--qa-seed-hk-export"), let bridge = runtimeBridge, let nativeCore = appGraph?.nativeCore {
+            seededHkOnlyRideId = seedDebugHkExportFixtureIfNeeded(store: store, bridge: bridge, nativeCore: nativeCore)
+        }
         if let routeIdx = args.firstIndex(of: "--qa-route"), routeIdx + 1 < args.count {
             let rawRoute = args[routeIdx + 1]
             switch rawRoute {
@@ -1006,7 +1012,7 @@ private final class TraVerseAppController: ObservableObject {
                 }
             case "ride-detail-hk":
                 store.selectTab(.data)
-                if let hkId = seededPr6bRideIds?.hkRideId {
+                if let hkId = seededHkOnlyRideId ?? seededPr6bRideIds?.hkRideId {
                     store.openRideDetail(rideId: hkId)
                 }
             default:
@@ -1045,6 +1051,36 @@ private final class TraVerseAppController: ObservableObject {
                     store: store,
                     mapProvider: capturedProvider,
                     nativeCore: capturedNativeCore,
+                    outputFilename: outName,
+                    includeHealthKitVisualsOnDevice: false
+                )
+            }
+        }
+        if let hkMp4Idx = args.firstIndex(of: "--qa-export-hk-mp4-frame"), hkMp4Idx + 1 < args.count {
+            let outName = args[hkMp4Idx + 1]
+            let capturedProvider = mapProvider
+            let capturedNativeCore = appGraph?.nativeCore
+            Task { @MainActor [weak self, weak store] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, let store else { return }
+                await self.exportDebugRealMp4Frame(
+                    store: store,
+                    mapProvider: capturedProvider,
+                    nativeCore: capturedNativeCore,
+                    outputFilename: outName,
+                    includeHealthKitVisualsOnDevice: true
+                )
+            }
+        }
+        if let hkPostcardIdx = args.firstIndex(of: "--qa-export-hk-postcard"), hkPostcardIdx + 1 < args.count {
+            let outName = args[hkPostcardIdx + 1]
+            let targetHkRideId = seededHkOnlyRideId ?? seededPr6bRideIds?.hkRideId
+            Task { @MainActor [weak self, weak store] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, let store, let rideId = targetHkRideId else { return }
+                await self.exportDebugHkRidePostcardPng(
+                    store: store,
+                    rideId: rideId,
                     outputFilename: outName
                 )
             }
@@ -1070,7 +1106,8 @@ private final class TraVerseAppController: ObservableObject {
         store: TraVerseUiStore,
         mapProvider: LiveMapLibreViewportProvider?,
         nativeCore: (any NativeCoreBridging)?,
-        outputFilename: String
+        outputFilename: String,
+        includeHealthKitVisualsOnDevice: Bool
     ) async {
         let tmpDir = FileManager.default.temporaryDirectory
         let outURL = tmpDir.appendingPathComponent(outputFilename, isDirectory: false)
@@ -1079,7 +1116,9 @@ private final class TraVerseAppController: ObservableObject {
         try? FileManager.default.removeItem(at: doneURL)
 
         let bridge = runtimeBridge
-        let hexEvents = (try? bridge?.shareSafeHexUnlockTimeline()) ?? []
+        let hexEvents: [PersistedTimedHexUnlock] = includeHealthKitVisualsOnDevice
+            ? ((try? bridge?.personalHexUnlockTimeline()) ?? [])
+            : ((try? bridge?.shareSafeHexUnlockTimeline()) ?? [])
         let rides = (try? bridge?.allRideSummaries()) ?? []
         let zones = bridge?.persistedZonesSnapshot() ?? []
         let gazetteer = bridge?.ensureGazetteerEngine().macroPlaceEntries() ?? []
@@ -1097,7 +1136,8 @@ private final class TraVerseAppController: ObservableObject {
             },
             resolution: .hd1080p,
             totalRideableHexCount: activePackTotalHexCount ?? 22_000,
-            cityNameRu: "Москва"
+            cityNameRu: "Москва",
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice
         )
         guard case .ready(let plan) = planResult else {
             try? "PLAN_ERROR".write(to: doneURL, atomically: true, encoding: .utf8)
@@ -1536,6 +1576,182 @@ private final class TraVerseAppController: ObservableObject {
         store.refreshTerritoryDashboard()
         store.refreshRideHistory()
         return (gpsRideId, hkRideId)
+    }
+
+    private func exportDebugHkRidePostcardPng(
+        store: TraVerseUiStore,
+        rideId: String,
+        outputFilename: String
+    ) async {
+        let tmpDir = FileManager.default.temporaryDirectory
+        let outURL = tmpDir.appendingPathComponent(outputFilename, isDirectory: false)
+        let doneURL = tmpDir.appendingPathComponent("\(outputFilename).done", isDirectory: false)
+        try? FileManager.default.removeItem(at: outURL)
+        try? FileManager.default.removeItem(at: doneURL)
+
+        store.loadRideDetail(rideId: rideId)
+        await store.waitForRideDetailLoad()
+        guard let ride = store.rideDetail.ride,
+              let masked = store.prepareMaskedSegmentsForExternalRideExport(includeHealthKitVisualsOnDevice: true) else {
+            try? "POSTCARD_PLAN_ERROR".write(to: doneURL, atomically: true, encoding: .utf8)
+            return
+        }
+        let title = RideHistoryUiFormatter.formatRideTitle(title: ride.title, startedAtMs: ride.startedAtMs)
+        let activeZones = (store.onActivePrivacyZones?() ?? store.rideDetail.activePrivacyZones).filter(\.active)
+        let nativeCore = appGraph?.nativeCore
+        let gazetteer = runtimeBridge?.ensureGazetteerEngine().macroPlaceEntries() ?? []
+        let preRenderedMap = await TimeLapseMp4Exporter.renderRidePostcardMapImage(
+            ride: ride,
+            maskedSegments: masked,
+            activePrivacyZones: activeZones,
+            theme: store.resolvedTheme,
+            mapProvider: mapProvider,
+            nativeCore: nativeCore,
+            hexCenterResolver: store.onResolveH3Center,
+            gazetteerEntries: gazetteer
+        )
+        guard let pngURL = RideDetailView.renderRideDetailPostcardPng(
+            ride: ride,
+            displayTitle: title,
+            maskedSegments: masked,
+            elevationProfile: store.rideDetail.elevationProfile,
+            activePrivacyZoneCount: activeZones.count,
+            activePrivacyRadiusMeters: activeZones.map { Int($0.radiusMeters.rounded()) }.max(),
+            theme: store.resolvedTheme,
+            includeHealthKitVisualsOnDevice: true,
+            preRenderedMapImage: preRenderedMap
+        ) else {
+            try? "POSTCARD_RENDER_ERROR".write(to: doneURL, atomically: true, encoding: .utf8)
+            return
+        }
+        do {
+            let data = try Data(contentsOf: pngURL)
+            try data.write(to: outURL, options: .atomic)
+            TraVerseShareTempStorage.cleanupExportedFile(at: pngURL)
+            try? "OK:\(data.count):\(masked.count)".write(to: doneURL, atomically: true, encoding: .utf8)
+        } catch {
+            try? "ERROR:\(error)".write(to: doneURL, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func seedDebugHkExportFixtureIfNeeded(
+        store: TraVerseUiStore,
+        bridge: TraVerseLiveRuntimeBridge,
+        nativeCore: any NativeCoreBridging
+    ) -> String {
+        // Under --qa-seed-hk-export only: ensure an active Home Privacy Zone overlaps the demo HK route start (55.7445, 37.5990)
+        // even if persisted zones are non-empty, so 02-hk-postcard-9x16.png visibly proves Privacy Zone masking.
+        let routeStartAnchor = RedactedGeoPoint(latDeg: 55.7445, lonDeg: 37.5990)
+        let hasOverlappingZone = bridge.persistedZonesSnapshot().contains { zone in
+            guard zone.active else { return false }
+            let d = LiveLocationFixFilter.haversineMeters(
+                lat1: zone.centerLatDeg, lon1: zone.centerLonDeg,
+                lat2: routeStartAnchor.latDeg, lon2: routeStartAnchor.lonDeg
+            )
+            return d <= max(zone.radiusMeters, 500.0)
+        }
+        if !hasOverlappingZone {
+            let existingHome = bridge.persistedZonesSnapshot().first(where: { $0.kind == "HOME" })
+            _ = bridge.savePrivacyZoneReturningId(
+                name: "Дом",
+                radiusMeters: 500.0,
+                center: routeStartAnchor,
+                updateExisting: existingHome != nil,
+                targetZoneId: existingHome?.id
+            )
+        }
+        let existingSummaries = (try? bridge.allRideSummaries()) ?? []
+        if let existingHk = existingSummaries.first(where: { $0.provenance.sourceProvider == .appleHealthKit && $0.unlockedHexCount >= 8 }) {
+            store.refreshTerritoryDashboard()
+            store.refreshRideHistory()
+            return existingHk.id
+        }
+
+        let riderId = Self.loadOrCreateLocalRiderID()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let hkRideId = TraVerseUuidV7Generator.generate(timestampMs: nowMs - 86_400_000)
+
+        var hkFixes: [NativeTrackPoint] = []
+        var trackPointsJson: [[String: Any]] = []
+        for step in 0..<42 {
+            let t = Double(step) / 41.0
+            // Crosses squarely through Home Privacy Zone midpoint (55.7600, 37.6260) so Privacy Zone clipping splits the corridor visibly.
+            let lat = 55.7440 + t * 0.0320
+            let lon = 37.5980 + t * 0.0560
+            let alt = 136.0 + sin(t * .pi) * 38.0 + cos(t * .pi * 3.0) * 6.0
+            let ts = nowMs - 86_400_000 + Int64(step) * 60_000
+            hkFixes.append(NativeTrackPoint(
+                timestampMs: ts,
+                lat: lat,
+                lon: lon,
+                altitude: Float(alt),
+                accuracy: 4.5,
+                speed: 6.4,
+                segment: 0
+            ))
+            trackPointsJson.append([
+                "latDeg": lat,
+                "lonDeg": lon,
+                "timestampMs": ts,
+                "altitudeMeters": alt,
+            ])
+        }
+        let hkCells = ((try? nativeCore.trackToCells(hkFixes, resolution: 10)) ?? []).sorted()
+        let hkRes7 = Set(hkCells.compactMap { try? nativeCore.cellToParent($0, resolution: 7) }).sorted()
+        let hkStartRes8 = (try? nativeCore.latLngToCell(lat: 55.7440, lon: 37.5980, resolution: 8)) ?? 0x881f1d4817fffff
+        let hkRideObj: [String: Any] = [
+            "id": hkRideId,
+            "riderId": riderId,
+            "title": "Велотренировка Apple Watch · Набережные",
+            "startedAtMs": nowMs - 86_400_000,
+            "endedAtMs": nowMs - 83_400_000,
+            "distanceMeters": 18_400.0,
+            "startH3Res8": Int64(bitPattern: hkStartRes8),
+            "unlockedHexIds": hkCells.map { Int64(bitPattern: $0) },
+            "res7FilterHexIds": hkRes7.map { Int64(bitPattern: $0) },
+            "h3LibraryVersion": 4,
+            "hexSetFormatVersion": 1,
+            "provenance": [
+                "sourceProvider": "APPLE_HEALTHKIT",
+                "integrityFlag": "CLEAN",
+                "socialVisibilityEligible": false,
+                "externalSourceId": UUID().uuidString,
+            ] as [String: Any],
+            "track": [
+                "id": TraVerseUuidV7Generator.generate(),
+                "rideId": hkRideId,
+                "formatVersion": 1,
+                "segments": [
+                    [
+                        "index": 0,
+                        "suspectedMotorized": false,
+                        "points": trackPointsJson,
+                    ] as [String: Any],
+                ],
+            ] as [String: Any],
+        ]
+        if let hkData = try? JSONSerialization.data(withJSONObject: hkRideObj, options: [.sortedKeys]),
+           let hkJson = String(data: hkData, encoding: .utf8) {
+            let storageRef = atlasStorage
+            Task {
+                _ = try? await storageRef?.ingestHealthKitRide(json: hkJson)
+                await MainActor.run {
+                    store.refreshRideHistory()
+                    if case .rideDetail(let activeId) = store.currentRoute, activeId == hkRideId {
+                        store.loadRideDetail(rideId: hkRideId)
+                    }
+                    if store.currentRoute == .atlasTimeLapse {
+                        store.loadAtlasTimeLapse(reduceMotion: true)
+                    }
+                }
+            }
+        }
+        try? bridge.loadPersistedState()
+        store.activeRegionPackTotalHexCount = 120
+        store.atlasMap.activePackName = "Москва"
+        store.refreshTerritoryDashboard()
+        store.refreshRideHistory()
+        return hkRideId
     }
     #endif
 

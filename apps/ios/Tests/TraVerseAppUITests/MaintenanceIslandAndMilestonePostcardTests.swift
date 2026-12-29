@@ -361,7 +361,9 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
             let url = try XCTUnwrap(
                 DataMilestoneShareCardView.renderMilestonePostcardPng(spec: spec, theme: TvTheme.resolve(mode))
             )
-            XCTAssertEqual(url.lastPathComponent, "traverse-milestone-9x16.png")
+            defer { TraVerseShareTempStorage.cleanupExportedFile(at: url) }
+            XCTAssertTrue(url.lastPathComponent.hasPrefix("traverse-milestone-9x16-"))
+            XCTAssertTrue(url.lastPathComponent.hasSuffix(".png"))
             let data = try Data(contentsOf: url)
             XCTAssertGreaterThan(data.count, 1024)
             // PNG signature + IHDR width/height bytes (big-endian at offsets 16..23)
@@ -372,16 +374,20 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
             XCTAssertEqual(width, 1080)
             XCTAssertEqual(height, 1920)
         }
-        // Repeated share taps must overwrite the same fixed temporary file without creating UUID clutter.
+        // Repeated share taps generate unique UUID filenames inside Caches/TraVerseShareTemp (cleaned up post-share).
         let firstURL = try XCTUnwrap(
             DataMilestoneShareCardView.renderMilestonePostcardPng(spec: spec, theme: TvTheme.resolve(.atlasLight))
         )
         let secondURL = try XCTUnwrap(
             DataMilestoneShareCardView.renderMilestonePostcardPng(spec: spec, theme: TvTheme.resolve(.atlasDark))
         )
-        XCTAssertEqual(firstURL, secondURL)
-        XCTAssertEqual(secondURL.lastPathComponent, "traverse-milestone-9x16.png")
-        try? FileManager.default.removeItem(at: secondURL)
+        defer {
+            TraVerseShareTempStorage.cleanupExportedFile(at: firstURL)
+            TraVerseShareTempStorage.cleanupExportedFile(at: secondURL)
+        }
+        XCTAssertNotEqual(firstURL, secondURL)
+        XCTAssertTrue(secondURL.lastPathComponent.hasPrefix("traverse-milestone-9x16-"))
+        XCTAssertTrue(secondURL.lastPathComponent.hasSuffix(".png"))
         _ = dash
     }
 

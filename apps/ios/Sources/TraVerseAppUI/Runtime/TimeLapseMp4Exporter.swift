@@ -14,6 +14,52 @@ import UIKit
 import MapLibre
 #endif
 
+// MARK: - Ephemeral On-Device Share Storage (Caches/TraVerseShareTemp/, Excluded from iCloud Backup)
+
+public enum TraVerseShareTempStorage {
+    public static let directoryName = "TraVerseShareTemp"
+
+    /// Returns `Caches/TraVerseShareTemp/` (excluded from iCloud Backup, never in Documents),
+    /// falling back to `temporaryDirectory/TraVerseShareTemp/` when Caches is unavailable.
+    public static func shareTempDirectory(fileManager: FileManager = .default) -> URL {
+        let baseDir = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? fileManager.temporaryDirectory
+        let dir = baseDir.appendingPathComponent(directoryName, isDirectory: true)
+        if !fileManager.fileExists(atPath: dir.path) {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        var mutableDir = dir
+        try? mutableDir.setResourceValues(resourceValues)
+        return dir
+    }
+
+    /// Removes an exported temporary visual file if it lives inside `TraVerseShareTemp`.
+    public static func cleanupExportedFile(at url: URL?, fileManager: FileManager = .default) {
+        guard let url else { return }
+        let standardized = url.standardizedFileURL.path
+        let tempRoot = shareTempDirectory(fileManager: fileManager).standardizedFileURL.path
+        guard standardized.hasPrefix(tempRoot + "/") else { return }
+        try? fileManager.removeItem(at: url)
+    }
+
+    /// Purges all stale exported visual files inside `Caches/TraVerseShareTemp/` (e.g., after app crash/termination).
+    public static func purgeAll(fileManager: FileManager = .default) {
+        let dir = shareTempDirectory(fileManager: fileManager)
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: nil,
+            options: []
+        ) else {
+            return
+        }
+        for entry in entries {
+            try? fileManager.removeItem(at: entry)
+        }
+    }
+}
+
 // MARK: - v2.2 Time-Lapse 9:16 MP4 Video Export State & Models (Mirror of KMP AtlasTimeLapseViewModel 2.2)
 
 public enum TimeLapseVideoExportState: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
@@ -348,10 +394,14 @@ public enum TimeLapseVideoExportPlanner {
         privacyTrimSeed: UInt64 = UInt64.random(in: 1...UInt64.max),
         resolution: TimeLapseVideoResolutionPreset = .hd1080p,
         totalRideableHexCount: Int? = nil,
-        cityNameRu: String = "Москва"
+        cityNameRu: String = "Москва",
+        includeHealthKitVisualsOnDevice: Bool = false
     ) -> TimeLapseVideoExportPlanResult {
-        // INVARIANT: Apple 5.1.3 — external 9:16 MP4 export strictly rejects HealthKit-only data before encoder init.
-        let eligibleHexes = shareSafeUnlockedHexes.filter(\.isSocialAndBackupEligible)
+        // INVARIANT: Apple 5.1.3 — external 9:16 MP4 export rejects HealthKit-only data by default unless
+        // includeHealthKitVisualsOnDevice == true after explicit user opt-in (100% on-device, zero biometrics, PrivacyZone mandatory).
+        let eligibleHexes = includeHealthKitVisualsOnDevice
+            ? shareSafeUnlockedHexes
+            : shareSafeUnlockedHexes.filter(\.isSocialAndBackupEligible)
         let preFilteredHkCount = shareSafeUnlockedHexes.count - eligibleHexes.count
         guard !eligibleHexes.isEmpty else {
             return .rejected(
@@ -366,14 +416,15 @@ public enum TimeLapseVideoExportPlanner {
             AtlasTimeLapseEngine.buildTimeline(
                 unlockedHexes: eligibleHexes,
                 rideSummaries: rideSummaries,
-                scope: .shareSafeNonHealthKit,
+                scope: includeHealthKitVisualsOnDevice ? .personalAllSources : .shareSafeNonHealthKit,
                 periodFilter: periodFilter,
                 nowEpochMs: nowEpochMs,
                 activePrivacyZones: activeZones,
                 maskPrivacyZones: true,
                 hexCenterResolver: escapingResolver,
                 privacyTrimSeed: privacyTrimSeed,
-                forExternalShare: true
+                forExternalShare: true,
+                allowOnDeviceHealthVisualExport: includeHealthKitVisualsOnDevice
             )
         }
         let totalExcludedHk = preFilteredHkCount + timeline.excludedHealthKitHexCount
@@ -661,7 +712,7 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
         baseMapImage: CGImage?,
         gazetteerEntries: [GazetteerEntry] = [],
         nativeCore: (any NativeCoreBridging)? = nil,
-        outputDirectory: URL = FileManager.default.temporaryDirectory,
+        outputDirectory: URL = TraVerseShareTempStorage.shareTempDirectory(),
         onProgressPercent: @escaping @Sendable (Int) -> Void = { _ in }
     ) async throws -> URL {
         let uuid = UUID().uuidString.lowercased()
@@ -1450,6 +1501,427 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
             in: ctx
         )
         ctx.restoreGState()
+    }
+
+    // MARK: - 9:16 Single-Ride Postcard Map + Sharp 120-deg H3 Fog Compositor (1080×1920)
+
+    /// Renders a full-bleed `1080×1920` map backdrop with real offline MapLibre tiles (when `mapProvider` is available),
+    /// `120°` sharp H3 Fog-of-War cutout, volumetric cumulus clouds, post-LOD Privacy Zone fog masking,
+    /// masked 2-layer cased route segments, and collision-culled macro gazetteer labels for `RideDetail` 9:16 postcards.
+    public static func renderRidePostcardMapImage(
+        ride: PersistedRideDetail,
+        maskedSegments: [PersistedTrackSegment],
+        activePrivacyZones: [PersistedPrivacyZone],
+        theme: TvTheme,
+        mapProvider: LiveMapLibreViewportProvider? = nil,
+        nativeCore: (any NativeCoreBridging)? = nil,
+        hexCenterResolver: ((UInt64) -> RedactedGeoPoint?)? = nil,
+        gazetteerEntries: [GazetteerEntry] = [],
+        privacyTrimSeed: UInt64 = 42
+    ) async -> CGImage? {
+        let resolution: TimeLapseVideoResolutionPreset = .hd1080p
+        let width = resolution.widthPx
+        let height = resolution.heightPx
+        let activeZones = activePrivacyZones.filter(\.active)
+        let extraTrimMeters: Double = {
+            guard !activeZones.isEmpty else { return 0.0 }
+            var x = privacyTrimSeed &+ 0x9E3779B97F4A7C15
+            x = (x ^ (x >> 30)) &* 0xBF58476D1CE4E5B9
+            x = (x ^ (x >> 27)) &* 0x94D049BB133111EB
+            x = x ^ (x >> 31)
+            let frac = Double(x >> 11) / Double(UInt64(1) << 53)
+            return AtlasTimeLapseEngine.privacyExtraTrimMinMeters
+                + frac * (AtlasTimeLapseEngine.privacyExtraTrimMaxMeters - AtlasTimeLapseEngine.privacyExtraTrimMinMeters)
+        }()
+        let effectivePrivacyMasks: [TimeLapseEffectivePrivacyMask] = activeZones.map { zone in
+            TimeLapseEffectivePrivacyMask(
+                effectiveCenterLatDeg: zone.effectiveCenterLatDeg,
+                effectiveCenterLonDeg: zone.effectiveCenterLonDeg,
+                baseRadiusMeters: zone.radiusMeters,
+                extraTrimMeters: extraTrimMeters
+            )
+        }
+
+        let resolveCenter: (UInt64) -> RedactedGeoPoint? = { hexId in
+            if let pt = hexCenterResolver?(hexId) { return pt }
+            if let pt = try? nativeCore?.cellToLatLng(hexId) {
+                return RedactedGeoPoint(latDeg: pt.lat, lonDeg: pt.lon)
+            }
+            return H3CellGeometry.cellToLatLng(hexId)
+        }
+
+        let isPointMasked: (Double, Double) -> Bool = { lat, lon in
+            effectivePrivacyMasks.contains { mask in
+                LiveLocationFixFilter.haversineMeters(
+                    lat1: lat, lon1: lon,
+                    lat2: mask.effectiveCenterLatDeg, lon2: mask.effectiveCenterLonDeg
+                ) <= mask.effectiveRadiusMeters
+            }
+        }
+
+        // Collect strictly post-mask surviving hexes + masked segment coordinates for camera bbox (never reveal Home center!).
+        var survivingHexUnlocks: [PersistedTimedHexUnlock] = []
+        var fallbackCenters: [UInt64: RedactedGeoPoint] = [:]
+        var bboxCoords: [RedactedGeoPoint] = []
+        for hexId in ride.unlockedHexIds {
+            guard let pt = resolveCenter(hexId) else { continue }
+            if isPointMasked(pt.latDeg, pt.lonDeg) { continue }
+            fallbackCenters[hexId] = pt
+            bboxCoords.append(pt)
+            survivingHexUnlocks.append(
+                PersistedTimedHexUnlock(
+                    hexId: hexId,
+                    unlockedAtMs: ride.startedAtMs,
+                    isSocialAndBackupEligible: !ride.provenance.sourceProvider.isHealthKit
+                )
+            )
+        }
+        for seg in maskedSegments {
+            for pt in seg.points where pt.latDeg.isFinite && pt.lonDeg.isFinite {
+                if isPointMasked(pt.latDeg, pt.lonDeg) { continue }
+                bboxCoords.append(RedactedGeoPoint(latDeg: pt.latDeg, lonDeg: pt.lonDeg))
+            }
+        }
+        if bboxCoords.isEmpty {
+            for seg in maskedSegments {
+                for pt in seg.points where pt.latDeg.isFinite && pt.lonDeg.isFinite {
+                    bboxCoords.append(RedactedGeoPoint(latDeg: pt.latDeg, lonDeg: pt.lonDeg))
+                }
+            }
+        }
+        guard !bboxCoords.isEmpty else { return nil }
+
+        var minLat = Double.infinity
+        var maxLat = -Double.infinity
+        var sortedLons = [Double]()
+        sortedLons.reserveCapacity(bboxCoords.count)
+        for c in bboxCoords {
+            if c.latDeg < minLat { minLat = c.latDeg }
+            if c.latDeg > maxLat { maxLat = c.latDeg }
+            sortedLons.append(WebMercatorFrameProjector.normalizeLonDeg(c.lonDeg))
+        }
+        sortedLons.sort()
+        let minLon: Double
+        let maxLon: Double
+        if sortedLons.count == 1 {
+            minLon = sortedLons[0]
+            maxLon = sortedLons[0]
+        } else {
+            var maxGap = (sortedLons[0] + 360.0) - sortedLons[sortedLons.count - 1]
+            var gapAfterIdx = sortedLons.count - 1
+            for i in 0..<(sortedLons.count - 1) {
+                let gap = sortedLons[i + 1] - sortedLons[i]
+                if gap > maxGap {
+                    maxGap = gap
+                    gapAfterIdx = i
+                }
+            }
+            minLon = sortedLons[(gapAfterIdx + 1) % sortedLons.count]
+            maxLon = sortedLons[gapAfterIdx]
+        }
+
+        let cameraFrame = WebMercatorFrameProjector.fitToGeoBounds(
+            minLat: minLat,
+            maxLat: maxLat,
+            minLon: minLon,
+            maxLon: maxLon,
+            viewportWidthPx: width,
+            viewportHeightPx: height,
+            safeTopPx: 140,
+            safeBottomPx: 440,
+            safeSidePx: 72,
+            minSpanMeters: TimeLapseVideoExportPlanner.minCameraSpanMeters
+        )
+
+        #if canImport(MapLibre) && canImport(UIKit)
+        let baseMapImage: CGImage? = await mapProvider?.captureCleanTimeLapseBaseSnapshotAsync(
+            theme: theme,
+            cameraFrame: cameraFrame
+        )
+        #else
+        let baseMapImage: CGImage? = nil
+        #endif
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+
+        let w = CGFloat(width)
+        let h = CGFloat(height)
+        let fullRect = CGRect(x: 0, y: 0, width: w, height: h)
+        let mapFog = theme.mapFog
+        let scaleUnit = w / 1080.0
+
+        // 0. Base fill + real offline MapLibre snapshot (or deterministic vector fallback)
+        ctx.setFillColor(cgColor(mapFog.land))
+        ctx.fill(fullRect)
+        let resolvedBackdrop = baseMapImage ?? renderFallbackMapBackdropForBounds(width: width, height: height, theme: theme, colorSpace: colorSpace)
+        if let resolvedBackdrop {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: h)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(resolvedBackdrop, in: fullRect)
+            ctx.restoreGState()
+        }
+
+        // 1. Sharp 120-deg H3 Fog-of-War union
+        let sharpRunner = SharpHexNativeFogUnionRunner()
+        defer { sharpRunner.close() }
+        var resolvedByHex: [UInt64: FogCellResolved] = [:]
+        if let nativeCore, !survivingHexUnlocks.isEmpty,
+           let batch = try? nativeCore.batchResolveFogCells(survivingHexUnlocks.map(\.hexId)) {
+            resolvedByHex.reserveCapacity(batch.count)
+            for item in batch { resolvedByHex[item.cellId] = item }
+        }
+        let fogGeo = buildSharpHexUnionForPrefix(
+            prefix: survivingHexUnlocks[...],
+            resolvedByHex: resolvedByHex,
+            fallbackCenters: fallbackCenters,
+            privacyMasks: effectivePrivacyMasks,
+            nativeCore: nativeCore,
+            runner: sharpRunner,
+            cameraFrame: cameraFrame,
+            signature: UInt64(survivingHexUnlocks.count + 7)
+        )
+
+        let cloudPatternImage: CGImage? = {
+            guard theme.mode != .sunlightHud,
+                  let raw = Cartography35PatternAtlas.generateCloudTileStraightRgba(
+                    sizePx: Cartography35PatternAtlas.cloudMacroSizePx,
+                    seed: Cartography35PatternAtlas.cloudMacroSeed,
+                    preset: Cartography35PatternAtlas.cloudMacroPreset(for: theme),
+                    tuning: Cartography35CloudTuning.resolve(for: theme)
+                  ) else {
+                return nil
+            }
+            return Cartography35RgbaConverter.makeCGImageFromStraightRgba(
+                raw,
+                width: Cartography35PatternAtlas.cloudMacroSizePx,
+                height: Cartography35PatternAtlas.cloudMacroSizePx
+            )
+        }()
+
+        // 2. Fog veil + volumetric clouds with even-odd revealed holes
+        let fogPath = CGMutablePath()
+        fogPath.addRect(fullRect.insetBy(dx: -80, dy: -80))
+        for ring in fogGeo.revealedHoles where ring.count >= 3 {
+            appendRing(ring, frame: cameraFrame, to: fogPath)
+        }
+        for island in fogGeo.enclosedFogIslands where island.count >= 3 {
+            appendRing(island, frame: cameraFrame, to: fogPath)
+        }
+        ctx.saveGState()
+        ctx.addPath(fogPath)
+        ctx.clip(using: .evenOdd)
+        ctx.setFillColor(cgColor(mapFog.fogFill))
+        ctx.fill(fullRect.insetBy(dx: -80, dy: -80))
+        if let cloudPatternImage {
+            let tileW = CGFloat(cloudPatternImage.width) * 0.72 * scaleUnit
+            let tileH = CGFloat(cloudPatternImage.height) * 0.72 * scaleUnit
+            ctx.setAlpha(CGFloat(min(max(mapFog.fogCloudMacro.alpha, 0.25), 0.78)))
+            ctx.draw(cloudPatternImage, in: CGRect(x: 0, y: 0, width: tileW, height: tileH), byTiling: true)
+            ctx.setAlpha(1.0)
+        }
+        ctx.restoreGState()
+
+        // 3. Post-LOD geometric Privacy Zone mask (always covers active zones with fog + clouds)
+        if !effectivePrivacyMasks.isEmpty {
+            let pPath = CGMutablePath()
+            for mask in effectivePrivacyMasks {
+                pPath.addEllipse(in: privacyCirclePixelRect(mask: mask, frame: cameraFrame))
+            }
+            ctx.saveGState()
+            ctx.addPath(pPath)
+            ctx.clip()
+            ctx.setFillColor(cgColor(mapFog.land))
+            ctx.fill(fullRect.insetBy(dx: -80, dy: -80))
+            ctx.setFillColor(cgColor(mapFog.fogFill))
+            ctx.fill(fullRect.insetBy(dx: -80, dy: -80))
+            if let cloudPatternImage {
+                let tileW = CGFloat(cloudPatternImage.width) * 0.72 * scaleUnit
+                let tileH = CGFloat(cloudPatternImage.height) * 0.72 * scaleUnit
+                ctx.setAlpha(CGFloat(min(max(mapFog.fogCloudMacro.alpha, 0.25), 0.78)))
+                ctx.draw(cloudPatternImage, in: CGRect(x: 0, y: 0, width: tileW, height: tileH), byTiling: true)
+                ctx.setAlpha(1.0)
+            }
+            ctx.restoreGState()
+        }
+
+        // Clip interior hexes, frontier strokes, and route polylines OUT of every active Privacy Zone.
+        ctx.saveGState()
+        for mask in effectivePrivacyMasks {
+            let outsideMask = CGMutablePath()
+            outsideMask.addRect(fullRect.insetBy(dx: -80, dy: -80))
+            outsideMask.addEllipse(in: privacyCirclePixelRect(mask: mask, frame: cameraFrame))
+            ctx.addPath(outsideMask)
+            ctx.clip(using: .evenOdd)
+        }
+
+        // 4. Subtle interior H3 hex facets
+        if !fogGeo.internalFacetSegments.isEmpty && theme.mode != .sunlightHud {
+            ctx.saveGState()
+            ctx.setStrokeColor(cgColor(mapFog.frontierStroke, alphaOverride: 0.14))
+            ctx.setLineWidth(max(1.0, 1.2 * scaleUnit))
+            ctx.setLineJoin(.miter)
+            ctx.setLineCap(.butt)
+            for seg in fogGeo.internalFacetSegments where seg.count >= 2 {
+                ctx.move(to: cameraFrame.project(latDeg: seg[0].latDeg, lonDeg: seg[0].lonDeg))
+                ctx.addLine(to: cameraFrame.project(latDeg: seg[1].latDeg, lonDeg: seg[1].lonDeg))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // 5. Crisp 2-layer cased masked ride route segments (0 cross-zone chords, clipped flush to revealed H3 corridor at Privacy Zone cut)
+        if !maskedSegments.isEmpty {
+            let routePath = CGMutablePath()
+            for segment in maskedSegments {
+                let valid = segment.points.filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
+                guard valid.count >= 2 else { continue }
+                routePath.move(to: cameraFrame.project(latDeg: valid[0].latDeg, lonDeg: valid[0].lonDeg))
+                for pt in valid.dropFirst() {
+                    routePath.addLine(to: cameraFrame.project(latDeg: pt.latDeg, lonDeg: pt.lonDeg))
+                }
+            }
+            ctx.saveGState()
+            if !effectivePrivacyMasks.isEmpty && !fogGeo.revealedHoles.isEmpty {
+                let revealedClip = CGMutablePath()
+                for ring in fogGeo.revealedHoles where ring.count >= 3 {
+                    appendRing(ring, frame: cameraFrame, to: revealedClip)
+                }
+                for island in fogGeo.enclosedFogIslands where island.count >= 3 {
+                    appendRing(island, frame: cameraFrame, to: revealedClip)
+                }
+                ctx.addPath(revealedClip)
+                ctx.clip(using: .evenOdd)
+            }
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.addPath(routePath)
+            ctx.setStrokeColor(cgColor(theme.rawColors.mapRouteCasing))
+            ctx.setLineWidth(11.0 * scaleUnit)
+            ctx.strokePath()
+
+            ctx.addPath(routePath)
+            ctx.setStrokeColor(cgColor(theme.rawColors.accentPrimary))
+            ctx.setLineWidth(6.5 * scaleUnit)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // 6. Razor-sharp 120-deg mitered frontier halo + stroke
+        if !fogGeo.frontierRings.isEmpty {
+            let frontierPath = CGMutablePath()
+            for ring in fogGeo.frontierRings where ring.count >= 3 {
+                appendRing(ring, frame: cameraFrame, to: frontierPath)
+            }
+            ctx.saveGState()
+            ctx.setLineJoin(.miter)
+            ctx.setLineCap(.butt)
+            ctx.setMiterLimit(2.05)
+
+            ctx.addPath(frontierPath)
+            ctx.setStrokeColor(cgColor(mapFog.fogFrontierBloom, alphaOverride: 0.28))
+            ctx.setLineWidth(max(3.0, 7.0 * scaleUnit))
+            ctx.strokePath()
+
+            ctx.addPath(frontierPath)
+            ctx.setStrokeColor(cgColor(mapFog.frontierStroke))
+            ctx.setLineWidth(max(1.5, 2.6 * scaleUnit))
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        ctx.restoreGState()
+
+        // 7. Collision-culled macro district/city labels above fog
+        if !gazetteerEntries.isEmpty {
+            let dummyPlan = TimeLapseVideoExportPlan(
+                resolution: resolution,
+                fps: 30,
+                totalFrames: 1,
+                durationSeconds: 1.0,
+                cameraFrame: cameraFrame,
+                timeline: .empty,
+                frames: [],
+                hasActivePrivacyZone: !effectivePrivacyMasks.isEmpty,
+                effectivePrivacyMasks: effectivePrivacyMasks,
+                privacyBadgeTextRu: "",
+                footerBrandText: TimeLapseVideoExportPlanner.footerBrandText,
+                attributionText: TimeLapseVideoExportPlanner.attributionText,
+                cityNameRu: "",
+                periodLabelRu: "",
+                resolvedCentersByHexId: [:],
+                contourRebuildFrameCount: 0
+            )
+            let macroLabels = selectCollisionCulledMacroLabels(entries: gazetteerEntries, plan: dummyPlan, maxCount: 10)
+            for label in macroLabels {
+                let fontSize = (label.isCity ? 26.0 : 21.0) * scaleUnit
+                drawHaloText(
+                    label.text,
+                    at: label.point,
+                    centered: true,
+                    fontSize: fontSize,
+                    weight: label.isCity ? .semibold : .medium,
+                    textColor: cgColor(mapFog.labelPrimary),
+                    haloColor: cgColor(mapFog.labelHalo, alphaOverride: 0.88),
+                    haloWidth: 4.0 * scaleUnit,
+                    in: ctx
+                )
+            }
+        }
+
+        return ctx.makeImage()
+    }
+
+    private static func renderFallbackMapBackdropForBounds(
+        width: Int,
+        height: Int,
+        theme: TvTheme,
+        colorSpace: CGColorSpace
+    ) -> CGImage? {
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let m = theme.mapFog
+        ctx.setFillColor(cgColor(m.land))
+        ctx.fill(rect)
+        ctx.setFillColor(cgColor(m.park, alphaOverride: 0.48))
+        ctx.fill(CGRect(x: CGFloat(width) * 0.08, y: CGFloat(height) * 0.22, width: CGFloat(width) * 0.26, height: CGFloat(height) * 0.16))
+        ctx.fill(CGRect(x: CGFloat(width) * 0.64, y: CGFloat(height) * 0.56, width: CGFloat(width) * 0.28, height: CGFloat(height) * 0.18))
+        ctx.setStrokeColor(cgColor(m.water, alphaOverride: 0.72))
+        ctx.setLineWidth(CGFloat(width) * 0.036)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: 0, y: CGFloat(height) * 0.38))
+        ctx.addCurve(
+            to: CGPoint(x: CGFloat(width), y: CGFloat(height) * 0.62),
+            control1: CGPoint(x: CGFloat(width) * 0.35, y: CGFloat(height) * 0.54),
+            control2: CGPoint(x: CGFloat(width) * 0.65, y: CGFloat(height) * 0.44)
+        )
+        ctx.strokePath()
+        return ctx.makeImage()
     }
 
     private static func renderFallbackMapBackdrop(

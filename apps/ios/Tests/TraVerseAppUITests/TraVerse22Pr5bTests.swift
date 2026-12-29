@@ -668,6 +668,21 @@ final class TraVerse22Pr5bTests: XCTestCase {
     // MARK: - Round 1 QA & Designer Regression Tests
 
     @MainActor
+    private func waitUntil(
+        timeoutNanoseconds: UInt64 = 5_000_000_000,
+        pollIntervalNanoseconds: UInt64 = 10_000_000,
+        _ predicate: () -> Bool
+    ) async throws {
+        let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
+        while !predicate() {
+            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                break
+            }
+            try await Task.sleep(nanoseconds: pollIntervalNanoseconds)
+        }
+    }
+
+    @MainActor
     func testTimeLapseVideoExportCancelPropagatesToDetachedTaskAndStaleCallbacksCannotClobberRestartedExport() async throws {
         let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
         let centerHex = H3CellGeometry.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10) ?? 0x8a11aa6306cffff
@@ -678,12 +693,20 @@ final class TraVerse22Pr5bTests: XCTestCase {
         store.onResolveH3Center = { H3CellGeometry.cellToLatLng($0) }
         store.openAtlasTimeLapse()
         store.loadAtlasTimeLapse(reduceMotion: false)
-        try await Task.sleep(nanoseconds: 80_000_000)
+        await store.waitForTimeLapseLoad()
 
-        // 1. Cancel must propagate directly into the detached encoding task.
+        @Sendable func waitForLockFlag(
+            _ lock: OSAllocatedUnfairLock<Bool>,
+            timeoutNanoseconds: UInt64 = 5_000_000_000
+        ) async {
+            let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
+            while !lock.withLock({ $0 }) && DispatchTime.now().uptimeNanoseconds < deadline {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+
         let detachedObservedCancellation = OSAllocatedUnfairLock<Bool>(initialState: false)
         let firstStarted = OSAllocatedUnfairLock<Bool>(initialState: false)
-        let staleProgressHolder = OSAllocatedUnfairLock<(@Sendable (Int) -> Void)?>(initialState: nil)
         let staleFileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("tv22-stale-\(UUID().uuidString).mp4")
         let freshFileURL = FileManager.default.temporaryDirectory
@@ -694,62 +717,73 @@ final class TraVerse22Pr5bTests: XCTestCase {
         }
 
         store.timeLapseMp4ExportRunner = { _, _, _, _, _, onProgress in
-            staleProgressHolder.withLock { $0 = onProgress }
             firstStarted.withLock { $0 = true }
             onProgress(15)
-            for _ in 0..<100 {
+            let deadline = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+            while DispatchTime.now().uptimeNanoseconds < deadline {
                 if Task.isCancelled {
                     detachedObservedCancellation.withLock { $0 = true }
                     throw TimeLapseMp4ExportError.cancelled
                 }
-                try? await Task.sleep(nanoseconds: 10_000_000)
+                try? await Task.sleep(nanoseconds: 5_000_000)
             }
             return staleFileURL
         }
 
         store.startTimeLapseVideoExport(theme: .alabaster)
-        for _ in 0..<40 where !firstStarted.withLock({ $0 }) {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil { firstStarted.withLock { $0 } }
         XCTAssertTrue(firstStarted.withLock { $0 })
         store.cancelTimeLapseVideoExport()
-        for _ in 0..<40 where !detachedObservedCancellation.withLock({ $0 }) {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await waitUntil { detachedObservedCancellation.withLock { $0 } }
         XCTAssertTrue(detachedObservedCancellation.withLock { $0 }, "Cancel MUST propagate into detached Task")
         XCTAssertEqual(store.timeLapse.videoExportState, .idle)
 
-        // 2. Restarted export MUST NOT be clobbered by stale progress or stale completion from an earlier generation.
         let callIndex = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let genAStarted = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let genAAllowFinish = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let genAWroteStaleFile = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let genBAllowFinish = OSAllocatedUnfairLock<Bool>(initialState: false)
+
         store.timeLapseMp4ExportRunner = { _, _, _, _, _, onProgress in
             let idx = callIndex.withLock { v -> Int in v += 1; return v }
             if idx == 1 {
-                // Generation A: ignores cancellation briefly, emits stale progress, returns stale file
-                try? await Task.sleep(nanoseconds: 80_000_000)
+                genAStarted.withLock { $0 = true }
+                await waitForLockFlag(genAAllowFinish)
                 onProgress(99)
                 try Data("stale".utf8).write(to: staleFileURL)
+                genAWroteStaleFile.withLock { $0 = true }
                 return staleFileURL
             } else {
-                // Generation B: stays at 30% while A finishes, then completes cleanly with freshFileURL
                 onProgress(30)
-                try await Task.sleep(nanoseconds: 180_000_000)
+                await waitForLockFlag(genBAllowFinish)
                 try Data("fresh".utf8).write(to: freshFileURL)
                 return freshFileURL
             }
         }
 
         store.startTimeLapseVideoExport(theme: .alabaster)
-        try await Task.sleep(nanoseconds: 25_000_000)
-        // Cancel and immediately restart (generation B supersedes A while A is still emitting stale progress/completion)
+        try await waitUntil { genAStarted.withLock { $0 } }
+        XCTAssertTrue(genAStarted.withLock { $0 })
+
         store.cancelTimeLapseVideoExport()
         store.startTimeLapseVideoExport(theme: .alabaster)
-        try await Task.sleep(nanoseconds: 110_000_000)
-        // Stale progress 99% from A MUST NOT overwrite B's 30%!
-        if case .encoding(let pct) = store.timeLapse.videoExportState {
-            XCTAssertNotEqual(pct, 99, "Stale generation progress MUST NOT clobber newer export")
+        try await waitUntil { store.timeLapse.videoExportState == .encoding(progressPercent: 30) }
+        XCTAssertEqual(store.timeLapse.videoExportState, .encoding(progressPercent: 30))
+
+        genAAllowFinish.withLock { $0 = true }
+        try await waitUntil {
+            genAWroteStaleFile.withLock { $0 } && !FileManager.default.fileExists(atPath: staleFileURL.path)
         }
-        // Wait for B to complete
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await Task.yield()
+        XCTAssertEqual(
+            store.timeLapse.videoExportState,
+            .encoding(progressPercent: 30),
+            "Stale generation progress MUST NOT clobber newer export"
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleFileURL.path), "Stale completed file MUST be unlinked")
+
+        genBAllowFinish.withLock { $0 = true }
+        try await waitUntil { store.timeLapse.videoExportState == .ready(outputURL: freshFileURL) }
         XCTAssertEqual(store.timeLapse.videoExportState, .ready(outputURL: freshFileURL))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staleFileURL.path), "Stale completed file MUST be unlinked")
     }
@@ -794,7 +828,7 @@ final class TraVerse22Pr5bTests: XCTestCase {
     @MainActor
     func testPendingUndoTimerResumesAfterClosingNoteEditorAndClearsOnHistoryDelete() async throws {
         let store = TraVerseUiStore(initialRoute: .garageBikeDetail, atlasMap: .liveEmpty, activeRide: .liveEmpty)
-        store.maintenanceUndoDurationNanoseconds = 60_000_000 // 60 ms for fast deterministic test
+        store.maintenanceUndoDurationNanoseconds = 60_000_000
         let bikeId = TraVerseUuidV7Generator.generate()
         let schedId = TraVerseUuidV7Generator.generate()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
@@ -817,21 +851,22 @@ final class TraVerse22Pr5bTests: XCTestCase {
             )
         ]
 
-        // 1. Open note editor pauses timer; dismissing note editor resumes timer so pendingUndoState does NOT hang forever.
         store.recordComponentServiced(scheduleId: schedId, notes: nil)
         XCTAssertNotNil(store.bikeGarage.pendingUndoState)
         store.openNoteEditorForPendingUndo()
         XCTAssertNotNil(store.bikeGarage.editingHistoryEntryForNote)
         try await Task.sleep(nanoseconds: 100_000_000)
+        await Task.yield()
         XCTAssertNotNil(store.bikeGarage.pendingUndoState, "Undo stays alive while editing note")
 
         store.dismissMaintenanceHistoryNoteEditor()
         XCTAssertNil(store.bikeGarage.editingHistoryEntryForNote)
-        try await Task.sleep(nanoseconds: 120_000_000)
+        try await waitUntil {
+            store.bikeGarage.pendingUndoState == nil && store.bikeGarage.pendingMaintenanceUndoMessage == nil
+        }
         XCTAssertNil(store.bikeGarage.pendingUndoState, "Undo MUST expire after closing note editor")
         XCTAssertNil(store.bikeGarage.pendingMaintenanceUndoMessage)
 
-        // 2. Deleting the pending history entry immediately clears pendingUndoState.
         store.maintenanceUndoDurationNanoseconds = 5_000_000_000
         store.recordComponentServiced(scheduleId: schedId, notes: nil)
         let entryId = try XCTUnwrap(store.bikeGarage.pendingUndoState?.historyEntryId)

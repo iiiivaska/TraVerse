@@ -346,4 +346,70 @@ class TimeLapseVideoExportPlannerTest {
         assertEquals(TimeLapseVideoResolution.HD_1080P, TimeLapseVideoResolution.negotiate(supports1080p = true, isLowRamDevice = false))
         assertEquals(TimeLapseVideoResolution.HD_720P, TimeLapseVideoResolution.negotiate(supports1080p = true, isLowRamDevice = true))
     }
+
+    @Test
+    fun plannerAllowsOnDeviceHealthVisualExportOnlyWhenExplicitlyOptedInWithMandatoryPrivacyMask() {
+        val homeZone = PrivacyZone(
+            id = id(),
+            name = "Home",
+            kind = PrivacyZoneKind.HOME,
+            centerLatDeg = 55.7500,
+            centerLonDeg = 37.6000,
+            radiusMeters = 500.0,
+            jitterLatDeg = 0.0,
+            jitterLonDeg = 0.0,
+            createdAtMs = 1_000L,
+            active = true,
+        )
+        val homeHkHex = HexId(901L)
+        val outerHkHexA = HexId(902L)
+        val outerHkHexB = HexId(903L)
+        val coords = mapOf(
+            homeHkHex to GeoCoordinate(55.7500, 37.6000),
+            outerHkHexA to GeoCoordinate(55.9000, 37.8000),
+            outerHkHexB to GeoCoordinate(55.9400, 37.8600),
+        )
+        val hkHexes = listOf(
+            Hex(homeHkHex, 10_000L, Hex.PROVENANCE_APPLE_HEALTHKIT),
+            Hex(outerHkHexA, 20_000L, Hex.PROVENANCE_APPLE_HEALTHKIT),
+            Hex(outerHkHexB, 30_000L, Hex.PROVENANCE_APPLE_HEALTHKIT),
+        )
+        val hkRide = RideSummary(
+            id = id(1_765_094_410_000L),
+            riderId = id(),
+            startedAtMs = 10_000L,
+            endedAtMs = 30_000L,
+            distanceMeters = 14_500.0,
+            unlockedHexCount = 3,
+            provenance = RideProvenance(SourceProvider.APPLE_HEALTHKIT),
+        )
+
+        // Default (allowOnDeviceHealthVisualExport = false) MUST fail closed.
+        val defaultRes = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes = hkHexes,
+            rideSummaries = listOf(hkRide),
+            activePrivacyZones = listOf(homeZone),
+            hexCenterResolver = { coords[it] },
+            privacyTrimSeed = 77L,
+        )
+        assertIs<TimeLapseVideoExportPlanResult.Rejected>(defaultRes)
+
+        // Explicit opt-in (allowOnDeviceHealthVisualExport = true) builds privacy-masked 210-frame plan.
+        val optInRes = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes = hkHexes,
+            rideSummaries = listOf(hkRide),
+            activePrivacyZones = listOf(homeZone),
+            hexCenterResolver = { coords[it] },
+            privacyTrimSeed = 77L,
+            cityNameRu = "Москва",
+            allowOnDeviceHealthVisualExport = true,
+        )
+        val plan = assertIs<TimeLapseVideoExportPlanResult.Ready>(optInRes).plan
+        assertEquals(210, plan.totalFrames)
+        assertEquals(setOf(outerHkHexA, outerHkHexB), plan.timeline.sortedHexes.map { it.hexId }.toSet())
+        assertEquals(1, plan.timeline.maskedPrivacyZoneHexCount)
+        assertTrue(plan.hasActivePrivacyZone)
+        assertEquals("Дом скрыт · 500 м", plan.privacyBadgeTextRu)
+        assertTrue(abs(plan.cameraFrame.centerLatDeg - 55.92) < 0.01)
+    }
 }

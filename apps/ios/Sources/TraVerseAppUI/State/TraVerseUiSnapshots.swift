@@ -1992,6 +1992,15 @@ public enum BikeMaintenanceFocus: String, Sendable, Equatable, Hashable {
 public struct RideDetailUiSnapshot: Sendable, Equatable {
     public static let healthKitShareBlockedMessageRu =
         "Данные Apple Health хранятся только локально (Apple 5.1.3)"
+    public static let healthKitGpxAndRepeatBlockedNoteRu =
+        healthKitGpxAndRepeatBlockedNoteRu(hasActivePrivacyZone: true)
+
+    public static func healthKitGpxAndRepeatBlockedNoteRu(hasActivePrivacyZone: Bool) -> String {
+        if hasActivePrivacyZone {
+            return "Открытка 9:16 создаётся локально без биометрии (зона «Дом» скрыта). Экспорт GPX и «Повторить маршрут» отключены для поездок Apple Health."
+        }
+        return "Открытка 9:16 создаётся локально без биометрии. Зона «Дом» не настроена — можно добавить в Настройках. Экспорт GPX и «Повторить маршрут» отключены для поездок Apple Health."
+    }
 
     public var isLoading: Bool
     public var isSavingMetadata: Bool
@@ -2012,6 +2021,14 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
     public var elevationScrubFraction: Double?
     public var statusMessage: String?
     public var errorMessage: String?
+
+    public var isOnDeviceVisualPostcardAllowed: Bool {
+        ride != nil
+    }
+
+    public var requiresHealthKitVisualConsent: Bool {
+        ride?.provenance.sourceProvider.isHealthKit == true
+    }
 
     public var displayedUnlockedHexCount: Int {
         if let ride, !ride.unlockedHexIds.isEmpty {

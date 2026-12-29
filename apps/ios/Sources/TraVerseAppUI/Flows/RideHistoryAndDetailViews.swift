@@ -902,9 +902,14 @@ private struct RideDetailShareSheetItem: Identifiable {
 #if canImport(UIKit)
 private struct RideDetailActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    var onComplete: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            onComplete?()
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
@@ -920,7 +925,9 @@ public struct RideDetailView: View {
     @State private var draftTitle = ""
     @State private var draftBikeId: String? = nil
     @State private var isDeleteAlertPresented = false
+    @State private var consentState = HealthKitConsentDispatchState()
     @State private var shareSheetItem: RideDetailShareSheetItem?
+    @State private var lastPresentedShareURL: URL?
 
     public init(store: TraVerseUiStore, rideId: String) {
         self.store = store
@@ -945,119 +952,145 @@ public struct RideDetailView: View {
         GeometryReader { proxy in
             let mapHeight = max(theme.metrics.touchHudPrimary * 4, proxy.size.height * 0.42)
 
-            ScrollViewReader { scrollProxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
-                        if detail.isLoading && ride == nil {
-                            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                                TraVerseNavigationBackBar(
-                                    parentLabel: store.backParentTitle,
-                                    title: displayTitle,
-                                    onBack: { store.navigateBack() }
-                                )
-                                TvLoadingSkeleton(lineCount: 4)
-                            }
-                            .padding(.horizontal, theme.metrics.safeAreaSide)
-                            .padding(.top, theme.metrics.spacingMd)
-                        } else if let ride {
-                            // 1. 42% Live MapLibre map with solid 2-layer route + floating glass Таймлапс button
-                            RideDetailTrackMapHero(
-                                provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
-                                displaySegments: detail.mapDisplaySegments,
-                                scrubCoordinate: store.rideDetailScrubCoordinate(for: detail.elevationScrubFraction),
-                                height: mapHeight,
-                                parentBackLabel: store.backParentTitle,
-                                isLoadingDetails: detail.isLoading,
-                                isMaskPrivacyZonesOnPreview: detail.isMaskPrivacyZonesOnPreview,
-                                activePrivacyZoneCount: detail.activePrivacyZoneCount,
-                                surfacePreference: store.surfaceGlassPreference,
-                                overrideReduceTransparency: store.overrideReduceTransparency,
-                                onBack: { store.navigateBack() },
-                                onTogglePrivacyPreview: { store.toggleRideDetailPrivacyPreview() },
-                                onOpenTimeLapse: {
-                                    TvHaptics.trigger(.selection)
-                                    store.openAtlasTimeLapse(focusRideId: ride.id)
+            ZStack(alignment: .top) {
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+                            if detail.isLoading && ride == nil {
+                                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                                    TraVerseNavigationBackBar(
+                                        parentLabel: store.backParentTitle,
+                                        title: displayTitle,
+                                        onBack: { store.navigateBack() }
+                                    )
+                                    TvLoadingSkeleton(lineCount: 4)
                                 }
-                            )
-
-                            VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
-                                // 2. Editable Title + Date & Bike + Single Calm 3-Metric Row
-                                rideHeaderAndMetricsSection(
-                                    ride: ride,
-                                    displayTitle: displayTitle,
-                                    detail: detail,
-                                    cardShape: cardShape,
-                                    sizing: sizing
-                                )
-
-                                // 3. Interactive Elevation Profile Chart (12pt horizontal Canvas inset, scrubs live map marker)
-                                RideDetailElevationProfileCard(
-                                    profile: detail.elevationProfile,
-                                    totalDistanceKm: max(0.0, ride.distanceMeters) / 1_000.0,
-                                    scrubFraction: detail.elevationScrubFraction,
-                                    onScrubFraction: { store.scrubRideDetailElevation(fraction: $0) }
-                                )
-
-                                // 4. Bottom Action Row: Открытка 9:16 + Экспорт GPX (Strict Apple 5.1.3 Lock)
-                                reExportActionsSection(
-                                    ride: ride,
-                                    detail: detail,
-                                    displayTitle: displayTitle
-                                )
-                                .id("ride-detail-export-section")
-
-                                // 5. Quiet Delete Action
-                                Button {
-                                    isDeleteAlertPresented = true
-                                } label: {
-                                    HStack(spacing: theme.metrics.spacingSm) {
-                                        TvIconView(.trash, size: theme.metrics.spacingLg, color: theme.colors.accentTimerRed, weight: .medium)
-                                        Text(detail.isDeleting ? "Удаление…" : "Удалить поездку")
-                                            .tvTextStyle(theme.typography.buttonLabel)
-                                            .foregroundStyle(theme.colors.accentTimerRed)
+                                .padding(.horizontal, theme.metrics.safeAreaSide)
+                                .padding(.top, theme.metrics.spacingMd)
+                            } else if let ride {
+                                // 1. 42% Live MapLibre map with solid 2-layer route + floating glass Таймлапс button
+                                RideDetailTrackMapHero(
+                                    provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
+                                    displaySegments: detail.mapDisplaySegments,
+                                    scrubCoordinate: store.rideDetailScrubCoordinate(for: detail.elevationScrubFraction),
+                                    height: mapHeight,
+                                    isLoadingDetails: detail.isLoading,
+                                    surfacePreference: store.surfaceGlassPreference,
+                                    overrideReduceTransparency: store.overrideReduceTransparency,
+                                    onOpenTimeLapse: {
+                                        TvHaptics.trigger(.selection)
+                                        store.openAtlasTimeLapse(focusRideId: ride.id)
                                     }
-                                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(detail.isLoading || detail.isDeleting)
-                                .id("ride-detail-delete-section")
-                            }
-                            .padding(.horizontal, theme.metrics.safeAreaSide)
-                            .padding(.bottom, theme.metrics.spacing2xl)
-                        } else {
-                            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                                TraVerseNavigationBackBar(
-                                    parentLabel: store.backParentTitle,
-                                    title: "Поездка",
-                                    onBack: { store.navigateBack() }
                                 )
-                                TvToast(message: detail.errorMessage ?? "Поездка не найдена", tone: .error)
-                                TvSecondaryButton(title: "Вернуться в Журнал") {
-                                    store.navigateBack()
+
+                                VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+                                    // 2. Editable Title + Date & Bike + Single Calm 3-Metric Row
+                                    rideHeaderAndMetricsSection(
+                                        ride: ride,
+                                        displayTitle: displayTitle,
+                                        detail: detail,
+                                        cardShape: cardShape,
+                                        sizing: sizing
+                                    )
+
+                                    // 3. Interactive Elevation Profile Chart (12pt horizontal Canvas inset, scrubs live map marker)
+                                    RideDetailElevationProfileCard(
+                                        profile: detail.elevationProfile,
+                                        totalDistanceKm: max(0.0, ride.distanceMeters) / 1_000.0,
+                                        scrubFraction: detail.elevationScrubFraction,
+                                        onScrubFraction: { store.scrubRideDetailElevation(fraction: $0) }
+                                    )
+
+                                    // 4. Bottom Action Row: Открытка 9:16 + Экспорт GPX (Strict Apple 5.1.3 Lock)
+                                    reExportActionsSection(
+                                        ride: ride,
+                                        detail: detail,
+                                        displayTitle: displayTitle
+                                    )
+                                    .id("ride-detail-export-section")
+
+                                    // 5. Quiet Delete Action
+                                    Button {
+                                        isDeleteAlertPresented = true
+                                    } label: {
+                                        HStack(spacing: theme.metrics.spacingSm) {
+                                            TvIconView(.trash, size: theme.metrics.spacingLg, color: theme.colors.accentTimerRed, weight: .medium)
+                                            Text(detail.isDeleting ? "Удаление…" : "Удалить поездку")
+                                                .tvTextStyle(theme.typography.buttonLabel)
+                                                .foregroundStyle(theme.colors.accentTimerRed)
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(detail.isLoading || detail.isDeleting)
+                                    .id("ride-detail-delete-section")
                                 }
+                                .padding(.horizontal, theme.metrics.safeAreaSide)
+                                .padding(.bottom, theme.metrics.spacing2xl)
+                            } else {
+                                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                                    TraVerseNavigationBackBar(
+                                        parentLabel: store.backParentTitle,
+                                        title: "Поездка",
+                                        onBack: { store.navigateBack() }
+                                    )
+                                    TvToast(message: detail.errorMessage ?? "Поездка не найдена", tone: .error)
+                                    TvSecondaryButton(title: "Вернуться в Журнал") {
+                                        store.navigateBack()
+                                    }
+                                }
+                                .padding(.horizontal, theme.metrics.safeAreaSide)
+                                .padding(.top, theme.metrics.spacingMd)
                             }
-                            .padding(.horizontal, theme.metrics.safeAreaSide)
-                            .padding(.top, theme.metrics.spacingMd)
                         }
                     }
-                }
-                .background(theme.colors.surfaceBase)
-                #if DEBUG
-                .onAppear {
-                    guard detail.ride != nil,
-                          ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                        scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                    .background(theme.colors.surfaceBase)
+                    #if DEBUG
+                    .onAppear {
+                        guard detail.ride != nil else { return }
+                        let args = ProcessInfo.processInfo.arguments
+                        if args.contains("--qa-scroll-export") {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                                scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                            }
+                        }
+                        if args.contains("--qa-hk-consent-sheet") {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                                consentState.requestConsent(for: .rideDetailPostcard)
+                            }
+                        }
                     }
-                }
-                .onChange(of: detail.ride?.id) { loadedId in
-                    guard loadedId != nil,
-                          ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                        scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                    .onChange(of: detail.ride?.id) { loadedId in
+                        guard loadedId != nil else { return }
+                        let args = ProcessInfo.processInfo.arguments
+                        if args.contains("--qa-scroll-export") {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                                scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                            }
+                        }
+                        if args.contains("--qa-hk-consent-sheet") {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                                consentState.requestConsent(for: .rideDetailPostcard)
+                            }
+                        }
                     }
+                    #endif
                 }
-                #endif
+
+                // Pinned strictly inside safeArea (outside ScrollView) so top floating controls never collide with iOS status bar / Dynamic Island.
+                if ride != nil {
+                    RideDetailFloatingTopHeaderBar(
+                        parentBackLabel: store.backParentTitle,
+                        isMaskPrivacyZonesOnPreview: detail.isMaskPrivacyZonesOnPreview,
+                        activePrivacyZoneCount: detail.activePrivacyZoneCount,
+                        surfacePreference: store.surfaceGlassPreference,
+                        overrideReduceTransparency: store.overrideReduceTransparency,
+                        onBack: { store.navigateBack() },
+                        onTogglePrivacyPreview: { store.toggleRideDetailPrivacyPreview() }
+                    )
+                    .padding(.horizontal, theme.metrics.safeAreaSide)
+                    .padding(.top, theme.metrics.spacingSm)
+                }
             }
         }
         .alert("Удалить «\(displayTitle)»?", isPresented: $isDeleteAlertPresented) {
@@ -1074,9 +1107,39 @@ public struct RideDetailView: View {
                     : "Поездка будет удалена из журнала, пробег велосипеда обновится, а уникальные участки снова скроет туман."
             )
         }
+        .sheet(
+            item: $consentState.presentedKind,
+            onDismiss: { handleConsentSheetDismissed() }
+        ) { kind in
+            HealthKitVisualExportConsentSheet(
+                exportKind: kind,
+                activePrivacyZoneCount: store.rideDetail.activePrivacyZoneCount,
+                activePrivacyRadiusMeters: store.rideDetail.activePrivacyRadiusMeters,
+                onConfirm: {
+                    consentState.confirmConsent()
+                },
+                onCancel: {
+                    consentState.cancelConsent()
+                }
+            )
+            .tvTheme(theme)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
         #if canImport(UIKit)
-        .sheet(item: $shareSheetItem) { item in
-            RideDetailActivityShareSheet(items: [item.fileURL])
+        .sheet(
+            item: $shareSheetItem,
+            onDismiss: {
+                TraVerseShareTempStorage.cleanupExportedFile(at: lastPresentedShareURL)
+                lastPresentedShareURL = nil
+            }
+        ) { item in
+            RideDetailActivityShareSheet(items: [item.fileURL]) {
+                TraVerseShareTempStorage.cleanupExportedFile(at: item.fileURL)
+                if lastPresentedShareURL == item.fileURL {
+                    lastPresentedShareURL = nil
+                }
+            }
         }
         #endif
     }
@@ -1228,12 +1291,21 @@ public struct RideDetailView: View {
         detail: RideDetailUiSnapshot,
         displayTitle: String
     ) -> some View {
-        let canShare = detail.isExternalShareAllowed && !ride.provenance.sourceProvider.isHealthKit
+        let isHealthKitRide = ride.provenance.sourceProvider.isHealthKit
+        let canShareGpxAndRepeat = detail.isExternalShareAllowed && !isHealthKitRide
+        let canExportPostcard = canShareGpxAndRepeat || isHealthKitRide
         let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            // INVARIANT: Apple 5.1.3(i) — APPLE_HEALTHKIT rides hard-disable external 9:16 PNG and .gpx export.
-            if !canShare {
+            if isHealthKitRide {
+                TvStatusBanner(
+                    title: "Поездка из Apple Health",
+                    message: RideDetailUiSnapshot.healthKitGpxAndRepeatBlockedNoteRu(
+                        hasActivePrivacyZone: detail.activePrivacyZoneCount > 0
+                    ),
+                    tone: .info
+                )
+            } else if !canShareGpxAndRepeat {
                 TvStatusBanner(
                     title: "Ограничение Apple Health",
                     message: detail.shareBlockedReason ?? RideDetailUiSnapshot.healthKitShareBlockedMessageRu,
@@ -1250,21 +1322,18 @@ public struct RideDetailView: View {
 
             HStack(spacing: theme.metrics.spacingSm) {
                 Button {
-                    guard let maskedSegments = store.prepareMaskedSegmentsForExternalRideExport() else { return }
-                    if let pngURL = Self.renderRideDetailPostcardPng(
-                        ride: ride,
-                        displayTitle: displayTitle,
-                        maskedSegments: maskedSegments,
-                        elevationProfile: detail.elevationProfile,
-                        activePrivacyZoneCount: detail.activePrivacyZoneCount,
-                        activePrivacyRadiusMeters: detail.activePrivacyRadiusMeters,
-                        theme: theme
-                    ) {
-                        store.rideDetail.errorMessage = nil
-                        store.rideDetail.statusMessage = "Открытка 9:16 готова к отправке"
-                        shareSheetItem = RideDetailShareSheetItem(fileURL: pngURL)
+                    if isHealthKitRide {
+                        TvHaptics.trigger(.lightImpact)
+                        consentState.requestConsent(for: .rideDetailPostcard)
                     } else {
-                        store.rideDetail.errorMessage = "Не удалось подготовить открытку 9:16."
+                        Task {
+                            await exportRidePostcardAsync(
+                                ride: ride,
+                                detail: detail,
+                                displayTitle: displayTitle,
+                                includeHealthKitVisualsOnDevice: false
+                            )
+                        }
                     }
                 } label: {
                     HStack(spacing: theme.metrics.spacingXs) {
@@ -1276,32 +1345,33 @@ public struct RideDetailView: View {
                             .minimumScaleFactor(0.85)
                     }
                     .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
-                    .background(canShare ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: ctaShape)
+                    .background(canExportPostcard ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: ctaShape)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canShare || detail.isLoading || detail.isPreparingExport)
+                .disabled(!canExportPostcard || detail.isLoading || detail.isPreparingExport)
 
                 Button {
                     Task {
                         if let gpxURL = await store.exportRideDetailGpx() {
+                            lastPresentedShareURL = gpxURL
                             shareSheetItem = RideDetailShareSheetItem(fileURL: gpxURL)
                         }
                     }
                 } label: {
                     Text("Экспорт GPX")
                         .tvTextStyle(theme.typography.buttonLabel)
-                        .foregroundStyle(canShare && !detail.isLoading ? theme.colors.inkPrimary : theme.colors.inkTertiary)
+                        .foregroundStyle(canShareGpxAndRepeat && !detail.isLoading ? theme.colors.inkPrimary : theme.colors.inkTertiary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
                         .background(theme.colors.surfaceElevated, in: ctaShape)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canShare || detail.isLoading || detail.isPreparingExport)
+                .disabled(!canShareGpxAndRepeat || detail.isLoading || detail.isPreparingExport)
             }
 
             // INVARIANT: Apple 5.1.3 — "Повторить маршрут" blocks APPLE_HEALTHKIT rides from saving into main.sqlite saved_routes.
-            if !ride.provenance.sourceProvider.isHealthKit {
+            if !isHealthKitRide {
                 Button {
                     TvHaptics.trigger(.selection)
                     _ = store.repeatRideAsRoute(ride, saveToLibrary: true)
@@ -1321,6 +1391,71 @@ public struct RideDetailView: View {
         }
     }
 
+    private func handleConsentSheetDismissed() {
+        guard consentState.consumeConfirmedActionOnDismiss() == .rideDetailPostcard,
+              let currentRide = store.rideDetail.ride else { return }
+        let title = RideHistoryUiFormatter.formatRideTitle(
+            title: currentRide.title,
+            startedAtMs: currentRide.startedAtMs
+        )
+        Task {
+            await exportRidePostcardAsync(
+                ride: currentRide,
+                detail: store.rideDetail,
+                displayTitle: title,
+                includeHealthKitVisualsOnDevice: true
+            )
+        }
+    }
+
+    @MainActor
+    private func exportRidePostcardAsync(
+        ride: PersistedRideDetail,
+        detail: RideDetailUiSnapshot,
+        displayTitle: String,
+        includeHealthKitVisualsOnDevice: Bool
+    ) async {
+        guard !store.rideDetail.isPreparingExport else { return }
+        guard let maskedSegments = store.prepareMaskedSegmentsForExternalRideExport(
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice
+        ) else { return }
+        store.rideDetail.isPreparingExport = true
+        defer { store.rideDetail.isPreparingExport = false }
+
+        let activeZones = (store.onActivePrivacyZones?() ?? detail.activePrivacyZones).filter(\.active)
+        let mapProvider = store.mapViewportProvider as? LiveMapLibreViewportProvider
+        let nativeCore = mapProvider?.attachedNativeCore
+        let gazetteer = store.onLoadGazetteerMacroEntries?() ?? []
+        let preRenderedMap = await TimeLapseMp4Exporter.renderRidePostcardMapImage(
+            ride: ride,
+            maskedSegments: maskedSegments,
+            activePrivacyZones: activeZones,
+            theme: theme,
+            mapProvider: mapProvider,
+            nativeCore: nativeCore,
+            hexCenterResolver: store.onResolveH3Center,
+            gazetteerEntries: gazetteer
+        )
+        if let pngURL = Self.renderRideDetailPostcardPng(
+            ride: ride,
+            displayTitle: displayTitle,
+            maskedSegments: maskedSegments,
+            elevationProfile: detail.elevationProfile,
+            activePrivacyZoneCount: activeZones.count,
+            activePrivacyRadiusMeters: activeZones.map { Int($0.radiusMeters.rounded()) }.max(),
+            theme: theme,
+            includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice,
+            preRenderedMapImage: preRenderedMap
+        ) {
+            store.rideDetail.errorMessage = nil
+            store.rideDetail.statusMessage = "Открытка 9:16 готова к отправке"
+            lastPresentedShareURL = pngURL
+            shareSheetItem = RideDetailShareSheetItem(fileURL: pngURL)
+        } else {
+            store.rideDetail.errorMessage = "Не удалось подготовить открытку 9:16."
+        }
+    }
+
     @MainActor
     public static func renderRideDetailPostcardPng(
         ride: PersistedRideDetail,
@@ -1329,10 +1464,15 @@ public struct RideDetailView: View {
         elevationProfile: RideElevationProfileSnapshot,
         activePrivacyZoneCount: Int,
         activePrivacyRadiusMeters: Int? = nil,
-        theme: TvTheme
+        theme: TvTheme,
+        includeHealthKitVisualsOnDevice: Bool = false,
+        preRenderedMapImage: CGImage? = nil
     ) -> URL? {
-        // INVARIANT: Apple 5.1.3(i) defense-in-depth — never render an external PNG for APPLE_HEALTHKIT rides.
-        guard !ride.provenance.sourceProvider.isHealthKit && ride.isExternalShareAllowed else {
+        // INVARIANT: Apple 5.1.3(i) defense-in-depth — default path rejects APPLE_HEALTHKIT rides;
+        // only explicit on-device visual opt-in (includeHealthKitVisualsOnDevice == true) renders a zero-biometric PNG.
+        let isAllowed = (!ride.provenance.sourceProvider.isHealthKit && ride.isExternalShareAllowed)
+            || (includeHealthKitVisualsOnDevice && ride.provenance.sourceProvider.isHealthKit)
+        guard isAllowed else {
             return nil
         }
 
@@ -1343,14 +1483,15 @@ public struct RideDetailView: View {
             maskedSegments: maskedSegments,
             elevationProfile: elevationProfile,
             activePrivacyZoneCount: activePrivacyZoneCount,
-            activePrivacyRadiusMeters: activePrivacyRadiusMeters
+            activePrivacyRadiusMeters: activePrivacyRadiusMeters,
+            preRenderedMapImage: preRenderedMapImage
         )
         let renderer = ImageRenderer(content: content)
         renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
         renderer.scale = 2.0
 
-        let fileURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("traverse-ride-detail-9x16.png")
+        let fileURL = TraVerseShareTempStorage.shareTempDirectory()
+            .appendingPathComponent("traverse-ride-detail-9x16-\(UUID().uuidString.lowercased()).png")
 
         #if canImport(UIKit)
         guard let uiImage = renderer.uiImage, let data = uiImage.pngData() else { return nil }
@@ -1384,6 +1525,66 @@ public struct RideDetailView: View {
 
 // MARK: - 42% Ride Detail Live MapLibre Hero (Solid 2-Layer Route + Scrub Marker + Floating Таймлапс)
 
+private struct RideDetailFloatingTopHeaderBar: View {
+    @Environment(\.tvTheme) private var theme
+
+    let parentBackLabel: String
+    let isMaskPrivacyZonesOnPreview: Bool
+    let activePrivacyZoneCount: Int
+    let surfacePreference: TvSurfaceGlassPreference
+    let overrideReduceTransparency: Bool?
+    let onBack: () -> Void
+    let onTogglePrivacyPreview: () -> Void
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+
+        HStack(spacing: theme.metrics.spacingSm) {
+            Button(action: onBack) {
+                HStack(spacing: theme.metrics.spacingXs) {
+                    TvIconView(.back, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkPrimary, weight: .semibold)
+                    Text(parentBackLabel)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                }
+                .padding(.horizontal, theme.metrics.spacingMd)
+                .frame(minHeight: theme.metrics.touchMin)
+                .tvSurfaceGlass(
+                    role: .floatingControl,
+                    cornerRadius: theme.metrics.radiusPill,
+                    preference: surfacePreference,
+                    overrideReduceTransparency: overrideReduceTransparency
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Назад: \(parentBackLabel)")
+
+            Spacer(minLength: theme.metrics.spacingSm)
+
+            if activePrivacyZoneCount > 0 {
+                Button(action: onTogglePrivacyPreview) {
+                    HStack(spacing: theme.metrics.spacingXs) {
+                        TvIconView(.shield, size: theme.metrics.spacingMd + sizing.borderStrong, color: isMaskPrivacyZonesOnPreview ? theme.colors.wearOk : theme.colors.inkSecondary)
+                        Text(isMaskPrivacyZonesOnPreview ? "Дом скрыт" : "Полный трек")
+                            .tvTextStyle(theme.typography.captionMetric)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                    }
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .frame(minHeight: theme.metrics.touchMin)
+                    .tvSurfaceGlass(
+                        role: .floatingControl,
+                        cornerRadius: theme.metrics.radiusPill,
+                        preference: surfacePreference,
+                        overrideReduceTransparency: overrideReduceTransparency
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 private struct RideDetailTrackMapHero: View {
     @Environment(\.tvTheme) private var theme
 
@@ -1391,19 +1592,12 @@ private struct RideDetailTrackMapHero: View {
     let displaySegments: [PersistedTrackSegment]
     let scrubCoordinate: RedactedGeoPoint?
     let height: CGFloat
-    let parentBackLabel: String
     let isLoadingDetails: Bool
-    let isMaskPrivacyZonesOnPreview: Bool
-    let activePrivacyZoneCount: Int
     let surfacePreference: TvSurfaceGlassPreference
     let overrideReduceTransparency: Bool?
-    let onBack: () -> Void
-    let onTogglePrivacyPreview: () -> Void
     let onOpenTimeLapse: () -> Void
 
     var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
-
         ZStack {
             #if canImport(MapLibre) && canImport(UIKit)
             if let provider {
@@ -1422,53 +1616,6 @@ private struct RideDetailTrackMapHero: View {
             #endif
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-        .overlay(alignment: .top) {
-            HStack(spacing: theme.metrics.spacingSm) {
-                Button(action: onBack) {
-                    HStack(spacing: theme.metrics.spacingXs) {
-                        TvIconView(.back, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkPrimary, weight: .semibold)
-                        Text(parentBackLabel)
-                            .tvTextStyle(theme.typography.bodySecondary)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                    }
-                    .padding(.horizontal, theme.metrics.spacingMd)
-                    .frame(minHeight: theme.metrics.touchMin)
-                    .tvSurfaceGlass(
-                        role: .floatingControl,
-                        cornerRadius: theme.metrics.radiusPill,
-                        preference: surfacePreference,
-                        overrideReduceTransparency: overrideReduceTransparency
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Назад: \(parentBackLabel)")
-
-                Spacer(minLength: theme.metrics.spacingSm)
-
-                if activePrivacyZoneCount > 0 {
-                    Button(action: onTogglePrivacyPreview) {
-                        HStack(spacing: theme.metrics.spacingXs) {
-                            TvIconView(.shield, size: theme.metrics.spacingMd + sizing.borderStrong, color: isMaskPrivacyZonesOnPreview ? theme.colors.wearOk : theme.colors.inkSecondary)
-                            Text(isMaskPrivacyZonesOnPreview ? "Дом скрыт" : "Полный трек")
-                                .tvTextStyle(theme.typography.captionMetric)
-                                .foregroundStyle(theme.colors.inkPrimary)
-                        }
-                        .padding(.horizontal, theme.metrics.spacingMd)
-                        .frame(minHeight: theme.metrics.touchMin)
-                        .tvSurfaceGlass(
-                            role: .floatingControl,
-                            cornerRadius: theme.metrics.radiusPill,
-                            preference: surfacePreference,
-                            overrideReduceTransparency: overrideReduceTransparency
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, theme.metrics.safeAreaSide)
-            .padding(.top, theme.metrics.spacingSm)
-        }
         .overlay(alignment: .bottomTrailing) {
             Button(action: onOpenTimeLapse) {
                 HStack(spacing: theme.metrics.spacingXs) {
@@ -2042,7 +2189,7 @@ public struct RideDetailElevationProfileCard: View {
     }
 }
 
-// MARK: - 9:16 Masked Postcard Export Canvas View (1080×1920 @ 2x)
+// MARK: - 9:16 Masked Postcard Export Canvas View (1080×1920 @ 2x — Parity with 9:16 MP4)
 
 private struct RideDetailPostcardExportCanvasView: View {
     let theme: TvTheme
@@ -2052,69 +2199,99 @@ private struct RideDetailPostcardExportCanvasView: View {
     let elevationProfile: RideElevationProfileSnapshot
     let activePrivacyZoneCount: Int
     let activePrivacyRadiusMeters: Int?
+    let preRenderedMapImage: CGImage?
 
     var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let kmText = RideHistoryUiFormatter.formatDistanceKm(ride.distanceMeters)
         let durationText = RideHistoryUiFormatter.formatDurationHuman(ride.durationMs)
         let dateText = RideHistoryUiFormatter.formatRideDateTime(startedAtMs: ride.startedAtMs)
         let gainInt = max(0, Int(elevationProfile.elevationGainMeters.rounded()))
-        let privacyLabel = RideHistoryUiFormatter.formatHiddenPrivacyZonesRu(
-            activePrivacyZoneCount,
-            radiusMeters: activePrivacyRadiusMeters
-        )
+        let hasActivePrivacyZone = activePrivacyZoneCount > 0
+        let privacyBadgeText: String = {
+            guard hasActivePrivacyZone else { return "Атлас открытий" }
+            let radius = activePrivacyRadiusMeters.map { PrivacyZoneUiSnapshot.formatRadiusRu(Double($0)) } ?? "500 м"
+            return "Дом скрыт · \(radius)"
+        }()
+        let hexHero = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianHexWord(for: ride.unlockedHexIds.count)) · \(kmText)"
+        let secondaryMetrics = elevationProfile.hasElevationData
+            ? "\(durationText) · Набор +\(gainInt) м"
+            : durationText
 
-        VStack(spacing: theme.metrics.spacingMd) {
-            VStack(spacing: 0) {
-                ZStack(alignment: .bottom) {
-                    RideDetailFallbackTrackCanvas(displaySegments: maskedSegments)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZStack(alignment: .bottom) {
+            if let preRenderedMapImage {
+                Image(decorative: preRenderedMapImage, scale: 2.0)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            } else {
+                RideDetailFallbackTrackCanvas(displaySegments: maskedSegments)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
-                    TvOverlayBadge(
-                        leadingText: privacyLabel,
-                        trailingText: "© OpenStreetMap contributors",
-                        icon: .shield,
-                        surfacePreference: .opaqueFallback,
-                        overrideReduceTransparency: true
-                    )
-                    .padding(.horizontal, theme.metrics.spacingMd)
-                    .padding(.bottom, theme.metrics.spacingMd)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Floating frosted metrics card matching Time-Lapse 9:16 MP4 visual language 1:1
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                Text(hexHero)
+                    .tvTextStyle(theme.typography.titleLarge)
+                    .foregroundStyle(theme.colors.accentPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
-                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                    Text(displayTitle)
-                        .tvTextStyle(theme.typography.titleScreen)
+                Text(displayTitle)
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .lineLimit(2)
+
+                HStack(spacing: theme.metrics.spacingSm) {
+                    Text(secondaryMetrics)
+                        .tvTextStyle(theme.typography.bodySecondary)
                         .foregroundStyle(theme.colors.inkPrimary)
-                        .lineLimit(2)
+                    Spacer(minLength: theme.metrics.spacingSm)
+                    Text(dateText)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                }
 
-                    Text("\(kmText) · \(durationText) · +\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianNewHexPhrase(for: ride.unlockedHexIds.count))")
-                        .tvTextStyle(theme.typography.metricInline)
-                        .foregroundStyle(theme.colors.accentPrimary)
+                Rectangle()
+                    .fill(theme.colors.borderSeparator)
+                    .frame(maxWidth: .infinity, minHeight: sizing.hairline, maxHeight: sizing.hairline)
 
-                    HStack(spacing: theme.metrics.spacingSm) {
-                        Text(dateText)
-                            .tvTextStyle(theme.typography.bodySecondary)
-                            .foregroundStyle(theme.colors.inkSecondary)
-                        Spacer(minLength: theme.metrics.spacingSm)
-                        if elevationProfile.hasElevationData {
-                            Text("Набор +\(gainInt) м")
-                                .tvTextStyle(theme.typography.bodySecondary)
-                                .foregroundStyle(theme.colors.inkSecondary)
-                        }
+                HStack(spacing: theme.metrics.spacingXs) {
+                    Text("\(TimeLapseVideoExportPlanner.footerBrandText) ·")
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .lineLimit(1)
+
+                    if hasActivePrivacyZone {
+                        TvIconView(.shield, size: theme.metrics.spacingMd, color: theme.colors.wearOk, weight: .semibold)
                     }
 
-                    Text("TraVerse")
+                    Text(privacyBadgeText)
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    Spacer(minLength: theme.metrics.spacingXs)
+
+                    Text(TimeLapseVideoExportPlanner.attributionText)
                         .tvTextStyle(theme.typography.captionMetric)
                         .foregroundStyle(theme.colors.inkTertiary)
+                        .lineLimit(1)
                 }
-                .padding(theme.metrics.spacingLg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.colors.surfaceCard)
             }
-            .clipShape(cardShape)
+            .padding(theme.metrics.spacingLg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceCard.opacity(0.94), in: cardShape)
+            .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+            .padding(.horizontal, theme.metrics.spacingLg)
+            .padding(.bottom, theme.metrics.spacing3xl)
         }
-        .padding(theme.metrics.spacingLg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.colors.surfaceBase)
         .tvTheme(theme)
