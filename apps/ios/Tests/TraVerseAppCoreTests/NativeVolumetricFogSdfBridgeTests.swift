@@ -137,6 +137,11 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
             centerLonDeg: 13.362
         )
         XCTAssertEqual(hiPatch.status, .needsFullRebuild)
+        XCTAssertNil(hiPatch.meta)
+        XCTAssertEqual(hiPatch.dirtyRect, NativeFogSdfDirtyRect())
+        XCTAssertThrowsError(try sdfSession.currentView())
+        XCTAssertEqual(try sdfSession.patchUnlockedHexR16f(unionSession: unionSession,
+            centerLatDeg: 52.519, centerLonDeg: 13.372).status, .needsFullRebuild)
 
         // [P0-9] Murmansk 69N z20 landscape safe altitude scaling + Stage 2 Obsidian caps + [P1-10b] 650 ms slots
         var obsTheme = try bridge.defaultVolumetricFogTheme(.obsidian)
@@ -226,6 +231,7 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
             let ref = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
             let fresh = try bridge.makeFogSdfSession()
             defer { fresh.close(); ref.close() }
+            try ref.setPrivacyCircles([])
             _ = try ref.buildExactSharpHexPolygons(cellBoundaries: visible.map { boundaries[$0] })
             let expected = try fresh.buildViewportR16f(unionSession: ref, viewport: vp)
             let actual = try build()
@@ -242,8 +248,76 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
             XCTAssertTrue(result.dirtySubRectR16fData.isEmpty, line: line)
         }
 
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: [boundaries[0]])
+        XCTAssertThrowsError(try build())
+        try stale()
         try u.setCells([a])
+        XCTAssertThrowsError(try build())
+        try stale()
+        try u.setPrivacyCircles([])
         let legacy = try build()
+        let touching = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat, centerLonDeg: a.centerLon)
+        XCTAssertEqual(touching.status, .needsFullRebuild)
+        XCTAssertNil(touching.meta)
+        XCTAssertEqual(touching.dirtyRect, NativeFogSdfDirtyRect())
+        try stale()
+        let shift = 520.0 / (6378137.0 * cos(a.centerLat * .pi / 180)) * 180 / .pi
+        try u.setPrivacyCircles([.init(effectiveLatDeg: a.centerLat, effectiveLonDeg: a.centerLon - shift,
+                                      effectiveRadiusMeters: 500)])
+        try compare([])
+        let edge = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat, centerLonDeg: a.centerLon)
+        XCTAssertEqual(edge.status, .noOp)
+        XCTAssertEqual(try s.currentView().meta.sourceRingCount, 0)
+        try u.setPrivacyCircles([])
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        let low = NativeFogSdfViewportParams(centerLatDeg: a.centerLat, centerLonDeg: a.centerLon, zoom: 11,
+            pitchRad: .pi / 3, viewportWidthPt: 390, viewportHeightPt: 844)
+        let auto = try s.buildViewportR16f(unionSession: u, viewport: low)
+        XCTAssertEqual(auto.meta.resolvedLod, .res8)
+        XCTAssertGreaterThan(auto.meta.sourceRingCount, 0)
+        _ = try u.buildExactSharpHexPolygons(cellBoundaries: [boundaries[0]])
+        for size: UInt32 in [0, 256, 512] {
+            for lod: NativeFogUnionLod in [.auto, .res7, .res8, .res10] {
+                let under = NativeFogSdfViewportParams(centerLatDeg: a.centerLat, centerLonDeg: a.centerLon, zoom: 11,
+                    pitchRad: .pi / 3, viewportWidthPt: 390, viewportHeightPt: 844, gridSizePx: size, lodOverride: lod)
+                XCTAssertThrowsError(try s.buildViewportR16f(unionSession: u, viewport: under)) { error in
+                    XCTAssertEqual(error as? NativeCoreBridgeError, .nativeStatus(NativeFogSdfStatus.needsExactM0.rawValue))
+                }
+                try stale()
+            }
+        }
+        try u.setCells([a])
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        let maskedSource = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
+        defer { maskedSource.close() }
+        try maskedSource.setCells([a])
+        try maskedSource.setPrivacyCircles([zones[0]])
+        let frozen = Array(legacy.r16fData)
+        let mismatch = try s.patchUnlockedHexR16f(unionSession: maskedSource, centerLatDeg: a.centerLat,
+            centerLonDeg: a.centerLon, vertexCoordsDeg: boundaries[0])
+        XCTAssertEqual(mismatch.status, .needsFullRebuild)
+        XCTAssertNil(mismatch.meta)
+        XCTAssertEqual(mismatch.dirtyRect, NativeFogSdfDirtyRect())
+        XCTAssertTrue(mismatch.dirtySubRectR16fData.isEmpty)
+        try stale()
+        XCTAssertTrue(legacy.r16fData.elementsEqual(frozen))
+        let safe = try s.buildViewportR16f(unionSession: maskedSource, viewport: vp)
+        XCTAssertEqual(safe.meta.sourceRingCount, 0)
+        XCTAssertTrue(safe.r16fData != legacy.r16fData)
+        XCTAssertGreaterThan(safe.meta.generationId, legacy.meta.generationId)
+        let delayed = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat, centerLonDeg: a.centerLon)
+        XCTAssertEqual(delayed.status, .needsFullRebuild)
+        XCTAssertThrowsError(try s.currentView())
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        XCTAssertThrowsError(try s.patchUnlockedHexR16f(unionSession: maskedSource, centerLatDeg: a.centerLat,
+            centerLonDeg: a.centerLon, vertexCoordsDeg: []))
+        try stale()
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
+        maskedSource.close()
+        XCTAssertThrowsError(try s.patchUnlockedHexR16f(unionSession: maskedSource, centerLatDeg: a.centerLat,
+            centerLonDeg: a.centerLon))
+        try stale()
+        XCTAssertTrue(try build().r16fData == legacy.r16fData)
         _ = try u.buildExactSharpHexPolygons(cellBoundaries: [boundaries[1]])
         try stale()
         try compare([1])

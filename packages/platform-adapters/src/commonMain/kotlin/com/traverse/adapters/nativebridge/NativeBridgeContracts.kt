@@ -1113,6 +1113,7 @@ enum class TvFogSdfStatus(val code: Int) {
     NEEDS_FULL_REBUILD(2),
     ERR_INVALID_ARG(3),
     ERR_OUT_OF_MEMORY(4),
+    NEEDS_EXACT_M0(5),
     ;
 
     companion object {
@@ -1508,8 +1509,11 @@ class NativeVolumetricFogSdfSession(
 
     private var source: NativeFogUnionEngine? = null
     private var sourceRevision = 0L
+    // Platform locks are reentrant. A bridge callback can revoke or replace a publication before returning.
+    private var publication = 0L
 
     private fun discard() {
+        publication++
         source = null
         activeMeta = null
         activeTexels = ShortArray(0)
@@ -1538,7 +1542,11 @@ class NativeVolumetricFogSdfSession(
         val invalid = NativeFogSdfBuildResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
         if (handle <= 0L) return@withLock invalid
         unionEngine.withSdfSource { unionH, revision ->
+            val expected = publication
             val res = bridge.buildViewportR16f(handle, unionH, viewport)
+            if (publication != expected || unionEngine.withSdfSource { _, current -> current } != revision) {
+                return@withSdfSource invalid
+            }
             if (res.status != TvFogSdfStatus.OK) return@withSdfSource NativeFogSdfBuildResult(res.status)
             val meta = res.meta ?: return@withSdfSource invalid
             if (meta.widthPx !in 1..1024 || meta.heightPx != meta.widthPx ||
@@ -1563,18 +1571,31 @@ class NativeVolumetricFogSdfSession(
     ): NativeFogSdfPatchResult = lock.withLock {
         val rebuild = NativeFogSdfPatchResult(status = TvFogSdfStatus.NEEDS_FULL_REBUILD)
         if (handle <= 0L) return@withLock NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
-        if (source !== unionEngine) return@withLock rebuild
+        if (source !== unionEngine) {
+            discard()
+            return@withLock rebuild
+        }
         val old = activeMeta ?: return@withLock rebuild
         unionEngine.withSdfSource { unionH, revision ->
-            if (revision != sourceRevision) return@withSdfSource rebuild
+            if (revision != sourceRevision) {
+                discard()
+                return@withSdfSource rebuild
+            }
+            val expected = publication
             val res = try {
                 bridge.patchUnlockedHexR16f(handle, unionH, centerLatDeg, centerLonDeg, vertexLatsDeg, vertexLonsDeg)
             } catch (failure: Throwable) {
-                discard()
+                if (publication == expected) discard()
                 throw failure
             }
+            if (publication != expected) return@withSdfSource rebuild
+            if (unionEngine.withSdfSource { _, current -> current } != revision) {
+                discard()
+                return@withSdfSource rebuild
+            }
             if (res.status != TvFogSdfStatus.OK) {
-                if (res.meta != old || res.dirtySubRectTexels.isNotEmpty() || res.dirtyRect != NativeFogSdfDirtyRect()) {
+                if (res.status != TvFogSdfStatus.NO_OP || res.meta != old ||
+                    res.dirtySubRectTexels.isNotEmpty() || res.dirtyRect != NativeFogSdfDirtyRect()) {
                     discard()
                     return@withSdfSource NativeFogSdfPatchResult(status = res.status)
                 }
@@ -1601,8 +1622,12 @@ class NativeVolumetricFogSdfSession(
                 )
             }
             activeMeta = res.meta
+            publication++
             res
-        } ?: rebuild
+        } ?: run {
+            discard()
+            rebuild
+        }
     }
 
     override fun close() {

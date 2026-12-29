@@ -1014,6 +1014,7 @@ struct tv_fog_union_t {
     std::vector<SpatialBucket> buckets;
     std::vector<PrivacyCircle> privacy_circles;
     bool privacy_ready{true};
+    bool mask_configured{false};
     uint32_t last_resolved_lod{TV_FOG_UNION_LOD_AUTO};
     uint32_t style{TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH};
     uint32_t max_facets{kDefaultMaxFacets};
@@ -1029,6 +1030,7 @@ struct tv_fog_union_t {
     std::vector<double> exact_lats, exact_lons;
     std::vector<uint32_t> exact_offsets;
     ViewportCullBounds exact_viewport{};
+    double min_exact_inradius_sq{std::numeric_limits<double>::infinity()};
 
     void invalidate_output() noexcept {
         has_exact_polygon_snapshot = false;
@@ -3587,6 +3589,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
     ++handle->revision->mask;
     handle->invalidate_output();
     handle->privacy_ready = false;
+    handle->mask_configured = false;
     if (count > 4096u || (count > 0u && circles == nullptr)) return TV_FOG_ERR_INVALID_ARG;
     try {
         handle->privacy_circles.clear();
@@ -3611,6 +3614,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
             });
         }
         handle->privacy_ready = true;
+        handle->mask_configured = true;
         return TV_FOG_OK;
     } catch (...) {
         handle->privacy_circles.clear();
@@ -3851,6 +3855,7 @@ static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_vi
         handle->facets_geojson.clear();
         handle->last_emit_geojson = !handle->building_sdf;
         bool split_at_dateline = false;
+        handle->min_exact_inradius_sq = std::numeric_limits<double>::infinity();
 
         if (handle->privacy_ready && cell_count > 0u) {
             const size_t approx_edges = static_cast<size_t>(cell_count) * 6u + 32u;
@@ -3905,6 +3910,21 @@ static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_vi
                 }
                 if (uniq < 3u) {
                     continue;
+                }
+
+                // A disk centered on the vertex mean gives a conservative inradius for each convex H3 cell.
+                Vec2 projected[16];
+                Vec2 center{};
+                for (uint32_t k = 0; k < uniq; ++k) {
+                    projected[k] = {lon_to_merc_m(poly[k].lon), lat_to_merc_m(poly[k].lat)};
+                    center.x += projected[k].x;
+                    center.y += projected[k].y;
+                }
+                center.x /= uniq;
+                center.y /= uniq;
+                for (uint32_t k = 0; k < uniq; ++k) {
+                    handle->min_exact_inradius_sq = std::min(handle->min_exact_inradius_sq,
+                        point_to_segment_dist_sq(center, projected[k], projected[(k + 1) % uniq]));
                 }
 
                 // 4. Cancel opposite shared edges -> deduplicated interior facets; retain outer boundary edges.
@@ -4176,7 +4196,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
 namespace traverse::fog::detail {
 
 std::shared_ptr<const UnionRevision> union_revision(const tv_fog_union_t* handle) noexcept {
-    if (!handle || !handle->privacy_ready || !handle->cells_ready || !handle->exact_ready) return {};
+    if (!handle || !handle->mask_configured || !handle->privacy_ready || !handle->cells_ready || !handle->exact_ready) return {};
     return handle->revision;
 }
 
@@ -4184,8 +4204,21 @@ bool union_uses_exact_cells(const tv_fog_union_t* handle) noexcept {
     return handle->sdf_source == tv_fog_union_t::SdfSource::Exact;
 }
 
+double union_exact_inradius_merc(const tv_fog_union_t* handle) noexcept {
+    return std::sqrt(handle->min_exact_inradius_sq);
+}
+
+double lattice_inradius_merc(uint32_t lod) noexcept {
+    return 0.5 * kEarthCircumferenceMercMeters / sharp_hex_world_cols_for_lod(lod);
+}
+
+uint32_t union_sdf_lod(tv_fog_union_t* handle, double zoom, uint32_t requested) noexcept {
+    return handle->resolve_lod(zoom, requested);
+}
+
 bool union_is_privacy_excluded(
     const tv_fog_union_t* handle,
+    uint32_t lod,
     double lat_deg,
     double lon_deg,
     const double* vertex_lats,
@@ -4193,7 +4226,11 @@ bool union_is_privacy_excluded(
     uint32_t vertex_count
 ) noexcept {
     if (handle->is_privacy_excluded(clamp_lat(lat_deg), normalize_lon(lon_deg))) return true;
-    if (vertex_count == 0u || handle->privacy_circles.empty()) return false;
+    if (handle->privacy_circles.empty()) return false;
+    if (vertex_count == 0u) {
+        return !union_uses_exact_cells(handle) &&
+            handle->masked_stamp({clamp_lat(lat_deg), normalize_lon(lon_deg)}, lod, true);
+    }
     GeoPt poly[16];
     const double lon0 = normalize_lon(vertex_lons[0]);
     for (uint32_t i = 0; i < vertex_count; ++i) {

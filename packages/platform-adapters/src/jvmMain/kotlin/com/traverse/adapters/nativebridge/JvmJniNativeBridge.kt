@@ -1244,21 +1244,25 @@ class JvmJniNativeBridge private constructor() {
             vertexLatsDeg: DoubleArray?,
             vertexLonsDeg: DoubleArray?,
         ): NativeFogSdfPatchResult {
-            if (sdfHandle <= 0L || unionHandle <= 0L || !isValidLatLon(centerLatDeg, centerLonDeg)) {
+            fun invalid(): NativeFogSdfPatchResult {
+                fogInvalidateInputNative(sdfHandle, FOG_INPUT_GRID)
                 return NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
             }
+            if (sdfHandle <= 0L || unionHandle <= 0L || !isValidLatLon(centerLatDeg, centerLonDeg)) {
+                return invalid()
+            }
             if ((vertexLatsDeg == null) != (vertexLonsDeg == null)) {
-                return NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+                return invalid()
             }
             if (vertexLatsDeg != null && vertexLonsDeg != null) {
                 if (vertexLatsDeg.size != vertexLonsDeg.size || vertexLatsDeg.size !in 3..16) {
-                    return NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+                    return invalid()
                 }
                 for (i in vertexLatsDeg.indices) {
                     if (!vertexLatsDeg[i].isFinite() || vertexLatsDeg[i] !in -90.0..90.0 ||
                         !vertexLonsDeg[i].isFinite() || vertexLonsDeg[i] !in -360.0..360.0
                     ) {
-                        return NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+                        return invalid()
                     }
                 }
             }
@@ -1283,8 +1287,7 @@ class JvmJniNativeBridge private constructor() {
                     outLong[9] !in 1L..limit || outLong[10] !in 1L..limit ||
                     outLong[7] !in 0L..(outLong[1] - outLong[9]) || outLong[8] !in 0L..(outLong[2] - outLong[10]) ||
                     subRect.size.toLong() != outLong[9] * outLong[10]) {
-                    fogInvalidateInputNative(sdfHandle, FOG_INPUT_GRID)
-                    return NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
+                    return invalid()
                 }
             }
             val dirtyRect = NativeFogSdfDirtyRect(

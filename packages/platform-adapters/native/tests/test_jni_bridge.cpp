@@ -2297,6 +2297,29 @@ int run_jni_tests() {
         auto restored = rebuild();
         CHECK(restored != nullptr && !jni.exception_pending, "JNI grid recovery");
         jni.release_ref(restored);
+        const auto other = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionCreateNative(
+            env, nullptr, static_cast<jint>(TV_FOG_UNION_STYLE_SHARP_HEX));
+        CHECK(other > 0 && other != u_h, "independent second union");
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                  env, nullptr, other, reinterpret_cast<jdoubleArray>(priv)) == TV_FOG_OK, "second union mask");
+        CHECK(!Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                  env, nullptr, s_h, other, 52.512, 13.368, reinterpret_cast<jdoubleArray>(c_lats), nullptr,
+                  reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm)) &&
+              jni.exception_pending, "foreign update rejected before C");
+        jni.clear_exception();
+        CHECK(check_unpublished(), "foreign JNI validation failure kept the previous source");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "restore after foreign JNI failure");
+        jni.release_ref(restored);
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionDestroyNative(env, nullptr, other);
+        CHECK(!Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                  env, nullptr, s_h, other, 52.512, 13.368, nullptr, nullptr,
+                  reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm)) &&
+              !jni.exception_pending && out_lm->longs[0] != TV_FOG_SDF_OK, "closed foreign union rejected");
+        CHECK(check_unpublished(), "closed foreign union left an active grid");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "restore after closed foreign union");
+        jni.release_ref(restored);
         jni.fail_short_copy = true;
         CHECK(!rebuild() && jni.exception_pending, "grid copy rejected after metadata");
         jni.clear_exception();

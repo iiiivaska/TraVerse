@@ -776,7 +776,8 @@ internal final class FogUnionHandleBox: @unchecked Sendable {
     var cellsReady = true
     var exactReady = true
     var maskReady = true
-    var sdfReady: Bool { cellsReady && exactReady && maskReady }
+    var maskConfigured = false
+    var sdfReady: Bool { cellsReady && exactReady && maskReady && maskConfigured }
 
     init(id: UInt64, rawHandle: OpaquePointer, style: NativeFogUnionStyle) {
         self.id = id
@@ -877,6 +878,7 @@ public enum NativeFogSdfStatus: Int32, Equatable, Sendable {
     case needsFullRebuild = 2
     case invalidArg = 3
     case outOfMemory = 4
+    case needsExactM0 = 5
 }
 
 public enum NativeFogThemePalette: UInt32, Equatable, Hashable, Sendable {
@@ -3029,6 +3031,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
             box.revision &+= 1
             box.maskReady = false
+            box.maskConfigured = false
             guard circles.count <= 4_096 else { throw NativeCoreBridgeError.nativeStatus(1) }
             let fn = try symbol(lib, "tv_fog_union_set_privacy_circles", as: SetCirclesFn.self)
             let rawBuf: UnsafeMutableRawBufferPointer?
@@ -3058,6 +3061,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
 
             try check(fn(raw, rawBuf?.baseAddress, circles.count))
             box.maskReady = true
+            box.maskConfigured = true
         }
     }
 
@@ -3965,16 +3969,6 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         centerLonDeg: Double,
         vertexCoordsDeg: [(lat: Double, lon: Double)]?
     ) throws -> NativeFogSdfPatchResult {
-        var vLats: [Double] = []
-        var vLons: [Double] = []
-        if let vertexCoordsDeg {
-            guard (3...16).contains(vertexCoordsDeg.count) else {
-                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
-            }
-            vLats = vertexCoordsDeg.map(\.lat)
-            vLons = vertexCoordsDeg.map(\.lon)
-        }
-
         typealias PatchFn = @convention(c) (
             OpaquePointer?,
             OpaquePointer?,
@@ -3988,6 +3982,23 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         ) -> Int32
 
         return try withLibrary { lib in
+            sdfBox.lock.lock()
+            defer { sdfBox.lock.unlock() }
+            unionBox.lock.lock()
+            defer { unionBox.lock.unlock() }
+            if sdfBox.source !== unionBox || !unionBox.sdfReady || sdfBox.sourceRevision != unionBox.revision {
+                sdfBox.source = nil
+            }
+            guard let sdfRaw = sdfBox.rawHandle, let unionRaw = unionBox.rawHandle else {
+                sdfBox.source = nil
+                throw NativeCoreBridgeError.bridgeClosed
+            }
+            if let vertexCoordsDeg, !(3...16).contains(vertexCoordsDeg.count) {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+            }
+            guard sdfBox.source != nil else { return NativeFogSdfPatchResult(status: .needsFullRebuild) }
+            let vLats = vertexCoordsDeg?.map(\.lat) ?? []
+            let vLons = vertexCoordsDeg?.map(\.lon) ?? []
             let patchFn = try symbol(lib, "tv_fog_sdf_patch_unlocked_hex_r16f", as: PatchFn.self)
 
             let dirtyRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 24, alignment: 8)
@@ -3998,18 +4009,6 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             defer { viewRaw.deallocate() }
             if let base = viewRaw.baseAddress { memset(base, 0, 136) }
 
-            sdfBox.lock.lock()
-            defer { sdfBox.lock.unlock() }
-            unionBox.lock.lock()
-            defer { unionBox.lock.unlock() }
-
-            guard let sdfRaw = sdfBox.rawHandle, let unionRaw = unionBox.rawHandle else {
-                throw NativeCoreBridgeError.bridgeClosed
-            }
-
-            guard sdfBox.source === unionBox, unionBox.sdfReady, sdfBox.sourceRevision == unionBox.revision else {
-                return NativeFogSdfPatchResult(status: .needsFullRebuild)
-            }
             let vCount = UInt32(vLats.count)
             let code = vLats.withUnsafeBufferPointer { latBuf in
                 vLons.withUnsafeBufferPointer { lonBuf in
@@ -4028,6 +4027,10 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
 
             let st = NativeFogSdfStatus(rawValue: code) ?? .invalidArg
+            if st == .needsFullRebuild {
+                sdfBox.source = nil
+                return NativeFogSdfPatchResult(status: .needsFullRebuild)
+            }
             if st == .invalidArg || st == .outOfMemory {
                 throw NativeCoreBridgeError.nativeStatus(code)
             }

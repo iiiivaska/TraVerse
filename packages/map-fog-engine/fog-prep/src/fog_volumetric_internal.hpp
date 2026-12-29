@@ -15,9 +15,13 @@ struct UnionRevision {
 
 std::shared_ptr<const UnionRevision> union_revision(const tv_fog_union_t* handle) noexcept;
 bool union_uses_exact_cells(const tv_fog_union_t* handle) noexcept;
+double union_exact_inradius_merc(const tv_fog_union_t* handle) noexcept;
+double lattice_inradius_merc(uint32_t lod) noexcept;
+uint32_t union_sdf_lod(tv_fog_union_t* handle, double zoom, uint32_t requested) noexcept;
 
 bool union_is_privacy_excluded(
     const tv_fog_union_t* handle,
+    uint32_t lod,
     double lat_deg,
     double lon_deg,
     const double* vertex_lats,

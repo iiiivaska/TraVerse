@@ -309,8 +309,9 @@ template <> struct Publication<tv_fog_union_t> {
     bool cells_ready{true};
     bool exact_ready{true};
     bool mask_ready{true};
+    bool mask_configured{false};
 
-    bool sdf_ready() const noexcept { return cells_ready && exact_ready && mask_ready; }
+    bool sdf_ready() const noexcept { return cells_ready && exact_ready && mask_ready && mask_configured; }
 };
 
 template <> struct Publication<tv_fog_sdf_session_t> {
@@ -3041,7 +3042,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogInvalidateInputNat
             std::lock_guard<std::mutex> lock(entry->op_mu);
             if (input == 0) entry->cells_ready = false;
             if (input == 1) entry->exact_ready = false;
-            if (input == 2) entry->mask_ready = false;
+            if (input == 2) entry->mask_ready = entry->mask_configured = false;
         }
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Fog invalidation failed");
@@ -3151,6 +3152,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCir
         std::lock_guard<std::mutex> lock(entry->op_mu);
         if (entry->raw == nullptr) return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
         entry->mask_ready = false;
+        entry->mask_configured = false;
         if (env == nullptr || circles_lat_lon_radius == nullptr) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Privacy circle array must not be null");
             return static_cast<jint>(TV_FOG_ERR_INVALID_ARG);
@@ -3187,6 +3189,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCir
             circles.size()
         );
         entry->mask_ready = status == TV_FOG_OK;
+        entry->mask_configured = entry->mask_ready;
         return static_cast<jint>(status);
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "Fog union privacy circles allocation failed");
@@ -4196,6 +4199,8 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
         auto sdf_entry = fog_sdf_registry().get(sdf_handle);
         if (!sdf_entry) return nullptr;
         std::lock_guard<std::mutex> sdf_lock(sdf_entry->op_mu);
+        const bool was_published = sdf_entry->published;
+        sdf_entry->published = false;
         constexpr jsize kDoubleMetaLen = 11;
         constexpr jsize kLongMetaLen = 12;
         if (env == nullptr || out_double_meta == nullptr || out_long_meta == nullptr) {
@@ -4251,7 +4256,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
         std::vector<jshort> subrect_texels;
         tv_fog_sdf_status_t st = TV_FOG_SDF_ERR_INVALID_ARG;
         {
-            if (sdf_entry->raw && union_entry->raw && union_entry->sdf_ready() && sdf_entry->published) {
+            if (sdf_entry->raw && union_entry->raw && union_entry->sdf_ready() && was_published) {
                 tv_fog_sdf_dirty_rect_t dirty{};
                 tv_fog_sdf_view_t view{};
                 st = tv_fog_sdf_patch_unlocked_hex_r16f(
@@ -4265,7 +4270,6 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
                     &dirty,
                     &view
                 );
-                if (st == TV_FOG_SDF_OK) sdf_entry->published = false;
                 lmeta[0] = static_cast<jlong>(st);
                 if (view.r16f_texels != nullptr) {
                     pack_sdf_grid_meta(view.meta, dmeta, lmeta + 1);
@@ -4293,7 +4297,9 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHe
         env->SetDoubleArrayRegion(out_double_meta, 0, kDoubleMetaLen, dmeta);
         if (env->ExceptionCheck()) return nullptr;
         env->SetLongArrayRegion(out_long_meta, 0, kLongMetaLen, lmeta);
-        if (env->ExceptionCheck() || st != TV_FOG_SDF_OK) {
+        if (env->ExceptionCheck()) return nullptr;
+        if (st != TV_FOG_SDF_OK) {
+            sdf_entry->published = lmeta[1] > 0 && st == TV_FOG_SDF_NO_OP;
             return nullptr;
         }
 

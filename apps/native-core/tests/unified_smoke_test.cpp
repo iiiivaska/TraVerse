@@ -220,7 +220,10 @@ int run_unified_smoke_tests() {
         tv_fog_sdf_view_t sdf_view{};
         tv_fog_sdf_view_t cur_view{};
         tv_fog_sdf_dirty_rect_t dirty{};
-        if (tv_fog_sdf_build_viewport_r16f(sdf_sess, u_sdf, &vp, &sdf_view) != TV_FOG_SDF_OK ||
+        if (tv_fog_sdf_build_viewport_r16f(sdf_sess, u_sdf, &vp, &sdf_view) != TV_FOG_SDF_ERR_INVALID_ARG ||
+            sdf_view.r16f_texels || sdf_view.byte_len ||
+            tv_fog_union_set_privacy_circles(u_sdf, &far_privacy, 1u) != TV_FOG_OK ||
+            tv_fog_sdf_build_viewport_r16f(sdf_sess, u_sdf, &vp, &sdf_view) != TV_FOG_SDF_OK ||
             tv_fog_sdf_session_current_view(sdf_sess, &cur_view) != TV_FOG_SDF_OK ||
             cur_view.r16f_texels != sdf_view.r16f_texels ||
             tv_fog_sdf_patch_unlocked_hex_r16f(

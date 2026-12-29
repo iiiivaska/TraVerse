@@ -14,6 +14,7 @@ class NativeFogUnionEngine(
     private var cellsReady = true
     private var exactReady = true
     private var maskReady = true
+    private var maskConfigured = false
     private var currentStyle: TvFogUnionStyle = defaultStyle
 
     init {
@@ -38,7 +39,7 @@ class NativeFogUnionEngine(
         get() = lock.withLock { currentStyle }
 
     internal fun <R> withSdfSource(action: (Long, Long) -> R): R? = lock.withLock {
-        if (handle <= 0L || !cellsReady || !exactReady || !maskReady) null else action(handle, revision)
+        if (handle <= 0L || !cellsReady || !exactReady || !maskReady || !maskConfigured) null else action(handle, revision)
     }
 
     fun setStyle(style: TvFogUnionStyle = TvFogUnionStyle.SHARP_HEX): TvFogStatus = lock.withLock {
@@ -103,6 +104,7 @@ class NativeFogUnionEngine(
     fun setPrivacyCircles(circles: List<NativeFogPrivacyCircle>): TvFogStatus = lock.withLock {
         revision++
         maskReady = false
+        maskConfigured = false
         if (circles.size > MAX_PRIVACY_CIRCLES) return@withLock TvFogStatus.ERR_INVALID_ARG
         val lats = DoubleArray(circles.size)
         val lons = DoubleArray(circles.size)
@@ -123,6 +125,7 @@ class NativeFogUnionEngine(
     ): TvFogStatus = lock.withLock {
         revision++
         maskReady = false
+        maskConfigured = false
         applyMask(effectiveLatDeg, effectiveLonDeg, effectiveRadiusMeters)
     }
 
@@ -135,7 +138,10 @@ class NativeFogUnionEngine(
                 return TvFogStatus.ERR_INVALID_ARG
             }
         }
-        return bridge.setPrivacyCircles(handle, lats, lons, radii).also { maskReady = it == TvFogStatus.OK }
+        return bridge.setPrivacyCircles(handle, lats, lons, radii).also {
+            maskReady = it == TvFogStatus.OK
+            maskConfigured = maskReady
+        }
     }
 
     fun buildGeoJson(

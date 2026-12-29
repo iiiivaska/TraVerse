@@ -188,6 +188,8 @@ class VolumetricFogSdfJniJvmTest {
         val stubSdf = StubVolumetricSdfBridge()
         val unionEngine = NativeFogUnionEngine(StubFogUnionBridge())
         val sdfSession = NativeVolumetricFogSdfSession(stubSdf)
+        assertEquals(TvFogSdfStatus.ERR_INVALID_ARG, sdfSession.buildViewportR16f(unionEngine, vp).status)
+        assertEquals(TvFogStatus.OK, unionEngine.setPrivacyCircles(emptyList()))
         assertEquals(TvFogSdfStatus.OK, sdfSession.buildViewportR16f(unionEngine, vp).status)
         val patch = sdfSession.patchUnlockedHexR16f(unionEngine, 55.7559, 37.6174)
         assertEquals(TvFogSdfStatus.OK, patch.status)
@@ -284,6 +286,10 @@ class VolumetricFogSdfJniJvmTest {
                 assertEquals(TvFogSdfStatus.OK, hiBuild.status)
                 val hiPatch = sdfSession.patchUnlockedHexR16f(unionEngine, 52.515, 13.362)
                 assertEquals(TvFogSdfStatus.NEEDS_FULL_REBUILD, hiPatch.status)
+                assertNull(hiPatch.meta)
+                assertNull(sdfSession.currentView())
+                assertTrue(sdfSession.currentGridSnapshot().isEmpty())
+                assertEquals(TvFogSdfStatus.NEEDS_FULL_REBUILD, sdfSession.patchUnlockedHexR16f(unionEngine, 52.519, 13.372).status)
             }
         }
 
@@ -347,6 +353,7 @@ class VolumetricFogSdfJniJvmTest {
         }
         val vp = NativeFogSdfViewportParams(0.0, 0.0, 16.0, 0.0, viewportWidthPt = 390.0, viewportHeightPt = 844.0)
         NativeFogUnionEngine(StubFogUnionBridge()).use { u ->
+            assertEquals(TvFogStatus.OK, u.setPrivacyCircles(emptyList()))
             NativeVolumetricFogSdfSession(bridge).use { s ->
                 for (skip in listOf(false, true)) {
                     skipGeneration = skip
@@ -362,6 +369,102 @@ class VolumetricFogSdfJniJvmTest {
                 assertNull(s.currentView())
                 assertEquals(TvFogSdfStatus.NEEDS_FULL_REBUILD, s.patchUnlockedHexR16f(u, 0.0, 0.0).status)
             }
+        }
+    }
+
+    @Test
+    fun lateBridgeResultsCannotRestoreOrModifyARevokedGeneration() {
+        val delegate = StubVolumetricSdfBridge()
+        var duringBuild: (() -> Unit)? = null
+        var duringPatch: (() -> Unit)? = null
+        val bridge = object : NativeVolumetricFogSdfBridge by delegate {
+            override fun buildViewportR16f(sdfHandle: Long, unionHandle: Long, viewport: NativeFogSdfViewportParams) =
+                delegate.buildViewportR16f(sdfHandle, unionHandle, viewport).also { duringBuild?.invoke() }
+
+            override fun patchUnlockedHexR16f(
+                sdfHandle: Long, unionHandle: Long, centerLatDeg: Double, centerLonDeg: Double,
+                vertexLatsDeg: DoubleArray?, vertexLonsDeg: DoubleArray?,
+            ) = delegate.patchUnlockedHexR16f(sdfHandle, unionHandle, centerLatDeg, centerLonDeg,
+                vertexLatsDeg, vertexLonsDeg).also { duringPatch?.invoke() }
+        }
+        val vp = NativeFogSdfViewportParams(0.0, 0.0, 16.0, 0.0, viewportWidthPt = 390.0, viewportHeightPt = 844.0)
+        NativeFogUnionEngine(StubFogUnionBridge()).use { a ->
+            NativeFogUnionEngine(StubFogUnionBridge()).use { b ->
+                assertEquals(TvFogStatus.OK, a.setPrivacyCircles(emptyList()))
+                assertEquals(TvFogStatus.OK, b.setPrivacyCircles(emptyList()))
+                NativeVolumetricFogSdfSession(bridge).use { session ->
+                    duringBuild = { session.patchUnlockedHexR16f(b, 0.0, 0.0) }
+                    val late = session.buildViewportR16f(a, vp)
+                    assertTrue(late.status != TvFogSdfStatus.OK && late.meta == null && late.r16fTexels.isEmpty())
+                    assertNull(session.currentView())
+                    duringBuild = null
+                    val original = session.buildViewportR16f(a, vp)
+                    duringPatch = { session.buildViewportR16f(b, vp) }
+                    val stale = session.patchUnlockedHexR16f(a, 0.0, 0.0)
+                    assertEquals(TvFogSdfStatus.NEEDS_FULL_REBUILD, stale.status)
+                    assertTrue(stale.dirtySubRectTexels.isEmpty())
+                    assertEquals(original, session.currentView())
+                    duringPatch = null
+                    assertEquals(TvFogSdfStatus.OK, session.patchUnlockedHexR16f(b, 0.0, 0.0).status)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun foreignUnionRevokesTheSnapshotBeforeReturningToTheOriginalSource() {
+        val bridge = when {
+            System.getProperty("traverse.jni.lib.dir") != null -> JvmJniNativeBridge.load()
+            else -> JvmJniNativeBridge.loadFromAbsolutePath(System.getProperty("traverse.jni.lib.path") ?: return)
+        }
+        val lat = 52.515
+        val lon = 13.36
+        val cells = NativeH3Resolver(bridge.recording).batchResolveFogInputs(longArrayOf(bridge.recording.latLngToCell(lat, lon, 10)))
+        val vp = NativeFogSdfViewportParams(lat, lon, 16.0, 0.0, viewportWidthPt = 390.0, viewportHeightPt = 844.0, gridSizePx = 256)
+        val a = bridge.createFogUnionEngine()
+        val b = bridge.createFogUnionEngine()
+        val s = bridge.createVolumetricFogSdfSession()
+        try {
+            assertEquals(TvFogStatus.OK, a.setCells(cells))
+            assertEquals(TvFogStatus.OK, b.setCells(cells))
+            assertEquals(TvFogSdfStatus.ERR_INVALID_ARG, s.buildViewportR16f(a, vp).status)
+            assertNull(s.currentView())
+            assertNull(s.patchUnlockedHexR16f(a, lat, lon).meta)
+            assertEquals(TvFogStatus.OK, a.setPrivacyCircles(emptyList()))
+            assertEquals(TvFogStatus.OK, b.setPrivacyCircles(listOf(NativeFogPrivacyCircle(lat, lon, 500.0))))
+            val original = s.buildViewportR16f(a, vp)
+            val frozen = original.r16fTexels.copyOf()
+            assertTrue(frozen.any { it < 0 })
+            fun rejected(result: NativeFogSdfPatchResult) {
+                assertEquals(TvFogSdfStatus.NEEDS_FULL_REBUILD, result.status)
+                assertNull(result.meta)
+                assertEquals(NativeFogSdfDirtyRect(), result.dirtyRect)
+                assertTrue(result.dirtySubRectTexels.isEmpty())
+                assertNull(s.currentView())
+                assertNull(s.currentMeta)
+                assertTrue(s.currentGridSnapshot().isEmpty())
+                assertTrue(original.r16fTexels.contentEquals(frozen))
+            }
+            rejected(s.patchUnlockedHexR16f(a, lat, lon))
+            assertTrue(s.buildViewportR16f(a, vp).r16fTexels.contentEquals(frozen))
+            rejected(s.patchUnlockedHexR16f(b, lat, lon))
+            rejected(s.patchUnlockedHexR16f(a, lat, lon))
+            val safe = s.buildViewportR16f(b, vp)
+            assertEquals(TvFogSdfStatus.OK, safe.status)
+            assertTrue(safe.r16fTexels.all { it > 0 } && safe.r16fTexels.size == frozen.size)
+            assertTrue(safe.meta!!.generationId > original.meta!!.generationId)
+            assertEquals(TvFogSdfStatus.NO_OP, s.patchUnlockedHexR16f(b, lat, lon).status)
+            assertEquals(safe, s.currentView())
+            rejected(s.patchUnlockedHexR16f(a, lat, lon))
+            assertTrue(s.buildViewportR16f(a, vp).r16fTexels.contentEquals(frozen))
+            rejected(s.patchUnlockedHexR16f(b, lat, lon, doubleArrayOf(0.0), null))
+            assertTrue(s.buildViewportR16f(a, vp).r16fTexels.contentEquals(frozen))
+            b.close()
+            rejected(s.patchUnlockedHexR16f(b, lat, lon))
+        } finally {
+            s.close()
+            b.close()
+            a.close()
         }
     }
 
@@ -396,6 +499,9 @@ class VolumetricFogSdfJniJvmTest {
                 assertTrue(sdf.patchUnlockedHexR16f(grid, raw, a.effectiveLatDeg, a.effectiveLonDeg).status != TvFogSdfStatus.OK)
                 assertEquals(TvFogSdfStatus.ERR_INVALID_ARG, sdf.buildViewportR16f(grid, raw, vp).status)
             }
+            assertEquals(TvFogSdfStatus.ERR_INVALID_ARG, sdf.buildViewportR16f(grid, raw, vp).status)
+            assertNull(sdf.patchUnlockedHexR16f(grid, raw, a.effectiveLatDeg, a.effectiveLonDeg).meta)
+            assertEquals(TvFogStatus.OK, union.setPrivacyCircles(raw, DoubleArray(0), DoubleArray(0), DoubleArray(0)))
             assertEquals(TvFogSdfStatus.OK, sdf.buildViewportR16f(grid, raw, vp).status)
             assertEquals(TvFogStatus.ERR_INVALID_ARG, union.setPrivacyCircles(raw, doubleArrayOf(0.0), DoubleArray(0), DoubleArray(0)))
             blocked()
@@ -405,6 +511,28 @@ class VolumetricFogSdfJniJvmTest {
             blocked()
             assertEquals(TvFogStatus.OK, union.buildExactPolygons(raw, lat, lon, intArrayOf(0, 6, 12), 2).status)
             assertEquals(TvFogSdfStatus.OK, sdf.buildViewportR16f(grid, raw, vp).status)
+            val other = union.create()
+            try {
+                assertEquals(TvFogStatus.OK, union.setPrivacyCircles(other, doubleArrayOf(a.effectiveLatDeg),
+                    doubleArrayOf(a.effectiveLonDeg), doubleArrayOf(500.0)))
+                fun revoked() {
+                    val retry = sdf.patchUnlockedHexR16f(grid, raw, a.effectiveLatDeg, a.effectiveLonDeg, lat.copyOf(6), lon.copyOf(6))
+                    assertTrue(retry.status != TvFogSdfStatus.OK)
+                    assertNull(retry.meta)
+                    assertEquals(NativeFogSdfDirtyRect(), retry.dirtyRect)
+                    assertTrue(retry.dirtySubRectTexels.isEmpty())
+                    assertEquals(TvFogSdfStatus.OK, sdf.buildViewportR16f(grid, raw, vp).status)
+                }
+                assertNull(sdf.patchUnlockedHexR16f(grid, other, a.effectiveLatDeg, a.effectiveLonDeg).meta)
+                revoked()
+                assertNull(sdf.patchUnlockedHexR16f(grid, other, a.effectiveLatDeg, a.effectiveLonDeg, lat, null).meta)
+                revoked()
+                assertEquals(TvFogStatus.ERR_INVALID_ARG, union.setPrivacyCircles(other, lat, lon, DoubleArray(0)))
+                assertNull(sdf.patchUnlockedHexR16f(grid, other, a.effectiveLatDeg, a.effectiveLonDeg).meta)
+                revoked()
+            } finally {
+                union.destroy(other)
+            }
             assertEquals(TvFogSdfStatus.ERR_INVALID_ARG, sdf.buildViewportR16f(grid, raw, vp.copy(gridSizePx = 3)).status)
             assertNull(sdf.patchUnlockedHexR16f(grid, raw, a.effectiveLatDeg, a.effectiveLonDeg).meta)
             val closed = sdf.createSession()
@@ -421,6 +549,7 @@ class VolumetricFogSdfJniJvmTest {
             IntArray(count + 1) { 6 * it }, count, includeRings = true,
         ).also { assertEquals(TvFogStatus.OK, it.status) }
         fun reference(start: Int, count: Int) = bridge.createFogUnionEngine().use { fresh ->
+            assertEquals(TvFogStatus.OK, fresh.setPrivacyCircles(emptyList()))
             fresh.exact(start, count)
             bridge.createVolumetricFogSdfSession().use { it.buildViewportR16f(fresh, vp).r16fTexels }
         }
@@ -443,7 +572,29 @@ class VolumetricFogSdfJniJvmTest {
                     assertTrue(result.r16fTexels.contentEquals(s.currentGridSnapshot()))
                 }
                 assertEquals(TvFogStatus.OK, u.setCells(cells))
+                assertEquals(TvFogStatus.OK, u.setPrivacyCircles(emptyList()))
                 val legacy = s.buildViewportR16f(u, vp).r16fTexels
+                val shift = 520.0 * 180.0 / (6378137.0 * kotlin.math.cos(a.effectiveLatDeg * PI / 180.0) * PI)
+                assertEquals(TvFogStatus.OK, u.setPrivacyCircles(listOf(a.copy(effectiveLonDeg = a.effectiveLonDeg - shift))))
+                compare(0, 0)
+                assertEquals(TvFogSdfStatus.NO_OP, s.patchUnlockedHexR16f(u, a.effectiveLatDeg, a.effectiveLonDeg).status)
+                assertEquals(TvFogStatus.OK, u.setPrivacyCircles(emptyList()))
+                val low = vp.copy(centerLatDeg = a.effectiveLatDeg, centerLonDeg = a.effectiveLonDeg,
+                    zoom = 11.0, pitchRad = PI / 3, gridSizePx = 0)
+                val auto = s.buildViewportR16f(u, low)
+                assertEquals(TvFogUnionLod.RES8, auto.meta?.resolvedLod)
+                assertTrue(auto.r16fTexels.any { it < 0 })
+                u.exact(0, 1)
+                for (size in listOf(0, 256, 512)) {
+                    for (lod in TvFogUnionLod.entries) {
+                        val under = s.buildViewportR16f(u, low.copy(gridSizePx = size, lodOverride = lod))
+                        assertEquals(TvFogSdfStatus.NEEDS_EXACT_M0, under.status)
+                        assertNull(under.meta)
+                        assertTrue(under.r16fTexels.isEmpty())
+                        stale()
+                    }
+                }
+                compare(0, 1)
                 u.exact(6, 1)
                 stale()
                 compare(6, 1)

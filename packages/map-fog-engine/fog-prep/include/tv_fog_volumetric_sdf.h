@@ -21,7 +21,8 @@ typedef enum tv_fog_sdf_status_t {
     TV_FOG_SDF_NO_OP = 1,
     TV_FOG_SDF_NEEDS_FULL_REBUILD = 2,
     TV_FOG_SDF_ERR_INVALID_ARG = 3,
-    TV_FOG_SDF_ERR_OUT_OF_MEMORY = 4
+    TV_FOG_SDF_ERR_OUT_OF_MEMORY = 4,
+    TV_FOG_SDF_NEEDS_EXACT_M0 = 5
 } tv_fog_sdf_status_t;
 
 /* INVARIANT (MapLibre SDK Trap #3): pitch_rad in [-1e-3, 1.40] and fov_rad in [0.05, 2.60] MUST be in radians. */
@@ -37,7 +38,7 @@ typedef struct tv_fog_sdf_viewport_params_t {
     double overscan_factor;             /* <= 0 selects default 1.6x frustum trapezoid overscan */
     double near_clipped_proj[16];       /* Column-major MapLibre nearClippedProjectionMatrix */
     uint32_t has_near_clipped_proj;     /* 1 = unproject frustum trapezoid from near_clipped_proj */
-    uint32_t grid_size_px;              /* 0 -> 512 (256 when z <= 11.5); power-of-two in [64, 1024] */
+    uint32_t grid_size_px;              /* 0 -> adaptive, starts at 512 (256 when z <= 11.5); otherwise power-of-two in [64, 1024] */
     uint32_t lod_override;              /* tv_fog_union_lod_t (0 = AUTO) */
     uint32_t has_explicit_frustum_bbox; /* 1 = union/override with frustum_min/max_lat/lon below */
     double frustum_min_lat_deg;
@@ -192,6 +193,8 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_session_current_view(
     tv_fog_sdf_view_t* out_view
 );
 
+/* Requires an explicitly installed mask. NEEDS_EXACT_M0 returns a diagnostic field only.
+ * It cannot be published or patched. Use the exact masked ground contour or a safe fallback. */
 TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
     tv_fog_sdf_session_t* session,
     tv_fog_union_t* union_handle,
