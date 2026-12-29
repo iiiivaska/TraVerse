@@ -555,6 +555,112 @@ bool test_zero_overhang_26619_rays_on_120_and_240_hex_cluster() {
     return true;
 }
 
+bool test_hex_pair_patch(tv_fog_union_t* u, tv_fog_sdf_session_t* session, double spacing, bool patch_first) {
+    tv_fog_sdf_viewport_params_t vp{};
+    vp.center_lat_deg = 52.515;
+    vp.center_lon_deg = 13.360;
+    vp.zoom = 16.0;
+    vp.fov_rad = kDefaultMapLibreFovRad;
+    vp.viewport_width_pt = 390.0;
+    vp.viewport_height_pt = 844.0;
+    vp.grid_size_px = 256u;
+    vp.lod_override = TV_FOG_UNION_LOD_RES10;
+
+    const double dy = 38.0 / 111320.0;
+    const double dx = std::sqrt(3.0) * dy / std::cos(vp.center_lat_deg * kDegToRad);
+    const double west = vp.center_lon_deg - spacing * dx;
+    const double east = vp.center_lon_deg + spacing * dx;
+    const double lat = vp.center_lat_deg;
+    const double lats[] = {lat + dy, lat + 2 * dy, lat + dy, lat - dy, lat - 2 * dy, lat - dy,
+                           lat + dy, lat + 2 * dy, lat + dy, lat - dy, lat - 2 * dy, lat - dy};
+    const double lons[] = {west + dx, west, west - dx, west - dx, west, west + dx,
+                           east + dx, east, east - dx, east - dx, east, east + dx};
+    const uint32_t offsets[] = {0, 6, 12};
+    tv_fog_union_view_t rings{};
+    tv_fog_sdf_view_t view{};
+    tv_fog_sdf_dirty_rect_t dirty{};
+    if (tv_fog_union_build_exact_polygons(u, lats, lons, offsets, patch_first ? 0u : 1u, nullptr, &rings) != TV_FOG_OK ||
+        tv_fog_sdf_build_viewport_r16f(session, u, &vp, &view) != TV_FOG_SDF_OK ||
+        (patch_first && tv_fog_sdf_patch_unlocked_hex_r16f(
+            session, u, lat, west, lats, lons, 6u, &dirty, &view) != TV_FOG_SDF_OK)) {
+        return false;
+    }
+
+    const auto generation = view.meta.generation_id;
+    const size_t texel_count = static_cast<size_t>(view.meta.width_px) * view.meta.height_px;
+    std::vector<uint16_t> snapshot(view.r16f_texels, view.r16f_texels + texel_count);
+    const auto status = tv_fog_sdf_patch_unlocked_hex_r16f(session, u, lat, east, lats + 6, lons + 6, 6u, &dirty, &view);
+    tv_fog_sdf_view_t current{};
+    if (tv_fog_sdf_session_current_view(session, &current) != TV_FOG_SDF_OK ||
+        current.byte_len != snapshot.size() * sizeof(uint16_t) || current.r16f_texels != view.r16f_texels ||
+        current.meta.generation_id != view.meta.generation_id) {
+        return false;
+    }
+    if (status == TV_FOG_SDF_NEEDS_FULL_REBUILD) {
+        if (spacing > 1.0 || dirty.x0 || dirty.y0 || dirty.width || dirty.height || dirty.patch_time_us ||
+            generation != current.meta.generation_id ||
+            std::memcmp(snapshot.data(), current.r16f_texels, current.byte_len) != 0) {
+            std::fprintf(stderr, "FAIL: unnecessary rebuild or rejected patch modified the grid\n");
+            return false;
+        }
+    } else if (status == TV_FOG_SDF_OK && dirty.width && dirty.height && current.meta.generation_id == generation + 1) {
+        std::memcpy(snapshot.data(), current.r16f_texels, current.byte_len);
+    } else {
+        return false;
+    }
+
+    // Exact polygon union cancels shared edges only. For partial overlap the slopes meet at the bisector.
+    const double tip = (2.0 - spacing) * dy;
+    const double outline_lat[] = {lat + dy, lat + 2 * dy, lat + tip, lat + 2 * dy, lat + dy,
+                                  lat - dy, lat - 2 * dy, lat - tip, lat - 2 * dy, lat - dy};
+    const double outline_lon[] = {east + dx, east, vp.center_lon_deg, west, west - dx,
+                                  west - dx, west, vp.center_lon_deg, east, east + dx};
+    const uint32_t outline_offsets[] = {0, 10};
+    const auto union_status = spacing < 1.0
+        ? tv_fog_union_build_exact_polygons(u, outline_lat, outline_lon, outline_offsets, 1u, nullptr, &rings)
+        : tv_fog_union_build_exact_polygons(u, lats, lons, offsets, 2u, nullptr, &rings);
+    if (union_status != TV_FOG_OK || rings.ring_count != (spacing > 1.0 ? 2u : 1u) ||
+        tv_fog_sdf_build_viewport_r16f(session, u, &vp, &view) != TV_FOG_SDF_OK ||
+        view.meta.generation_id != current.meta.generation_id + 1) {
+        return false;
+    }
+    const float midpoint = sample_r16f_bilinear(view.r16f_texels, view.meta.width_px, view.meta.height_px,
+                                                0.0, 0.0, view.meta.width_meters, view.meta.height_meters);
+    if (spacing <= 1.0 ? midpoint > -30.0f : midpoint <= 0.0f) {
+        std::fprintf(stderr, "FAIL: unexpected union midpoint %.3f m at spacing %.2f\n", midpoint, spacing);
+        return false;
+    }
+    if (status == TV_FOG_SDF_OK) {
+        for (size_t i = 0; i < snapshot.size(); ++i) {
+            const float full = decode_f16(view.r16f_texels[i]);
+            const float patched = decode_f16(snapshot[i]);
+            if (std::abs(full) <= view.meta.dissolve_width_meters &&
+                std::abs(patched - full) > 0.25 * view.meta.meters_per_texel) {
+                std::fprintf(stderr, "FAIL: spacing %.2f, patch_first=%d, texel %zu patch=%.3f m vs union=%.3f m\n",
+                             spacing, patch_first, i, patched, full);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool test_patch_against_union_boundary() {
+    tv_fog_union_t* u = nullptr;
+    tv_fog_sdf_session_t* session = nullptr;
+    bool ok = tv_fog_union_create(&u) == TV_FOG_OK && tv_fog_sdf_session_create(&session) == TV_FOG_SDF_OK;
+    if (ok) {
+        for (double spacing : {1.0, 0.75, 1.25}) {
+            for (bool patch_first : {false, true}) {
+                ok = test_hex_pair_patch(u, session, spacing, patch_first) && ok;
+            }
+        }
+    }
+    tv_fog_sdf_session_destroy(session);
+    tv_fog_union_destroy(u);
+    return ok;
+}
+
 bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     // Populate 80,547 cells across a dense synthetic metropolitan lattice around (52.515 N, 13.360 E).
     constexpr size_t kCellCount = 80547u;
@@ -730,6 +836,15 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     tv_fog_sdf_dirty_rect_t dirty17{};
     if (tv_fog_sdf_patch_unlocked_hex_r16f(
             session, u_handle, view512.meta.anchor_lat_deg, view512.meta.anchor_lon_deg,
+            nullptr, nullptr, 0u, &dirty17, &patched_view) != TV_FOG_SDF_NEEDS_FULL_REBUILD ||
+        dirty17.width || dirty17.height || patched_view.meta.generation_id != view512.meta.generation_id) {
+        std::fprintf(stderr, "FAIL: z17 rosette overlaps the existing frontier\n");
+        tv_fog_sdf_session_destroy(session);
+        tv_fog_union_destroy(u_handle);
+        return false;
+    }
+    if (tv_fog_sdf_patch_unlocked_hex_r16f(
+            session, u_handle, view512.meta.anchor_lat_deg, 13.366,
             nullptr, nullptr, 0u, &dirty17, &patched_view) != TV_FOG_SDF_OK ||
         dirty17.width <= width_z156 || dirty17.width > TV_FOG_SDF_MAX_PATCH_DIAMETER_TEXELS) {
         std::fprintf(stderr, "FAIL [P0-8]: Dynamic patch width at z17 (%u) must exceed z15.6 (%u) and stay <= 192\n",
@@ -854,6 +969,63 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     return true;
 }
 
+bool test_world_noise_phase_across_anchor_shifts() {
+    tv_fog_volumetric_theme_t theme{};
+    tv_fog_volumetric_theme_init_default(TV_FOG_THEME_OBSIDIAN, &theme);
+    tv_fog_camera_frame_t cam{};
+    cam.pitch_rad = 52.0 * kDegToRad;
+    cam.fov_rad = kDefaultMapLibreFovRad;
+    cam.viewport_width_pt = 390.0;
+    cam.viewport_height_pt = 844.0;
+    cam.wind_time_seconds = 17.25;
+    tv_fog_sdf_grid_meta_t meta{};
+    meta.width_meters = meta.height_meters = 2000.0;
+    constexpr double sites[][2] = {{55.7558, 37.6173}, {68.97, 33.08}, {69.0, 179.999}};
+    constexpr double shifts[][2] = {
+        {0.0, 0.0}, {0.001, 0.0}, {-0.005, 0.0}, {0.0, 0.0113}, {0.0, -0.0113}, {0.006, -0.009}, {-0.006, 0.009}
+    };
+    double max_error = 0.0;
+    for (const auto& [lat, lon] : sites) {
+        cam.center_lat_deg = lat;
+        cam.center_lon_deg = lon;
+        const double point_lat = lat + 0.0004;
+        const double point_lon = lon - 0.0018;
+        const double world_e = kEarthRadiusM * point_lon * kDegToRad + 3.2 * cam.wind_time_seconds;
+        const double world_n = kEarthRadiusM * std::asinh(std::tan(point_lat * kDegToRad)) - 2.1 * cam.wind_time_seconds;
+        for (double zoom : {16.0, 15.6, 20.0}) {
+            cam.zoom = zoom;
+            for (const auto& [dlat, dlon] : shifts) {
+                meta.anchor_lat_deg = lat + dlat;
+                meta.anchor_lon_deg = std::remainder(lon + dlon, 360.0);
+                tv_fog_volumetric_uniforms_t u{};
+                if (tv_fog_compute_volumetric_frame_uniforms(&meta, &cam, &theme, &u) != TV_FOG_SDF_OK) {
+                    return false;
+                }
+                double east = 0.0, north = 0.0;
+                geo_to_anchor_local_meters(point_lat, point_lon, meta.anchor_lat_deg, meta.anchor_lon_deg, east, north);
+                for (int i = 0; i < 2; ++i) {
+                    const float* phase = i == 0 ? u.noise_phase0_and_sigma : u.noise_phase1_and_relief;
+                    const double period = (zoom == 20.0 ? 105.0 : 420.0) * (i == 0 ? 1.0 : 2.0);
+                    const auto error = [&](double offset, double world, int axis) {
+                        const float uv = static_cast<float>(offset) * u.noise_scale_and_cascade[i] + phase[axis];
+                        return std::abs(std::remainder(uv - world / period, 1.0));
+                    };
+                    const double du = error(east, world_e, 0);
+                    const double dv = error(north, world_n, 1);
+                    if (!(du < 1e-4 && dv < 1e-4 && error(0.0, 0.35 * cam.wind_time_seconds, 2) < 1e-4)) {
+                        std::fprintf(stderr, "FAIL: z%.1f lat=%.3f shift=(%.4f,%.4f) cascade=%d du=%.7f dv=%.7f\n",
+                                     zoom, lat, dlat, dlon, i, du, dv);
+                        return false;
+                    }
+                    max_error = std::max({max_error, du, dv});
+                }
+            }
+        }
+    }
+    std::printf("[PROOF] World noise phase across anchor shifts: max UV error %.8f\n", max_error);
+    return true;
+}
+
 bool test_p09_murmansk_altitude_z20_ray_precision_and_unlock_slots() {
     // 1. Stage 2 Art Direction dissolve width curve check: z15.6 in [95.0, 115.0] m
     const double w156 = tv_fog_volumetric_dissolve_width_meters(15.6);
@@ -921,7 +1093,7 @@ bool test_p09_murmansk_altitude_z20_ray_precision_and_unlock_slots() {
         return false;
     }
 
-    // 4. Sunlight HUD disabled check + 2D pitch=0 slab collapse + float64 anchor-shift 3D noise phase continuity
+    // 4. Sunlight HUD disabled check + 2D pitch=0 slab collapse
     tv_fog_volumetric_theme_t sun_theme{};
     tv_fog_volumetric_theme_init_default(TV_FOG_THEME_SUNLIGHT, &sun_theme);
     tv_fog_volumetric_uniforms_t u_sun{};
@@ -942,46 +1114,6 @@ bool test_p09_murmansk_altitude_z20_ray_precision_and_unlock_slots() {
         std::fprintf(stderr, "FAIL: pitch=0 deg 2D mode did not collapse slab to [0.5, 1.5] m (got [%.3f, %.3f])\n",
                      u_topdown.cam_origin_and_base_z[3], u_topdown.ray_corner0_and_top_z[3]);
         return false;
-    }
-
-    {
-        // Verify a fixed geographic point samples identical 3D noise UVW when sdf_meta.anchor shifts!
-        tv_fog_sdf_grid_meta_t meta_a{};
-        meta_a.anchor_lat_deg = 55.7558;
-        meta_a.anchor_lon_deg = 37.6100;
-        meta_a.width_meters = 2000.0;
-        meta_a.height_meters = 2000.0;
-        tv_fog_sdf_grid_meta_t meta_b = meta_a;
-        meta_b.anchor_lon_deg = 37.6213; // ~710 m eastward anchor rebuild at identical latitude
-
-        tv_fog_camera_frame_t phase_cam = topdown_cam;
-        phase_cam.center_lat_deg = 55.7558;
-        phase_cam.center_lon_deg = 37.6173;
-        phase_cam.pitch_rad = 52.0 * kDegToRad;
-        phase_cam.wind_time_seconds = 17.25;
-
-        tv_fog_volumetric_uniforms_t ua{};
-        tv_fog_volumetric_uniforms_t ub{};
-        if (tv_fog_compute_volumetric_frame_uniforms(&meta_a, &phase_cam, &obs_theme, &ua) != TV_FOG_SDF_OK ||
-            tv_fog_compute_volumetric_frame_uniforms(&meta_b, &phase_cam, &obs_theme, &ub) != TV_FOG_SDF_OK) {
-            return false;
-        }
-        double ea = 0.0, na = 0.0, eb = 0.0, nb = 0.0;
-        geo_to_anchor_local_meters(55.7562, 37.6155, meta_a.anchor_lat_deg, meta_a.anchor_lon_deg, ea, na);
-        geo_to_anchor_local_meters(55.7562, 37.6155, meta_b.anchor_lat_deg, meta_b.anchor_lon_deg, eb, nb);
-        auto frac01 = [](double v) noexcept -> double { return v - std::floor(v); };
-        const double u0_a = frac01(ea * ua.noise_scale_and_cascade[0] + ua.noise_phase0_and_sigma[0]);
-        const double u0_b = frac01(eb * ub.noise_scale_and_cascade[0] + ub.noise_phase0_and_sigma[0]);
-        const double v0_a = frac01(na * ua.noise_scale_and_cascade[0] + ua.noise_phase0_and_sigma[1]);
-        const double v0_b = frac01(nb * ub.noise_scale_and_cascade[0] + ub.noise_phase0_and_sigma[1]);
-        double du = std::abs(u0_a - u0_b);
-        du = std::min(du, 1.0 - du);
-        double dv = std::abs(v0_a - v0_b);
-        dv = std::min(dv, 1.0 - dv);
-        if (du > 1.0e-4 || dv > 1.0e-4) {
-            std::fprintf(stderr, "FAIL: 3D noise phase jumped on anchor shift (du=%.6f, dv=%.6f)\n", du, dv);
-            return false;
-        }
     }
 
     // 5. z20 CPU float64 ray precision test (< 0.05 mm error vs independent long double world-space inverse!)
@@ -1184,9 +1316,15 @@ bool test_multithreaded_tsan_session_isolation() {
                     local_ok = false;
                     break;
                 }
-                if (tv_fog_sdf_patch_unlocked_hex_r16f(
-                        s, u, vp.center_lat_deg + 0.003, vp.center_lon_deg + 0.003,
-                        nullptr, nullptr, 0u, &dirty, &view) != TV_FOG_SDF_OK) {
+                const auto patch = [&] {
+                    return tv_fog_sdf_patch_unlocked_hex_r16f(
+                        s, u, vp.center_lat_deg + 0.003, vp.center_lon_deg + 0.0035,
+                        nullptr, nullptr, 0u, &dirty, &view);
+                };
+                const auto generation = view.meta.generation_id;
+                if (patch() != TV_FOG_SDF_OK || view.meta.generation_id != generation + 1 ||
+                    patch() != TV_FOG_SDF_NEEDS_FULL_REBUILD || view.meta.generation_id != generation + 1 ||
+                    dirty.width || dirty.height) {
                     local_ok = false;
                     break;
                 }
@@ -1218,10 +1356,14 @@ int main() {
         if (!test_zero_overhang_26619_rays_on_120_and_240_hex_cluster()) {
             return EXIT_FAILURE;
         }
+        if (!test_patch_against_union_boundary()) {
+            return EXIT_FAILURE;
+        }
         if (!test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08()) {
             return EXIT_FAILURE;
         }
-        if (!test_p09_murmansk_altitude_z20_ray_precision_and_unlock_slots()) {
+        if (!test_world_noise_phase_across_anchor_shifts() ||
+            !test_p09_murmansk_altitude_z20_ray_precision_and_unlock_slots()) {
             return EXIT_FAILURE;
         }
         if (!test_multithreaded_tsan_session_isolation()) {

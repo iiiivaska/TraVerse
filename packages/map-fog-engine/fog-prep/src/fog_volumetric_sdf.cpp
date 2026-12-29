@@ -632,6 +632,7 @@ struct tv_fog_sdf_session_t {
     tv_fog_sdf_grid_meta_t meta{};
     uint64_t next_generation{1u};
     bool has_grid{false};
+    bool has_geometry{false};
 
     void fill_view(tv_fog_sdf_view_t* out_view) const noexcept {
         out_view->r16f_texels = r16f_texels.empty() ? nullptr : r16f_texels.data();
@@ -1323,6 +1324,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
         );
         session->has_grid = true;
+        session->has_geometry = u_view.ring_count != 0u;
         session->fill_view(out_view);
         return TV_FOG_SDF_OK;
     } catch (const std::bad_alloc&) {
@@ -1549,33 +1551,55 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
         const double half_w = 0.5 * static_cast<double>(w);
         const double half_h = 0.5 * static_cast<double>(h);
 
-        for (int32_t y = y0; y <= y1; ++y) {
+        const auto patch_distance = [&](int32_t x, int32_t y) noexcept {
+            const double te = ((static_cast<double>(x) + 0.5) - half_w) * mpt;
             const double tn = (half_h - (static_cast<double>(y) + 0.5)) * mpt;
+            bool inside = false;
+            double min_d2 = 1.0e30;
+            for (const GridSeg2& seg : session->patch_outer_segs) {
+                const GridPt2 a = seg.a;
+                const GridPt2 b = seg.b;
+                if ((a.y > tn) != (b.y > tn)) {
+                    const double x_int = a.x + (tn - a.y) * (b.x - a.x) / (b.y - a.y);
+                    if (te < x_int) {
+                        inside = !inside;
+                    }
+                }
+                const double sdx = b.x - a.x;
+                const double sdy = b.y - a.y;
+                const double len_sq = sdx * sdx + sdy * sdy;
+                const double t = (len_sq > 1.0e-12)
+                    ? std::clamp(((te - a.x) * sdx + (tn - a.y) * sdy) / len_sq, 0.0, 1.0)
+                    : 0.0;
+                const double ox = te - (a.x + t * sdx);
+                const double oy = tn - (a.y + t * sdy);
+                min_d2 = std::min(min_d2, ox * ox + oy * oy);
+            }
+            return static_cast<float>((inside ? -1.0 : 1.0) * std::sqrt(min_d2));
+        };
+
+        // min(d_old, d_hex) is a union SDF only for disjoint interiors with no shared edges.
+        if (session->has_geometry) {
+            const auto radius = static_cast<int32_t>(std::ceil(r_hex_m / mpt));
+            if (cx - radius < 0 || cy - radius < 0 || cx + radius >= w || cy + radius >= h) {
+                return TV_FOG_SDF_NEEDS_FULL_REBUILD;
+            }
+            // Any contact has a texel center within sqrt(0.5) texels, even on a subtexel corner.
+            for (int32_t y = cy - radius; y <= cy + radius; ++y) {
+                const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
+                for (int32_t x = cx - radius; x <= cx + radius; ++x) {
+                    if (decode_f16(session->r16f_texels[row + static_cast<size_t>(x)]) <= mpt &&
+                        patch_distance(x, y) <= mpt) {
+                        return TV_FOG_SDF_NEEDS_FULL_REBUILD;
+                    }
+                }
+            }
+        }
+
+        for (int32_t y = y0; y <= y1; ++y) {
             const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(w);
             for (int32_t x = x0; x <= x1; ++x) {
-                const double te = ((static_cast<double>(x) + 0.5) - half_w) * mpt;
-                bool inside = false;
-                double min_d2 = 1.0e30;
-                for (const GridSeg2& seg : session->patch_outer_segs) {
-                    const GridPt2 a = seg.a;
-                    const GridPt2 b = seg.b;
-                    if ((a.y > tn) != (b.y > tn)) {
-                        const double x_int = a.x + (tn - a.y) * (b.x - a.x) / (b.y - a.y);
-                        if (te < x_int) {
-                            inside = !inside;
-                        }
-                    }
-                    const double sdx = b.x - a.x;
-                    const double sdy = b.y - a.y;
-                    const double len_sq = sdx * sdx + sdy * sdy;
-                    const double t = (len_sq > 1.0e-12)
-                        ? std::clamp(((te - a.x) * sdx + (tn - a.y) * sdy) / len_sq, 0.0, 1.0)
-                        : 0.0;
-                    const double ox = te - (a.x + t * sdx);
-                    const double oy = tn - (a.y + t * sdy);
-                    min_d2 = std::min(min_d2, ox * ox + oy * oy);
-                }
-                const auto d_poly = static_cast<float>((inside ? -1.0 : 1.0) * std::sqrt(min_d2));
+                const float d_poly = patch_distance(x, y);
                 const float d_old = decode_f16(session->r16f_texels[row_off + static_cast<size_t>(x)]);
                 if (d_poly < d_old) {
                     session->r16f_texels[row_off + static_cast<size_t>(x)] =
@@ -1585,6 +1609,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
         }
 
         const auto t1 = std::chrono::steady_clock::now();
+        session->has_geometry = true;
         session->meta.generation_id = session->next_generation++;
         out_dirty_rect->x0 = static_cast<uint32_t>(x0);
         out_dirty_rect->y0 = static_cast<uint32_t>(y0);
@@ -1808,14 +1833,15 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_compute_volumetric_frame_uniforms(
         theme->is_sunlight_hud != 0u || theme->palette == TV_FOG_THEME_SUNLIGHT;
     const double kf = std::clamp(16.0 - camera->zoom, -2.0, 8.0);
     const double k0 = std::floor(kf);
-    const double l0_m = 420.0 * std::exp2(k0);
-    const double l1_m = 2.0 * l0_m;
+    const double l0_merc_m = 420.0 * std::exp2(k0);
+    const double l1_merc_m = 2.0 * l0_merc_m;
     const uint32_t steps_u32 = is_sunlight
         ? 0u
         : (theme->raymarch_steps == 0u ? 4u : std::clamp(theme->raymarch_steps, 2u, 4u));
 
-    out_uniforms->noise_scale_and_cascade[0] = static_cast<float>(1.0 / l0_m);
-    out_uniforms->noise_scale_and_cascade[1] = static_cast<float>(1.0 / l1_m);
+    // Only local offsets carry the anchor's cos(latitude); the world noise lattice stays in Mercator meters.
+    out_uniforms->noise_scale_and_cascade[0] = static_cast<float>(1.0 / (l0_merc_m * cos_a));
+    out_uniforms->noise_scale_and_cascade[1] = static_cast<float>(1.0 / (l1_merc_m * cos_a));
     out_uniforms->noise_scale_and_cascade[2] = static_cast<float>(kf - k0);
     out_uniforms->noise_scale_and_cascade[3] = static_cast<float>(steps_u32);
 
@@ -1832,18 +1858,21 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_compute_volumetric_frame_uniforms(
         ? std::clamp(theme->relief_peek_through, 0.0f, 1.0f)
         : 0.0f;
 
-    // INVARIANT: Wrap global conformal Mercator anchor + wind drift in float64 so clouds never teleport on anchor rebuild.
-    const double anchor_global_e_m = (anchor_lon / 360.0) * circum_cos_a;
-    const double anchor_global_n_m = (0.5 - anchor_merc_y) * circum_cos_a;
+    // Keep both anchors in the camera's world copy across the antimeridian.
+    const double camera_lon = normalize_lon(camera->center_lon_deg);
+    const double world_lon = camera_lon + wrap_lon_delta(anchor_lon - camera_lon);
+    const double noise_e = lon_to_merc_m(world_lon) + wind_t * 3.2;
+    const double noise_n = (0.5 - anchor_merc_y) * kEarthCircumM - wind_t * 2.1;
+    const double noise_z = wind_t * 0.35;
 
-    out_uniforms->noise_phase0_and_sigma[0] = wrap01((anchor_global_e_m + wind_t * 3.2) / l0_m);
-    out_uniforms->noise_phase0_and_sigma[1] = wrap01((anchor_global_n_m + wind_t * (-2.1)) / l0_m);
-    out_uniforms->noise_phase0_and_sigma[2] = wrap01((wind_t * 0.35) / l0_m);
+    out_uniforms->noise_phase0_and_sigma[0] = wrap01(noise_e / l0_merc_m);
+    out_uniforms->noise_phase0_and_sigma[1] = wrap01(noise_n / l0_merc_m);
+    out_uniforms->noise_phase0_and_sigma[2] = wrap01(noise_z / l0_merc_m);
     out_uniforms->noise_phase0_and_sigma[3] = sigma_ext;
 
-    out_uniforms->noise_phase1_and_relief[0] = wrap01((anchor_global_e_m + wind_t * 3.2) / l1_m);
-    out_uniforms->noise_phase1_and_relief[1] = wrap01((anchor_global_n_m + wind_t * (-2.1)) / l1_m);
-    out_uniforms->noise_phase1_and_relief[2] = wrap01((wind_t * 0.35) / l1_m);
+    out_uniforms->noise_phase1_and_relief[0] = wrap01(noise_e / l1_merc_m);
+    out_uniforms->noise_phase1_and_relief[1] = wrap01(noise_n / l1_merc_m);
+    out_uniforms->noise_phase1_and_relief[2] = wrap01(noise_z / l1_merc_m);
     out_uniforms->noise_phase1_and_relief[3] = relief_peek;
 
     const float clear_lo = (theme->clearing_threshold > 0.0f && std::isfinite(theme->clearing_threshold))
