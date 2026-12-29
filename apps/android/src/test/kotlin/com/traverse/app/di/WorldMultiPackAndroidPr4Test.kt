@@ -947,6 +947,8 @@ class WorldMultiPackAndroidPr4Test {
         assertNull(vm.uiState.value.plannedRoute)
         assertEquals(quota, storage.getQuotaState())
         assertEquals(3, vm.uiState.value.remainingFreeSmartQuests)
+        assertEquals(minsk.packId, vm.uiState.value.activeRegionPackId)
+        assertEquals(home.name, TraVerseUiProjector.postRideRegionName(vm.uiState.value))
 
         assertTrue(vm.generateAndroidSmartLoop(GeoCoordinate(55.75, 37.62), shuffle = false, bounds, storage, engine))
         advanceUntilIdle()

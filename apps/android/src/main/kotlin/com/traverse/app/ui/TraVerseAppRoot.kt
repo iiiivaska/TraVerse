@@ -2739,7 +2739,7 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PostRideAntiCheatQuarantine -> {
                 val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
-                val activeRegionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                val summaryRegionName = TraVerseUiProjector.postRideRegionName(atlasRootState)
                 val rideBikeName = remember(summaryState.ride?.bikeId, garageRootState.bikes, activeBikeItem) {
                     val targetBikeId = summaryState.ride?.bikeId ?: activeBikeItem?.bike?.id
                     garageRootState.bikes.firstOrNull { it.bike.id == targetBikeId }?.bike?.name
@@ -2816,12 +2816,12 @@ fun TraVerseAppRoot(
                         false,
                     )
                 }
-                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures, activeRegionName, rideBikeName) {
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures, summaryRegionName, rideBikeName) {
                     TraVerseUiProjector.projectPostRide(
                         state = summaryState,
                         fallbackOverridden = fallbackDescentOverridden,
                         usePreviewFixtures = usePreviewFixtures,
-                        regionName = activeRegionName,
+                        regionName = summaryRegionName,
                         selectedBikeLabel = rideBikeName,
                     )
                 }
@@ -2898,13 +2898,13 @@ fun TraVerseAppRoot(
                         )
                     }
                 }
-                val activeRegionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
-                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures, activeRegionName) {
+                val summaryRegionName = TraVerseUiProjector.postRideRegionName(atlasRootState)
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures, summaryRegionName) {
                     TraVerseUiProjector.projectPostRide(
                         state = summaryState,
                         fallbackOverridden = fallbackDescentOverridden,
                         usePreviewFixtures = usePreviewFixtures,
-                        regionName = activeRegionName,
+                        regionName = summaryRegionName,
                     )
                 }
                 PostRideShareCardPrivacyZoneScreen(

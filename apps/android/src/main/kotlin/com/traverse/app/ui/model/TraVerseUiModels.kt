@@ -1739,6 +1739,15 @@ object TraVerseUiProjector {
         return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
     }
 
+    internal fun postRideRegionName(atlas: AtlasMapUiState): String {
+        // Match the denominator selection in both ActiveRideHudViewModel and PostRideSummaryViewModel.
+        val packs = atlas.regionPacks
+        val basis = packs.firstOrNull { it.isDownloaded && it.isHomePack }
+            ?: packs.firstOrNull { it.isDownloaded }
+            ?: packs.firstOrNull()
+        return basis?.name ?: "Атлас"
+    }
+
     fun projectPostRide(
         state: PostRideSummaryUiState,
         fallbackOverridden: Boolean,
