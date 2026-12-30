@@ -613,6 +613,7 @@ data class RideHudDisplayProjection(
     val thenManeuverIcon: ThenManeuverIconKind? = null,
     val averageSpeedKmhText: String = "0,0 км/ч",
     val elevationGainMetersText: String = "+0 м",
+    val recordingGuidanceNote: String? = null,
 ) {
     val canResumeRide: Boolean get() = isPaused && !isSavePending
 }

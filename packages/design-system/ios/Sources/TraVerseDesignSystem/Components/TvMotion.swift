@@ -112,24 +112,27 @@ public enum TvMotion {
 public enum TvHaptics {
     public static func trigger(_ cue: TvHapticCue) {
         #if canImport(UIKit) && !os(watchOS)
-        DispatchQueue.main.async {
-            switch cue {
-            case .lightImpact:
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            case .mediumImpact:
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            case .heavyImpact:
-                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-            case .selection:
-                UISelectionFeedbackGenerator().selectionChanged()
-            case .success:
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case .warning:
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            }
+        DispatchQueue.main.async { triggerNow(cue) }
+        #endif
+    }
+
+    @MainActor
+    public static func triggerNow(_ cue: TvHapticCue) {
+        #if canImport(UIKit) && !os(watchOS)
+        switch cue {
+        case .lightImpact:
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .mediumImpact:
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .heavyImpact:
+            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        case .selection:
+            UISelectionFeedbackGenerator().selectionChanged()
+        case .success:
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .warning:
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
-        #else
-        _ = cue
         #endif
     }
 }

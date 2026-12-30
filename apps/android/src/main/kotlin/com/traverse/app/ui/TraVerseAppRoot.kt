@@ -113,6 +113,9 @@ import com.traverse.app.ui.model.PendingNewBikeSave
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
 import com.traverse.app.ui.model.PrivacyZoneStatusFormatter
+import com.traverse.app.ui.model.forRide
+import com.traverse.app.ui.model.resolveRideHud
+import com.traverse.app.ui.model.showAvailability
 import com.traverse.app.ui.model.RideHudActiveTimer
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.RootTab
@@ -129,6 +132,7 @@ import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.GpsSignalQuality
 import com.traverse.domain.navigation.CameraTrackingSnapshot
 import com.traverse.domain.navigation.HeadingSource
 import com.traverse.domain.navigation.MapCameraTrackingEngine
@@ -358,6 +362,7 @@ fun TraVerseAppRoot(
     var hasRequestedLocationPermission by rememberSaveable { mutableStateOf(false) }
     var showPermissionRationale by rememberSaveable { mutableStateOf(false) }
     var pendingRideTitle by remember { mutableStateOf<String?>(null) }
+    var startWithAtlasRoute by rememberSaveable { mutableStateOf(false) }
     var hasDeferredRegionPackToWifi by rememberSaveable { mutableStateOf(false) }
     var billingCatalog by remember { mutableStateOf(BillingStorefrontCatalog.offlineDefault()) }
     val uiScope = rememberCoroutineScope()
@@ -803,6 +808,9 @@ fun TraVerseAppRoot(
         )
     }
 
+    val legacyGuidanceFixUsable = gpsSignalLostDurationMs <= 10_000 &&
+        (mapSignalHud.gpsQuality == GpsSignalQuality.EXCELLENT || mapSignalHud.gpsQuality == GpsSignalQuality.GOOD)
+
     val selectAppTheme: (AppThemeSelection) -> Unit = { next ->
         themeSelection = next
         appGraph.localPreferences.themeSelection = next
@@ -1147,16 +1155,18 @@ fun TraVerseAppRoot(
         explicitRide = null
         val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
         val atlasSnapshot = appGraph.atlasMapViewModel.uiState.value
-        val activePlannedRoute = atlasSnapshot.plannedRoute
+        val activePlannedRoute = atlasSnapshot.plannedRoute.takeIf { startWithAtlasRoute }
+        startWithAtlasRoute = false
         val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
         if (hudPhase == RideRecordingPhase.IDLE || hudPhase == RideRecordingPhase.SUMMARY) {
+            if (activePlannedRoute == null) appGraph.activeRideHudViewModel.clearNavigationRoute()
             appGraph.activeRideHudViewModel.onIntent(
                 requestedRide ?: TraVerseUiProjector.buildStartRideIntent(
                     riderId = appGraph.riderId,
                     bikeId = activeBikeId,
                     plannedRoute = activePlannedRoute,
                     title = title,
-                    navigationWaypoints = atlasSnapshot.plannedNavigationWaypoints,
+                    navigationWaypoints = if (activePlannedRoute != null) atlasSnapshot.plannedNavigationWaypoints else emptyList(),
                     bikeProfile = activeBikeProfile,
                     routingPreferences = atlasSnapshot.routingPreferences,
                 ),
@@ -1975,9 +1985,11 @@ fun TraVerseAppRoot(
 
     val startQuestAndEnterHud: (String) -> Unit = { title ->
         explicitRide = null
+        startWithAtlasRoute = true
         requestRideLocationPermissions(title, false)
     }
     val quickStart: () -> Unit = {
+        startWithAtlasRoute = false
         val title = "Свободный заезд"
         explicitRide = ActiveRideHudIntent.StartRide(
             riderId = appGraph.riderId, bikeId = activeBikeItem?.bike?.id, title = title, bikeProfile = activeBikeProfile,
@@ -1993,7 +2005,7 @@ fun TraVerseAppRoot(
             AtlasOfflineRoutePanel(
                 planner, routeDraft, { routeDraft = it }, atlasRootState.routingPreferences.roadPreference,
                 lastLiveCoordinate.takeIf { hasLocationPermission }, activeCameraCenter, manual,
-            ) { selected, request, stillCurrent ->
+            ) { selected, request, proof, stillCurrent ->
                 if (!locationController.hasAnyLocationPermission()) {
                     locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
                     true
@@ -2002,7 +2014,9 @@ fun TraVerseAppRoot(
                         appGraph.riderId, activeBikeItem?.bike?.id, selected.route, "Квест в туман",
                         selected.waypoints, request.bikeProfile, atlasRootState.routingPreferences,
                     )
-                    val started = appGraph.activeRideHudViewModel.startIndexedRide(intent, stillCurrent)
+                    val started = appGraph.phoneGuidance?.startVerified(proof) {
+                        appGraph.activeRideHudViewModel.startIndexedRide(intent, stillCurrent)
+                    } == true
                     if (started) navState = navState.navigateTo(preferredHudDestination())
                     started
                 }
@@ -2649,31 +2663,37 @@ fun TraVerseAppRoot(
             TraVerseDestination.RideHudActiveSunlight,
             TraVerseDestination.RideHudActiveNight,
             -> {
-                val hudState = activeHudState
-                val questTargetKm = liveQuestMetrics.distanceKm.takeIf { it > 0.0 }
+                val phone = appGraph.phoneGuidance?.hud?.collectAsStateWithLifecycle()?.value.forRide(activeHudState)
+                val hudState = phone.resolveRideHud(activeHudState, legacyFixUsable = legacyGuidanceFixUsable)
+                val routePoints = liveQuestRoutePoints.takeIf { usePreviewFixtures && !activeHudState.isRideActive }.orEmpty()
+                val routeProgress = liveRouteProgress.takeIf {
+                    phone == null && hudState.activeRoute != null && hudState.activeRoute == atlasRootState.plannedRoute
+                }
+                val questTargetKm = hudState.activeRoute?.distanceMeters?.div(1_000.0)
                 val liveClimbTelemetry = remember(
-                    liveRouteProgress,
+                    routeProgress,
                     liveQuestMetrics.elevationProfileMeters,
                     liveQuestMetrics.distanceMeters,
                 ) {
                     TraVerseUiProjector.computeLiveClimbTelemetry(
-                        routeProgress = liveRouteProgress,
+                        routeProgress = routeProgress,
                         elevationProfileMeters = liveQuestMetrics.elevationProfileMeters,
                         fallbackTotalRouteMeters = liveQuestMetrics.distanceMeters,
                     )
                 }
                 val projectedHud = remember(
                     hudState,
+                    phone,
                     usePreviewFixtures,
                     locationPermissionDenied,
                     hasLocationPermission,
                     liveHudElapsedMs,
                     questTargetKm,
-                    liveQuestRoutePoints,
+                    routePoints,
                     lastLiveCoordinate,
                     questProjection.questTitle,
                     isHudVoiceEnabled,
-                    liveRouteProgress,
+                    routeProgress,
                     gpsSignalLostDurationMs,
                     liveClimbTelemetry,
                 ) {
@@ -2682,19 +2702,19 @@ fun TraVerseAppRoot(
                         usePreviewFixtures = usePreviewFixtures,
                         liveElapsedMs = liveHudElapsedMs,
                         questTargetKm = questTargetKm,
-                        plannedRoutePoints = liveQuestRoutePoints,
+                        plannedRoutePoints = routePoints,
                         lastLiveCoordinate = lastLiveCoordinate,
                         questTitle = questProjection.questTitle,
                         isVoiceEnabled = isHudVoiceEnabled,
-                        routeProgress = liveRouteProgress,
                         gpsSignalLostDurationMs = gpsSignalLostDurationMs,
                         currentGradePercent = liveClimbTelemetry?.first,
                         climbRemainingMeters = liveClimbTelemetry?.second,
                     )
+                    val withGuidance = phone?.showAvailability(base) ?: base
                     if (locationPermissionDenied && !hasLocationPermission) {
-                        base.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
+                        withGuidance.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
                     } else {
-                        base
+                        withGuidance
                     }
                 }
                 RideHudActiveSunlightScreen(
@@ -2704,6 +2724,8 @@ fun TraVerseAppRoot(
                     onRecenterInHud = { mapHost?.recenterInHud() },
                     onTogglePauseResume = {
                         val fallbackTitle = hudState.rideTitle.orEmpty().ifBlank { "Заезд" }
+                        startWithAtlasRoute = false
+                        explicitRide = null
                         if (!hasLocationPermission) {
                             requestRideLocationPermissions(fallbackTitle, false)
                         } else if (hudState.phase == RideRecordingPhase.IDLE || hudState.phase == RideRecordingPhase.SUMMARY) {
@@ -2739,7 +2761,9 @@ fun TraVerseAppRoot(
             }
 
             TraVerseDestination.RideHudGpsLostTunnel -> {
-                val hudState = activeHudState
+                val phone = appGraph.phoneGuidance?.hud?.collectAsStateWithLifecycle()?.value.forRide(activeHudState)
+                val hudState = phone.resolveRideHud(activeHudState, legacyFixUsable = legacyGuidanceFixUsable)
+                val routePoints = liveQuestRoutePoints.takeIf { usePreviewFixtures && !activeHudState.isRideActive }.orEmpty()
                 val fixCountOnTunnelEntry = remember { hudState.confirmedFixCount }
                 LaunchedEffect(hudState.phase, hudState.confirmedFixCount) {
                     if (hudState.phase == RideRecordingPhase.RECORDING &&
@@ -2753,18 +2777,19 @@ fun TraVerseAppRoot(
                     usePreviewFixtures,
                     liveHudElapsedMs,
                     liveQuestMetrics.distanceKm,
-                    liveQuestRoutePoints,
+                    routePoints,
+                    phone,
                     lastLiveCoordinate,
                 ) {
                     TraVerseUiProjector.projectRideHud(
                         state = hudState,
                         usePreviewFixtures = usePreviewFixtures,
                         liveElapsedMs = liveHudElapsedMs,
-                        questTargetKm = liveQuestMetrics.distanceKm.takeIf { it > 0.0 },
-                        plannedRoutePoints = liveQuestRoutePoints,
+                        questTargetKm = hudState.activeRoute?.distanceMeters?.div(1_000.0),
+                        plannedRoutePoints = routePoints,
                         lastLiveCoordinate = lastLiveCoordinate,
                         questTitle = questProjection.questTitle,
-                    )
+                    ).let { phone?.showAvailability(it) ?: it }
                 }
                 RideHudGpsLostTunnelScreen(
                     hud = hud,

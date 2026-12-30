@@ -22,6 +22,7 @@ struct AtlasPreviewOption: Sendable, CustomStringConvertible {
     let forecastMarkers: [RedactedGeoPoint]
     let revalidate: @Sendable () -> Bool
     let stillCurrent: @Sendable () -> Bool
+    var guidance: IosVerifiedGuidanceRoute? = nil
     var description: String { "AtlasPreviewOption(<redacted>)" }
 }
 
@@ -129,7 +130,8 @@ enum AtlasOfflineRouteBridge {
     static func plan(
         _ input: AtlasRouteInput, pack: URL?, core: any NativeCoreBridging, routingLock: NSLock,
         dem: NativeElevationProvider?, provider: RegionPackDemProvider?, revision: Int64,
-        permitted: @escaping @Sendable () throws -> [UInt64], current: @escaping @Sendable () -> Bool
+        permitted: @escaping @Sendable () throws -> [UInt64], current: @escaping @Sendable () -> Bool,
+        rideCurrent: @escaping @Sendable () -> Bool = { false }
     ) -> AtlasPreviewResult {
         #if canImport(TraVerseStorage)
         guard let pack, FileManager.default.fileExists(atPath: pack.appendingPathComponent("basemap.pmtiles").path) else {
@@ -199,7 +201,36 @@ enum AtlasOfflineRouteBridge {
         case "STALE", "PRIVACY": return .unavailable("Настройки изменились. Повторите расчёт.")
         default: break
         }
-        let options = output.options.compactMap { source.option($0, revalidate: revalidate, stillCurrent: stillCurrent) }
+        let options = output.options.compactMap { value -> AtlasPreviewOption? in
+            guard var option = source.option(value, revalidate: revalidate, stillCurrent: stillCurrent) else { return nil }
+            if requiresProof, value.gaps.isEmpty, actor >= 0, let live {
+                let currentActor: @Sendable () -> Bool = {
+                    rideCurrent() && stamp == fingerprint() &&
+                        live.validateIndexedRoute(pack: pack, epoch: meta.graph_epoch_id,
+                                                  revision: actor, verifyContents: false)
+                }
+                option.guidance = IosVerifiedGuidanceRoute(
+                    routeId: TraVerseUuidV7Generator.generate(),
+                    path: option.route, waypoints: option.waypoints,
+                    revision: revision, archive: graph.path, epoch: meta.graph_epoch_id,
+                    actorGeneration: Int64(actor), profile: input.bike.rawValue, road: input.road.rawValue,
+                    flat: input.gain == 1, stillCurrent: currentActor,
+                    reroute: { pins, flat in
+                        guard currentActor() else { return nil }
+                        let prefs = TraVerseRoutingPreferences(roadPreference: input.road, optimization: flat ? .flattest : .fastest)
+                        let result = try? routingLock.withLock {
+                            try live.checkedBicycleRoute(packDirectory: pack, waypoints: pins,
+                                                         preferences: prefs.toNative(profile: input.bike), language: .ru)
+                        }
+                        guard let result, result.actorRevision == actor, result.version == 1,
+                              result.verdict == 2, result.reason == 9, result.edgeCount > 0,
+                              currentActor() else { return nil }
+                        return result.route
+                    }
+                )
+            }
+            return option
+        }
         return options.isEmpty ? .unavailable("Веломаршрут не найден. Измените точки.") : .preview(options)
         #else
         return .unavailable("Офлайн-планировщик недоступен в этой сборке.")

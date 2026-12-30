@@ -338,7 +338,6 @@ fun RideHudActiveSunlightScreen(
                                 text = hud.hudManeuverCleanDistanceText,
                                 style = theme.typography.hudManeuverDistance.resolvedForFontScale(fontScale),
                                 color = theme.colors.hudManeuverInk,
-                                maxLines = 1,
                             )
                             Text(
                                 text = hud.hudManeuverCleanInstructionText,
@@ -437,6 +436,7 @@ fun RideHudActiveSunlightScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f, fill = false),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -452,16 +452,27 @@ fun RideHudActiveSunlightScreen(
                                     },
                                 ),
                         )
-                        Text(
-                            text = when {
-                                hud.phase == RideRecordingPhase.FINALIZING -> "Сохранение"
-                                hud.isAutoPaused -> "Автопауза"
-                                hud.isPaused -> "Пауза"
-                                else -> "Запись идёт"
-                            },
-                            style = theme.typography.bodySecondary.textStyle,
-                            color = theme.colors.inkPrimary,
-                        )
+                        Column {
+                            Text(
+                                text = when {
+                                    hud.phase == RideRecordingPhase.FINALIZING -> "Сохранение"
+                                    hud.isAutoPaused -> "Автопауза"
+                                    hud.isPaused -> "Пауза"
+                                    else -> hud.hudManeuverCleanDistanceText
+                                },
+                                style = theme.typography.bodySecondary.textStyle,
+                                color = theme.colors.inkPrimary,
+                            )
+                            if (!hud.isPaused && !hud.isAutoPaused) {
+                                hud.recordingGuidanceNote?.let { note ->
+                                    Text(
+                                        text = note,
+                                        style = theme.typography.bodyCaption.textStyle,
+                                        color = theme.colors.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
                     }
                     HudMapToggleButton(
                         isMapVisible = showMapOverlay,

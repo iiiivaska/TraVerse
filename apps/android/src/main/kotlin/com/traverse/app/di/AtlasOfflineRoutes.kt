@@ -3,7 +3,22 @@ package com.traverse.app.di
 import com.traverse.adapters.nativebridge.BicycleArchive
 import com.traverse.adapters.nativebridge.RegionPackDemProvider
 import com.traverse.domain.entitlements.QuestAccessDecision
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.Route
+import com.traverse.domain.navigation.PhoneGraphUse
+import com.traverse.domain.navigation.PhoneGuidanceRoute
+import com.traverse.domain.navigation.PhoneRouteAdmission
+import com.traverse.domain.navigation.PhoneRouteLink
+import com.traverse.domain.navigation.PhoneRoutingBinding
+import com.traverse.domain.navigation.PhoneRoutingGraph
+import com.traverse.domain.ports.ComputedRouteCandidates
+import com.traverse.domain.ports.RoutingEnginePort
+import com.traverse.domain.quest.BicycleAccessReason
+import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.RouteAccess
+import com.traverse.domain.quest.RouteOptimization
+import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.quest.OfflineRouteCandidate
 import com.traverse.domain.quest.OfflineRouteGenerator
@@ -29,6 +44,7 @@ internal class AtlasPlan(
     val ready: Boolean = false,
     val revalidate: suspend () -> Boolean = { false },
     val stillCurrent: () -> Boolean = { false },
+    val guidanceAdmission: (OfflineRouteCandidate) -> AndroidVerifiedGuidanceRoute? = { null },
 )
 
 internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
@@ -115,8 +131,9 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                 return@withContext AtlasPlan(notice = "Настройки приватности недоступны.")
             }
             val archive = BicycleArchive(File(dir, "routing.tar").path, before.pack.graphEpochId)
+            val indexed = graph.routingAdapter.indexedRoutes(archive)
             val generator = OfflineRouteGenerator(
-                graph.routingAdapter.indexedRoutes(archive),
+                indexed,
                 { snapshot.takeIf { current() } },
                 { point, resolution ->
                     try {
@@ -149,9 +166,60 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                     if (decision.consumesMonthlyQuota) {
                         graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
                     }
-                    if (stillCurrent()) AtlasPlan(
+                    if (!stillCurrent()) return@withContext stale
+                    fun graphCurrent(): Boolean = !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
+                        graph.regionPackDirectory == dir && graphFiles(dir) == before.files &&
+                        graph.routingAdapter.graphRevision == actorRevision
+                    val binding = PhoneRoutingBinding(
+                        archive = archive.path,
+                        epoch = archive.epoch,
+                        actorGeneration = actorRevision,
+                        profile = input.bikeProfile,
+                        preferences = RoutingPreferences(
+                            input.roadPreference,
+                            if (input.elevation.maximumGainMeters != null && input.elevation.minimumGainMeters == 0.0) {
+                                RouteOptimization.FLATTEST
+                            } else {
+                                RouteOptimization.MORE_FOG
+                            },
+                        ),
+                    )
+                    val checkedPort = object : RoutingEnginePort {
+                        override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? = null
+
+                        override suspend fun computeRouteWithPreferences(
+                            waypoints: List<GeoCoordinate>,
+                            profile: BikeValhallaProfile,
+                            preferences: RoutingPreferences,
+                            maxAlternates: Int,
+                        ): ComputedRouteCandidates? = indexed.computeCheckedRoute(waypoints, profile, preferences)
+                            ?.takeIf { it.evidence.verdict == RouteAccess.ALLOWED && it.evidence.reason == BicycleAccessReason.VERIFIED }
+                            ?.let { ComputedRouteCandidates(it.route) }
+                    }
+                    val phoneGraph = PhoneRoutingGraph(binding) { expected, compute ->
+                        if (expected != binding || !graphCurrent()) PhoneGraphUse.Unknown
+                        else {
+                            val calculated = withContext(Dispatchers.IO) { compute(checkedPort) }
+                            if (graphCurrent()) PhoneGraphUse.Completed(binding, calculated) else PhoneGraphUse.Unknown
+                        }
+                    }
+                    AtlasPlan(
                         result.candidates, ready = true, revalidate = ::revalidate, stillCurrent = ::stillCurrent,
-                    ) else stale
+                        guidanceAdmission = { candidate ->
+                            if (candidate.accessReason != BicycleAccessReason.VERIFIED ||
+                                result.candidates.none { it === candidate } || !stillCurrent()
+                            ) null
+                            else AndroidVerifiedGuidanceRoute(
+                                PhoneGuidanceRoute(
+                                    candidate.route, result.revision, PhoneRouteAdmission.Verified(
+                                        PhoneRouteLink(candidate.route.id, result.revision, binding),
+                                    ), candidate.waypoints,
+                                ),
+                                phoneGraph,
+                                ::graphCurrent,
+                            )
+                        },
+                    )
                 }
                 is OfflineRouteResult.Unavailable -> AtlasPlan(notice = when (result.reason) {
                     RoutePreviewFailure.STALE -> stale.notice

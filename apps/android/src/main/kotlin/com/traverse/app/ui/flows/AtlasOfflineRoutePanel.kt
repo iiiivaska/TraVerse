@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.traverse.app.di.AndroidVerifiedGuidanceRoute
 import com.traverse.app.di.AtlasOfflineRoutes
 import com.traverse.app.di.AtlasPlan
 import com.traverse.app.ui.components.LiveRoutePreview
@@ -89,7 +90,7 @@ internal fun AtlasOfflineRoutePanel(
     gps: GeoCoordinate?,
     center: GeoCoordinate?,
     onManual: () -> Unit,
-    onStart: suspend (OfflineRouteCandidate, OfflineRouteRequest, () -> Boolean) -> Boolean,
+    onStart: suspend (OfflineRouteCandidate, OfflineRouteRequest, AndroidVerifiedGuidanceRoute, () -> Boolean) -> Boolean,
 ) {
     val theme = LocalTvTheme.current
     val host = LocalMapHost.current
@@ -150,7 +151,8 @@ internal fun AtlasOfflineRoutePanel(
                             val valid = shown.revalidate()
                             fun current() = plan === shown && shown.options.getOrNull(selected) === option &&
                                 submitted === input && shown.stillCurrent()
-                            val started = valid && current() && onStart(option, input.request, ::current)
+                            val proof = if (valid && current()) shown.guidanceAdmission(option) else null
+                            val started = proof != null && onStart(option, input.request, proof, ::current)
                             checking = false
                             if (!started && plan === shown && submitted === input && shown.options.getOrNull(selected) === option) {
                                 plan = AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")

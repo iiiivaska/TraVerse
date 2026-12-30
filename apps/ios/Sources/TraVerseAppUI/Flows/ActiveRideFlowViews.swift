@@ -244,7 +244,8 @@ private struct HudManeuverOrFreeRideTopBar: View {
             let isPaused = store.activeRide.phase == .paused || store.activeRide.isAutoPaused
             let statusTitle: String = store.activeRide.isAutoPaused
                 ? "Автопауза"
-                : (store.activeRide.phase == .paused ? "Пауза" : "Запись идёт")
+                : (store.activeRide.phase == .paused ? "Пауза"
+                    : ((store.isPhoneGuidanceRide ? store.activeRide.maneuverInstructionText : nil) ?? "Запись идёт"))
             let statusShape = Capsule()
             HStack(spacing: theme.metrics.spacingSm) {
                 HStack(spacing: theme.metrics.spacingSm) {
@@ -253,11 +254,18 @@ private struct HudManeuverOrFreeRideTopBar: View {
                         .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
                         .accessibilityHidden(true)
 
-                    Text(statusTitle)
-                        .tvTextStyle(theme.typography.bodySecondary)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(statusTitle)
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .lineLimit(2)
+                        if !isPaused && statusTitle != "Запись идёт" {
+                            Text("Запись идёт")
+                                .tvTextStyle(theme.typography.bodyCaption)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                        }
+                    }
                 }
                 .padding(.horizontal, theme.metrics.spacingMd)
                 .frame(minHeight: theme.metrics.touchMin)
@@ -520,17 +528,24 @@ private struct HudCockpitTelemetryDeck: View {
                         TvHaptics.trigger(.mediumImpact)
                         store.toggleRidePause()
                     } label: {
-                        HStack(spacing: theme.metrics.spacingSm) {
-                            TvIconView(
-                                isPaused ? .play : .pause,
-                                size: theme.metrics.spacingLg,
-                                color: theme.colors.inkPrimary,
-                                weight: .semibold
-                            )
-                            Text(isPaused ? "Старт" : "Пауза")
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: theme.metrics.spacingSm) {
+                                TvIconView(
+                                    isPaused ? .play : .pause,
+                                    size: theme.metrics.spacingLg,
+                                    color: theme.colors.inkPrimary,
+                                    weight: .semibold
+                                )
+                                Text(isPaused ? "Продолжить" : "Пауза")
+                                    .tvTextStyle(theme.typography.buttonLabel)
+                                    .foregroundStyle(theme.colors.inkPrimary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            Text(isPaused ? "Продолжить" : "Пауза")
                                 .tvTextStyle(theme.typography.buttonLabel)
                                 .foregroundStyle(theme.colors.inkPrimary)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: sizing.primaryCtaHeight)

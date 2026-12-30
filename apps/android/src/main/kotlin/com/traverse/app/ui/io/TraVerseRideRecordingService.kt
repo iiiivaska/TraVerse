@@ -18,9 +18,12 @@ import com.traverse.adapters.location.AndroidLocationFgsContract
 import com.traverse.adapters.location.AndroidLocationPermissionSnapshot
 import com.traverse.app.MainActivity
 import com.traverse.app.TraVerseApplication
+import com.traverse.app.di.AndroidGuidanceSummaryKey
+import com.traverse.app.di.AndroidRideGuidanceSummary
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.model.RideHudActiveTimer
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.navigation.GuidanceStatus
 import com.traverse.domain.navigation.LiveManeuverSymbol
 import com.traverse.domain.navigation.LiveRidePhaseBadge
 import com.traverse.domain.navigation.LiveTelemetryUpdatePolicy
@@ -39,6 +42,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -78,6 +82,8 @@ class AndroidRideNotificationUpdateController(
     private var lastPushedSnapshot: RideLiveTelemetrySnapshot? = null
     private var lastPushedDistanceMeters: Double = 0.0
     private var lastPushedAtMonoMs: Long? = null
+    private var lastGuidance: AndroidGuidanceSummaryKey? = null
+    private var pausedGuidance: AndroidGuidanceSummaryKey? = null
 
     fun evaluateUpdate(
         hudState: ActiveRideHudUiState,
@@ -86,6 +92,49 @@ class AndroidRideNotificationUpdateController(
         nowEpochMs: Long,
         nowMonoMs: Long,
         force: Boolean = false,
+    ): AndroidRideNotificationModel? {
+        return evaluate(
+            hudState, routeProgress, hudState.lockScreenSafeManeuverText, bikeProfile, nowEpochMs, nowMonoMs, force,
+        )
+    }
+
+    internal fun evaluateVerifiedUpdates(
+        hudState: ActiveRideHudUiState,
+        guidance: AndroidRideGuidanceSummary?,
+        bikeProfile: BikeValhallaProfile,
+        nowEpochMs: Long,
+        nowMonoMs: Long,
+        force: Boolean = false,
+        suspendGuidance: Boolean = false,
+    ): List<AndroidRideNotificationModel> {
+        val mayGuide = hudState.phase == RideRecordingPhase.RECORDING && !hudState.isAutoPaused && !suspendGuidance
+        val previous = lastGuidance
+        if (!mayGuide && previous != null) pausedGuidance = previous
+        val verified = guidance?.takeIf {
+            mayGuide && it.key.rideId == hudState.activeRideId && it.key != pausedGuidance &&
+                it.guidance.status == GuidanceStatus.GUIDING
+        }
+        val next = verified?.key
+        val changed = previous != next
+        lastGuidance = next
+        val clear = if (previous != null && next != null && changed) {
+            evaluate(hudState, null, null, bikeProfile, nowEpochMs, nowMonoMs, force = true)
+        } else {
+            null
+        }
+        val title = verified?.let { it.guidance.maneuverLabel ?: "Ведение по маршруту" }
+        val updated = evaluate(hudState, null, title, bikeProfile, nowEpochMs, nowMonoMs, force || changed)
+        return listOfNotNull(clear, updated)
+    }
+
+    private fun evaluate(
+        hudState: ActiveRideHudUiState,
+        routeProgress: RouteProgress?,
+        maneuverLabel: String?,
+        bikeProfile: BikeValhallaProfile,
+        nowEpochMs: Long,
+        nowMonoMs: Long,
+        force: Boolean,
     ): AndroidRideNotificationModel? {
         val badge = when (hudState.phase) {
             RideRecordingPhase.RECORDING -> LiveRidePhaseBadge.RECORDING
@@ -119,7 +168,7 @@ class AndroidRideNotificationUpdateController(
             ?.let { (nowMonoMs - it).coerceAtLeast(0L) }
             ?: Long.MAX_VALUE
 
-        val safeManeuverChanged = hudState.lockScreenSafeManeuverText != lastPushedLockScreenManeuverText ||
+        val safeManeuverChanged = maneuverLabel != lastPushedLockScreenManeuverText ||
             hudState.isAutoPaused != lastPushedAutoPaused
         val shouldPush = force || safeManeuverChanged || LiveTelemetryUpdatePolicy.shouldPushUpdate(
             previous = lastPushedSnapshot,
@@ -133,11 +182,11 @@ class AndroidRideNotificationUpdateController(
         lastPushedSnapshot = snapshot
         lastPushedDistanceMeters = hudState.distanceMeters
         lastPushedAtMonoMs = nowMonoMs
-        lastPushedLockScreenManeuverText = hudState.lockScreenSafeManeuverText
+        lastPushedLockScreenManeuverText = maneuverLabel
         lastPushedAutoPaused = hudState.isAutoPaused
         return TraVerseRideRecordingService.buildNotificationModel(
             snapshot = snapshot,
-            lockScreenSafeManeuverText = hudState.lockScreenSafeManeuverText,
+            lockScreenSafeManeuverText = maneuverLabel,
             isAutoPaused = hudState.isAutoPaused,
         )
     }
@@ -149,6 +198,8 @@ class AndroidRideNotificationUpdateController(
         lastPushedSnapshot = null
         lastPushedDistanceMeters = 0.0
         lastPushedAtMonoMs = null
+        lastGuidance = null
+        pausedGuidance = null
         lastPushedLockScreenManeuverText = null
         lastPushedAutoPaused = false
         if (resetActiveTimer) {
@@ -210,7 +261,9 @@ class TraVerseRideRecordingService : Service() {
                         startedAtMs = hudState.startedAtMs,
                     )
                 },
-                onNotificationImmediatePush = { pushNotificationForCurrentState(appGraph, force = false) },
+                onNotificationImmediatePush = {
+                    pushNotificationForCurrentState(appGraph, force = false, suspendGuidance = action == ACTION_PAUSE)
+                },
             )
             if (outcome == LockScreenActionOutcome.PAUSED_KEEP_FGS_ALIVE ||
                 outcome == LockScreenActionOutcome.RESUMED_GPS_LISTENING
@@ -329,11 +382,11 @@ class TraVerseRideRecordingService : Service() {
         telemetryObserverJob = serviceScope.launch {
             combine(
                 appGraph.activeRideHudViewModel.uiState,
-                appGraph.voiceGuidanceController.routeProgress,
+                appGraph.phoneGuidance?.systemSummary ?: flowOf(null),
                 bikeProfileFlow,
-            ) { hudState, routeProgress, bikeProfile ->
-                Triple(hudState, routeProgress, bikeProfile)
-            }.collect { (hudState, routeProgress, bikeProfile) ->
+            ) { hudState, _, bikeProfile ->
+                hudState to bikeProfile
+            }.collect { (hudState, bikeProfile) ->
                 when (hudState.phase) {
                     RideRecordingPhase.RECORDING -> {
                         syncScreenOffRoutingLease(appGraph, hudState)
@@ -354,13 +407,7 @@ class TraVerseRideRecordingService : Service() {
                             )
                             return@collect
                         }
-                        maybeNotify(
-                            hudState = hudState,
-                            routeProgress = routeProgress,
-                            bikeProfile = bikeProfile,
-                            nowEpochMs = appGraph.clock.nowEpochMs(),
-                            force = false,
-                        )
+                        maybeNotify(appGraph, bikeProfile, force = false)
                     }
 
                     RideRecordingPhase.PAUSED -> {
@@ -382,13 +429,7 @@ class TraVerseRideRecordingService : Service() {
                             )
                             return@collect
                         }
-                        maybeNotify(
-                            hudState = hudState,
-                            routeProgress = routeProgress,
-                            bikeProfile = bikeProfile,
-                            nowEpochMs = appGraph.clock.nowEpochMs(),
-                            force = false,
-                        )
+                        maybeNotify(appGraph, bikeProfile, force = false)
                     }
 
                     RideRecordingPhase.IDLE,
@@ -406,6 +447,12 @@ class TraVerseRideRecordingService : Service() {
     private fun ensureGpsListening(appGraph: TraVerseAppGraph): Boolean {
         if (isGpsListening) return true
         val listening = locationController.startListening(
+            onSignal = null,
+            onTimedFix = { point, elapsedMs ->
+                appGraph.activeRideHudViewModel.uiState.value.activeRideId?.let { rideId ->
+                    appGraph.phoneGuidance?.acceptFix(rideId, point, elapsedMs)
+                }
+            },
             onFix = { point ->
                 if (appGraph.activeRideHudViewModel.uiState.value.phase != RideRecordingPhase.RECORDING) {
                     return@startListening
@@ -461,37 +508,36 @@ class TraVerseRideRecordingService : Service() {
         locationController.stopListening()
     }
 
-    private fun pushNotificationForCurrentState(appGraph: TraVerseAppGraph, force: Boolean) {
-        val hudState = appGraph.activeRideHudViewModel.uiState.value
-        val routeProgress = appGraph.voiceGuidanceController.routeProgress.value
-        val bikeProfile = resolveActiveBikeProfile(appGraph)
-        maybeNotify(
-            hudState = hudState,
-            routeProgress = routeProgress,
-            bikeProfile = bikeProfile,
-            nowEpochMs = appGraph.clock.nowEpochMs(),
-            force = force,
-        )
+    private fun pushNotificationForCurrentState(
+        appGraph: TraVerseAppGraph,
+        force: Boolean,
+        suspendGuidance: Boolean = false,
+    ) {
+        maybeNotify(appGraph, resolveActiveBikeProfile(appGraph), force, suspendGuidance)
     }
 
     private fun maybeNotify(
-        hudState: ActiveRideHudUiState,
-        routeProgress: RouteProgress?,
+        appGraph: TraVerseAppGraph,
         bikeProfile: BikeValhallaProfile,
-        nowEpochMs: Long,
         force: Boolean,
+        suspendGuidance: Boolean = false,
     ) {
-        val model = notificationController.evaluateUpdate(
-            hudState = hudState,
-            routeProgress = routeProgress,
+        if (!isForegroundPromoted) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val updates = notificationController.evaluateVerifiedUpdates(
+            hudState = appGraph.activeRideHudViewModel.uiState.value,
+            guidance = appGraph.phoneGuidance?.currentSystemSummary(),
             bikeProfile = bikeProfile,
-            nowEpochMs = nowEpochMs,
+            nowEpochMs = appGraph.clock.nowEpochMs(),
             nowMonoMs = SystemClock.elapsedRealtime(),
             force = force,
-        ) ?: return
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            suspendGuidance = suspendGuidance,
+        )
+        if (updates.isEmpty()) return
         ensureNotificationChannel(manager)
-        runCatching { manager.notify(NOTIFICATION_ID, buildAndroidNotification(model)) }
+        for (model in updates) {
+            runCatching { manager.notify(NOTIFICATION_ID, buildAndroidNotification(model)) }
+        }
     }
 
     private fun buildInitialNotification(appGraph: TraVerseAppGraph?): Notification {
@@ -500,14 +546,14 @@ class TraVerseRideRecordingService : Service() {
             ensureNotificationChannel(manager)
         }
         if (appGraph != null) {
-            val model = notificationController.evaluateUpdate(
+            val model = notificationController.evaluateVerifiedUpdates(
                 hudState = appGraph.activeRideHudViewModel.uiState.value,
-                routeProgress = appGraph.voiceGuidanceController.routeProgress.value,
+                guidance = null,
                 bikeProfile = resolveActiveBikeProfile(appGraph),
                 nowEpochMs = appGraph.clock.nowEpochMs(),
                 nowMonoMs = SystemClock.elapsedRealtime(),
                 force = true,
-            )
+            ).singleOrNull()
             if (model != null) {
                 return buildAndroidNotification(model)
             }

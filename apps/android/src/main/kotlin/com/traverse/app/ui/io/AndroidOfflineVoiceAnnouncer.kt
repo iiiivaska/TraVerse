@@ -79,6 +79,7 @@ fun VoiceLocale.toJavaLocale(): Locale = when (this) {
 
 class AndroidAudioManagerDuckFocusController(
     context: Context,
+    onFocusLost: () -> Unit = {},
 ) : TransientAudioFocusController {
     private val lock = Any()
     private val audioManager: AudioManager? =
@@ -86,15 +87,10 @@ class AndroidAudioManagerDuckFocusController(
 
     // INVARIANT: v1.2-F — transient ducking only so music/podcasts return to 100% volume immediately after each phrase.
     private val focusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build(),
-        )
+        .setAudioAttributes(navigationSpeechAttributes())
         .setAcceptsDelayedFocusGain(false)
         .setWillPauseWhenDucked(false)
-        .setOnAudioFocusChangeListener { }
+        .setOnAudioFocusChangeListener { change -> if (change < 0) onFocusLost() }
         .build()
 
     private var hasFocus: Boolean = false
@@ -119,8 +115,21 @@ class AndroidAudioManagerDuckFocusController(
     }
 }
 
+private fun navigationSpeechAttributes(): AudioAttributes = AudioAttributes.Builder()
+    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+    .build()
+
+internal fun isInstalledRussianGuidanceVoice(
+    locale: Locale,
+    requiresNetwork: Boolean,
+    features: Set<String>?,
+): Boolean = locale.language == "ru" && locale.country == "RU" && !requiresNetwork &&
+    features != null && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features
+
 class AndroidTextToSpeechEngine(
     context: Context,
+    private val installedRussianOnly: Boolean = false,
 ) : OfflineTtsEngine {
     private val lock = Any()
     @Volatile
@@ -207,6 +216,9 @@ class AndroidTextToSpeechEngine(
         synchronized(lock) {
             val engine = tts ?: return false
             if (!isReady) return false
+            if (installedRussianOnly) {
+                return locale == VoiceLocale.RU && selectInstalledRussianVoice(engine)
+            }
             val targetLocale = locale.toJavaLocale()
             val availability = runCatching { engine.setLanguage(targetLocale) }
                 .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
@@ -225,6 +237,16 @@ class AndroidTextToSpeechEngine(
         }
     }
 
+    private fun selectInstalledRussianVoice(engine: TextToSpeech): Boolean = runCatching {
+        val candidate = engine.voices?.firstOrNull {
+            isInstalledRussianGuidanceVoice(it.locale, it.isNetworkConnectionRequired, it.features)
+        } ?: return@runCatching false
+        if (engine.setVoice(candidate) != TextToSpeech.SUCCESS) return@runCatching false
+        val active = engine.voice ?: return@runCatching false
+        active.name == candidate.name &&
+            isInstalledRussianGuidanceVoice(active.locale, active.isNetworkConnectionRequired, active.features)
+    }.getOrDefault(false)
+
     override fun speak(
         text: String,
         queueMode: OfflineSpeechQueueMode,
@@ -234,17 +256,21 @@ class AndroidTextToSpeechEngine(
         synchronized(lock) {
             val engine = tts ?: return false
             if (!isReady) return false
+            if (installedRussianOnly && (!networkSynthesisDisabled || !selectInstalledRussianVoice(engine))) return false
             val androidMode = when (queueMode) {
                 OfflineSpeechQueueMode.FLUSH -> TextToSpeech.QUEUE_FLUSH
                 OfflineSpeechQueueMode.ADD -> TextToSpeech.QUEUE_ADD
             }
             val params = Bundle().apply {
-                if (networkSynthesisDisabled) {
+                if (networkSynthesisDisabled && !installedRussianOnly) {
                     // INVARIANT: ADR-003 & v1.2-F — strictly offline on-device synthesis only.
                     putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false")
                 }
             }
             val result = runCatching {
+                if (installedRussianOnly &&
+                    engine.setAudioAttributes(navigationSpeechAttributes()) != TextToSpeech.SUCCESS
+                ) return false
                 engine.speak(text, androidMode, params, utteranceId)
             }.getOrDefault(TextToSpeech.ERROR)
             return result == TextToSpeech.SUCCESS
@@ -261,11 +287,10 @@ class AndroidTextToSpeechEngine(
         synchronized(lock) {
             shutDown = true
             ready = false
-            runCatching {
-                tts?.stop()
-                tts?.shutdown()
-            }
+            runCatching { tts?.stop() }
+            runCatching { tts?.shutdown() }
             tts = null
+            if (installedRussianOnly) listener = null
         }
     }
 }

@@ -90,6 +90,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var activeElevationGainMeters: Double = 0
     private var lastValidAltitudeMeters: Double?
     private var isRideSessionActive = false
+    private var phoneOwnsGuidance = false
     private var navigationSessionGeneration: UInt64 = 0
     private var activeAutoRerouteTask: Task<Void, Never>?
     private var activeCells = Set<UInt64>()
@@ -202,6 +203,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         if packChanged {
             // INVARIANT: Evict cached 16 MiB Valhalla actor immediately on pack switch so RAM never holds >1 actor.
             nativeCore.evictCachedRouteActor()
+            let storeRef = lock.withLock { store }
+            Task { @MainActor in storeRef?.revokePhoneGuidance() }
         }
     }
 
@@ -1061,6 +1064,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     @MainActor
     public func attach(store: TraVerseUiStore) {
         lock.withLock { self.store = store }
+        store.onPhoneGuidanceOwnershipChanged = { [weak self] owns in
+            guard let self else { return }
+            self.lock.withLock {
+                self.phoneOwnsGuidance = owns
+                self.invalidateActiveAutoRerouteLocked()
+            }
+        }
         store.onPreviewAtlasRoute = { [weak self] input in
             guard let self else { return .unavailable("Планировщик закрыт.") }
             let (pack, revision) = self.lock.withLock { (self.installedPackDirectory, self.atlasRouteRevision) }
@@ -1074,7 +1084,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     guard try self.persistence.activePrivacyZonesSync() == policy else { throw NativeCoreBridgeError.unavailable }
                     return try self.persistence.shareableUnlockedCellIDsSync()
                 },
-                current: { self.lock.withLock { self.atlasRouteRevision == revision && !self.isRideSessionActive } }
+                current: { self.lock.withLock { self.atlasRouteRevision == revision && !self.isRideSessionActive } },
+                rideCurrent: { [weak self] in
+                    guard let self else { return false }
+                    return self.lock.withLock {
+                        self.installedPackDirectory == pack && self.persistedPrivacyZones == policy
+                    }
+                }
             )
         }
         store.onClearAtlasRoute = { [weak self] in self?.clearPlannedRoute() }
@@ -1308,6 +1324,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func recordLiveFix(_ point: NativeTrackPoint) {
         let shouldIgnore = lock.withLock { isPaused }
         guard !shouldIgnore else { return }
+        let guidanceRideId = walRecorder.currentRideId
+        let guidanceSampleMs = IosPhoneGuidanceOwner.sampleTime(
+            timestampMs: point.timestampMs,
+            receivedWallMs: Int64(Date().timeIntervalSince1970 * 1_000),
+            receivedUptimeMs: Int64(ProcessInfo.processInfo.systemUptime * 1_000)
+        )
 
         let cell = try? nativeCore.latLngToCell(lat: point.lat, lon: point.lon, resolution: 10)
         let cellCenter: (lat: Double, lon: Double)? = cell.flatMap { try? nativeCore.cellToLatLng($0) }
@@ -1408,7 +1430,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
             // 2. Pocket-safe Off-Route Auto-Reroute evaluation directly in 1 Hz callback.
             var rerouteRequest: (waypoints: [RedactedGeoPoint], optimization: TraVerseRouteOptimization, packDir: URL)?
-            if !autoPaused,
+            if !autoPaused, !phoneOwnsGuidance,
                currentPlannedRouteCoords.count >= 2,
                let packDir = installedPackDirectory,
                let progress = RouteManeuverExtractor.computeProgress(
@@ -1467,8 +1489,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 isAutoPaused: dispatch.isAutoPaused,
                 elevationGainMeters: dispatch.elevationGainMeters,
                 liveSessionCells: dispatch.liveSessionCells,
-                liveTrackPoints: dispatch.liveTrack
+                liveTrackPoints: dispatch.liveTrack,
+                sourceRideId: guidanceRideId
             )
+            if let guidanceRideId, let guidanceSampleMs {
+                storeRef.acceptPhoneGuidanceFix(
+                    rideId: guidanceRideId, point: currentLocation, sampleMs: guidanceSampleMs,
+                    accuracy: accuracyM ?? .nan, speed: speedMps ?? .nan
+                )
+            }
         }
     }
 
@@ -1705,7 +1734,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
                 storeRef?.notifyRideFinalizationFailed(
-                    message: "Не удалось прочитать WAL-файл заезда — данные сохранены на диске для восстановления."
+                    message: "Не удалось прочитать WAL-файл заезда — данные сохранены на диске для восстановления.",
+                    rideId: activeRideId
                 )
             }
             return nil
@@ -1716,7 +1746,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             if let activeRideId {
                 walRecorder.removeWalFile(rideId: activeRideId)
             }
-            Task { @MainActor in storeRef?.notifyRideDiscardedEmpty() }
+            Task { @MainActor in storeRef?.notifyRideDiscardedEmpty(rideId: activeRideId) }
             return nil
         }
 
@@ -1726,7 +1756,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
                 storeRef?.notifyRideFinalizationFailed(
-                    message: "Не удалось сохранить заезд в main.sqlite — WAL сохранён на диске для восстановления."
+                    message: "Не удалось сохранить заезд в main.sqlite — WAL сохранён на диске для восстановления.",
+                    rideId: activeRideId
                 )
             }
             return nil

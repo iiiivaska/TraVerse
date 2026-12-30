@@ -52,6 +52,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.traverse.app.ui.model.routeForRide
 import com.traverse.adapters.nativebridge.FogFrameOutcome
 import com.traverse.adapters.nativebridge.NativeFogCellInput
 import com.traverse.adapters.nativebridge.NativeFogViewport
@@ -1695,6 +1696,8 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
     val activeRide by graph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
+    val phoneGuidance = graph.phoneGuidance?.hud?.collectAsStateWithLifecycle()?.value
+        ?.takeIf { it.rideId == activeRide.activeRideId }
     val lastLiveCoordinate by graph.lastLiveCoordinate.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -2626,11 +2629,15 @@ internal fun TraVerseLiveMapLibreHost(
         atlas.plannedRoute,
         activeRide.activeRoute,
         activeRide.isRideActive,
+        activeRide.phase,
+        activeRide.isAutoPaused,
+        phoneGuidance,
         previewLine,
         atlas.isManualRouteBuilderActive,
         atlas.isExactRouteBuilderActive,
     ) {
         val effectiveRoute = when {
+            phoneGuidance != null -> phoneGuidance.routeForRide(activeRide)
             activeRide.isRideActive -> activeRide.activeRoute
             offlinePreview != null && backdrop == AtlasBackdropStyle.STANDARD_QUEST -> offlinePreview?.route
             else -> atlas.plannedRoute
@@ -2646,7 +2653,7 @@ internal fun TraVerseLiveMapLibreHost(
         } else {
             effectiveRoute?.let {
                 LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
-            } ?: previewLine.takeIf { offlinePreview == null && !activeRide.isRideActive }
+            } ?: previewLine.takeIf { phoneGuidance == null && offlinePreview == null && !activeRide.isRideActive }
         }
     }
     LaunchedEffect(map, offlinePreview, activeRide.isRideActive, backdrop, bottomMapPaddingPx) {

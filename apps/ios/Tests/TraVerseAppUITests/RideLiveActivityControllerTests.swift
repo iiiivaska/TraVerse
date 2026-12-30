@@ -8,7 +8,6 @@ import XCTest
 private final class MockRideLiveActivityClient: RideLiveActivityClientPort, @unchecked Sendable {
     struct StartCall: Equatable {
         let id: String
-        let rideSessionTag: String
         let state: RideLiveActivityState
         let staleDate: Date
     }
@@ -47,7 +46,6 @@ private final class MockRideLiveActivityClient: RideLiveActivityClientPort, @unc
     }
 
     func startActivity(
-        rideSessionTag: String,
         initialState: RideLiveActivityState,
         staleDate: Date
     ) throws -> String {
@@ -55,7 +53,7 @@ private final class MockRideLiveActivityClient: RideLiveActivityClientPort, @unc
             let id = "live-activity-\(nextIdNumber)"
             nextIdNumber += 1
             activeIds.append(id)
-            starts.append(StartCall(id: id, rideSessionTag: rideSessionTag, state: initialState, staleDate: staleDate))
+            starts.append(StartCall(id: id, state: initialState, staleDate: staleDate))
             return id
         }
     }
@@ -183,24 +181,24 @@ final class RideLiveActivityControllerTests: XCTestCase {
             clockEpochMs: { clock.nowMs }
         )
 
+        let session = controller.begin()
+
         // Initial start
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 0,
             distanceMeters: 0.0,
             speedKmh: 24.0,
-            newHexCount: 0,
-            nextManeuver: nil,
-            distanceToNextManeuverMeters: nil,
-            bikeProfileTag: "ГРЕВЕЛ"
+            newHexCount: 0
         )
         await controller.flushPendingOperations()
         XCTAssertEqual(client.snapshotStarts().count, 1)
-        XCTAssertEqual(client.snapshotStarts()[0].rideSessionTag, "ГРЕВЕЛ · ОФЛАЙН")
 
         // +1s, +15m, same hex/phase/maneuver -> throttled (0 updates)
         clock.advance(byMs: 1_000)
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 1_000,
             distanceMeters: 15.0,
@@ -213,6 +211,7 @@ final class RideLiveActivityControllerTests: XCTestCase {
         // +1.5s total, +60m (<2s distance throttle) -> still throttled!
         clock.advance(byMs: 500)
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 1_500,
             distanceMeters: 60.0,
@@ -225,6 +224,7 @@ final class RideLiveActivityControllerTests: XCTestCase {
         // +2.0s total, +60m (>=50m && >=2s) -> pushes!
         clock.advance(byMs: 500)
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 2_000,
             distanceMeters: 60.0,
@@ -237,6 +237,7 @@ final class RideLiveActivityControllerTests: XCTestCase {
         // +4.9s since last push, +20m -> throttled
         clock.advance(byMs: 4_900)
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 6_900,
             distanceMeters: 80.0,
@@ -249,6 +250,7 @@ final class RideLiveActivityControllerTests: XCTestCase {
         // +5.0s since last push -> cruise push!
         clock.advance(byMs: 100)
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 7_000,
             distanceMeters: 85.0,
@@ -261,6 +263,7 @@ final class RideLiveActivityControllerTests: XCTestCase {
         // +200ms with new hex unlocked -> instant push!
         clock.advance(byMs: 200)
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 7_200,
             distanceMeters: 90.0,
@@ -273,22 +276,15 @@ final class RideLiveActivityControllerTests: XCTestCase {
 
         // +200ms with maneuver change -> instant push!
         clock.advance(byMs: 200)
-        let sharpLeft = RouteManeuver(
-            id: 1,
-            type: .turnLeft,
-            alongRouteMeters: 240.0,
-            lat: 55.7558,
-            lon: 37.6173,
-            turnAngleDeg: -125.0
-        )
+        let sharpLeft = VerifiedRideActivityGuidance(generation: 1, policy: 1, symbol: .sharpLeft, meters: 145)
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 7_400,
             distanceMeters: 95.0,
             speedKmh: 26.0,
             newHexCount: 1,
-            nextManeuver: sharpLeft,
-            distanceToNextManeuverMeters: 145.0
+            guidance: sharpLeft
         )
         await controller.flushPendingOperations()
         XCTAssertEqual(client.snapshotUpdates().count, 4)
@@ -299,13 +295,13 @@ final class RideLiveActivityControllerTests: XCTestCase {
         // +200ms with phase change to PAUSED -> instant push!
         clock.advance(byMs: 200)
         controller.startOrUpdate(
+            session: session,
             phase: .paused,
             elapsedActiveMs: 7_600,
             distanceMeters: 95.0,
             speedKmh: 0.0,
             newHexCount: 1,
-            nextManeuver: sharpLeft,
-            distanceToNextManeuverMeters: 145.0
+            guidance: sharpLeft
         )
         await controller.flushPendingOperations()
         XCTAssertEqual(client.snapshotUpdates().count, 5)
@@ -327,8 +323,11 @@ final class RideLiveActivityControllerTests: XCTestCase {
         // Cold launch with no active ride dismisses orphaned Live Activities immediately.
         controller.reconcileOnLaunch(isRideActive: false)
 
+        let session = controller.begin()
+
         // Immediately starting a new ride must NOT have its fresh activity killed by orphan cleanup!
         controller.startOrUpdate(
+            session: session,
             phase: .recording,
             elapsedActiveMs: 0,
             distanceMeters: 0.0,
@@ -452,6 +451,14 @@ final class RideLiveActivityControllerTests: XCTestCase {
         XCTAssertEqual(decoded, state)
 
         let jsonObject = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(Set(jsonObject.keys), [
+            "phase", "elapsedActiveMs", "chronometerBaseDate", "newHexCount", "maneuverSymbol",
+            "distanceTenthsKm", "speedTenthsKmh", "roundedManeuverMeters",
+        ])
+        #if canImport(ActivityKit) && os(iOS)
+        let attributes = try JSONEncoder().encode(RideLiveActivityAttributes())
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: attributes) as? [String: String], [:])
+        #endif
         let lowerKeys = Set(jsonObject.keys.map { $0.lowercased() })
         for forbidden in ["lat", "lon", "latitude", "longitude", "h3", "cell", "street", "road", "health", "hk"] {
             XCTAssertFalse(
@@ -499,6 +506,77 @@ final class RideLiveActivityControllerTests: XCTestCase {
         let widgetSource = try String(contentsOf: widgetPath, encoding: .utf8)
         XCTAssertTrue(widgetSource.contains("TvTheme.viceDark"), "TraVerseRideLiveActivityWidget must use TvTheme.viceDark for high-contrast badge readability")
         XCTAssertFalse(widgetSource.contains("TvTheme.atlasDark"), "TraVerseRideLiveActivityWidget must not use TvTheme.atlasDark (amber-on-amber collision)")
+    }
+
+    @MainActor
+    func testRevocationSkipsQueuedManeuverAndKeepsRideMetrics() async {
+        let client = MockRideLiveActivityClient()
+        let controller = IosRideLiveActivityController(client: client)
+        let session = controller.begin()
+        let turn = VerifiedRideActivityGuidance(generation: 1, policy: 1, symbol: .turnRight, meters: 123)
+        controller.startOrUpdate(session: session, phase: .recording, elapsedActiveMs: 1_000,
+                                 distanceMeters: 80, speedKmh: 14, newHexCount: 2)
+        controller.startOrUpdate(session: session, phase: .recording, elapsedActiveMs: 1_500,
+                                 distanceMeters: 80, speedKmh: 14, newHexCount: 2, guidance: turn)
+        controller.startOrUpdate(session: session, phase: .recording, elapsedActiveMs: 1_501,
+                                 distanceMeters: 80, speedKmh: 14, newHexCount: 2)
+        await controller.flushPendingOperations()
+
+        let updates = client.snapshotUpdates()
+        XCTAssertEqual(updates.map(\.state.maneuverSymbol), [.freeRide])
+        XCTAssertEqual(updates.first?.state.maneuverDistanceText, "")
+        XCTAssertEqual(updates.first?.state.newHexCount, 2)
+        XCTAssertEqual(updates.first?.state.phase, .recording)
+    }
+
+    @MainActor
+    func testLateUpdateCannotReopenAnEndedActivityOrReplaceANewerRide() async {
+        let client = MockRideLiveActivityClient()
+        let controller = IosRideLiveActivityController(client: client)
+        let first = controller.begin()
+        let oldTurn = VerifiedRideActivityGuidance(generation: 1, policy: 1, symbol: .turnLeft, meters: 110)
+        controller.startOrUpdate(session: first, phase: .recording, elapsedActiveMs: 1,
+                                 distanceMeters: 0, speedKmh: 0, newHexCount: 0, guidance: oldTurn)
+        controller.end()
+        controller.startOrUpdate(session: first, phase: .recording, elapsedActiveMs: 1_000,
+                                 distanceMeters: 200, speedKmh: 0, newHexCount: 0, guidance: oldTurn)
+        let second = controller.begin()
+        controller.startOrUpdate(session: second, phase: .recording, elapsedActiveMs: 0,
+                                 distanceMeters: 0, speedKmh: 0, newHexCount: 0)
+        controller.startOrUpdate(session: first, phase: .recording, elapsedActiveMs: 3_000,
+                                 distanceMeters: 300, speedKmh: 0, newHexCount: 0, guidance: oldTurn)
+        await controller.flushPendingOperations()
+
+        XCTAssertEqual(client.snapshotStarts().map(\.state.maneuverSymbol), [.turnLeft, .freeRide])
+        XCTAssertEqual(client.snapshotEnds().count, 1)
+        XCTAssertTrue(client.snapshotUpdates().isEmpty)
+    }
+
+    @MainActor
+    func testDisabledActivityDoesNotBlockRecordingOrPause() async {
+        let client = MockRideLiveActivityClient(enabled: false)
+        let controller = IosRideLiveActivityController(client: client)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, atlasMap: .liveEmpty, activeRide: .liveEmpty)
+        store.attachLiveActivityController(controller)
+        store.startQuestRide()
+        XCTAssertEqual(store.activeRide.phase, .recording)
+        store.toggleRidePause()
+        XCTAssertEqual(store.activeRide.phase, .paused)
+        await controller.flushPendingOperations()
+        XCTAssertTrue(client.snapshotStarts().isEmpty)
+        XCTAssertTrue(client.snapshotUpdates().isEmpty)
+    }
+
+    func testLegacyFreeTextIsDiscardedOnDecode() throws {
+        let data = Data(#"{"phase":"RECORDING","elapsedActiveMs":1000,"chronometerBaseDate":0,"newHexCount":2,"distanceKmText":"1.2","speedKmhText":"PRIVATE STREET","maneuverSymbol":"TURN_RIGHT","maneuverDistanceText":"47.19,-70.11","maneuverInstructionText":"PRIVATE PLACE"}"#.utf8)
+        let state = try JSONDecoder().decode(RideLiveActivityState.self, from: data)
+        XCTAssertEqual(state.distanceKmText, "1.2")
+        XCTAssertEqual(state.speedKmhText, "0.0")
+        XCTAssertEqual(state.maneuverSymbol, .freeRide)
+        XCTAssertEqual(state.maneuverDistanceText, "")
+        let serialized = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+        XCTAssertFalse(serialized.contains("PRIVATE"))
+        XCTAssertFalse(serialized.contains("47.19"))
     }
 
     @MainActor
