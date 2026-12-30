@@ -30,6 +30,8 @@ private final class UiSpyLocationPort: LocationSessionPort, @unchecked Sendable 
     private let shouldFailStart: Bool
     private(set) var startCalls = 0
     private(set) var stopCalls = 0
+    private var startedRideId: String?
+    var rideId: String? { lock.withLock { startedRideId } }
 
     init(status: LocationAuthorizationStatus = .authorizedAlways, shouldFailStart: Bool = false) {
         self.authorizationStatus = status
@@ -37,7 +39,10 @@ private final class UiSpyLocationPort: LocationSessionPort, @unchecked Sendable 
     }
 
     func startBackgroundSession(rideId: String) throws {
-        lock.withLock { startCalls += 1 }
+        lock.withLock {
+            startCalls += 1
+            startedRideId = rideId
+        }
         if shouldFailStart {
             throw NSError(domain: "TraVerseTest", code: 1)
         }
@@ -460,11 +465,23 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(env.ride.finishCalls, 1)
         XCTAssertEqual(env.location.stopCalls, 0)
 
-        store.notifyCompletedRideAvailable(rideId: "01950000-0000-7000-8000-000000000042")
+        let rideId = try XCTUnwrap(env.location.rideId)
+        XCTAssertTrue(forwarder.loadedSummaryRideIds.isEmpty)
+        store.notifyCompletedRideAvailable(rideId: TraVerseUuidV7Generator.generate())
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
+        XCTAssertEqual(env.location.stopCalls, 0)
+        XCTAssertTrue(forwarder.loadedSummaryRideIds.isEmpty)
+
+        store.notifyCompletedRideAvailable(rideId: rideId)
         XCTAssertEqual(store.currentRoute, .postRideAntiCheat)
         XCTAssertEqual(env.location.stopCalls, 1)
-        XCTAssertEqual(forwarder.loadedSummaryRideIds, ["01950000-0000-7000-8000-000000000042"])
+        XCTAssertEqual(forwarder.loadedSummaryRideIds, [rideId])
         XCTAssertEqual(store.activeRide.phase, .summary)
+
+        store.notifyCompletedRideAvailable(rideId: rideId)
+        XCTAssertEqual(env.location.stopCalls, 1)
+        XCTAssertEqual(forwarder.loadedSummaryRideIds, [rideId])
 
         store.overrideQuarantinedDescent()
         XCTAssertEqual(store.postRide.integrity, .userOverriddenDescent)

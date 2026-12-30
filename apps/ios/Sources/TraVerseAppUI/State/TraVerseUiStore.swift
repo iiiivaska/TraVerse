@@ -3718,6 +3718,7 @@ public final class TraVerseUiStore: ObservableObject {
         distanceMeters: Double? = nil,
         newHexCount: Int? = nil
     ) {
+        guard activeRide.completedRideId != rideId else { return }
         if let recordingRideId, recordingRideId != rideId { return }
         stopPhoneGuidance()
         let finalElapsedMs = currentActiveRideElapsedMs()

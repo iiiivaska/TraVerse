@@ -406,7 +406,97 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
         let riderId = TraVerseUuidV7Generator.generate()
         let questId = TraVerseUuidV7Generator.generate()
         let freeRideId = TraVerseUuidV7Generator.generate()
-        let questRideId = TraVerseUuidV7Generator.generate()
+
+        // Verify TraVerseUiStore forwards questId on startQuestRide and refreshes territoryDashboard on completion + import
+        final class CapturingForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _capturedQuestId: String?
+            var capturedQuestId: String? { lock.withLock { _capturedQuestId } }
+
+            func startRide(title: String?) -> Bool { true }
+            func startRide(title: String?, questId: String?) -> Bool {
+                lock.withLock { _capturedQuestId = questId }
+                return true
+            }
+            func loadPostRideSummary(rideId: String) {}
+            func loadCompletedRideSummaryIfAvailable() {}
+            func prepareExportPreview(seed: Int64, forSocialShare: Bool) {}
+            func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool { true }
+            func startActivityImport(fileURLs: [URL]) -> Bool { true }
+            func overrideQuarantinedDescent() {}
+            func selectPaywallSku(_ sku: TraVersePaywallSku) {}
+            func purchaseSelectedSku() {}
+            func continueFree() {}
+        }
+        struct StubImportPort: TraVerseActivityImportPort {
+            func startImport(fileURLs: [URL]) async throws -> ActivityImportDispatchResult {
+                ActivityImportDispatchResult(archiveName: "import.gpx", queuedFileCount: 1, completedHexCount: 2)
+            }
+        }
+        final class StubLocationSession: LocationSessionPort, @unchecked Sendable {
+            var authorizationStatus: LocationAuthorizationStatus = .authorizedAlways
+            private var startedRideId: String?
+            private let lock = NSLock()
+            var rideId: String? { lock.withLock { startedRideId } }
+            func startBackgroundSession(rideId: String) throws {
+                lock.withLock { startedRideId = rideId }
+            }
+            func stopBackgroundSession() {}
+        }
+        final class StubNativeCore: NativeCoreBridging, @unchecked Sendable {
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func close() {}
+        }
+        final class StubHealthKit: HealthKitPort, @unchecked Sendable {
+            func purgeAllHealthKitData() {}
+        }
+        final class StubEntitlements: RevenueCatEntitlementPort, @unchecked Sendable {
+            func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
+        }
+
+        let forwarder = CapturingForwarder()
+        let locationSession = StubLocationSession()
+        let screens = PresentationScreenBundle(
+            atlasMap: TraVerseLiveScreenPort(id: "atlas"),
+            activeRideHud: TraVerseLiveScreenPort(id: "hud"),
+            postRideSummary: TraVerseLiveScreenPort(id: "summary"),
+            bulkImport: TraVerseLiveScreenPort(id: "import"),
+            privacyZone: TraVerseLiveScreenPort(id: "privacy"),
+            bikeGarage: TraVerseLiveScreenPort(id: "garage"),
+            paywall: TraVerseLiveScreenPort(id: "paywall")
+        )
+        let graph = try TraVerseAppGraph(
+            storagePaths: try TraVerseStoragePaths.defaultContainer(baseDirectory: dir),
+            nativeCore: StubNativeCore(),
+            locationSession: locationSession,
+            healthKit: StubHealthKit(),
+            entitlements: StubEntitlements(),
+            redactor: TraVerseProductionRedactor(),
+            screens: screens
+        )
+        defer { graph.close() }
+        let uiStore = TraVerseUiStore(
+            appGraph: graph,
+            activityImportPort: StubImportPort(),
+            intentForwarder: forwarder
+        )
+        var questCount = 0
+        var shareableCells: Set<UInt64> = []
+        uiStore.onCompletedQuestsCount = { questCount }
+        uiStore.onShareableUnlockedHexIds = { shareableCells }
+        uiStore.setActiveQuestRoute(
+            [RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61), RedactedGeoPoint(latDeg: 55.76, lonDeg: 37.62)],
+            totalDistanceMeters: 1_500,
+            questId: questId
+        )
+        uiStore.startQuestRide(questTitle: "Квест: Центр")
+        XCTAssertEqual(forwarder.capturedQuestId, questId)
+
+        let questRideId = try XCTUnwrap(locationSession.rideId)
+        uiStore.finishActiveRide()
+        XCTAssertEqual(uiStore.activeRide.phase, .finalizing)
 
         try storeDb.saveMainRideSync(record: AtlasMainRideRecord(
             rideId: freeRideId,
@@ -445,89 +535,7 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
         _ = try restoredDb.restoreBackupEntriesSync(backupEntries)
         XCTAssertEqual(try restoredDb.completedQuestsCountSync(), 1)
 
-        // Verify TraVerseUiStore forwards questId on startQuestRide and refreshes territoryDashboard on completion + import
-        final class CapturingForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
-            private let lock = NSLock()
-            private var _capturedQuestId: String?
-            var capturedQuestId: String? { lock.withLock { _capturedQuestId } }
-
-            func startRide(title: String?) -> Bool { true }
-            func startRide(title: String?, questId: String?) -> Bool {
-                lock.withLock { _capturedQuestId = questId }
-                return true
-            }
-            func loadPostRideSummary(rideId: String) {}
-            func loadCompletedRideSummaryIfAvailable() {}
-            func prepareExportPreview(seed: Int64, forSocialShare: Bool) {}
-            func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool { true }
-            func startActivityImport(fileURLs: [URL]) -> Bool { true }
-            func overrideQuarantinedDescent() {}
-            func selectPaywallSku(_ sku: TraVersePaywallSku) {}
-            func purchaseSelectedSku() {}
-            func continueFree() {}
-        }
-        struct StubImportPort: TraVerseActivityImportPort {
-            func startImport(fileURLs: [URL]) async throws -> ActivityImportDispatchResult {
-                ActivityImportDispatchResult(archiveName: "import.gpx", queuedFileCount: 1, completedHexCount: 2)
-            }
-        }
-        final class StubLocationSession: LocationSessionPort, @unchecked Sendable {
-            var authorizationStatus: LocationAuthorizationStatus = .authorizedAlways
-            func startBackgroundSession(rideId: String) throws {}
-            func stopBackgroundSession() {}
-        }
-        final class StubNativeCore: NativeCoreBridging, @unchecked Sendable {
-            func abiSnapshot() throws -> NativeCoreABISnapshot {
-                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
-            }
-            func close() {}
-        }
-        final class StubHealthKit: HealthKitPort, @unchecked Sendable {
-            func purgeAllHealthKitData() {}
-        }
-        final class StubEntitlements: RevenueCatEntitlementPort, @unchecked Sendable {
-            func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
-        }
-
-        let forwarder = CapturingForwarder()
-        let screens = PresentationScreenBundle(
-            atlasMap: TraVerseLiveScreenPort(id: "atlas"),
-            activeRideHud: TraVerseLiveScreenPort(id: "hud"),
-            postRideSummary: TraVerseLiveScreenPort(id: "summary"),
-            bulkImport: TraVerseLiveScreenPort(id: "import"),
-            privacyZone: TraVerseLiveScreenPort(id: "privacy"),
-            bikeGarage: TraVerseLiveScreenPort(id: "garage"),
-            paywall: TraVerseLiveScreenPort(id: "paywall")
-        )
-        let graph = try TraVerseAppGraph(
-            storagePaths: try TraVerseStoragePaths.defaultContainer(baseDirectory: dir),
-            nativeCore: StubNativeCore(),
-            locationSession: StubLocationSession(),
-            healthKit: StubHealthKit(),
-            entitlements: StubEntitlements(),
-            redactor: TraVerseProductionRedactor(),
-            screens: screens
-        )
-        defer { graph.close() }
-        let uiStore = TraVerseUiStore(
-            appGraph: graph,
-            activityImportPort: StubImportPort(),
-            intentForwarder: forwarder
-        )
-        var questCount = 0
-        var shareableCells: Set<UInt64> = []
-        uiStore.onCompletedQuestsCount = { questCount }
-        uiStore.onShareableUnlockedHexIds = { shareableCells }
-        uiStore.setActiveQuestRoute(
-            [RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61), RedactedGeoPoint(latDeg: 55.76, lonDeg: 37.62)],
-            totalDistanceMeters: 1_500,
-            questId: questId
-        )
-        uiStore.startQuestRide(questTitle: "Квест: Центр")
-        XCTAssertEqual(forwarder.capturedQuestId, questId)
-
-        // Finishing the quest ride refreshes territoryDashboard automatically
-        questCount = 1
+        questCount = try storeDb.completedQuestsCountSync()
         shareableCells = [0x8a1f1d481717fff]
         uiStore.notifyCompletedRideAvailable(rideId: questRideId)
         let questsPillar = try XCTUnwrap(uiStore.territoryDashboard.pillars.first(where: { $0.pillar == .questsCompleted }))
