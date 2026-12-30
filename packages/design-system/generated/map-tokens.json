@@ -64,6 +64,51 @@
           0.341176
         ]
       },
+      "fogCloudSunlitCrest": {
+        "token": "map/fog-cloud-sunlit-crest",
+        "hex": "#FFFFFF",
+        "hexRgb": "#FFFFFF",
+        "r": 1.0,
+        "g": 1.0,
+        "b": 1.0,
+        "alpha": 1.0,
+        "rgbaArray": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "fogCloudMidtoneBody": {
+        "token": "map/fog-cloud-midtone-body",
+        "hex": "#EEF4FC",
+        "hexRgb": "#EEF4FC",
+        "r": 0.933333,
+        "g": 0.956863,
+        "b": 0.988235,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.933333,
+          0.956863,
+          0.988235,
+          1.0
+        ]
+      },
+      "fogCloudShadedUnderbelly": {
+        "token": "map/fog-cloud-shaded-underbelly",
+        "hex": "#C2D3E8",
+        "hexRgb": "#C2D3E8",
+        "r": 0.760784,
+        "g": 0.827451,
+        "b": 0.909804,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.760784,
+          0.827451,
+          0.909804,
+          1.0
+        ]
+      },
       "fogFrontierBloom": {
         "token": "map/fog-frontier-bloom",
         "hex": "#E05A2224",
@@ -1046,6 +1091,51 @@
           0.321569
         ]
       },
+      "fogCloudSunlitCrest": {
+        "token": "map/fog-cloud-sunlit-crest",
+        "hex": "#35496E",
+        "hexRgb": "#35496E",
+        "r": 0.207843,
+        "g": 0.286275,
+        "b": 0.431373,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.207843,
+          0.286275,
+          0.431373,
+          1.0
+        ]
+      },
+      "fogCloudMidtoneBody": {
+        "token": "map/fog-cloud-midtone-body",
+        "hex": "#17233B",
+        "hexRgb": "#17233B",
+        "r": 0.090196,
+        "g": 0.137255,
+        "b": 0.231373,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.090196,
+          0.137255,
+          0.231373,
+          1.0
+        ]
+      },
+      "fogCloudShadedUnderbelly": {
+        "token": "map/fog-cloud-shaded-underbelly",
+        "hex": "#0D1528",
+        "hexRgb": "#0D1528",
+        "r": 0.05098,
+        "g": 0.082353,
+        "b": 0.156863,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.05098,
+          0.082353,
+          0.156863,
+          1.0
+        ]
+      },
       "fogFrontierBloom": {
         "token": "map/fog-frontier-bloom",
         "hex": "#2DD4BF33",
@@ -2015,6 +2105,51 @@
       },
       "fogCloudRim": {
         "token": "map/fog-cloud-rim",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "fogCloudSunlitCrest": {
+        "token": "map/fog-cloud-sunlit-crest",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "fogCloudMidtoneBody": {
+        "token": "map/fog-cloud-midtone-body",
+        "hex": "#00000000",
+        "hexRgb": "#000000",
+        "r": 0.0,
+        "g": 0.0,
+        "b": 0.0,
+        "alpha": 0.0,
+        "rgbaArray": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "fogCloudShadedUnderbelly": {
+        "token": "map/fog-cloud-shaded-underbelly",
         "hex": "#00000000",
         "hexRgb": "#000000",
         "r": 0.0,
@@ -3013,6 +3148,51 @@
             0.341176
           ]
         },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#EEF4FC",
+          "hexRgb": "#EEF4FC",
+          "r": 0.933333,
+          "g": 0.956863,
+          "b": 0.988235,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.933333,
+            0.956863,
+            0.988235,
+            1.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
+          "hex": "#C2D3E8",
+          "hexRgb": "#C2D3E8",
+          "r": 0.760784,
+          "g": 0.827451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.760784,
+            0.827451,
+            0.909804,
+            1.0
+          ]
+        },
         "fogFrontierBloom": {
           "token": "map/fog-frontier-bloom",
           "hex": "#E05A2224",
@@ -3995,6 +4175,51 @@
             0.321569
           ]
         },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#35496E",
+          "hexRgb": "#35496E",
+          "r": 0.207843,
+          "g": 0.286275,
+          "b": 0.431373,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.207843,
+            0.286275,
+            0.431373,
+            1.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#17233B",
+          "hexRgb": "#17233B",
+          "r": 0.090196,
+          "g": 0.137255,
+          "b": 0.231373,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.090196,
+            0.137255,
+            0.231373,
+            1.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
+          "hex": "#0D1528",
+          "hexRgb": "#0D1528",
+          "r": 0.05098,
+          "g": 0.082353,
+          "b": 0.156863,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.05098,
+            0.082353,
+            0.156863,
+            1.0
+          ]
+        },
         "fogFrontierBloom": {
           "token": "map/fog-frontier-bloom",
           "hex": "#2DD4BF33",
@@ -4964,6 +5189,51 @@
         },
         "fogCloudRim": {
           "token": "map/fog-cloud-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
           "hex": "#00000000",
           "hexRgb": "#000000",
           "r": 0.0,
@@ -5961,6 +6231,51 @@
             0.321569
           ]
         },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#FFFDF7",
+          "hexRgb": "#FFFDF7",
+          "r": 1.0,
+          "g": 0.992157,
+          "b": 0.968627,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            0.992157,
+            0.968627,
+            1.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#EEF3EC",
+          "hexRgb": "#EEF3EC",
+          "r": 0.933333,
+          "g": 0.952941,
+          "b": 0.92549,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.933333,
+            0.952941,
+            0.92549,
+            1.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
+          "hex": "#B8CBC1",
+          "hexRgb": "#B8CBC1",
+          "r": 0.721569,
+          "g": 0.796078,
+          "b": 0.756863,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.721569,
+            0.796078,
+            0.756863,
+            1.0
+          ]
+        },
         "fogFrontierBloom": {
           "token": "map/fog-frontier-bloom",
           "hex": "#D4652229",
@@ -6943,6 +7258,51 @@
             0.321569
           ]
         },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#35496E",
+          "hexRgb": "#35496E",
+          "r": 0.207843,
+          "g": 0.286275,
+          "b": 0.431373,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.207843,
+            0.286275,
+            0.431373,
+            1.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#17233B",
+          "hexRgb": "#17233B",
+          "r": 0.090196,
+          "g": 0.137255,
+          "b": 0.231373,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.090196,
+            0.137255,
+            0.231373,
+            1.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
+          "hex": "#0D1528",
+          "hexRgb": "#0D1528",
+          "r": 0.05098,
+          "g": 0.082353,
+          "b": 0.156863,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.05098,
+            0.082353,
+            0.156863,
+            1.0
+          ]
+        },
         "fogFrontierBloom": {
           "token": "map/fog-frontier-bloom",
           "hex": "#2DD4BF33",
@@ -7912,6 +8272,51 @@
         },
         "fogCloudRim": {
           "token": "map/fog-cloud-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
           "hex": "#00000000",
           "hexRgb": "#000000",
           "r": 0.0,
@@ -8909,6 +9314,51 @@
             0.341176
           ]
         },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#FFFFFF",
+          "hexRgb": "#FFFFFF",
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "alpha": 1.0,
+          "rgbaArray": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#EEF4FC",
+          "hexRgb": "#EEF4FC",
+          "r": 0.933333,
+          "g": 0.956863,
+          "b": 0.988235,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.933333,
+            0.956863,
+            0.988235,
+            1.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
+          "hex": "#C2D3E8",
+          "hexRgb": "#C2D3E8",
+          "r": 0.760784,
+          "g": 0.827451,
+          "b": 0.909804,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.760784,
+            0.827451,
+            0.909804,
+            1.0
+          ]
+        },
         "fogFrontierBloom": {
           "token": "map/fog-frontier-bloom",
           "hex": "#E05A2224",
@@ -9891,6 +10341,51 @@
             0.321569
           ]
         },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#35496E",
+          "hexRgb": "#35496E",
+          "r": 0.207843,
+          "g": 0.286275,
+          "b": 0.431373,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.207843,
+            0.286275,
+            0.431373,
+            1.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#17233B",
+          "hexRgb": "#17233B",
+          "r": 0.090196,
+          "g": 0.137255,
+          "b": 0.231373,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.090196,
+            0.137255,
+            0.231373,
+            1.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
+          "hex": "#0D1528",
+          "hexRgb": "#0D1528",
+          "r": 0.05098,
+          "g": 0.082353,
+          "b": 0.156863,
+          "alpha": 1.0,
+          "rgbaArray": [
+            0.05098,
+            0.082353,
+            0.156863,
+            1.0
+          ]
+        },
         "fogFrontierBloom": {
           "token": "map/fog-frontier-bloom",
           "hex": "#2DD4BF33",
@@ -10860,6 +11355,51 @@
         },
         "fogCloudRim": {
           "token": "map/fog-cloud-rim",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudSunlitCrest": {
+          "token": "map/fog-cloud-sunlit-crest",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudMidtoneBody": {
+          "token": "map/fog-cloud-midtone-body",
+          "hex": "#00000000",
+          "hexRgb": "#000000",
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "alpha": 0.0,
+          "rgbaArray": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fogCloudShadedUnderbelly": {
+          "token": "map/fog-cloud-shaded-underbelly",
           "hex": "#00000000",
           "hexRgb": "#000000",
           "r": 0.0,

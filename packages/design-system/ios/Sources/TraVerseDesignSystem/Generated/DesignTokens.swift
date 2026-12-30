@@ -203,61 +203,64 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var mapCycleway: TvColorRGBA { storage.values[82] }
     public var mapFog: TvColorRGBA { storage.values[83] }
     public var mapFogCloudMacro: TvColorRGBA { storage.values[84] }
-    public var mapFogCloudRim: TvColorRGBA { storage.values[85] }
-    public var mapFogCloudWisp: TvColorRGBA { storage.values[86] }
-    public var mapFogFill: TvColorRGBA { storage.values[87] }
-    public var mapFogFrontier: TvColorRGBA { storage.values[88] }
-    public var mapFogFrontierBloom: TvColorRGBA { storage.values[89] }
-    public var mapForest: TvColorRGBA { storage.values[90] }
-    public var mapForestOutline: TvColorRGBA { storage.values[91] }
-    public var mapFrontierHalo: TvColorRGBA { storage.values[92] }
-    public var mapFrontierStroke: TvColorRGBA { storage.values[93] }
-    public var mapGrass: TvColorRGBA { storage.values[94] }
-    public var mapGround: TvColorRGBA { storage.values[95] }
-    public var mapLabelHalo: TvColorRGBA { storage.values[96] }
-    public var mapLabelPark: TvColorRGBA { storage.values[97] }
-    public var mapLabelPrimary: TvColorRGBA { storage.values[98] }
-    public var mapLabelSecondary: TvColorRGBA { storage.values[99] }
-    public var mapLabelTransit: TvColorRGBA { storage.values[100] }
-    public var mapLabelWater: TvColorRGBA { storage.values[101] }
-    public var mapLand: TvColorRGBA { storage.values[102] }
-    public var mapLanduseIndustrial: TvColorRGBA { storage.values[103] }
-    public var mapLanduseResidential: TvColorRGBA { storage.values[104] }
-    public var mapLightSun: TvColorRGBA { storage.values[105] }
-    public var mapPark: TvColorRGBA { storage.values[106] }
-    public var mapPath: TvColorRGBA { storage.values[107] }
-    public var mapPinBorder: TvColorRGBA { storage.values[108] }
-    public var mapPinFill: TvColorRGBA { storage.values[109] }
-    public var mapPinInk: TvColorRGBA { storage.values[110] }
-    public var mapPlannedRoute: TvColorRGBA { storage.values[111] }
-    public var mapPrivacyZone: TvColorRGBA { storage.values[112] }
-    public var mapRail: TvColorRGBA { storage.values[113] }
-    public var mapReliefContour: TvColorRGBA { storage.values[114] }
-    public var mapReliefHighlight: TvColorRGBA { storage.values[115] }
-    public var mapReliefShadow: TvColorRGBA { storage.values[116] }
-    public var mapReliefTerrace: TvColorRGBA { storage.values[117] }
-    public var mapReliefTintHigh: TvColorRGBA { storage.values[118] }
-    public var mapRoadCasing: TvColorRGBA { storage.values[119] }
-    public var mapRoadFill: TvColorRGBA { storage.values[120] }
-    public var mapRoadMajor: TvColorRGBA { storage.values[121] }
-    public var mapRoadMinor: TvColorRGBA { storage.values[122] }
-    public var mapRoadMinorCasing: TvColorRGBA { storage.values[123] }
-    public var mapRoadMotorway: TvColorRGBA { storage.values[124] }
-    public var mapRoadMotorwayCasing: TvColorRGBA { storage.values[125] }
-    public var mapRoadPrimary: TvColorRGBA { storage.values[126] }
-    public var mapRoadPrimaryCasing: TvColorRGBA { storage.values[127] }
-    public var mapRoadService: TvColorRGBA { storage.values[128] }
-    public var mapRouteCasing: TvColorRGBA { storage.values[129] }
-    public var mapRouteHighlight: TvColorRGBA { storage.values[130] }
-    public var mapRouteStroke: TvColorRGBA { storage.values[131] }
-    public var mapSand: TvColorRGBA { storage.values[132] }
-    public var mapSkyHorizonTop: TvColorRGBA { storage.values[133] }
-    public var mapTrack: TvColorRGBA { storage.values[134] }
-    public var mapTrackActive: TvColorRGBA { storage.values[135] }
-    public var mapWater: TvColorRGBA { storage.values[136] }
-    public var mapWaterDepthShadow: TvColorRGBA { storage.values[137] }
-    public var mapWaterShallowRim: TvColorRGBA { storage.values[138] }
-    public var mapWaterStroke: TvColorRGBA { storage.values[139] }
+    public var mapFogCloudMidtoneBody: TvColorRGBA { storage.values[85] }
+    public var mapFogCloudRim: TvColorRGBA { storage.values[86] }
+    public var mapFogCloudShadedUnderbelly: TvColorRGBA { storage.values[87] }
+    public var mapFogCloudSunlitCrest: TvColorRGBA { storage.values[88] }
+    public var mapFogCloudWisp: TvColorRGBA { storage.values[89] }
+    public var mapFogFill: TvColorRGBA { storage.values[90] }
+    public var mapFogFrontier: TvColorRGBA { storage.values[91] }
+    public var mapFogFrontierBloom: TvColorRGBA { storage.values[92] }
+    public var mapForest: TvColorRGBA { storage.values[93] }
+    public var mapForestOutline: TvColorRGBA { storage.values[94] }
+    public var mapFrontierHalo: TvColorRGBA { storage.values[95] }
+    public var mapFrontierStroke: TvColorRGBA { storage.values[96] }
+    public var mapGrass: TvColorRGBA { storage.values[97] }
+    public var mapGround: TvColorRGBA { storage.values[98] }
+    public var mapLabelHalo: TvColorRGBA { storage.values[99] }
+    public var mapLabelPark: TvColorRGBA { storage.values[100] }
+    public var mapLabelPrimary: TvColorRGBA { storage.values[101] }
+    public var mapLabelSecondary: TvColorRGBA { storage.values[102] }
+    public var mapLabelTransit: TvColorRGBA { storage.values[103] }
+    public var mapLabelWater: TvColorRGBA { storage.values[104] }
+    public var mapLand: TvColorRGBA { storage.values[105] }
+    public var mapLanduseIndustrial: TvColorRGBA { storage.values[106] }
+    public var mapLanduseResidential: TvColorRGBA { storage.values[107] }
+    public var mapLightSun: TvColorRGBA { storage.values[108] }
+    public var mapPark: TvColorRGBA { storage.values[109] }
+    public var mapPath: TvColorRGBA { storage.values[110] }
+    public var mapPinBorder: TvColorRGBA { storage.values[111] }
+    public var mapPinFill: TvColorRGBA { storage.values[112] }
+    public var mapPinInk: TvColorRGBA { storage.values[113] }
+    public var mapPlannedRoute: TvColorRGBA { storage.values[114] }
+    public var mapPrivacyZone: TvColorRGBA { storage.values[115] }
+    public var mapRail: TvColorRGBA { storage.values[116] }
+    public var mapReliefContour: TvColorRGBA { storage.values[117] }
+    public var mapReliefHighlight: TvColorRGBA { storage.values[118] }
+    public var mapReliefShadow: TvColorRGBA { storage.values[119] }
+    public var mapReliefTerrace: TvColorRGBA { storage.values[120] }
+    public var mapReliefTintHigh: TvColorRGBA { storage.values[121] }
+    public var mapRoadCasing: TvColorRGBA { storage.values[122] }
+    public var mapRoadFill: TvColorRGBA { storage.values[123] }
+    public var mapRoadMajor: TvColorRGBA { storage.values[124] }
+    public var mapRoadMinor: TvColorRGBA { storage.values[125] }
+    public var mapRoadMinorCasing: TvColorRGBA { storage.values[126] }
+    public var mapRoadMotorway: TvColorRGBA { storage.values[127] }
+    public var mapRoadMotorwayCasing: TvColorRGBA { storage.values[128] }
+    public var mapRoadPrimary: TvColorRGBA { storage.values[129] }
+    public var mapRoadPrimaryCasing: TvColorRGBA { storage.values[130] }
+    public var mapRoadService: TvColorRGBA { storage.values[131] }
+    public var mapRouteCasing: TvColorRGBA { storage.values[132] }
+    public var mapRouteHighlight: TvColorRGBA { storage.values[133] }
+    public var mapRouteStroke: TvColorRGBA { storage.values[134] }
+    public var mapSand: TvColorRGBA { storage.values[135] }
+    public var mapSkyHorizonTop: TvColorRGBA { storage.values[136] }
+    public var mapTrack: TvColorRGBA { storage.values[137] }
+    public var mapTrackActive: TvColorRGBA { storage.values[138] }
+    public var mapWater: TvColorRGBA { storage.values[139] }
+    public var mapWaterDepthShadow: TvColorRGBA { storage.values[140] }
+    public var mapWaterShallowRim: TvColorRGBA { storage.values[141] }
+    public var mapWaterStroke: TvColorRGBA { storage.values[142] }
 
     public init(
         surfaceAtlasCard: TvColorRGBA,
@@ -345,7 +348,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         mapCycleway: TvColorRGBA,
         mapFog: TvColorRGBA,
         mapFogCloudMacro: TvColorRGBA,
+        mapFogCloudMidtoneBody: TvColorRGBA,
         mapFogCloudRim: TvColorRGBA,
+        mapFogCloudShadedUnderbelly: TvColorRGBA,
+        mapFogCloudSunlitCrest: TvColorRGBA,
         mapFogCloudWisp: TvColorRGBA,
         mapFogFill: TvColorRGBA,
         mapFogFrontier: TvColorRGBA,
@@ -487,7 +493,10 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             mapCycleway,
             mapFog,
             mapFogCloudMacro,
+            mapFogCloudMidtoneBody,
             mapFogCloudRim,
+            mapFogCloudShadedUnderbelly,
+            mapFogCloudSunlitCrest,
             mapFogCloudWisp,
             mapFogFill,
             mapFogFrontier,
@@ -665,7 +674,10 @@ public struct TvColorTokens: Sendable, Equatable {
     public var mapCycleway: Color { raw.mapCycleway.color }
     public var mapFog: Color { raw.mapFog.color }
     public var mapFogCloudMacro: Color { raw.mapFogCloudMacro.color }
+    public var mapFogCloudMidtoneBody: Color { raw.mapFogCloudMidtoneBody.color }
     public var mapFogCloudRim: Color { raw.mapFogCloudRim.color }
+    public var mapFogCloudShadedUnderbelly: Color { raw.mapFogCloudShadedUnderbelly.color }
+    public var mapFogCloudSunlitCrest: Color { raw.mapFogCloudSunlitCrest.color }
     public var mapFogCloudWisp: Color { raw.mapFogCloudWisp.color }
     public var mapFogFill: Color { raw.mapFogFill.color }
     public var mapFogFrontier: Color { raw.mapFogFrontier.color }
@@ -2221,64 +2233,67 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
     public var fogCloudMacro: TvColorRGBA { storage.colors[1] }
     public var fogCloudWisp: TvColorRGBA { storage.colors[2] }
     public var fogCloudRim: TvColorRGBA { storage.colors[3] }
-    public var fogFrontierBloom: TvColorRGBA { storage.colors[4] }
-    public var privacyZone: TvColorRGBA { storage.colors[5] }
-    public var routeHighlight: TvColorRGBA { storage.colors[6] }
-    public var corridorStroke: TvColorRGBA { storage.colors[7] }
-    public var ground: TvColorRGBA { storage.colors[8] }
-    public var landuseResidential: TvColorRGBA { storage.colors[9] }
-    public var landuseIndustrial: TvColorRGBA { storage.colors[10] }
-    public var forest: TvColorRGBA { storage.colors[11] }
-    public var forestOutline: TvColorRGBA { storage.colors[12] }
-    public var park: TvColorRGBA { storage.colors[13] }
-    public var grass: TvColorRGBA { storage.colors[14] }
-    public var sand: TvColorRGBA { storage.colors[15] }
-    public var water: TvColorRGBA { storage.colors[16] }
-    public var waterStroke: TvColorRGBA { storage.colors[17] }
-    public var waterShallowRim: TvColorRGBA { storage.colors[18] }
-    public var waterDepthShadow: TvColorRGBA { storage.colors[19] }
-    public var building: TvColorRGBA { storage.colors[20] }
-    public var buildingLow: TvColorRGBA { storage.colors[21] }
-    public var buildingMid: TvColorRGBA { storage.colors[22] }
-    public var buildingHigh: TvColorRGBA { storage.colors[23] }
-    public var buildingShadow: TvColorRGBA { storage.colors[24] }
-    public var buildingOutline: TvColorRGBA { storage.colors[25] }
-    public var roadMotorway: TvColorRGBA { storage.colors[26] }
-    public var roadMotorwayCasing: TvColorRGBA { storage.colors[27] }
-    public var roadPrimary: TvColorRGBA { storage.colors[28] }
-    public var roadPrimaryCasing: TvColorRGBA { storage.colors[29] }
-    public var roadFill: TvColorRGBA { storage.colors[30] }
-    public var roadCasing: TvColorRGBA { storage.colors[31] }
-    public var roadMinor: TvColorRGBA { storage.colors[32] }
-    public var roadMinorCasing: TvColorRGBA { storage.colors[33] }
-    public var roadService: TvColorRGBA { storage.colors[34] }
-    public var path: TvColorRGBA { storage.colors[35] }
-    public var cycleway: TvColorRGBA { storage.colors[36] }
-    public var rail: TvColorRGBA { storage.colors[37] }
-    public var bridgeCasing: TvColorRGBA { storage.colors[38] }
-    public var bridgeShadow: TvColorRGBA { storage.colors[39] }
-    public var lightSun: TvColorRGBA { storage.colors[40] }
-    public var reliefTerrace: TvColorRGBA { storage.colors[41] }
-    public var skyHorizonTop: TvColorRGBA { storage.colors[42] }
-    public var contour: TvColorRGBA { storage.colors[43] }
-    public var labelPrimary: TvColorRGBA { storage.colors[44] }
-    public var labelSecondary: TvColorRGBA { storage.colors[45] }
-    public var labelHalo: TvColorRGBA { storage.colors[46] }
-    public var labelWater: TvColorRGBA { storage.colors[47] }
-    public var labelPark: TvColorRGBA { storage.colors[48] }
-    public var labelTransit: TvColorRGBA { storage.colors[49] }
-    public var frontierStroke: TvColorRGBA { storage.colors[50] }
-    public var frontierHalo: TvColorRGBA { storage.colors[51] }
-    public var reliefShadow: TvColorRGBA { storage.colors[52] }
-    public var reliefHighlight: TvColorRGBA { storage.colors[53] }
-    public var reliefTintHigh: TvColorRGBA { storage.colors[54] }
-    public var track: TvColorRGBA { storage.colors[55] }
-    public var plannedRoute: TvColorRGBA { storage.colors[56] }
-    public var routeCasing: TvColorRGBA { storage.colors[57] }
-    public var routeAlt: TvColorRGBA { storage.colors[58] }
-    public var pinFill: TvColorRGBA { storage.colors[59] }
-    public var pinInk: TvColorRGBA { storage.colors[60] }
-    public var pinBorder: TvColorRGBA { storage.colors[61] }
+    public var fogCloudSunlitCrest: TvColorRGBA { storage.colors[4] }
+    public var fogCloudMidtoneBody: TvColorRGBA { storage.colors[5] }
+    public var fogCloudShadedUnderbelly: TvColorRGBA { storage.colors[6] }
+    public var fogFrontierBloom: TvColorRGBA { storage.colors[7] }
+    public var privacyZone: TvColorRGBA { storage.colors[8] }
+    public var routeHighlight: TvColorRGBA { storage.colors[9] }
+    public var corridorStroke: TvColorRGBA { storage.colors[10] }
+    public var ground: TvColorRGBA { storage.colors[11] }
+    public var landuseResidential: TvColorRGBA { storage.colors[12] }
+    public var landuseIndustrial: TvColorRGBA { storage.colors[13] }
+    public var forest: TvColorRGBA { storage.colors[14] }
+    public var forestOutline: TvColorRGBA { storage.colors[15] }
+    public var park: TvColorRGBA { storage.colors[16] }
+    public var grass: TvColorRGBA { storage.colors[17] }
+    public var sand: TvColorRGBA { storage.colors[18] }
+    public var water: TvColorRGBA { storage.colors[19] }
+    public var waterStroke: TvColorRGBA { storage.colors[20] }
+    public var waterShallowRim: TvColorRGBA { storage.colors[21] }
+    public var waterDepthShadow: TvColorRGBA { storage.colors[22] }
+    public var building: TvColorRGBA { storage.colors[23] }
+    public var buildingLow: TvColorRGBA { storage.colors[24] }
+    public var buildingMid: TvColorRGBA { storage.colors[25] }
+    public var buildingHigh: TvColorRGBA { storage.colors[26] }
+    public var buildingShadow: TvColorRGBA { storage.colors[27] }
+    public var buildingOutline: TvColorRGBA { storage.colors[28] }
+    public var roadMotorway: TvColorRGBA { storage.colors[29] }
+    public var roadMotorwayCasing: TvColorRGBA { storage.colors[30] }
+    public var roadPrimary: TvColorRGBA { storage.colors[31] }
+    public var roadPrimaryCasing: TvColorRGBA { storage.colors[32] }
+    public var roadFill: TvColorRGBA { storage.colors[33] }
+    public var roadCasing: TvColorRGBA { storage.colors[34] }
+    public var roadMinor: TvColorRGBA { storage.colors[35] }
+    public var roadMinorCasing: TvColorRGBA { storage.colors[36] }
+    public var roadService: TvColorRGBA { storage.colors[37] }
+    public var path: TvColorRGBA { storage.colors[38] }
+    public var cycleway: TvColorRGBA { storage.colors[39] }
+    public var rail: TvColorRGBA { storage.colors[40] }
+    public var bridgeCasing: TvColorRGBA { storage.colors[41] }
+    public var bridgeShadow: TvColorRGBA { storage.colors[42] }
+    public var lightSun: TvColorRGBA { storage.colors[43] }
+    public var reliefTerrace: TvColorRGBA { storage.colors[44] }
+    public var skyHorizonTop: TvColorRGBA { storage.colors[45] }
+    public var contour: TvColorRGBA { storage.colors[46] }
+    public var labelPrimary: TvColorRGBA { storage.colors[47] }
+    public var labelSecondary: TvColorRGBA { storage.colors[48] }
+    public var labelHalo: TvColorRGBA { storage.colors[49] }
+    public var labelWater: TvColorRGBA { storage.colors[50] }
+    public var labelPark: TvColorRGBA { storage.colors[51] }
+    public var labelTransit: TvColorRGBA { storage.colors[52] }
+    public var frontierStroke: TvColorRGBA { storage.colors[53] }
+    public var frontierHalo: TvColorRGBA { storage.colors[54] }
+    public var reliefShadow: TvColorRGBA { storage.colors[55] }
+    public var reliefHighlight: TvColorRGBA { storage.colors[56] }
+    public var reliefTintHigh: TvColorRGBA { storage.colors[57] }
+    public var track: TvColorRGBA { storage.colors[58] }
+    public var plannedRoute: TvColorRGBA { storage.colors[59] }
+    public var routeCasing: TvColorRGBA { storage.colors[60] }
+    public var routeAlt: TvColorRGBA { storage.colors[61] }
+    public var pinFill: TvColorRGBA { storage.colors[62] }
+    public var pinInk: TvColorRGBA { storage.colors[63] }
+    public var pinBorder: TvColorRGBA { storage.colors[64] }
     public var hexInteriorOpacity: Double { storage.scalars[0] }
     public var routeWidth: Double { storage.scalars[1] }
     public var routeCasingWidth: Double { storage.scalars[2] }
@@ -2329,6 +2344,9 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         fogCloudMacro: TvColorRGBA,
         fogCloudWisp: TvColorRGBA,
         fogCloudRim: TvColorRGBA,
+        fogCloudSunlitCrest: TvColorRGBA,
+        fogCloudMidtoneBody: TvColorRGBA,
+        fogCloudShadedUnderbelly: TvColorRGBA,
         fogFrontierBloom: TvColorRGBA,
         privacyZone: TvColorRGBA,
         routeHighlight: TvColorRGBA,
@@ -2429,6 +2447,9 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
                 fogCloudMacro,
                 fogCloudWisp,
                 fogCloudRim,
+                fogCloudSunlitCrest,
+                fogCloudMidtoneBody,
+                fogCloudShadedUnderbelly,
                 fogFrontierBloom,
                 privacyZone,
                 routeHighlight,
@@ -2622,6 +2643,9 @@ public struct TvTheme: Sendable, Equatable {
             fogCloudMacro: rawColors.mapFogCloudMacro,
             fogCloudWisp: rawColors.mapFogCloudWisp,
             fogCloudRim: rawColors.mapFogCloudRim,
+            fogCloudSunlitCrest: rawColors.mapFogCloudSunlitCrest,
+            fogCloudMidtoneBody: rawColors.mapFogCloudMidtoneBody,
+            fogCloudShadedUnderbelly: rawColors.mapFogCloudShadedUnderbelly,
             fogFrontierBloom: rawColors.mapFogFrontierBloom,
             privacyZone: rawColors.mapPrivacyZone,
             routeHighlight: rawColors.mapRouteHighlight,
@@ -2834,7 +2858,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.901961, hex: "#0E7A55E6"),
             mapFog: TvColorRGBA(red: 0.847059, green: 0.894118, blue: 0.956863, alpha: 0.219608, hex: "#D8E4F438"),
             mapFogCloudMacro: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.960784, hex: "#FFFFFFF5"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.933333, green: 0.956863, blue: 0.988235, alpha: 1.000000, hex: "#EEF4FC"),
             mapFogCloudRim: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.341176, hex: "#FFFFFF57"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.760784, green: 0.827451, blue: 0.909804, alpha: 1.000000, hex: "#C2D3E8"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapFogCloudWisp: TvColorRGBA(red: 0.956863, green: 0.972549, blue: 0.992157, alpha: 0.721569, hex: "#F4F8FDB8"),
             mapFogFill: TvColorRGBA(red: 0.847059, green: 0.894118, blue: 0.956863, alpha: 0.219608, hex: "#D8E4F438"),
             mapFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.858824, hex: "#D9531EDB"),
@@ -3017,7 +3044,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.780392, hex: "#2DD4BFC7"),
             mapFog: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogCloudMacro: TvColorRGBA(red: 0.454902, green: 0.572549, blue: 0.768627, alpha: 0.929412, hex: "#7492C4ED"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.090196, green: 0.137255, blue: 0.231373, alpha: 1.000000, hex: "#17233B"),
             mapFogCloudRim: TvColorRGBA(red: 0.274510, green: 0.380392, blue: 0.560784, alpha: 0.321569, hex: "#46618F52"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.050980, green: 0.082353, blue: 0.156863, alpha: 1.000000, hex: "#0D1528"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.207843, green: 0.286275, blue: 0.431373, alpha: 1.000000, hex: "#35496E"),
             mapFogCloudWisp: TvColorRGBA(red: 0.321569, green: 0.447059, blue: 0.658824, alpha: 0.678431, hex: "#5272A8AD"),
             mapFogFill: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.878431, hex: "#2DD4BFE0"),
@@ -3200,7 +3230,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.043137, green: 0.419608, blue: 0.274510, alpha: 1.000000, hex: "#0B6B46"),
             mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogCloudMacro: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudRim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudWisp: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
@@ -3383,7 +3416,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.901961, hex: "#0E7A55E6"),
             mapFog: TvColorRGBA(red: 0.847059, green: 0.894118, blue: 0.956863, alpha: 0.219608, hex: "#D8E4F438"),
             mapFogCloudMacro: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.960784, hex: "#FFFFFFF5"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.933333, green: 0.956863, blue: 0.988235, alpha: 1.000000, hex: "#EEF4FC"),
             mapFogCloudRim: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.341176, hex: "#FFFFFF57"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.760784, green: 0.827451, blue: 0.909804, alpha: 1.000000, hex: "#C2D3E8"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapFogCloudWisp: TvColorRGBA(red: 0.956863, green: 0.972549, blue: 0.992157, alpha: 0.721569, hex: "#F4F8FDB8"),
             mapFogFill: TvColorRGBA(red: 0.847059, green: 0.894118, blue: 0.956863, alpha: 0.219608, hex: "#D8E4F438"),
             mapFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.858824, hex: "#D9531EDB"),
@@ -3566,7 +3602,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.780392, hex: "#2DD4BFC7"),
             mapFog: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogCloudMacro: TvColorRGBA(red: 0.454902, green: 0.572549, blue: 0.768627, alpha: 0.929412, hex: "#7492C4ED"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.090196, green: 0.137255, blue: 0.231373, alpha: 1.000000, hex: "#17233B"),
             mapFogCloudRim: TvColorRGBA(red: 0.274510, green: 0.380392, blue: 0.560784, alpha: 0.321569, hex: "#46618F52"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.050980, green: 0.082353, blue: 0.156863, alpha: 1.000000, hex: "#0D1528"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.207843, green: 0.286275, blue: 0.431373, alpha: 1.000000, hex: "#35496E"),
             mapFogCloudWisp: TvColorRGBA(red: 0.321569, green: 0.447059, blue: 0.658824, alpha: 0.678431, hex: "#5272A8AD"),
             mapFogFill: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.878431, hex: "#2DD4BFE0"),
@@ -3749,7 +3788,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.043137, green: 0.419608, blue: 0.274510, alpha: 1.000000, hex: "#0B6B46"),
             mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogCloudMacro: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudRim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudWisp: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
@@ -3932,7 +3974,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.043137, green: 0.458824, blue: 0.325490, alpha: 0.949020, hex: "#0B7553F2"),
             mapFog: TvColorRGBA(red: 0.839216, green: 0.886275, blue: 0.850980, alpha: 0.211765, hex: "#D6E2D936"),
             mapFogCloudMacro: TvColorRGBA(red: 1.000000, green: 0.992157, blue: 0.968627, alpha: 0.949020, hex: "#FFFDF7F2"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.933333, green: 0.952941, blue: 0.925490, alpha: 1.000000, hex: "#EEF3EC"),
             mapFogCloudRim: TvColorRGBA(red: 0.968627, green: 0.980392, blue: 0.960784, alpha: 0.321569, hex: "#F7FAF552"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.721569, green: 0.796078, blue: 0.756863, alpha: 1.000000, hex: "#B8CBC1"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 1.000000, green: 0.992157, blue: 0.968627, alpha: 1.000000, hex: "#FFFDF7"),
             mapFogCloudWisp: TvColorRGBA(red: 0.941176, green: 0.960784, blue: 0.933333, alpha: 0.701961, hex: "#F0F5EEB3"),
             mapFogFill: TvColorRGBA(red: 0.839216, green: 0.886275, blue: 0.850980, alpha: 0.211765, hex: "#D6E2D936"),
             mapFogFrontier: TvColorRGBA(red: 0.784314, green: 0.352941, blue: 0.090196, alpha: 0.878431, hex: "#C85A17E0"),
@@ -4115,7 +4160,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.780392, hex: "#2DD4BFC7"),
             mapFog: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogCloudMacro: TvColorRGBA(red: 0.454902, green: 0.572549, blue: 0.768627, alpha: 0.929412, hex: "#7492C4ED"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.090196, green: 0.137255, blue: 0.231373, alpha: 1.000000, hex: "#17233B"),
             mapFogCloudRim: TvColorRGBA(red: 0.274510, green: 0.380392, blue: 0.560784, alpha: 0.321569, hex: "#46618F52"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.050980, green: 0.082353, blue: 0.156863, alpha: 1.000000, hex: "#0D1528"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.207843, green: 0.286275, blue: 0.431373, alpha: 1.000000, hex: "#35496E"),
             mapFogCloudWisp: TvColorRGBA(red: 0.321569, green: 0.447059, blue: 0.658824, alpha: 0.678431, hex: "#5272A8AD"),
             mapFogFill: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.878431, hex: "#2DD4BFE0"),
@@ -4298,7 +4346,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.043137, green: 0.419608, blue: 0.274510, alpha: 1.000000, hex: "#0B6B46"),
             mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogCloudMacro: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudRim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudWisp: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),
@@ -4481,7 +4532,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.054902, green: 0.478431, blue: 0.333333, alpha: 0.901961, hex: "#0E7A55E6"),
             mapFog: TvColorRGBA(red: 0.847059, green: 0.894118, blue: 0.956863, alpha: 0.219608, hex: "#D8E4F438"),
             mapFogCloudMacro: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.960784, hex: "#FFFFFFF5"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.933333, green: 0.956863, blue: 0.988235, alpha: 1.000000, hex: "#EEF4FC"),
             mapFogCloudRim: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 0.341176, hex: "#FFFFFF57"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.760784, green: 0.827451, blue: 0.909804, alpha: 1.000000, hex: "#C2D3E8"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapFogCloudWisp: TvColorRGBA(red: 0.956863, green: 0.972549, blue: 0.992157, alpha: 0.721569, hex: "#F4F8FDB8"),
             mapFogFill: TvColorRGBA(red: 0.847059, green: 0.894118, blue: 0.956863, alpha: 0.219608, hex: "#D8E4F438"),
             mapFogFrontier: TvColorRGBA(red: 0.850980, green: 0.325490, blue: 0.117647, alpha: 0.858824, hex: "#D9531EDB"),
@@ -4664,7 +4718,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.780392, hex: "#2DD4BFC7"),
             mapFog: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogCloudMacro: TvColorRGBA(red: 0.454902, green: 0.572549, blue: 0.768627, alpha: 0.929412, hex: "#7492C4ED"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.090196, green: 0.137255, blue: 0.231373, alpha: 1.000000, hex: "#17233B"),
             mapFogCloudRim: TvColorRGBA(red: 0.274510, green: 0.380392, blue: 0.560784, alpha: 0.321569, hex: "#46618F52"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.050980, green: 0.082353, blue: 0.156863, alpha: 1.000000, hex: "#0D1528"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.207843, green: 0.286275, blue: 0.431373, alpha: 1.000000, hex: "#35496E"),
             mapFogCloudWisp: TvColorRGBA(red: 0.321569, green: 0.447059, blue: 0.658824, alpha: 0.678431, hex: "#5272A8AD"),
             mapFogFill: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.078431, alpha: 0.360784, hex: "#0509145C"),
             mapFogFrontier: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.878431, hex: "#2DD4BFE0"),
@@ -4847,7 +4904,10 @@ public struct TvTheme: Sendable, Equatable {
             mapCycleway: TvColorRGBA(red: 0.043137, green: 0.419608, blue: 0.274510, alpha: 1.000000, hex: "#0B6B46"),
             mapFog: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogCloudMacro: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudMidtoneBody: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudRim: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudShadedUnderbelly: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
+            mapFogCloudSunlitCrest: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogCloudWisp: TvColorRGBA(red: 0.000000, green: 0.000000, blue: 0.000000, alpha: 0.000000, hex: "#00000000"),
             mapFogFill: TvColorRGBA(red: 0.835294, green: 0.862745, blue: 0.901961, alpha: 0.580392, hex: "#D5DCE694"),
             mapFogFrontier: TvColorRGBA(red: 0.000000, green: 0.164706, blue: 0.501961, alpha: 1.000000, hex: "#002A80"),

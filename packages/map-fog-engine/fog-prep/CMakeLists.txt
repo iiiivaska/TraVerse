@@ -27,6 +27,7 @@ add_library(traverse_fog_prep_obj OBJECT
     src/fog_dem.cpp
     src/fog_log.cpp
     src/fog_union.cpp
+    src/fog_volumetric_sdf.cpp
     src/mvt_tile_merger.cpp
     src/world_tile_router.cpp
 )
@@ -70,6 +71,11 @@ else()
             )
         endif()
     endif()
+endif()
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
+    # INVARIANT (ADR-005): iOS secondary worker threads cap stack at 512 KB; keep frames < 32 KB.
+    target_compile_options(traverse_fog_prep_obj PRIVATE -Wframe-larger-than=32768)
 endif()
 
 if(NOT TRAVERSE_UNIFIED_BUILD AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
@@ -201,5 +207,16 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         target_compile_features(world_tile_router_test PRIVATE cxx_std_20)
         tv_fog_apply_sanitizers(world_tile_router_test)
         add_test(NAME world_tile_router_test COMMAND world_tile_router_test)
+
+        add_executable(fog_volumetric_sdf_test
+            tests/fog_volumetric_sdf_test.cpp
+        )
+        target_link_libraries(fog_volumetric_sdf_test PRIVATE traverse_fog_prep Threads::Threads)
+        target_compile_features(fog_volumetric_sdf_test PRIVATE cxx_std_20)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
+            target_compile_options(fog_volumetric_sdf_test PRIVATE -Wframe-larger-than=32768)
+        endif()
+        tv_fog_apply_sanitizers(fog_volumetric_sdf_test)
+        add_test(NAME fog_volumetric_sdf_test COMMAND fog_volumetric_sdf_test)
     endif()
 endif()

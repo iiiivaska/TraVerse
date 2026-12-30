@@ -146,6 +146,9 @@ SUNLIGHT_ZERO_NOISE_KEYS = frozenset({
     "map.fog-cloud-macro",
     "map.fog-cloud-wisp",
     "map.fog-cloud-rim",
+    "map.fog-cloud-sunlit-crest",
+    "map.fog-cloud-midtone-body",
+    "map.fog-cloud-shaded-underbelly",
     "map.fog-frontier-bloom",
     "map.building-shadow",
     "map.water-shallow-rim",
@@ -216,6 +219,9 @@ V2_EXTRA_COLOR_KEYS: tuple[str, ...] = (
     "map.fog-cloud-macro",
     "map.fog-cloud-wisp",
     "map.fog-cloud-rim",
+    "map.fog-cloud-sunlit-crest",
+    "map.fog-cloud-midtone-body",
+    "map.fog-cloud-shaded-underbelly",
     "map.fog-frontier-bloom",
     "map.light-sun",
     "map.relief-terrace",
@@ -722,6 +728,21 @@ def _augment_legacy_theme_colors(slug: str, base_tokens: dict[str, RGBA]) -> dic
         RGBA(0x00, 0x00, 0x00, 0x00)
         if is_sunlight
         else (RGBA(0x46, 0x61, 0x8F, 0x52) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0x57))
+    )
+    full["map.fog-cloud-sunlit-crest"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x35, 0x49, 0x6E, 0xFF) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0xFF))
+    )
+    full["map.fog-cloud-midtone-body"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x17, 0x23, 0x3B, 0xFF) if is_dark else RGBA(0xEE, 0xF4, 0xFC, 0xFF))
+    )
+    full["map.fog-cloud-shaded-underbelly"] = (
+        RGBA(0x00, 0x00, 0x00, 0x00)
+        if is_sunlight
+        else (RGBA(0x0D, 0x15, 0x28, 0xFF) if is_dark else RGBA(0xC2, 0xD3, 0xE8, 0xFF))
     )
     full["map.fog-frontier-bloom"] = (
         RGBA(0x00, 0x00, 0x00, 0x00)
@@ -1739,6 +1760,9 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         ("fogCloudMacro", "map.fog-cloud-macro"),
         ("fogCloudWisp", "map.fog-cloud-wisp"),
         ("fogCloudRim", "map.fog-cloud-rim"),
+        ("fogCloudSunlitCrest", "map.fog-cloud-sunlit-crest"),
+        ("fogCloudMidtoneBody", "map.fog-cloud-midtone-body"),
+        ("fogCloudShadedUnderbelly", "map.fog-cloud-shaded-underbelly"),
         ("fogFrontierBloom", "map.fog-frontier-bloom"),
         ("privacyZone", "map.privacy-zone"),
         ("routeHighlight", "map.route-highlight"),
@@ -2427,6 +2451,9 @@ def render_swift(vt: ValidatedTokens) -> str:
         "fogCloudMacro",
         "fogCloudWisp",
         "fogCloudRim",
+        "fogCloudSunlitCrest",
+        "fogCloudMidtoneBody",
+        "fogCloudShadedUnderbelly",
         "fogFrontierBloom",
         "privacyZone",
         "routeHighlight",
@@ -2712,6 +2739,9 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            fogCloudMacro: rawColors.mapFogCloudMacro,",
         "            fogCloudWisp: rawColors.mapFogCloudWisp,",
         "            fogCloudRim: rawColors.mapFogCloudRim,",
+        "            fogCloudSunlitCrest: rawColors.mapFogCloudSunlitCrest,",
+        "            fogCloudMidtoneBody: rawColors.mapFogCloudMidtoneBody,",
+        "            fogCloudShadedUnderbelly: rawColors.mapFogCloudShadedUnderbelly,",
         "            fogFrontierBloom: rawColors.mapFogFrontierBloom,",
         "            privacyZone: rawColors.mapPrivacyZone,",
         "            routeHighlight: rawColors.mapRouteHighlight,",
@@ -3260,6 +3290,9 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         ("fogCloudMacro", "map.fog-cloud-macro", "rgb", True),
         ("fogCloudWisp", "map.fog-cloud-wisp", "rgb", True),
         ("fogCloudRim", "map.fog-cloud-rim", "rgb", True),
+        ("fogCloudSunlitCrest", "map.fog-cloud-sunlit-crest", "rgb", True),
+        ("fogCloudMidtoneBody", "map.fog-cloud-midtone-body", "rgb", True),
+        ("fogCloudShadedUnderbelly", "map.fog-cloud-shaded-underbelly", "rgb", True),
         ("fogFrontierBloom", "map.fog-frontier-bloom", "rgb", True),
         ("privacyZone", "map.privacy-zone", "canonical", True),
         ("routeHighlight", "map.route-highlight", "none", False),

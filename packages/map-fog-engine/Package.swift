@@ -1,6 +1,13 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
+// INVARIANT (ADR-005): Enforce -Wframe-larger-than=32768 locally while omitting .unsafeFlags inside remote .build/checkouts/.
+let isRemoteVersionedCheckout = #filePath.contains("/.build/checkouts/")
+let fogPrepCxxSettings: [CXXSetting] = [
+    .headerSearchPath("include"),
+    .headerSearchPath("src"),
+] + (isRemoteVersionedCheckout ? [] : [.unsafeFlags(["-Wframe-larger-than=32768"])])
+
 let package = Package(
     name: "TraVerseMapFogEngine",
     platforms: [
@@ -28,14 +35,12 @@ let package = Package(
                 "src/fog_dem.cpp",
                 "src/fog_log.cpp",
                 "src/fog_union.cpp",
+                "src/fog_volumetric_sdf.cpp",
                 "src/mvt_tile_merger.cpp",
                 "src/world_tile_router.cpp",
             ],
             publicHeadersPath: "include",
-            cxxSettings: [
-                .headerSearchPath("include"),
-                .headerSearchPath("src"),
-            ]
+            cxxSettings: fogPrepCxxSettings
         ),
         .target(
             name: "MapFogEngine",

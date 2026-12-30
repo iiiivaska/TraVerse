@@ -372,6 +372,19 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
     size_t count
 );
 
+/* Copies a complete CSR set at one authoritative LOD. AUTO never promotes a partial set to parent cells. */
+TV_FOG_API tv_fog_status_t tv_fog_union_set_exact_cells(
+    tv_fog_union_t* handle,
+    const double* vertex_lats_deg,
+    const double* vertex_lons_deg,
+    const uint32_t* cell_vertex_offsets,
+    uint32_t cell_count,
+    uint32_t vertex_count,
+    uint32_t source_lod
+);
+
+/* Up to 4096 circles. Replacing the mask invalidates all borrowed union views. A rejected mask suppresses
+ * all geometry until a valid replacement (including an explicit empty mask). */
 TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
     tv_fog_union_t* handle,
     const tv_fog_privacy_circle_t* circles,
@@ -379,7 +392,7 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
 );
 
 /* Builds contour rings into handle's internal reusable arena. Pointer fields in out_view remain
- * valid until the next tv_fog_union_build() or tv_fog_union_destroy() on the same handle.
+ * valid until the next build, input replacement, or destruction of the same handle.
  */
 TV_FOG_API tv_fog_status_t tv_fog_union_build(
     tv_fog_union_t* handle,
@@ -427,7 +440,8 @@ typedef struct tv_fog_viewport_bbox_t {
 /* Exact zero-H3 polygon union for caller-supplied cell boundaries (e.g. 6-vertex H3 hexagons
  * or 5-vertex pentagons). Cancels shared opposite edges into deduplicated interior facets,
  * stitches exact 120-deg outer/courtyard rings (0 Chaikin, 0.0 m phase drift, +/-180 deg safe),
- * and populates out_view + handle facets arena.
+ * and populates out_view + handle facets arena. Any cell touching a privacy circle is omitted.
+ * Supply non-overlapping cells or a pre-unioned outline. The handle copies the CSR input for remasking.
  */
 TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
     tv_fog_union_t* handle,
@@ -484,7 +498,7 @@ typedef struct tv_fog_amphitheater_view_t {
 } tv_fog_amphitheater_view_t;
 
 /* Builds M_0, M_collar, M_1, M_2 + interior facets into handle's reusable arenas.
- * Pointer fields remain valid until the next build or tv_fog_union_destroy() on handle.
+ * Pointer fields remain valid until the next build, input replacement, or destruction of the handle.
  */
 TV_FOG_API tv_fog_status_t tv_fog_union_build_amphitheater(
     tv_fog_union_t* handle,

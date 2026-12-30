@@ -1,8 +1,10 @@
 #include <jni.h>
 
 #include "tv_fog_core.h"
+#include "tv_fog_volumetric_sdf.h"
 #include "tv_gazetteer.h"
 #include "tv_rec_core.h"
+#include "../src/fog_h3_inputs.hpp"
 #include "tv_route_core.h"
 #include "tv_world_tile_router.h"
 
@@ -23,6 +25,10 @@
 #include <vector>
 
 extern "C" {
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetH3CellsNative(
+    JNIEnv*, jclass, jlong, jlongArray);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPairNative(
+    JNIEnv*, jclass, jlong, jlong, jint, jlong, jdoubleArray, jdoubleArray, jintArray, jdoubleArray, jdoubleArray, jlongArray);
 JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportTrackFdNative(JNIEnv*, jclass, jint, jint);
 JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_streamImportArchiveFdNative(JNIEnv*, jclass, jint);
 JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_latLngToCellNative(JNIEnv*, jclass, jdouble, jdouble, jint);
@@ -113,6 +119,24 @@ JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBrid
     JNIEnv*, jclass, jlong);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_nativeWorldRouterOpenFdCount(
     JNIEnv*, jclass, jlong);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricSdfAbiVersionNative(
+    JNIEnv*, jclass);
+JNIEXPORT jdouble JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricDissolveWidthMetersNative(
+    JNIEnv*, jclass, jdouble);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildVolumetricNoise3dRgba8Native(
+    JNIEnv*, jclass, jint, jint);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfSessionCreateNative(
+    JNIEnv*, jclass);
+JNIEXPORT void JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfSessionDestroyNative(
+    JNIEnv*, jclass, jlong);
+JNIEXPORT jshortArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR16fNative(
+    JNIEnv*, jclass, jlong, jlong, jdoubleArray, jdoubleArray, jintArray, jdoubleArray, jdoubleArray, jlongArray);
+JNIEXPORT jshortArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+    JNIEnv*, jclass, jlong, jlong, jdouble, jdouble, jdoubleArray, jdoubleArray, jdoubleArray, jlongArray);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogComputeVolumetricFrameUniformsNative(
+    JNIEnv*, jclass, jdoubleArray, jdoubleArray, jdoubleArray, jdoubleArray, jfloatArray, jintArray, jfloatArray);
+JNIEXPORT void JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricThemeInitDefaultNative(
+    JNIEnv*, jclass, jint, jfloatArray, jintArray);
 }
 
 namespace {
@@ -139,6 +163,7 @@ struct MockJniState {
     int active_utf_pins = 0;
     bool exception_pending = false;
     bool inject_exception_on_set_region = false;
+    bool fail_short_copy = false;
     std::string last_exception_class;
     std::string last_exception_msg;
 
@@ -290,6 +315,13 @@ jfloatArray mock_NewFloatArray(JNIEnv* env, jsize len) {
     return reinterpret_cast<jfloatArray>(o);
 }
 
+jshortArray mock_NewShortArray(JNIEnv* env, jsize len) {
+    auto* s = MockJniState::from(env);
+    MockObj* o = s->alloc(MockObjKind::ShortArray);
+    o->shorts.assign(static_cast<size_t>(len), 0);
+    return reinterpret_cast<jshortArray>(o);
+}
+
 void mock_GetLongArrayRegion(JNIEnv* /*env*/, jlongArray arr, jsize start, jsize len, jlong* buf) {
     auto* o = reinterpret_cast<MockObj*>(arr);
     std::memcpy(buf, o->longs.data() + start, static_cast<size_t>(len) * sizeof(jlong));
@@ -359,6 +391,17 @@ void mock_SetIntArrayRegion(JNIEnv* env, jintArray arr, jsize start, jsize len, 
     std::memcpy(o->ints.data() + start, buf, static_cast<size_t>(len) * sizeof(jint));
 }
 
+void mock_SetShortArrayRegion(JNIEnv* env, jshortArray arr, jsize start, jsize len, const jshort* buf) {
+    auto* s = MockJniState::from(env);
+    if (s->inject_exception_on_set_region || s->fail_short_copy) {
+        s->exception_pending = true;
+        s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
+        return;
+    }
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(o->shorts.data() + start, buf, static_cast<size_t>(len) * sizeof(jshort));
+}
+
 void init_mock(MockJniState& state) {
     std::memset(&state.table, 0, sizeof(state.table));
     state.table.FindClass = mock_FindClass;
@@ -380,6 +423,7 @@ void init_mock(MockJniState& state) {
         return reinterpret_cast<jlongArray>(obj);
     };
     state.table.NewFloatArray = mock_NewFloatArray;
+    state.table.NewShortArray = mock_NewShortArray;
     state.table.GetLongArrayRegion = mock_GetLongArrayRegion;
     state.table.GetDoubleArrayRegion = mock_GetDoubleArrayRegion;
     state.table.GetFloatArrayRegion = mock_GetFloatArrayRegion;
@@ -389,6 +433,7 @@ void init_mock(MockJniState& state) {
     state.table.SetFloatArrayRegion = mock_SetFloatArrayRegion;
     state.table.SetLongArrayRegion = mock_SetLongArrayRegion;
     state.table.SetIntArrayRegion = mock_SetIntArrayRegion;
+    state.table.SetShortArrayRegion = mock_SetShortArrayRegion;
     state.table.GetObjectArrayElement = mock_GetObjectArrayElement;
     state.env.functions = &state.table;
 }
@@ -2108,6 +2153,322 @@ int run_jni_tests() {
         jni.release_ref(reinterpret_cast<jobject>(out_meta));
         std::remove(p_a.c_str());
         std::remove(p_b.c_str());
+    }
+
+    // 14b. Live GPU 3D Volumetric Fog SDF, 64^3 Noise LUT & float64 Frame Uniforms JNI hardening
+    {
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricSdfAbiVersionNative(env, nullptr) == 1,
+            "volumetric SDF ABI version == 1"
+        );
+        const jdouble w156 =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricDissolveWidthMetersNative(env, nullptr, 15.6);
+        CHECK(w156 >= 95.0 && w156 <= 115.0, "volumetric dissolve width z15.6 in [95, 115] m");
+
+        // Non-POT noise size throws IAE cleanly without leaking refs
+        jbyteArray bad_lut =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildVolumetricNoise3dRgba8Native(env, nullptr, 30, 0);
+        CHECK(bad_lut == nullptr && jni.exception_pending, "non-POT 3D LUT size must throw IAE");
+        jni.clear_exception();
+
+        jbyteArray ok_lut =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogBuildVolumetricNoise3dRgba8Native(env, nullptr, 16, 42);
+        CHECK(ok_lut != nullptr && !jni.exception_pending, "16^3 3D LUT JNI build must succeed");
+        CHECK(reinterpret_cast<MockObj*>(ok_lut)->bytes.size() == size_t{16} * 16u * 16u * 4u, "16^3 RGBA8 byte length");
+        jni.release_ref(ok_lut);
+
+        const jlong u_h = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionCreateNative(
+            env, nullptr, static_cast<jint>(TV_FOG_UNION_STYLE_SHARP_HEX)
+        );
+        const jlong s_h = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfSessionCreateNative(env, nullptr);
+        CHECK(u_h > 0 && s_h > 0 && !jni.exception_pending, "union and SDF session handles created");
+
+        MockObj* c_ids = jni.alloc(MockObjKind::LongArray);
+        MockObj* r7 = jni.alloc(MockObjKind::LongArray);
+        MockObj* r8 = jni.alloc(MockObjKind::LongArray);
+        MockObj* c_lats = jni.alloc(MockObjKind::DoubleArray);
+        MockObj* c_lons = jni.alloc(MockObjKind::DoubleArray);
+        c_ids->longs = {101};
+        r7->longs = {11};
+        r8->longs = {21};
+        c_lats->doubles = {52.515};
+        c_lons->doubles = {13.362};
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetCellsNative(
+                env, nullptr, u_h,
+                reinterpret_cast<jlongArray>(c_ids),
+                reinterpret_cast<jlongArray>(r7),
+                reinterpret_cast<jlongArray>(r8),
+                reinterpret_cast<jdoubleArray>(c_lats),
+                reinterpret_cast<jdoubleArray>(c_lons)
+            ) == static_cast<jint>(TV_FOG_OK),
+            "setCells for SDF test"
+        );
+
+        MockObj* priv = jni.alloc(MockObjKind::DoubleArray);
+        priv->doubles = {52.520, 13.372, 400.0};
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                env, nullptr, u_h, reinterpret_cast<jdoubleArray>(priv)
+            ) == static_cast<jint>(TV_FOG_OK),
+            "setPrivacyCircles for SDF test"
+        );
+
+        MockObj* vp_sc = jni.alloc(MockObjKind::DoubleArray);
+        vp_sc->doubles = {52.515, 13.362, 15.6, 55.0 * 3.141592653589793 / 180.0, 0.0, 0.6435011, 390.0, 844.0, 1.6};
+        MockObj* vp_io = jni.alloc(MockObjKind::IntArray);
+        vp_io->ints = {128, static_cast<jint>(TV_FOG_UNION_LOD_RES10)};
+        MockObj* out_dm = jni.alloc(MockObjKind::DoubleArray);
+        out_dm->doubles.assign(11u, 0.0);
+        MockObj* out_lm = jni.alloc(MockObjKind::LongArray);
+        out_lm->longs.assign(12u, 0);
+
+        jshortArray sdf_tex =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR16fNative(
+                env, nullptr, s_h, u_h,
+                reinterpret_cast<jdoubleArray>(vp_sc),
+                nullptr,
+                reinterpret_cast<jintArray>(vp_io),
+                nullptr,
+                reinterpret_cast<jdoubleArray>(out_dm),
+                reinterpret_cast<jlongArray>(out_lm)
+            );
+        CHECK(!sdf_tex && !jni.exception_pending && out_lm->longs[0] == TV_FOG_SDF_NEEDS_EXACT_M0 &&
+              !out_lm->longs[1] && !out_lm->longs[5], "No unpaired center-only payload");
+        uint64_t first{}, second{};
+        CHECK(tv_rec_lat_lng_to_cell(52.515, 13.362, 10, &first) == TV_REC_OK &&
+              tv_rec_lat_lng_to_cell(52.512, 13.368, 10, &second) == TV_REC_OK, "H3 test cells");
+        c_ids->longs = {static_cast<jlong>(first)};
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetH3CellsNative(
+            env, nullptr, u_h, reinterpret_cast<jlongArray>(c_ids)) == TV_FOG_OK, "exact union input");
+        CellBoundary boundary{};
+        CHECK(cellToBoundary(second, &boundary) == E_SUCCESS, "exact patch vertices");
+        c_lats->doubles.clear();
+        c_lons->doubles.clear();
+        for (int i = 0; i < boundary.numVerts; ++i) {
+            c_lats->doubles.push_back(boundary.verts[i].lat * traverse::adapters::fog::degrees);
+            c_lons->doubles.push_back(boundary.verts[i].lng * traverse::adapters::fog::degrees);
+        }
+        sdf_tex = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR16fNative(
+            env, nullptr, s_h, u_h, reinterpret_cast<jdoubleArray>(vp_sc), nullptr,
+            reinterpret_cast<jintArray>(vp_io), nullptr,
+            reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm));
+        CHECK(sdf_tex != nullptr && !jni.exception_pending, "SDF viewport R16F JNI build");
+        CHECK(out_lm->longs[0] == static_cast<jlong>(TV_FOG_SDF_OK) &&
+                  out_lm->longs[1] == 128 && out_lm->longs[2] == 128 &&
+                  out_dm->doubles[0] > 52.516,
+              "SDF viewport meta & [P1-10a] frustum trapezoid North shift");
+        CHECK(reinterpret_cast<MockObj*>(sdf_tex)->shorts.size() == size_t{128} * 128u, "R16F texel count");
+        jni.release_ref(sdf_tex);
+
+        // [P0-7] Privacy Zone patch MUST return TV_FOG_SDF_NO_OP with null subrect!
+        jshortArray priv_patch =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                env, nullptr, s_h, u_h, 52.5202, 13.3722, nullptr, nullptr,
+                reinterpret_cast<jdoubleArray>(out_dm),
+                reinterpret_cast<jlongArray>(out_lm)
+            );
+        CHECK(priv_patch == nullptr && !jni.exception_pending &&
+                  out_lm->longs[0] == static_cast<jlong>(TV_FOG_SDF_NO_OP) &&
+                  out_lm->longs[9] == 0,
+              "[P0-7] Privacy Zone JNI patch must return NO_OP");
+
+        // Valid unlock outside Privacy Zone returns compact dirty sub-rect
+        jshortArray ok_patch =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                env, nullptr, s_h, u_h, 52.512, 13.368,
+                reinterpret_cast<jdoubleArray>(c_lats), reinterpret_cast<jdoubleArray>(c_lons),
+                reinterpret_cast<jdoubleArray>(out_dm),
+                reinterpret_cast<jlongArray>(out_lm)
+            );
+        CHECK(ok_patch != nullptr && !jni.exception_pending &&
+                  out_lm->longs[0] == static_cast<jlong>(TV_FOG_SDF_OK) &&
+                  out_lm->longs[9] > 0 && out_lm->longs[10] > 0,
+              "Valid JNI 1-hex patch must return dirty sub-rect");
+        CHECK(reinterpret_cast<MockObj*>(ok_patch)->shorts.size() ==
+                  static_cast<size_t>(out_lm->longs[9] * out_lm->longs[10]),
+              "Dirty sub-rect short count matches width*height");
+        jni.release_ref(ok_patch);
+
+        // Injected SetShortArrayRegion exception cleans local ref cleanly (0 leaks!)
+        jni.inject_exception_on_set_region = true;
+        jshortArray exc_sdf =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR16fNative(
+                env, nullptr, s_h, u_h,
+                reinterpret_cast<jdoubleArray>(vp_sc),
+                nullptr,
+                reinterpret_cast<jintArray>(vp_io),
+                nullptr,
+                reinterpret_cast<jdoubleArray>(out_dm),
+                reinterpret_cast<jlongArray>(out_lm)
+            );
+        CHECK(exc_sdf == nullptr && jni.exception_pending, "SetShortArrayRegion exception must clean local ref");
+        jni.inject_exception_on_set_region = false;
+        jni.clear_exception();
+
+        auto check_unpublished = [&] {
+            auto result = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                env, nullptr, s_h, u_h, 52.512, 13.368,
+                reinterpret_cast<jdoubleArray>(c_lats), reinterpret_cast<jdoubleArray>(c_lons),
+                reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm));
+            return !result && !jni.exception_pending && out_lm->longs[0] != TV_FOG_SDF_OK &&
+                   out_lm->longs[1] == 0 && out_lm->longs[9] == 0;
+        };
+        auto rebuild = [&] {
+            return Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfBuildViewportR16fNative(
+                env, nullptr, s_h, u_h, reinterpret_cast<jdoubleArray>(vp_sc), nullptr,
+                reinterpret_cast<jintArray>(vp_io), nullptr,
+                reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm));
+        };
+        CHECK(check_unpublished(), "Rejected update left a patchable JNI view");
+        auto restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI grid recovery");
+        jni.release_ref(restored);
+        const auto other = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionCreateNative(
+            env, nullptr, static_cast<jint>(TV_FOG_UNION_STYLE_SHARP_HEX));
+        CHECK(other > 0 && other != u_h, "independent second union");
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                  env, nullptr, other, reinterpret_cast<jdoubleArray>(priv)) == TV_FOG_OK, "second union mask");
+        CHECK(!Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                  env, nullptr, s_h, other, 52.512, 13.368, reinterpret_cast<jdoubleArray>(c_lats), nullptr,
+                  reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm)) &&
+              jni.exception_pending, "foreign update rejected before C");
+        jni.clear_exception();
+        CHECK(check_unpublished(), "foreign JNI validation failure kept the previous source");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "restore after foreign JNI failure");
+        jni.release_ref(restored);
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionDestroyNative(env, nullptr, other);
+        CHECK(!Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                  env, nullptr, s_h, other, 52.512, 13.368, nullptr, nullptr,
+                  reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm)) &&
+              !jni.exception_pending && out_lm->longs[0] != TV_FOG_SDF_OK, "closed foreign union rejected");
+        CHECK(check_unpublished(), "closed foreign union left an active grid");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "restore after closed foreign union");
+        jni.release_ref(restored);
+        jni.fail_short_copy = true;
+        CHECK(!rebuild() && jni.exception_pending, "grid copy rejected after metadata");
+        jni.clear_exception();
+        jni.fail_short_copy = false;
+        CHECK(check_unpublished(), "partial grid publication allowed a patch");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI grid copy recovery");
+        jni.release_ref(restored);
+        jni.fail_short_copy = true;
+        CHECK(!Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPatchUnlockedHexR16fNative(
+                  env, nullptr, s_h, u_h, 52.512, 13.368,
+                reinterpret_cast<jdoubleArray>(c_lats), reinterpret_cast<jdoubleArray>(c_lons),
+                  reinterpret_cast<jdoubleArray>(out_dm), reinterpret_cast<jlongArray>(out_lm)) &&
+              jni.exception_pending, "dirty rect copy rejected after native mutation");
+        jni.clear_exception();
+        jni.fail_short_copy = false;
+        CHECK(check_unpublished(), "missing dirty rect allowed a subsequent patch");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI patch copy recovery");
+        jni.release_ref(restored);
+        priv->doubles.push_back(1.0);
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                  env, nullptr, u_h, reinterpret_cast<jdoubleArray>(priv)) == TV_FOG_ERR_INVALID_ARG &&
+                  jni.exception_pending, "incomplete JNI zone rejected");
+        jni.clear_exception();
+        CHECK(check_unpublished(), "Rejected update left a patchable JNI view");
+        CHECK(!rebuild() && out_lm->longs[0] != TV_FOG_SDF_OK, "incomplete mask blocks JNI rebuild");
+        priv->doubles.clear();
+        CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionSetPrivacyCirclesNative(
+                  env, nullptr, u_h, reinterpret_cast<jdoubleArray>(priv)) == TV_FOG_OK, "explicit JNI reset");
+        restored = rebuild();
+        CHECK(restored != nullptr && !jni.exception_pending, "JNI mask recovery");
+        jni.release_ref(restored);
+
+        out_lm->longs.resize(15);
+        const auto paired = [&](int op) {
+            return Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfPairNative(
+                env, nullptr, s_h, u_h, op, static_cast<jlong>(second), reinterpret_cast<jdoubleArray>(vp_sc), nullptr,
+                reinterpret_cast<jintArray>(vp_io), nullptr, reinterpret_cast<jdoubleArray>(out_dm),
+                reinterpret_cast<jlongArray>(out_lm));
+        };
+        auto bytes = paired(0);
+        CHECK(bytes && !jni.exception_pending && out_lm->longs[12] == 7 &&
+              reinterpret_cast<MockObj*>(bytes)->bytes.size() > size_t{2} * 128 * 128, "paired geometry and grid");
+        jni.release_ref(bytes);
+        jni.inject_exception_on_set_region = true;
+        CHECK(!paired(2) && jni.exception_pending, "pair copy failure");
+        jni.inject_exception_on_set_region = false;
+        jni.clear_exception();
+        CHECK(!paired(1) && !out_lm->longs[5] && !out_lm->longs[12] && !paired(2), "failed pair revoked");
+        bytes = paired(0);
+        CHECK(bytes && !jni.exception_pending, "paired recovery");
+        jni.release_ref(bytes);
+        bytes = paired(2);
+        CHECK(bytes && out_lm->longs[9] && out_lm->longs[12] == 14, "paired compact patch");
+        jni.release_ref(bytes);
+
+        // Frame uniforms + canonical C11 defaultTheme JNI query: Murmansk 69N z20 landscape [P0-9] + SDK Trap #3 degree rejection
+        MockObj* cam_sc = jni.alloc(MockObjKind::DoubleArray);
+        cam_sc->doubles = {68.97, 33.08, 20.0, 55.0 * 3.141592653589793 / 180.0, 0.0, 0.6435011, 844.0, 390.0, 12.5};
+        MockObj* th_f = jni.alloc(MockObjKind::FloatArray);
+        th_f->floats.assign(22u, 0.0f);
+        MockObj* th_i = jni.alloc(MockObjKind::IntArray);
+        th_i->ints.assign(5u, 0);
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogVolumetricThemeInitDefaultNative(
+            env, nullptr, static_cast<jint>(TV_FOG_THEME_OBSIDIAN),
+            reinterpret_cast<jfloatArray>(th_f),
+            reinterpret_cast<jintArray>(th_i)
+        );
+        CHECK(!jni.exception_pending && std::abs(th_f->floats[20] - 0.72f) < 1e-5f,
+              "fogVolumetricThemeInitDefaultNative Obsidian defaults");
+        th_f->floats[19] = 0.10f;
+        th_f->floats[20] = 0.95f;
+        th_f->floats[21] = 0.50f;
+        MockObj* ubo_out = jni.alloc(MockObjKind::FloatArray);
+        ubo_out->floats.assign(72u, 0.0f);
+
+        const jint ubo_st =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogComputeVolumetricFrameUniformsNative(
+                env, nullptr, nullptr,
+                reinterpret_cast<jdoubleArray>(cam_sc),
+                nullptr, nullptr,
+                reinterpret_cast<jfloatArray>(th_f),
+                reinterpret_cast<jintArray>(th_i),
+                reinterpret_cast<jfloatArray>(ubo_out)
+            );
+        CHECK(ubo_st == static_cast<jint>(TV_FOG_SDF_OK) && !jni.exception_pending, "Murmansk JNI frame uniforms OK");
+        CHECK(ubo_out->floats[7] < ubo_out->floats[2] && ubo_out->floats[52] >= 0.38f - 1e-5f && ubo_out->floats[53] <= 0.72f + 1e-5f,
+              "[P0-9] Z_top < O_z and Stage 2 Obsidian caps");
+
+        cam_sc->doubles[3] = 55.0; // SDK Trap #3: degrees!
+        CHECK(
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogComputeVolumetricFrameUniformsNative(
+                env, nullptr, nullptr,
+                reinterpret_cast<jdoubleArray>(cam_sc),
+                nullptr, nullptr,
+                reinterpret_cast<jfloatArray>(th_f),
+                reinterpret_cast<jintArray>(th_i),
+                reinterpret_cast<jfloatArray>(ubo_out)
+            ) == static_cast<jint>(TV_FOG_SDF_ERR_INVALID_ARG),
+            "SDK Trap #3 degree pitch rejected in JNI"
+        );
+
+        // Double-destroy safety
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfSessionDestroyNative(env, nullptr, s_h);
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSdfSessionDestroyNative(env, nullptr, s_h);
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogUnionDestroyNative(env, nullptr, u_h);
+
+        jni.release_ref(reinterpret_cast<jobject>(c_ids));
+        jni.release_ref(reinterpret_cast<jobject>(r7));
+        jni.release_ref(reinterpret_cast<jobject>(r8));
+        jni.release_ref(reinterpret_cast<jobject>(c_lats));
+        jni.release_ref(reinterpret_cast<jobject>(c_lons));
+        jni.release_ref(reinterpret_cast<jobject>(priv));
+        jni.release_ref(reinterpret_cast<jobject>(vp_sc));
+        jni.release_ref(reinterpret_cast<jobject>(vp_io));
+        jni.release_ref(reinterpret_cast<jobject>(out_dm));
+        jni.release_ref(reinterpret_cast<jobject>(out_lm));
+        jni.release_ref(reinterpret_cast<jobject>(cam_sc));
+        jni.release_ref(reinterpret_cast<jobject>(th_f));
+        jni.release_ref(reinterpret_cast<jobject>(th_i));
+        jni.release_ref(reinterpret_cast<jobject>(ubo_out));
     }
 
     // 15. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers

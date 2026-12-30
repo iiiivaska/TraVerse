@@ -16,15 +16,18 @@ endif()
 find_package(Threads REQUIRED)
 
 add_library(traverse_native_core SHARED
+    fog_h3_adapter.cpp
     $<TARGET_OBJECTS:traverse_ride_recording_obj>
     $<TARGET_OBJECTS:traverse_offline_routing_obj>
     $<TARGET_OBJECTS:traverse_fog_prep_obj>
 )
 
 target_link_libraries(traverse_native_core PRIVATE Threads::Threads)
+target_compile_features(traverse_native_core PRIVATE cxx_std_20)
 
 target_include_directories(traverse_native_core
     PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/platform-adapters/native/include"
         $<TARGET_PROPERTY:traverse_ride_recording_obj,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:traverse_offline_routing_obj,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:traverse_fog_prep_obj,INTERFACE_INCLUDE_DIRECTORIES>
