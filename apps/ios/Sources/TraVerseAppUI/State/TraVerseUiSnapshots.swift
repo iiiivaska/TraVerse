@@ -1183,6 +1183,10 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
     public var editingBikeId: String?
     public var editingBikeIsCreating: Bool = false
     public var focusedMaintenanceComponent: BikeMaintenanceFocus? = nil
+    #if DEBUG
+    public var turntableInitialAngleDeg: Double? = nil
+    public var scrollToMaintenanceOnAppear: Bool = false
+    #endif
     public var pendingMaintenanceUndoMessage: String? = nil
     public var componentStatuses: [SmartGarageComponentStatus] = []
     public var maintenanceHistory: [PersistedMaintenanceHistoryEntry] = []
@@ -1984,9 +1988,12 @@ public enum TraVerseJournalSegment: String, CaseIterable, Identifiable, Sendable
     }
 }
 
-public enum BikeMaintenanceFocus: String, Sendable, Equatable, Hashable {
+public enum BikeMaintenanceFocus: String, CaseIterable, Sendable, Equatable, Hashable {
     case chain
     case pads
+    case tires
+    case cassette
+    case forkService
 }
 
 public struct RideDetailUiSnapshot: Sendable, Equatable {

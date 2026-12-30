@@ -8,17 +8,20 @@ public struct GarageComponentRowView: View {
     private final class Payload {
         let status: SmartGarageComponentStatus
         let isFocused: Bool
+        let onFocusRow: (() -> Void)?
         let onService: () -> Void
         let onDelete: (() -> Void)?
 
         init(
             status: SmartGarageComponentStatus,
             isFocused: Bool,
+            onFocusRow: (() -> Void)?,
             onService: @escaping () -> Void,
             onDelete: (() -> Void)?
         ) {
             self.status = status
             self.isFocused = isFocused
+            self.onFocusRow = onFocusRow
             self.onService = onService
             self.onDelete = onDelete
         }
@@ -30,15 +33,23 @@ public struct GarageComponentRowView: View {
     public init(
         status: SmartGarageComponentStatus,
         isFocused: Bool = false,
+        onFocusRow: (() -> Void)? = nil,
         onService: @escaping () -> Void,
         onDelete: (() -> Void)? = nil
     ) {
-        self.payload = Payload(status: status, isFocused: isFocused, onService: onService, onDelete: onDelete)
+        self.payload = Payload(
+            status: status,
+            isFocused: isFocused,
+            onFocusRow: onFocusRow,
+            onService: onService,
+            onDelete: onDelete
+        )
     }
 
     public var body: some View {
         let status = payload.status
         let isFocused = payload.isFocused
+        let onFocusRow = payload.onFocusRow
         let onService = payload.onService
         let onDelete = payload.onDelete
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -94,7 +105,12 @@ public struct GarageComponentRowView: View {
                             .foregroundStyle(clampedPercent == 0 ? theme.colors.statusDanger : theme.colors.inkSecondary)
                             .lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onFocusRow?()
+                    }
+                    .accessibilityAddTraits(onFocusRow != nil ? [.isButton] : [])
 
                     Button(action: onService) {
                         Text(status.actionVerbRu)
