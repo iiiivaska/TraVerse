@@ -8,8 +8,10 @@ import re
 import runpy
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Timer
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 profile = runpy.run_path(str(Path(__file__).with_name("diagnose-codex-review.py")))
@@ -43,26 +45,32 @@ def now():
     return datetime.now(timezone.utc).isoformat()  # noqa: UP017 - system Python 3.9
 
 
-def request(path, query=None, variables=None):
-    args = [GH, "api", "--hostname", "github.com", "--include"]
-    if query is None:
-        require(path.startswith(("pulls/", "issues/", "commits/", "actions/runs", "git/commits/", "git/ref/")))
-        args.extend(["--method", "GET", "repos/" + REPO + "/" + path])
-    else:
-        require(path == "graphql" and query.startswith("query("))
-        args.extend(["--method", "POST", "graphql", "-f", "query=" + query])
-        for key, value in variables.items():
-            args.extend(["-f", key + "=" + text(value)])
+def gh_env():
     # Keep gh's normal credential store, without inheriting host, token, proxy or debug overrides.
-    env = {
+    return {
         "HOME": pwd.getpwuid(os.getuid()).pw_dir,
         "PATH": "/usr/bin:/bin",
         "GH_PROMPT_DISABLED": "1",
         "GH_NO_UPDATE_NOTIFIER": "1",
         "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
     }
+
+
+def request(path, query=None, variables=None):
+    args = [GH, "api", "--hostname", "github.com", "--include"]
+    if query is None:
+        require(
+            path.startswith(("pulls/", "issues/", "commits/", "actions/runs", "git/commits/", "git/ref/"))
+            or path == f"contents/.github/workflows/presentation-core-ci.yml?ref={MERGE}"
+        )
+        args.extend(["--method", "GET", "repos/" + REPO + "/" + path])
+    else:
+        require(path == "graphql" and query.startswith("query("))
+        args.extend(["--method", "POST", "graphql", "-f", "query=" + query])
+        for key, value in variables.items():
+            args.extend(["-f", key + "=" + text(value)])
     raw = subprocess.run(
-        args, cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30
+        args, cwd="/", env=gh_env(), stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30
     ).stdout.decode("utf8")
     headers, sep, body = raw.replace("\r\n", "\n").partition("\n\n")
     require(sep and re.match(r"HTTP/[\d.]+ 200(?: |$)", headers.splitlines()[0]))
@@ -294,6 +302,7 @@ def read_boundary(pair, evidence):
 class Reader:
     def __init__(self, checks=None):
         self.checks = [] if checks is None else checks
+        self.presentation = []
         self.trace = {}
         self.before = self.pair()
 
@@ -520,7 +529,7 @@ class Reader:
         require(bool(threads) == bool(inline))
         return {"reviews": output, "threads": threads, "inline": [pick(i, "id commit_id") for i in inline]}
 
-    def actions(self, revision):
+    def actions(self, revision, checks):
         runs = self.rest("actions/runs", "workflow_runs", head_sha=revision)
         result = []
         for run in runs:
@@ -529,14 +538,13 @@ class Reader:
             require(current["run_attempt"] <= 100)
             for number in range(1, current["run_attempt"] + 1):
                 route = f"actions/runs/{current['id']}/attempts/{number}"
-                data, link = request(route)
-                require(link is None)
-                attempt = run_identity(data, revision, self.before)
+                data = single(route)
+                attempt = run_identity(data, revision, self.before, parent=current)
                 require(attempt["run_attempt"] == number)
-                for k in ("id", "workflow_id", "path", "event", "created_at", "head_sha"):
-                    require(attempt[k] == current[k])
+                if attempts:
+                    require(utc(attempts[-1]["updated_at"]) <= utc(attempt["run_started_at"]))
                 if number == current["run_attempt"]:
-                    require(attempt == current)
+                    require(all(attempt[k] == current[k] for k in current if k != "created_at"))
                 rows = self.rest(route + "/jobs", "jobs")
                 jobs = []
                 for row in rows:
@@ -549,7 +557,15 @@ class Reader:
                     jobs.append(dict(pick(row, "id run_id run_attempt head_sha name"), **timing(row)))
                 require(jobs)
                 attempts.append(dict(attempt, jobs=jobs))
+                if current["workflow_id"] == PRESENTATION:
+                    for job, row in zip(jobs, rows):
+                        job.update(pick(row, "steps created_at runner_id labels"))
             result.append(dict(current, attempts=attempts))
+        if revision == EXPECTED["head"]:
+            selected = [run for run in result if run["workflow_id"] == PRESENTATION]
+            require(len(selected) == 1)
+            verify_presentation(self, selected[0], checks)
+            require(all(r["run_attempt"] == 1 for r in result if r["workflow_id"] != PRESENTATION))
         return result
 
     def ci(self, revision):
@@ -590,7 +606,7 @@ class Reader:
                 dict(pick(x, "id node_id context state created_at"), creator=integer(x["creator"]["id"]))
                 for x in statuses
             ],
-            "runs": self.actions(revision),
+            "runs": self.actions(revision, checks),
         }
 
     def boundary(self, stage):
@@ -722,7 +738,19 @@ WORKFLOWS = {
 }
 
 
-def run_identity(row, revision, target):
+PRESENTATION = 443785139
+PRESENTATION_RUN = 52794221021
+MERGE = "d41a225a4c6709398e1cd1cf0a8ff96930c39c7f"
+WORKFLOW_BLOB = "8ce1caf8e36afd99842b8caf85e82afdd0ef94dc"
+CHECKOUT_ACTION = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+STEP_QUERY = """query($id:ID!,$cursor:String){
+ node(id:$id){... on CheckRun{id databaseId name status conclusion
+ checkSuite{databaseId app{databaseId} commit{oid} workflowRun{databaseId runAttempt workflow{databaseId} file{path}}}
+ steps(first:5,after:$cursor){totalCount pageInfo{hasNextPage endCursor}
+ nodes{externalId number name status conclusion startedAt completedAt}}}}}"""
+
+
+def run_identity(row, revision, target, *, parent=None):
     for k in ("id", "workflow_id", "check_suite_id", "run_attempt"):
         integer(row[k])
     require(row["head_sha"] == revision and row["event"] == "pull_request")
@@ -733,12 +761,288 @@ def run_identity(row, revision, target):
         require(pr[side]["sha"] == target[side] and integer(pr[side]["repo"]["id"]) == RID)
     for k in ("repository", "head_repository"):
         require(integer(row[k]["id"]) == RID)
-    if utc(row["created_at"]) > utc(row["run_started_at"]):
+    created, started = utc(row["created_at"]), utc(row["run_started_at"])
+    if parent is None and created > started:
         raise Refusal(["ACTIONS_CHRONOLOGY"])
+    require(pr["head"]["ref"] == HEAD_BRANCH and pr["base"]["ref"] == "main")
+    integer(row["run_number"])
+    number = row["run_attempt"]
+    previous = f"{API}/actions/runs/{row['id']}/attempts/{number - 1}" if number > 1 else None
+    require(row["previous_attempt_url"] == previous)
+    end = utc(row["updated_at"])
+    require(created <= end and started <= end)
+    if parent is not None:
+        require(
+            all(
+                parent[k] == row[k]
+                for k in ("id", "workflow_id", "check_suite_id", "path", "event", "head_sha", "run_number")
+            )
+        )
+        require(utc(parent["created_at"]) <= min(created, started) and end <= utc(parent["updated_at"]))
     return dict(
-        pick(row, "id workflow_id path check_suite_id event run_attempt created_at run_started_at head_sha"),
+        pick(
+            row,
+            "id workflow_id path check_suite_id event run_number run_attempt created_at run_started_at updated_at head_sha previous_attempt_url",
+        ),
         **outcome(row),
     )
+
+
+def step_ids(job, check, run):
+    require(check["head_sha"] == job["head_sha"] == EXPECTED["head"])
+    require(integer(check["app"]["id"]) == 15368 and integer(check["check_suite"]["id"]) == run["check_suite_id"])
+    require(all(check[k] == job[k] for k in ("name", "started_at", "completed_at", "status", "conclusion")))
+    params = {"id": text(check["node_id"])}
+    steps = job["steps"]
+    require(type(steps) is list and len(steps) <= len(STEP_PROFILE[job["name"]][1]))
+    ids = []
+    seen = set()
+    while True:
+        node = single("graphql", STEP_QUERY, params)["data"]["node"]
+        require(
+            node["id"] == params["id"] and integer(node["databaseId"]) == job["id"] and node["name"] == job["name"]
+        )
+        require(node["status"] == job["status"].upper() and node["conclusion"] == job["conclusion"].upper())
+        suite = node["checkSuite"]
+        source = suite["workflowRun"]
+        require(
+            integer(suite["databaseId"]) == run["check_suite_id"] and integer(suite["app"]["databaseId"]) == 15368
+        )
+        require(suite["commit"]["oid"] == job["head_sha"] and integer(source["databaseId"]) == run["id"])
+        require(integer(source["runAttempt"]) == run["run_attempt"])
+        require(
+            integer(source["workflow"]["databaseId"]) == PRESENTATION and source["file"]["path"] == run["path"]
+        )
+        page = node["steps"]
+        batch = page["nodes"]
+        n = page["totalCount"]
+        require(
+            type(n) is int and n == len(steps) and type(batch) is list and len(batch) <= SIZE and (batch or n == 0)
+        )
+        for item in batch:
+            require(len(ids) < n)
+            step = steps[len(ids)]
+            require(integer(item["number"]) == integer(step["number"]) and item["name"] == step["name"])
+            require(item["startedAt"] == step["started_at"] and item["completedAt"] == step["completed_at"])
+            require(item["status"] == step["status"].upper() and item["conclusion"] == step["conclusion"].upper())
+            eid = text(item["externalId"])
+            require(re.fullmatch("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", eid) and eid not in ids)
+            ids.append(eid)
+        info = page["pageInfo"]
+        cur = info["endCursor"]
+        require(info["hasNextPage"] is (len(ids) < n) and (text(cur) not in seen if batch else cur is None))
+        if len(ids) == n:
+            return ids
+        seen.add(cur)
+        params["cursor"] = cur
+
+
+def validate_execution(job, attempt, previous, identifiers):
+    begin, end = utc(attempt["run_started_at"]), utc(attempt["updated_at"])
+    require(begin <= utc(job["created_at"]) <= end)
+    require(job["status"] == "completed" and type(job["runner_id"]) is int)
+    start, finish = utc(job["started_at"]), utc(job["completed_at"])
+    require(start <= finish <= end)
+    name = job["name"]
+    steps = job["steps"]
+    spec = STEP_PROFILE[name]
+    require(job["labels"] == [spec[0]])
+    if not steps:
+        require(job["conclusion"] == "cancelled" and job["runner_id"] == 0 and start >= begin)
+        return None
+    integer(job["runner_id"])
+    require(job["conclusion"] == "success")
+    require([(s["number"], s["name"]) for s in steps] == spec[1])
+    last = start
+    for step in steps:
+        require(step["status"] == "completed" and step["conclusion"] == "success")
+        require(last <= utc(step["started_at"]) <= utc(step["completed_at"]) <= finish)
+        last = utc(step["completed_at"])
+    fingerprint = digest(
+        pick(job, "name runner_id head_sha started_at completed_at status conclusion steps external_ids")
+    )
+    if start < begin:
+        require(finish <= begin and fingerprint in previous)
+        job["carried_from"] = previous[fingerprint]
+        return job["carried_from"]
+    require(utc(job["created_at"]) <= start and not identifiers.intersection(job["external_ids"]))
+    identifiers.update(job["external_ids"])
+    previous[fingerprint] = job["id"]
+    return None
+
+
+def verify_presentation(reader, run, checks):
+    require(run["id"] == PRESENTATION_RUN and run["run_attempt"] >= 2 and reader.before["merge"] == MERGE)
+    require(all(reader.before[k] == v for k, v in EXPECTED.items()) and run["head_sha"] == EXPECTED["head"])
+    source = single(f"contents/{run['path']}?ref={MERGE}")
+    require(source["type"] == "file" and source["path"] == run["path"] and source["sha"] == WORKFLOW_BLOB)
+    expected = {name for name, (_, wf) in profile["CHECKS"].items() if wf == PRESENTATION}
+    by_id = index(checks)
+    previous = {}
+    identifiers = set()
+    job_ids = set()
+    for attempt in run["attempts"]:
+        jobs = attempt["jobs"]
+        require(len(jobs) == len(expected) and {j["name"] for j in jobs} == expected)
+        require(attempt["status"] == "completed")
+        require((attempt["conclusion"] == "success") == all(j["conclusion"] == "success" for j in jobs))
+        summary = dict(
+            pick(attempt, "run_attempt created_at run_started_at updated_at conclusion"),
+            jobs=[],
+            run_created_at=run["created_at"],
+        )
+        summary["registration_after_start"] = utc(attempt["created_at"]) > utc(attempt["run_started_at"])
+        reader.presentation.append(summary)
+        for job in jobs:
+            key = integer(job["id"])
+            require(key not in job_ids)
+            job_ids.add(key)
+            job["external_ids"] = step_ids(job, by_id[key], run)
+            origin = validate_execution(job, attempt, previous, identifiers)
+            summary["jobs"].append(
+                dict(
+                    pick(job, "id name started_at completed_at conclusion"),
+                    carried_from=origin,
+                    step_count=len(job["steps"]),
+                )
+            )
+    require(job_ids == {c["id"] for c in checks if c["check_suite"]["id"] == run["check_suite_id"]})
+    jobs = run["attempts"][-1]["jobs"]
+    for mode, subset in (("all", job_ids), ("latest", {j["id"] for j in jobs})):
+        rows = reader.rest(f"actions/runs/{run['id']}/jobs", "jobs", filter=mode)
+        linked = index(rows)
+        require(set(linked) == subset)
+        for a in run["attempts"]:
+            for job in a["jobs"]:
+                if job["id"] in subset:
+                    other = linked[job["id"]]
+                    require(digest(pick(other, JOB_FIELDS)) == digest(pick(job, JOB_FIELDS)))
+    if any("carried_from" in job for job in jobs):
+        raise Refusal(["CARRIED_JOB"])
+    require(run["conclusion"] == "success" and all(j["conclusion"] == "success" for j in jobs))
+    for job in jobs:
+        try:
+            with checkout_stream(job["id"]) as lines:
+                job["checkout"] = checkout_proof(lines, job)
+        except (Diagnostic, *READ_ERRORS) as exc:
+            raise Refusal(["CHECKOUT_UNVERIFIED"]) from exc
+
+
+JOB_FIELDS = "id name head_sha run_id run_attempt runner_id labels status conclusion created_at started_at completed_at steps"
+
+SETUP = [(1, "Set up job"), (2, "Checkout repository")]
+JAVA = "Set up JDK 21 (Temurin)"
+GRADLE = "Set up Gradle 8.13"
+POST = ["Post " + GRADLE, "Post " + JAVA, "Post Checkout repository", "Complete job"]
+STEP_PROFILE = {
+    "L3 — DAG Gate & KMP JVM Tests (without --configure-on-demand)": (
+        "ubuntu-latest",
+        SETUP
+        + [
+            (3, "Gate 1 — Static DAG & L3 -> L1 boundary check"),
+            (4, JAVA),
+            (5, GRADLE),
+            (6, "Run L3 presentation-core + L1 domain-core + L2 storage JVM tests"),
+        ]
+        + list(enumerate(POST, 10)),
+    ),
+    "L3 — macOS iOS Simulator Arm64 & SKIE Compile Check": (
+        "macos-15",
+        SETUP
+        + [(3, JAVA), (4, GRADLE), (5, "Compile presentation-core for iosSimulatorArm64 with SKIE")]
+        + list(enumerate(POST, 8)),
+    ),
+}
+
+
+@contextmanager
+def checkout_stream(job_id):
+    # Only the trusted checkout prefix reaches the parser. Never emit or persist job output.
+    args = [
+        GH,
+        "api",
+        "--hostname",
+        "github.com",
+        "--method",
+        "GET",
+        "--include",
+        "--allow-escape-sequences",
+        f"repos/{REPO}/actions/jobs/{integer(job_id)}/logs",
+    ]
+    with subprocess.Popen(
+        args, cwd="/", env=gh_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ) as proc:
+        timer = Timer(30, proc.kill)
+        timer.start()
+        try:
+            require(re.fullmatch(rb"HTTP/[0-9.]+ 200(?: OK)?\r?\n", proc.stdout.readline(128)))
+            plain = False
+            for _ in range(100):
+                header = proc.stdout.readline(16384)
+                require(header.endswith(b"\n"))
+                if header in (b"\r\n", b"\n"):
+                    break
+                if header.lower().startswith(b"content-type:"):
+                    require(not plain and header.lower().split(b";")[0].strip() == b"content-type: text/plain")
+                    plain = True
+            else:
+                raise Diagnostic()
+            require(plain)
+            yield proc.stdout
+            require(timer.is_alive() and proc.poll() in (None, 0))
+        finally:
+            timer.cancel()
+            timer.join()
+            if proc.poll() is None:
+                proc.kill()
+
+
+def precise_time(value):
+    # Runner timestamps can have seven fractional digits. Compare without rounding.
+    match = re.fullmatch(r"(.{19})(?:\.(\d{1,7}))?Z", value)
+    require(match)
+    return utc(match[1] + "Z"), int((match[2] or "").ljust(7, "0"))
+
+
+def checkout_proof(stream, job):
+    step = job["steps"][1]
+    require(step["number"] == 2 and step["name"] == "Checkout repository")
+    start, end = precise_time(step["started_at"]), precise_time(step["completed_at"])
+    last = precise_time(job["started_at"])
+    action = f"Download action repository 'actions/checkout@v7' (SHA:{CHECKOUT_ACTION})"
+    name = "Complete job name: " + job["name"]
+    stage = 0
+    git = r"\[command\](?:/[a-zA-Z0-9._-]+)+/git "
+    for _ in range(512):
+        line = stream.readline(16384)
+        require(line.endswith(b"\n"))
+        stamp, sep, raw = line.removeprefix(b"\xef\xbb\xbf").rstrip(b"\r\n").partition(b" ")
+        require(sep)
+        timestamp = stamp.decode("ascii")
+        tick = precise_time(timestamp)
+        require(last <= tick <= end)
+        last = tick
+        if stage == 5:
+            require(raw == MERGE.encode())
+            return dict(
+                pick(job, "id run_id run_attempt"), merge=MERGE, time=timestamp, step=job["external_ids"][1]
+            )
+        if raw.startswith(b"##[group]Run "):
+            require(stage == 2 and tick >= start and raw == b"##[group]Run actions/checkout@v7")
+            stage = 3
+        elif raw.startswith(b"Download action repository 'actions/checkout"):
+            require(stage == 0 and raw == action.encode())
+            stage = 1
+        elif raw.startswith(b"Complete job name:"):
+            require(stage == 1 and raw == name.encode())
+            stage = 2
+        elif re.fullmatch(git.encode() + rb"checkout --progress --force refs/remotes/pull/357/merge", raw):
+            require(stage == 3)
+            stage = 4
+        elif re.fullmatch(git.encode() + rb"log -1 --format=%H", raw):
+            require(stage == 4)
+            stage = 5
+    raise Diagnostic()
 
 
 def verify_ci(snapshot):
@@ -821,7 +1125,9 @@ def observe(args):
     result.update(started=now(), stage="read", qa="UNVERIFIED", ci="UNVERIFIED")
     result.update(ref_checks=[], expected=EXPECTED, qa_refresh_required=True)
     try:
-        first = Reader(result["ref_checks"]).sweep()
+        reader = Reader(result["ref_checks"])
+        result["presentation"] = reader.presentation
+        first = reader.sweep()
         second = Reader(result["ref_checks"]).sweep()
         result["stage"] = "stability"
         require(digest(first) == digest(second))
@@ -833,11 +1139,20 @@ def observe(args):
         reject(any(r["state"] in ("CHANGES_REQUESTED", "PENDING") for r in review["reviews"]))
         require(not first["signal"]["has_any_findings"] or review["threads"])
         reject(gate != "success")
+        # History remains visible, but only the proven current Presentation execution contributes.
+        historical = {
+            job["id"]
+            for run in first["head"]["runs"]
+            if run["workflow_id"] == PRESENTATION
+            for attempt in run["attempts"][:-1]
+            for job in attempt["jobs"]
+        }
         reject(
             any(
                 x["conclusion"] != "success"
                 for section in ("runs", "checks", "suites")
                 for x in first["head"][section]
+                if section != "checks" or x["id"] not in historical
             )
         )
     except Refusal as exc:

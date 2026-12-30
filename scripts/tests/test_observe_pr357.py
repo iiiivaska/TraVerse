@@ -5,6 +5,7 @@ import json
 import runpy
 import unittest
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -234,6 +235,166 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(d["stage"], "observed")
         self.assertEqual(d["result"], "UNVERIFIED")
         self.assertTrue(d["qa_refresh_required"])
+
+
+class PresentationTests(unittest.TestCase):
+    def setUp(self):
+        self.target = {**m["EXPECTED"], "merge": m["MERGE"]}
+        self.run = {
+            "id": m["PRESENTATION_RUN"],
+            "event": "pull_request",
+            "path": ".github/workflows/presentation-core-ci.yml",
+            "workflow_id": m["PRESENTATION"],
+            "check_suite_id": 11,
+            "run_number": 17,
+            "run_attempt": 2,
+            "created_at": self.time(0),
+            "run_started_at": self.time(20),
+            "updated_at": self.time(59),
+            "previous_attempt_url": f"{m['API']}/actions/runs/{m['PRESENTATION_RUN']}/attempts/1",
+            "head_sha": self.target["head"],
+            "repository": {"id": m["RID"]},
+            "head_repository": {"id": m["RID"]},
+            "pull_requests": [
+                {
+                    "number": 357,
+                    **{
+                        k: {"sha": self.target[k], "ref": ref, "repo": {"id": m["RID"]}}
+                        for k, ref in (("head", m["HEAD_BRANCH"]), ("base", "main"))
+                    },
+                }
+            ],
+            "status": "completed",
+            "conclusion": "success",
+        }
+        self.attempt = dict(self.run, created_at=self.time(22))
+        self.job = self.fresh(1, 1)
+        self.new = self.fresh(2, 25)
+
+    @staticmethod
+    def time(s):
+        return f"2026-01-01T00:00:{s:02d}Z"
+
+    def fresh(self, n, start):
+        name = next(iter(m["STEP_PROFILE"]))
+        label, template = m["STEP_PROFILE"][name]
+        steps = [
+            {
+                "number": number,
+                "name": title,
+                "status": "completed",
+                "conclusion": "success",
+                "started_at": self.time(start + i),
+                "completed_at": self.time(start + i + 1),
+            }
+            for i, (number, title) in enumerate(template)
+        ]
+        return {
+            "id": n,
+            "run_id": self.run["id"],
+            "run_attempt": n,
+            "name": name,
+            "runner_id": 5,
+            "labels": [label],
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": self.target["head"],
+            "created_at": self.time(start),
+            "started_at": self.time(start),
+            "completed_at": self.time(start + len(steps)),
+            "steps": steps,
+            "external_ids": [f"00000000-0000-0000-0000-{n * 100 + i:012d}" for i in range(len(steps))],
+        }
+
+    def test_registration_clock_does_not_replace_start_or_lineage(self):
+        read = m["run_identity"]
+        current = read(self.run, self.target["head"], self.target)
+        linked = read(self.attempt, self.target["head"], self.target, parent=current)
+        for k in ("created_at", "run_started_at", "updated_at"):
+            self.assertEqual(linked[k], self.attempt[k])
+        for bad in (
+            {"previous_attempt_url": None},
+            {"run_number": 18},
+            {"check_suite_id": False},
+            {"head_repository": {"id": 1}},
+            {"run_started_at": self.time(59), "updated_at": self.time(58)},
+        ):
+            with self.assertRaises(D):
+                read(dict(self.attempt, **bad), self.target["head"], self.target, parent=current)
+
+    def test_inheritance_requires_exact_old_execution(self):
+        check = m["validate_execution"]
+        history, seen = {}, set()
+        first = dict(self.run, run_attempt=1, run_started_at=self.time(0), updated_at=self.time(19))
+        self.assertIsNone(check(self.job, first, history, seen))
+        carry = dict(self.job, id=3, run_attempt=2, created_at=self.time(23))
+        self.assertEqual(check(carry, self.attempt, history, seen), 1)
+        self.assertEqual(carry["carried_from"], 1)
+        for bad in (
+            dict(carry, runner_id=7),
+            dict(carry, external_ids=self.new["external_ids"]),
+            dict(self.new, external_ids=self.job["external_ids"]),
+            dict(self.new, started_at=self.time(19)),
+            dict(self.new, completed_at=self.time(30)),
+            dict(self.new, steps=self.new["steps"][:-1]),
+        ):
+            with self.assertRaises(D):
+                check(bad, self.attempt, history, seen)
+        self.assertIsNone(check(self.new, self.attempt, history, seen))
+
+    def test_checkout_is_bound_to_step_merge_action_and_command(self):
+        step = self.new["steps"][1]
+        lines = [
+            f"Download action repository 'actions/checkout@v7' (SHA:{m['CHECKOUT_ACTION']})",
+            "Complete job name: " + self.new["name"],
+            "##[group]Run actions/checkout@v7",
+            "[command]/usr/bin/git checkout --progress --force refs/remotes/pull/357/merge",
+            "[command]/usr/bin/git log -1 --format=%H",
+            m["MERGE"],
+        ]
+
+        def parse(items, stamp=step["completed_at"]):
+            raw = "".join(
+                (step["started_at"] if i < 5 else stamp) + " " + line + "\n" for i, line in enumerate(items)
+            )
+            return m["checkout_proof"](BytesIO(raw.encode()), self.new)
+
+        self.assertEqual(parse(lines)["step"], self.new["external_ids"][1])
+        for i in range(len(lines)):
+            with self.assertRaises(D):
+                parse(lines[:i] + ["untrusted"] + lines[i + 1 :])
+        for items in (
+            lines[-1:],
+            lines[:-1] + [self.target["head"]],
+            ["##[group]Run arbitrary"] + lines,
+            lines[:3] + ["##[group]Run tests"] + lines[3:],
+        ):
+            with self.assertRaises(D):
+                parse(items)
+        with self.assertRaises(D):
+            parse(lines, step["completed_at"].replace("Z", ".0000001Z"))
+
+    def test_log_request_is_job_specific_and_never_uses_terminal_output(self):
+        for header, valid in (
+            (b"HTTP/2.0 200 OK\r\nContent-Type: text/plain\r\n\r\n", True),
+            (b"HTTP/2.0 403\r\nContent-Type: text/plain\r\n\r\n", False),
+            (b"HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n", False),
+        ):
+            with patch("subprocess.Popen") as popen:
+                proc = popen.return_value.__enter__.return_value
+                proc.stdout = BytesIO(header + b"X")
+                proc.poll.return_value = 0
+                if valid:
+                    with m["checkout_stream"](17) as stream:
+                        self.assertEqual(stream.read(), b"X")
+                else:
+                    with self.assertRaises(D), m["checkout_stream"](17):
+                        self.fail("unexpected log stream")
+                args = popen.call_args.args[0]
+                self.assertEqual(args[-1], "repos/iiiivaska/TraVerse/actions/jobs/17/logs")
+                self.assertEqual(args[args.index("--method") + 1], "GET")
+                self.assertEqual(popen.call_args.kwargs["stdout"], G["subprocess"].PIPE)
+                self.assertNotIn("GH_TOKEN", popen.call_args.kwargs["env"])
 
 
 class ReaderTests(unittest.TestCase):
