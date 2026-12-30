@@ -1,6 +1,8 @@
 package com.traverse.app.di
 
 import com.traverse.adapters.nativebridge.BicycleArchive
+import com.traverse.adapters.nativebridge.IndexedGraphState
+import com.traverse.adapters.nativebridge.indexedGraphState
 import com.traverse.adapters.nativebridge.RegionPackDemProvider
 import com.traverse.domain.entitlements.QuestAccessDecision
 import com.traverse.domain.model.GeoCoordinate
@@ -33,6 +35,8 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -51,18 +55,32 @@ internal class AtlasGuidanceGraph(
     private val binding: PhoneRoutingBinding,
     private val archive: BicycleArchive,
     private val mounted: () -> Boolean,
-    private val indexedStillCurrent: (BicycleArchive, Long) -> Boolean,
+    private val probe: (BicycleArchive, Long) -> IndexedGraphState,
+    private val awaitOpen: suspend () -> Boolean,
     checkedPort: RoutingEnginePort,
 ) {
-    fun graphCurrent(): Boolean = binding.archive == archive.path && binding.epoch == archive.epoch &&
-        mounted() && indexedStillCurrent(archive, binding.actorGeneration)
+    fun state(): IndexedGraphState =
+        if (binding.archive != archive.path || binding.epoch != archive.epoch || !mounted()) IndexedGraphState.CHANGED
+        else probe(archive, binding.actorGeneration)
+
+    suspend fun awaitCurrent(): Boolean {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            when (state()) {
+                IndexedGraphState.CURRENT -> return true
+                IndexedGraphState.CHANGED -> return false
+                // isOpen suspends on the same actor mutex. Only the next probe may authorize a result.
+                IndexedGraphState.BUSY -> if (!withContext(Dispatchers.IO) { awaitOpen() }) return false
+            }
+        }
+    }
 
     val graph = PhoneRoutingGraph(binding) { expected, compute ->
-        if (expected != binding || !graphCurrent()) PhoneGraphUse.Unknown
+        if (expected != binding || !awaitCurrent()) PhoneGraphUse.Unknown
         else {
             val calculated = withContext(Dispatchers.IO) { compute(checkedPort) }
             // The archive can be replaced while the checked solve returns to the owner.
-            if (graphCurrent()) PhoneGraphUse.Completed(binding, calculated) else PhoneGraphUse.Unknown
+            if (awaitCurrent()) PhoneGraphUse.Completed(binding, calculated) else PhoneGraphUse.Unknown
         }
     }
 }
@@ -219,7 +237,8 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                             !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
                                 graph.regionPackDirectory == dir && graphFiles(dir) == before.files
                         },
-                        indexedStillCurrent = graph.routingAdapter::indexedStillCurrent,
+                        probe = graph.routingAdapter::indexedGraphState,
+                        awaitOpen = graph.routingAdapter::isOpen,
                         checkedPort = checkedPort,
                     )
                     AtlasPlan(
@@ -235,7 +254,8 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                                     ), candidate.waypoints,
                                 ),
                                 phoneGraph.graph,
-                                phoneGraph::graphCurrent,
+                                phoneGraph::state,
+                                phoneGraph::awaitCurrent,
                             )
                         },
                     )

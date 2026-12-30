@@ -157,8 +157,13 @@ class NativeRoutingAdapter(
         valid
     }
 
-    fun indexedStillCurrent(archive: BicycleArchive, revision: Long): Boolean {
-        if (!mutex.tryLock()) return false
+    fun indexedStillCurrent(archive: BicycleArchive, revision: Long): Boolean =
+        tryIndexedCheck(archive, revision) == true
+
+    // A missed tryLock carries no evidence about the files. Admission still requires a positive check.
+    internal fun tryIndexedCheck(archive: BicycleArchive, revision: Long): Boolean? {
+        if (graphRevision != revision) return false
+        if (!mutex.tryLock()) return null
         return try {
             graphRevision == revision && actorHandle > 0 && bridge.validateIndexed(actorHandle, archive, false)
         } finally {

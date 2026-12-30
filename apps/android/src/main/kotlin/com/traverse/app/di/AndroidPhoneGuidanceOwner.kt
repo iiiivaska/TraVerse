@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import com.traverse.adapters.nativebridge.IndexedGraphState
 import com.traverse.app.ui.io.RideVoiceAnnouncing
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.UuidV7
@@ -34,8 +35,11 @@ import kotlinx.coroutines.launch
 internal class AndroidVerifiedGuidanceRoute(
     val selection: PhoneGuidanceRoute,
     val graph: PhoneRoutingGraph,
-    val stillCurrent: () -> Boolean,
-)
+    val state: () -> IndexedGraphState,
+    val awaitCurrent: suspend () -> Boolean,
+) {
+    fun stillCurrent(): Boolean = state() == IndexedGraphState.CURRENT
+}
 
 internal data class AndroidGuidanceHud(val rideId: UuidV7, val guidance: PhoneGuidanceHud?) {
     override fun toString(): String = "AndroidGuidanceHud(status=${guidance?.status})"
@@ -97,8 +101,10 @@ internal class AndroidPhoneGuidanceOwner(
     ) {
         var session: PhoneGuidanceRide? = null
         var cancelled = false
+        var pendingHud: PhoneGuidanceHud? = null
     }
 
+    private val rechecks = Channel<ManagedRide>(Channel.CONFLATED)
     private val inputs = Channel<PhoneGuidanceInput>(Channel.UNLIMITED)
     private val display = MutableStateFlow<AndroidGuidanceHud?>(null)
     private val systemDisplay = MutableStateFlow<AndroidRideGuidanceSummary?>(null)
@@ -126,9 +132,17 @@ internal class AndroidPhoneGuidanceOwner(
             val effects = bindEffects(object : PhoneGuidanceOutput {
                 override fun updateHud(state: PhoneGuidanceHud) {
                     val ride = held ?: return
-                    if (state.route != null && currentGraph() == null) {
-                        withdrawRoute(ride)
-                        return
+                    ride.pendingHud = null
+                    if (state.route != null) {
+                        when (availability(ride)) {
+                            IndexedGraphState.CHANGED -> return withdrawRoute(ride)
+                            IndexedGraphState.BUSY -> {
+                                ride.pendingHud = state
+                                revokeOutput()
+                                return
+                            }
+                            IndexedGraphState.CURRENT -> Unit
+                        }
                     }
                     if (display.value?.guidance?.version !== state.version) versionSinceMs = clock()
                     if (systemDisplay.value?.key?.version !== state.version || state.status != GuidanceStatus.GUIDING) {
@@ -157,11 +171,31 @@ internal class AndroidPhoneGuidanceOwner(
                     }
                 }
                 override fun showCue(id: GuidanceCueId, text: String) {
-                    if (currentGraph() == null) held?.let(::withdrawRoute)
+                    val ride = held ?: return
+                    when (availability(ride)) {
+                        IndexedGraphState.BUSY -> revokeOutput()
+                        IndexedGraphState.CHANGED -> withdrawRoute(ride)
+                        IndexedGraphState.CURRENT -> Unit
+                    }
                 }
                 override fun pulse(id: GuidanceCueId) = Unit
             })
             revokeEffects = effects.output::invalidateCues
+            val recheck = launch {
+                for (ride in rechecks) {
+                    if (held !== ride) continue
+                    val proof = ride.proof
+                    val session = ride.session ?: continue
+                    val current = proof.awaitCurrent()
+                    if (held !== ride || ride.session !== session || ride.proof !== proof) continue
+                    if (!current) {
+                        withdrawRoute(ride)
+                    } else {
+                        ride.pendingHud?.let(effects.output::updateHud)
+                        inputs.trySend(PhoneGuidanceInput.Refresh)
+                    }
+                }
+            }
             val lifecycle = launch {
                 combine(rides, privacyStates) { _, _ -> Unit }.collect { synchronize() }
             }
@@ -175,8 +209,9 @@ internal class AndroidPhoneGuidanceOwner(
                 }
             }
             try {
-                PhoneGuidanceAdapter(clock, ::currentGraph, effects.output, effects.speech).run(inputs)
+                PhoneGuidanceAdapter(clock, ::retainedGraph, effects.output, effects.speech).run(inputs)
             } finally {
+                recheck.cancel()
                 lifecycle.cancel()
                 refresh.cancel()
                 effects.close()
@@ -227,6 +262,7 @@ internal class AndroidPhoneGuidanceOwner(
             return false
         }
         revokeOutput()
+        ride.pendingHud = null
         ride.proof = proof
         ride.privacyEpoch = policyEpoch
         ride.cancelled = false
@@ -240,7 +276,7 @@ internal class AndroidPhoneGuidanceOwner(
     fun acceptFix(rideId: UuidV7, point: TrackPoint, elapsedMs: Long) {
         synchronize()
         val ride = held?.takeIf { it.id == rideId && it.session != null } ?: return
-        if (currentGraph() == null || elapsedMs < versionSinceMs) return
+        if (availability(ride) != IndexedGraphState.CURRENT || elapsedMs < versionSinceMs) return
         val version = display.value?.takeIf { it.rideId == ride.id }?.guidance?.version ?: return
         inputs.trySend(PhoneGuidanceInput.Fix(version, point, elapsedMs))
     }
@@ -255,7 +291,8 @@ internal class AndroidPhoneGuidanceOwner(
         val ride = held?.takeIf { it.session != null } ?: return null
         val published = display.value?.takeIf { it.rideId == ride.id }?.guidance ?: return null
         val version = published.version?.takeIf { published.status == GuidanceStatus.GUIDING } ?: return null
-        val binding = currentGraph()?.binding ?: return null
+        if (availability(ride) != IndexedGraphState.CURRENT) return null
+        val binding = ride.proof.graph.binding
         return AndroidGuidanceSummaryKey(ride.id, version, binding.actorGeneration, policyEpoch)
     }
 
@@ -290,12 +327,13 @@ internal class AndroidPhoneGuidanceOwner(
             val session = PhoneGuidanceRide()
             ride.session = session
             inputs.trySend(PhoneGuidanceInput.Start(session, ride.proof.selection))
-        } else if (currentGraph() == null) {
+        } else if (availability(ride) == IndexedGraphState.CHANGED) {
             withdrawRoute(ride)
         }
     }
 
     private fun withdrawRoute(ride: ManagedRide) {
+        ride.pendingHud = null
         revokeOutput()
         // Keep ownership until the recording ends, otherwise the HUD can fall back to the legacy route.
         if (display.value?.guidance?.route != null) display.value = AndroidGuidanceHud(ride.id, null)
@@ -305,18 +343,27 @@ internal class AndroidPhoneGuidanceOwner(
     private fun stop(ride: ManagedRide) {
         val session = ride.session ?: return
         ride.session = null
+        ride.pendingHud = null
         revokeOutput()
         display.value = AndroidGuidanceHud(ride.id, null)
         inputs.trySend(PhoneGuidanceInput.Stop(session))
     }
 
-    private fun currentGraph(): PhoneRoutingGraph? {
+    // A busy mutex preserves the existing session only. Fixes, cues and new routes require CURRENT.
+    private fun retainedGraph(): PhoneRoutingGraph? {
         val ride = held ?: return null
+        return ride.proof.graph.takeUnless { availability(ride) == IndexedGraphState.CHANGED }
+    }
+
+    private fun availability(ride: ManagedRide): IndexedGraphState {
         val state = rides.value
-        return ride.proof.graph.takeIf {
-            !closed.get() && state.activeRideId == ride.id && state.phase == RideRecordingPhase.RECORDING &&
-                !state.isAutoPaused && !ride.cancelled && privacyStates.value.zones == policy.zones &&
-                policyReady(privacyStates.value) && ride.privacyEpoch == policyEpoch && ride.proof.stillCurrent()
+        val privacy = privacyStates.value
+        if (closed.get() || held !== ride || state.activeRideId != ride.id ||
+            state.phase != RideRecordingPhase.RECORDING || state.isAutoPaused || ride.cancelled ||
+            privacy.zones != policy.zones || !policyReady(privacy) || ride.privacyEpoch != policyEpoch
+        ) return IndexedGraphState.CHANGED
+        return ride.proof.state().also {
+            if (it == IndexedGraphState.BUSY) rechecks.trySend(ride)
         }
     }
 
