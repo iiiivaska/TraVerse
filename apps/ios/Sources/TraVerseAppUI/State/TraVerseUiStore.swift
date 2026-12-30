@@ -4576,6 +4576,9 @@ public final class TraVerseUiStore: ObservableObject {
 
     private func applySelectedGarageBike(_ item: PersistedBikeWithMileage) {
         let previousProfile = bikeGarage.valhallaProfile
+        if bikeGarage.selectedBikeId != item.id {
+            bikeGarage.focusedMaintenanceComponent = nil
+        }
         bikeGarage.selectedBikeId = item.id
         bikeGarage.bikeName = item.bike.name
         bikeGarage.valhallaProfile = item.bike.valhallaProfile

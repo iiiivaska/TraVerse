@@ -50,5 +50,6 @@ final class TraVerseRootViewStackSafetyTests: XCTestCase {
         XCTAssertLessThanOrEqual(MemoryLayout<GarageMaintenanceHistorySheetView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<GarageHistoryNoteEditSheetView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<HealthKitVisualExportConsentSheet>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<StudioBike3DTurntableView>.size, 256)
     }
 }

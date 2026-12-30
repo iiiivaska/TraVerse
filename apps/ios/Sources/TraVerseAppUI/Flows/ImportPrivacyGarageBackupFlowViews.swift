@@ -1377,11 +1377,21 @@ public struct GarageBikeDetailView: View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let currentIsDefault = store.bikeGarage.bikes.first(where: { $0.id == store.bikeGarage.selectedBikeId })?.bike.isDefault ?? true
-        let chainSeverity = ProceduralBike3DModel.wearSeverity(Float(store.bikeGarage.chainWearFraction))
-        let padsSeverity = ProceduralBike3DModel.wearSeverity(Float(store.bikeGarage.padsWearFraction))
+        let chainSeverity = GarageWearHighlightPolicy.toResourceStatus(store.bikeGarage.chainWearFraction)
+        let padsSeverity = GarageWearHighlightPolicy.toResourceStatus(store.bikeGarage.padsWearFraction)
+        let wearInputs = StudioBikeWearInput.build(
+            from: store.bikeGarage.componentStatuses,
+            fallbackChainWearFraction: store.bikeGarage.chainWearFraction,
+            fallbackPadsWearFraction: store.bikeGarage.padsWearFraction,
+            fallbackChainRemainingKm: store.bikeGarage.chainRemainingKm,
+            fallbackPadsRemainingKm: store.bikeGarage.padsRemainingKm
+        )
 
         ScrollViewReader { scrollProxy in
-            TraVerseScrollableColumn(bottomInsetExtra: theme.metrics.touchHudPrimary + theme.metrics.spacing2xl) {
+            TraVerseScrollableColumn(
+                bottomInsetExtra: theme.metrics.touchHudPrimary + theme.metrics.spacing2xl,
+                showsTopSafeAreaShield: true
+            ) {
                 HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                     Text("Гараж")
                         .font(theme.typography.symbolFont(size: theme.typography.titleLarge.fontSize, weight: .bold))
@@ -1420,6 +1430,50 @@ public struct GarageBikeDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(theme.colors.surfaceCard, in: cardShape)
                 } else {
+                    if store.bikeGarage.bikes.count >= 2 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: theme.metrics.spacingSm) {
+                                ForEach(store.bikeGarage.bikes) { item in
+                                    let isSelected = item.id == store.bikeGarage.selectedBikeId
+                                    let chipShape = Capsule(style: .continuous)
+                                    Button {
+                                        TvHaptics.trigger(.selection)
+                                        store.selectGarageBike(id: item.id)
+                                    } label: {
+                                        Text(item.bike.name)
+                                            .tvTextStyle(theme.typography.captionMetric)
+                                            .fontWeight(isSelected ? .semibold : .medium)
+                                            .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, theme.metrics.spacingMd)
+                                            .frame(minHeight: theme.metrics.touchMin)
+                                            .background(
+                                                isSelected ? theme.colors.accentPrimarySoft : theme.colors.surfaceSunken,
+                                                in: chipShape
+                                            )
+                                            .overlay(
+                                                chipShape.strokeBorder(
+                                                    isSelected ? theme.colors.accentPrimary : theme.colors.borderSubtle,
+                                                    lineWidth: sizing.hairline
+                                                )
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(item.bike.name)
+                                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                                }
+                            }
+                        }
+                    }
+
+                    let debugInitialAngle: Double? = {
+                        #if DEBUG
+                        return store.bikeGarage.turntableInitialAngleDeg
+                        #else
+                        return nil
+                        #endif
+                    }()
+
                     TraVerseGarageBikeHeroCard(
                         bikeName: store.bikeGarage.bikeName,
                         profile: store.bikeGarage.valhallaProfile,
@@ -1428,39 +1482,32 @@ public struct GarageBikeDetailView: View {
                         isDefault: currentIsDefault,
                         chainWearFraction: store.bikeGarage.chainWearFraction,
                         padsWearFraction: store.bikeGarage.padsWearFraction,
+                        wearInputs: wearInputs,
+                        selectedAnchorKey: store.bikeGarage.focusedMaintenanceComponent?.anchorKey,
+                        initialAngleDeg: debugInitialAngle,
                         onEdit: { store.openEditBikeScreen() },
                         onSelectProfile: { profile in
                             _ = store.switchActiveBikeValhallaProfile(profile)
                         },
+                        onSelectedAnchorChanged: { nextAnchor in
+                            store.focusGarageMaintenanceComponent(nextAnchor?.maintenanceFocus)
+                        },
                         onFocusComponent: { component in
                             store.focusGarageMaintenanceComponent(component)
-                            withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: reduceMotion)) {
-                                scrollProxy.scrollTo(component == .chain ? "garage-wear-chain" : "garage-wear-pads", anchor: .center)
+                        },
+                        onQuickServicePin: { pin in
+                            withAnimation(TvMotion.resolved(TvMotion.maintenanceReset, reduceMotion: reduceMotion)) {
+                                if let scheduleId = pin.scheduleId {
+                                    store.recordComponentServiced(scheduleId: scheduleId)
+                                } else if pin.anchorKey == .chain {
+                                    store.resetChainLubrication()
+                                } else if pin.anchorKey == .brakePads {
+                                    store.resetBrakePads()
+                                }
                             }
                         }
                     )
-
-                    // Pager dots if >= 2 bikes
-                    if store.bikeGarage.bikes.count >= 2 {
-                        HStack(spacing: theme.metrics.spacingSm) {
-                            Spacer()
-                            ForEach(store.bikeGarage.bikes) { item in
-                                let isSelected = item.id == store.bikeGarage.selectedBikeId
-                                Button {
-                                    TvHaptics.trigger(.selection)
-                                    store.selectGarageBike(id: item.id)
-                                } label: {
-                                    Circle()
-                                        .fill(isSelected ? theme.colors.accentPrimary : theme.colors.borderControl)
-                                        .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(item.bike.name)
-                                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                            }
-                            Spacer()
-                        }
-                    }
+                    .id("garage-hero-stage")
 
                     // Section: Уход и износ (24pt top spacing, 100% -> 0% remaining bars, История when >= 1 entry, + Компонент, 5s Undo banner)
                     VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
@@ -1506,8 +1553,8 @@ public struct GarageBikeDetailView: View {
                         if !store.bikeGarage.componentStatuses.isEmpty {
                             VStack(spacing: 0) {
                                 ForEach(Array(store.bikeGarage.componentStatuses.enumerated()), id: \.element.id) { idx, status in
-                                    let rowFocused = (status.preset == .chain && store.bikeGarage.focusedMaintenanceComponent == .chain)
-                                        || (status.preset == .brakePads && store.bikeGarage.focusedMaintenanceComponent == .pads)
+                                    let mappedFocus = BikeMaintenanceFocus.fromPreset(status.preset)
+                                    let rowFocused = mappedFocus != nil && store.bikeGarage.focusedMaintenanceComponent == mappedFocus
                                     let rowAnchorId = status.preset == .chain
                                         ? "garage-wear-chain"
                                         : (status.preset == .brakePads ? "garage-wear-pads" : "garage-wear-\(status.id)")
@@ -1515,6 +1562,20 @@ public struct GarageBikeDetailView: View {
                                     GarageComponentRowView(
                                         status: status,
                                         isFocused: rowFocused,
+                                        onFocusRow: mappedFocus.map { targetFocus in
+                                            {
+                                                TvHaptics.trigger(.selection)
+                                                let nextFocus: BikeMaintenanceFocus? = (store.bikeGarage.focusedMaintenanceComponent == targetFocus)
+                                                    ? nil
+                                                    : targetFocus
+                                                store.focusGarageMaintenanceComponent(nextFocus)
+                                                if nextFocus != nil {
+                                                    withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: reduceMotion)) {
+                                                        scrollProxy.scrollTo("garage-hero-stage", anchor: .top)
+                                                    }
+                                                }
+                                            }
+                                        },
                                         onService: {
                                             withAnimation(TvMotion.resolved(TvMotion.maintenanceReset, reduceMotion: reduceMotion)) {
                                                 store.recordComponentServiced(scheduleId: status.schedule.id)
@@ -1639,6 +1700,16 @@ public struct GarageBikeDetailView: View {
             }
             .onAppear {
                 store.refreshSelectedBikeSmartGarage()
+                #if DEBUG
+                if store.bikeGarage.scrollToMaintenanceOnAppear {
+                    store.bikeGarage.scrollToMaintenanceOnAppear = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: reduceMotion)) {
+                            scrollProxy.scrollTo("garage-hero-stage", anchor: .top)
+                        }
+                    }
+                }
+                #endif
             }
         }
     }
@@ -1649,7 +1720,7 @@ public struct GarageBikeDetailView: View {
         title: String,
         subtitle: String,
         remainingPercent: Int,
-        severity: BikeWearSeverity,
+        severity: MaintenanceResourceStatus,
         actionTitle: String,
         isFocused: Bool,
         sizing: TraVerseUiLayoutMetrics,
@@ -1659,12 +1730,12 @@ public struct GarageBikeDetailView: View {
         let isOverdue = clampedPercent == 0 || severity == .overdue
         let wearColor: Color = {
             if isOverdue || clampedPercent <= 15 { return theme.colors.statusDanger }
-            if clampedPercent <= 35 || severity == .dueSoon { return theme.colors.statusWarn }
+            if clampedPercent <= 40 || severity == .dueSoon { return theme.colors.statusWarn }
             return theme.colors.statusOk
         }()
         let wearTint: Color = {
             if isOverdue || clampedPercent <= 15 { return theme.colors.statusDangerSoft }
-            if clampedPercent <= 35 || severity == .dueSoon { return theme.colors.statusWarnSoft }
+            if clampedPercent <= 40 || severity == .dueSoon { return theme.colors.statusWarnSoft }
             return theme.colors.statusOkSoft
         }()
         let remainingFraction = Double(clampedPercent) / 100.0
