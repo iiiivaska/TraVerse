@@ -660,8 +660,8 @@ void test_local_bicycle_index_binding() {
     std::ofstream(path) << "archive";
     const auto graph = sha("tiles");
     std::string bytes(160 + 32 + 48, 0);
+    bytes.replace(0, 8, "TVBA0001");
     auto* buf = reinterpret_cast<uint8_t*>(bytes.data());
-    std::memcpy(buf, "TVBA0001", 8);
     encode_le_u32(30903, buf + 8);
     encode_le_u32(1, buf + 12);
     encode_le_u32(1, buf + 16);
