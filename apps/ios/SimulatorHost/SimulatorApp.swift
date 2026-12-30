@@ -237,7 +237,7 @@ private struct SimulatorAtlas: View {
                 result.navigate(to: screen)
 
                 if let recovered = try? await walRecorder.recoverPendingRides(into: runtimeBridge).last {
-                    result.applyRecoveredWalRide(recovered)
+                    result.applyRecoveredWalRide(recovered, recordedBikeId: recovered.bikeId)
                 }
                 store = result
             } catch { failed = true }
@@ -458,7 +458,7 @@ private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, Rec
         }
         Task { @MainActor in
             storeRef?.notifyCompletedRideAvailable(rideId: recovered.rideId)
-            storeRef?.applyRecoveredWalRide(recovered)
+            storeRef?.applyRecoveredWalRide(recovered, recordedBikeId: recovered.bikeId)
         }
     }
 
@@ -482,6 +482,7 @@ private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, Rec
            ) {
             let updated = RecoveredWalRide(
                 rideId: finalized.rideId,
+                bikeId: finalized.bikeId,
                 fixes: finalized.fixes,
                 unlockedCells: restoredCells.sorted(),
                 startH3Res8: finalized.startH3Res8,
@@ -498,7 +499,7 @@ private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, Rec
                 lastFinalizedRide = updated
                 unlockedCells.formUnion(updated.unlockedCells)
             }
-            Task { @MainActor in storeRef?.applyRecoveredWalRide(updated) }
+            Task { @MainActor in storeRef?.applyRecoveredWalRide(updated, recordedBikeId: updated.bikeId) }
         } else if let imported, imported.integrityFlag == .trimmedMotorized,
                   let restoredCells = try? nativeCore.trackToCells(
                     imported.track.points,

@@ -172,6 +172,7 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible, CustomDebugSt
     public var debugDescription: String { "RecoveredWalRide(<redacted>)" }
 
     public let rideId: String
+    public let bikeId: String?
     public let fixes: [NativeTrackPoint]
     public let unlockedCells: [UInt64]
     public let startH3Res8: UInt64
@@ -187,6 +188,7 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible, CustomDebugSt
 
     public init(
         rideId: String,
+        bikeId: String? = nil,
         fixes: [NativeTrackPoint],
         unlockedCells: [UInt64],
         startH3Res8: UInt64,
@@ -201,6 +203,7 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible, CustomDebugSt
         classification: NativeTrackClassification? = nil
     ) {
         self.rideId = rideId
+        self.bikeId = bikeId
         self.fixes = fixes
         self.unlockedCells = unlockedCells
         self.startH3Res8 = startH3Res8
@@ -271,7 +274,30 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         walDirectoryURL.appendingPathComponent("\(Self.walPrefix)\(rideId).\(Self.walExtension)", isDirectory: false)
     }
 
-    public func openSession(rideId: String) throws {
+    private struct BikeSelection: Codable {
+        let rideId: String
+        let bikeId: String
+    }
+
+    private func selectionURL(for rideId: String) -> URL {
+        walFileURL(for: rideId).appendingPathExtension("bike")
+    }
+
+    private func recordedBikeId(for rideId: String) throws -> String? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: selectionURL(for: rideId))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+        let selection = try JSONDecoder().decode(BikeSelection.self, from: data)
+        guard selection.rideId == rideId, !selection.bikeId.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return selection.bikeId
+    }
+
+    public func openSession(rideId: String, bikeId: String? = nil) throws {
         try FileManager.default.createDirectory(at: walDirectoryURL, withIntermediateDirectories: true)
         // INVARIANT: ADR-003 §2.1 — CompleteUntilFirstUserAuthentication keeps 1Hz WAL writes working while iPhone is locked.
         try? FileManager.default.setAttributes(
@@ -289,6 +315,20 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
                 activeRideId = nil
             }
             let handle = try nativeCore.openWal(path: path)
+            do {
+                // Commit the selection before accepting a fix without changing the native WAL format.
+                if let bikeId, try recordedBikeId(for: rideId) == nil {
+                    let data = try JSONEncoder().encode(BikeSelection(rideId: rideId, bikeId: bikeId))
+                    var options: Data.WritingOptions = .atomic
+                    #if os(iOS)
+                    options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+                    #endif
+                    try data.write(to: selectionURL(for: rideId), options: options)
+                }
+            } catch {
+                try? nativeCore.closeWal(handle: handle)
+                throw error
+            }
             activeWalHandle = handle
             activeRideId = rideId
         }
@@ -364,6 +404,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             : classification.integrityFlag
         return RecoveredWalRide(
             rideId: rideId,
+            bikeId: try recordedBikeId(for: rideId),
             fixes: recovery.fixes,
             unlockedCells: unlocked,
             startH3Res8: startRes8,
@@ -380,8 +421,13 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
     }
 
     public func removeWalFile(rideId: String) {
-        let url = walFileURL(for: rideId)
-        try? FileManager.default.removeItem(at: url)
+        do {
+            try FileManager.default.removeItem(at: walFileURL(for: rideId))
+            try? FileManager.default.removeItem(at: selectionURL(for: rideId))
+        } catch {
+            // Keep the selection whenever the WAL can still be replayed.
+            return
+        }
     }
 
     public func finalizeActiveRide(
@@ -392,7 +438,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         closeActiveSession()
         let recovered = try recoverRide(rideId: rideId, confirmedDescent: confirmedDescent)
         if removeWalAfterRecovery {
-            try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+            removeWalFile(rideId: rideId)
         }
         return recovered
     }
@@ -406,19 +452,19 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         for rideId in pendingIds {
             if try await sink.hasPersistedRide(rideId: rideId) {
                 if removeWalAfterPersist {
-                    try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+                    removeWalFile(rideId: rideId)
                 }
                 continue
             }
             guard let recovered = try recoverRide(rideId: rideId) else {
                 if removeWalAfterPersist {
-                    try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+                    removeWalFile(rideId: rideId)
                 }
                 continue
             }
             try await sink.persistRecoveredRide(recovered)
             if removeWalAfterPersist {
-                try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+                removeWalFile(rideId: rideId)
             }
             recoveredRides.append(recovered)
         }
@@ -598,6 +644,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     private let bundle: Bundle
     private let filter: LiveLocationFixFilter
     public let walRecorder: LiveWalRideRecorder?
+    private let bikeIdForNewRide: @Sendable () -> String?
     private let onAcceptedFix: (@Sendable (NativeTrackPoint) -> Void)?
     private let onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)?
     private let onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)?
@@ -627,6 +674,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         bundle: Bundle = .main,
         filter: LiveLocationFixFilter = LiveLocationFixFilter(),
         walRecorder: LiveWalRideRecorder? = nil,
+        bikeIdForNewRide: @escaping @Sendable () -> String? = { nil },
         onAcceptedFix: (@Sendable (NativeTrackPoint) -> Void)? = nil,
         onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)? = nil,
         onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)? = nil,
@@ -639,6 +687,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         self.bundle = bundle
         self.filter = filter
         self.walRecorder = walRecorder
+        self.bikeIdForNewRide = bikeIdForNewRide
         self.onAcceptedFix = onAcceptedFix
         self.onRejectedFix = onRejectedFix
         self.onAuthorizationChange = onAuthorizationChange
@@ -828,8 +877,9 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
 
         if let walRecorder {
             do {
+                let bikeId = bikeIdForNewRide()
                 try walQueue.sync {
-                    try walRecorder.openSession(rideId: rideId)
+                    try walRecorder.openSession(rideId: rideId, bikeId: bikeId)
                 }
             } catch {
                 throw LiveCoreLocationError.walOpenFailed

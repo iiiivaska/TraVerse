@@ -1,6 +1,7 @@
 import Compression
 import CoreLocation
 import Foundation
+import SQLite3
 import TraVerseAppCore
 import XCTest
 @testable import TraVerseAppUI
@@ -261,6 +262,183 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
         } else {
             XCTFail("Valid moving point must be accepted")
         }
+    }
+
+    @MainActor
+    func testFinishFailuresPreserveSelectedBikeAcrossColdWalRecovery() async throws {
+        let core = try nativeBridge()
+        enum Finish { case normal, unreadableWal, rejectedInsert, legacy }
+        for scenario in [Finish.normal, .unreadableWal, .rejectedInsert, .legacy] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let db = root.appendingPathComponent("main.sqlite")
+            let directory = root.appendingPathComponent("wal")
+            let primary = PersistedBike(name: "Bike A")
+            let selected = PersistedBike(name: "Bike B", isDefault: false)
+            let expected = scenario == .legacy ? primary : selected
+            let other = scenario == .legacy ? selected : primary
+            let rider = TraVerseUuidV7Generator.generate()
+            let ride = TraVerseUuidV7Generator.generate()
+            let store = try SqliteAtlasMainStore(mainSqliteURL: db)
+            try store.saveBikeSync(primary)
+            try store.saveBikeSync(selected)
+            for bike in [primary, selected] {
+                try store.saveMaintenanceScheduleSync(PersistedMaintenanceSchedule(
+                    bikeId: bike.id, componentName: "\(bike.name) Chain", intervalMeters: 500_000,
+                    lastServicedAtMs: 1_760_000_000_000,
+                    lastServicedOdometerMeters: bike.id == selected.id ? -424_999 : -499_000
+                ))
+            }
+
+            func makeUi(_ bridge: TraVerseLiveRuntimeBridge) -> TraVerseUiStore {
+                let ui = TraVerseUiStore(
+                    initialRoute: .rideHudActiveSunlight, intentForwarder: bridge,
+                    atlasMap: .liveEmpty, activeRide: .liveEmpty
+                )
+                bridge.attach(store: ui)
+                ui.onSelectActiveGarageBike = { bridge.setSelectedBikeId($0) }
+                ui.onLoadSmartGarageForBike = { bridge.loadSmartGarageData(forBikeId: $0) }
+                ui.onStampMaintenanceAlertCycleTokens = { bridge.stampMaintenanceAlertCycleTokens($0) }
+                ui.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+                ui.selectGarageBike(id: primary.id)
+                return ui
+            }
+
+            func checkSummary(_ ui: TraVerseUiStore) throws {
+                XCTAssertEqual(ui.postRide.completedRideId, ride)
+                XCTAssertEqual(ui.bikeGarage.selectedBikeId, primary.id)
+                XCTAssertEqual(ui.postRide.selectedBikeId, expected.id)
+                let banner = try XCTUnwrap(ui.postRide.overdueMaintenanceMessage)
+                XCTAssertTrue(banner.contains("\(expected.name) Chain"))
+                XCTAssertFalse(banner.contains("\(other.name) Chain"))
+            }
+            var handle: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(db.path, &handle), SQLITE_OK)
+            let sql = try XCTUnwrap(handle)
+            defer { sqlite3_close(sql) }
+            XCTAssertEqual(sqlite3_exec(sql, """
+                CREATE TABLE commits (ride TEXT);
+                CREATE TRIGGER count_commits AFTER INSERT ON rides
+                BEGIN INSERT INTO commits VALUES (NEW.id); END;
+                """, nil, nil, nil), SQLITE_OK)
+
+            let wal = LiveWalRideRecorder(walDirectoryURL: directory, nativeCore: core)
+            let bridge = TraVerseLiveRuntimeBridge(persistence: store, riderID: rider, nativeCore: core, walRecorder: wal)
+            let ui = makeUi(bridge)
+            ui.selectGarageBike(id: selected.id)
+            let location = LiveCoreLocationAdapter(
+                manager: SpyLocationManager(), walRecorder: wal,
+                bikeIdForNewRide: { bridge.selectedBikeIdSnapshot() }
+            )
+            if scenario == .legacy {
+                try wal.openSession(rideId: ride)
+            } else {
+                try location.startBackgroundSession(rideId: ride)
+                XCTAssertTrue(bridge.startRide(title: nil))
+                ui.selectGarageBike(id: primary.id)
+            }
+            for i in 0...20 {
+                try wal.appendFix(NativeTrackPoint(
+                    timestampMs: 1_760_000_000_000 + Int64(i) * 1_000,
+                    lat: 55.7558, lon: 37.6173 + 0.0001 * Double(i), segment: 0
+                ))
+            }
+            let url = wal.walFileURL(for: ride)
+            switch scenario {
+            case .normal:
+                ui.activeRide.phase = .recording
+                XCTAssertEqual(bridge.finalizeActiveRideFromWal()?.rideId, ride)
+                for _ in 0..<50 where ui.postRide.completedRideId != ride { await Task.yield() }
+                try checkSummary(ui)
+            case .legacy:
+                wal.closeActiveSession()
+            case .unreadableWal:
+                let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions])
+                try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+                XCTAssertThrowsError(try Data(contentsOf: url))
+                XCTAssertNil(bridge.finalizeActiveRideFromWal())
+                try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+            case .rejectedInsert:
+                XCTAssertEqual(sqlite3_exec(sql, """
+                    CREATE TRIGGER reject_ride BEFORE INSERT ON rides
+                    BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;
+                    """, nil, nil, nil), SQLITE_OK)
+                XCTAssertNil(bridge.finalizeActiveRideFromWal())
+                XCTAssertEqual(sqlite3_exec(sql, "DROP TRIGGER reject_ride", nil, nil, nil), SQLITE_OK)
+            }
+            location.stopBackgroundSession()
+            if scenario != .normal {
+                XCTAssertTrue(try store.allRideSummariesSync().isEmpty)
+                XCTAssertEqual(wal.discoverPendingWalRideIDs(), [ride])
+            }
+            store.close()
+
+            for pass in 0...1 {
+                let fresh = try SqliteAtlasMainStore(mainSqliteURL: db)
+                defer { fresh.close() }
+                let recorder = LiveWalRideRecorder(walDirectoryURL: directory, nativeCore: core)
+                let cold = TraVerseLiveRuntimeBridge(persistence: fresh, riderID: rider, nativeCore: core, walRecorder: recorder)
+                try cold.loadPersistedState()
+                let recoveredUi = makeUi(cold)
+                // Model a second crash between commit and unlink in the INSERT failure case.
+                let remove = scenario != .rejectedInsert || pass == 1
+                let restored = try await recorder.recoverPendingRides(into: cold, removeWalAfterPersist: remove)
+                XCTAssertEqual(restored.map(\.rideId), pass == 0 && scenario != .normal ? [ride] : [])
+                if let recovered = restored.first {
+                    XCTAssertEqual(recovered.bikeId, scenario == .legacy ? nil : selected.id)
+                    cold.applyRecoveredRideSummary(recovered, to: recoveredUi)
+                    try checkSummary(recoveredUi)
+                }
+                let rows = try fresh.allRideSummariesSync()
+                XCTAssertEqual(rows.map(\.id), [ride])
+                let row = try XCTUnwrap(rows.first)
+                XCTAssertEqual(row.bikeId, expected.id, "\(scenario), pass \(pass)")
+                XCTAssertGreaterThan(row.distanceMeters, 0)
+                let bikes = try fresh.listBikesWithMileageSync()
+                XCTAssertEqual(bikes.count, 2)
+                for bike in bikes {
+                    XCTAssertEqual(bike.totalDistanceMeters, bike.id == expected.id ? row.distanceMeters : 0, accuracy: 0.001)
+                }
+                let expectedTokens = try fresh.listMaintenanceScheduleMetaSync(bikeId: expected.id).compactMap(\.lastAlertedCycleToken)
+                let unexpectedTokens = try fresh.listMaintenanceScheduleMetaSync(bikeId: other.id).compactMap(\.lastAlertedCycleToken)
+                XCTAssertEqual(expectedTokens.count, 1)
+                XCTAssertTrue(unexpectedTokens.isEmpty)
+                var count: OpaquePointer?
+                XCTAssertEqual(sqlite3_prepare_v2(sql, "SELECT COUNT(*) FROM commits", -1, &count, nil), SQLITE_OK)
+                defer { sqlite3_finalize(count) }
+                XCTAssertEqual(sqlite3_step(count), SQLITE_ROW)
+                XCTAssertEqual(sqlite3_column_int(count, 0), 1)
+            }
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        }
+    }
+
+    @MainActor
+    func testRecoveredSummaryWithoutConfirmedBikeKeepsGarageSelection() {
+        let ui = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        let primary = PersistedBike(name: "Bike A")
+        let current = PersistedBike(name: "Bike B", isDefault: false)
+        ui.applyGarageBikes([primary, current].map {
+            PersistedBikeWithMileage(bike: $0, totalDistanceMeters: 0, rideCount: 0)
+        })
+        ui.selectGarageBike(id: current.id)
+        let ride = RecoveredWalRide(
+            rideId: TraVerseUuidV7Generator.generate(),
+            fixes: [],
+            unlockedCells: [],
+            startH3Res8: 0,
+            distanceMeters: 0,
+            startedAtMs: 0,
+            endedAtMs: 0,
+            segmentCount: 0,
+            gapBreakCount: 0,
+            droppedCorruptTail: false,
+            integrityFlag: .clean
+        )
+        ui.applyRecoveredWalRide(ride)
+        XCTAssertEqual(ui.postRide.completedRideId, ride.rideId)
+        XCTAssertEqual(ui.postRide.selectedBikeId, current.id)
     }
 
     func testOneHzWalCrashRecoveryE2ERecoversRideAndHexesIdempotentlyWithoutDuplicates() async throws {

@@ -3453,6 +3453,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func applyRecoveredWalRide(
         _ recovered: RecoveredWalRide,
+        recordedBikeId: String? = nil,
         sessionNewHexCount: Int? = nil,
         activeDurationMs: Int64? = nil
     ) {
@@ -3479,7 +3480,10 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.durationFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: resolvedDurationMs)
         postRide.elevationGainMeters = activeRide.elevationGainMeters
         postRide.rideTitle = activeRideTitleForBanner ?? atlasMap.questTitleLight
-        postRide.selectedBikeId = bikeGarage.selectedBikeId ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })?.id ?? bikeGarage.bikes.first?.id
+        postRide.selectedBikeId = recordedBikeId
+            ?? bikeGarage.selectedBikeId
+            ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })?.id
+            ?? bikeGarage.bikes.first?.id
         postRide.cityPercentBeforeTenths = rideStartCityPercentTenths
         postRide.postcardThemePreset = resolvedTheme.preset
         if let selectedBikeId = postRide.selectedBikeId {
