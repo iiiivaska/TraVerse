@@ -171,7 +171,7 @@ internal fun AtlasOfflineRoutePanel(
                 val active = index == selected
                 Surface(shape = RoundedCornerShape(theme.metrics.radiusMd),
                     color = if (active) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated) {
-                    Column(Modifier.fillMaxWidth().heightIn(min = theme.metrics.touchMin)
+                    Column(Modifier.fillMaxWidth().heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
                         .semantics(mergeDescendants = true) { this.selected = active }
                         .clickable(enabled = !checking) {
                             if (plan?.ready == true && plan?.stillCurrent?.invoke() != true) {
@@ -237,8 +237,9 @@ internal fun AtlasOfflineRoutePanel(
 
 @Composable
 private fun Action(text: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = LocalTvTheme.current.metrics.touchMin)) {
-        Text(text, color = LocalTvTheme.current.colors.accentPrimary)
+    val theme = LocalTvTheme.current
+    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)) {
+        Text(text, color = theme.colors.accentPrimary)
     }
 }
 
