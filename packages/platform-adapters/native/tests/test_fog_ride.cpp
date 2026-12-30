@@ -254,9 +254,9 @@ double sample_ground(const tv_fog_sdf_view_t& view, LatLng p) {
 bool in_m0(const tv_fog_union_view_t& mask, LatLng p) {
     bool inside = false;
     for (uint32_t r = 0; r < mask.ring_count; ++r) {
-        const auto* ring = mask.coords_lat_lon + 2u * mask.ring_start_indices[r];
+        const auto* ring = mask.coords_lat_lon + size_t{2} * mask.ring_start_indices[r];
         for (uint32_t i = 1; i < mask.ring_point_counts[r]; ++i) {
-            const auto* a = ring + 2u * (i - 1);
+            const auto* a = ring + size_t{2} * (i - 1);
             const auto* b = a + 2;
             const double x = std::remainder(a[1] * rad - p.lng, 2 * std::numbers::pi);
             const double y = a[0] * rad - p.lat;
@@ -606,7 +606,7 @@ void test_clamped_zone_support() {
                             REQUIRE(pair.generation_id && pair.generation_id == view.meta.generation_id);
                         };
                         build(false);
-                        const std::vector<uint16_t> before(view.r16f_texels, view.r16f_texels + size * size);
+                        const std::vector<uint16_t> before(view.r16f_texels, view.r16f_texels + static_cast<size_t>(size) * size);
                         if (far) REQUIRE(sample_ground(view, zone_center) < 0.);
                         build(true);
                         REQUIRE(sample_ground(view, center) < 0.);
@@ -842,7 +842,7 @@ void ride(uint32_t size, size_t background, bool exact = false) {
         REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(revision_control, u, &vp, &second) == TV_FOG_SDF_OK);
         REQUIRE(std::equal(control.r16f_texels, control.r16f_texels + static_cast<size_t>(size) * size, view.r16f_texels));
         REQUIRE(pair.exact_m0.ring_count && pair.exact_m0.total_coord_pairs == second.exact_m0.total_coord_pairs);
-        REQUIRE(std::equal(pair.exact_m0.coords_lat_lon, pair.exact_m0.coords_lat_lon + 2 * pair.exact_m0.total_coord_pairs,
+        REQUIRE(std::equal(pair.exact_m0.coords_lat_lon, pair.exact_m0.coords_lat_lon + size_t{2} * pair.exact_m0.total_coord_pairs,
                            second.exact_m0.coords_lat_lon));
         tv_fog_union_t* ref{};
         tv_fog_sdf_session_t* fresh{};
@@ -859,7 +859,7 @@ void ride(uint32_t size, size_t background, bool exact = false) {
         REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(fresh, ref, &vp, &rebuilt) == TV_FOG_SDF_OK);
         REQUIRE(rebuilt.exact_m0.ring_count == pair.exact_m0.ring_count &&
                 rebuilt.exact_m0.total_coord_pairs == pair.exact_m0.total_coord_pairs);
-        REQUIRE(std::equal(rebuilt.exact_m0.coords_lat_lon, rebuilt.exact_m0.coords_lat_lon + 2 * rebuilt.exact_m0.total_coord_pairs,
+        REQUIRE(std::equal(rebuilt.exact_m0.coords_lat_lon, rebuilt.exact_m0.coords_lat_lon + size_t{2} * rebuilt.exact_m0.total_coord_pairs,
                            pair.exact_m0.coords_lat_lon));
         REQUIRE(std::equal(view.r16f_texels, view.r16f_texels + static_cast<size_t>(size) * size, rebuilt.aux_sdf.r16f_texels));
         tv_fog_sdf_session_destroy(fresh);

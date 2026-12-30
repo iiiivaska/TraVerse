@@ -631,20 +631,31 @@ struct tv_fog_sdf_session_t {
         }
     }
 
-    void copy_rings(const tv_fog_union_view_t& rings) {
+    size_t max_coord_pairs() const noexcept {
+        // The C view counts pairs in uint32_t, but storage and pointer offsets must fit the host.
+        return std::min<size_t>({UINT32_MAX, PTRDIFF_MAX / (2 * sizeof(double)), coordinates.max_size() / 2});
+    }
+
+    bool copy_rings(const tv_fog_union_view_t& rings) {
         coordinates.clear();
         starts.clear();
         counts.clear();
         kinds.clear();
+        size_t remaining = max_coord_pairs();
         for (uint32_t i = 0; i < rings.ring_count; ++i) {
-            const auto* begin = rings.coords_lat_lon + 2u * rings.ring_start_indices[i];
-            const auto* end = begin + 2u * rings.ring_point_counts[i];
+            const auto* begin = rings.coords_lat_lon + size_t{2} * rings.ring_start_indices[i];
+            const size_t count = rings.ring_point_counts[i];
+            const auto* end = begin + 2 * count;
+            const bool close = begin[0] != end[-2] || begin[1] != end[-1];
+            if (count > remaining || (close && count == remaining)) return false;
+            remaining -= count + static_cast<size_t>(close);
             starts.push_back(static_cast<uint32_t>(coordinates.size() / 2));
             coordinates.insert(coordinates.end(), begin, end);
-            if (begin[0] != end[-2] || begin[1] != end[-1]) coordinates.insert(coordinates.end(), begin, begin + 2);
+            if (close) coordinates.insert(coordinates.end(), begin, begin + 2);
             counts.push_back(static_cast<uint32_t>(coordinates.size() / 2) - starts.back());
             kinds.push_back(rings.ring_kinds[i]);
         }
+        return true;
     }
 
     bool protect(const tv_fog_union_t* handle, uint16_t* texels, int x0, int y0, int w, int h) const noexcept {
@@ -1143,10 +1154,14 @@ static tv_fog_sdf_status_t build_viewport(
             return TV_FOG_SDF_NEEDS_EXACT_M0;
         session->r16f_texels.resize(total_vis);
 
-        if (u_view.ring_count == 0u || u_view.coords_lat_lon == nullptr) {
+        if (u_view.ring_count == 0u) {
             const uint16_t pos_inf_h = encode_f16(kSdfClampMeters);
             std::fill(session->r16f_texels.begin(), session->r16f_texels.end(), pos_inf_h);
         } else {
+            if (!u_view.coords_lat_lon || !u_view.ring_start_indices || !u_view.ring_point_counts ||
+                !u_view.ring_kinds || u_view.total_coord_pairs > session->max_coord_pairs() ||
+                u_view.ring_count > u_view.total_coord_pairs / 3u)
+                return TV_FOG_SDF_ERR_INVALID_ARG;
             session->row_parity.assign(static_cast<size_t>(h), 0u);
             session->diff_parity.assign(total_vis, 0u);
             session->inside_mask.resize(total_vis);
@@ -1168,7 +1183,8 @@ static tv_fog_sdf_status_t build_viewport(
             for (uint32_t r = 0u; r < u_view.ring_count; ++r) {
                 const uint32_t start = u_view.ring_start_indices[r];
                 const uint32_t count = u_view.ring_point_counts[r];
-                if (count < 3u || static_cast<size_t>(start) + count > u_view.total_coord_pairs)
+                if (count < 3u || start > u_view.total_coord_pairs || count > u_view.total_coord_pairs - start ||
+                    count > session->ring_pts.max_size())
                     return TV_FOG_SDF_ERR_INVALID_ARG;
                 session->ring_pts.resize(count);
                 const double lon0 = u_view.coords_lat_lon[static_cast<size_t>(start) * 2u + 1u];
@@ -1411,7 +1427,7 @@ static tv_fog_sdf_status_t build_viewport(
         session->meta.height_px = grid_n;
         session->meta.resolved_lod = u_view.resolved_lod;
         session->meta.source_ring_count = u_view.ring_count;
-        if (paired) session->copy_rings(u_view);
+        if (paired && !session->copy_rings(u_view)) return TV_FOG_SDF_ERR_INVALID_ARG;
         if (traverse::fog::detail::union_mask(union_handle).empty()) session->unclamped.clear();
         else session->unclamped = session->r16f_texels;
         if (session->protect(union_handle, session->r16f_texels.data(), 0, 0, w, h) && !paired)
@@ -1446,6 +1462,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_paired_viewport_r16f(
 ) {
     if (out) *out = {};
     const auto status = build_viewport(session, source, vp, out ? &out->aux_sdf : nullptr, true);
+    if (!out) return TV_FOG_SDF_ERR_INVALID_ARG;
     if (status == TV_FOG_SDF_OK) session->fill_pair(*out);
     return status;
 }
@@ -1678,7 +1695,10 @@ static tv_fog_sdf_status_t patch_hex(
         }
         if (paired) {
             const size_t start = session->coordinates.size() / 2;
-            session->coordinates.reserve(2 * (start + opt_vertex_count + 1));
+            const size_t added = static_cast<size_t>(opt_vertex_count) + 1;
+            const size_t limit = session->max_coord_pairs();
+            if (start > limit || added > limit - start) return TV_FOG_SDF_ERR_INVALID_ARG;
+            session->coordinates.reserve(2 * (start + added));
             session->starts.reserve(session->starts.size() + 1);
             session->counts.reserve(session->counts.size() + 1);
             session->kinds.reserve(session->kinds.size() + 1);
@@ -1731,6 +1751,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_paired_hex_r16f(
 ) {
     if (out) *out = {};
     const auto status = patch_hex(session, source, lat, lon, lats, lons, count, rect, out ? &out->aux_sdf : nullptr, true);
+    if (!out) return TV_FOG_SDF_ERR_INVALID_ARG;
     if (status == TV_FOG_SDF_OK) session->fill_pair(*out);
     return status;
 }

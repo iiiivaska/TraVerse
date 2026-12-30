@@ -2390,7 +2390,7 @@ int run_jni_tests() {
         };
         auto bytes = paired(0);
         CHECK(bytes && !jni.exception_pending && out_lm->longs[12] == 7 &&
-              reinterpret_cast<MockObj*>(bytes)->bytes.size() > 2 * 128 * 128, "paired geometry and grid");
+              reinterpret_cast<MockObj*>(bytes)->bytes.size() > size_t{2} * 128 * 128, "paired geometry and grid");
         jni.release_ref(bytes);
         jni.inject_exception_on_set_region = true;
         CHECK(!paired(2) && jni.exception_pending, "pair copy failure");
