@@ -21,6 +21,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -199,6 +201,7 @@ internal object ActiveRideHudPolicy {
  * - Contextual Climb card (ONLY when grade >= 3%)
  * - Glove-sized 64dp Pause/Resume + 1.5s Hold-to-Finish with 5s Undo + Rain Lock (1s hold-to-unlock)
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RideHudActiveSunlightScreen(
     hud: RideHudDisplayProjection,
@@ -664,7 +667,7 @@ fun RideHudActiveSunlightScreen(
                 }
 
                 // Compact 3-up Sunlight Telemetry Row (Дистанция · Время · Набор)
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = !rainLocked) {
@@ -676,6 +679,8 @@ fun RideHudActiveSunlightScreen(
                             contentDescription = "Метрики заезда"
                         },
                     horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    maxItemsInEachRow = 3,
                 ) {
                     val (firstLabel, firstVal) = when (leftMetricCycleIdx % 2) {
                         1 -> "Средняя" to hud.averageSpeedKmhText
@@ -685,19 +690,16 @@ fun RideHudActiveSunlightScreen(
                         value = firstVal,
                         label = firstLabel,
                         fontScale = fontScale,
-                        modifier = Modifier.weight(1f),
                     )
                     HudCompactMetricColumn(
                         value = hud.hudElapsedCleanText,
                         label = "Время",
                         fontScale = fontScale,
-                        modifier = Modifier.weight(1f),
                     )
                     HudCompactMetricColumn(
                         value = hud.elevationGainMetersText,
                         label = "Набор",
                         fontScale = fontScale,
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -868,19 +870,15 @@ private fun HudCompactMetricColumn(
     value: String,
     label: String,
     fontScale: Float,
-    modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
     Column(
-        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
     ) {
         Text(
             text = value,
             style = theme.typography.metricInline.resolvedForFontScale(fontScale).copy(fontWeight = FontWeight.Bold),
             color = theme.colors.inkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = label,
@@ -1064,19 +1062,10 @@ private fun HudDangerHoldFinishButton(
     }
     val dangerInk = theme.colors.statusDanger
     val borderWidth = if (theme.isOpaqueSurfaceRequired) theme.strongBorder else theme.hairlineBorder
-    val scale by animateFloatAsState(
-        targetValue = if (isHolding) 0.97f else 1f,
-        animationSpec = TvMotion.hudPauseToggle.toSpringSpec(),
-        label = "hudDangerHoldScale",
-    )
 
     Surface(
         modifier = modifier
             .heightIn(min = theme.metrics.touchHudPrimary)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .semantics {
                 role = Role.Button
                 contentDescription = "$title. $hint"
@@ -1129,13 +1118,14 @@ private fun HudDangerHoldFinishButton(
             contentAlignment = Alignment.Center,
         ) {
             if (progress.value > 0f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxWidth(progress.value.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(dangerInk.copy(alpha = 0.22f)),
-                )
+                Box(modifier = Modifier.matchParentSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(dangerInk.copy(alpha = 0.22f)),
+                    )
+                }
             }
             Column(
                 modifier = Modifier.padding(
@@ -1162,7 +1152,7 @@ private fun HudDangerHoldFinishButton(
                 }
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = hint,
+                        text = hint.replace("1,5 с", "1,5\u00A0с"),
                         modifier = Modifier
                             .graphicsLayer { alpha = if (isHolding) 0f else 1f }
                             .clearAndSetSemantics { },
