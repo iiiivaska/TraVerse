@@ -563,7 +563,8 @@ private struct HudCockpitTelemetryDeck: View {
                     .accessibilityLabel(isPaused ? "Продолжить поездку" : "Пауза поездки")
 
                     HudDangerHoldFinishButton(
-                        title: "Финиш · удерживайте",
+                        title: "Финиш",
+                        hint: "Удерживайте 1,5 с",
                         holdingTitle: "Завершаем…",
                         holdDurationSeconds: TvMotion.holdConfirm.durationSeconds,
                         enabled: !isFinalizing && !store.activeRide.isPendingFinishUndoActive,
@@ -571,7 +572,6 @@ private struct HudCockpitTelemetryDeck: View {
                     ) {
                         store.finishActiveRideWithUndoWindow()
                     }
-                    .frame(height: sizing.primaryCtaHeight)
                 }
             }
         }
@@ -640,6 +640,7 @@ private struct HudDangerHoldFinishButton: View {
     @State private var holdTask: Task<Void, Never>?
 
     let title: String
+    let hint: String
     let holdingTitle: String
     let holdDurationSeconds: Double
     let enabled: Bool
@@ -662,9 +663,26 @@ private struct HudDangerHoldFinishButton: View {
             : theme.colors.borderSubtle
         let borderWidth = isSunlight ? sizing.borderStrong : sizing.hairline
 
-        ZStack(alignment: .leading) {
-            shape.fill(bgColor)
-
+        VStack(spacing: theme.metrics.spacingXs) {
+            HStack(spacing: theme.metrics.spacingXs) {
+                TvIconView(.finishFlag, size: theme.metrics.spacingLg, color: fgColor, weight: .semibold)
+                Text(title)
+                    .tvTextStyle(theme.typography.buttonLabel)
+                    .fontWeight(.bold)
+            }
+            ZStack {
+                Text(hint).opacity(isActivelyHolding ? 0 : 1)
+                Text(holdingTitle).opacity(isActivelyHolding ? 1 : 0)
+            }
+            .tvTextStyle(theme.typography.captionMetric)
+        }
+        .foregroundStyle(fgColor)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, theme.metrics.spacingSm)
+        .padding(.vertical, theme.metrics.spacingXs)
+        .frame(maxWidth: .infinity, minHeight: sizing.primaryCtaHeight)
+        .background {
             GeometryReader { geo in
                 Rectangle()
                     .fill(theme.colors.statusDangerSoft)
@@ -678,19 +696,8 @@ private struct HudDangerHoldFinishButton: View {
                         buttonSize = newSize
                     }
             }
+            .background(bgColor)
             .clipShape(shape)
-
-            HStack(spacing: theme.metrics.spacingSm) {
-                TvIconView(.finishFlag, size: theme.metrics.spacingLg, color: fgColor, weight: .semibold)
-                Text(isActivelyHolding ? holdingTitle : title)
-                    .tvTextStyle(theme.typography.buttonLabel)
-                    .fontWeight(.bold)
-                    .foregroundStyle(fgColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, theme.metrics.spacingMd)
         }
         .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
         .contentShape(shape)
@@ -735,6 +742,7 @@ private struct HudDangerHoldFinishButton: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
+        .accessibilityHint(hint)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             guard enabled else { return }

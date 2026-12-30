@@ -84,6 +84,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -162,7 +163,8 @@ internal object ActiveRideHudPolicy {
     const val RAIN_LOCK_UNLOCK_HOLD_MS: Int = 1_000
     const val FINISH_HOLD_MS: Int = 1_500
     const val FINISH_UNDO_WINDOW_SECONDS: Int = 5
-    const val FINISH_BUTTON_LABEL_RU: String = "Финиш · 1,5с"
+    const val FINISH_BUTTON_LABEL_RU: String = "Финиш"
+    const val FINISH_HOLD_HINT_RU: String = "Удерживайте 1,5 с"
     const val HERO_SPEED_SCALE_MULTIPLIER: Float = 1.25f
 
     fun resolvePauseButtonColors(theme: TvTheme): Pair<Color, Color> =
@@ -673,7 +675,7 @@ fun RideHudActiveSunlightScreen(
                             role = Role.Button
                             contentDescription = "Метрики заезда"
                         },
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                 ) {
                     val (firstLabel, firstVal) = when (leftMetricCycleIdx % 2) {
                         1 -> "Средняя" to hud.averageSpeedKmhText
@@ -846,6 +848,7 @@ fun RideHudActiveSunlightScreen(
                 if (hud.canFinishRide) {
                     HudDangerHoldFinishButton(
                         title = ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU,
+                        hint = ActiveRideHudPolicy.FINISH_HOLD_HINT_RU,
                         holdingTitle = "Завершаем…",
                         holdDurationMillis = ActiveRideHudPolicy.FINISH_HOLD_MS,
                         enabled = finishUndoRemainingSec == 0,
@@ -883,7 +886,6 @@ private fun HudCompactMetricColumn(
             text = label,
             style = theme.typography.captionMetric.textStyle,
             color = theme.colors.inkSecondary,
-            maxLines = 1,
         )
     }
 }
@@ -1040,6 +1042,7 @@ private fun HudPauseResumeButton(
 @Composable
 private fun HudDangerHoldFinishButton(
     title: String,
+    hint: String,
     holdingTitle: String,
     holdDurationMillis: Int,
     enabled: Boolean,
@@ -1076,7 +1079,7 @@ private fun HudDangerHoldFinishButton(
             }
             .semantics {
                 role = Role.Button
-                contentDescription = title
+                contentDescription = "$title. $hint"
                 if (isHolding) {
                     stateDescription = "${(progress.value * 100f).toInt()}%"
                 }
@@ -1134,23 +1137,49 @@ private fun HudDangerHoldFinishButton(
                         .background(dangerInk.copy(alpha = 0.22f)),
                 )
             }
-            Row(
-                modifier = Modifier.padding(horizontal = theme.metrics.spacingMd),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = theme.metrics.spacingSm,
+                    vertical = theme.metrics.spacingXs,
+                ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             ) {
-                TvIconView(
-                    icon = TvIcon.FinishFlag,
-                    size = theme.metrics.spacing2xl,
-                    tint = dangerInk,
-                )
-                Text(
-                    text = if (isHolding) holdingTitle else title,
-                    style = theme.typography.buttonLabel.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                    color = dangerInk,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.FinishFlag,
+                        size = theme.metrics.spacingLg,
+                        tint = dangerInk,
+                    )
+                    Text(
+                        text = title,
+                        style = theme.typography.buttonLabel.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                        color = dangerInk,
+                    )
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = hint,
+                        modifier = Modifier
+                            .graphicsLayer { alpha = if (isHolding) 0f else 1f }
+                            .clearAndSetSemantics { },
+                        style = theme.typography.captionMetric.textStyle,
+                        color = dangerInk,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = holdingTitle,
+                        modifier = Modifier
+                            .graphicsLayer { alpha = if (isHolding) 1f else 0f }
+                            .clearAndSetSemantics { },
+                        style = theme.typography.captionMetric.textStyle,
+                        color = dangerInk,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
