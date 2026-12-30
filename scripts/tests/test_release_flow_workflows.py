@@ -330,17 +330,28 @@ class ReleaseFlowWorkflowsTest(unittest.TestCase):
         verify_idx = step_names.index("Verify checked-out commit belongs to trusted origin ref")
         keystore_idx = step_names.index("Stage temporary Android release keystore (when signing secrets configured)")
         build_idx = step_names.index("Build Android Release APK & AAB + Gate 3 + Store Compliance")
+        attest_idx = step_names.index("Attest Android release artifact provenance (GitHub OIDC)")
 
         self.assertEqual(steps[checkout_idx]["with"].get("fetch-depth"), 0)
         self.assertEqual(verify_idx, checkout_idx + 1)
         self.assertLess(verify_idx, keystore_idx)
         self.assertLess(verify_idx, build_idx)
+        self.assertLess(build_idx, attest_idx)
+        self.assertLess(attest_idx, step_names.index("Upload verified Android release artifacts"))
+        self.assertEqual(steps[attest_idx]["uses"], "actions/attest-build-provenance@v4")
+        self.assertEqual(steps[attest_idx]["if"], "inputs.attest_provenance == true")
+        self.assertEqual(
+            steps[attest_idx]["with"],
+            {
+                "subject-path": "${{ steps.stage_dist.outputs.apk_file }}\n"
+                "${{ steps.stage_dist.outputs.aab_file }}\n"
+            },
+        )
 
         raw_text = (WORKFLOWS_DIR / "android-release-reusable.yml").read_text(encoding="utf-8")
         self.assertIn("build-android-valhalla-sdk.sh --print-cache-key", raw_text)
         self.assertIn("./scripts/build-android-release.sh --both", raw_text)
         self.assertIn("scripts/check-symbol-hygiene.py", raw_text)
-        self.assertIn("actions/attest-build-provenance@v2", raw_text)
         self.assertIn("rm -rf \"${RUNNER_TEMP}/android-signing\"", raw_text)
         self.assertIn("refs/trusted/heads/main", raw_text)
         self.assertIn("merge-base --is-ancestor", raw_text)
