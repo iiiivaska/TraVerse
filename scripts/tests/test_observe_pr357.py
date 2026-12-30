@@ -16,6 +16,226 @@ offline = runpy.run_path(str(Path(__file__).with_name("test_codex_review_diagnos
 HEAD, BASE = offline["HEAD"], offline["BASE"]
 
 
+class BoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.target = {"head": "a" * 40, "base": "b" * 40}
+        self.merge = "c" * 40
+        self.reader = m["Reader"]
+
+    def exercise(self, *, change=None, name="main", at=1, remote_error=None, missing=None):
+        target = self.target
+        rest = {
+            "id": 6143952865,
+            "number": 357,
+            "state": "open",
+            "draft": False,
+            "mergeable": True,
+            "comments": 1,
+            "review_comments": 0,
+            "node_id": "pr",
+            "merge_commit_sha": self.merge,
+        }
+        paths = {
+            "head": "refs/heads/test/codex-review-smoke",
+            "base": "refs/heads/" + name,
+            "merge": "refs/pull/357/merge",
+            "pull": "refs/pull/357/head",
+        }
+        for k in ("head", "base"):
+            rest[k] = {
+                "sha": target[k],
+                "ref": paths[k].removeprefix("refs/heads/"),
+                "repo": {"id": m["RID"], "full_name": m["REPO"]},
+            }
+        graph = {
+            "id": "pr",
+            "number": 357,
+            "fullDatabaseId": "6143952865",
+            "state": "OPEN",
+            "isDraft": False,
+            "potentialMergeCommit": {
+                "oid": self.merge,
+                "parents": {"totalCount": 2, "nodes": [{"oid": target["base"]}, {"oid": target["head"]}]},
+            },
+        }
+        for k in ("head", "base"):
+            graph[k + "RefName"] = rest[k]["ref"]
+            graph[k + "RefOid"] = target[k]
+            graph[k + "Ref"] = {
+                "name": rest[k]["ref"],
+                "repository": {"databaseId": m["RID"]},
+                "target": {"oid": target[k]},
+            }
+        refs = {paths[k]: v for k, v in dict(target, merge=self.merge, pull=target["head"]).items()}
+        state = {
+            "pr": rest,
+            "graph": graph,
+            "git": refs.copy(),
+            "api": refs.copy(),
+            "parents": [target["base"], target["head"]],
+        }
+        calls = 0
+
+        def request(path, *args):
+            nonlocal calls
+            if path == missing:
+                raise OSError()
+            if path == "pulls/357":
+                calls += 1
+                if change and calls == at:
+                    change(state, paths)
+                return deepcopy(rest), None
+            if path == "graphql":
+                return {"data": {"repository": {"databaseId": m["RID"], "pullRequest": graph}}}, None
+            if path.startswith("git/ref/"):
+                key = path[len("git/ref/") :]
+                v = state["api"]["refs/" + key]
+                return {
+                    "ref": "refs/" + key,
+                    "url": m["API"] + "/git/refs/" + key,
+                    "object": {"type": "commit", "sha": v, "url": m["API"] + "/git/commits/" + v},
+                }, None
+            self.assertEqual(path, "git/commits/" + self.merge)
+            return {"sha": self.merge, "parents": [{"sha": s} for s in state["parents"]]}, None
+
+        def git(args, **opts):
+            self.assertEqual(args[0], "/usr/bin/git")
+            self.assertIn("https://github.com/iiiivaska/TraVerse.git", args)
+            self.assertIn("ls-remote", args)
+            self.assertEqual(set(args[-4:]), set(paths.values()))
+            self.assertEqual(opts["cwd"], "/")
+            self.assertFalse(opts.get("shell"))
+            self.assertNotIn("GIT_CONFIG_COUNT", opts["env"])
+            if remote_error:
+                raise remote_error
+            return Mock(stdout="".join(v + "\t" + k + "\n" for k, v in state["git"].items()).encode(), stderr=b"")
+
+        with patch.dict(sample.__globals__, HEAD=target["head"]):
+            green = sample()
+        green["head"]["statuses"][0]["state"] = "success"
+        green["rollup"][-1]["state"] = "SUCCESS"
+        with (
+            patch.dict(G, request=request, EXPECTED=target, sys=Mock(flags=Mock(isolated=1, no_site=1))),
+            patch("subprocess.run", side_effect=git),
+            patch.object(self.reader, "comments", return_value={"has_any_findings": False, "status": "completed"}),
+            patch.object(self.reader, "reviews", return_value=green["review"]),
+            patch.object(self.reader, "ci", side_effect=[green["head"], green["merge"]] * 2) as ci,
+            patch.object(self.reader, "graph", side_effect=[green["rollup"], None] * 2),
+        ):
+            result = m["observe"](["read", "357"])
+        self.assertEqual(result["qa"], "UNVERIFIED")
+        return result, ci.call_count
+
+    def test_conflict_and_changed_target_preempt_even_green_ci(self):
+        for side in ("base", "head"):
+
+            def move(s, paths, side=side):
+                s["git"][paths[side]] = s["api"][paths[side]] = s["graph"][side + "Ref"]["target"]["oid"] = (
+                    "d" * 40
+                )
+
+            for at in (1, 2, 3):
+                with self.subTest(side=side, at=at):
+                    d, calls = self.exercise(change=move, at=at)
+                    self.assertEqual(calls, 0 if at < 3 else 2)
+                    self.assertIn("REF_CONFLICT", d["reasons"])
+                    self.assertIn(side.upper() + "_CHANGED", d["reasons"])
+                    self.assertIn("d" * 40, json.dumps(d["ref_checks"]))
+                    self.assertNotIn("observation", d)
+
+    def test_unanimous_new_pair_is_still_outside_the_pinned_revisions(self):
+        def move(s, paths):
+            for i, side in enumerate(("base", "head")):
+                new = ("d" if i == 0 else "e") * 40
+                s["pr"][side]["sha"] = s["graph"][side + "RefOid"] = new
+                s["git"][paths[side]] = s["api"][paths[side]] = s["graph"][side + "Ref"]["target"]["oid"] = new
+                s["parents"][i] = s["graph"]["potentialMergeCommit"]["parents"]["nodes"][i]["oid"] = new
+            s["git"][paths["pull"]] = s["api"][paths["pull"]] = s["parents"][1]
+
+        d, calls = self.exercise(change=move)
+        self.assertEqual(calls, 0)
+        self.assertEqual(set(d["reasons"]), {"HEAD_CHANGED", "BASE_CHANGED"})
+
+    def test_remote_requires_clean_unambiguous_output(self):
+        row = b"a" * 40 + b"\trefs/heads/main\n"
+        for data, err in ((row * 2, b""), (row + b"unexpected\n", b""), (row, b"warning")):
+            with (
+                patch("subprocess.run", return_value=Mock(stdout=data, stderr=err)),
+                self.assertRaises((D, ValueError)),
+            ):
+                m["remote_refs"](["refs/heads/main"])
+
+    def test_attempt_clock_is_not_normalized(self):
+        row = {
+            "id": 1,
+            "workflow_id": 443785139,
+            "check_suite_id": 2,
+            "run_attempt": 2,
+            "event": "pull_request",
+            "path": ".github/workflows/presentation-core-ci.yml",
+            "created_at": "2026-01-01T00:00:02Z",
+            "run_started_at": "2026-01-01T00:00:00Z",
+            "head_sha": HEAD,
+            "repository": {"id": m["RID"]},
+            "head_repository": {"id": m["RID"]},
+            "pull_requests": [
+                {
+                    "number": 357,
+                    **{k: {"sha": v, "repo": {"id": m["RID"]}} for k, v in (("head", HEAD), ("base", BASE))},
+                }
+            ],
+        }
+        with self.assertRaises(D) as failure:
+            m["run_identity"](row, HEAD, offline["PAIR"])
+        self.assertEqual(failure.exception.reasons, ["ACTIONS_CHRONOLOGY"])
+        self.assertEqual(failure.exception.state, "UNVERIFIED")
+
+    def test_source_disagreement_is_not_itself_a_proven_change(self):
+        for change in (
+            lambda s, p: s["git"].update({p["base"]: "d" * 40}),
+            lambda s, p: s["api"].update({p["pull"]: "e" * 40}),
+            lambda s, p: s["graph"].update(baseRefOid="d" * 40),
+            lambda s, p: s["graph"]["headRef"]["target"].update(oid="d" * 40),
+            lambda s, p: s["api"].update({p["merge"]: "e" * 40}),
+            lambda s, p: s["parents"].reverse(),
+            lambda s, p: s["graph"]["potentialMergeCommit"]["parents"]["nodes"].reverse(),
+        ):
+            d, calls = self.exercise(change=change)
+            self.assertEqual(calls, 0)
+            self.assertIn("REF_CONFLICT", d["reasons"])
+            self.assertNotIn("BASE_CHANGED", d["reasons"])
+            self.assertNotIn("HEAD_CHANGED", d["reasons"])
+
+    def test_unavailable_or_incomplete_sources_preempt_ci(self):
+        for args in (
+            {"remote_error": OSError()},
+            {"missing": "git/ref/heads/main"},
+            {"missing": "graphql"},
+            {"change": lambda s, p: s["git"].pop(p["merge"])},
+            {"change": lambda s, p: s["git"].update({p["head"]: "a" * 7})},
+            {"change": lambda s, p: s["graph"].update(fullDatabaseId=True)},
+            {"change": lambda s, p: s["graph"]["headRef"]["repository"].update(databaseId=1)},
+            {"change": lambda s, p: s["graph"]["baseRef"].update(name="other")},
+            {"change": lambda s, p: s["graph"]["potentialMergeCommit"]["parents"].update(totalCount=3)},
+            {"change": lambda s, p: s["pr"].update(merge_commit_sha=None, mergeable=None)},
+        ):
+            d, calls = self.exercise(**args)
+            self.assertEqual(calls, 0)
+            self.assertIn("PAIR_UNVERIFIED", d["reasons"])
+            self.assertNotIn("observation", d)
+
+    def test_return_and_two_matching_reads_never_restore_qa(self):
+        d, calls = self.exercise(name="test/codex-review-base-357")
+        self.assertEqual(calls, 0)
+        self.assertIn("BASE_NAME", d["reasons"])
+        self.assertNotIn("BASE_CHANGED", d["reasons"])
+        d, calls = self.exercise()
+        self.assertEqual(calls, 4)
+        self.assertEqual(d["stage"], "observed")
+        self.assertEqual(d["result"], "UNVERIFIED")
+        self.assertTrue(d["qa_refresh_required"])
+
+
 class ReaderTests(unittest.TestCase):
     def test_only_the_open_same_repo_pair_is_read(self):
         source = {

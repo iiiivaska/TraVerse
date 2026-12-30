@@ -46,7 +46,7 @@ def now():
 def request(path, query=None, variables=None):
     args = [GH, "api", "--hostname", "github.com", "--include"]
     if query is None:
-        require(path.startswith(("pulls/", "issues/", "commits/", "actions/runs", "git/commits/")))
+        require(path.startswith(("pulls/", "issues/", "commits/", "actions/runs", "git/commits/", "git/ref/")))
         args.extend(["--method", "GET", "repos/" + REPO + "/" + path])
     else:
         require(path == "graphql" and query.startswith("query("))
@@ -109,20 +109,203 @@ def pick(row, fields):
     return {k: row[k] for k in fields.split()}
 
 
+EXPECTED = {
+    "head": "59dda73e2660ce3b518ebccc90ddd28327639ad7",
+    "base": "7df5d275a62469d56862b0aeb5885535ba5b7690",
+}
+HEAD_BRANCH = "test/codex-review-smoke"
+TEST_BASE = "test/codex-review-base-357"
+REF_QUERY = """query($owner:String!){repository(owner:$owner,name:"TraVerse"){databaseId
+    pullRequest(number:357){id fullDatabaseId number state isDraft headRefName headRefOid baseRefName baseRefOid
+    headRef{name repository{databaseId} target{oid}} baseRef{name repository{databaseId} target{oid}}
+    potentialMergeCommit{oid parents(first:3){totalCount nodes{oid}}}}}}"""
+READ_ERRORS = (
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    IndexError,
+    RecursionError,
+    OSError,
+    subprocess.SubprocessError,
+)
+
+
+class Refusal(Diagnostic):
+    def __init__(self, reasons):
+        super().__init__(
+            "BLOCKED"
+            if {"HEAD_CHANGED", "BASE_CHANGED", "REF_CONFLICT", "MERGE_CONFLICT"} & set(reasons)
+            else "UNVERIFIED"
+        )
+        self.reasons = reasons
+
+
+def remote_refs(paths):
+    # Avoid repository config, URL rewrites, helpers, prompts and ambient Git transport overrides.
+    proc = subprocess.run(
+        [
+            "/usr/bin/git",
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "credential.helper=",
+            "ls-remote",
+            "--refs",
+            "https://github.com/iiiivaska/TraVerse.git",
+            *paths,
+        ],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/var/empty",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_ALLOW_PROTOCOL": "https",
+            "GIT_TERMINAL_PROMPT": "0",
+        },
+        cwd="/",
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    require(not proc.stderr)
+    found = {}
+    for line in proc.stdout.decode("ascii").splitlines():
+        oid, ref = line.split("\t")
+        require(ref in paths and ref not in found)
+        found[ref] = sha(oid)
+    return found
+
+
+def single(path, *args):
+    data, link = request(path, *args)
+    require(link is None)
+    return data
+
+
+def rest_ref(ref):
+    path = ref.removeprefix("refs/")
+    row = single("git/ref/" + path)
+    require(row["ref"] == ref and row["url"] == API + "/git/" + ref)
+    obj = row["object"]
+    oid = sha(obj["sha"])
+    require(obj["type"] == "commit" and obj["url"] == API + "/git/commits/" + oid)
+    return oid
+
+
+def read_boundary(pair, evidence):
+    name = pair["base_name"]
+    require(name in ("main", TEST_BASE))
+    paths = {
+        "base": "refs/heads/" + name,
+        "head": "refs/heads/" + HEAD_BRANCH,
+        "pull": "refs/pull/357/head",
+        "merge": "refs/pull/357/merge",
+    }
+    evidence.update(base_name=name, rest_pr=pick(pair, "head base merge"))
+    missing = []
+
+    def read(key, fn):
+        try:
+            evidence[key] = fn()
+        except (Diagnostic, *READ_ERRORS):
+            missing.append(key)
+
+    def graphql():
+        repo = single("graphql", REF_QUERY, {"owner": "iiiivaska"})["data"]["repository"]
+        pr = repo["pullRequest"]
+        require(integer(repo["databaseId"]) == RID and integer(pr["number"]) == PR)
+        require(pr["id"] == pair["node"] and pr["fullDatabaseId"] == "6143952865")
+        require(pr["state"] == "OPEN" and pr["isDraft"] is False)
+        require(pr["headRefName"] == HEAD_BRANCH and pr["baseRefName"] in ("main", TEST_BASE))
+        for side in ("base", "head"):
+            ref = pr[side + "Ref"]
+            require(ref["name"] == pr[side + "RefName"] and integer(ref["repository"]["databaseId"]) == RID)
+        read("graphql_merge", lambda: gql_merge(pr["potentialMergeCommit"]))
+        return {
+            "base_name": pr["baseRefName"],
+            "base": sha(pr["baseRefOid"]),
+            "head": sha(pr["headRefOid"]),
+            "base_target": sha(pr["baseRef"]["target"]["oid"]),
+            "head_target": sha(pr["headRef"]["target"]["oid"]),
+        }
+
+    def parents():
+        obj = single("git/commits/" + pair["merge"])
+        evidence["commit"] = sha(obj["sha"])
+        require(type(obj["parents"]) is list)
+        return [sha(p["sha"]) for p in obj["parents"]]
+
+    def gql_merge(merge):
+        parents = merge["parents"]
+        require(type(parents["nodes"]) is list and integer(parents["totalCount"]) == len(parents["nodes"]) == 2)
+        return {"merge": sha(merge["oid"]), "parents": [sha(p["oid"]) for p in parents["nodes"]]}
+
+    read("git", lambda: remote_refs(paths.values()))
+    if "git" in evidence:
+        missing.extend(path for path in paths.values() if path not in evidence["git"])
+    for role, ref in paths.items():
+        read("ref_" + role, lambda ref=ref: rest_ref(ref))
+    read("graphql", graphql)
+    if pair["merge"] is not None:
+        read("parents", parents)
+    else:
+        missing.append("merge")
+    if missing:
+        evidence["unavailable"] = missing
+
+    reasons = []
+    git = evidence.get("git", {})
+    gql = evidence.get("graphql", {})
+    merge = evidence.get("graphql_merge", {})
+    conflict = gql.get("base_name", name) != name
+    for side in ("base", "head"):
+        direct = git.get(paths[side])
+        rest = evidence.get("ref_" + side)
+        if direct and direct == rest and direct != EXPECTED[side]:
+            reasons.append(side.upper() + "_CHANGED")
+        values = {pair[side], direct, rest, gql.get(side), gql.get(side + "_target")}
+        if side == "head":
+            values.update((git.get(paths["pull"]), evidence.get("ref_pull")))
+        conflict |= len(values - {None}) > 1
+    merge_oids = {
+        pair["merge"],
+        git.get(paths["merge"]),
+        evidence.get("ref_merge"),
+        merge.get("merge"),
+        evidence.get("commit"),
+    }
+    conflict |= len(merge_oids - {None}) > 1
+    for seq in (evidence.get("parents"), merge.get("parents")):
+        conflict |= seq is not None and seq != [pair["base"], pair["head"]]
+    if conflict:
+        reasons.append("REF_CONFLICT")
+    if pair["mergeable"] is False:
+        reasons.append("MERGE_CONFLICT")
+    if missing or conflict or pair["mergeable"] is not True:
+        reasons.append("PAIR_UNVERIFIED")
+    if name != "main":
+        reasons.append("BASE_NAME")
+    if reasons:
+        raise Refusal(reasons)
+
+
 class Reader:
-    def __init__(self):
+    def __init__(self, checks=None):
+        self.checks = [] if checks is None else checks
         self.trace = {}
         self.before = self.pair()
 
     def pair(self):
         pr, link = request("pulls/357")
         require(link is None and integer(pr["number"]) == PR and integer(pr["id"]) == 6143952865)
-        reject(pr["state"] != "open" or pr["draft"] is not False or pr["mergeable"] is False)
-        require(pr["mergeable"] is True)
+        reject(pr["state"] != "open" or pr["draft"] is not False)
+        require(type(pr["mergeable"]) is bool or pr["mergeable"] is None)
         for side in ("head", "base"):
             repo = pr[side]["repo"]
             require(integer(repo["id"]) == RID and repo["full_name"] == REPO)
-        require(pr["head"]["ref"] == "test/codex-review-smoke" and pr["base"]["ref"] == "main")
+        require(pr["head"]["ref"] == HEAD_BRANCH and pr["base"]["ref"] in ("main", TEST_BASE))
         for key in ("comments", "review_comments"):
             require(type(pr[key]) is int and pr[key] >= 0)
         result = {
@@ -130,7 +313,9 @@ class Reader:
             "pr": PR,
             "head": sha(pr["head"]["sha"]),
             "base": sha(pr["base"]["sha"]),
-            "merge": sha(pr["merge_commit_sha"]),
+            "base_name": pr["base"]["ref"],
+            "merge": sha(pr["merge_commit_sha"]) if pr["merge_commit_sha"] is not None else None,
+            "mergeable": pr["mergeable"],
             "node": text(pr["node_id"]),
             "comments": pr["comments"],
             "inline": pr["review_comments"],
@@ -211,7 +396,11 @@ class Reader:
                 integer(repo["databaseId"]) == RID and integer(pr["number"]) == PR and pr["id"] == target["node"]
             )
             require(pr["state"] == "OPEN" and pr["isDraft"] is False)
-            reject(pr["headRefOid"] != target["head"] or pr["baseRefOid"] != target["base"])
+            if pr["headRefOid"] != target["head"] or pr["baseRefOid"] != target["base"]:
+                self.checks.append(
+                    {"stage": kind, "graphql": {"head": sha(pr["headRefOid"]), "base": sha(pr["baseRefOid"])}}
+                )
+                raise Refusal(["REF_CONFLICT", "PAIR_UNVERIFIED"])
             if parent is not None:
                 node = data["node"]
                 require(digest({k: node[k] for k in parent}) == digest(parent))
@@ -404,19 +593,34 @@ class Reader:
             "runs": self.actions(revision),
         }
 
+    def boundary(self, stage):
+        check = {"stage": stage}
+        self.checks.append(check)
+        try:
+            pair = self.before if stage == "start" else self.pair()
+        except (Diagnostic, *READ_ERRORS) as exc:
+            check["unavailable"] = ["rest_pr"]
+            raise Refusal(["PAIR_UNVERIFIED"]) from exc
+        read_boundary(pair, check)
+        if pair != self.before or check["rest_pr"] != self.checks[0]["rest_pr"]:
+            raise Refusal(["SNAPSHOT_CHANGED", "PAIR_UNVERIFIED"])
+        return pair
+
     def sweep(self):
         before = self.before
-        merge, link = request("git/commits/" + before["merge"])
-        require(link is None and merge["sha"] == before["merge"])
-        require([p["sha"] for p in merge["parents"]] == [before["base"], before["head"]])
-        signal = self.comments()
-        reviews = self.reviews()
-        head = self.ci(before["head"])
-        merge_ci = self.ci(before["merge"])
-        rollup = self.graph("contexts")
-        merge_rollup = self.graph("contexts", merge=True)
-        after = self.pair()
-        reject(before != after)
+        self.boundary("start")
+        try:
+            signal = self.comments()
+            reviews = self.reviews()
+        finally:
+            self.boundary("before_ci")
+        try:
+            head = self.ci(before["head"])
+            merge_ci = self.ci(before["merge"])
+            rollup = self.graph("contexts")
+            merge_rollup = self.graph("contexts", merge=True)
+        finally:
+            after = self.boundary("after_ci")
         return {
             "before": before,
             "after": after,
@@ -529,7 +733,8 @@ def run_identity(row, revision, target):
         require(pr[side]["sha"] == target[side] and integer(pr[side]["repo"]["id"]) == RID)
     for k in ("repository", "head_repository"):
         require(integer(row[k]["id"]) == RID)
-    require(utc(row["created_at"]) <= utc(row["run_started_at"]))
+    if utc(row["created_at"]) > utc(row["run_started_at"]):
+        raise Refusal(["ACTIONS_CHRONOLOGY"])
     return dict(
         pick(row, "id workflow_id path check_suite_id event run_attempt created_at run_started_at head_sha"),
         **outcome(row),
@@ -614,9 +819,10 @@ def observe(args):
     if args != ["read", "357"] or not (sys.flags.isolated and sys.flags.no_site):
         return result
     result.update(started=now(), stage="read", qa="UNVERIFIED", ci="UNVERIFIED")
+    result.update(ref_checks=[], expected=EXPECTED, qa_refresh_required=True)
     try:
-        first = Reader().sweep()
-        second = Reader().sweep()
+        first = Reader(result["ref_checks"]).sweep()
+        second = Reader(result["ref_checks"]).sweep()
         result["stage"] = "stability"
         require(digest(first) == digest(second))
         result["stage"] = "coverage"
@@ -634,19 +840,15 @@ def observe(args):
                 for x in first["head"][section]
             )
         )
+    except Refusal as exc:
+        result["result"] = exc.state
+        result["reasons"] = exc.reasons
     except Diagnostic as exc:
         result["result"] = exc.state
-    except (
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        IndexError,
-        RecursionError,
-        OSError,
-        subprocess.SubprocessError,
-    ):
+    except READ_ERRORS:
         pass
+    if not result["ref_checks"]:
+        result["reasons"] = ["PAIR_UNVERIFIED"]
     result["finished"] = now()
     return result
 
