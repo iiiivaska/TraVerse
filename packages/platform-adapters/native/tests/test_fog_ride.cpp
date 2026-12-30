@@ -534,6 +534,128 @@ void test_sampling_footprint() {
     tv_fog_union_destroy(u);
 }
 
+// The camera frame is unpitched, so the grid center coincides with the anchor.
+void test_clamped_zone_support() {
+    tv_fog_union_t* u{};
+    tv_fog_sdf_session_t* s{};
+    REQUIRE(tv_fog_union_create(&u) == TV_FOG_OK && tv_fog_sdf_session_create(&s) == TV_FOG_SDF_OK);
+    tv_fog_sdf_viewport_params_t vp{};
+    vp.viewport_width_pt = 390;
+    vp.viewport_height_pt = 844;
+    vp.fov_rad = 2 * std::atan(1. / 3.);
+    vp.zoom = 15.6;
+    size_t checks = 0;
+    for (double side : {-1., 1.}) {
+        const LatLng seed{side * 69. * rad, side * 179.99999 * rad};
+        H3Index h{};
+        CellBoundary polygon{};
+        LatLng center{};
+        REQUIRE(latLngToCell(&seed, 10, &h) == E_SUCCESS && cellToBoundary(h, &polygon) == E_SUCCESS);
+        REQUIRE(cellToLatLng(h, &center) == E_SUCCESS);
+        const double scale = 6378137. * std::cos(center.lat);
+        const double merc_y = std::asinh(std::tan(center.lat));
+        const auto offset = [&](double east, double north) {
+            return LatLng{std::atan(std::sinh(merc_y + north / scale)),
+                          std::remainder(center.lng + east / scale, 2 * std::numbers::pi)};
+        };
+        for (auto size : {256u, 512u}) {
+            vp.grid_size_px = size;
+            vp.overscan_factor = size == 256 ? 1.6 : 2.2;
+            const double meters_per_pt = 2 * std::numbers::pi * scale / (512. * std::exp2(vp.zoom));
+            const double width = vp.overscan_factor * vp.viewport_height_pt * meters_per_pt + 2 * 105.;
+            const double edge = .5 * width * (1. - 1. / size);
+            for (int x : {-1, 0, 1}) for (int y : {-1, 0, 1}) {
+                if (!x && !y) continue;
+                const double ex = x / std::hypot(x, y), ny = y / std::hypot(x, y);
+                double extent = 0., vertex_e = 0., vertex_n = 0.;
+                for (int i = 0; i < polygon.numVerts; ++i) {
+                    const auto& v = polygon.verts[i];
+                    const double east = std::remainder(v.lng - center.lng, 2 * std::numbers::pi) * scale;
+                    const double north = (std::asinh(std::tan(v.lat)) - merc_y) * scale;
+                    if (const double projection = ex * east + ny * north; projection > extent) {
+                        extent = projection;
+                        vertex_e = east;
+                        vertex_n = north;
+                    }
+                }
+                for (bool far : {false, true}) {
+                    const double radius = far ? 500. : 100.;
+                    const double distance = far ? 5000. : radius + (size == 256 ? 1.13 : 3.93);
+                    const double east = (far ? 0. : vertex_e) + ex * distance;
+                    const double north = (far ? 0. : vertex_n) + ny * distance;
+                    const auto zone_center = offset(east, north);
+                    const tv_fog_privacy_circle_t zone{zone_center.lat / rad, zone_center.lng / rad, radius};
+                    // Place the circle across the edge/corner, or place the open cell just inside it.
+                    const auto camera = offset((far ? 20. * ex : east - ex * .25 * radius) - x * edge,
+                                               (far ? 20. * ny : north - ny * .25 * radius) - y * edge);
+                    vp.center_lat_deg = camera.lat / rad;
+                    vp.center_lon_deg = camera.lng / rad;
+                    for (bool patch : {false, true}) {
+                        tv_fog_sdf_paired_view_t pair{};
+                        const auto& view = pair.aux_sdf;
+                        const auto build = [&](bool protect) {
+                            REQUIRE(tv_fog_union_set_privacy_circles(u, protect ? &zone : nullptr, protect ? 1 : 0) == TV_FOG_OK);
+                            REQUIRE(set_h3_cells(u, patch ? nullptr : &h, patch ? 0 : 1) == TV_FOG_OK);
+                            REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
+                            if (patch) {
+                                tv_fog_sdf_dirty_rect_t dirty{};
+                                REQUIRE(patch_h3(s, u, h, &dirty, &pair) == TV_FOG_SDF_OK);
+                                REQUIRE(dirty.width && dirty.height);
+                            }
+                            REQUIRE(pair.exact_m0.ring_count == 1 && in_m0(pair.exact_m0, center));
+                            REQUIRE(pair.generation_id && pair.generation_id == view.meta.generation_id);
+                        };
+                        build(false);
+                        const std::vector<uint16_t> before(view.r16f_texels, view.r16f_texels + size * size);
+                        if (far) REQUIRE(sample_ground(view, zone_center) < 0.);
+                        build(true);
+                        REQUIRE(sample_ground(view, center) < 0.);
+                        check_protected_disk(pair, zone);
+                        const auto& m = view.meta;
+                        const double unit = 6378137. * std::cos(m.anchor_lat_deg * rad) / m.meters_per_texel;
+                        const double cx = (size - 1) * .5 + unit * std::remainder(zone_center.lng - m.anchor_lon_deg * rad,
+                                                                                2 * std::numbers::pi);
+                        const double cy = (size - 1) * .5 - unit * (std::asinh(std::tan(zone_center.lat)) -
+                                                                    std::asinh(std::tan(m.anchor_lat_deg * rad)));
+                        const double disk = unit * radius / (6371008.8 * std::cos(zone_center.lat));
+                        const auto outside = [size](double c) { return std::max({0., -c, c - (size - 1)}); };
+                        const double over = std::hypot(outside(cx), outside(cy));
+                        REQUIRE(far ? over > disk : (over > 0. && over < disk));
+                        if (x && y) {
+                            const auto corner = (y > 0 ? 0u : (size - 1) * size) + (x < 0 ? 0u : size - 1);
+                            const double arc = radius / 6371000.;
+                            const double projected = 6378137. * std::cos(m.anchor_lat_deg * rad) * arc /
+                                                     std::cos(std::abs(zone_center.lat) + arc);
+                            const double minimum = projected + std::sqrt(2.) * m.meters_per_texel + m.subtexel_guard_meters;
+                            REQUIRE(distance_m(view.r16f_texels[corner]) >= minimum);
+                        }
+                        // Independent bilinear support oracle. Border texels cover an unbounded interval.
+                        const auto separation = [size](double c, uint32_t i) {
+                            if (i == 0) return std::max(0., c - 1.);
+                            if (i == size - 1) return std::max(0., i - 1. - c);
+                            return std::max(0., std::abs(c - i) - 1.);
+                        };
+                        size_t influenced = 0, changed = 0;
+                        for (uint32_t j = 0; j < size; ++j) for (uint32_t i = 0; i < size; ++i) {
+                            const auto k = j * size + i;
+                            if (far && i && i + 1 < size && j && j + 1 < size) REQUIRE(before[k] == view.r16f_texels[k]);
+                            if (std::hypot(separation(cx, i), separation(cy, j)) > disk) continue;
+                            REQUIRE(distance_m(view.r16f_texels[k]) > m.subtexel_guard_meters);
+                            ++influenced;
+                            changed += before[k] != view.r16f_texels[k];
+                        }
+                        REQUIRE(influenced && changed);
+                        ++checks;
+                    }
+                }
+            }
+        }
+    }
+    std::printf("Clamped full/patch edge and corner controls: %zu\n", checks);
+    tv_fog_sdf_session_destroy(s);
+    tv_fog_union_destroy(u);
+}
+
 void disjoint_patches(uint32_t size) {
     const auto path = route();
     tv_fog_sdf_viewport_params_t vp{};
@@ -774,6 +896,7 @@ int main() {
         test_h3_edge_oracle();
         test_sampling_footprint();
         test_center_footprints();
+        test_clamped_zone_support();
         exact_neighbors();
         for (auto size : {256u, 512u}) {
             disjoint_patches(size);

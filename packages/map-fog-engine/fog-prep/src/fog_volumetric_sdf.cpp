@@ -647,7 +647,6 @@ struct tv_fog_sdf_session_t {
         }
     }
 
-    // Project the whole circle into the anchor frame. Clamping its center is nonexpansive, including at the four corners.
     bool protect(const tv_fog_union_t* handle, uint16_t* texels, int x0, int y0, int w, int h) const noexcept {
         const auto circles = traverse::fog::detail::union_mask(handle);
         if (circles.empty()) return false;
@@ -655,6 +654,13 @@ struct tv_fog_sdf_session_t {
         const double cos_a = std::cos(meta.anchor_lat_deg * kDegToRad);
         const double world = kEarthCircumM * cos_a;
         const double edge = (meta.width_meters - step) * .5;
+        const int last = static_cast<int>(meta.width_px) - 1;
+        const auto bound = [last](double q) { return std::clamp(q, 0., static_cast<double>(last)); };
+        // Distance to the texel's CLAMP_TO_EDGE preimage. Only border rows/columns extend to infinity.
+        const auto delta = [last](int index, double center) {
+            if ((index == 0 && center < 0.) || (index == last && center > last)) return 0.;
+            return index - center;
+        };
         const double anchor_y = lat_to_merc_norm(meta.anchor_lat_deg);
         bool interferes = false;
         for (const auto& c : circles) {
@@ -665,16 +671,17 @@ struct tv_fog_sdf_session_t {
             const double radius = kEarthRadiusM * cos_a * arc / std::cos(max_lat);
             const double reach = radius + std::sqrt(2.) * step + 1.e-6;
             const auto apply = [&](double cx) {
-                const double x = (std::clamp(cx, -edge, edge) + edge) / step;
-                const double y = (edge - std::clamp(north, -edge, edge)) / step;
-                const double span = std::min(reach / step, 2. * meta.width_px);
-                const int left = std::max(x0, static_cast<int>(std::floor(x - span)));
-                const int right = std::min(x0 + w - 1, static_cast<int>(std::ceil(x + span)));
-                const int top = std::max(y0, static_cast<int>(std::floor(y - span)));
-                const int bottom = std::min(y0 + h - 1, static_cast<int>(std::ceil(y + span)));
+                const double x = (cx + edge) / step;
+                const double y = (edge - north) / step;
+                const double span = reach / step;
+                const int left = std::max(x0, static_cast<int>(std::floor(bound(x - span))));
+                const int right = std::min(x0 + w - 1, static_cast<int>(std::ceil(bound(x + span))));
+                const int top = std::max(y0, static_cast<int>(std::floor(bound(y - span))));
+                const int bottom = std::min(y0 + h - 1, static_cast<int>(std::ceil(bound(y + span))));
                 for (int j = top; j <= bottom; ++j) {
+                    const double dy = delta(j, y);
                     for (int i = left; i <= right; ++i) {
-                        const double d = std::hypot(i - x, j - y) * step;
+                        const double d = std::hypot(delta(i, x), dy) * step;
                         if (d > reach) continue;
                         auto& bits = texels[static_cast<size_t>(j - y0) * static_cast<size_t>(w) + static_cast<size_t>(i - x0)];
                         const double floor = std::min<double>(kSdfClampMeters, reach - d + meta.subtexel_guard_meters + 1.e-6);
