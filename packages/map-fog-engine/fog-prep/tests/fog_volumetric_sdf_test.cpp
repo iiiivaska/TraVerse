@@ -1420,6 +1420,16 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     return true;
 }
 
+double reference_noise_period(double zoom, int cascade) {
+    // Independent nearest whole-world repeat counts for the nominal 105/210 and 420/840 m wavelengths.
+    constexpr int fine[] = {381667, 190833};
+    constexpr int coarse[] = {95417, 47708};
+    const int cycles = (zoom == 20. ? fine : coarse)[cascade];
+    const double nominal = (zoom == 20. ? 105. : 420.) * (cascade + 1);
+    SDF_CHECK(std::abs(kEarthCircumM / nominal - cycles) < .5);
+    return kEarthCircumM / cycles;
+}
+
 void test_world_copy_and_slab() {
     TestField field;
     field.mask(nullptr, 0);
@@ -1484,7 +1494,7 @@ void test_world_copy_and_slab() {
                             SDF_CHECK(uv > 0 && uv < 1);
                             const double lon = 180. + std::remainder(cam.center_lon_deg - 180., 360.);
                             for (int i = 0; i < 2; ++i) {
-                                const double period = (zoom == 20 ? 105. : 420.) * (i + 1);
+                                const double period = reference_noise_period(zoom, i);
                                 const double phase = i ? u.noise_phase1_and_relief[0] : u.noise_phase0_and_sigma[0];
                                 const double actual = east * u.noise_scale_and_cascade[i] + phase;
                                 const double target = (kEarthRadiusM * lon * kDegToRad + 3.2 * cam.wind_time_seconds) / period;
@@ -1508,6 +1518,63 @@ void test_world_copy_and_slab() {
     SDF_CHECK(0 < u.cam_origin_and_base_z[3] && u.cam_origin_and_base_z[3] < top && top <= 0.72 * u.cam_origin_and_base_z[2]);
     std::printf("[PROOF] Dateline max ray error %.6f m, UV error %.8f, z24 top %.3f / camera %.3f m\n",
                 worst_ray, worst_phase, top, u.cam_origin_and_base_z[2]);
+}
+
+void test_noise_during_camera_motion() {
+    tv_fog_volumetric_theme_t theme{};
+    tv_fog_volumetric_theme_init_default(TV_FOG_THEME_OBSIDIAN, &theme);
+    tv_fog_camera_frame_t c{};
+    c.pitch_rad = 55. * kDegToRad;
+    c.fov_rad = kDefaultMapLibreFovRad;
+    c.bearing_rad = .74;
+    c.viewport_width_pt = 844;
+    c.viewport_height_pt = 390;
+    c.wind_time_seconds = 123.456;
+    double worst[2]{};
+    for (double lat : {-69., 0., 52.515, 69., 80.}) {
+        c.center_lat_deg = lat;
+        for (double lon : {-179.99999, -90., -12., 0., 13., 179.99999}) {
+            for (double zoom : {9., 11., 15.6, 16., 17., 18.5, 20.}) {
+                c.zoom = zoom;
+                c.center_lon_deg = lon;
+                tv_fog_volumetric_uniforms_t fixed{};
+                SDF_CHECK(tv_fog_compute_volumetric_frame_uniforms(nullptr, &c, &theme, &fixed) == TV_FOG_SDF_OK);
+                for (double shift : {-10000., -700., 700., 10000.}) {
+                    c.center_lon_deg = std::remainder(lon + shift / (kEarthRadiusM * kDegToRad * std::cos(lat * kDegToRad)), 360.);
+                    for (const bool moving_anchor : {false, true}) {
+                        tv_fog_sdf_grid_meta_t m{};
+                        m.width_meters = m.height_meters = 40000.;
+                        m.anchor_lat_deg = lat;
+                        m.anchor_lon_deg = moving_anchor ? c.center_lon_deg : lon;
+                        tv_fog_volumetric_uniforms_t moved{};
+                        SDF_CHECK(tv_fog_compute_volumetric_frame_uniforms(&m, &c, &theme, &moved) == TV_FOG_SDF_OK);
+                        for (int cascade : {0, 1}) {
+                            const auto* ref = cascade ? fixed.noise_phase1_and_relief : fixed.noise_phase0_and_sigma;
+                            const auto* phase = cascade ? moved.noise_phase1_and_relief : moved.noise_phase0_and_sigma;
+                            const double east = moving_anchor ? -shift : 0.;
+                            auto& peak = worst[std::abs(shift) > 700. ? 1 : 0];
+                            const double delta = phase[0] + east * moved.noise_scale_and_cascade[cascade] - ref[0];
+                            peak = std::max(peak, std::abs(std::remainder(delta, 1.)));
+                            SDF_CHECK(phase[1] == ref[1] && phase[2] == ref[2]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::fprintf(stderr, "Moving-camera phase: 700 m %.9f, 10 km %.9f cycles\n", worst[0], worst[1]);
+    SDF_CHECK(worst[0] < 1e-4 && worst[1] < 1e-4);
+    for (int level = 8; level <= 17; ++level) {
+        tv_fog_volumetric_uniforms_t a{}, b{};
+        c.zoom = static_cast<double>(level);
+        SDF_CHECK(tv_fog_compute_volumetric_frame_uniforms(nullptr, &c, &theme, &a) == TV_FOG_SDF_OK);
+        c.zoom += 1e-6;
+        SDF_CHECK(tv_fog_compute_volumetric_frame_uniforms(nullptr, &c, &theme, &b) == TV_FOG_SDF_OK);
+        SDF_CHECK(a.noise_scale_and_cascade[0] == b.noise_scale_and_cascade[1]);
+        for (int axis : {0, 1, 2}) {
+            SDF_CHECK(a.noise_phase0_and_sigma[axis] == b.noise_phase1_and_relief[axis]);
+        }
+    }
 }
 
 void test_western_anchor_and_altitude() {
@@ -1568,7 +1635,8 @@ bool test_world_noise_phase_across_anchor_shifts() {
     cam.wind_time_seconds = 17.25;
     tv_fog_sdf_grid_meta_t meta{};
     meta.width_meters = meta.height_meters = 2000.0;
-    constexpr double sites[][2] = {{55.7558, 37.6173}, {68.97, 33.08}, {69.0, 179.999}};
+    constexpr double sites[][2] = {{55.7558, 37.6173}, {68.97, 33.08}, {69.0, 179.999},
+                                   {0., 0.}, {-69., -179.999}, {80., -90.}};
     constexpr double shifts[][2] = {
         {0.0, 0.0}, {0.001, 0.0}, {-0.005, 0.0}, {0.0, 0.0113}, {0.0, -0.0113}, {0.006, -0.009}, {-0.006, 0.009}
     };
@@ -1593,7 +1661,10 @@ bool test_world_noise_phase_across_anchor_shifts() {
                 geo_to_anchor_local_meters(point_lat, point_lon, meta.anchor_lat_deg, meta.anchor_lon_deg, east, north);
                 for (int i = 0; i < 2; ++i) {
                     const float* phase = i == 0 ? u.noise_phase0_and_sigma : u.noise_phase1_and_relief;
-                    const double period = (zoom == 20.0 ? 105.0 : 420.0) * (i == 0 ? 1.0 : 2.0);
+                    const double period = reference_noise_period(zoom, i);
+                    const double wavelength = 1. / (u.noise_scale_and_cascade[i] *
+                        std::cos(meta.anchor_lat_deg * kDegToRad));
+                    SDF_CHECK(std::abs(wavelength / period - 1.) < 1e-7);
                     const auto error = [&](double offset, double world, int axis) {
                         const float uv = static_cast<float>(offset) * u.noise_scale_and_cascade[i] + phase[axis];
                         return std::abs(std::remainder(uv - world / period, 1.0));
@@ -1941,6 +2012,7 @@ bool test_multithreaded_tsan_session_isolation() {
 int main() {
     try {
         test_exact_source_and_revisions();
+        test_noise_during_camera_motion();
         test_western_anchor_and_altitude();
         test_world_copy_and_slab();
         if (!test_periodic_64_cubed_perlin_worley_lut()) {

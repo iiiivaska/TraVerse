@@ -1906,8 +1906,13 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_compute_volumetric_frame_uniforms(
         theme->is_sunlight_hud != 0u || theme->palette == TV_FOG_THEME_SUNLIGHT;
     const double kf = std::clamp(16.0 - camera->zoom, -2.0, 8.0);
     const double k0 = std::floor(kf);
-    const double l0_merc_m = 420.0 * std::exp2(k0);
-    const double l1_merc_m = 2.0 * l0_merc_m;
+    // Each octave must complete an integer number of turns around the world, independently of camera and anchor.
+    const auto world_period = [](double octave) noexcept {
+        const double nominal = 420.0 * std::exp2(octave);
+        return kEarthCircumM / std::round(kEarthCircumM / nominal);
+    };
+    const double l0_merc_m = world_period(k0);
+    const double l1_merc_m = world_period(k0 + 1.0);
     const uint32_t steps_u32 = is_sunlight
         ? 0u
         : (theme->raymarch_steps == 0u ? 4u : std::clamp(theme->raymarch_steps, 2u, 4u));
@@ -1931,24 +1936,16 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_compute_volumetric_frame_uniforms(
         ? std::clamp(theme->relief_peek_through, 0.0f, 1.0f)
         : 0.0f;
 
-    // The fractional world cycle belongs to the camera's world copy, independent of SDF recentering.
-    const double camera_lon = normalize_lon(camera->center_lon_deg);
-    const double phase_lon = camera_lon + wrap_lon_delta(anchor_lon - camera_lon);
-    const double west = std::max(0.0, -camera_lon / 180.0);
-    const double seam_weight = west * west * (3.0 - 2.0 * west);
-    const auto phase_e = [&](double period) noexcept {
-        const double cycles = (lon_to_merc_m(phase_lon) + wind_t * 3.2) / period;
-        return wrap01(cycles + seam_weight * std::remainder(kEarthCircumM / period, 1.0));
-    };
+    const double noise_e = lon_to_merc_m(anchor_lon) + wind_t * 3.2;
     const double noise_n = (0.5 - anchor_merc_y) * kEarthCircumM - wind_t * 2.1;
     const double noise_z = wind_t * 0.35;
 
-    out_uniforms->noise_phase0_and_sigma[0] = phase_e(l0_merc_m);
+    out_uniforms->noise_phase0_and_sigma[0] = wrap01(noise_e / l0_merc_m);
     out_uniforms->noise_phase0_and_sigma[1] = wrap01(noise_n / l0_merc_m);
     out_uniforms->noise_phase0_and_sigma[2] = wrap01(noise_z / l0_merc_m);
     out_uniforms->noise_phase0_and_sigma[3] = sigma_ext;
 
-    out_uniforms->noise_phase1_and_relief[0] = phase_e(l1_merc_m);
+    out_uniforms->noise_phase1_and_relief[0] = wrap01(noise_e / l1_merc_m);
     out_uniforms->noise_phase1_and_relief[1] = wrap01(noise_n / l1_merc_m);
     out_uniforms->noise_phase1_and_relief[2] = wrap01(noise_z / l1_merc_m);
     out_uniforms->noise_phase1_and_relief[3] = relief_peek;

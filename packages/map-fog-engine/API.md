@@ -90,6 +90,8 @@
 | `tv_fog_volumetric_theme_init_default` | `void tv_fog_volumetric_theme_init_default(uint32_t palette, tv_fog_volumetric_theme_t* out)` | Populates DesignTokens SSOT volumetric cloud lighting and Stage 2 parameters (`light_energy_floor >= 0.38`, `Obsidian <= 0.72`). |
 | `tv_fog_compute_volumetric_frame_uniforms` | `tv_fog_sdf_status_t tv_fog_compute_volumetric_frame_uniforms(const tv_fog_sdf_grid_meta_t* meta, const tv_fog_camera_frame_t* cam, const tv_fog_volumetric_theme_t* theme, tv_fog_volumetric_uniforms_t* out)` | Bit-identical `float64` anchor-local ray basis, safe high-latitude/landscape slab scaling (`Z_top < O_z`), and `288 B` (`18×float4`) GPU UBO. |
 
+Noise octaves use the nearest whole number of periods around the Mercator world to each nominal wavelength (`420 m × 2^k`). The two scale values in the uniform block are independent reciprocals. Use both as supplied, including at the antimeridian and across zoom transitions.
+
 ### SDF source and snapshot lifetime
 
 The last successful `tv_fog_union_set_cells` or `tv_fog_union_build_exact_polygons` selects the SDF source, even for empty or repeated inputs. Legacy union and amphitheater reads always use the center cells. Reads and mask changes keep the selection. Exact input is copied and filtered by whole cell footprint before stitching. Supply non-overlapping H3 cells of one resolution, or already merged outlines for overlapping shapes.
