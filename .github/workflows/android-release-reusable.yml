@@ -348,7 +348,7 @@ jobs:
 
       - name: Attest Android release artifact provenance (GitHub OIDC)
         if: inputs.attest_provenance == true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             ${{ steps.stage_dist.outputs.apk_file }}
