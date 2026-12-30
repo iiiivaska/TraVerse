@@ -63,6 +63,8 @@ public class IosGuidancePath(
 @ObjCName(swiftName = "IosGuidanceIndexedGraph")
 public interface IosGuidanceIndexedGraph {
     public fun isCurrent(): Boolean
+    public fun canRetain(): Boolean
+    public fun awaitCurrent(): Boolean
     public fun reroute(waypoints: List<IosGuidancePoint>, flat: Boolean): IosGuidancePath?
 }
 
@@ -164,10 +166,18 @@ public class IosPhoneGuidanceRuntime(
             }
         }
         graph = PhoneRoutingGraph(binding) { expected, compute ->
-            if (expected != binding || !source.isCurrent()) PhoneGraphUse.Unknown
+            val session = ride
+            suspend fun verified(): Boolean {
+                while (session != null && this@IosPhoneGuidanceRuntime.source === source && ride === session) {
+                    if (source.isCurrent()) return true
+                    if (!source.canRetain() || !withContext(Dispatchers.Default) { source.awaitCurrent() }) return false
+                }
+                return false
+            }
+            if (expected != binding || !verified()) PhoneGraphUse.Unknown
             else {
                 val result = compute(port)
-                if (source.isCurrent()) PhoneGraphUse.Completed(binding, result) else PhoneGraphUse.Unknown
+                if (verified()) PhoneGraphUse.Completed(binding, result) else PhoneGraphUse.Unknown
             }
         }
         selected = PhoneGuidanceRoute(
@@ -177,7 +187,10 @@ public class IosPhoneGuidanceRuntime(
         this.rideId = rideId
         this.source = source
         if (policyRevision == 0L) scope.launch {
-            PhoneGuidanceAdapter(::elapsedNow, { graph.takeIf { sourceIsCurrent() } }, output, output).run(inputs)
+            // Only retain the session on contention. Admission and every output still require isCurrent.
+            PhoneGuidanceAdapter(::elapsedNow, {
+                graph.takeIf { ride != null && this@IosPhoneGuidanceRuntime.source?.canRetain() == true }
+            }, output, output).run(inputs)
         }
         inputs.trySend(PhoneGuidanceInput.Privacy(true, ++policyRevision))
         resume(rideId)
@@ -185,7 +198,7 @@ public class IosPhoneGuidanceRuntime(
     }
 
     public fun resume(rideId: String) {
-        if (this.rideId != rideId || ride != null || source?.isCurrent() != true) return
+        if (this.rideId != rideId || ride != null || source?.canRetain() != true) return
         val route = selected ?: return
         val session = PhoneGuidanceRide()
         ride = session
@@ -194,6 +207,7 @@ public class IosPhoneGuidanceRuntime(
 
     public fun pause(rideId: String) {
         if (this.rideId != rideId) return
+        output.discardDeferredRoute()
         output.invalidateCues()
         val session = ride ?: return
         ride = null
@@ -229,7 +243,10 @@ public class IosPhoneGuidanceRuntime(
 
     public fun silence() { output.invalidateCues() }
 
-    public fun refresh() { inputs.trySend(PhoneGuidanceInput.Refresh) }
+    public fun refresh() {
+        output.retryDeferredRoute()
+        inputs.trySend(PhoneGuidanceInput.Refresh)
+    }
 
     public fun close() {
         inputs.close()

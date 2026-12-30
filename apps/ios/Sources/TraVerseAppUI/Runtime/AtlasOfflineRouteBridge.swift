@@ -204,27 +204,29 @@ enum AtlasOfflineRouteBridge {
         let options = output.options.compactMap { value -> AtlasPreviewOption? in
             guard var option = source.option(value, revalidate: revalidate, stillCurrent: stillCurrent) else { return nil }
             if requiresProof, value.gaps.isEmpty, actor >= 0, let live {
-                let currentActor: @Sendable () -> Bool = {
-                    rideCurrent() && stamp == fingerprint() &&
-                        live.validateIndexedRoute(pack: pack, epoch: meta.graph_epoch_id,
-                                                  revision: actor, verifyContents: false)
+                let check: @Sendable (Bool) -> IndexedRouteState = { wait in
+                    guard rideCurrent(), stamp == fingerprint() else { return .changed }
+                    let state = live.indexedRouteState(
+                        pack: pack, epoch: meta.graph_epoch_id, revision: actor, waitForActor: wait
+                    )
+                    guard rideCurrent(), stamp == fingerprint(),
+                          !wait || data == (try? Data(contentsOf: manifest)) else { return .changed }
+                    return state
                 }
                 option.guidance = IosVerifiedGuidanceRoute(
                     routeId: TraVerseUuidV7Generator.generate(),
                     path: option.route, waypoints: option.waypoints,
                     revision: revision, archive: graph.path, epoch: meta.graph_epoch_id,
                     actorGeneration: Int64(actor), profile: input.bike.rawValue, road: input.road.rawValue,
-                    flat: input.gain == 1, stillCurrent: currentActor,
-                    reroute: { pins, flat in
-                        guard currentActor() else { return nil }
+                    flat: input.gain == 1, check: check,
+                    solve: { pins, flat in
                         let prefs = TraVerseRoutingPreferences(roadPreference: input.road, optimization: flat ? .flattest : .fastest)
                         let result = try? routingLock.withLock {
                             try live.checkedBicycleRoute(packDirectory: pack, waypoints: pins,
                                                          preferences: prefs.toNative(profile: input.bike), language: .ru)
                         }
                         guard let result, result.actorRevision == actor, result.version == 1,
-                              result.verdict == 2, result.reason == 9, result.edgeCount > 0,
-                              currentActor() else { return nil }
+                              result.verdict == 2, result.reason == 9, result.edgeCount > 0 else { return nil }
                         return result.route
                     }
                 )

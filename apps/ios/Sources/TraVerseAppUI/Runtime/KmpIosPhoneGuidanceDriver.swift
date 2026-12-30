@@ -12,6 +12,8 @@ private final class IosGuidanceNativeGraph: NSObject, Domain_coreIosGuidanceInde
     }
 
     func isCurrent() -> Bool { proof.stillCurrent() }
+    func canRetain() -> Bool { proof.check(false) != .changed }
+    func awaitCurrent() -> Bool { proof.check(true) == .current }
 
     func reroute(waypoints: [Domain_coreIosGuidancePoint], flat: Bool) -> Domain_coreIosGuidancePath? {
         let pins = waypoints.map { RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon) }

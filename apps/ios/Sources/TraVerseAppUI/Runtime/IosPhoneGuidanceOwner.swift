@@ -12,8 +12,20 @@ struct IosVerifiedGuidanceRoute: Sendable {
     let profile: String
     let road: String
     let flat: Bool
-    let stillCurrent: @Sendable () -> Bool
-    let reroute: @Sendable ([RedactedGeoPoint], Bool) -> NativeRouteResult?
+    let check: @Sendable (_ waitForActor: Bool) -> IndexedRouteState
+    let solve: @Sendable ([RedactedGeoPoint], Bool) -> NativeRouteResult?
+
+    func stillCurrent() -> Bool { check(false) == .current }
+
+    func reroute(_ pins: [RedactedGeoPoint], _ flat: Bool) -> NativeRouteResult? {
+        guard !Thread.isMainThread, verifiedForSolve(), let result = solve(pins, flat),
+              verifiedForSolve() else { return nil }
+        return result
+    }
+
+    private func verifiedForSolve() -> Bool {
+        !Task.isCancelled && check(true) == .current && !Task.isCancelled
+    }
 }
 
 struct IosPhoneGuidanceHudState {
@@ -46,7 +58,9 @@ final class IosPhoneGuidanceOwner {
     private var proof: IosVerifiedGuidanceRoute?
     private var recording = false
     private(set) var rideId: String?
-    var canPublishSystemGuidance: Bool { recording && proof != nil }
+    private(set) var pendingCheck: Task<Void, Never>?
+    private var resumePending = false
+    var canPublishSystemGuidance: Bool { recording && proof?.stillCurrent() == true }
 
     init(driver: any IosPhoneGuidanceDriving, clearHud: @escaping () -> Void) {
         self.driver = driver
@@ -67,9 +81,10 @@ final class IosPhoneGuidanceOwner {
         guard let rideId, recording != self.recording else { return }
         self.recording = recording
         if recording {
-            guard validate() else { return }
-            driver.resume(rideId: rideId)
+            resumePending = true
+            _ = validate()
         } else {
+            cancelCheck()
             driver.pause(rideId: rideId)
             clearHud()
         }
@@ -89,6 +104,7 @@ final class IosPhoneGuidanceOwner {
 
     func revoke() {
         guard let rideId, proof != nil else { return }
+        cancelCheck()
         proof = nil
         driver.revoke(rideId: rideId)
         clearHud()
@@ -96,6 +112,7 @@ final class IosPhoneGuidanceOwner {
 
     func stop() {
         guard let rideId else { return }
+        cancelCheck()
         self.rideId = nil
         proof = nil
         recording = false
@@ -103,13 +120,40 @@ final class IosPhoneGuidanceOwner {
         clearHud()
     }
 
+    private func cancelCheck() {
+        pendingCheck?.cancel()
+        pendingCheck = nil
+        resumePending = false
+    }
+
     private func validate() -> Bool {
-        guard let proof else { return false }
-        guard proof.stillCurrent() else {
+        guard let proof, let rideId else { return false }
+        switch proof.check(false) {
+        case .current:
+            if resumePending {
+                resumePending = false
+                driver.resume(rideId: rideId)
+            }
+            return true
+        case .changed:
             revoke()
-            return false
+        case .busy:
+            guard pendingCheck == nil else { return false }
+            pendingCheck = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                let state: IndexedRouteState = await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        continuation.resume(returning: proof.check(true))
+                    }
+                }
+                guard !Task.isCancelled, let self, self.recording, self.rideId == rideId,
+                      self.proof?.routeId == proof.routeId else { return }
+                self.pendingCheck = nil
+                guard state != .changed else { self.revoke(); return }
+                if self.validate() { self.driver.refresh() }
+            }
         }
-        return true
+        return false
     }
 
     nonisolated static func sampleTime(timestampMs: Int64, receivedWallMs: Int64, receivedUptimeMs: Int64) -> Int64? {

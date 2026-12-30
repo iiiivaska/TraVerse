@@ -1574,6 +1574,10 @@ internal struct RoutingActorCacheKey: Equatable, Hashable, Sendable {
     }
 }
 
+public enum IndexedRouteState: Sendable, Equatable {
+    case current, busy, changed
+}
+
 internal final class RoutingActorCache<Handle>: @unchecked Sendable {
     private let lock = NSLock()
     private var cachedKey: RoutingActorCacheKey?
@@ -1593,11 +1597,17 @@ internal final class RoutingActorCache<Handle>: @unchecked Sendable {
         return (openCount, reuseCount, closeCount)
     }
 
-    func withCurrentActor(key: RoutingActorCacheKey, revision: Int, body: (Handle) -> Bool) -> Bool {
-        guard lock.try() else { return false }
+    func checkCurrentActor(
+        key: RoutingActorCacheKey, revision: Int, waitForActor: Bool, body: (Handle) -> Bool
+    ) -> IndexedRouteState {
+        if waitForActor && !Thread.isMainThread {
+            lock.lock()
+        } else if !lock.try() {
+            return .busy
+        }
         defer { lock.unlock() }
-        guard openCount == revision, cachedKey == key, let handle = cachedHandle else { return false }
-        return body(handle)
+        guard openCount == revision, cachedKey == key, let handle = cachedHandle else { return .changed }
+        return body(handle) ? .current : .changed
     }
 
     func withActor<T>(
@@ -2429,20 +2439,28 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
 
     public func validateIndexedRoute(pack: URL, epoch: String, revision: Int, verifyContents: Bool) -> Bool {
-        guard let key = try? RoutingActorCacheKey.make(packDirectory: pack, graphEpochId: epoch) else { return false }
+        indexedRouteState(pack: pack, epoch: epoch, revision: revision, verifyContents: verifyContents) == .current
+    }
+
+    public func indexedRouteState(
+        pack: URL, epoch: String, revision: Int, verifyContents: Bool = false, waitForActor: Bool = false
+    ) -> IndexedRouteState {
+        let wait = waitForActor && !Thread.isMainThread
+        let status = wait ? pthread_rwlock_rdlock(rwLock) : pthread_rwlock_tryrdlock(rwLock)
+        guard status == 0 else { return status == EBUSY ? .busy : .changed }
+        defer { pthread_rwlock_unlock(rwLock) }
+        guard let lib = handle, let symbol = dlsym(lib, "tv_route_actor_validate_indexed_v1"),
+              let key = try? RoutingActorCacheKey.make(packDirectory: pack, graphEpochId: epoch) else { return .changed }
         typealias Check = @convention(c) (OpaquePointer, UnsafePointer<tv_route_pack_input_t>?, UInt32) -> tv_route_status_t
-        return (try? withLibrary { lib in
-            guard let symbol = dlsym(lib, "tv_route_actor_validate_indexed_v1") else { return false }
-            let check = unsafeBitCast(symbol, to: Check.self)
-            return routeActorCache.withCurrentActor(key: key, revision: revision) { handle in
-                key.routingTarPath.withCString { path in
-                    epoch.withCString { value in
-                        var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: value)
-                        return check(handle, &source, verifyContents ? 1 : 0).rawValue == 0
-                    }
+        let check = unsafeBitCast(symbol, to: Check.self)
+        return routeActorCache.checkCurrentActor(key: key, revision: revision, waitForActor: wait) { actor in
+            key.routingTarPath.withCString { path in
+                epoch.withCString { value in
+                    var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: value)
+                    return check(actor, &source, verifyContents ? 1 : 0).rawValue == 0
                 }
             }
-        }) ?? false
+        }
     }
 
     public func checkedBicycleRoute(

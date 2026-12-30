@@ -36,9 +36,21 @@ internal class IosPhoneGuidanceEffects(
     private var version: GuidanceRouteVersion? = null
     private var generation = 0L
     private var guiding = false
+    private var deferredRoute: PhoneGuidanceHud? = null
+
+    fun discardDeferredRoute() { deferredRoute = null }
+
+    fun retryDeferredRoute() {
+        deferredRoute?.let { updateHud(it) }
+    }
 
     override fun updateHud(state: PhoneGuidanceHud) {
+        deferredRoute = null
         if (state.version?.let { !allow(it) } == true) {
+            // The driver deduplicates HUD frames. Recover the version for future fixes, never replay a cue.
+            if (version !== state.version) {
+                deferredRoute = state.copy(status = GuidanceStatus.WAITING_FOR_FIX, nextManeuver = null)
+            }
             guiding = false
             sink.invalidateCues()
             return
