@@ -260,9 +260,9 @@ bool in_m0(const tv_fog_union_view_t& mask, LatLng p) {
             const auto* b = a + 2;
             const double x = std::remainder(a[1] * rad - p.lng, 2 * std::numbers::pi);
             const double y = a[0] * rad - p.lat;
-            const double dy = (b[0] - a[0]) * rad;
+            const double yb = b[0] * rad - p.lat;
             const double dx = std::remainder((b[1] - a[1]) * rad, 2 * std::numbers::pi);
-            if ((y > 0) != (y + dy > 0) && x - y * dx / dy > 0) inside = !inside;
+            if ((y > 0) != (yb > 0) && x - y * dx / (yb - y) > 0) inside = !inside;
         }
     }
     return inside;
@@ -888,10 +888,53 @@ void ride(uint32_t size, size_t background, bool exact = false) {
     tv_fog_sdf_session_destroy(s);
     tv_fog_union_destroy(u);
 }
+
+void test_vertex_level_ray() {
+    // Keep the synthetic ring and probe bit-exact so the shared vertex lies on the ray on every platform.
+    constexpr H3Index cell = 0x8a0db119aa5ffffULL;
+    constexpr LatLng outside{0x1.344bbd2e3decep+0, 0x1.921d8dfa44776p+1};
+    constexpr double ring[] = {
+        0x1.1400d570c4c21p+6, 0x1.67fff2881d52ep+7,
+        0x1.14003496dfdd4p+6, 0x1.67ff5ebb5357bp+7,
+        0x1.13ff8b766d347p+6, 0x1.67ffd45c95b7ep+7,
+        0x1.13ff832eba7a1p+6, 0x1.6800ddc803d3ep+7,
+        0x1.140024071ecbcp+6, 0x1.6801719641b08p+7,
+        0x1.1400cd28b66ap+6,  0x1.6800fbf79d9a4p+7,
+        0x1.1400d570c4c21p+6, 0x1.67fff2881d52ep+7,
+    };
+    constexpr uint32_t start = 0, count = 7;
+    constexpr uint8_t kind = TV_FOG_RING_REVEALED_HOLE;
+    tv_fog_union_view_t mask{};
+    mask.coords_lat_lon = ring;
+    mask.total_coord_pairs = count;
+    mask.ring_start_indices = &start;
+    mask.ring_point_counts = &count;
+    mask.ring_kinds = &kind;
+    mask.ring_count = 1;
+    mask.resolved_lod = TV_FOG_UNION_LOD_RES10;
+    const auto verify = [&](LatLng p, bool expected) {
+        H3Index actual{};
+        REQUIRE(latLngToCell(&p, 10, &actual) == E_SUCCESS);
+        REQUIRE((actual == cell) == expected);
+        REQUIRE(in_m0(mask, p) == expected);
+    };
+    LatLng center{};
+    REQUIRE(cellToLatLng(cell, &center) == E_SUCCESS);
+    verify(outside, false);
+    verify(center, true);
+    const LatLng west{ring[2] * rad, ring[3] * rad};
+    REQUIRE(west.lat == outside.lat);
+    const double delta = .25 / (6371008.8 * std::cos(west.lat));
+    for (double lat : {std::nextafter(west.lat, -90. * rad), west.lat, std::nextafter(west.lat, 90. * rad)}) {
+        verify({lat, west.lng - delta}, false);
+        verify({lat, west.lng + delta}, true);
+    }
+}
 } // namespace
 
 int main() {
     try {
+        test_vertex_level_ray();
         test_ground_authority();
         test_h3_edge_oracle();
         test_sampling_footprint();
