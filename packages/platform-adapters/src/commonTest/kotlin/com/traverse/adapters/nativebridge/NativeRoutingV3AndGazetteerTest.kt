@@ -6,6 +6,8 @@ import com.traverse.domain.model.OdinManeuverType
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.BicycleEvidence
+import com.traverse.domain.quest.RouteAccess
 import com.traverse.domain.quest.RoadPreference
 import com.traverse.domain.quest.RouteOptimization
 import com.traverse.domain.quest.RoutingPreferences
@@ -112,6 +114,90 @@ class NativeRoutingV3AndGazetteerTest {
             lastV3Options = options
             return v3Response
         }
+    }
+
+    @Test
+    fun indexedAdmissionChecksContentThenRejectsChangesBeforeUseOrReopen() = runTest {
+        val legacy = FakeV3RoutingBridge()
+        val source = BicycleArchive("a.tar", "a")
+        var valid = true
+        val checks = mutableListOf<Boolean>()
+        val bridge = object : NativeRoutingBridge by legacy {
+            override fun validateIndexed(actorHandle: Long, archive: BicycleArchive, verifyContents: Boolean): Boolean {
+                checks += verifyContents
+                return archive == source && valid
+            }
+        }
+        val adapter = NativeRoutingAdapter(bridge, clock, uuidGen, redactor)
+        assertTrue(adapter.open("a.tar"))
+        val revision = adapter.graphRevision
+        assertTrue(adapter.revalidateIndexed(source, revision))
+        assertTrue(adapter.indexedStillCurrent(source, revision))
+        valid = false
+        assertTrue(!adapter.indexedStillCurrent(source, revision))
+        assertTrue(!adapter.revalidateIndexed(source, revision))
+        valid = true
+        assertTrue(adapter.open("b.tar"))
+        assertTrue(!adapter.indexedStillCurrent(source, revision))
+        assertTrue(!adapter.revalidateIndexed(source, revision))
+        assertEquals(listOf(true, false, false, true), checks)
+        assertEquals(0, legacy.v3CallCount)
+        adapter.close()
+    }
+
+    @Test
+    fun indexedPreviewCannotSurviveAnActorSwapOrTrustALegacyVerdict() = runTest {
+        val legacy = FakeV3RoutingBridge()
+        val adapter = NativeRoutingAdapter(legacy, clock, uuidGen, redactor)
+        val pins = listOf(GeoCoordinate(0.0, 0.0), GeoCoordinate(0.0, 0.01))
+        assertTrue(adapter.open("a.tar"))
+        val owner = BicycleArchive("a.tar", "a")
+        assertTrue(!adapter.revalidateIndexed(owner, adapter.graphRevision))
+        assertTrue(!adapter.indexedStillCurrent(owner, adapter.graphRevision))
+        val session = adapter.indexedRoutes(owner)
+        val response = assertNotNull(session.computeCheckedRoute(pins, BikeValhallaProfile.CITY, RoutingPreferences.DEFAULT))
+        assertEquals(RouteAccess.UNKNOWN, response.evidence.verdict)
+        assertTrue(adapter.open("b.tar"))
+        assertNull(session.computeCheckedRoute(pins, BikeValhallaProfile.CITY, RoutingPreferences.DEFAULT))
+        assertEquals(1, legacy.v3CallCount)
+        adapter.close()
+    }
+
+    @Test
+    fun checkedCallToOldV3IsUnverifiedAndNeverSolvesTwice() = runTest {
+        val old = FakeV3RoutingBridge()
+        val adapter = NativeRoutingAdapter(old, clock, uuidGen, redactor)
+        assertTrue(adapter.open("synthetic.tar"))
+        val revision = adapter.graphRevision
+        val checked = assertNotNull(adapter.computeCheckedRoute(
+            listOf(GeoCoordinate(0.0, 0.0), GeoCoordinate(0.0, 0.01)),
+            BikeValhallaProfile.MTB, RoutingPreferences(RoadPreference.MIXED_TRAILS, RouteOptimization.MORE_FOG),
+        ))
+        assertEquals(RouteAccess.UNKNOWN, checked.evidence.verdict)
+        assertEquals(TvRouteCosting.MTB, old.lastV3Options?.base?.costing)
+        assertEquals(1, old.v3CallCount)
+        assertEquals(0, old.v2CallCount)
+        adapter.close()
+        assertTrue(adapter.graphRevision != revision)
+    }
+
+    @Test
+    fun optInKeepsTheSingleNativeResponseBoundToItsVerdict() = runTest {
+        val legacy = FakeV3RoutingBridge()
+        val inspected = object : NativeRoutingBridge by legacy {
+            override fun routeChecked(
+                actorHandle: Long, waypoints: List<GeoCoordinate>, options: NativeRouteOptionsV3,
+            ) = CheckedRouteResponse(checkNotNull(legacy.v3Response), BicycleEvidence.fromNative(1, 1, 6, 3))
+        }
+        val adapter = NativeRoutingAdapter(inspected, clock, uuidGen, redactor)
+        assertTrue(adapter.open("fixture.tar"))
+        val checked = assertNotNull(adapter.computeCheckedRoute(
+            listOf(GeoCoordinate(0.0, 0.0), GeoCoordinate(0.0, 0.01)), BikeValhallaProfile.CITY, RoutingPreferences.DEFAULT,
+        ))
+        assertEquals(RouteAccess.DENIED, checked.evidence.verdict)
+        assertEquals(legacy.v3Response?.polyline6, checked.route.encodedPolyline)
+        assertEquals(0, legacy.v3CallCount + legacy.v2CallCount)
+        adapter.close()
     }
 
     @Test

@@ -142,6 +142,20 @@ private struct SimulatorAtlas: View {
                     activeZones: { [] }
                 )
                 runtimeBridge.attach(store: result)
+                let previewLock = NSLock()
+                let baseline = runtimeBridge.allUnlockedCellIDs()
+                result.onPreviewAtlasRoute = { [weak runtimeBridge] input in
+                    guard let runtimeBridge else { return .unavailable("Планировщик закрыт.") }
+                    return AtlasOfflineRouteBridge.plan(
+                        input, pack: noRegionalPack ? nil : installed, core: core, routingLock: previewLock,
+                        dem: retainedElevationProvider, provider: demProvider, revision: 1,
+                        permitted: {
+                            guard runtimeBridge.allUnlockedCellIDs() == baseline else { throw NativeCoreBridgeError.unavailable }
+                            return baseline
+                        },
+                        current: { !Task.isCancelled }
+                    )
+                }
 
                 result.atlasMap.activePackName = "Москва"
                 result.atlasMap.activePackSizeLabel = "20 МБ"

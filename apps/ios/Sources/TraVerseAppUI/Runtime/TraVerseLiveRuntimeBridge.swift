@@ -97,8 +97,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var liveSessionTrackPoints: [RedactedGeoPoint] = []
     private var lastPublishedLiveCellCount: Int = 0
     private var rideBaselineCells = Set<UInt64>()
-    private var unlockedCells = Set<UInt64>()
-    private var persistedPrivacyZones: [PersistedPrivacyZone] = []
+    private var atlasRouteRevision: Int64 = 0
+    private var unlockedCells = Set<UInt64>() {
+        didSet { if oldValue != unlockedCells { atlasRouteRevision &+= 1 } }
+    }
+    private var persistedPrivacyZones: [PersistedPrivacyZone] = [] {
+        didSet { if oldValue != persistedPrivacyZones { atlasRouteRevision &+= 1 } }
+    }
     private var cachedBikes: [PersistedBikeWithMileage] = []
     private var garageRevision: UInt64 = 0
     private var activeOverrideTarget: PostRideOverrideTarget?
@@ -191,6 +196,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 cachedGazetteerEngine = nil
             }
             installedPackDirectory = directory
+            atlasRouteRevision &+= 1
             return changed
         }
         if packChanged {
@@ -1055,6 +1061,23 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     @MainActor
     public func attach(store: TraVerseUiStore) {
         lock.withLock { self.store = store }
+        store.onPreviewAtlasRoute = { [weak self] input in
+            guard let self else { return .unavailable("Планировщик закрыт.") }
+            let (pack, revision) = self.lock.withLock { (self.installedPackDirectory, self.atlasRouteRevision) }
+            guard let policy = try? self.persistence.activePrivacyZonesSync() else {
+                return .unavailable("Настройки приватности недоступны.")
+            }
+            return AtlasOfflineRouteBridge.plan(
+                input, pack: pack, core: nativeCore, routingLock: routingLock, dem: elevationProvider,
+                provider: demProvider, revision: revision,
+                permitted: {
+                    guard try self.persistence.activePrivacyZonesSync() == policy else { throw NativeCoreBridgeError.unavailable }
+                    return try self.persistence.shareableUnlockedCellIDsSync()
+                },
+                current: { self.lock.withLock { self.atlasRouteRevision == revision && !self.isRideSessionActive } }
+            )
+        }
+        store.onClearAtlasRoute = { [weak self] in self?.clearPlannedRoute() }
         if store.onLoadSmartGarageHealthKitInputs == nil {
             store.onLoadSmartGarageHealthKitInputs = { [weak self] bikeId in
                 self?.loadSmartGarageHealthKitInputs(forBikeId: bikeId) ?? ([], [])

@@ -46,6 +46,8 @@ import com.traverse.presentation.garage.resolveDefaultSmartGaragePort
 import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.presentation.summary.PostRideSummarySessionCache
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -421,16 +423,34 @@ public class ActiveRideHudViewModel(
         }
     }
 
-    private fun startRide(intent: ActiveRideHudIntent.StartRide) {
-        if (currentState.phase != RideRecordingPhase.IDLE && currentState.phase != RideRecordingPhase.SUMMARY) {
-            return
+    public suspend fun startIndexedRide(
+        intent: ActiveRideHudIntent.StartRide,
+        isCurrent: () -> Boolean,
+    ): Boolean {
+        if (intent.navigationRoute == null) return false
+        val accepted = CompletableDeferred<Boolean>(currentCoroutineContext()[Job])
+        return try {
+            startRide(intent, { accepted.isActive && isCurrent() }, accepted) && accepted.await()
+        } finally {
+            accepted.cancel()
         }
-        if (!transitionGate.tryAcquire()) return
+    }
+
+    private fun startRide(
+        intent: ActiveRideHudIntent.StartRide,
+        isCurrent: (() -> Boolean)? = null,
+        accepted: CompletableDeferred<Boolean>? = null,
+    ): Boolean {
+        if (currentState.phase != RideRecordingPhase.IDLE && currentState.phase != RideRecordingPhase.SUMMARY) {
+            return false
+        }
+        if (!transitionGate.tryAcquire()) return false
 
         startRequested = true
         viewModelScope.launch {
             try {
                 fixMutex.withLock {
+                    if (isCurrent?.invoke() == false) return@withLock
                     val result = runCancellableCatching {
                         val rideId = idGenerator.next()
                         val startedAtMs = clock.nowEpochMs().coerceAtLeast(0L)
@@ -452,6 +472,11 @@ public class ActiveRideHudViewModel(
                     }
                     result.fold(
                         onSuccess = { ctx ->
+                            if (isCurrent?.invoke() == false) {
+                                // No fixes can enter the new WAL while fixMutex is held.
+                                recordingPort.finalizeRide(ctx.rideId)
+                                return@withLock
+                            }
                             val rideId = ctx.rideId
                             val startedAtMs = ctx.startedAtMs
                             invalidateInFlightEntitlement()
@@ -508,6 +533,7 @@ public class ActiveRideHudViewModel(
                             }
                             // INVARIANT: never suspend on UI effect delivery while holding fixMutex (background GPS recording has no active UI collector).
                             tryEmitEffect(ActiveRideHudEffect.RideStarted(rideId))
+                            accepted?.complete(true)
                         },
                         onFailure = { error ->
                             updateState {
@@ -520,7 +546,8 @@ public class ActiveRideHudViewModel(
                 startRequested = false
                 transitionGate.release()
             }
-        }
+        }.invokeOnCompletion { accepted?.complete(false) }
+        return true
     }
 
     private fun recordFix(intent: ActiveRideHudIntent.RecordFix) {

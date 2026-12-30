@@ -336,6 +336,27 @@ public struct NativeOdinManeuver: Sendable, Equatable, CustomStringConvertible, 
     public var debugDescription: String { "NativeOdinManeuver(<redacted>)" }
 }
 
+public struct NativeCheckedBicycleRoute: Sendable, CustomStringConvertible {
+    public let route: NativeRouteResult
+    public let version: Int32
+    public let verdict: Int32
+    public let reason: Int32
+    public let edgeCount: Int32
+    public let actorRevision: Int
+
+    public init(route: NativeRouteResult, version: Int32 = 0, verdict: Int32 = 0, reason: Int32 = 0, edgeCount: Int32 = 0,
+                actorRevision: Int = -1) {
+        self.route = route
+        self.version = version
+        self.verdict = verdict
+        self.reason = reason
+        self.edgeCount = edgeCount
+        self.actorRevision = actorRevision
+    }
+
+    public var description: String { "NativeCheckedBicycleRoute(<redacted>)" }
+}
+
 public struct NativeRouteResult: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
     public let points: [RedactedGeoPoint]
     public let maneuvers: [NativeOdinManeuver]
@@ -1572,17 +1593,33 @@ internal final class RoutingActorCache<Handle>: @unchecked Sendable {
         return (openCount, reuseCount, closeCount)
     }
 
+    func withCurrentActor(key: RoutingActorCacheKey, revision: Int, body: (Handle) -> Bool) -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        guard openCount == revision, cachedKey == key, let handle = cachedHandle else { return false }
+        return body(handle)
+    }
+
     func withActor<T>(
         key: RoutingActorCacheKey,
         open: () throws -> Handle,
         close: @escaping (Handle) -> Void,
         body: (Handle) throws -> T
     ) throws -> T {
+        try withActorRevision(key: key, open: open, close: close) { handle, _ in try body(handle) }
+    }
+
+    func withActorRevision<T>(
+        key: RoutingActorCacheKey,
+        open: () throws -> Handle,
+        close: @escaping (Handle) -> Void,
+        body: (Handle, Int) throws -> T
+    ) throws -> T {
         lock.lock()
         defer { lock.unlock() }
         if cachedKey == key, let existing = cachedHandle {
             reuseCount += 1
-            return try body(existing)
+            return try body(existing, openCount)
         }
         closeLocked()
         let opened = try open()
@@ -1590,7 +1627,7 @@ internal final class RoutingActorCache<Handle>: @unchecked Sendable {
         cachedHandle = opened
         cachedCloser = close
         openCount += 1
-        return try body(opened)
+        return try body(opened, openCount)
     }
 
     func invalidate() {
@@ -2387,6 +2424,47 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         preferences: NativeRoutingPreferences,
         language: NativeRouteLanguage = .ru
     ) throws -> NativeRouteResult {
+        try solveBicycleRoute(packDirectory: packDirectory, waypoints: waypoints, preferences: preferences,
+                              language: language, checkAccess: false).route
+    }
+
+    public func validateIndexedRoute(pack: URL, epoch: String, revision: Int, verifyContents: Bool) -> Bool {
+        guard let key = try? RoutingActorCacheKey.make(packDirectory: pack, graphEpochId: epoch) else { return false }
+        typealias Check = @convention(c) (OpaquePointer, UnsafePointer<tv_route_pack_input_t>?, UInt32) -> tv_route_status_t
+        return (try? withLibrary { lib in
+            guard let symbol = dlsym(lib, "tv_route_actor_validate_indexed_v1") else { return false }
+            let check = unsafeBitCast(symbol, to: Check.self)
+            return routeActorCache.withCurrentActor(key: key, revision: revision) { handle in
+                key.routingTarPath.withCString { path in
+                    epoch.withCString { value in
+                        var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: value)
+                        return check(handle, &source, verifyContents ? 1 : 0).rawValue == 0
+                    }
+                }
+            }
+        }) ?? false
+    }
+
+    public func checkedBicycleRoute(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage = .ru
+    ) throws -> NativeCheckedBicycleRoute {
+        try Task.checkCancellation()
+        let result = try solveBicycleRoute(packDirectory: packDirectory, waypoints: waypoints, preferences: preferences,
+                                           language: language, checkAccess: true)
+        try Task.checkCancellation()
+        return result
+    }
+
+    private func solveBicycleRoute(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage,
+        checkAccess: Bool
+    ) throws -> NativeCheckedBicycleRoute {
         struct Metadata: Decodable { let graph_epoch_id: String }
         let metadata = try JSONDecoder().decode(
             Metadata.self,
@@ -2399,7 +2477,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         let destination = packDirectory.appendingPathComponent("routing")
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        let v3Result: NativeRouteResult? = try withLibrary { lib in
+        let v3Result: NativeCheckedBicycleRoute? = try withLibrary { lib in
             guard allowRouteV3Symbol,
                   let rawV3 = dlsym(lib, "tv_route_actor_route_v3"),
                   let rawFreeV3 = dlsym(lib, "tv_route_response_v3_free") else {
@@ -2415,6 +2493,15 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 OpaquePointer, UnsafePointer<tv_route_request_t>?, UnsafePointer<tv_route_options_v3_t>?,
                 UnsafeMutablePointer<tv_route_response_v3_t>?
             ) -> tv_route_status_t
+            typealias IndexedV1 = @convention(c) (
+                OpaquePointer, UnsafePointer<tv_route_request_t>?, UnsafePointer<tv_route_options_v3_t>?,
+                UnsafePointer<tv_route_pack_input_t>?, UnsafeMutablePointer<tv_route_response_v3_t>?,
+                UnsafeMutablePointer<tv_route_access_v1_t>?
+            ) -> tv_route_status_t
+            typealias CheckedV1 = @convention(c) (
+                OpaquePointer, UnsafePointer<tv_route_request_t>?, UnsafePointer<tv_route_options_v3_t>?,
+                UnsafeMutablePointer<tv_route_response_v3_t>?, UnsafeMutablePointer<tv_route_access_v1_t>?
+            ) -> tv_route_status_t
             typealias FreeV3 = @convention(c) (UnsafeMutablePointer<tv_route_response_v3_t>?) -> Void
 
             let assemble = try symbol(lib, "tv_route_assemble_packs", as: Assemble.self)
@@ -2423,7 +2510,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             let routeV3 = unsafeBitCast(rawV3, to: RouteV3.self)
             let freeV3 = unsafeBitCast(rawFreeV3, to: FreeV3.self)
 
-            return try routeActorCache.withActor(
+            return try routeActorCache.withActorRevision(
                 key: cacheKey,
                 open: {
                     var output = tv_route_assembly_result_t()
@@ -2443,9 +2530,10 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 close: { actor in
                     closeActor(actor)
                 },
-                body: { actor in
+                body: { actor, actorRevision in
                     let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
                     var outResp = tv_route_response_v3_t()
+                    var evidence = tv_route_access_v1_t()
                     defer { freeV3(&outResp) }
 
                     var optsV3 = tv_route_options_v3_t(
@@ -2471,7 +2559,26 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                             search_cutoff_m: 500,
                             steps_factor: 50
                         )
-                        try self.check(Int32(routeV3(actor, &req, &optsV3, &outResp).rawValue))
+                        if checkAccess { try Task.checkCancellation() }
+                        if checkAccess, let symbol = dlsym(lib, "tv_route_actor_route_indexed_v1") {
+                            let solve = unsafeBitCast(symbol, to: IndexedV1.self)
+                            try cacheKey.routingTarPath.withCString { path in
+                                try metadata.graph_epoch_id.withCString { epoch in
+                                    var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: epoch)
+                                    try self.check(Int32(solve(actor, &req, &optsV3, &source, &outResp, &evidence).rawValue))
+                                }
+                            }
+                        } else if checkAccess, let symbol = dlsym(lib, "tv_route_actor_route_checked_v1") {
+                            let solve = unsafeBitCast(symbol, to: CheckedV1.self)
+                            try self.check(Int32(solve(actor, &req, &optsV3, &outResp, &evidence).rawValue))
+                        } else {
+                            try self.check(Int32(routeV3(actor, &req, &optsV3, &outResp).rawValue))
+                        }
+                        if checkAccess {
+                            try Task.checkCancellation()
+                            guard try RoutingActorCacheKey.make(packDirectory: packDirectory, graphEpochId: metadata.graph_epoch_id) == cacheKey
+                            else { throw NativeCoreBridgeError.unavailable }
+                        }
                     }
 
                     let points: [RedactedGeoPoint]
@@ -2508,11 +2615,12 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                         }
                     }
 
-                    return NativeRouteResult(
-                        points: points,
-                        maneuvers: maneuvers,
-                        distanceMeters: outResp.base.distance_m,
-                        durationSeconds: outResp.base.duration_s
+                    return NativeCheckedBicycleRoute(
+                        route: NativeRouteResult(points: points, maneuvers: maneuvers,
+                                                 distanceMeters: outResp.base.distance_m, durationSeconds: outResp.base.duration_s),
+                        version: Int32(clamping: evidence.version), verdict: Int32(clamping: evidence.verdict),
+                        reason: Int32(clamping: evidence.reason), edgeCount: Int32(clamping: evidence.edge_count),
+                        actorRevision: actorRevision
                     )
                 }
             )
@@ -2531,7 +2639,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         guard let primary = fallbackCandidates.first else {
             throw NativeCoreBridgeError.unavailable
         }
-        return NativeRouteResult(points: primary, maneuvers: [])
+        return NativeCheckedBicycleRoute(route: NativeRouteResult(points: primary, maneuvers: []))
     }
 
     public func buildGazetteerFromPMTiles(pmtilesPath: String, outputBinPath: String) throws -> NativeGazetteerBuildStats {

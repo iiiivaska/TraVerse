@@ -89,6 +89,8 @@ public final class TraVerseUiStore: ObservableObject {
     public var onDeleteManagedRegionPack: (@MainActor (String) async -> Bool)?
     public var onComputeManualRoute: (@MainActor (_ waypoints: [RedactedGeoPoint], _ selectedHexes: [ManualSelectedRouteHex], _ returnToOrigin: Bool, _ profile: BikeValhallaProfile) async -> ManualComputedRouteResult?)?
     public var onComputeExactWaypointRoute: (@MainActor (_ waypoints: [PlannedWaypoint], _ riderOrigin: RedactedGeoPoint?, _ returnToOrigin: Bool, _ profile: BikeValhallaProfile, _ preferences: TraVerseRoutingPreferences) async -> ExactWaypointComputedRoute?)?
+    var onPreviewAtlasRoute: (@Sendable (AtlasRouteInput) -> AtlasPreviewResult)?
+    var onClearAtlasRoute: (() -> Void)?
     public var onComputeSmartFogLoop: (@MainActor (_ preset: LoopDistancePreset, _ strategy: FogLoopStrategy, _ variantIndex: Int, _ profile: BikeValhallaProfile, _ preferences: TraVerseRoutingPreferences) async -> SmartFogLoopResult?)?
     public var onRestoreAutoQuest: (@MainActor () async -> Void)?
     public var onResolveH3Cell: ((RedactedGeoPoint) -> UInt64?)?
@@ -1623,6 +1625,75 @@ public final class TraVerseUiStore: ObservableObject {
         generateSmartFogLoop(preset: atlasMap.smartLoopPreset, variantIndex: nextVariant)
     }
 
+    func previewAtlasRoute(_ input: AtlasRouteInput) async -> AtlasPreviewResult {
+        guard let compute = onPreviewAtlasRoute else { return .unavailable("Планировщик недоступен.") }
+        if let quotaStore {
+            let decision = quotaStore.canGenerateQuest(
+                accessState: effectiveHasProAccess ? .proActive : .free,
+                targetRegionPackId: regionPackManager.activePackId ?? RegionPackCatalogSelector.preferredFullMoscowPackId
+            )
+            guard case .allowed = decision else {
+                return .unavailable("Проверьте домашний регион и лимит квестов.")
+            }
+        }
+        let job = Task.detached(priority: .userInitiated) { compute(input) }
+        let result = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+        guard !Task.isCancelled else { return .unavailable("Расчёт отменён.") }
+        if case .preview(let options) = result, options.first?.stillCurrent() != true {
+            return .unavailable("Данные изменились. Постройте маршрут заново.")
+        }
+        if case .preview(let options) = result, options.first?.gaps.isEmpty == true, !effectiveHasProAccess {
+            _ = try? quotaStore?.recordQuestGenerationResult(isOnboardingFirstQuest: false, succeeded: true)
+        }
+        return result
+    }
+
+    @Published private(set) var hasAtlasPreview = false
+    @Published private(set) var atlasPreviewSelection: UInt64 = 0
+
+    func showAtlasPreview(_ option: AtlasPreviewOption?) {
+        hasAtlasPreview = option != nil
+        if option != nil { atlasPreviewSelection &+= 1 }
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updatePlannerPreview(
+            option?.route.points ?? [], markers: option?.forecastMarkers ?? [],
+            loop: option?.waypoints.first == option?.waypoints.last
+        )
+    }
+
+    func restoreAtlasRoute() {
+        hasAtlasPreview = false
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updatePlannerPreview(nil)
+    }
+
+    func startAtlasRoute(_ option: AtlasPreviewOption, input: AtlasRouteInput) -> Bool {
+        guard option.gaps.isEmpty, !option.route.maneuvers.isEmpty, option.stillCurrent() else { return false }
+        let prefs = TraVerseRoutingPreferences(roadPreference: input.road, optimization: input.gain == 1 ? .flattest : .moreFog)
+        var admitted = false
+        startQuestRide(questTitle: "Квест в туман", admission: { [self] in
+            guard option.stillCurrent() else { return false }
+            onApplyExternalPlannedRoute?(option.route.points, option.waypoints, option.route.maneuvers, prefs)
+            (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(option.route.points)
+            setActiveQuestRoute(option.route.points, totalDistanceMeters: option.route.distanceMeters,
+                                odinManeuvers: option.route.maneuvers)
+            guard option.stillCurrent() else {
+                onClearAtlasRoute?()
+                setActiveQuestRoute([], odinManeuvers: [])
+                (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute([])
+                return false
+            }
+            admitted = true
+            return true
+        })
+        return admitted
+    }
+
+    func startUnplannedRide() {
+        onClearAtlasRoute?()
+        setActiveQuestRoute([], odinManeuvers: [])
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute([])
+        startQuestRide(questTitle: "Свободный заезд")
+    }
+
     public func generateSmartFogLoop(
         preset: LoopDistancePreset? = nil,
         variantIndex: Int? = nil
@@ -2914,6 +2985,10 @@ public final class TraVerseUiStore: ObservableObject {
 
     // INVARIANT: ADR-001 §2 — Never enter active recording HUD without dispatching StartRide and starting background GPS session when appGraph is wired.
     public func startQuestRide(questTitle: String? = nil) {
+        startQuestRide(questTitle: questTitle, admission: nil)
+    }
+
+    private func startQuestRide(questTitle: String?, admission: (() -> Bool)?) {
         atlasMap.errorMessage = nil
         activeRide.errorMessage = nil
 
@@ -2924,8 +2999,8 @@ public final class TraVerseUiStore: ObservableObject {
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
             } catch LiveCoreLocationError.permissionNotDetermined {
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
-                hasPendingQuestStart = true
-                pendingQuestTitle = questTitle
+                hasPendingQuestStart = admission == nil
+                pendingQuestTitle = admission == nil ? questTitle : nil
                 return
             } catch LiveCoreLocationError.permissionDenied, LiveCoreLocationError.permissionRestricted {
                 hasPendingQuestStart = false
@@ -2944,6 +3019,10 @@ public final class TraVerseUiStore: ObservableObject {
             hasPendingQuestStart = false
             pendingQuestTitle = nil
 
+            guard admission?() != false else {
+                graph.locationSession.stopBackgroundSession()
+                return
+            }
             if let forwarder = intentForwarder {
                 let effectiveQuestId: String? = activeQuestRoutePoints.count >= 2
                     ? (activeQuestId ?? TraVerseUuidV7Generator.generate())

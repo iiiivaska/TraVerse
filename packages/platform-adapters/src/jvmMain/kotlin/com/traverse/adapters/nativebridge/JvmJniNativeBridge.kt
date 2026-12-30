@@ -453,11 +453,59 @@ class JvmJniNativeBridge private constructor() {
             )
         }
 
+        override fun validateIndexed(actorHandle: Long, archive: BicycleArchive, verifyContents: Boolean): Boolean =
+            try {
+                routeValidateIndexedV1Native(actorHandle, archive.path, archive.epoch, verifyContents)
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            }
+
+        override fun routeIndexed(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            options: NativeRouteOptionsV3,
+            archive: BicycleArchive,
+        ): CheckedRouteResponse? = checked(actorHandle, waypoints, options, archive)
+
+        override fun routeChecked(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            options: NativeRouteOptionsV3,
+        ): CheckedRouteResponse? = checked(actorHandle, waypoints, options, null)
+
+        private fun checked(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            options: NativeRouteOptionsV3,
+            archive: BicycleArchive?,
+        ): CheckedRouteResponse? {
+            val metrics = DoubleArray(10)
+            val response = try {
+                computeManeuvers(actorHandle, waypoints, options, metrics, archive)
+            } catch (_: UnsatisfiedLinkError) {
+                return super<NativeRoutingBridge>.routeChecked(actorHandle, waypoints, options)
+            }
+            return CheckedRouteResponse(
+                response,
+                com.traverse.domain.quest.BicycleEvidence.fromNative(
+                    metrics[6].toInt(), metrics[7].toInt(), metrics[8].toInt(), metrics[9].toInt(),
+                ),
+            )
+        }
+
         override fun routeV3(
             actorHandle: Long,
             waypoints: List<GeoCoordinate>,
             options: NativeRouteOptionsV3,
-        ): NativeRouteResponse? {
+        ): NativeRouteResponse? = computeManeuvers(actorHandle, waypoints, options, DoubleArray(ROUTE_V3_METRICS_LENGTH))
+
+        private fun computeManeuvers(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            options: NativeRouteOptionsV3,
+            outMetrics: DoubleArray,
+            archive: BicycleArchive? = null,
+        ): NativeRouteResponse {
             if (actorHandle <= 0L || waypoints.size < 2 || waypoints.size > MAX_WAYPOINTS) {
                 return NativeRouteResponse(status = TvRouteStatus.ERR_INVALID_ARG)
             }
@@ -470,8 +518,7 @@ class JvmJniNativeBridge private constructor() {
                 flatWaypoints[i * 2] = wp.latDeg
                 flatWaypoints[i * 2 + 1] = wp.lonDeg
             }
-            val outMetrics = DoubleArray(ROUTE_V3_METRICS_LENGTH)
-            val packed = routeComputeWithOptionsV3Native(
+            val packed = if (outMetrics.size == ROUTE_V3_METRICS_LENGTH) routeComputeWithOptionsV3Native(
                 handle = actorHandle,
                 waypointLatLons = flatWaypoints,
                 searchCutoffM = options.base.searchCutoffMeters,
@@ -481,6 +528,16 @@ class JvmJniNativeBridge private constructor() {
                 optModeCode = options.base.optimizationMode.code,
                 languageCode = options.language.code,
                 outMetrics = outMetrics,
+            )
+            else if (archive != null) routeComputeIndexedV1Native(
+                actorHandle, flatWaypoints, options.base.searchCutoffMeters, options.base.stepsFactor,
+                options.base.costing.code, options.base.roadPreference.code, options.base.optimizationMode.code,
+                options.language.code, outMetrics, archive.path, archive.epoch,
+            )
+            else routeComputeCheckedV1Native(
+                actorHandle, flatWaypoints, options.base.searchCutoffMeters, options.base.stepsFactor,
+                options.base.costing.code, options.base.roadPreference.code, options.base.optimizationMode.code,
+                options.language.code, outMetrics,
             )
             val status = TvRouteStatus.fromCode(outMetrics[0].toInt())
             if (status != TvRouteStatus.OK || packed == null) {
@@ -1758,6 +1815,39 @@ class JvmJniNativeBridge private constructor() {
             optModeCode: Int,
             languageCode: Int,
             outMetrics: DoubleArray,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun routeComputeCheckedV1Native(
+            handle: Long,
+            waypointLatLons: DoubleArray,
+            searchCutoffM: Double,
+            stepsFactor: Double,
+            costingCode: Int,
+            roadPrefCode: Int,
+            optModeCode: Int,
+            languageCode: Int,
+            outMetrics: DoubleArray,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun routeValidateIndexedV1Native(
+            handle: Long, archive: String, epoch: String, verifyContents: Boolean,
+        ): Boolean
+
+        @JvmStatic
+        private external fun routeComputeIndexedV1Native(
+            handle: Long,
+            waypointLatLons: DoubleArray,
+            searchCutoffM: Double,
+            stepsFactor: Double,
+            costingCode: Int,
+            roadPrefCode: Int,
+            optModeCode: Int,
+            languageCode: Int,
+            outMetrics: DoubleArray,
+            archive: String,
+            epoch: String,
         ): ByteArray?
 
         @JvmStatic

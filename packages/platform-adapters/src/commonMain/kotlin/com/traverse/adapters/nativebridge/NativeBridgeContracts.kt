@@ -751,7 +751,35 @@ interface NativeRecordingBridge {
     ): NativeClipResult
 }
 
+class CheckedRouteResponse(
+    val response: NativeRouteResponse,
+    val evidence: com.traverse.domain.quest.BicycleEvidence,
+)
+
+class BicycleArchive(val path: String, val epoch: String) {
+    override fun toString() = "BicycleArchive(<redacted>)"
+}
+
 interface NativeRoutingBridge {
+    fun validateIndexed(actorHandle: Long, archive: BicycleArchive, verifyContents: Boolean): Boolean = false
+
+    fun routeIndexed(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        options: NativeRouteOptionsV3,
+        archive: BicycleArchive,
+    ): CheckedRouteResponse? = routeChecked(actorHandle, waypoints, options)?.let {
+        CheckedRouteResponse(it.response, com.traverse.domain.quest.BicycleEvidence.UNKNOWN)
+    }
+
+    fun routeChecked(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        options: NativeRouteOptionsV3,
+    ): CheckedRouteResponse? = routeV3(actorHandle, waypoints, options)?.let {
+        CheckedRouteResponse(it, com.traverse.domain.quest.BicycleEvidence.UNKNOWN)
+    }
+
     fun abiVersion(): Int
 
     fun openActor(tilesTarPath: String): Long

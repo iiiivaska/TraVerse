@@ -8,7 +8,11 @@ import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.ComputedRouteCandidates
 import com.traverse.domain.ports.RedactorPort
-import com.traverse.domain.ports.RoutingEnginePort
+import com.traverse.domain.quest.CheckedBicycleRoute
+import com.traverse.domain.quest.CheckedBicycleRouting
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RoadPreference
@@ -69,7 +73,10 @@ class NativeRoutingAdapter(
     private val searchCutoffMeters: Double = DEFAULT_SEARCH_CUTOFF_METERS,
     private val stepsFactor: Double = DEFAULT_STEPS_FACTOR,
     private val onDiagnostic: ((String) -> Unit)? = null,
-) : RoutingEnginePort {
+) : CheckedBicycleRouting {
+    private val actorRevision = MutableStateFlow(0L)
+    val graphRevision: Long get() = actorRevision.value
+
     private val mutex = Mutex()
     private var actorHandle: Long = 0L
     private var defaultCosting: TvRouteCosting = TvRouteCosting.BICYCLE
@@ -107,6 +114,7 @@ class NativeRoutingAdapter(
             return@withLock false
         }
         actorHandle = handle
+        actorRevision.value++
         true
     }
 
@@ -141,6 +149,66 @@ class NativeRoutingAdapter(
         waypoints: List<GeoCoordinate>,
         profile: BikeValhallaProfile,
     ): Route? = computeRoute(waypoints, profile)
+
+    suspend fun revalidateIndexed(archive: BicycleArchive, revision: Long): Boolean = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        val valid = graphRevision == revision && actorHandle > 0 && bridge.validateIndexed(actorHandle, archive, true)
+        currentCoroutineContext().ensureActive()
+        valid
+    }
+
+    fun indexedStillCurrent(archive: BicycleArchive, revision: Long): Boolean {
+        if (!mutex.tryLock()) return false
+        return try {
+            graphRevision == revision && actorHandle > 0 && bridge.validateIndexed(actorHandle, archive, false)
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    fun indexedRoutes(archive: BicycleArchive): CheckedBicycleRouting {
+        val expected = graphRevision
+        return object : CheckedBicycleRouting by this@NativeRoutingAdapter {
+            override suspend fun computeCheckedRoute(
+                waypoints: List<GeoCoordinate>,
+                profile: BikeValhallaProfile,
+                preferences: RoutingPreferences,
+            ): CheckedBicycleRoute? = solveChecked(waypoints, profile, preferences, archive, expected)
+        }
+    }
+
+    override suspend fun computeCheckedRoute(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        preferences: RoutingPreferences,
+    ): CheckedBicycleRoute? = solveChecked(waypoints, profile, preferences, null, graphRevision)
+
+    private suspend fun solveChecked(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        preferences: RoutingPreferences,
+        archive: BicycleArchive?,
+        expected: Long,
+    ): CheckedBicycleRoute? = mutex.withLock {
+        if (expected != graphRevision || actorHandle <= 0 || waypoints.size !in 2..50) return@withLock null
+        val options = NativeRouteOptionsV3(
+            NativeRouteOptionsV2(
+                costing = TvRouteCosting.fromBikeProfile(profile),
+                roadPreference = TvRouteRoadPreference.fromCode(preferences.roadPreference.code),
+                optimizationMode = TvRouteOptimizationMode.fromCode(preferences.optimization.code),
+                searchCutoffMeters = searchCutoffMeters, stepsFactor = stepsFactor,
+            ),
+            TvRouteLanguage.fromLanguageTag(defaultLanguage),
+        )
+        currentCoroutineContext().ensureActive()
+        val checked = if (archive == null) bridge.routeChecked(actorHandle, waypoints, options)
+        else bridge.routeIndexed(actorHandle, waypoints, options, archive)
+        if (checked == null) return@withLock null
+        currentCoroutineContext().ensureActive()
+        if (checked.response.status != TvRouteStatus.OK) return@withLock null
+        val route = toRouteSuccess(checked.response, DEFAULT_ROUTE_NAME)?.route ?: return@withLock null
+        CheckedBicycleRoute(route, checked.evidence)
+    }
 
     override suspend fun computeRouteWithPreferences(
         waypoints: List<GeoCoordinate>,
@@ -522,6 +590,7 @@ class NativeRoutingAdapter(
         val current = actorHandle
         if (current > 0L) {
             actorHandle = 0L
+            actorRevision.value++
             bridge.closeActor(current)
         }
     }

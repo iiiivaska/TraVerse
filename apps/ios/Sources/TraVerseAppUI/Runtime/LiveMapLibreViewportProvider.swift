@@ -1094,6 +1094,11 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public let overviewBasemap: URL?
     public var debugInitialZoomLevel: Double?
     public private(set) var route: [RedactedGeoPoint]
+    fileprivate var plannerPreview: [RedactedGeoPoint]?
+    fileprivate var forecastMarkers: [RedactedGeoPoint] = []
+    fileprivate var plannerLoop = false
+    fileprivate(set) var plannerCenter: RedactedGeoPoint?
+    fileprivate var atlasLine: [RedactedGeoPoint] { plannerPreview ?? route }
     public private(set) var manualSelectedHexes: [ManualSelectedRouteHex] = []
     public private(set) var exactWaypoints: [PlannedWaypoint] = []
     public private(set) var elevationScrubCoordinate: RedactedGeoPoint?
@@ -1419,6 +1424,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         packBBox: RegionPackCatalogBBox? = nil
     ) throws {
         let validated = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: regionPacksRoot)
+        plannerPreview = nil
+        plannerCenter = nil
         self.basemap = validated
         self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
         self.demReliefBuildTask?.cancel()
@@ -1432,6 +1439,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     public func unmountInstalledPack() {
         guard basemap != nil || packBBox != nil else { return }
+        plannerPreview = nil
+        plannerCenter = nil
         self.basemap = nil
         self.packBBox = nil
         self.demReliefBuildTask?.cancel()
@@ -1439,6 +1448,14 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         self.lastRequestedDemKey = nil
         self.activeDemRelief = nil
         self.route = []
+        revision &+= 1
+    }
+
+    func updatePlannerPreview(_ points: [RedactedGeoPoint]?, markers: [RedactedGeoPoint] = [], loop: Bool = false) {
+        plannerPreview = points
+        forecastMarkers = markers
+        plannerLoop = loop
+        exactWaypointsRevision &+= 1
         revision &+= 1
     }
 
@@ -3081,11 +3098,12 @@ private struct AtlasMapView: UIViewRepresentable {
     let settings: TraVerseMapViewportContext
     let select: ((RedactedGeoPoint) -> Void)?
 
-    private var viewTopInset: CGFloat {
-        0
+    private var isPreview: Bool {
+        settings.style == .atlasCorridor && provider.plannerPreview?.isEmpty == false
     }
 
     private var viewDockInset: CGFloat {
+        if isPreview { return 0 }
         if let dynamicBottomInset {
             return CGFloat(dynamicBottomInset)
         }
@@ -3117,7 +3135,6 @@ private struct AtlasMapView: UIViewRepresentable {
         let map = MLNMapView(frame: .zero, styleJSON: context.coordinator.style(self))
         map.delegate = context.coordinator
         map.automaticallyAdjustsContentInset = false
-        map.contentInset.top = viewTopInset
         map.contentInset.bottom = viewDockInset
         let isPostcard = settings.style == .sharePostcard
         let isActiveRideHud = settings.style == .sunlightActiveRide
@@ -3129,10 +3146,11 @@ private struct AtlasMapView: UIViewRepresentable {
         )
         map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
         map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
+        let attributionInset = isPreview ? max(16, CGFloat(dynamicBottomInset ?? 0) - map.safeAreaInsets.bottom) : 16
         map.logoViewPosition = .bottomLeft
-        map.logoViewMargins = CGPoint(x: 18, y: 16)
+        map.logoViewMargins = CGPoint(x: 18, y: attributionInset)
         map.attributionButtonPosition = .bottomLeft
-        map.attributionButtonMargins = CGPoint(x: 112, y: 16)
+        map.attributionButtonMargins = CGPoint(x: 112, y: attributionInset)
         map.compassView.isHidden = true
         let isLockedPrivacyEditor = settings.style == .privacyZoneEditor && settings.isPrivacyZoneCenterLocked
         map.isScrollEnabled = !isPostcard && !isLockedPrivacyEditor
@@ -3276,10 +3294,11 @@ private struct AtlasMapView: UIViewRepresentable {
         }
         map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
         map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
+        let attributionInset = isPreview ? max(16, CGFloat(dynamicBottomInset ?? 0) - map.safeAreaInsets.bottom) : 16
         map.logoViewPosition = .bottomLeft
-        map.logoViewMargins = CGPoint(x: 18, y: 16)
+        map.logoViewMargins = CGPoint(x: 18, y: attributionInset)
         map.attributionButtonPosition = .bottomLeft
-        map.attributionButtonMargins = CGPoint(x: 112, y: 16)
+        map.attributionButtonMargins = CGPoint(x: 112, y: attributionInset)
         map.compassView.isHidden = true
         let isLockedPrivacyEditor = settings.style == .privacyZoneEditor && settings.isPrivacyZoneCenterLocked
         if delegate.draggingWaypointId == nil {
@@ -3288,8 +3307,7 @@ private struct AtlasMapView: UIViewRepresentable {
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard && settings.style != .privacyZoneEditor
         map.isPitchEnabled = !isPostcard && settings.style != .privacyZoneEditor
-        if abs(map.contentInset.top - viewTopInset) > 0.5 || abs(map.contentInset.bottom - viewDockInset) > 0.5 {
-            map.contentInset.top = viewTopInset
+        if abs(map.contentInset.bottom - viewDockInset) > 0.5 {
             map.contentInset.bottom = viewDockInset
         }
 
@@ -3350,7 +3368,7 @@ private struct AtlasMapView: UIViewRepresentable {
 
         let routeSheetHeightChanged = abs((previous.dynamicBottomInset ?? 0) - (dynamicBottomInset ?? 0)) > 4.0
             || previous.settings.isRouteBuilderElevationExpanded != settings.isRouteBuilderElevationExpanded
-        if settings.isRouteBuilderActive,
+        if settings.isRouteBuilderActive || (settings.style == .atlasCorridor && provider.plannerPreview?.isEmpty == false),
            delegate.draggingWaypointId == nil,
            (syncPlan.syncRoute
             || syncPlan.syncExactWaypoints
@@ -3586,6 +3604,9 @@ private struct AtlasMapView: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
             view.provider.updateLiveCameraPitch(Double(map.camera.pitch))
+            if view.settings.style == .atlasCorridor, CLLocationCoordinate2DIsValid(map.centerCoordinate) {
+                view.provider.plannerCenter = RedactedGeoPoint(latDeg: map.centerCoordinate.latitude, lonDeg: map.centerCoordinate.longitude)
+            }
             if view.settings.style == .privacyZoneEditor,
                !view.settings.isPrivacyZoneCenterLocked,
                !isProgrammaticPrivacyCentering {
@@ -3664,11 +3685,11 @@ private struct AtlasMapView: UIViewRepresentable {
 
         func fitCameraToRouteAndWaypoints(on map: MLNMapView, animated: Bool) {
             var coords: [CLLocationCoordinate2D] = []
-            coords.reserveCapacity(view.provider.exactWaypoints.count + view.provider.route.count)
-            for pin in view.provider.exactWaypoints {
+            coords.reserveCapacity(view.provider.exactWaypoints.count + view.provider.atlasLine.count)
+            for pin in view.provider.exactWaypoints where view.provider.plannerPreview == nil {
                 coords.append(CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg))
             }
-            for pt in view.provider.route {
+            for pt in view.provider.atlasLine {
                 coords.append(CLLocationCoordinate2D(latitude: pt.latDeg, longitude: pt.lonDeg))
             }
             guard coords.count >= 2 else { return }
@@ -3695,6 +3716,16 @@ private struct AtlasMapView: UIViewRepresentable {
                 ? max(measuredBottom + 24.0, 580.0)
                 : max(measuredBottom + 24.0, 380.0)
             let remainingBottomPad = max(36.0, desiredBottom - map.contentInset.bottom)
+            if view.provider.plannerPreview != nil {
+                // A fitted camera converted to altitude and reapplied loses its padding on inset viewports.
+                let top = max(120, map.safeAreaInsets.top + 76)
+                let bottom = min(measuredBottom + 40, max(0, map.bounds.height - top - 56))
+                map.setVisibleCoordinateBounds(
+                    bounds, edgePadding: UIEdgeInsets(top: top, left: 48, bottom: bottom, right: 48),
+                    animated: false, completionHandler: nil
+                )
+                return
+            }
             let insets = UIEdgeInsets(top: 172, left: 56, bottom: remainingBottomPad, right: 56)
             let fitted = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: insets)
             map.setCamera(fitted, withDuration: animated ? 0.28 : 0.0, animationTimingFunction: nil)
@@ -3853,8 +3884,9 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         private func syncExactWaypointPins(on style: MLNStyle) {
-            let pins = view.provider.exactWaypoints
-            guard view.settings.style == .atlasCorridor, !pins.isEmpty else {
+            let preview = view.provider.plannerPreview
+            let pins = preview == nil ? view.provider.exactWaypoints : []
+            guard view.settings.style == .atlasCorridor, !pins.isEmpty || preview?.isEmpty == false else {
                 if let layer = style.layer(withIdentifier: Self.exactWaypointsLayerId) {
                     style.removeLayer(layer)
                 }
@@ -3871,12 +3903,30 @@ private struct AtlasMapView: UIViewRepresentable {
                 }
             }
 
-            let features: [MLNPointFeature] = pins.enumerated().map { idx, pin in
+            var features: [MLNPointFeature] = pins.enumerated().map { idx, pin in
                 let feature = MLNPointFeature()
                 feature.coordinate = CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg)
                 let num = min(max(idx + 1, 1), ExactWaypointRouteBuilder.maxWaypoints)
                 feature.attributes = ["icon": "exact-waypoint-pin-\(num)"]
                 return feature
+            }
+            if let preview, let start = preview.first, let finish = preview.last {
+                for label in ["A", "B", ""] {
+                    if let image = Self.renderExactWaypointPinImage(number: 0, theme: view.theme, label: label) {
+                        style.setImage(image, forName: "preview-" + (label.isEmpty ? "new" : label))
+                    }
+                }
+                func append(_ point: RedactedGeoPoint, _ label: String) {
+                    let feature = MLNPointFeature()
+                    feature.coordinate = CLLocationCoordinate2D(latitude: point.latDeg, longitude: point.lonDeg)
+                    feature.attributes = ["icon": "preview-" + label]
+                    features.append(feature)
+                }
+                for point in view.provider.forecastMarkers where point != start && point != finish {
+                    append(point, "new")
+                }
+                append(start, "A")
+                if !view.provider.plannerLoop { append(finish, "B") }
             }
             let collection = MLNShapeCollectionFeature(shapes: features)
 
@@ -3949,16 +3999,18 @@ private struct AtlasMapView: UIViewRepresentable {
 
         private static func renderExactWaypointPinImage(
             number: Int,
-            theme: TvTheme
+            theme: TvTheme,
+            label: String? = nil
         ) -> UIImage? {
-            let diameter = theme.metrics.spacingXl + theme.metrics.spacingXs
+            let dot = label == ""
+            let diameter = dot ? theme.metrics.spacingSm : theme.metrics.spacingXl + (label == nil ? theme.metrics.spacingXs : theme.metrics.spacingMd)
             let borderWidth = theme.elevation.dock.sunlightBorderWidth + theme.elevation.cardSubtle.sunlightBorderWidth * 0.5
             let badge = ZStack {
                 Circle()
-                    .fill(theme.colors.mapPinFill)
+                    .fill(dot ? theme.colors.mapPinBorder : theme.colors.mapPinFill)
                 Circle()
-                    .strokeBorder(theme.colors.mapPinBorder, lineWidth: borderWidth)
-                Text("\(number)")
+                    .strokeBorder(dot ? theme.colors.mapPinFill : theme.colors.mapPinBorder, lineWidth: borderWidth)
+                Text(label ?? "\(number)")
                     .tvTextStyle(theme.typography.captionMetric)
                     .fontWeight(.bold)
                     .foregroundStyle(theme.colors.mapPinInk)
@@ -4539,9 +4591,10 @@ private struct AtlasMapView: UIViewRepresentable {
                 style: view.settings.style,
                 privacyZoneMasked: view.settings.privacyZoneMasked
             )
+            let line = view.settings.style == .atlasCorridor ? view.provider.atlasLine : view.provider.route
             let routeSegments: [[RedactedGeoPoint]] = shouldMaskPrivacy
-                ? LiveMapLibreViewportProvider.filterRouteSegments(view.provider.route, excluding: view.provider.maskedPrivacyZones)
-                : (view.provider.route.count >= 2 ? [view.provider.route] : [])
+                ? LiveMapLibreViewportProvider.filterRouteSegments(line, excluding: view.provider.maskedPrivacyZones)
+                : (line.count >= 2 ? [line] : [])
 
             guard !routeSegments.isEmpty else {
                 for layerId in routeLayerIds {
@@ -4563,7 +4616,9 @@ private struct AtlasMapView: UIViewRepresentable {
             let isPostcardTrack = view.settings.style == .sharePostcard
             let stroke: UIColor = .init(view.theme.colors.accentRoutePrimary)
             let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
-            let xrayOpacity = RouteLineLayerPolicy.xrayOpacity(for: view.theme)
+            let selectedLightPreview = view.isPreview && !view.settings.isRouteBuilderActive &&
+                view.theme.mode == .atlasLight && !view.theme.isDarkAppearance
+            let xrayOpacity = selectedLightPreview ? 1.0 : RouteLineLayerPolicy.xrayOpacity(for: view.theme)
             let showsHudTopCasing = RouteLineLayerPolicy.showsHudTopCasing(for: view.theme)
             let lineWidthExpr: NSExpression = isPostcardTrack
                 ? NSExpression(forConstantValue: 4.5)

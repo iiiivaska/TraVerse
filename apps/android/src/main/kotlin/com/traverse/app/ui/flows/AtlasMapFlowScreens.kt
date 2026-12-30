@@ -47,6 +47,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.painterResource
 import com.traverse.app.R
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.traverse.app.ui.components.LocalMapHost
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -224,8 +226,12 @@ fun MapHomeDefaultScreen(
     onDownloadInlineOffer: (String) -> Unit = {},
     onCancelInlineOfferDownload: (String) -> Unit = {},
     onDismissInlineOffer: (String) -> Unit = {},
+    offlinePlanner: (@Composable (onManual: () -> Unit) -> Unit)? = null,
+    onQuickStart: (() -> Unit)? = null,
 ) {
     AtlasMapOperateScreen(
+        offlinePlanner = offlinePlanner,
+        onQuickStart = onQuickStart,
         atlas = atlas,
         quest = quest,
         exactRoute = exactRoute,
@@ -356,8 +362,12 @@ fun MapHomeDarkScreen(
     onDownloadInlineOffer: (String) -> Unit = {},
     onCancelInlineOfferDownload: (String) -> Unit = {},
     onDismissInlineOffer: (String) -> Unit = {},
+    offlinePlanner: (@Composable (onManual: () -> Unit) -> Unit)? = null,
+    onQuickStart: (() -> Unit)? = null,
 ) {
     AtlasMapOperateScreen(
+        offlinePlanner = offlinePlanner,
+        onQuickStart = onQuickStart,
         atlas = atlas,
         quest = quest,
         exactRoute = exactRoute,
@@ -435,6 +445,8 @@ private fun AtlasMapOperateScreen(
     onToggle2d3dPitch: () -> Unit = onCycleTrackingMode,
     is3dPitchActive: Boolean = false,
     onResetCompassToNorth: () -> Unit,
+    offlinePlanner: (@Composable (onManual: () -> Unit) -> Unit)?,
+    onQuickStart: (() -> Unit)?,
     onStartFreeRide: () -> Unit,
     onEnterExactRouteBuilder: () -> Unit,
     onExitExactRouteBuilder: () -> Unit,
@@ -486,6 +498,8 @@ private fun AtlasMapOperateScreen(
     var measuredSheetPadDp by remember { mutableStateOf(0.dp) }
     val navBarsBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var sheetDetent by remember(initialSheetDetent) { mutableStateOf(initialSheetDetent) }
+    val hasPreview = LocalMapHost.current?.routePreview?.collectAsStateWithLifecycle()?.value?.route != null
+    val plannerHeight = if (hasPreview) containerHeightDp * 0.66f else containerHeightDp
     var showLayersSheet by remember(initialLayersSheetOpen) { mutableStateOf(initialLayersSheetOpen) }
     val setLayersSheet: (Boolean) -> Unit = { open ->
         showLayersSheet = open
@@ -662,7 +676,7 @@ private fun AtlasMapOperateScreen(
                 ),
             horizontalAlignment = Alignment.End,
         ) {
-            if (sheetDetent == TvSheetDetent.Peek || exactRoute.isActive) {
+            if (sheetDetent != TvSheetDetent.Full || exactRoute.isActive) {
                 Column(
                     modifier = Modifier.padding(end = theme.metrics.spacingLg, bottom = theme.metrics.spacingMd),
                     verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
@@ -767,9 +781,11 @@ private fun AtlasMapOperateScreen(
                                 onScrubElevationFraction(null)
                             }
                         },
-                        containerHeight = containerHeightDp.dp,
+                        containerHeight = plannerHeight.dp,
                         onMapBottomPaddingChange = { pad ->
-                            measuredSheetPadDp = pad
+                            measuredSheetPadDp = if (hasPreview && sheetDetent == TvSheetDetent.Full) {
+                                (plannerHeight * TvSheetDetent.Full.heightFraction).dp
+                            } else pad
                         },
                         modifier = if (sheetDetent == TvSheetDetent.Peek) {
                             Modifier
@@ -781,6 +797,8 @@ private fun AtlasMapOperateScreen(
                     ) { currentDetent ->
                         CompositionLocalProvider(LocalTvTheme provides theme) {
                             AtlasDetentSheetContent(
+                                offlinePlanner = offlinePlanner,
+                                onQuickStart = onQuickStart,
                                 detent = currentDetent,
                                 quest = quest,
                                 exactRoute = exactRoute,
@@ -1267,6 +1285,8 @@ private fun AtlasDetentSheetContent(
     onOpenBikeSwitcher: () -> Unit,
     onExpandToHalf: () -> Unit,
     onEnterRouteBuilder: () -> Unit,
+    offlinePlanner: (@Composable (onManual: () -> Unit) -> Unit)?,
+    onQuickStart: (() -> Unit)?,
     onStartFreeRide: () -> Unit,
     onSelectSmartLoopPreset: (LoopDistancePreset) -> Unit,
     onSelectSmartLoopStrategy: (FogLoopStrategy) -> Unit,
@@ -1284,6 +1304,10 @@ private fun AtlasDetentSheetContent(
     val theme = LocalTvTheme.current
     val view = LocalView.current
     val buttonHeight = theme.metrics.touchMin + theme.metrics.spacingXs
+    val scroll = rememberScrollState()
+    val shown = LocalMapHost.current?.routePreview?.collectAsStateWithLifecycle()?.value?.route
+    androidx.compose.runtime.LaunchedEffect(shown) { scroll.scrollTo(0) }
+    var legacy by remember { mutableStateOf(false) }
     var selectedTab by remember(initialSavedRoutesTab) {
         mutableStateOf(
             if (initialSavedRoutesTab) AtlasExpandedSheetTab.SAVED_ROUTES else AtlasExpandedSheetTab.FOG_QUESTS,
@@ -1293,7 +1317,7 @@ private fun AtlasDetentSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (detent == TvSheetDetent.Full) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            .then(if (detent != TvSheetDetent.Peek) Modifier.verticalScroll(scroll) else Modifier),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
         if (detent == TvSheetDetent.Peek) {
@@ -1314,7 +1338,13 @@ private fun AtlasDetentSheetContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = buttonHeight)
-                            .clickable(onClick = onEnterRouteBuilder)
+                            .clickable {
+                                if (offlinePlanner == null) onEnterRouteBuilder() else {
+                                    selectedTab = AtlasExpandedSheetTab.FOG_QUESTS
+                                    legacy = false
+                                    onExpandToHalf()
+                                }
+                            }
                             .padding(horizontal = theme.metrics.spacingMd),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1340,14 +1370,14 @@ private fun AtlasDetentSheetContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = buttonHeight)
-                            .clickable(onClick = onStartFreeRide)
+                            .clickable(onClick = onQuickStart ?: onStartFreeRide)
                             .padding(horizontal = theme.metrics.spacingMd),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TvIconView(icon = TvIcon.Play, size = theme.metrics.spacingXl, tint = theme.colors.inkOnAccent)
                         Text(
-                            text = "Поехали",
+                            text = if (onQuickStart == null) "Поехали" else "Запись",
                             style = theme.typography.buttonLabel.textStyle,
                             color = theme.colors.inkOnAccent,
                             maxLines = 1,
@@ -1360,7 +1390,13 @@ private fun AtlasDetentSheetContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = theme.metrics.spacing3xl)
-                    .clickable(onClick = onExpandToHalf),
+                    .clickable {
+                        if (offlinePlanner != null) {
+                            selectedTab = AtlasExpandedSheetTab.FOG_QUESTS
+                            legacy = false
+                        }
+                        onExpandToHalf()
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1444,7 +1480,17 @@ private fun AtlasDetentSheetContent(
                     onToggleFavorite = onToggleSavedRouteFavorite,
                     onDeleteSavedRoute = onDeleteSavedRoute,
                 )
+            } else if (offlinePlanner != null && !legacy) {
+                offlinePlanner(onEnterRouteBuilder)
+                androidx.compose.material3.TextButton(onClick = { legacy = true }) {
+                    Text("Другие квесты", color = theme.colors.inkPrimary)
+                }
             } else {
+                if (offlinePlanner != null) {
+                    androidx.compose.material3.TextButton(onClick = { legacy = false }) {
+                        Text("Петля или из A в B", color = theme.colors.inkPrimary)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

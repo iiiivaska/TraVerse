@@ -113,13 +113,15 @@ std::string build_valhalla_route_request_v2_json(
     const std::vector<tv_route_coord_t>& waypoints,
     const tv_route_options_v2_t& opts,
     double cutoff_m,
-    double steps_factor
+    double steps_factor,
+    bool through = false
 );
 std::string build_valhalla_route_request_v3_json(
     const std::vector<tv_route_coord_t>& waypoints,
     const tv_route_options_v3_t& opts,
     double cutoff_m,
-    double steps_factor
+    double steps_factor,
+    bool through = false
 );
 std::string build_valhalla_trace_request_json(
     const std::vector<tv_route_coord_t>& shape,

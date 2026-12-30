@@ -1,6 +1,9 @@
 package com.traverse.app.ui
 
 import android.app.Activity
+import com.traverse.app.di.AtlasOfflineRoutes
+import com.traverse.app.ui.flows.AtlasOfflineRoutePanel
+import com.traverse.app.ui.flows.AtlasRouteDraft
 import android.content.Intent
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -1138,14 +1141,17 @@ fun TraVerseAppRoot(
         }
     }
 
+    var explicitRide by remember { mutableStateOf<ActiveRideHudIntent.StartRide?>(null) }
     val beginRideAndEnterHud: (String) -> Unit = { title ->
+        val requestedRide = explicitRide
+        explicitRide = null
         val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
         val atlasSnapshot = appGraph.atlasMapViewModel.uiState.value
         val activePlannedRoute = atlasSnapshot.plannedRoute
         val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
         if (hudPhase == RideRecordingPhase.IDLE || hudPhase == RideRecordingPhase.SUMMARY) {
             appGraph.activeRideHudViewModel.onIntent(
-                TraVerseUiProjector.buildStartRideIntent(
+                requestedRide ?: TraVerseUiProjector.buildStartRideIntent(
                     riderId = appGraph.riderId,
                     bikeId = activeBikeId,
                     plannedRoute = activePlannedRoute,
@@ -1968,7 +1974,40 @@ fun TraVerseAppRoot(
     }
 
     val startQuestAndEnterHud: (String) -> Unit = { title ->
+        explicitRide = null
         requestRideLocationPermissions(title, false)
+    }
+    val quickStart: () -> Unit = {
+        val title = "Свободный заезд"
+        explicitRide = ActiveRideHudIntent.StartRide(
+            riderId = appGraph.riderId, bikeId = activeBikeItem?.bike?.id, title = title, bikeProfile = activeBikeProfile,
+        )
+        requestRideLocationPermissions(title, false)
+    }
+    var routeDraft by remember(activeBikeProfile) { mutableStateOf(AtlasRouteDraft(bike = activeBikeProfile)) }
+    val planner = remember(appGraph) { AtlasOfflineRoutes(appGraph) }
+    val offlinePanel: @Composable (() -> Unit) -> Unit = { manual ->
+        androidx.compose.runtime.key(
+            atlasRootState.activeRegionPack, atlasRootState.territory, privacyRootState, packDownloadState,
+        ) {
+            AtlasOfflineRoutePanel(
+                planner, routeDraft, { routeDraft = it }, atlasRootState.routingPreferences.roadPreference,
+                lastLiveCoordinate.takeIf { hasLocationPermission }, activeCameraCenter, manual,
+            ) { selected, request, stillCurrent ->
+                if (!locationController.hasAnyLocationPermission()) {
+                    locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+                    true
+                } else {
+                    val intent = TraVerseUiProjector.buildStartRideIntent(
+                        appGraph.riderId, activeBikeItem?.bike?.id, selected.route, "Квест в туман",
+                        selected.waypoints, request.bikeProfile, atlasRootState.routingPreferences,
+                    )
+                    val started = appGraph.activeRideHudViewModel.startIndexedRide(intent, stillCurrent)
+                    if (started) navState = navState.navigateTo(preferredHudDestination())
+                    started
+                }
+            }
+        }
     }
 
     TvThemeProvider(preset = activeVisualPreset, mode = activeThemeMode) {
@@ -2186,6 +2225,8 @@ fun TraVerseAppRoot(
                 }
                 val activeBikeLabel = activeBikeItem?.bike?.name ?: activeBikeProfile.displayNameRu
                 MapHomeDefaultScreen(
+                    offlinePlanner = offlinePanel,
+                    onQuickStart = quickStart,
                     atlas = atlas,
                     quest = questProjection,
                     manualRoute = manualRouteProjection,
@@ -2362,6 +2403,8 @@ fun TraVerseAppRoot(
                 }
                 val activeBikeLabel = activeBikeItem?.bike?.name ?: activeBikeProfile.displayNameRu
                 MapHomeDarkScreen(
+                    offlinePlanner = offlinePanel,
+                    onQuickStart = quickStart,
                     atlas = atlas,
                     quest = questProjection,
                     manualRoute = manualRouteProjection,

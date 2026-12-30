@@ -1,4 +1,5 @@
 #include "tv_route_core.h"
+#include "../src/bicycle_access.hpp"
 
 #include <unistd.h>
 
@@ -892,6 +893,15 @@ void test_actor_route_v3_odin_maneuvers_and_raw_enum_ub_guards() {
     tv_route_response_v3_free(&resp);
     tv_route_response_v3_free(&resp);
 
+    tv_route_access_v1_t evidence{};
+    REQUIRE(tv_route_actor_route_checked_v1(actor, &req, &opts, &resp, &evidence) == TV_ROUTE_OK);
+    REQUIRE(evidence.version == 1 && evidence.verdict == TV_ROUTE_ACCESS_UNKNOWN);
+    REQUIRE(evidence.edge_count == 0 && resp.maneuver_count == 2);
+    tv_route_response_v3_free(&resp);
+    evidence.verdict = TV_ROUTE_ACCESS_ALLOWED;
+    REQUIRE(tv_route_actor_route_checked_v1(nullptr, &req, &opts, &resp, &evidence) == TV_ROUTE_ERR_INVALID_ARG);
+    REQUIRE(evidence.verdict == TV_ROUTE_ACCESS_UNKNOWN && evidence.version == 0);
+
     // 2. EN route_v3 returns English maneuvers
     opts.language = static_cast<uint32_t>(TV_ROUTE_LANG_EN);
     REQUIRE(tv_route_actor_route_v3(actor, &req, &opts, &resp) == TV_ROUTE_OK);
@@ -946,10 +956,51 @@ void test_actor_route_v3_odin_maneuvers_and_raw_enum_ub_guards() {
     tv_route_actor_close(actor);
 }
 
+void test_directed_access() {
+    using namespace traverse::route::detail;
+    const BicycleStep first{1, 100, 101, 0.25f, 1.0f, 0, 1u << 3};
+    const BicycleStep second{2, 101, 102, 0.0f, 1.0f, 2, 0};
+    const BicycleStep close{1, 100, 101, 0.0f, 0.25f, 0, 0};
+    const BicycleStep detour{3, 102, 100, 0.0f, 1.0f, 1, 0};
+    auto audit = [](std::initializer_list<BicycleStep> steps, bool loop = false, bool preserved = true) {
+        BicycleAudit result;
+        for (auto step : steps) result.visit(step);
+        return result.finish(loop, preserved);
+    };
+    REQUIRE(audit({first, second, detour, close}, true).verdict == TV_ROUTE_ACCESS_ALLOWED);
+    REQUIRE(audit({first, second}, false, false).verdict == TV_ROUTE_ACCESS_UNKNOWN);
+    REQUIRE(audit({first, second}, true).verdict == TV_ROUTE_ACCESS_UNKNOWN);
+    auto banned = second;
+    banned.local_index = 3;
+    REQUIRE(audit({first, banned}).reason == TV_ROUTE_ACCESS_TURN);
+    REQUIRE(audit({first, banned}).verdict == TV_ROUTE_ACCESS_DENIED);
+    auto gate = second;
+    gate.start = TV_ROUTE_ACCESS_BARRIER;
+    REQUIRE(audit({first, gate}).verdict == TV_ROUTE_ACCESS_DENIED);
+    auto unknown = second;
+    unknown.edge = TV_ROUTE_ACCESS_CONDITIONAL;
+    REQUIRE(audit({first, unknown}).verdict == TV_ROUTE_ACCESS_UNKNOWN);
+    auto forbidden = second;
+    forbidden.edge = TV_ROUTE_ACCESS_DIRECTION;
+    REQUIRE(audit({first, forbidden}).verdict == TV_ROUTE_ACCESS_DENIED);
+    REQUIRE(audit({first, second}).verdict == TV_ROUTE_ACCESS_ALLOWED);
+    forbidden.edge = TV_ROUTE_ACCESS_DISMOUNT;
+    REQUIRE(audit({unknown, forbidden}).verdict == TV_ROUTE_ACCESS_DENIED);
+    auto gap = second;
+    gap.from = 0.1f;
+    REQUIRE(audit({first, gap}).verdict == TV_ROUTE_ACCESS_UNKNOWN);
+    auto loop_end = detour;
+    loop_end.turns = 1;
+    auto whole = first;
+    whole.from = 0;
+    REQUIRE(audit({whole, second, loop_end}, true).verdict == TV_ROUTE_ACCESS_DENIED);
+}
+
 } // namespace
 
 int main() {
     try {
+        test_directed_access();
         test_abi_and_tile_grid();
         test_multipack_assembly_and_unified_index();
         test_hypothesis_1_epoch_and_shared_tile_mismatch();
@@ -961,7 +1012,7 @@ int main() {
         test_actor_route_v2_validation_and_alternates();
         test_actor_route_v3_odin_maneuvers_and_raw_enum_ub_guards();
 
-        std::printf("offline-routing-core C++20 TDD suite: ALL 10 SUITES PASS\n");
+        std::printf("offline-routing-core C++20 TDD suite: ALL 11 SUITES PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "TEST FAILED: uncaught exception: %s\n", e.what());
