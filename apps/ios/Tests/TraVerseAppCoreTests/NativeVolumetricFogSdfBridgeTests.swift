@@ -77,49 +77,62 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
         ])
 
         let sdfSession = try bridge.makeFogSdfSession()
-        let build = try sdfSession.buildViewportR16f(
-            unionSession: unionSession,
-            viewport: NativeFogSdfViewportParams(
-                centerLatDeg: 52.515,
-                centerLonDeg: 13.362,
-                zoom: 15.6,
-                pitchRad: 55.0 * .pi / 180.0,
-                bearingRad: 0.0,
-                viewportWidthPt: 390.0,
-                viewportHeightPt: 844.0,
-                gridSizePx: 256
-            )
-        )
+        let vp = NativeFogSdfViewportParams(centerLatDeg: 52.515, centerLonDeg: 13.362, zoom: 15.6,
+            pitchRad: 55.0 * .pi / 180, viewportWidthPt: 390, viewportHeightPt: 844, gridSizePx: 256)
+        XCTAssertThrowsError(try sdfSession.buildViewportR16f(unionSession: unionSession, viewport: vp)) { error in
+            XCTAssertEqual(error as? NativeCoreBridgeError, .nativeStatus(NativeFogSdfStatus.needsExactM0.rawValue))
+        }
+        let denied = try sdfSession.buildPairedViewportR16f(unionSession: unionSession, viewport: vp)
+        XCTAssertEqual(denied.status, .needsExactM0)
+        XCTAssertTrue(denied.r16fData.isEmpty && denied.exactM0 == nil && denied.meta == nil)
+        try unionSession.setExactH3Cells(disk)
+        let build = try sdfSession.buildPairedViewportR16f(unionSession: unionSession, viewport: vp)
+        XCTAssertEqual(build.status, .ok)
         XCTAssertEqual(build.r16fData.count, 256 * 256 * 2)
-        XCTAssertGreaterThan(build.meta.anchorLatDeg, 52.516)
-        let cur = try sdfSession.currentView()
-        XCTAssertEqual(cur.meta.generationId, build.meta.generationId)
-
-        // [P0-7] Privacy Zone patch MUST return .noOp with 0 dirty texels
-        let privPatch = try sdfSession.patchUnlockedHexR16f(
-            unionSession: unionSession,
-            centerLatDeg: 52.5192,
-            centerLonDeg: 13.3722
-        )
+        XCTAssertGreaterThan(try XCTUnwrap(build.meta).anchorLatDeg, 52.516)
+        XCTAssertEqual(build.exactM0?.rings.count, 1)
+        let frozen = Array(build.r16fData)
+        let cur = try sdfSession.currentPairedView()
+        XCTAssertEqual(cur.generationId, build.generationId)
+        XCTAssertThrowsError(try sdfSession.currentView())
+        let privId = try bridge.latLngToCell(lat: 52.5192, lon: 13.3722, resolution: 10)
+        let privPatch = try sdfSession.patchPairedHexR16f(unionSession: unionSession, cellId: privId)
         XCTAssertEqual(privPatch.status, .noOp)
-        XCTAssertEqual(privPatch.dirtyRect.width, 0)
-
-        // Valid 1-hex unlock outside Privacy Zone with exact H3 boundary vertices
+        XCTAssertEqual(privPatch.dirtyRect, NativeFogSdfDirtyRect())
+        XCTAssertTrue(privPatch.r16fData.isEmpty && privPatch.exactM0 == nil && privPatch.meta == nil)
+        XCTAssertEqual(try sdfSession.currentPairedView().generationId, build.generationId)
+        XCTAssertEqual(try sdfSession.currentPairedView().r16fData, build.r16fData)
         let newCell = try bridge.latLngToCell(lat: 52.512, lon: 13.368, resolution: 10)
-        let boundary = try XCTUnwrap(H3CellGeometry.cellToBoundary(newCell))
-        let okPatch = try sdfSession.patchUnlockedHexR16f(
-            unionSession: unionSession,
-            centerLatDeg: 52.512,
-            centerLonDeg: 13.368,
-            vertexPoints: boundary
-        )
+        let okPatch = try sdfSession.patchPairedHexR16f(unionSession: unionSession, cellId: newCell)
         XCTAssertEqual(okPatch.status, .ok)
         XCTAssertGreaterThan(okPatch.dirtyRect.width, 0)
         XCTAssertLessThanOrEqual(okPatch.dirtyRect.width, 192)
-        XCTAssertEqual(okPatch.dirtySubRectR16fData.count, Int(okPatch.dirtyRect.width * okPatch.dirtyRect.height) * 2)
+        XCTAssertEqual(okPatch.r16fData.count, Int(okPatch.dirtyRect.width * okPatch.dirtyRect.height) * 2)
+        XCTAssertEqual(okPatch.generationId, build.generationId + 1)
+        XCTAssertEqual(okPatch.exactM0?.rings.count, 2)
+        XCTAssertEqual(try sdfSession.currentPairedView().generationId, okPatch.generationId)
+        XCTAssertTrue(build.r16fData.elementsEqual(frozen))
+        let other = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
+        defer { other.close() }
+        try other.setExactH3Cells(disk)
+        XCTAssertThrowsError(try sdfSession.buildPairedViewportR16f(unionSession: other, viewport: vp))
+        XCTAssertThrowsError(try sdfSession.currentPairedView())
+        try other.setPrivacyCircles([.init(effectiveLatDeg: 52.515, effectiveLonDeg: 13.362, effectiveRadiusMeters: 500)])
+        XCTAssertEqual(try sdfSession.buildPairedViewportR16f(unionSession: unionSession, viewport: vp).status, .ok)
+        let stale = try sdfSession.patchPairedHexR16f(unionSession: other, cellId: origin)
+        XCTAssertEqual(stale.status, .needsFullRebuild)
+        XCTAssertTrue(stale.r16fData.isEmpty && stale.exactM0 == nil && stale.meta == nil)
+        XCTAssertThrowsError(try sdfSession.currentPairedView())
+        XCTAssertEqual(try sdfSession.patchPairedHexR16f(unionSession: unionSession, cellId: origin).status, .needsFullRebuild)
+        let masked = try sdfSession.buildPairedViewportR16f(unionSession: other, viewport: vp)
+        XCTAssertEqual(masked.exactM0?.rings.count, 0)
+        XCTAssertEqual(try sdfSession.buildPairedViewportR16f(unionSession: unionSession, viewport: vp).r16fData, build.r16fData)
+        XCTAssertThrowsError(try unionSession.setExactH3Cells([0]))
+        XCTAssertThrowsError(try sdfSession.currentPairedView())
+        try unionSession.setExactH3Cells(disk)
 
         // [P0-8] High-zoom z19.5 patch on 512x512 -> .needsFullRebuild
-        _ = try sdfSession.buildViewportR16f(
+        let hi = try sdfSession.buildPairedViewportR16f(
             unionSession: unionSession,
             viewport: NativeFogSdfViewportParams(
                 centerLatDeg: 52.515,
@@ -131,11 +144,9 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
                 gridSizePx: 512
             )
         )
-        let hiPatch = try sdfSession.patchUnlockedHexR16f(
-            unionSession: unionSession,
-            centerLatDeg: 52.515,
-            centerLonDeg: 13.362
-        )
+        XCTAssertEqual(hi.status, .ok)
+        let hiPatch = try sdfSession.patchPairedHexR16f(unionSession: unionSession, cellId: origin)
+        XCTAssertThrowsError(try sdfSession.currentPairedView())
         XCTAssertEqual(hiPatch.status, .needsFullRebuild)
         XCTAssertNil(hiPatch.meta)
         XCTAssertEqual(hiPatch.dirtyRect, NativeFogSdfDirtyRect())
@@ -227,11 +238,11 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
         func build() throws -> NativeFogSdfBuildResult {
             try s.buildViewportR16f(unionSession: u, viewport: vp)
         }
-        func compare(_ visible: [Int], line: UInt = #line) throws {
+        func compare(_ visible: [Int], mask: [NativeFogPrivacyCircle] = [], line: UInt = #line) throws {
             let ref = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
             let fresh = try bridge.makeFogSdfSession()
             defer { fresh.close(); ref.close() }
-            try ref.setPrivacyCircles([])
+            try ref.setPrivacyCircles(mask)
             _ = try ref.buildExactSharpHexPolygons(cellBoundaries: visible.map { boundaries[$0] })
             let expected = try fresh.buildViewportR16f(unionSession: ref, viewport: vp)
             let actual = try build()
@@ -255,8 +266,15 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
         XCTAssertThrowsError(try build())
         try stale()
         try u.setPrivacyCircles([])
+        func restoreExact() throws {
+            XCTAssertThrowsError(try build()) { err in
+                XCTAssertEqual(err as? NativeCoreBridgeError, .nativeStatus(NativeFogSdfStatus.needsExactM0.rawValue))
+            }
+            try u.setExactH3Cells([ids[0]])
+        }
+        try restoreExact()
         let legacy = try build()
-        let touching = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat, centerLonDeg: a.centerLon)
+        let touching = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat, centerLonDeg: a.centerLon, vertexCoordsDeg: boundaries[0])
         XCTAssertEqual(touching.status, .needsFullRebuild)
         XCTAssertNil(touching.meta)
         XCTAssertEqual(touching.dirtyRect, NativeFogSdfDirtyRect())
@@ -265,16 +283,17 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
         try u.setPrivacyCircles([.init(effectiveLatDeg: a.centerLat, effectiveLonDeg: a.centerLon - shift,
                                       effectiveRadiusMeters: 500)])
         try compare([])
-        let edge = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat, centerLonDeg: a.centerLon)
+        let edge = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat, centerLonDeg: a.centerLon, vertexCoordsDeg: boundaries[0])
         XCTAssertEqual(edge.status, .noOp)
         XCTAssertEqual(try s.currentView().meta.sourceRingCount, 0)
         try u.setPrivacyCircles([])
         XCTAssertTrue(try build().r16fData == legacy.r16fData)
         let low = NativeFogSdfViewportParams(centerLatDeg: a.centerLat, centerLonDeg: a.centerLon, zoom: 11,
             pitchRad: .pi / 3, viewportWidthPt: 390, viewportHeightPt: 844)
-        let auto = try s.buildViewportR16f(unionSession: u, viewport: low)
-        XCTAssertEqual(auto.meta.resolvedLod, .res8)
-        XCTAssertGreaterThan(auto.meta.sourceRingCount, 0)
+        let auto = try s.buildPairedViewportR16f(unionSession: u, viewport: low)
+        XCTAssertEqual(auto.meta?.resolvedLod, .res10)
+        XCTAssertEqual(auto.exactM0?.rings.count, 1)
+        XCTAssertEqual(auto.exactM0?.rings.first?.count, 7)
         _ = try u.buildExactSharpHexPolygons(cellBoundaries: [boundaries[0]])
         for size: UInt32 in [0, 256, 512] {
             for lod: NativeFogUnionLod in [.auto, .res7, .res8, .res10] {
@@ -287,10 +306,12 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
             }
         }
         try u.setCells([a])
+        try restoreExact()
         XCTAssertTrue(try build().r16fData == legacy.r16fData)
         let maskedSource = try bridge.makeFogUnionSession(defaultStyle: .sharpHex)
         defer { maskedSource.close() }
         try maskedSource.setCells([a])
+        try maskedSource.setExactH3Cells([ids[0]])
         try maskedSource.setPrivacyCircles([zones[0]])
         let frozen = Array(legacy.r16fData)
         let mismatch = try s.patchUnlockedHexR16f(unionSession: maskedSource, centerLatDeg: a.centerLat,
@@ -327,19 +348,20 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
         try compare([1])
         try u.setCells([a])
         try stale()
+        try restoreExact()
         XCTAssertTrue(try build().r16fData == legacy.r16fData)
         _ = try u.buildExactSharpHexPolygons(cellBoundaries: boundaries)
         try u.setPrivacyCircles([zones[0]])
         try stale()
-        try compare([1])
+        try compare([1], mask: [zones[0]])
         try u.setPrivacyCircles([zones[1]])
-        try compare([0])
+        try compare([0], mask: [zones[1]])
         try u.setPrivacyCircles([])
         try u.setPrivacyCircles([zones[1]])
         try stale()
         let masked = try u.buildExactSharpHexPolygons(cellBoundaries: boundaries)
         XCTAssertEqual(masked.rings.count, 1)
-        try compare([0])
+        try compare([0], mask: [zones[1]])
         let before = try s.currentView()
         let hidden = try s.patchUnlockedHexR16f(unionSession: u, centerLatDeg: a.centerLat,
             centerLonDeg: a.centerLon, vertexCoordsDeg: boundaries[1])
@@ -374,6 +396,7 @@ final class NativeVolumetricFogSdfBridgeTests: XCTestCase {
         try u.setCells([a])
         XCTAssertThrowsError(try build())
         try u.setPrivacyCircles([])
+        try restoreExact()
         XCTAssertTrue(try build().r16fData == legacy.r16fData)
         let invalidViewport = NativeFogSdfViewportParams(centerLatDeg: 0, centerLonDeg: 0, zoom: 16,
             pitchRad: 0, viewportWidthPt: 390, viewportHeightPt: 844, nearClippedProjColMajor: [1])

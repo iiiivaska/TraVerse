@@ -823,6 +823,10 @@ public final class NativeFogUnionSession: @unchecked Sendable {
         try bridge.fogUnionSessionSetCells(box: box, cells: cells)
     }
 
+    public func setExactH3Cells(_ cells: [UInt64]) throws {
+        try bridge.fogUnionSessionSetExactH3Cells(box: box, cells: cells)
+    }
+
     public func setPrivacyCircles(_ circles: [NativeFogPrivacyCircle]) throws {
         try bridge.fogUnionSessionSetPrivacyCircles(box: box, circles: circles)
     }
@@ -1230,7 +1234,26 @@ public struct NativeFogVolumetricUniforms: Equatable, Sendable, CustomStringConv
     public var debugDescription: String { description }
 }
 
+public struct NativeFogSdfPairedResult: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let status: NativeFogSdfStatus
+    public let exactM0: NativeFogUnionResult?
+    public let meta: NativeFogSdfGridMeta?
+    public let r16fData: Data
+    public let dirtyRect: NativeFogSdfDirtyRect
+    public let geometryRevision: UInt64
+    public let maskRevision: UInt64
+    public var generationId: UInt64 { meta?.generationId ?? 0 }
+    public var description: String { "NativeFogSdfPairedResult(status=\(status), gen=\(generationId))" }
+    public var debugDescription: String { description }
+
+    fileprivate static func empty(_ status: NativeFogSdfStatus) -> Self {
+        Self(status: status, exactM0: nil, meta: nil, r16fData: Data(), dirtyRect: .init(),
+             geometryRevision: 0, maskRevision: 0)
+    }
+}
+
 internal final class FogSdfHandleBox: @unchecked Sendable {
+    var paired = false
     weak var source: FogUnionHandleBox?
     var sourceRevision: UInt64 = 0
     let id: UInt64
@@ -1264,6 +1287,18 @@ public final class NativeFogSdfSession: @unchecked Sendable {
 
     public func currentView() throws -> NativeFogSdfBuildResult {
         try bridge.fogSdfSessionCurrentView(box: box)
+    }
+
+    public func buildPairedViewportR16f(unionSession: NativeFogUnionSession, viewport: NativeFogSdfViewportParams) throws -> NativeFogSdfPairedResult {
+        try bridge.fogSdfPair(box: box, requested: unionSession.handleBox, viewport: viewport, cell: nil)
+    }
+
+    public func currentPairedView() throws -> NativeFogSdfPairedResult {
+        try bridge.fogSdfPair(box: box, requested: nil, viewport: nil, cell: nil)
+    }
+
+    public func patchPairedHexR16f(unionSession: NativeFogUnionSession, cellId: UInt64) throws -> NativeFogSdfPairedResult {
+        try bridge.fogSdfPair(box: box, requested: unionSession.handleBox, viewport: nil, cell: cellId)
     }
 
     public func buildViewportR16f(
@@ -2980,6 +3015,21 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         }
     }
 
+    internal func fogUnionSessionSetExactH3Cells(box: FogUnionHandleBox, cells: [UInt64]) throws {
+        typealias SetFn = @convention(c) (OpaquePointer?, UnsafePointer<UInt64>?, Int) -> Int32
+        try withLibrary { lib in
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            box.revision &+= 1
+            box.exactReady = false
+            guard let raw = box.rawHandle else { throw NativeCoreBridgeError.bridgeClosed }
+            guard cells.count <= 2_000_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
+            let set = try symbol(lib, "tv_fog_core_set_h3_cells", as: SetFn.self)
+            try check(cells.withUnsafeBufferPointer { set(raw, $0.baseAddress, $0.count) })
+            box.exactReady = true
+        }
+    }
+
     internal func fogUnionSessionSetCells(box: FogUnionHandleBox, cells: [FogCellResolved]) throws {
         typealias SetCellsFn = @convention(c) (OpaquePointer?, UnsafeRawPointer?, Int) -> Int32
         // LP64 tv_fog_union_cell_t = 40 bytes [cell_id, res7_parent, res8_parent, lat_deg, lon_deg]
@@ -3879,7 +3929,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             guard let raw = box.rawHandle else {
                 throw NativeCoreBridgeError.bridgeClosed
             }
-            guard let source = box.source else { throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.needsFullRebuild.rawValue) }
+            guard !box.paired, let source = box.source else { throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.needsFullRebuild.rawValue) }
             source.lock.lock()
             defer { source.lock.unlock() }
             guard source.rawHandle != nil, source.sdfReady, source.revision == box.sourceRevision else {
@@ -3887,6 +3937,135 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
             try check(fn(raw, viewRaw.baseAddress))
             return try Self.unpackFogSdfView(viewRaw: viewRaw)
+        }
+    }
+
+    private static func packSdfViewport(_ viewport: NativeFogSdfViewportParams, into vpRaw: UnsafeMutableRawBufferPointer) {
+        if let base = vpRaw.baseAddress { memset(base, 0, 248) }
+
+        vpRaw.storeBytes(of: viewport.centerLatDeg, toByteOffset: 0, as: Double.self)
+        vpRaw.storeBytes(of: viewport.centerLonDeg, toByteOffset: 8, as: Double.self)
+        vpRaw.storeBytes(of: viewport.zoom, toByteOffset: 16, as: Double.self)
+        vpRaw.storeBytes(of: viewport.pitchRad, toByteOffset: 24, as: Double.self)
+        vpRaw.storeBytes(of: viewport.bearingRad, toByteOffset: 32, as: Double.self)
+        vpRaw.storeBytes(of: viewport.fovRad, toByteOffset: 40, as: Double.self)
+        vpRaw.storeBytes(of: viewport.viewportWidthPt, toByteOffset: 48, as: Double.self)
+        vpRaw.storeBytes(of: viewport.viewportHeightPt, toByteOffset: 56, as: Double.self)
+        vpRaw.storeBytes(of: viewport.overscanFactor, toByteOffset: 64, as: Double.self)
+
+        if let proj = viewport.nearClippedProjColMajor {
+            for i in 0..<16 {
+                vpRaw.storeBytes(of: proj[i], toByteOffset: 72 + i * 8, as: Double.self)
+            }
+            vpRaw.storeBytes(of: UInt32(1), toByteOffset: 200, as: UInt32.self)
+        }
+        vpRaw.storeBytes(of: viewport.gridSizePx, toByteOffset: 204, as: UInt32.self)
+        vpRaw.storeBytes(of: viewport.lodOverride.rawValue, toByteOffset: 208, as: UInt32.self)
+
+        if let fb = viewport.explicitFrustumBBox {
+            vpRaw.storeBytes(of: UInt32(1), toByteOffset: 212, as: UInt32.self)
+            vpRaw.storeBytes(of: fb.minLat, toByteOffset: 216, as: Double.self)
+            vpRaw.storeBytes(of: fb.maxLat, toByteOffset: 224, as: Double.self)
+            vpRaw.storeBytes(of: fb.minLon, toByteOffset: 232, as: Double.self)
+            vpRaw.storeBytes(of: fb.maxLon, toByteOffset: 240, as: Double.self)
+        }
+    }
+
+    internal func fogSdfPair(
+        box: FogSdfHandleBox, requested: FogUnionHandleBox?, viewport: NativeFogSdfViewportParams?, cell: UInt64?
+    ) throws -> NativeFogSdfPairedResult {
+        typealias Build = @convention(c) (OpaquePointer?, OpaquePointer?, UnsafeRawPointer?, UnsafeMutableRawPointer?) -> Int32
+        typealias Current = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?) -> Int32
+        typealias Patch = @convention(c) (OpaquePointer?, OpaquePointer?, UInt64, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Int32
+        return try withLibrary { lib in
+            box.lock.lock()
+            defer { box.lock.unlock() }
+            guard let raw = box.rawHandle else { throw NativeCoreBridgeError.bridgeClosed }
+            guard let source = requested ?? box.source else {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.needsFullRebuild.rawValue)
+            }
+            source.lock.lock()
+            defer { source.lock.unlock() }
+            let current = box.paired && box.source === source && box.sourceRevision == source.revision
+            var published = false
+            defer { if !published { box.source = nil; box.paired = false } }
+            guard let union = source.rawHandle else { throw NativeCoreBridgeError.bridgeClosed }
+            if viewport == nil && (!current || !source.sdfReady) {
+                if cell != nil { return .empty(.needsFullRebuild) }
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.needsFullRebuild.rawValue)
+            }
+            guard source.sdfReady else { throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue) }
+            let pair = UnsafeMutableRawBufferPointer.allocate(byteCount: 248, alignment: 8)
+            let dirty = UnsafeMutableRawBufferPointer.allocate(byteCount: 24, alignment: 8)
+            defer { pair.deallocate(); dirty.deallocate() }
+            pair.initializeMemory(as: UInt8.self, repeating: 0)
+            dirty.initializeMemory(as: UInt8.self, repeating: 0)
+            let code: Int32
+            if let viewport {
+                if let p = viewport.nearClippedProjColMajor, p.count < 16 {
+                    throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+                }
+                let vp = UnsafeMutableRawBufferPointer.allocate(byteCount: 248, alignment: 8)
+                defer { vp.deallocate() }
+                Self.packSdfViewport(viewport, into: vp)
+                let fn = try symbol(lib, "tv_fog_sdf_build_paired_viewport_r16f", as: Build.self)
+                code = fn(raw, union, vp.baseAddress, pair.baseAddress)
+            } else if let cell {
+                let fn = try symbol(lib, "tv_fog_core_patch_paired_h3", as: Patch.self)
+                code = fn(raw, union, cell, dirty.baseAddress, pair.baseAddress)
+            } else {
+                let fn = try symbol(lib, "tv_fog_sdf_current_paired_view", as: Current.self)
+                code = fn(raw, pair.baseAddress)
+            }
+            guard let status = NativeFogSdfStatus(rawValue: code) else { throw NativeCoreBridgeError.nativeStatus(code) }
+            if status != .ok {
+                if status == .noOp && cell != nil { published = true }
+                if requested == nil { throw NativeCoreBridgeError.nativeStatus(code) }
+                return .empty(status)
+            }
+            let meta = try Self.checkedFogSdfMeta(pair)
+            let generation = pair.load(fromByteOffset: 224, as: UInt64.self)
+            let maskRevision = pair.load(fromByteOffset: 240, as: UInt64.self)
+            guard generation == meta.generationId, maskRevision > 0,
+                  let texels = pair.load(as: UnsafeRawPointer?.self) else {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+            }
+            let ringView = UnsafeMutableRawBufferPointer(rebasing: pair[136..<224])
+            let facets = UnsafeMutableRawBufferPointer.allocate(byteCount: 32, alignment: 8)
+            defer { facets.deallocate() }
+            facets.initializeMemory(as: UInt8.self, repeating: 0)
+            let rings = Self.unpackFogUnionResult(viewRaw: ringView, facetsRaw: facets, emitGeoJson: false)
+            guard rings.rings.count == Int(meta.sourceRingCount), rings.resolvedLod == meta.resolvedLod,
+                  rings.rings.allSatisfy({ $0.count >= 4 }) else {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+            }
+            let rect = NativeFogSdfDirtyRect(
+                x0: dirty.load(as: UInt32.self), y0: dirty.load(fromByteOffset: 4, as: UInt32.self),
+                width: dirty.load(fromByteOffset: 8, as: UInt32.self), height: dirty.load(fromByteOffset: 12, as: UInt32.self),
+                patchTimeUs: dirty.load(fromByteOffset: 16, as: UInt64.self))
+            let width = cell == nil ? meta.widthPx : rect.width
+            let height = cell == nil ? meta.heightPx : rect.height
+            guard width > 0, height > 0, width <= meta.widthPx, height <= meta.heightPx,
+                  rect.x0 <= meta.widthPx - width, rect.y0 <= meta.heightPx - height,
+                  cell == nil || (width <= 192 && height <= 192) else {
+                throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
+            }
+            var data = Data(count: Int(width * height) * 2)
+            data.withUnsafeMutableBytes { dst in
+                guard let start = dst.baseAddress else { return }
+                let rowBytes = Int(width) * 2
+                for row in 0..<Int(height) {
+                    let offset = ((row + Int(rect.y0)) * Int(meta.widthPx) + Int(rect.x0)) * 2
+                    memcpy(start.advanced(by: row * rowBytes), texels.advanced(by: offset), rowBytes)
+                }
+            }
+            box.source = source
+            box.sourceRevision = source.revision
+            box.paired = true
+            published = true
+            return NativeFogSdfPairedResult(status: status, exactM0: rings, meta: meta, r16fData: data,
+                dirtyRect: rect, geometryRevision: pair.load(fromByteOffset: 232, as: UInt64.self),
+                maskRevision: maskRevision)
         }
     }
 
@@ -3907,6 +4086,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             sdfBox.lock.lock()
             defer { sdfBox.lock.unlock() }
             sdfBox.source = nil
+            sdfBox.paired = false
             unionBox.lock.lock()
             defer { unionBox.lock.unlock() }
 
@@ -3921,34 +4101,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
 
             let vpRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 248, alignment: 8)
             defer { vpRaw.deallocate() }
-            if let base = vpRaw.baseAddress { memset(base, 0, 248) }
-
-            vpRaw.storeBytes(of: viewport.centerLatDeg, toByteOffset: 0, as: Double.self)
-            vpRaw.storeBytes(of: viewport.centerLonDeg, toByteOffset: 8, as: Double.self)
-            vpRaw.storeBytes(of: viewport.zoom, toByteOffset: 16, as: Double.self)
-            vpRaw.storeBytes(of: viewport.pitchRad, toByteOffset: 24, as: Double.self)
-            vpRaw.storeBytes(of: viewport.bearingRad, toByteOffset: 32, as: Double.self)
-            vpRaw.storeBytes(of: viewport.fovRad, toByteOffset: 40, as: Double.self)
-            vpRaw.storeBytes(of: viewport.viewportWidthPt, toByteOffset: 48, as: Double.self)
-            vpRaw.storeBytes(of: viewport.viewportHeightPt, toByteOffset: 56, as: Double.self)
-            vpRaw.storeBytes(of: viewport.overscanFactor, toByteOffset: 64, as: Double.self)
-
-            if let proj = viewport.nearClippedProjColMajor {
-                for i in 0..<16 {
-                    vpRaw.storeBytes(of: proj[i], toByteOffset: 72 + i * 8, as: Double.self)
-                }
-                vpRaw.storeBytes(of: UInt32(1), toByteOffset: 200, as: UInt32.self)
-            }
-            vpRaw.storeBytes(of: viewport.gridSizePx, toByteOffset: 204, as: UInt32.self)
-            vpRaw.storeBytes(of: viewport.lodOverride.rawValue, toByteOffset: 208, as: UInt32.self)
-
-            if let fb = viewport.explicitFrustumBBox {
-                vpRaw.storeBytes(of: UInt32(1), toByteOffset: 212, as: UInt32.self)
-                vpRaw.storeBytes(of: fb.minLat, toByteOffset: 216, as: Double.self)
-                vpRaw.storeBytes(of: fb.maxLat, toByteOffset: 224, as: Double.self)
-                vpRaw.storeBytes(of: fb.minLon, toByteOffset: 232, as: Double.self)
-                vpRaw.storeBytes(of: fb.maxLon, toByteOffset: 240, as: Double.self)
-            }
+            Self.packSdfViewport(viewport, into: vpRaw)
 
             let viewRaw = UnsafeMutableRawBufferPointer.allocate(byteCount: 136, alignment: 8)
             defer { viewRaw.deallocate() }
@@ -3986,7 +4139,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             defer { sdfBox.lock.unlock() }
             unionBox.lock.lock()
             defer { unionBox.lock.unlock() }
-            if sdfBox.source !== unionBox || !unionBox.sdfReady || sdfBox.sourceRevision != unionBox.revision {
+            if sdfBox.paired || sdfBox.source !== unionBox || !unionBox.sdfReady || sdfBox.sourceRevision != unionBox.revision {
                 sdfBox.source = nil
             }
             guard let sdfRaw = sdfBox.rawHandle, let unionRaw = unionBox.rawHandle else {
@@ -3994,9 +4147,12 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 throw NativeCoreBridgeError.bridgeClosed
             }
             if let vertexCoordsDeg, !(3...16).contains(vertexCoordsDeg.count) {
+                sdfBox.source = nil
                 throw NativeCoreBridgeError.nativeStatus(NativeFogSdfStatus.invalidArg.rawValue)
             }
             guard sdfBox.source != nil else { return NativeFogSdfPatchResult(status: .needsFullRebuild) }
+            var committed = false
+            defer { if !committed { sdfBox.source = nil } }
             let vLats = vertexCoordsDeg?.map(\.lat) ?? []
             let vLons = vertexCoordsDeg?.map(\.lon) ?? []
             let patchFn = try symbol(lib, "tv_fog_sdf_patch_unlocked_hex_r16f", as: PatchFn.self)
@@ -4027,11 +4183,16 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
 
             let st = NativeFogSdfStatus(rawValue: code) ?? .invalidArg
-            if st == .needsFullRebuild {
+            if st == .noOp {
+                committed = true
+                return NativeFogSdfPatchResult(status: .noOp)
+            }
+            if st == .needsFullRebuild || st == .needsExactM0 {
                 sdfBox.source = nil
-                return NativeFogSdfPatchResult(status: .needsFullRebuild)
+                return NativeFogSdfPatchResult(status: st)
             }
             if st == .invalidArg || st == .outOfMemory {
+                sdfBox.source = nil
                 throw NativeCoreBridgeError.nativeStatus(code)
             }
 
@@ -4066,6 +4227,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 }
             }
 
+            committed = true
             return NativeFogSdfPatchResult(
                 status: st,
                 dirtyRect: rect,

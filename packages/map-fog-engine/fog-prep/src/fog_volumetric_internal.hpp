@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <memory>
+#include <span>
 
 namespace traverse::fog::detail {
 
@@ -15,6 +16,9 @@ struct UnionRevision {
 
 std::shared_ptr<const UnionRevision> union_revision(const tv_fog_union_t* handle) noexcept;
 bool union_uses_exact_cells(const tv_fog_union_t* handle) noexcept;
+bool union_has_unpaired_centers(const tv_fog_union_t* handle) noexcept;
+uint32_t union_input_lod(const tv_fog_union_t* handle) noexcept;
+std::span<const tv_fog_privacy_circle_t> union_mask(const tv_fog_union_t* handle) noexcept;
 double union_exact_inradius_merc(const tv_fog_union_t* handle) noexcept;
 double lattice_inradius_merc(uint32_t lod) noexcept;
 uint32_t union_sdf_lod(tv_fog_union_t* handle, double zoom, uint32_t requested) noexcept;

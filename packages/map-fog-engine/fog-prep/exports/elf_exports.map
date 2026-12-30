@@ -4,6 +4,10 @@ TV_FOG_CORE_1 {
     tv_fog_build_volumetric_noise_3d_rgba8;
     tv_fog_compute_volumetric_frame_uniforms;
     tv_fog_sdf_build_viewport_r16f;
+    tv_fog_union_set_exact_cells;
+    tv_fog_sdf_build_paired_viewport_r16f;
+    tv_fog_sdf_current_paired_view;
+    tv_fog_sdf_patch_paired_hex_r16f;
     tv_fog_sdf_patch_unlocked_hex_r16f;
     tv_fog_sdf_session_create;
     tv_fog_sdf_session_current_view;

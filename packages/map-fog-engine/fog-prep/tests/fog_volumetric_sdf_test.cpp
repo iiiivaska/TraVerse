@@ -393,12 +393,13 @@ bool test_zero_overhang_26619_rays_on_120_and_240_hex_cluster() {
     vp.grid_size_px = 512u;
     vp.lod_override = TV_FOG_UNION_LOD_RES10;
 
-    tv_fog_sdf_view_t sdf_view{};
-    if (tv_fog_sdf_build_viewport_r16f(sdf, u_handle, &vp, &sdf_view) != TV_FOG_SDF_OK ||
+    tv_fog_sdf_paired_view_t pair{};
+    const auto& sdf_view = pair.aux_sdf;
+    if (tv_fog_sdf_build_paired_viewport_r16f(sdf, u_handle, &vp, &pair) != TV_FOG_SDF_OK ||
         sdf_view.r16f_texels == nullptr || sdf_view.meta.width_px != 512u) {
         tv_fog_sdf_session_destroy(sdf);
         tv_fog_union_destroy(u_handle);
-        std::fprintf(stderr, "FAIL: tv_fog_sdf_build_viewport_r16f failed on L-cluster\n");
+        std::fprintf(stderr, "FAIL: paired SDF build failed on L-cluster\n");
         return false;
     }
 
@@ -586,8 +587,23 @@ struct TestField {
         tv_fog_union_view_t rings{};
         SDF_CHECK(tv_fog_union_build_exact_polygons(u, lat, lon, offsets, count, nullptr, &rings) == TV_FOG_OK);
     }
-    void mask(const tv_fog_privacy_circle_t* zones, size_t count) const {
+    std::vector<tv_fog_privacy_circle_t> circles;
+    void mask(const tv_fog_privacy_circle_t* zones, size_t count) {
         SDF_CHECK(tv_fog_union_set_privacy_circles(u, zones, count) == TV_FOG_OK);
+        circles.clear();
+        if (count) circles.assign(zones, zones + count);
+    }
+    void requirePair() {
+        SDF_CHECK(tv_fog_sdf_build_viewport_r16f(session, u, &vp, &view) == TV_FOG_SDF_NEEDS_EXACT_M0);
+        SDF_CHECK(!view.r16f_texels && !view.byte_len && !view.meta.generation_id);
+        stale();
+    }
+    void paired() {
+        tv_fog_sdf_paired_view_t pair{};
+        SDF_CHECK(tv_fog_sdf_build_paired_viewport_r16f(session, u, &vp, &pair) == TV_FOG_SDF_OK);
+        view = pair.aux_sdf;
+        SDF_CHECK(pair.generation_id && view.meta.generation_id == pair.generation_id);
+        SDF_CHECK(pair.exact_m0.ring_count == view.meta.source_ring_count && pair.exact_m0.resolved_lod == view.meta.resolved_lod);
     }
     void build() {
         SDF_CHECK(tv_fog_sdf_build_viewport_r16f(session, u, &vp, &view) == TV_FOG_SDF_OK);
@@ -603,6 +619,9 @@ struct TestField {
         return sample_r16f_bilinear(view.r16f_texels, m.width_px, m.height_px, e, n, m.width_meters, m.height_meters);
     }
     void stale() {
+        tv_fog_sdf_paired_view_t pair{};
+        SDF_CHECK(tv_fog_sdf_current_paired_view(session, &pair) != TV_FOG_SDF_OK &&
+                  !pair.exact_m0.coords_lat_lon && !pair.aux_sdf.r16f_texels && !pair.generation_id);
         SDF_CHECK(tv_fog_sdf_session_current_view(session, &view) != TV_FOG_SDF_OK);
         SDF_CHECK(!view.r16f_texels && !view.byte_len && !view.meta.generation_id);
         SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(session, u, 52.515, 13.36, nullptr, nullptr, 0,
@@ -657,6 +676,10 @@ void test_exact_ground_and_filtered_samples(const double* lat, const double* lon
             SDF_CHECK(status == (zoom <= 12 ? TV_FOG_SDF_NEEDS_EXACT_M0 : TV_FOG_SDF_OK));
             tv_fog_sdf_view_t active{};
             SDF_CHECK((tv_fog_sdf_session_current_view(field.session, &active) == TV_FOG_SDF_OK) == (zoom > 12));
+            if (zoom <= 12) {
+                SDF_CHECK(!field.view.r16f_texels && !field.view.byte_len && !field.view.meta.generation_id);
+                field.paired();
+            }
             SDF_CHECK(field.view.r16f_texels && field.view.meta.source_ring_count == 1);
             const auto& meta = field.view.meta;
             std::vector<std::array<double, 2>> boundary(6);
@@ -805,30 +828,36 @@ void test_sampling_policy(const double* lat, const double* lon, const tv_fog_uni
         std::vector<uint16_t> first;
         for (auto lod : {TV_FOG_UNION_LOD_AUTO, TV_FOG_UNION_LOD_RES7, TV_FOG_UNION_LOD_RES8, TV_FOG_UNION_LOD_RES10}) {
             f.vp.lod_override = lod;
-            SDF_CHECK(tv_fog_sdf_build_viewport_r16f(f.session, f.u, &f.vp, &f.view) == TV_FOG_SDF_NEEDS_EXACT_M0);
+            f.requirePair();
+            f.vp.lod_override = TV_FOG_UNION_LOD_AUTO;
+            f.paired();
             SDF_CHECK(f.view.meta.source_ring_count == 1 && f.view.meta.subtexel_guard_meters == 0.35 * f.view.meta.meters_per_texel);
             if (first.empty()) first = f.bytes();
             SDF_CHECK(f.bytes() == first);
-            f.stale();
         }
     }
     SDF_CHECK(tv_fog_union_set_cells(f.u, &cell, 1) == TV_FOG_OK);
+    for (auto size : {0u, 256u, 512u}) {
+        f.vp.grid_size_px = size;
+        for (auto lod : {TV_FOG_UNION_LOD_AUTO, TV_FOG_UNION_LOD_RES8, TV_FOG_UNION_LOD_RES10}) {
+            f.vp.lod_override = lod;
+            f.requirePair();
+            tv_fog_sdf_paired_view_t pair{};
+            SDF_CHECK(tv_fog_sdf_build_paired_viewport_r16f(f.session, f.u, &f.vp, &pair) == TV_FOG_SDF_NEEDS_EXACT_M0);
+            SDF_CHECK(!pair.aux_sdf.r16f_texels && !pair.exact_m0.coords_lat_lon && !pair.generation_id);
+        }
+    }
+    const uint32_t offsets[]{0, 6};
+    SDF_CHECK(tv_fog_union_set_exact_cells(f.u, lat, lon, offsets, 1, 6, TV_FOG_UNION_LOD_RES10) == TV_FOG_OK);
     f.vp.lod_override = TV_FOG_UNION_LOD_AUTO;
-    f.vp.grid_size_px = 0;
-    f.build();
-    SDF_CHECK(f.view.meta.resolved_lod == TV_FOG_UNION_LOD_RES8 && f.sample(cell.lat_deg, cell.lon_deg) < 0);
-    SDF_CHECK(f.view.meta.meters_per_texel <= 0.5 * kEarthCircumM * std::cos(f.view.meta.anchor_lat_deg * kDegToRad) / 43600.);
+    f.paired();
+    SDF_CHECK(f.view.meta.resolved_lod == TV_FOG_UNION_LOD_RES10 && f.view.meta.source_ring_count == 1);
     f.vp.lod_override = TV_FOG_UNION_LOD_RES8;
-    f.vp.grid_size_px = 256;
-    SDF_CHECK(tv_fog_sdf_build_viewport_r16f(f.session, f.u, &f.vp, &f.view) == TV_FOG_SDF_NEEDS_EXACT_M0);
-    f.stale();
+    f.requirePair();
     f.vp.lod_override = TV_FOG_UNION_LOD_RES10;
-    f.vp.grid_size_px = 256;
-    SDF_CHECK(tv_fog_sdf_build_viewport_r16f(f.session, f.u, &f.vp, &f.view) == TV_FOG_SDF_NEEDS_EXACT_M0);
-    f.stale();
     f.vp.zoom = 15.6;
     f.build();
-    SDF_CHECK(f.view.meta.resolved_lod == TV_FOG_UNION_LOD_RES10);
+    SDF_CHECK(f.view.meta.resolved_lod == TV_FOG_UNION_LOD_RES10 && f.sample(cell.lat_deg, cell.lon_deg) < 0);
 }
 
 void test_exact_source_and_revisions() {
@@ -850,7 +879,7 @@ void test_exact_source_and_revisions() {
     tv_fog_amphitheater_view_t amph{};
     auto reference = [&](int start, uint32_t count) {
         TestField ref;
-        ref.mask(nullptr, 0);
+        ref.mask(f.circles.data(), f.circles.size());
         ref.exact(lat + start, lon + start, count);
         ref.build();
         f.build();
@@ -863,6 +892,8 @@ void test_exact_source_and_revisions() {
     f.blocked();
     f.mask(nullptr, 0);
     clean.mask(nullptr, 0);
+    f.requirePair();
+    f.exact(lat, lon, 1);
     f.build();
     const auto legacy = f.bytes();
     f.exact(lat + 6, lon + 6, 1);
@@ -874,6 +905,8 @@ void test_exact_source_and_revisions() {
     reference(6, 1);
     SDF_CHECK(tv_fog_union_set_cells(f.u, &a, 1) == TV_FOG_OK);
     f.stale();
+    f.requirePair();
+    f.exact(lat, lon, 1);
     f.build();
     SDF_CHECK(f.bytes() == legacy);
     f.exact(lat, lon, 2);
@@ -910,15 +943,18 @@ void test_exact_source_and_revisions() {
     const auto empty = f.bytes();
     SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, a.lat_deg, a.lon_deg,
         lat, lon, 6, &f.dirty, &f.view) == TV_FOG_SDF_NO_OP);
+    SDF_CHECK(!f.view.r16f_texels && !f.view.byte_len && !f.view.meta.generation_id);
+    SDF_CHECK(tv_fog_sdf_session_current_view(f.session, &f.view) == TV_FOG_SDF_OK);
     SDF_CHECK(f.bytes() == empty && !f.dirty.width);
     const auto* empty_storage = f.view.r16f_texels;
     SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, b.lat_deg, b.lon_deg,
-        nullptr, nullptr, 0, &f.dirty, &f.view) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
+        nullptr, nullptr, 0, &f.dirty, &f.view) == TV_FOG_SDF_NEEDS_EXACT_M0);
     SDF_CHECK(!f.view.r16f_texels && !f.dirty.width && std::equal(empty.begin(), empty.end(), empty_storage));
     f.stale();
     f.build();
     SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, b.lat_deg, b.lon_deg,
         lat + 6, lon + 6, 6, &f.dirty, &f.view) == TV_FOG_SDF_OK);
+    clean.mask(&za, 1);
     clean.exact(lat + 6, lon + 6, 1);
     clean.build();
     float max_band_error = 0;
@@ -956,6 +992,8 @@ void test_exact_source_and_revisions() {
     const auto generation = f.view.meta.generation_id;
     SDF_CHECK(tv_fog_sdf_patch_unlocked_hex_r16f(f.session, f.u, b.lat_deg, b.lon_deg,
         lat, lon, 6, &f.dirty, &f.view) == TV_FOG_SDF_NO_OP);
+    SDF_CHECK(!f.view.r16f_texels && !f.view.meta.generation_id);
+    SDF_CHECK(tv_fog_sdf_session_current_view(f.session, &f.view) == TV_FOG_SDF_OK);
     SDF_CHECK(!f.dirty.width && !f.dirty.height && previous == f.bytes() && f.view.meta.generation_id == generation);
     clean.mask(&zb, 1);
     clean.build();
@@ -1060,11 +1098,13 @@ bool test_hex_pair_patch(tv_fog_union_t* u, tv_fog_sdf_session_t* session, doubl
     const auto union_status = spacing < 1.0
         ? tv_fog_union_build_exact_polygons(u, outline_lat, outline_lon, outline_offsets, 1u, nullptr, &rings)
         : tv_fog_union_build_exact_polygons(u, lats, lons, offsets, 2u, nullptr, &rings);
+    tv_fog_sdf_paired_view_t pair{};
     if (union_status != TV_FOG_OK || rings.ring_count != (spacing > 1.0 ? 2u : 1u) ||
-        tv_fog_sdf_build_viewport_r16f(session, u, &vp, &view) != TV_FOG_SDF_OK ||
-        view.meta.generation_id != generation + (status == TV_FOG_SDF_OK ? 2u : 1u)) {
+        tv_fog_sdf_build_paired_viewport_r16f(session, u, &vp, &pair) != TV_FOG_SDF_OK ||
+        pair.generation_id != generation + (status == TV_FOG_SDF_OK ? 2u : 1u)) {
         return false;
     }
+    view = pair.aux_sdf;
     const float midpoint = sample_r16f_bilinear(view.r16f_texels, view.meta.width_px, view.meta.height_px,
                                                 0.0, 0.0, view.meta.width_meters, view.meta.height_meters);
     if (spacing <= 1.0 ? midpoint > -30.0f : midpoint <= 0.0f) {
@@ -1103,27 +1143,41 @@ bool test_patch_against_union_boundary() {
     return ok;
 }
 
+struct ExactFixture {
+    static constexpr double dy = 38. / 111320.;
+    static constexpr double dx = 65.81793068761733 / (111320. * .60855);
+    std::vector<double> lat, lon;
+    std::vector<uint32_t> offsets{0};
+    void add(double y, double x, double scale = 1.) {
+        constexpr int vx[]{1, 0, -1, -1, 0, 1}, vy[]{1, 2, 1, -1, -2, -1};
+        for (int i = 0; i < 6; ++i) {
+            lat.push_back(y + scale * dy * vy[i]);
+            lon.push_back(x + scale * dx * vx[i]);
+        }
+        offsets.push_back(static_cast<uint32_t>(lat.size()));
+    }
+    tv_fog_status_t set(tv_fog_union_t* u, uint32_t lod = TV_FOG_UNION_LOD_RES10) const {
+        return tv_fog_union_set_exact_cells(u, lat.data(), lon.data(), offsets.data(),
+            static_cast<uint32_t>(offsets.size() - 1), offsets.back(), lod);
+    }
+};
+
 bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     // Populate 80,547 cells across a dense synthetic metropolitan lattice around (52.515 N, 13.360 E).
     constexpr size_t kCellCount = 80547u;
-    std::vector<tv_fog_union_cell_t> cells(kCellCount);
-    for (size_t i = 0u; i < kCellCount; ++i) {
-        const uint32_t row = static_cast<uint32_t>(i / 285u);
-        const uint32_t col = static_cast<uint32_t>(i % 285u);
-        const double lat = 52.35 + static_cast<double>(row) * 0.00115;
-        const double lon = 13.10 + static_cast<double>(col) * 0.00185 + ((row & 1u) != 0u ? 0.00092 : 0.0);
-        // Leave an unexplored bay east of 13.365 E around 52.515 N so the camera sees an active frontier + unexplored territory.
-        if (lat > 52.505 && lat < 52.535 && lon > 13.362) {
-            cells[i] = tv_fog_union_cell_t{i + 1u, (i / 49u) + 1u, (i / 7u) + 1u, 52.35, 13.10};
-            continue;
-        }
-        cells[i] = tv_fog_union_cell_t{i + 1u, (i / 49u) + 1u, (i / 7u) + 1u, lat, lon};
+    ExactFixture cells;
+    for (int i = 0; cells.offsets.size() <= kCellCount; ++i) {
+        const int row = i / 285 - 142, column = i % 285 - 142;
+        const double lat = 52.515 + 3 * row * ExactFixture::dy;
+        const double lon = 13.362 + (2 * column + row % 2) * ExactFixture::dx;
+        if (lat > 52.505 && lat < 52.535 && lon > 13.362) continue;
+        cells.add(lat, lon);
     }
 
     tv_fog_union_t* u_handle = nullptr;
     if (tv_fog_union_create(&u_handle) != TV_FOG_OK ||
         tv_fog_union_set_style(u_handle, TV_FOG_UNION_STYLE_SHARP_HEX) != TV_FOG_OK ||
-        tv_fog_union_set_cells(u_handle, cells.data(), cells.size()) != TV_FOG_OK) {
+        cells.set(u_handle) != TV_FOG_OK) {
         tv_fog_union_destroy(u_handle);
         return false;
     }
@@ -1157,17 +1211,31 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     );
     vp.has_near_clipped_proj = 1u;
 
+    tv_fog_sdf_paired_view_t pair{};
+    const auto build = [&](const tv_fog_sdf_viewport_params_t& viewport, tv_fog_sdf_view_t& result) {
+        const auto status = tv_fog_sdf_build_paired_viewport_r16f(session, u_handle, &viewport, &pair);
+        result = pair.aux_sdf;
+        SDF_CHECK(status != TV_FOG_SDF_OK || (pair.generation_id && pair.generation_id == result.meta.generation_id &&
+                  pair.exact_m0.ring_count == result.meta.source_ring_count && pair.exact_m0.ring_count));
+        return status;
+    };
+    const auto patch = [&](double lat, double lon, tv_fog_sdf_dirty_rect_t& rect) {
+        ExactFixture hex;
+        hex.add(lat, lon);
+        return tv_fog_sdf_patch_paired_hex_r16f(session, u_handle, lat, lon, hex.lat.data(), hex.lon.data(), 6, &rect, &pair);
+    };
+
     // Warmup + benchmark 256x256 and 512x512 exact sub-texel EDT builds.
     tv_fog_sdf_view_t view256{};
     tv_fog_sdf_view_t view512{};
     const auto benchmark = [&](uint32_t size, double limit, tv_fog_sdf_view_t& result) {
         vp.grid_size_px = size;
-        SDF_CHECK(tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp, &result) == TV_FOG_SDF_OK);
+        SDF_CHECK(build(vp, result) == TV_FOG_SDF_OK);
         std::array<double, 40> timings{};
         size_t within = 0;
         for (auto& elapsed : timings) {
             const auto t0 = std::chrono::steady_clock::now();
-            const auto status = tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp, &result);
+            const auto status = build(vp, result);
             elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             SDF_CHECK(status == TV_FOG_SDF_OK && result.r16f_texels && result.meta.width_px == size);
             if (elapsed < limit) ++within;
@@ -1213,11 +1281,11 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
         view512.r16f_texels + static_cast<size_t>(view512.meta.width_px) * view512.meta.height_px
     );
     tv_fog_sdf_dirty_rect_t dirty{};
-    tv_fog_sdf_view_t patched_view{};
-    const tv_fog_sdf_status_t priv_st = tv_fog_sdf_patch_unlocked_hex_r16f(
-        session, u_handle, 52.5185, 13.3725, nullptr, nullptr, 0u, &dirty, &patched_view
-    );
+    const auto& patched_view = pair.aux_sdf;
+    const tv_fog_sdf_status_t priv_st = patch(52.5185, 13.3725, dirty);
     if (priv_st != TV_FOG_SDF_NO_OP || dirty.width != 0u || dirty.height != 0u ||
+        pair.generation_id || pair.aux_sdf.r16f_texels || pair.exact_m0.coords_lat_lon ||
+        tv_fog_sdf_current_paired_view(session, &pair) != TV_FOG_SDF_OK || pair.generation_id != view512.meta.generation_id ||
         std::memcmp(snapshot_before.data(), patched_view.r16f_texels, snapshot_before.size() * sizeof(uint16_t)) != 0) {
         std::fprintf(stderr, "FAIL [P0-7]: Privacy Zone hex patch was NOT a strict NO-OP (status=%d, dirty=%ux%u)\n",
                      static_cast<int>(priv_st), dirty.width, dirty.height);
@@ -1228,9 +1296,7 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
 
     // Valid live 1-hex unlock OUTSIDE the Privacy Zone (52.512 N, 13.370 E) at z15.6:
     const auto tp0 = std::chrono::steady_clock::now();
-    const tv_fog_sdf_status_t ok_patch_st = tv_fog_sdf_patch_unlocked_hex_r16f(
-        session, u_handle, 52.5120, 13.3700, nullptr, nullptr, 0u, &dirty, &patched_view
-    );
+    const tv_fog_sdf_status_t ok_patch_st = patch(52.5120, 13.3700, dirty);
     const auto tp1 = std::chrono::steady_clock::now();
     const double patch_us = std::chrono::duration<double, std::micro>(tp1 - tp0).count();
     if (ok_patch_st != TV_FOG_SDF_OK || dirty.width == 0u || dirty.height == 0u ||
@@ -1263,32 +1329,27 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
         vp17.center_lat_deg, vp17.center_lon_deg, vp17.zoom, vp17.pitch_rad, vp17.bearing_rad,
         vp17.fov_rad, vp17.viewport_width_pt, vp17.viewport_height_pt, vp17.near_clipped_proj
     );
-    if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp17, &view512) != TV_FOG_SDF_OK) {
+    if (build(vp17, view512) != TV_FOG_SDF_OK) {
         tv_fog_sdf_session_destroy(session);
         tv_fog_union_destroy(u_handle);
         return false;
     }
     tv_fog_sdf_dirty_rect_t dirty17{};
-    if (tv_fog_sdf_patch_unlocked_hex_r16f(
-            session, u_handle, view512.meta.anchor_lat_deg, view512.meta.anchor_lon_deg,
-            nullptr, nullptr, 0u, &dirty17, &patched_view) != TV_FOG_SDF_NEEDS_FULL_REBUILD ||
+    if (patch(view512.meta.anchor_lat_deg, view512.meta.anchor_lon_deg, dirty17) != TV_FOG_SDF_NEEDS_FULL_REBUILD ||
         dirty17.width || dirty17.height || patched_view.meta.generation_id || patched_view.r16f_texels ||
-        tv_fog_sdf_session_current_view(session, &patched_view) == TV_FOG_SDF_OK) {
-        std::fprintf(stderr, "FAIL: z17 rosette overlaps the existing frontier\n");
+        tv_fog_sdf_current_paired_view(session, &pair) == TV_FOG_SDF_OK) {
+        std::fprintf(stderr, "FAIL: z17 exact cell overlaps the existing frontier\n");
         tv_fog_sdf_session_destroy(session);
         tv_fog_union_destroy(u_handle);
         return false;
     }
-    if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp17, &view512) != TV_FOG_SDF_OK ||
-        tv_fog_sdf_patch_unlocked_hex_r16f(
-            session, u_handle, view512.meta.anchor_lat_deg, 13.366,
-            nullptr, nullptr, 0u, &dirty17, &patched_view) != TV_FOG_SDF_NO_OP ||
-        dirty17.width || dirty17.height || patched_view.meta.generation_id != view512.meta.generation_id ||
+    if (build(vp17, view512) != TV_FOG_SDF_OK ||
+        patch(view512.meta.anchor_lat_deg, 13.366, dirty17) != TV_FOG_SDF_NO_OP ||
+        dirty17.width || dirty17.height || pair.generation_id || pair.aux_sdf.r16f_texels || pair.exact_m0.coords_lat_lon ||
+        tv_fog_sdf_current_paired_view(session, &pair) != TV_FOG_SDF_OK || pair.generation_id != view512.meta.generation_id ||
         tv_fog_union_set_privacy_circles(u_handle, nullptr, 0) != TV_FOG_OK ||
-        tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp17, &view512) != TV_FOG_SDF_OK ||
-        tv_fog_sdf_patch_unlocked_hex_r16f(
-            session, u_handle, view512.meta.anchor_lat_deg, 13.366,
-            nullptr, nullptr, 0u, &dirty17, &patched_view) != TV_FOG_SDF_OK ||
+        build(vp17, view512) != TV_FOG_SDF_OK ||
+        patch(view512.meta.anchor_lat_deg, 13.366, dirty17) != TV_FOG_SDF_OK ||
         dirty17.width <= width_z156 || dirty17.width > TV_FOG_SDF_MAX_PATCH_DIAMETER_TEXELS) {
         std::fprintf(stderr, "FAIL [P0-8]: Dynamic patch width at z17 (%u) must exceed z15.6 (%u) and stay <= 192\n",
                      dirty17.width, width_z156);
@@ -1305,16 +1366,13 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
             vp_hi.center_lat_deg, vp_hi.center_lon_deg, vp_hi.zoom, vp_hi.pitch_rad, vp_hi.bearing_rad,
             vp_hi.fov_rad, vp_hi.viewport_width_pt, vp_hi.viewport_height_pt, vp_hi.near_clipped_proj
         );
-        if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp_hi, &view512) != TV_FOG_SDF_OK) {
+        if (build(vp_hi, view512) != TV_FOG_SDF_OK) {
             tv_fog_sdf_session_destroy(session);
             tv_fog_union_destroy(u_handle);
             return false;
         }
         tv_fog_sdf_dirty_rect_t dirty_hi{};
-        const tv_fog_sdf_status_t hi_st = tv_fog_sdf_patch_unlocked_hex_r16f(
-            session, u_handle, view512.meta.min_lat_deg, view512.meta.min_lon_deg,
-            nullptr, nullptr, 0u, &dirty_hi, &patched_view
-        );
+        const tv_fog_sdf_status_t hi_st = patch(view512.meta.min_lat_deg, view512.meta.min_lon_deg, dirty_hi);
         if (hi_st != TV_FOG_SDF_NEEDS_FULL_REBUILD || dirty_hi.width != 0u) {
             std::fprintf(stderr, "FAIL [P0-8]: High-zoom z%.1f patch did not return NEEDS_FULL_REBUILD (got %d, w=%u)\n",
                          high_zoom, static_cast<int>(hi_st), dirty_hi.width);
@@ -1332,7 +1390,10 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
         vp10.center_lat_deg, vp10.center_lon_deg, vp10.zoom, vp10.pitch_rad, vp10.bearing_rad,
         vp10.fov_rad, vp10.viewport_width_pt, vp10.viewport_height_pt, vp10.near_clipped_proj
     );
-    if (tv_fog_sdf_build_viewport_r16f(session, u_handle, &vp10, &view256) != TV_FOG_SDF_OK ||
+    ExactFixture macro;
+    macro.add(52.515, 13.34, 7.);
+    SDF_CHECK(macro.set(u_handle, TV_FOG_UNION_LOD_RES8) == TV_FOG_OK);
+    if (build(vp10, view256) != TV_FOG_SDF_OK ||
         view256.meta.width_px != 1024u || view256.meta.resolved_lod != TV_FOG_UNION_LOD_RES8 ||
         view256.meta.meters_per_texel > 0.5 * kEarthCircumM * std::cos(view256.meta.anchor_lat_deg * kDegToRad) / 43600.) {
         std::fprintf(stderr, "FAIL: z10 auto grid size / RES8 LOD mismatch (w=%u, lod=%u)\n",
@@ -1341,13 +1402,12 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
         tv_fog_union_destroy(u_handle);
         return false;
     }
-    if (tv_fog_sdf_patch_unlocked_hex_r16f(
-            session, u_handle, 52.5120, 13.3700, nullptr, nullptr, 0u, &dirty, &patched_view) != TV_FOG_SDF_NO_OP ||
-        dirty.width || dirty.height || patched_view.meta.generation_id != view256.meta.generation_id ||
-        tv_fog_sdf_patch_unlocked_hex_r16f(
-            session, u_handle, 52.5120, 13.3200, nullptr, nullptr, 0u, &dirty, &patched_view) !=
+    if (patch(52.5180, 13.3720, dirty) != TV_FOG_SDF_NO_OP ||
+        dirty.width || dirty.height || pair.generation_id || pair.aux_sdf.r16f_texels || pair.exact_m0.coords_lat_lon ||
+        tv_fog_sdf_current_paired_view(session, &pair) != TV_FOG_SDF_OK || pair.generation_id != view256.meta.generation_id ||
+        patch(52.5120, 13.3200, dirty) !=
             TV_FOG_SDF_NEEDS_FULL_REBUILD || patched_view.r16f_texels || dirty.width || dirty.height ||
-        tv_fog_sdf_session_current_view(session, &patched_view) == TV_FOG_SDF_OK) {
+        tv_fog_sdf_current_paired_view(session, &pair) == TV_FOG_SDF_OK) {
         std::fprintf(stderr, "FAIL [P0-7]: RES8 LOD did not return TV_FOG_SDF_NEEDS_FULL_REBUILD\n");
         tv_fog_sdf_session_destroy(session);
         tv_fog_union_destroy(u_handle);
@@ -1357,7 +1417,7 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
     tv_fog_sdf_session_destroy(session);
     tv_fog_union_destroy(u_handle);
 
-    // Verify 1:1 geometric parity between default opt_vertex_count == 0 rosette patch and full fog_union RES10 M_0 EDT!
+    // The full and incremental paths receive the same polygon.
     {
         tv_fog_union_t* u_empty = nullptr;
         tv_fog_union_t* u_one = nullptr;
@@ -1375,7 +1435,9 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
         }
         const tv_fog_union_cell_t one_cell{42u, 1u, 1u, 52.5150, 13.3620};
         (void)tv_fog_union_set_style(u_one, TV_FOG_UNION_STYLE_SHARP_HEX);
-        (void)tv_fog_union_set_cells(u_one, &one_cell, 1u);
+        ExactFixture one;
+        one.add(one_cell.lat_deg, one_cell.lon_deg);
+        SDF_CHECK(one.set(u_one) == TV_FOG_OK);
 
         tv_fog_sdf_viewport_params_t vp_parity = vp;
         vp_parity.grid_size_px = 256u;
@@ -1387,7 +1449,7 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
             tv_fog_union_set_privacy_circles(u_one, nullptr, 0) == TV_FOG_OK &&
             tv_fog_sdf_build_viewport_r16f(s_patched, u_empty, &vp_parity, &v_patched) == TV_FOG_SDF_OK &&
             tv_fog_sdf_patch_unlocked_hex_r16f(
-                s_patched, u_empty, one_cell.lat_deg, one_cell.lon_deg, nullptr, nullptr, 0u, &d_parity, &v_patched
+                s_patched, u_empty, one_cell.lat_deg, one_cell.lon_deg, one.lat.data(), one.lon.data(), 6u, &d_parity, &v_patched
             ) == TV_FOG_SDF_OK &&
             tv_fog_sdf_build_viewport_r16f(s_full, u_one, &vp_parity, &v_full) == TV_FOG_SDF_OK;
 
@@ -1409,7 +1471,7 @@ bool test_80k_benchmark_frustum_trapezoid_privacy_p07_and_dynamic_patch_p08() {
         tv_fog_union_destroy(u_empty);
         tv_fog_union_destroy(u_one);
         if (!ok_builds || max_band_diff_m > 0.25f * mpt_parity) {
-            std::fprintf(stderr, "FAIL: Default RES10 rosette patch parity mismatch (max_diff=%.3f m, mpt=%.3f m)\n",
+            std::fprintf(stderr, "FAIL: Exact RES10 patch parity mismatch (max_diff=%.3f m, mpt=%.3f m)\n",
                          max_band_diff_m, mpt_parity);
             return false;
         }
@@ -1954,7 +2016,9 @@ bool test_multithreaded_tsan_session_isolation() {
                 {2u, 1u, 1u, 52.511 + 0.002 * t, 13.352},
                 {3u, 1u, 1u, 52.512 + 0.002 * t, 13.354},
             };
-            (void)tv_fog_union_set_cells(u, c, 3u);
+            ExactFixture fixture;
+            for (const auto& cell : c) fixture.add(cell.lat_deg, cell.lon_deg);
+            SDF_CHECK(fixture.set(u) == TV_FOG_OK);
             if (tv_fog_union_set_privacy_circles(u, nullptr, 0) != TV_FOG_OK) return;
 
             tv_fog_sdf_viewport_params_t vp{};
@@ -1967,24 +2031,27 @@ bool test_multithreaded_tsan_session_isolation() {
             vp.viewport_height_pt = 844.0;
             vp.grid_size_px = 256u;
 
-            tv_fog_sdf_view_t view{};
+            tv_fog_sdf_paired_view_t pair{};
+            const auto& view = pair.aux_sdf;
             tv_fog_sdf_dirty_rect_t dirty{};
             bool local_ok = true;
             for (int iter = 0; iter < 6; ++iter) {
                 vp.center_lon_deg = 13.352 + 0.0005 * iter;
-                if (tv_fog_sdf_build_viewport_r16f(s, u, &vp, &view) != TV_FOG_SDF_OK) {
+                if (tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) != TV_FOG_SDF_OK) {
                     local_ok = false;
                     break;
                 }
+                ExactFixture hex;
+                hex.add(vp.center_lat_deg + 0.003, vp.center_lon_deg + 0.0035);
                 const auto patch = [&] {
-                    return tv_fog_sdf_patch_unlocked_hex_r16f(
+                    return tv_fog_sdf_patch_paired_hex_r16f(
                         s, u, vp.center_lat_deg + 0.003, vp.center_lon_deg + 0.0035,
-                        nullptr, nullptr, 0u, &dirty, &view);
+                        hex.lat.data(), hex.lon.data(), 6u, &dirty, &pair);
                 };
                 const auto generation = view.meta.generation_id;
                 if (patch() != TV_FOG_SDF_OK || view.meta.generation_id != generation + 1 ||
                     patch() != TV_FOG_SDF_NEEDS_FULL_REBUILD || view.meta.generation_id || view.r16f_texels ||
-                    tv_fog_sdf_session_current_view(s, &view) == TV_FOG_SDF_OK ||
+                    tv_fog_sdf_current_paired_view(s, &pair) == TV_FOG_SDF_OK ||
                     dirty.width || dirty.height) {
                     local_ok = false;
                     break;

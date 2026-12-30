@@ -74,6 +74,15 @@ typedef struct tv_fog_sdf_view_t {
     tv_fog_sdf_grid_meta_t meta;
 } tv_fog_sdf_view_t;
 
+/* Both members borrow session storage for one generation. Only exact_m0 classifies ground coverage. */
+typedef struct tv_fog_sdf_paired_view_t {
+    tv_fog_sdf_view_t aux_sdf;
+    tv_fog_union_view_t exact_m0;
+    uint64_t generation_id;
+    uint64_t geometry_revision;
+    uint64_t mask_revision;
+} tv_fog_sdf_paired_view_t;
+
 typedef struct tv_fog_sdf_dirty_rect_t {
     uint32_t x0;
     uint32_t y0;
@@ -160,6 +169,11 @@ typedef struct TV_FOG_ALIGN16 tv_fog_volumetric_uniforms_t {
 } tv_fog_volumetric_uniforms_t;
 
 #ifdef __cplusplus
+#if UINTPTR_MAX == UINT64_MAX
+static_assert(offsetof(tv_fog_sdf_paired_view_t, exact_m0) == 136 &&
+              offsetof(tv_fog_sdf_paired_view_t, generation_id) == 224 &&
+              sizeof(tv_fog_sdf_paired_view_t) == 248, "Swift LP64 paired SDF layout");
+#endif
 static_assert(sizeof(tv_fog_volumetric_uniforms_t) == 288u,
               "tv_fog_volumetric_uniforms_t std140/Metal UBO size must stay 288 bytes (18 x float4)");
 static_assert(alignof(tv_fog_volumetric_uniforms_t) == 16u,
@@ -193,8 +207,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_session_current_view(
     tv_fog_sdf_view_t* out_view
 );
 
-/* Requires an explicitly installed mask. NEEDS_EXACT_M0 returns a diagnostic field only.
- * It cannot be published or patched. Use the exact masked ground contour or a safe fallback. */
+/* Requires an explicitly installed mask. NEEDS_EXACT_M0 returns no bytes and revokes both views. */
 TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
     tv_fog_sdf_session_t* session,
     tv_fog_union_t* union_handle,
@@ -214,6 +227,20 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
     uint32_t opt_vertex_count,
     tv_fog_sdf_dirty_rect_t* out_dirty_rect,
     tv_fog_sdf_view_t* out_view
+);
+
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_paired_viewport_r16f(
+    tv_fog_sdf_session_t* session, tv_fog_union_t* source,
+    const tv_fog_sdf_viewport_params_t* viewport, tv_fog_sdf_paired_view_t* out_view
+);
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_current_paired_view(
+    const tv_fog_sdf_session_t* session, tv_fog_sdf_paired_view_t* out_view
+);
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_paired_hex_r16f(
+    tv_fog_sdf_session_t* session, const tv_fog_union_t* source,
+    double center_lat_deg, double center_lon_deg,
+    const double* vertex_lats_deg, const double* vertex_lons_deg, uint32_t vertex_count,
+    tv_fog_sdf_dirty_rect_t* out_rect, tv_fog_sdf_paired_view_t* out_view
 );
 
 TV_FOG_API void tv_fog_volumetric_theme_init_default(

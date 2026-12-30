@@ -1,4 +1,5 @@
 #include "tv_fog_core.h"
+#include "tv_fog_h3_adapter.h"
 #include "tv_fog_volumetric_sdf.h"
 #include "tv_rec_core.h"
 #include "tv_route_core.h"
@@ -218,18 +219,23 @@ int run_unified_smoke_tests() {
         vp.grid_size_px = 128u;
 
         tv_fog_sdf_view_t sdf_view{};
-        tv_fog_sdf_view_t cur_view{};
+        tv_fog_sdf_paired_view_t pair{}, current{};
+        uint64_t patch_id{};
         tv_fog_sdf_dirty_rect_t dirty{};
         if (tv_fog_sdf_build_viewport_r16f(sdf_sess, u_sdf, &vp, &sdf_view) != TV_FOG_SDF_ERR_INVALID_ARG ||
             sdf_view.r16f_texels || sdf_view.byte_len ||
             tv_fog_union_set_privacy_circles(u_sdf, &far_privacy, 1u) != TV_FOG_OK ||
-            tv_fog_sdf_build_viewport_r16f(sdf_sess, u_sdf, &vp, &sdf_view) != TV_FOG_SDF_OK ||
-            tv_fog_sdf_session_current_view(sdf_sess, &cur_view) != TV_FOG_SDF_OK ||
-            cur_view.r16f_texels != sdf_view.r16f_texels ||
-            tv_fog_sdf_patch_unlocked_hex_r16f(
-                sdf_sess, u_sdf, 55.7565, 37.6250, nullptr, nullptr, 0u, &dirty, &sdf_view
-            ) != TV_FOG_SDF_OK ||
-            dirty.width == 0u) {
+            tv_fog_sdf_build_viewport_r16f(sdf_sess, u_sdf, &vp, &sdf_view) != TV_FOG_SDF_NEEDS_EXACT_M0 ||
+            sdf_view.r16f_texels || sdf_view.byte_len || sdf_view.meta.generation_id ||
+            tv_fog_core_set_h3_cells(u_sdf, sample_cells, 2u) != TV_FOG_OK ||
+            tv_fog_sdf_build_paired_viewport_r16f(sdf_sess, u_sdf, &vp, &pair) != TV_FOG_SDF_OK ||
+            tv_fog_sdf_current_paired_view(sdf_sess, &current) != TV_FOG_SDF_OK ||
+            !current.exact_m0.ring_count || current.aux_sdf.r16f_texels != pair.aux_sdf.r16f_texels ||
+            !current.generation_id || current.generation_id != pair.aux_sdf.meta.generation_id ||
+            tv_rec_lat_lng_to_cell(55.7565, 37.6280, 10, &patch_id) != TV_REC_OK ||
+            tv_fog_core_patch_paired_h3(sdf_sess, u_sdf, patch_id, &dirty, &pair) != TV_FOG_SDF_OK ||
+            pair.generation_id != current.generation_id + 1 ||
+            pair.exact_m0.ring_count != current.exact_m0.ring_count + 1 || dirty.width == 0u) {
             tv_fog_sdf_session_destroy(sdf_sess);
             tv_fog_union_destroy(u_sdf);
             std::fprintf(stderr, "FAIL: volumetric SDF build/current_view/patch smoke failed\n");
@@ -248,7 +254,7 @@ int run_unified_smoke_tests() {
         cam.viewport_width_pt = vp.viewport_width_pt;
         cam.viewport_height_pt = vp.viewport_height_pt;
         tv_fog_volumetric_uniforms_t ubo{};
-        if (tv_fog_compute_volumetric_frame_uniforms(&sdf_view.meta, &cam, &theme, &ubo) != TV_FOG_SDF_OK ||
+        if (tv_fog_compute_volumetric_frame_uniforms(&pair.aux_sdf.meta, &cam, &theme, &ubo) != TV_FOG_SDF_OK ||
             ubo.art_tuning_and_flags[1] > 0.72f + 1e-5f) {
             tv_fog_sdf_session_destroy(sdf_sess);
             tv_fog_union_destroy(u_sdf);

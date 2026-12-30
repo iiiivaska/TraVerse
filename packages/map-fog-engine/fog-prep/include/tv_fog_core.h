@@ -372,6 +372,17 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_cells(
     size_t count
 );
 
+/* Copies a complete CSR set at one authoritative LOD. AUTO never promotes a partial set to parent cells. */
+TV_FOG_API tv_fog_status_t tv_fog_union_set_exact_cells(
+    tv_fog_union_t* handle,
+    const double* vertex_lats_deg,
+    const double* vertex_lons_deg,
+    const uint32_t* cell_vertex_offsets,
+    uint32_t cell_count,
+    uint32_t vertex_count,
+    uint32_t source_lod
+);
+
 /* Up to 4096 circles. Replacing the mask invalidates all borrowed union views. A rejected mask suppresses
  * all geometry until a valid replacement (including an explicit empty mask). */
 TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(

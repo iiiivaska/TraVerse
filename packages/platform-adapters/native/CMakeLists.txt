@@ -180,6 +180,7 @@ if(TV_JNI_BUILD_TESTS)
         $<TARGET_OBJECTS:traverse_ride_recording_obj>
         $<TARGET_OBJECTS:traverse_fog_prep_obj>)
     target_include_directories(test_fog_ride PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${TRAVERSE_REPO_ROOT}/packages/ride-recording-core/vendor/h3/include"
         "${TRAVERSE_REPO_ROOT}/packages/map-fog-engine/fog-prep/include")
     target_compile_features(test_fog_ride PRIVATE cxx_std_20)

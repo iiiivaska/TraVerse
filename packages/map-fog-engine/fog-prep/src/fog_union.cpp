@@ -464,11 +464,19 @@ struct SpatialBucket {
     uint32_t count;
 };
 
+struct ExactCellIndex {
+    int64_t key;
+    uint32_t index;
+    double lat, lon;
+};
+
 struct PrivacyCircle {
     double lat_deg;
     double lon_deg;
     double cos_lat;
     double radius_sq_m;
+    double merc_y;
+    double merc_radius_sq;
 };
 
 // Flat open-addressing SDF arena with power-of-two capacity and O(1) stamp reset.
@@ -1013,13 +1021,14 @@ struct tv_fog_union_t {
     std::vector<IndexedCell> cells;
     std::vector<SpatialBucket> buckets;
     std::vector<PrivacyCircle> privacy_circles;
+    std::vector<tv_fog_privacy_circle_t> sdf_circles;
     bool privacy_ready{true};
     bool mask_configured{false};
     uint32_t last_resolved_lod{TV_FOG_UNION_LOD_AUTO};
     uint32_t style{TV_FOG_UNION_STYLE_CHAIKIN_SMOOTH};
     uint32_t max_facets{kDefaultMaxFacets};
     bool last_emit_geojson{false};
-    enum class SdfSource { Empty, Cells, Exact };
+    enum class SdfSource { Empty, Cells, Exact, Bucketed };
     SdfSource sdf_source{SdfSource::Empty};
     std::shared_ptr<traverse::fog::detail::UnionRevision> revision =
         std::make_shared<traverse::fog::detail::UnionRevision>();
@@ -1029,6 +1038,11 @@ struct tv_fog_union_t {
     bool building_sdf{false};
     std::vector<double> exact_lats, exact_lons;
     std::vector<uint32_t> exact_offsets;
+    std::vector<ExactCellIndex> exact_index;
+    std::vector<SpatialBucket> exact_buckets;
+    std::vector<uint32_t> visible_cells, next_visible;
+    double max_cell_dlat{}, max_cell_dlon{};
+    uint32_t exact_lod{TV_FOG_UNION_LOD_RES10};
     ViewportCullBounds exact_viewport{};
     double min_exact_inradius_sq{std::numeric_limits<double>::infinity()};
 
@@ -1037,6 +1051,45 @@ struct tv_fog_union_t {
         out_facet_segments.clear();
         facets_geojson.clear();
         last_emit_geojson = false;
+    }
+
+    void select_exact_cells(const tv_fog_union_query_t& query, double pad_m) {
+        const double dy = pad_m / (kEarthCircumferenceMercMeters / 360.) + max_cell_dlat;
+        const double south = clamp_lat(query.min_lat - dy), north = clamp_lat(query.max_lat + dy);
+        const double cos_lat = std::cos(std::max(std::abs(south), std::abs(north)) * kDegToRad);
+        const double dx = pad_m / ((kEarthCircumferenceMercMeters / 360.) * cos_lat) + max_cell_dlon;
+        const double span = query.max_lon - query.min_lon + (query.min_lon > query.max_lon ? 360. : 0.);
+        const bool full = span + 2. * dx >= 360.;
+        const double west = full ? -180. : normalize_lon(query.min_lon - dx);
+        const double east = full ? 180. : normalize_lon(query.max_lon + dx);
+        const auto min_y = static_cast<int32_t>(std::floor(south / kBucketDegLat));
+        const auto max_y = static_cast<int32_t>(std::floor(north / kBucketDegLat));
+        next_visible.clear();
+        const auto collect = [&](double lo, double hi) {
+            const auto min_x = static_cast<int32_t>(std::floor(lo / kBucketDegLon));
+            const auto max_x = static_cast<int32_t>(std::floor(hi / kBucketDegLon));
+            for (int32_t bx = min_x; bx <= max_x; ++bx) {
+                const auto last = pack_bucket_key(bx, max_y);
+                auto it = std::lower_bound(exact_buckets.begin(), exact_buckets.end(), pack_bucket_key(bx, min_y),
+                    [](const SpatialBucket& b, int64_t key) { return b.bucket_key < key; });
+                for (; it != exact_buckets.end() && it->bucket_key <= last; ++it) {
+                    for (uint32_t j = it->offset; j < it->offset + it->count; ++j) {
+                        const auto& c = exact_index[j];
+                        if (c.lat >= south && c.lat <= north && c.lon >= lo && c.lon <= hi) next_visible.push_back(c.index);
+                    }
+                }
+            }
+        };
+        if (west <= east) collect(west, east);
+        else {
+            collect(west, 180.);
+            collect(-180., east);
+        }
+        std::sort(next_visible.begin(), next_visible.end());
+        if (visible_cells != next_visible) {
+            visible_cells.swap(next_visible);
+            has_exact_polygon_snapshot = false;
+        }
     }
 
     // Reusable heap scratch arenas (zero large stack arrays, zero steady-state allocations).
@@ -1159,15 +1212,24 @@ struct tv_fog_union_t {
     }
 
     bool is_privacy_excluded(const GeoPt* poly, uint32_t count) const noexcept {
-        // A cell has no authoritative center here. Test its entire unwrapped footprint before edge cancellation.
+        if (privacy_circles.empty()) return false;
+        Vec2 projected[16];
+        for (uint32_t i = 0; i < count; ++i) {
+            projected[i] = {lon_to_merc_m(poly[i].lon), lat_to_merc_m(poly[i].lat)};
+        }
         for (const auto& c : privacy_circles) {
             const double lon = poly[0].lon + wrap_lon_delta(c.lon_deg - poly[0].lon);
+            const Vec2 center{lon_to_merc_m(lon), c.merc_y};
             const auto local = [&](GeoPt p) {
                 return Vec2{(p.lon - lon) * kMetersPerDegLat * c.cos_lat, (p.lat - c.lat_deg) * kMetersPerDegLat};
             };
-            bool inside = false;
+            bool inside = false, merc_inside = false;
             Vec2 a = local(poly[count - 1u]);
             for (uint32_t i = 0u; i < count; ++i) {
+                const auto p = projected[i ? i - 1 : count - 1], q = projected[i];
+                if (point_to_segment_dist_sq(center, p, q) <= c.merc_radius_sq) return true;
+                if ((p.y > center.y) != (q.y > center.y) &&
+                    p.x + (q.x - p.x) * ((center.y - p.y) / (q.y - p.y)) > center.x) merc_inside = !merc_inside;
                 const Vec2 b = local(poly[i]);
                 if (point_to_segment_dist_sq({0.0, 0.0}, a, b) <= c.radius_sq_m) {
                     return true;
@@ -1177,7 +1239,7 @@ struct tv_fog_union_t {
                 }
                 a = b;
             }
-            if (inside) return true;
+            if (inside || merc_inside) return true;
         }
         return false;
     }
@@ -3594,6 +3656,8 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
     try {
         handle->privacy_circles.clear();
         handle->privacy_circles.reserve(count);
+        handle->sdf_circles.clear();
+        handle->sdf_circles.reserve(count);
         for (size_t i = 0u; i < count; ++i) {
             const auto& c = circles[i];
             if (!std::isfinite(c.effective_lat_deg) ||
@@ -3606,11 +3670,18 @@ TV_FOG_API tv_fog_status_t tv_fog_union_set_privacy_circles(
             const double lat = clamp_lat(c.effective_lat_deg);
             const double lon = normalize_lon(c.effective_lon_deg);
             const double cos_lat = std::max(0.05, std::cos(lat * kDegToRad));
+            handle->sdf_circles.push_back({lat, lon, c.effective_radius_m});
+            // Bound the Mercator scale along every geodesic in the disk, including its poleward rim.
+            const double arc = std::min(c.effective_radius_m, kEarthCircumferenceMercMeters) / 6371000.;
+            const double max_lat = std::min(kMaxMercatorLat * kDegToRad, std::abs(lat) * kDegToRad + arc);
+            const double reach = kEarthRadiusMercMeters * arc / std::cos(max_lat) + 1.e-6;
             handle->privacy_circles.push_back(PrivacyCircle{
                 lat,
                 lon,
                 cos_lat,
-                c.effective_radius_m * c.effective_radius_m
+                c.effective_radius_m * c.effective_radius_m,
+                lat_to_merc_m(lat),
+                reach * reach
             });
         }
         handle->privacy_ready = true;
@@ -3749,7 +3820,65 @@ TV_FOG_API tv_fog_status_t tv_fog_union_get_facets(
     return TV_FOG_OK;
 }
 
-static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_view_t* out_view);
+static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_view_t* out_view,
+                                         const std::vector<uint32_t>* selection = nullptr);
+
+TV_FOG_API tv_fog_status_t tv_fog_union_set_exact_cells(
+    tv_fog_union_t* handle, const double* lat, const double* lon, const uint32_t* offsets,
+    uint32_t count, uint32_t vertices, uint32_t lod
+) {
+    if (!handle) return TV_FOG_ERR_INVALID_ARG;
+    ++handle->revision->geometry;
+    handle->invalidate_output();
+    handle->exact_ready = false;
+    if (lod < TV_FOG_UNION_LOD_RES7 || lod > TV_FOG_UNION_LOD_RES10 || count > 2000000u ||
+        (count && (!lat || !lon || !offsets)) || (offsets && (offsets[0] || offsets[count] != vertices)) ||
+        (!count && vertices)) return TV_FOG_ERR_INVALID_ARG;
+    try {
+        handle->exact_index.clear();
+        handle->exact_buckets.clear();
+        handle->visible_cells.clear();
+        handle->max_cell_dlat = handle->max_cell_dlon = 0.;
+        handle->exact_index.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto first = offsets[i], last = offsets[i + 1];
+            if (last > vertices || last < first || last - first < 3 || last - first > 16) return TV_FOG_ERR_INVALID_ARG;
+            const double x = normalize_lon(lon[first]), y = lat[first];
+            for (uint32_t k = first; k < last; ++k) {
+                if (!std::isfinite(lat[k]) || !std::isfinite(lon[k]) || std::abs(lat[k]) > kMaxMercatorLat ||
+                    std::abs(lon[k]) > 360.) return TV_FOG_ERR_INVALID_ARG;
+                handle->max_cell_dlat = std::max(handle->max_cell_dlat, std::abs(lat[k] - y));
+                handle->max_cell_dlon = std::max(handle->max_cell_dlon, std::abs(wrap_lon_delta(normalize_lon(lon[k]) - x)));
+            }
+            const auto bx = static_cast<int32_t>(std::floor(x / kBucketDegLon));
+            const auto by = static_cast<int32_t>(std::floor(y / kBucketDegLat));
+            handle->exact_index.push_back({pack_bucket_key(bx, by), i, y, x});
+        }
+        auto& index = handle->exact_index;
+        std::sort(index.begin(), index.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+        for (uint32_t i = 0; i < count;) {
+            uint32_t end = i + 1;
+            while (end < count && index[end].key == index[i].key) ++end;
+            handle->exact_buckets.push_back({index[i].key, i, end - i});
+            i = end;
+        }
+        handle->exact_lats.clear();
+        handle->exact_lons.clear();
+        if (vertices) {
+            handle->exact_lats.assign(lat, lat + vertices);
+            handle->exact_lons.assign(lon, lon + vertices);
+        }
+        if (count) handle->exact_offsets.assign(offsets, offsets + count + 1);
+        else handle->exact_offsets.assign(1, 0u);
+        handle->exact_lod = lod;
+        handle->exact_viewport = {91., -91., 0., 0., false};
+        handle->sdf_source = tv_fog_union_t::SdfSource::Bucketed;
+        handle->exact_ready = true;
+        return TV_FOG_OK;
+    } catch (...) {
+        return TV_FOG_ERR_OUT_OF_MEMORY;
+    }
+}
 
 TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
     tv_fog_union_t* handle,
@@ -3838,11 +3967,12 @@ TV_FOG_API tv_fog_status_t tv_fog_union_build_exact_polygons(
     }
 }
 
-static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_view_t* out_view) {
+static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_view_t* out_view,
+                                         const std::vector<uint32_t>* selection) {
     const auto& vertex_lats_deg = handle->exact_lats;
     const auto& vertex_lons_deg = handle->exact_lons;
     const auto& cell_vertex_offsets = handle->exact_offsets;
-    const auto cell_count = static_cast<uint32_t>(cell_vertex_offsets.size() - 1u);
+    const auto cell_count = static_cast<uint32_t>(selection ? selection->size() : cell_vertex_offsets.size() - 1u);
     const auto& vp_cull = handle->exact_viewport;
     try {
         const auto t0 = std::chrono::steady_clock::now();
@@ -3864,7 +3994,8 @@ static tv_fog_status_t build_exact_rings(tv_fog_union_t* handle, tv_fog_union_vi
             GeoPt poly[16];
             int64_t vkeys[16];
 
-            for (uint32_t c = 0u; c < cell_count; ++c) {
+            for (uint32_t i = 0u; i < cell_count; ++i) {
+                const auto c = selection ? (*selection)[i] : i;
                 const uint32_t off0 = cell_vertex_offsets[c];
                 const uint32_t vcnt = cell_vertex_offsets[static_cast<size_t>(c) + 1u] - off0;
 
@@ -4201,7 +4332,21 @@ std::shared_ptr<const UnionRevision> union_revision(const tv_fog_union_t* handle
 }
 
 bool union_uses_exact_cells(const tv_fog_union_t* handle) noexcept {
-    return handle->sdf_source == tv_fog_union_t::SdfSource::Exact;
+    return handle->sdf_source == tv_fog_union_t::SdfSource::Exact ||
+           handle->sdf_source == tv_fog_union_t::SdfSource::Bucketed;
+}
+
+bool union_has_unpaired_centers(const tv_fog_union_t* handle) noexcept {
+    return handle->sdf_source == tv_fog_union_t::SdfSource::Cells && !handle->cells.empty();
+}
+
+uint32_t union_input_lod(const tv_fog_union_t* handle) noexcept {
+    if (handle->sdf_source == tv_fog_union_t::SdfSource::Exact) return TV_FOG_UNION_LOD_RES10;
+    return handle->sdf_source == tv_fog_union_t::SdfSource::Bucketed ? handle->exact_lod : TV_FOG_UNION_LOD_AUTO;
+}
+
+std::span<const tv_fog_privacy_circle_t> union_mask(const tv_fog_union_t* handle) noexcept {
+    return handle->sdf_circles;
 }
 
 double union_exact_inradius_merc(const tv_fog_union_t* handle) noexcept {
@@ -4272,8 +4417,16 @@ tv_fog_status_t union_build_sharp_rings_for_sdf(
     } restore{handle, handle->style};
     handle->building_sdf = true;
     if (union_uses_exact_cells(handle)) {
+        const bool indexed = handle->sdf_source == tv_fog_union_t::SdfSource::Bucketed;
+        if (indexed) {
+            try {
+                handle->select_exact_cells(*query, extra_guard_meters);
+            } catch (...) {
+                return TV_FOG_ERR_OUT_OF_MEMORY;
+            }
+        }
         if (!handle->has_exact_polygon_snapshot) {
-            const auto status = build_exact_rings(handle, out_view);
+            const auto status = build_exact_rings(handle, out_view, indexed ? &handle->visible_cells : nullptr);
             if (status != TV_FOG_OK) return status;
         }
         const uint32_t lod = handle->resolve_lod(query->zoom, query->lod_override);

@@ -856,6 +856,8 @@ interface NativeFogPrepBridge {
 }
 
 interface NativeFogUnionBridge {
+    fun setExactH3Cells(handle: Long, cellIds: LongArray): TvFogStatus = TvFogStatus.ERR_INVALID_ARG
+
     // INVARIANT: Explored H3 hexagons default strictly to sharp 6-sided 120-deg polygons (CHAIKIN = 0).
     fun create(defaultStyle: TvFogUnionStyle = TvFogUnionStyle.SHARP_HEX): Long
 
@@ -1442,7 +1444,30 @@ data class NativeFogVolumetricUniforms(
         "NativeFogVolumetricUniforms(status=$status, floats=${floats.size}, enabled=$isEnabled, unlocks=$activeUnlockSlotCount)"
 }
 
+class NativeFogSdfPairedResult(
+    val status: TvFogSdfStatus,
+    val exactM0: NativeFogUnionResult? = null,
+    val meta: NativeFogSdfGridMeta? = null,
+    val r16fTexels: ShortArray = ShortArray(0),
+    val dirtyRect: NativeFogSdfDirtyRect = NativeFogSdfDirtyRect(),
+    val geometryRevision: Long = 0,
+    val maskRevision: Long = 0,
+) {
+    val generationId: Long get() = meta?.generationId ?: 0L
+
+    override fun toString(): String = "NativeFogSdfPairedResult(status=$status, gen=$generationId)"
+}
+
 interface NativeVolumetricFogSdfBridge {
+    fun buildPairedViewportR16f(sdfHandle: Long, unionHandle: Long, viewport: NativeFogSdfViewportParams): NativeFogSdfPairedResult =
+        NativeFogSdfPairedResult(TvFogSdfStatus.ERR_INVALID_ARG)
+
+    fun currentPairedView(sdfHandle: Long, unionHandle: Long): NativeFogSdfPairedResult =
+        NativeFogSdfPairedResult(TvFogSdfStatus.ERR_INVALID_ARG)
+
+    fun patchPairedHexR16f(sdfHandle: Long, unionHandle: Long, cellId: Long): NativeFogSdfPairedResult =
+        NativeFogSdfPairedResult(TvFogSdfStatus.ERR_INVALID_ARG)
+
     fun abiVersion(): Int
 
     fun dissolveWidthMeters(zoom: Double): Double
@@ -1509,17 +1534,22 @@ class NativeVolumetricFogSdfSession(
 
     private var source: NativeFogUnionEngine? = null
     private var sourceRevision = 0L
+    private var paired = false
+    private var geometryRevision = 0L
+    private var maskRevision = 0L
     // Platform locks are reentrant. A bridge callback can revoke or replace a publication before returning.
     private var publication = 0L
 
     private fun discard() {
         publication++
+        paired = false
         source = null
         activeMeta = null
         activeTexels = ShortArray(0)
     }
 
     fun currentView(): NativeFogSdfBuildResult? = lock.withLock {
+        if (paired) return@withLock null
         source?.withSdfSource { _, revision ->
             if (revision == sourceRevision) {
                 NativeFogSdfBuildResult(TvFogSdfStatus.OK, activeTexels.copyOf(), activeMeta)
@@ -1529,10 +1559,104 @@ class NativeVolumetricFogSdfSession(
 
     val currentMeta: NativeFogSdfGridMeta?
         get() = lock.withLock {
+            if (paired) return@withLock null
             source?.withSdfSource { _, revision -> activeMeta.takeIf { revision == sourceRevision } }
         }
 
     fun currentGridSnapshot(): ShortArray = currentView()?.r16fTexels ?: ShortArray(0)
+
+    fun buildPairedViewportR16f(unionEngine: NativeFogUnionEngine, viewport: NativeFogSdfViewportParams) =
+        pairedOperation(unionEngine, viewport, null)
+
+    fun patchPairedHexR16f(unionEngine: NativeFogUnionEngine, cellId: Long) =
+        pairedOperation(unionEngine, null, cellId)
+
+    fun currentPairedView(): NativeFogSdfPairedResult? = lock.withLock {
+        if (!paired) return@withLock null
+        val owner = source ?: return@withLock null
+        pairedOperation(owner, null, null).takeIf { it.status == TvFogSdfStatus.OK }
+    }
+
+    private fun pairedOperation(
+        owner: NativeFogUnionEngine,
+        viewport: NativeFogSdfViewportParams?,
+        cellId: Long?,
+    ): NativeFogSdfPairedResult = lock.withLock {
+        val invalid = NativeFogSdfPairedResult(TvFogSdfStatus.ERR_INVALID_ARG)
+        val rebuild = NativeFogSdfPairedResult(TvFogSdfStatus.NEEDS_FULL_REBUILD)
+        val prior = activeMeta
+        if (viewport != null) discard()
+        else if (!paired || source !== owner || prior == null) {
+            discard()
+            return@withLock rebuild
+        }
+        if (handle <= 0) return@withLock invalid
+        val epoch = publication
+        owner.withSdfSource { u, revision ->
+            if (viewport == null && sourceRevision != revision) {
+                discard()
+                return@withSdfSource rebuild
+            }
+            val result = try {
+                when {
+                    viewport != null -> bridge.buildPairedViewportR16f(handle, u, viewport)
+                    cellId != null -> bridge.patchPairedHexR16f(handle, u, cellId)
+                    else -> bridge.currentPairedView(handle, u)
+                }
+            } catch (failure: Throwable) {
+                if (publication == epoch) discard()
+                throw failure
+            }
+            if (epoch != publication) return@withSdfSource rebuild
+            if (owner.withSdfSource { _, current -> current } != revision) {
+                discard()
+                return@withSdfSource rebuild
+            }
+            val meta = result.meta
+            val rings = result.exactM0
+            val rect = result.dirtyRect
+            if (result.status != TvFogSdfStatus.OK) {
+                if (cellId != null && result.status == TvFogSdfStatus.NO_OP && meta == null && rings == null &&
+                    result.r16fTexels.isEmpty() && rect == NativeFogSdfDirtyRect()) return@withSdfSource result
+                discard()
+                return@withSdfSource if (result.status == TvFogSdfStatus.NO_OP) invalid else NativeFogSdfPairedResult(result.status)
+            }
+            if (meta == null || rings == null || rings.status != TvFogStatus.OK || rings.resolvedLod != meta.resolvedLod ||
+                rings.ringCount != meta.sourceRingCount || rings.ringCount != rings.ringKinds.size ||
+                rings.ringStartIndices.size != rings.ringCount || rings.ringPointCounts.size != rings.ringCount ||
+                rings.totalCoordPairs.toLong() * 2 != rings.coordsLatLon.size.toLong() ||
+                rings.ringStartIndices.indices.any { i ->
+                    rings.ringPointCounts[i] !in 4..rings.totalCoordPairs ||
+                        rings.ringStartIndices[i] !in 0..(rings.totalCoordPairs - rings.ringPointCounts[i]) ||
+                        rings.ringKinds[i].toInt() !in 0..1
+                } || rings.coordsLatLon.any { !it.isFinite() } ||
+                (viewport != null && viewport.lodOverride != TvFogUnionLod.AUTO && viewport.lodOverride != meta.resolvedLod) ||
+                meta.generationId <= 0 || meta.widthPx !in 64..1024 || meta.heightPx != meta.widthPx ||
+                result.maskRevision <= 0 || (viewport != null && viewport.gridSizePx != 0 && viewport.gridSizePx != meta.widthPx) ||
+                (viewport == null && (result.geometryRevision != geometryRevision || result.maskRevision != maskRevision)) ||
+                (viewport == null && cellId == null && meta != prior) ||
+                (cellId == null && (rect != NativeFogSdfDirtyRect() || result.r16fTexels.size != meta.widthPx * meta.heightPx)) ||
+                (cellId != null && (prior == null || meta != prior.copy(generationId = prior.generationId + 1,
+                    sourceRingCount = prior.sourceRingCount + 1) || rect.width !in 1..192 || rect.height !in 1..192 ||
+                    rect.x0 !in 0..(meta.widthPx - rect.width) || rect.y0 !in 0..(meta.heightPx - rect.height) ||
+                    result.r16fTexels.size != rect.width * rect.height))
+            ) {
+                discard()
+                return@withSdfSource invalid
+            }
+            if (viewport != null || cellId != null) publication++
+            activeMeta = meta
+            paired = true
+            geometryRevision = result.geometryRevision
+            maskRevision = result.maskRevision
+            source = owner
+            sourceRevision = revision
+            result
+        } ?: run {
+            if (epoch == publication) discard()
+            if (viewport != null) invalid else rebuild
+        }
+    }
 
     fun buildViewportR16f(
         unionEngine: NativeFogUnionEngine,
@@ -1571,7 +1695,7 @@ class NativeVolumetricFogSdfSession(
     ): NativeFogSdfPatchResult = lock.withLock {
         val rebuild = NativeFogSdfPatchResult(status = TvFogSdfStatus.NEEDS_FULL_REBUILD)
         if (handle <= 0L) return@withLock NativeFogSdfPatchResult(status = TvFogSdfStatus.ERR_INVALID_ARG)
-        if (source !== unionEngine) {
+        if (paired || source !== unionEngine) {
             discard()
             return@withLock rebuild
         }
@@ -1594,12 +1718,10 @@ class NativeVolumetricFogSdfSession(
                 return@withSdfSource rebuild
             }
             if (res.status != TvFogSdfStatus.OK) {
-                if (res.status != TvFogSdfStatus.NO_OP || res.meta != old ||
-                    res.dirtySubRectTexels.isNotEmpty() || res.dirtyRect != NativeFogSdfDirtyRect()) {
-                    discard()
-                    return@withSdfSource NativeFogSdfPatchResult(status = res.status)
-                }
-                return@withSdfSource res
+                if (res.status == TvFogSdfStatus.NO_OP && res.meta == null &&
+                    res.dirtySubRectTexels.isEmpty() && res.dirtyRect == NativeFogSdfDirtyRect()) return@withSdfSource res
+                discard()
+                return@withSdfSource if (res.status == TvFogSdfStatus.NO_OP) rebuild else NativeFogSdfPatchResult(status = res.status)
             }
             val rect = res.dirtyRect
             val w = old.widthPx

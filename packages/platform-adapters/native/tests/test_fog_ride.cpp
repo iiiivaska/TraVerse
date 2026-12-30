@@ -1,5 +1,6 @@
 #include "h3api.h"
 #include "tv_fog_volumetric_sdf.h"
+#include "../src/fog_h3_inputs.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,8 @@ using Clock = std::chrono::steady_clock;
 constexpr double rad = std::numbers::pi / 180.;
 constexpr size_t steps = 33;
 using Times = std::array<double, steps>;
+using traverse::adapters::fog::set_h3_cells;
+using traverse::adapters::fog::patch_h3;
 
 void check(bool valid, int line) {
     if (!valid) {
@@ -84,7 +87,7 @@ void exact_neighbors() {
     REQUIRE(tv_fog_sdf_session_create(&session) == TV_FOG_SDF_OK && tv_fog_sdf_session_create(&fresh) == TV_FOG_SDF_OK);
     const tv_fog_privacy_circle_t mask{hidden.lat_deg, hidden.lon_deg, 500.};
     REQUIRE(tv_fog_union_set_privacy_circles(masked, &mask, 1) == TV_FOG_OK);
-    REQUIRE(tv_fog_union_set_privacy_circles(reference, nullptr, 0) == TV_FOG_OK);
+    REQUIRE(tv_fog_union_set_privacy_circles(reference, &mask, 1) == TV_FOG_OK);
     auto exact = [&](tv_fog_union_t* u, uint32_t count) {
         tv_fog_union_view_t rings{};
         REQUIRE(tv_fog_union_build_exact_polygons(u, lat.data(), lon.data(), offsets.data(), count, nullptr, &rings) == TV_FOG_OK);
@@ -117,27 +120,25 @@ void exact_neighbors() {
         for (const auto size : {256u, 512u}) {
             vp.grid_size_px = size;
             vp.bearing_rad = (size == 256 ? -90. : 37.) * rad;
-            tv_fog_sdf_view_t view{}, expected{};
-            const auto required = zoom <= 12 ? TV_FOG_SDF_NEEDS_EXACT_M0 : TV_FOG_SDF_OK;
-            REQUIRE(tv_fog_sdf_build_viewport_r16f(session, masked, &vp, &view) == required);
-            REQUIRE(tv_fog_sdf_build_viewport_r16f(fresh, reference, &vp, &expected) == required);
-            REQUIRE(view.byte_len == expected.byte_len && view.meta.source_ring_count == 1);
-            const size_t n = static_cast<size_t>(size) * size;
-            REQUIRE(std::equal(view.r16f_texels, view.r16f_texels + n, expected.r16f_texels));
-            const auto generation = view.meta.generation_id;
+            tv_fog_sdf_paired_view_t pair{}, control{};
+            tv_fog_sdf_view_t rejected{};
+            REQUIRE(tv_fog_sdf_build_viewport_r16f(session, masked, &vp, &rejected) == TV_FOG_SDF_NEEDS_EXACT_M0);
+            REQUIRE(!rejected.r16f_texels && !rejected.byte_len && !rejected.meta.generation_id);
+            REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(session, masked, &vp, &pair) == TV_FOG_SDF_OK);
+            REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(fresh, reference, &vp, &control) == TV_FOG_SDF_OK);
+            REQUIRE(pair.exact_m0.ring_count == 1 && pair.exact_m0.total_coord_pairs == 11);
+            REQUIRE(std::equal(pair.exact_m0.coords_lat_lon, pair.exact_m0.coords_lat_lon + 22, control.exact_m0.coords_lat_lon));
+            const auto generation = pair.generation_id;
             tv_fog_sdf_dirty_rect_t dirty{};
-            if (required == TV_FOG_SDF_NEEDS_EXACT_M0) {
-                REQUIRE(!generation && tv_fog_sdf_session_current_view(session, &view) != TV_FOG_SDF_OK);
-                REQUIRE(tv_fog_sdf_patch_unlocked_hex_r16f(session, masked, hidden.lat_deg, hidden.lon_deg,
-                    lat.data() + offsets[2], lon.data() + offsets[2], offsets[3] - offsets[2], &dirty, &view)
-                    == TV_FOG_SDF_NEEDS_FULL_REBUILD);
-                REQUIRE(!view.r16f_texels && !dirty.width && !dirty.height);
-                continue;
-            }
-            REQUIRE(tv_fog_sdf_patch_unlocked_hex_r16f(session, masked, hidden.lat_deg, hidden.lon_deg,
-                lat.data() + offsets[2], lon.data() + offsets[2], offsets[3] - offsets[2], &dirty, &view) == TV_FOG_SDF_NO_OP);
-            REQUIRE(!dirty.width && !dirty.height && view.meta.generation_id == generation);
-            REQUIRE(std::equal(view.r16f_texels, view.r16f_texels + n, expected.r16f_texels));
+            const size_t n = static_cast<size_t>(size) * size;
+            const auto* data = pair.aux_sdf.r16f_texels;
+            const std::vector<uint16_t> before(data, data + n);
+            REQUIRE(patch_h3(session, masked, hidden.cell_id, &dirty, &pair) == TV_FOG_SDF_NO_OP);
+            REQUIRE(!dirty.width && !dirty.height && !pair.generation_id && !pair.aux_sdf.r16f_texels && !pair.exact_m0.coords_lat_lon);
+            REQUIRE(tv_fog_sdf_current_paired_view(session, &pair) == TV_FOG_SDF_OK && pair.generation_id == generation);
+            const auto& view = pair.aux_sdf;
+            REQUIRE(std::equal(before.begin(), before.end(), view.r16f_texels));
+            REQUIRE(std::equal(view.r16f_texels, view.r16f_texels + n, control.aux_sdf.r16f_texels));
             if (zoom == 15.6) {
                 REQUIRE(revealed(view, a) && revealed(view, b));
                 REQUIRE(!revealed(view, path[2]) && !revealed(view, hidden));
@@ -188,7 +189,8 @@ void test_center_footprints() {
             build();
             REQUIRE(tv_fog_sdf_patch_unlocked_hex_r16f(s, u, cell.lat_deg, cell.lon_deg, nullptr, nullptr, 0,
                                                         &dirty, &view) == TV_FOG_SDF_NO_OP);
-            REQUIRE(!dirty.width && !dirty.height && view.r16f_texels);
+            REQUIRE(!dirty.width && !dirty.height && !view.r16f_texels);
+            REQUIRE(tv_fog_sdf_session_current_view(s, &view) == TV_FOG_SDF_OK);
             for (double shift : {-520., 520., 5000.}) {
                 const bool blocked = std::abs(shift) < 1000;
                 const tv_fog_privacy_circle_t circle{cell.lat_deg,
@@ -202,17 +204,21 @@ void test_center_footprints() {
                 REQUIRE(tv_fog_union_set_cells(u, &cell, 1) == TV_FOG_OK);
                 for (auto lod : {TV_FOG_UNION_LOD_RES10, TV_FOG_UNION_LOD_RES8, TV_FOG_UNION_LOD_RES7}) {
                     vp.lod_override = lod;
-                    build();
-                    REQUIRE(revealed(view, cell) != blocked);
-                    if (blocked) REQUIRE(view.meta.source_ring_count == 0);
+                    REQUIRE(tv_fog_sdf_build_viewport_r16f(s, u, &vp, &view) == TV_FOG_SDF_NEEDS_EXACT_M0);
+                    REQUIRE(!view.r16f_texels && !view.byte_len && !view.meta.generation_id);
+                    REQUIRE(tv_fog_sdf_session_current_view(s, &view) != TV_FOG_SDF_OK);
                 }
                 REQUIRE(tv_fog_union_set_cells(u, nullptr, 0) == TV_FOG_OK);
                 vp.lod_override = TV_FOG_UNION_LOD_RES10;
                 build();
                 const auto gen = view.meta.generation_id;
                 const auto status = tv_fog_sdf_patch_unlocked_hex_r16f(s, u, cell.lat_deg, cell.lon_deg,
-                    nullptr, nullptr, 0, &dirty, &view);
+                    lat, lon, offsets[1], &dirty, &view);
                 REQUIRE(status == (blocked ? TV_FOG_SDF_NO_OP : TV_FOG_SDF_OK));
+                if (blocked) {
+                    REQUIRE(!view.r16f_texels && !view.byte_len);
+                    REQUIRE(tv_fog_sdf_session_current_view(s, &view) == TV_FOG_SDF_OK);
+                }
                 REQUIRE(revealed(view, cell) != blocked);
                 if (blocked) REQUIRE(!dirty.width && !dirty.height && view.meta.generation_id == gen);
             }
@@ -228,6 +234,304 @@ double distance_m(uint16_t half) {
     const auto mantissa = static_cast<int>(half & 1023u);
     const double d = exponent ? std::ldexp(1024. + mantissa, exponent - 25) : std::ldexp(mantissa, -24);
     return (half & 0x8000u) ? -d : d;
+}
+
+double sample_ground(const tv_fog_sdf_view_t& view, LatLng p) {
+    const auto& m = view.meta;
+    const double scale = 6378137. * std::cos(m.anchor_lat_deg * rad) / m.meters_per_texel;
+    const double x = std::clamp(.5 * m.width_px - .5 + std::remainder(p.lng - m.anchor_lon_deg * rad,
+        2. * std::numbers::pi) * scale, 0., m.width_px - 1.);
+    const double y = std::clamp(.5 * m.height_px - .5 - scale * (std::asinh(std::tan(p.lat)) -
+        std::asinh(std::tan(m.anchor_lat_deg * rad))), 0., m.height_px - 1.);
+    const auto ix = static_cast<uint32_t>(x), iy = static_cast<uint32_t>(y);
+    auto row = [&](uint32_t j) {
+        const auto* start = view.r16f_texels + static_cast<size_t>(j) * m.width_px;
+        return std::lerp(distance_m(start[ix]), distance_m(start[std::min(ix + 1, m.width_px - 1)]), x - ix);
+    };
+    return std::lerp(row(iy), row(std::min(iy + 1, m.height_px - 1)), y - iy);
+}
+
+bool in_m0(const tv_fog_union_view_t& mask, LatLng p) {
+    bool inside = false;
+    for (uint32_t r = 0; r < mask.ring_count; ++r) {
+        const auto* ring = mask.coords_lat_lon + 2u * mask.ring_start_indices[r];
+        for (uint32_t i = 1; i < mask.ring_point_counts[r]; ++i) {
+            const auto* a = ring + 2u * (i - 1);
+            const auto* b = a + 2;
+            const double x = std::remainder(a[1] * rad - p.lng, 2 * std::numbers::pi);
+            const double y = a[0] * rad - p.lat;
+            const double dy = (b[0] - a[0]) * rad;
+            const double dx = std::remainder((b[1] - a[1]) * rad, 2 * std::numbers::pi);
+            if ((y > 0) != (y + dy > 0) && x - y * dx / dy > 0) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+void check_protected_disk(const tv_fog_sdf_paired_view_t& pair, const tv_fog_privacy_circle_t& zone) {
+    const double lat = zone.effective_lat_deg * rad, lon = zone.effective_lon_deg * rad;
+    for (int angle = 0; angle < 360; angle += 2) {
+        for (double fraction : {0., .5, .99, 1.}) {
+            const double arc = fraction * zone.effective_radius_m / 6371008.8;
+            const double y = std::asin(std::sin(lat) * std::cos(arc) +
+                std::cos(lat) * std::sin(arc) * std::cos(angle * rad));
+            const double x = lon + std::atan2(std::sin(angle * rad) * std::sin(arc) * std::cos(lat),
+                std::cos(arc) - std::sin(lat) * std::sin(y));
+            REQUIRE(!in_m0(pair.exact_m0, {y, x}));
+            REQUIRE(sample_ground(pair.aux_sdf, {y, x}) > pair.aux_sdf.meta.subtexel_guard_meters);
+        }
+    }
+}
+
+void test_ground_authority() {
+    const LatLng seed{52.515 * rad, 13.36 * rad};
+    H3Index h{};
+    LatLng a{};
+    REQUIRE(latLngToCell(&seed, 10, &h) == E_SUCCESS && cellToLatLng(h, &a) == E_SUCCESS);
+    const tv_fog_union_cell_t center{h, 7, 8, a.lat / rad, a.lng / rad};
+    tv_fog_union_t* u{};
+    tv_fog_sdf_session_t* s{};
+    REQUIRE(tv_fog_union_create(&u) == TV_FOG_OK && tv_fog_sdf_session_create(&s) == TV_FOG_SDF_OK);
+    REQUIRE(tv_fog_union_set_cells(u, &center, 1) == TV_FOG_OK);
+    tv_fog_sdf_viewport_params_t vp{};
+    vp.center_lat_deg = center.lat_deg;
+    vp.center_lon_deg = center.lon_deg;
+    vp.viewport_width_pt = 390;
+    vp.viewport_height_pt = 844;
+    vp.fov_rad = 2 * std::atan(1. / 3.);
+    vp.zoom = 11;
+    vp.pitch_rad = 60 * rad;
+    tv_fog_sdf_view_t view{};
+    auto build = [&] {
+        const auto status = tv_fog_sdf_build_viewport_r16f(s, u, &vp, &view);
+        if (status == TV_FOG_SDF_OK) return true;
+        REQUIRE(status == TV_FOG_SDF_NEEDS_EXACT_M0 && !view.r16f_texels && !view.byte_len && !view.meta.generation_id);
+        REQUIRE(tv_fog_sdf_session_current_view(s, &view) != TV_FOG_SDF_OK && !view.r16f_texels);
+        tv_fog_sdf_dirty_rect_t dirty{1, 2, 3, 4, 5};
+        REQUIRE(tv_fog_sdf_patch_unlocked_hex_r16f(s, u, center.lat_deg, center.lon_deg, nullptr, nullptr, 0,
+            &dirty, &view) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
+        REQUIRE(!dirty.x0 && !dirty.y0 && !dirty.width && !dirty.height && !dirty.patch_time_us && !view.r16f_texels);
+        return false;
+    };
+    struct Gap {
+        uint32_t size;
+        tv_fog_privacy_circle_t mask;
+        LatLng interior;
+    };
+    const Gap gaps[] = {
+        {256, {52.500996035965272, 13.358353510895883, 500.}, {52.505152027612823 * rad, 13.361111975801784 * rad}},
+        {512, {52.521498238432436, 13.359633027522936, 250.}, {52.519327822431464 * rad, 13.360522369175403 * rad}},
+    };
+    unsigned violations = 0;
+    for (const auto& test : gaps) {
+        vp.grid_size_px = test.size;
+        REQUIRE(tv_fog_union_set_privacy_circles(u, &test.mask, 1) == TV_FOG_OK);
+        const LatLng zone{test.mask.effective_lat_deg * rad, test.mask.effective_lon_deg * rad};
+        REQUIRE(greatCircleDistanceM(&zone, &test.interior) < test.mask.effective_radius_m);
+        const bool legacy = build();
+        if (legacy) {
+            const auto value = sample_ground(view, test.interior);
+            std::fprintf(stderr, "Protected control %u: %.6f m\n", test.size, value);
+            violations += value < 0;
+        }
+        REQUIRE(!legacy);
+        REQUIRE(set_h3_cells(u, &h, 1) == TV_FOG_OK);
+        tv_fog_sdf_paired_view_t pair{};
+        REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
+        REQUIRE(pair.generation_id && pair.exact_m0.ring_count == 1 && in_m0(pair.exact_m0, a));
+        check_protected_disk(pair, test.mask);
+        const auto guarded = sample_ground(pair.aux_sdf, test.interior);
+        REQUIRE(guarded > pair.aux_sdf.meta.subtexel_guard_meters);
+        std::printf("Protected sample %u: %.6f m, guard %.6f m\n", test.size, guarded, pair.aux_sdf.meta.subtexel_guard_meters);
+        REQUIRE(tv_fog_union_set_cells(u, &center, 1) == TV_FOG_OK);
+    }
+    REQUIRE(tv_fog_union_set_privacy_circles(u, nullptr, 0) == TV_FOG_OK);
+    vp.zoom = 15.6;
+    vp.pitch_rad = 55 * rad;
+    const LatLng inside{52.515263849414644 * rad, 13.36052772975325 * rad};
+    const LatLng outside{52.51426978272441 * rad, 13.359518657484509 * rad};
+    H3Index check_cell{};
+    REQUIRE(latLngToCell(&inside, 10, &check_cell) == E_SUCCESS && check_cell == h);
+    REQUIRE(latLngToCell(&outside, 10, &check_cell) == E_SUCCESS && check_cell != h);
+    const bool approximate = build();
+    if (approximate) {
+        const auto open = sample_ground(view, inside) - view.meta.subtexel_guard_meters;
+        const auto closed = sample_ground(view, outside);
+        std::fprintf(stderr, "Center vs H3: inside (guarded)=%.6f m, exterior=%.6f m\n", open, closed);
+        violations += open > 0 || closed < 0;
+    }
+    REQUIRE(!approximate);
+    std::vector<double> lat, lon;
+    std::vector<uint32_t> offsets{0};
+    tv_fog_union_view_t rings{};
+    const H3Index neighbor = 0x8a1f1d4884b7fffULL;
+    for (const auto id : {h, neighbor}) {
+        CellBoundary boundary{};
+        REQUIRE(cellToBoundary(id, &boundary) == E_SUCCESS);
+        for (int i = 0; i < boundary.numVerts; ++i) {
+            lat.push_back(boundary.verts[i].lat / rad);
+            lon.push_back(boundary.verts[i].lng / rad);
+        }
+        offsets.push_back(static_cast<uint32_t>(lat.size()));
+        REQUIRE(tv_fog_union_build_exact_polygons(u, lat.data(), lon.data(), offsets.data(),
+            static_cast<uint32_t>(offsets.size() - 1), nullptr, &rings) == TV_FOG_OK && rings.ring_count == 1);
+        if (id == h) {
+            REQUIRE(build());
+            REQUIRE(sample_ground(view, inside) <= view.meta.subtexel_guard_meters && sample_ground(view, outside) > 0);
+        }
+    }
+    LatLng b{};
+    REQUIRE(cellToLatLng(neighbor, &b) == E_SUCCESS);
+    vp.center_lat_deg = std::atan(std::sinh(.5 * (std::asinh(std::tan(a.lat)) + std::asinh(std::tan(b.lat))))) / rad;
+    vp.center_lon_deg = (a.lng + b.lng) / (2 * rad);
+    vp.pitch_rad = 60 * rad;
+    vp.bearing_rad = 83 * rad;
+    const LatLng notch{52.515080409490103 * rad, 13.359449795525313 * rad};
+    REQUIRE(latLngToCell(&notch, 10, &check_cell) == E_SUCCESS && check_cell != h && check_cell != neighbor);
+    if (build()) {
+        const auto value = sample_ground(view, notch);
+        std::fprintf(stderr, "Concave exterior: %.6f m\n", value);
+        violations += value < 0;
+    }
+    tv_fog_sdf_paired_view_t pair{};
+    REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
+    REQUIRE(pair.exact_m0.ring_count == 1 && pair.exact_m0.total_coord_pairs == 11);
+    REQUIRE(in_m0(pair.exact_m0, a) && in_m0(pair.exact_m0, b));
+    REQUIRE(in_m0(pair.exact_m0, {vp.center_lat_deg * rad, vp.center_lon_deg * rad}));
+    REQUIRE(!in_m0(pair.exact_m0, notch));
+    REQUIRE(tv_fog_sdf_session_current_view(s, &view) != TV_FOG_SDF_OK && !view.r16f_texels);
+    REQUIRE(tv_fog_sdf_current_paired_view(s, &pair) == TV_FOG_SDF_OK);
+    REQUIRE(tv_fog_sdf_build_viewport_r16f(s, u, &vp, &view) == TV_FOG_SDF_NEEDS_EXACT_M0);
+    REQUIRE(!view.r16f_texels && tv_fog_sdf_current_paired_view(s, &pair) != TV_FOG_SDF_OK);
+    REQUIRE(!pair.generation_id && !pair.exact_m0.coords_lat_lon && !pair.aux_sdf.r16f_texels);
+    tv_fog_sdf_session_destroy(s);
+    tv_fog_union_destroy(u);
+    REQUIRE(violations == 0);
+}
+
+void test_h3_edge_oracle() {
+    tv_fog_union_t* u{};
+    tv_fog_sdf_session_t* s{};
+    REQUIRE(tv_fog_union_create(&u) == TV_FOG_OK && tv_fog_sdf_session_create(&s) == TV_FOG_SDF_OK);
+    REQUIRE(tv_fog_union_set_privacy_circles(u, nullptr, 0) == TV_FOG_OK);
+    tv_fog_sdf_viewport_params_t vp{};
+    vp.viewport_width_pt = 390;
+    vp.viewport_height_pt = 844;
+    vp.fov_rad = 2 * std::atan(1. / 3.);
+    size_t probes = 0;
+    for (double lat : {-69., 0., 52.515, 69.}) {
+        for (double lon : {13.36, -179.99999, 179.99999}) {
+            const LatLng seed{lat * rad, lon * rad};
+            H3Index disk[7]{}, origin{};
+            REQUIRE(latLngToCell(&seed, 10, &origin) == E_SUCCESS && gridDisk(origin, 1, disk) == E_SUCCESS);
+            const auto next = std::find_if(disk, disk + 7, [&](auto id) { return id && id != origin; });
+            REQUIRE(next != disk + 7);
+            const uint64_t ids[]{origin, *next};
+            LatLng a{}, b{};
+            CellBoundary cell{};
+            REQUIRE(cellToLatLng(origin, &a) == E_SUCCESS && cellToLatLng(ids[1], &b) == E_SUCCESS);
+            REQUIRE(cellToBoundary(origin, &cell) == E_SUCCESS);
+            for (size_t count : {1u, 2u}) {
+                REQUIRE(set_h3_cells(u, ids, count) == TV_FOG_OK);
+                for (double zoom : {11., 12., 15.6, 17., 20.}) {
+                    vp.zoom = zoom;
+                    vp.pitch_rad = (zoom < 15. ? 60. : 55.) * rad;
+                    vp.bearing_rad = (zoom * 37. - 540.) * rad;
+                    vp.grid_size_px = zoom > 16. ? 512 : 256;
+                    vp.center_lat_deg = a.lat / rad;
+                    vp.center_lon_deg = std::remainder(a.lng / rad + (zoom - 15.) * .00001, 360.);
+                    tv_fog_sdf_paired_view_t pair{};
+                    REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
+                    const auto& mask = pair.exact_m0;
+                    REQUIRE(mask.ring_count == 1 && mask.resolved_lod == TV_FOG_UNION_LOD_RES10);
+                    REQUIRE(in_m0(mask, a) && in_m0(mask, b) == (count == 2));
+                    const auto probe = [&](LatLng p, LatLng toward) {
+                        const double dy = toward.lat - p.lat;
+                        const double dx = std::remainder(toward.lng - p.lng, 2 * std::numbers::pi);
+                        const double scale = .25 / (6371008.8 * std::hypot(dy, dx * std::cos(p.lat)));
+                        for (double sign : {-1., 1.}) {
+                            LatLng q{p.lat + sign * dy * scale, std::remainder(p.lng + sign * dx * scale, 2 * std::numbers::pi)};
+                            H3Index expected{};
+                            REQUIRE(latLngToCell(&q, 10, &expected) == E_SUCCESS);
+                            REQUIRE(in_m0(mask, q) == (expected == origin || (count == 2 && expected == ids[1])));
+                            ++probes;
+                        }
+                    };
+                    int concave = 0;
+                    for (int i = 0; i < cell.numVerts; ++i) {
+                        const auto p = cell.verts[i], q = cell.verts[(i + 1) % cell.numVerts];
+                        probe({(p.lat + q.lat) * .5, p.lng + .5 * std::remainder(q.lng - p.lng, 2 * std::numbers::pi)}, a);
+                        if (count == 2 && greatCircleDistanceM(&p, &b) < 100.) {
+                            probe(p, {(a.lat + b.lat) * .5, a.lng + .5 * std::remainder(b.lng - a.lng, 2 * std::numbers::pi)});
+                            ++concave;
+                        } else {
+                            probe(p, a);
+                        }
+                    }
+                    REQUIRE(concave == (count == 2 ? 2 : 0));
+                }
+            }
+        }
+    }
+    std::printf("Independent H3 edge/vertex probes: %zu\n", probes);
+    tv_fog_sdf_session_destroy(s);
+    tv_fog_union_destroy(u);
+}
+
+void test_sampling_footprint() {
+    tv_fog_union_t* u{};
+    tv_fog_sdf_session_t* s{};
+    REQUIRE(tv_fog_union_create(&u) == TV_FOG_OK && tv_fog_sdf_session_create(&s) == TV_FOG_SDF_OK);
+    tv_fog_sdf_viewport_params_t vp{};
+    vp.viewport_width_pt = 390;
+    vp.viewport_height_pt = 844;
+    vp.fov_rad = 2 * std::atan(1. / 3.);
+    for (double latitude : {0., 52.515, 69.}) {
+        for (double longitude : {13.36, 179.99999, -179.99999}) {
+            for (int resolution : {7, 8, 10}) {
+                const LatLng seed{latitude * rad, longitude * rad};
+                H3Index h{};
+                CellBoundary polygon{};
+                LatLng center{};
+                REQUIRE(latLngToCell(&seed, resolution, &h) == E_SUCCESS && cellToBoundary(h, &polygon) == E_SUCCESS);
+                REQUIRE(cellToLatLng(h, &center) == E_SUCCESS);
+                const auto top = *std::max_element(polygon.verts, polygon.verts + polygon.numVerts,
+                    [](LatLng a, LatLng b) { return a.lat < b.lat; });
+                vp.center_lat_deg = center.lat / rad;
+                vp.center_lon_deg = center.lng / rad;
+                for (double zoom : {11., 15.6, 20.}) {
+                    vp.zoom = zoom;
+                    vp.pitch_rad = (zoom == 15.6 ? 55. : 60.) * rad;
+                    vp.bearing_rad = (zoom == 11. ? 0. : 83.) * rad;
+                    vp.grid_size_px = zoom == 20. ? 512 : 256;
+                    const double gap = zoom == 11. ? 1.13 : 3.93;
+                    const tv_fog_privacy_circle_t zone{(top.lat + (100. + gap) / 6371008.8) / rad, top.lng / rad, 100.};
+                    REQUIRE(tv_fog_union_set_privacy_circles(u, &zone, 1) == TV_FOG_OK);
+                    REQUIRE(set_h3_cells(u, &h, 1) == TV_FOG_OK);
+                    tv_fog_sdf_paired_view_t pair{};
+                    REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
+                    REQUIRE(pair.exact_m0.ring_count == 1 && in_m0(pair.exact_m0, center));
+                    check_protected_disk(pair, zone);
+                    if (resolution == 10 && zoom == 15.6) {
+                        REQUIRE(set_h3_cells(u, nullptr, 0) == TV_FOG_OK);
+                        REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
+                        const auto generation = pair.generation_id;
+                        tv_fog_sdf_dirty_rect_t dirty{};
+                        REQUIRE(patch_h3(s, u, h, &dirty, &pair) == TV_FOG_SDF_OK);
+                        REQUIRE(pair.generation_id == generation + 1 && dirty.width && dirty.height);
+                        REQUIRE(in_m0(pair.exact_m0, center));
+                        check_protected_disk(pair, zone);
+                        REQUIRE(tv_fog_sdf_patch_paired_hex_r16f(s, u, vp.center_lat_deg, vp.center_lon_deg,
+                            nullptr, nullptr, 0, &dirty, &pair) == TV_FOG_SDF_NEEDS_EXACT_M0);
+                        REQUIRE(!dirty.width && !pair.generation_id && !pair.exact_m0.coords_lat_lon);
+                        REQUIRE(tv_fog_sdf_current_paired_view(s, &pair) != TV_FOG_SDF_OK);
+                    }
+                }
+            }
+        }
+    }
+    tv_fog_sdf_session_destroy(s);
+    tv_fog_union_destroy(u);
 }
 
 void disjoint_patches(uint32_t size) {
@@ -301,8 +605,30 @@ void disjoint_patches(uint32_t size) {
     tv_fog_union_destroy(u);
 }
 
+std::vector<uint64_t> background_cells() {
+    const LatLng seed{52.515 * rad, 13.362 * rad};
+    H3Index h{};
+    int64_t n{};
+    REQUIRE(latLngToCell(&seed, 10, &h) == E_SUCCESS && maxGridDiskSize(200, &n) == E_SUCCESS);
+    std::vector<uint64_t> disk(static_cast<size_t>(n));
+    REQUIRE(gridDisk(h, 200, disk.data()) == E_SUCCESS);
+    std::vector<uint64_t> result;
+    result.reserve(80547);
+    for (auto id : disk) {
+        LatLng p{};
+        if (!id) continue;
+        REQUIRE(cellToLatLng(id, &p) == E_SUCCESS);
+        if (p.lat > 52.505 * rad && p.lat < 52.535 * rad && p.lng > 13.362 * rad) continue;
+        result.push_back(id);
+        if (result.size() == 80547) break;
+    }
+    REQUIRE(result.size() == 80547);
+    return result;
+}
+
 void ride(uint32_t size, size_t background, bool exact = false) {
-    auto path = route();
+    const auto path = route();
+    std::vector<uint64_t> cells = background ? background_cells() : std::vector<uint64_t>{};
     std::vector<uint32_t> offsets{0};
     std::vector<double> lat, lon;
     if (exact) {
@@ -315,18 +641,6 @@ void ride(uint32_t size, size_t background, bool exact = false) {
             }
             offsets.push_back(static_cast<uint32_t>(lat.size()));
         }
-    }
-    std::vector<tv_fog_union_cell_t> cells;
-    cells.reserve(background + path.size());
-    for (size_t i = 0; i < background; ++i) {
-        const auto row = i / 285, col = i % 285;
-        double lat = 52.35 + static_cast<double>(row) * .00115;
-        double lon = 13.10 + static_cast<double>(col) * .00185 + (row % 2 ? .00092 : 0.);
-        if (lat > 52.505 && lat < 52.535 && lon > 13.362) {
-            lat = 52.35;
-            lon = 13.10;
-        }
-        cells.push_back({i + 1, i / 49 + 1, i / 7 + 1, lat, lon});
     }
     tv_fog_union_t* u{};
     tv_fog_sdf_session_t* s{};
@@ -343,22 +657,45 @@ void ride(uint32_t size, size_t background, bool exact = false) {
     vp.viewport_height_pt = 844;
     vp.grid_size_px = size;
     vp.lod_override = TV_FOG_UNION_LOD_RES10;
-    tv_fog_sdf_view_t view{};
+    tv_fog_sdf_paired_view_t pair{};
+    const auto& view = pair.aux_sdf;
+    if (background) {
+        const tv_fog_privacy_circle_t mask{52.518, 13.372, 420.};
+        REQUIRE(tv_fog_union_set_privacy_circles(u, &mask, 1) == TV_FOG_OK);
+        const auto begin = Clock::now();
+        REQUIRE(set_h3_cells(u, cells.data(), cells.size()) == TV_FOG_OK);
+        const auto installed = Clock::now();
+        vp.center_lat_deg = 52.515;
+        vp.center_lon_deg = 13.362;
+        REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
+        REQUIRE(pair.exact_m0.ring_count && pair.generation_id == view.meta.generation_id);
+        check_protected_disk(pair, mask);
+        std::array<double, 40> timings{};
+        const double limit = size == 256 ? 1. : 3.5;
+        size_t within = 0;
+        for (auto& sample : timings) {
+            const auto t = Clock::now();
+            const auto status = tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair);
+            sample = ms(t, Clock::now());
+            REQUIRE(status == TV_FOG_SDF_OK && pair.generation_id && pair.exact_m0.ring_count && view.r16f_texels);
+            within += sample < limit;
+        }
+        std::sort(timings.begin(), timings.end());
+        std::printf("[AC4 H3] %u n=80547 install=%.3f ms min/p50/p95=%.4f/%.4f/%.4f ms <%.1f=%zu/40\n",
+            size, ms(begin, installed), timings.front(), timings[19], timings[37], limit, within);
+        REQUIRE(tv_fog_union_set_privacy_circles(u, nullptr, 0) == TV_FOG_OK);
+    }
     Times patch{}, replace{}, build{}, total{};
     for (size_t i = 0; i < path.size(); ++i) {
         const auto& p = path[i];
-        const auto* lats = exact ? lat.data() + offsets[i] : nullptr;
-        const auto* lons = exact ? lon.data() + offsets[i] : nullptr;
-        const auto vertices = exact ? offsets[i + 1] - offsets[i] : 0u;
         vp.center_lat_deg = p.lat_deg;
         vp.center_lon_deg = p.lon_deg;
         const auto t0 = Clock::now();
         if (i) {
             tv_fog_sdf_dirty_rect_t dirty{};
-            REQUIRE(tv_fog_sdf_patch_unlocked_hex_r16f(s, u, p.lat_deg, p.lon_deg, lats, lons, vertices,
-                                                        &dirty, &view) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
+            REQUIRE(patch_h3(s, u, p.cell_id, &dirty, &pair) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
             REQUIRE(!view.r16f_texels && !dirty.width && !dirty.height && !view.meta.generation_id);
-            REQUIRE(tv_fog_sdf_session_current_view(s, &view) != TV_FOG_SDF_OK);
+            REQUIRE(tv_fog_sdf_current_paired_view(s, &pair) != TV_FOG_SDF_OK);
         }
         const auto t1 = Clock::now();
         if (exact) {
@@ -366,23 +703,46 @@ void ride(uint32_t size, size_t background, bool exact = false) {
             REQUIRE(tv_fog_union_build_exact_polygons(u, lat.data(), lon.data(), offsets.data(),
                 static_cast<uint32_t>(i + 1), nullptr, &rings) == TV_FOG_OK && rings.ring_count == 1);
         } else {
-            cells.push_back(p);
-            REQUIRE(tv_fog_union_set_cells(u, cells.data(), cells.size()) == TV_FOG_OK);
+            cells.push_back(p.cell_id);
+            REQUIRE(set_h3_cells(u, cells.data(), cells.size()) == TV_FOG_OK);
         }
         const auto t2 = Clock::now();
         if (i) {
             tv_fog_sdf_dirty_rect_t stale{};
-            REQUIRE(tv_fog_sdf_patch_unlocked_hex_r16f(revision_control, u, p.lat_deg, p.lon_deg, lats, lons, vertices,
-                                                        &stale, &view) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
+            REQUIRE(patch_h3(revision_control, u, p.cell_id, &stale, &pair) == TV_FOG_SDF_NEEDS_FULL_REBUILD);
             REQUIRE(!view.r16f_texels && !view.meta.generation_id && !stale.width && !stale.height);
         }
         const auto rebuild_start = Clock::now();
-        REQUIRE(tv_fog_sdf_build_viewport_r16f(s, u, &vp, &view) == TV_FOG_SDF_OK);
+        REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(s, u, &vp, &pair) == TV_FOG_SDF_OK);
         const auto t3 = Clock::now();
-        tv_fog_sdf_view_t control{};
-        REQUIRE(tv_fog_sdf_build_viewport_r16f(revision_control, u, &vp, &control) == TV_FOG_SDF_OK);
+        tv_fog_sdf_paired_view_t second{};
+        const auto& control = second.aux_sdf;
+        REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(revision_control, u, &vp, &second) == TV_FOG_SDF_OK);
         REQUIRE(std::equal(control.r16f_texels, control.r16f_texels + static_cast<size_t>(size) * size, view.r16f_texels));
-        REQUIRE(revealed(view, p));
+        REQUIRE(pair.exact_m0.ring_count && pair.exact_m0.total_coord_pairs == second.exact_m0.total_coord_pairs);
+        REQUIRE(std::equal(pair.exact_m0.coords_lat_lon, pair.exact_m0.coords_lat_lon + 2 * pair.exact_m0.total_coord_pairs,
+                           second.exact_m0.coords_lat_lon));
+        tv_fog_union_t* ref{};
+        tv_fog_sdf_session_t* fresh{};
+        REQUIRE(tv_fog_union_create(&ref) == TV_FOG_OK && tv_fog_sdf_session_create(&fresh) == TV_FOG_SDF_OK);
+        REQUIRE(tv_fog_union_set_privacy_circles(ref, nullptr, 0) == TV_FOG_OK);
+        if (exact) {
+            tv_fog_union_view_t rings{};
+            REQUIRE(tv_fog_union_build_exact_polygons(ref, lat.data(), lon.data(), offsets.data(),
+                static_cast<uint32_t>(i + 1), nullptr, &rings) == TV_FOG_OK);
+        } else {
+            REQUIRE(set_h3_cells(ref, cells.data(), cells.size()) == TV_FOG_OK);
+        }
+        tv_fog_sdf_paired_view_t rebuilt{};
+        REQUIRE(tv_fog_sdf_build_paired_viewport_r16f(fresh, ref, &vp, &rebuilt) == TV_FOG_SDF_OK);
+        REQUIRE(rebuilt.exact_m0.ring_count == pair.exact_m0.ring_count &&
+                rebuilt.exact_m0.total_coord_pairs == pair.exact_m0.total_coord_pairs);
+        REQUIRE(std::equal(rebuilt.exact_m0.coords_lat_lon, rebuilt.exact_m0.coords_lat_lon + 2 * rebuilt.exact_m0.total_coord_pairs,
+                           pair.exact_m0.coords_lat_lon));
+        REQUIRE(std::equal(view.r16f_texels, view.r16f_texels + static_cast<size_t>(size) * size, rebuilt.aux_sdf.r16f_texels));
+        tv_fog_sdf_session_destroy(fresh);
+        tv_fog_union_destroy(ref);
+        REQUIRE(revealed(view, p) && in_m0(pair.exact_m0, {p.lat_deg * rad, p.lon_deg * rad}));
         if (i) {
             REQUIRE(revealed(view, path[i - 1]));
             if (exact) {
@@ -396,7 +756,7 @@ void ride(uint32_t size, size_t background, bool exact = false) {
         }
     }
     std::printf("H3 Res10 %s z15.6 55deg %u^2 +%zu: contact=%zu/%zu stale=%zu/%zu, ms p50/p95",
-                exact ? "CSR" : "centers", size, background, steps, steps, steps, steps);
+                exact ? "CSR" : "bucketed", size, background, steps, steps, steps, steps);
     print_times("patch", patch);
     print_times("set", replace);
     print_times("build", build);
@@ -410,6 +770,9 @@ void ride(uint32_t size, size_t background, bool exact = false) {
 
 int main() {
     try {
+        test_ground_authority();
+        test_h3_edge_oracle();
+        test_sampling_footprint();
         test_center_footprints();
         exact_neighbors();
         for (auto size : {256u, 512u}) {

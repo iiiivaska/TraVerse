@@ -815,6 +815,12 @@ class JvmJniNativeBridge private constructor() {
             return TvFogStatus.fromCode(fogUnionSetMaxFacetsNative(handle, maxFacets))
         }
 
+        override fun setExactH3Cells(handle: Long, cellIds: LongArray): TvFogStatus {
+            fogInvalidateInputNative(handle, FOG_INPUT_EXACT)
+            if (handle <= 0L || cellIds.size > MAX_FOG_CELLS) return TvFogStatus.ERR_INVALID_ARG
+            return TvFogStatus.fromCode(fogUnionSetH3CellsNative(handle, cellIds))
+        }
+
         override fun setCells(
             handle: Long,
             cellIds: LongArray,
@@ -1122,6 +1128,59 @@ class JvmJniNativeBridge private constructor() {
     )
 
     val volumetricFogSdf: NativeVolumetricFogSdfBridge = object : NativeVolumetricFogSdfBridge {
+        override fun buildPairedViewportR16f(sdfHandle: Long, unionHandle: Long, viewport: NativeFogSdfViewportParams) =
+            pair(sdfHandle, unionHandle, 0, viewport, 0L)
+
+        override fun currentPairedView(sdfHandle: Long, unionHandle: Long) =
+            pair(sdfHandle, unionHandle, 1, null, 0L)
+
+        override fun patchPairedHexR16f(sdfHandle: Long, unionHandle: Long, cellId: Long) =
+            pair(sdfHandle, unionHandle, 2, null, cellId)
+
+        private fun pair(
+            session: Long, source: Long, operation: Int, viewport: NativeFogSdfViewportParams?, cellId: Long,
+        ): NativeFogSdfPairedResult {
+            fun invalid(): NativeFogSdfPairedResult {
+                fogInvalidateInputNative(session, FOG_INPUT_GRID)
+                return NativeFogSdfPairedResult(TvFogSdfStatus.ERR_INVALID_ARG)
+            }
+            if (operation == 0) fogInvalidateInputNative(session, FOG_INPUT_GRID)
+            val scalars = viewport?.let { v ->
+                if (!isValidLatLon(v.centerLatDeg, v.centerLonDeg) ||
+                    (v.nearClippedProjColMajor != null && v.nearClippedProjColMajor.size < 16)) return invalid()
+                doubleArrayOf(v.centerLatDeg, v.centerLonDeg, v.zoom, v.pitchRad, v.bearingRad,
+                    v.fovRad, v.viewportWidthPt, v.viewportHeightPt, v.overscanFactor)
+            }
+            val bounds = viewport?.explicitFrustumBBox?.let {
+                if (!isValidLatLon(it.minLat, it.minLon) || !isValidLatLon(it.maxLat, it.maxLon) ||
+                    it.minLat > it.maxLat) return invalid()
+                doubleArrayOf(it.minLat, it.maxLat, it.minLon, it.maxLon)
+            }
+            val dm = DoubleArray(FOG_SDF_DOUBLE_META_LENGTH)
+            val lm = LongArray(15)
+            lm[0] = TvFogSdfStatus.ERR_INVALID_ARG.code.toLong()
+            val bytes = fogSdfPairNative(session, source, operation, cellId, scalars, viewport?.nearClippedProjColMajor,
+                viewport?.let { intArrayOf(it.gridSizePx, it.lodOverride.code) }, bounds, dm, lm)
+            val status = TvFogSdfStatus.fromCode(lm[0].toInt())
+            if (status != TvFogSdfStatus.OK) return NativeFogSdfPairedResult(status)
+            if (bytes == null || lm[1] !in 64L..1024L || lm[2] != lm[1] || lm[3] !in 1L..3L ||
+                lm[5] <= 0 || lm[14] <= 0 || !dm.all { it.isFinite() }) return invalid()
+            val patch = operation == 2
+            if (patch && (lm[9] !in 1L..192L || lm[10] !in 1L..192L ||
+                lm[7] !in 0L..(lm[1] - lm[9]) || lm[8] !in 0L..(lm[2] - lm[10]))) return invalid()
+            val count = if (patch) (lm[9] * lm[10]).toInt() else (lm[1] * lm[2]).toInt()
+            val split = bytes.size - count * 2
+            if (split < 25) return invalid()
+            val m0 = decodeFogUnionPayload(longArrayOf(0, lm[4], lm[12], 0, lm[3], lm[6]), bytes.copyOfRange(0, split))
+            if (m0.status != TvFogStatus.OK || m0.ringKinds.size != m0.ringCount) return invalid()
+            val grid = ShortArray(count) { i ->
+                val index = split + 2 * i
+                ((bytes[index].toInt() and 255) or (bytes[index + 1].toInt() shl 8)).toShort()
+            }
+            return NativeFogSdfPairedResult(status, m0, decodeSdfGridMeta(dm, lm), grid,
+                NativeFogSdfDirtyRect(lm[7].toInt(), lm[8].toInt(), lm[9].toInt(), lm[10].toInt(), lm[11]), lm[13], lm[14])
+        }
+
         override fun abiVersion(): Int = fogVolumetricSdfAbiVersionNative()
 
         override fun dissolveWidthMeters(zoom: Double): Double =
@@ -2175,6 +2234,15 @@ class JvmJniNativeBridge private constructor() {
 
         @JvmStatic
         private external fun fogSdfSessionDestroyNative(handle: Long)
+
+        @JvmStatic
+        private external fun fogUnionSetH3CellsNative(handle: Long, ids: LongArray): Int
+
+        @JvmStatic
+        private external fun fogSdfPairNative(
+            session: Long, source: Long, operation: Int, cellId: Long, scalars: DoubleArray?,
+            projection: DoubleArray?, options: IntArray?, bounds: DoubleArray?, doubles: DoubleArray, longs: LongArray,
+        ): ByteArray?
 
         @JvmStatic
         private external fun fogSdfBuildViewportR16fNative(

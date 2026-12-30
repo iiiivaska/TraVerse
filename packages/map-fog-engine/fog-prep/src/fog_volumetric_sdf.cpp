@@ -24,12 +24,6 @@ constexpr double kMaxMercatorLat = 85.05112878;
 constexpr float kSdfClampMeters = 4096.0f;
 constexpr float kNoSiteCoord = 1.0e20f;
 constexpr float kInfDistSq = 1.0e30f;
-constexpr int32_t kSharpHexWorldColsRes10 = 304440;
-constexpr double kSharpHexGroundRadiusRes10M = 92.0;
-constexpr int32_t kHexNbDq[6] = {0, -1, -1, 0, 1, 1};
-constexpr int32_t kHexNbDr[6] = {1, 1, 0, -1, -1, 0};
-constexpr int32_t kHexVertDx[6] = {1, 0, -1, -1, 0, 1};
-constexpr int32_t kHexVertDy[6] = {1, 2, 1, -1, -2, -1};
 
 static_assert(sizeof(tv_fog_sdf_viewport_params_t) == 248u, "tv_fog_sdf_viewport_params_t ABI size");
 static_assert(sizeof(tv_fog_sdf_grid_meta_t) == 120u, "tv_fog_sdf_grid_meta_t ABI size");
@@ -87,39 +81,6 @@ inline double merc_norm_to_lat(double y_norm) noexcept {
 
 inline double lon_to_merc_m(double lon_deg) noexcept {
     return (lon_deg / 360.0) * kEarthCircumM;
-}
-
-inline double merc_m_to_lon(double mx) noexcept {
-    return (mx / kEarthCircumM) * 360.0;
-}
-
-inline double lat_to_merc_m(double lat_deg) noexcept {
-    const double rad = clamp_lat(lat_deg) * kDegToRad;
-    return kEarthRadiusM * std::log(std::tan(0.25 * kPi + 0.5 * rad));
-}
-
-inline double merc_m_to_lat(double my) noexcept {
-    const double lat = (2.0 * std::atan(std::exp(my / kEarthRadiusM)) - 0.5 * kPi) * kRadToDeg;
-    return clamp_lat(lat);
-}
-
-inline void pixel_to_axial_hex(double x, double y, double hex_radius, int32_t& out_q, int32_t& out_r) noexcept {
-    const double qf = ((kSqrt3 / 3.0) * x - (1.0 / 3.0) * y) / hex_radius;
-    const double rf = ((2.0 / 3.0) * y) / hex_radius;
-    const double sf = -qf - rf;
-    double rq = std::round(qf);
-    double rr = std::round(rf);
-    const double rs = std::round(sf);
-    const double q_diff = std::abs(rq - qf);
-    const double r_diff = std::abs(rr - rf);
-    const double s_diff = std::abs(rs - sf);
-    if (q_diff > r_diff && q_diff > s_diff) {
-        rq = -rr - rs;
-    } else if (r_diff > s_diff) {
-        rr = -rq - rs;
-    }
-    out_q = static_cast<int32_t>(rq);
-    out_r = static_cast<int32_t>(rr);
 }
 
 inline void geo_to_anchor_local_m(
@@ -615,6 +576,11 @@ struct GridSeg2 {
 
 struct tv_fog_sdf_session_t {
     std::vector<uint16_t> r16f_texels;
+    std::vector<uint16_t> unclamped, patch_texels;
+    std::vector<double> coordinates;
+    std::vector<uint32_t> starts, counts;
+    std::vector<uint8_t> kinds;
+    bool paired{false};
     std::vector<uint8_t> row_parity;
     std::vector<uint8_t> diff_parity;
     std::vector<uint8_t> inside_mask;
@@ -627,7 +593,6 @@ struct tv_fog_sdf_session_t {
     std::vector<ParabolaSite> env;
     std::vector<float> env_z;
     std::vector<GridPt2> ring_pts;
-    std::vector<uint8_t> patch_occ;
     std::vector<GridSeg2> patch_outer_segs;
     tv_fog_sdf_grid_meta_t meta{};
     uint64_t next_generation{1u};
@@ -646,6 +611,85 @@ struct tv_fog_sdf_session_t {
         out_view->r16f_texels = r16f_texels.empty() ? nullptr : r16f_texels.data();
         out_view->byte_len = r16f_texels.size() * sizeof(uint16_t);
         out_view->meta = meta;
+    }
+
+    void fill_pair(tv_fog_sdf_paired_view_t& out) const noexcept {
+        fill_view(&out.aux_sdf);
+        out.generation_id = meta.generation_id;
+        out.geometry_revision = geometry_revision;
+        out.mask_revision = mask_revision;
+        auto& m = out.exact_m0;
+        m.resolved_lod = meta.resolved_lod;
+        m.build_time_us = meta.build_time_us;
+        m.total_coord_pairs = static_cast<uint32_t>(coordinates.size() / 2);
+        m.ring_count = static_cast<uint32_t>(starts.size());
+        if (m.ring_count) {
+            m.coords_lat_lon = coordinates.data();
+            m.ring_start_indices = starts.data();
+            m.ring_point_counts = counts.data();
+            m.ring_kinds = kinds.data();
+        }
+    }
+
+    void copy_rings(const tv_fog_union_view_t& rings) {
+        coordinates.clear();
+        starts.clear();
+        counts.clear();
+        kinds.clear();
+        for (uint32_t i = 0; i < rings.ring_count; ++i) {
+            const auto* begin = rings.coords_lat_lon + 2u * rings.ring_start_indices[i];
+            const auto* end = begin + 2u * rings.ring_point_counts[i];
+            starts.push_back(static_cast<uint32_t>(coordinates.size() / 2));
+            coordinates.insert(coordinates.end(), begin, end);
+            if (begin[0] != end[-2] || begin[1] != end[-1]) coordinates.insert(coordinates.end(), begin, begin + 2);
+            counts.push_back(static_cast<uint32_t>(coordinates.size() / 2) - starts.back());
+            kinds.push_back(rings.ring_kinds[i]);
+        }
+    }
+
+    // Project the whole circle into the anchor frame. Clamping its center is nonexpansive, including at the four corners.
+    bool protect(const tv_fog_union_t* handle, uint16_t* texels, int x0, int y0, int w, int h) const noexcept {
+        const auto circles = traverse::fog::detail::union_mask(handle);
+        if (circles.empty()) return false;
+        const double step = meta.meters_per_texel;
+        const double cos_a = std::cos(meta.anchor_lat_deg * kDegToRad);
+        const double world = kEarthCircumM * cos_a;
+        const double edge = (meta.width_meters - step) * .5;
+        const double anchor_y = lat_to_merc_norm(meta.anchor_lat_deg);
+        bool interferes = false;
+        for (const auto& c : circles) {
+            double east = 0., north = 0.;
+            geo_to_anchor_local_m(c.effective_lat_deg, c.effective_lon_deg, anchor_y, meta.anchor_lon_deg, world, east, north);
+            const double arc = std::min(c.effective_radius_m, kEarthCircumM) / 6371000.;
+            const double max_lat = std::min(kMaxMercatorLat * kDegToRad, std::abs(c.effective_lat_deg) * kDegToRad + arc);
+            const double radius = kEarthRadiusM * cos_a * arc / std::cos(max_lat);
+            const double reach = radius + std::sqrt(2.) * step + 1.e-6;
+            const auto apply = [&](double cx) {
+                const double x = (std::clamp(cx, -edge, edge) + edge) / step;
+                const double y = (edge - std::clamp(north, -edge, edge)) / step;
+                const double span = std::min(reach / step, 2. * meta.width_px);
+                const int left = std::max(x0, static_cast<int>(std::floor(x - span)));
+                const int right = std::min(x0 + w - 1, static_cast<int>(std::ceil(x + span)));
+                const int top = std::max(y0, static_cast<int>(std::floor(y - span)));
+                const int bottom = std::min(y0 + h - 1, static_cast<int>(std::ceil(y + span)));
+                for (int j = top; j <= bottom; ++j) {
+                    for (int i = left; i <= right; ++i) {
+                        const double d = std::hypot(i - x, j - y) * step;
+                        if (d > reach) continue;
+                        auto& bits = texels[static_cast<size_t>(j - y0) * static_cast<size_t>(w) + static_cast<size_t>(i - x0)];
+                        const double floor = std::min<double>(kSdfClampMeters, reach - d + meta.subtexel_guard_meters + 1.e-6);
+                        const double old = decode_f16(bits);
+                        if (old >= floor) continue;
+                        interferes |= old <= meta.subtexel_guard_meters;
+                        bits = encode_f16(static_cast<float>(floor));
+                        if (decode_f16(bits) < floor) ++bits;
+                    }
+                }
+            };
+            apply(east);
+            if (std::abs(east) + reach >= world * .5) apply(east - std::copysign(world, east));
+        }
+        return interferes;
     }
 
     static size_t build_lower_envelope(
@@ -860,23 +904,24 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_session_current_view(
     tv_fog_sdf_view_t* out_view
 ) {
     if (out_view) *out_view = tv_fog_sdf_view_t{};
-    if (session == nullptr || out_view == nullptr || !session->is_current()) {
+    if (session == nullptr || out_view == nullptr || session->paired || !session->is_current()) {
         return TV_FOG_SDF_ERR_INVALID_ARG;
     }
     session->fill_view(out_view);
     return TV_FOG_SDF_OK;
 }
 
-TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
+static tv_fog_sdf_status_t build_viewport(
     tv_fog_sdf_session_t* session,
     tv_fog_union_t* union_handle,
     const tv_fog_sdf_viewport_params_t* viewport,
-    tv_fog_sdf_view_t* out_view
+    tv_fog_sdf_view_t* out_view, bool paired
 ) {
     if (out_view) *out_view = tv_fog_sdf_view_t{};
     if (session) session->source.reset();
     const auto source = traverse::fog::detail::union_revision(union_handle);
     if (!session || !source || !viewport || !out_view) return TV_FOG_SDF_ERR_INVALID_ARG;
+    if (traverse::fog::detail::union_has_unpaired_centers(union_handle)) return TV_FOG_SDF_NEEDS_EXACT_M0;
 
     if (!validate_radians_camera(
             viewport->center_lat_deg,
@@ -1027,10 +1072,12 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
             2500000.0
         );
         const bool exact = traverse::fog::detail::union_uses_exact_cells(union_handle);
-        auto lod = traverse::fog::detail::union_sdf_lod(union_handle, viewport->zoom, viewport->lod_override);
-        if (!exact && viewport->lod_override == TV_FOG_UNION_LOD_AUTO) {
+        const auto input_lod = traverse::fog::detail::union_input_lod(union_handle);
+        if (input_lod && viewport->lod_override && input_lod != viewport->lod_override) return TV_FOG_SDF_NEEDS_EXACT_M0;
+        auto lod = input_lod ? input_lod : traverse::fog::detail::union_sdf_lod(union_handle, viewport->zoom, viewport->lod_override);
+        if (viewport->lod_override == TV_FOG_UNION_LOD_AUTO && (!exact || input_lod < TV_FOG_UNION_LOD_RES10)) {
             const auto max_size = viewport->grid_size_px ? grid_n : TV_FOG_SDF_MAX_GRID_SIZE;
-            while (lod > TV_FOG_UNION_LOD_RES7 &&
+            while (!exact && lod > TV_FOG_UNION_LOD_RES7 &&
                    box_m / max_size > traverse::fog::detail::lattice_inradius_merc(lod) * cos_a) {
                 --lod;
             }
@@ -1084,6 +1131,9 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
         const size_t total_vis = static_cast<size_t>(w) * static_cast<size_t>(h);
         const size_t total_pad = static_cast<size_t>(pw) * static_cast<size_t>(ph);
 
+        const double inradius = cos_a * traverse::fog::detail::union_exact_inradius_merc(union_handle);
+        if (subtexel_guard_m >= kSdfClampMeters || (!paired && u_view.ring_count && inradius < mpt))
+            return TV_FOG_SDF_NEEDS_EXACT_M0;
         session->r16f_texels.resize(total_vis);
 
         if (u_view.ring_count == 0u || u_view.coords_lat_lon == nullptr) {
@@ -1111,9 +1161,8 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
             for (uint32_t r = 0u; r < u_view.ring_count; ++r) {
                 const uint32_t start = u_view.ring_start_indices[r];
                 const uint32_t count = u_view.ring_point_counts[r];
-                if (count < 3u || static_cast<size_t>(start) + count > u_view.total_coord_pairs) {
-                    continue;
-                }
+                if (count < 3u || static_cast<size_t>(start) + count > u_view.total_coord_pairs)
+                    return TV_FOG_SDF_ERR_INVALID_ARG;
                 session->ring_pts.resize(count);
                 const double lon0 = u_view.coords_lat_lon[static_cast<size_t>(start) * 2u + 1u];
                 const double delta0 = wrap_lon_delta(normalize_lon(lon0) - anchor_lon);
@@ -1129,8 +1178,16 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
                     std::abs(session->ring_pts.front().x - session->ring_pts.back().x) < 1.0e-9 &&
                     std::abs(session->ring_pts.front().y - session->ring_pts.back().y) < 1.0e-9;
                 const size_t vert_count = closed ? (static_cast<size_t>(count) - 1u) : static_cast<size_t>(count);
-                if (vert_count < 3u) {
-                    continue;
+                if (vert_count < 3u) return TV_FOG_SDF_ERR_INVALID_ARG;
+                if (!paired) {
+                    if (u_view.ring_kinds[r] != TV_FOG_RING_REVEALED_HOLE) return TV_FOG_SDF_NEEDS_EXACT_M0;
+                    for (size_t i = 0; i < vert_count; ++i) {
+                        const auto a = session->ring_pts[i], b = session->ring_pts[(i + 1) % vert_count];
+                        const auto c = session->ring_pts[(i + 2) % vert_count];
+                        // Grid Y points south. A left turn in texture space is a reflex ground corner.
+                        if ((b.x - a.x) * (c.y - b.y) > (b.y - a.y) * (c.x - b.x))
+                            return TV_FOG_SDF_NEEDS_EXACT_M0;
+                    }
                 }
 
                 for (size_t i = 0u; i < vert_count; ++i) {
@@ -1332,7 +1389,6 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
             }
         }
 
-        const auto t1 = std::chrono::steady_clock::now();
         session->meta.anchor_lat_deg = anchor_lat;
         session->meta.anchor_lon_deg = anchor_lon;
         session->meta.width_meters = box_m;
@@ -1348,17 +1404,17 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
         session->meta.height_px = grid_n;
         session->meta.resolved_lod = u_view.resolved_lod;
         session->meta.source_ring_count = u_view.ring_count;
-        const double inradius = cos_a * (exact ? traverse::fog::detail::union_exact_inradius_merc(union_handle)
-                                               : traverse::fog::detail::lattice_inradius_merc(lod));
-        const bool needs_exact_mask = (u_view.ring_count && inradius < mpt) || subtexel_guard_m >= kSdfClampMeters;
-        session->meta.generation_id = needs_exact_mask ? 0u : session->next_generation++;
+        if (paired) session->copy_rings(u_view);
+        if (traverse::fog::detail::union_mask(union_handle).empty()) session->unclamped.clear();
+        else session->unclamped = session->r16f_texels;
+        if (session->protect(union_handle, session->r16f_texels.data(), 0, 0, w, h) && !paired)
+            return TV_FOG_SDF_NEEDS_EXACT_M0;
+        const auto t1 = std::chrono::steady_clock::now();
+        session->meta.generation_id = session->next_generation++;
         session->meta.build_time_us = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
         );
-        if (needs_exact_mask) {
-            session->fill_view(out_view);
-            return TV_FOG_SDF_NEEDS_EXACT_M0;
-        }
+        session->paired = paired;
         session->source = source;
         session->geometry_revision = source->geometry.load();
         session->mask_revision = source->mask.load();
@@ -1370,7 +1426,33 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
     }
 }
 
-TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_viewport_r16f(
+    tv_fog_sdf_session_t* session, tv_fog_union_t* source, const tv_fog_sdf_viewport_params_t* vp,
+    tv_fog_sdf_view_t* out
+) {
+    return build_viewport(session, source, vp, out, false);
+}
+
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_build_paired_viewport_r16f(
+    tv_fog_sdf_session_t* session, tv_fog_union_t* source, const tv_fog_sdf_viewport_params_t* vp,
+    tv_fog_sdf_paired_view_t* out
+) {
+    if (out) *out = {};
+    const auto status = build_viewport(session, source, vp, out ? &out->aux_sdf : nullptr, true);
+    if (status == TV_FOG_SDF_OK) session->fill_pair(*out);
+    return status;
+}
+
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_current_paired_view(
+    const tv_fog_sdf_session_t* session, tv_fog_sdf_paired_view_t* out
+) {
+    if (out) *out = {};
+    if (!session || !out || !session->paired || !session->is_current()) return TV_FOG_SDF_ERR_INVALID_ARG;
+    session->fill_pair(*out);
+    return TV_FOG_SDF_OK;
+}
+
+static tv_fog_sdf_status_t patch_hex(
     tv_fog_sdf_session_t* session,
     const tv_fog_union_t* union_handle,
     double center_lat_deg,
@@ -1379,7 +1461,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
     const double* opt_vertex_lons_deg,
     uint32_t opt_vertex_count,
     tv_fog_sdf_dirty_rect_t* out_dirty_rect,
-    tv_fog_sdf_view_t* out_view
+    tv_fog_sdf_view_t* out_view, bool paired
 ) {
     if (out_dirty_rect) *out_dirty_rect = tv_fog_sdf_dirty_rect_t{};
     if (out_view) *out_view = tv_fog_sdf_view_t{};
@@ -1388,7 +1470,10 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
         session->source.reset();
         return union_handle && out_dirty_rect && out_view ? TV_FOG_SDF_NEEDS_FULL_REBUILD : TV_FOG_SDF_ERR_INVALID_ARG;
     }
+    const auto source = session->source;
+    session->source.reset();
     if (!out_dirty_rect || !out_view) return TV_FOG_SDF_ERR_INVALID_ARG;
+    if (session->paired != paired) return TV_FOG_SDF_NEEDS_EXACT_M0;
 
     if (!std::isfinite(center_lat_deg) || !std::isfinite(center_lon_deg) ||
         std::abs(center_lat_deg) > 90.0 || std::abs(center_lon_deg) > 180.0) {
@@ -1400,6 +1485,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
         return TV_FOG_SDF_ERR_INVALID_ARG;
     }
     if (opt_vertex_count == 0u && (opt_vertex_lats_deg || opt_vertex_lons_deg)) return TV_FOG_SDF_ERR_INVALID_ARG;
+    if (paired && !opt_vertex_count) return TV_FOG_SDF_NEEDS_EXACT_M0;
     for (uint32_t i = 0; i < opt_vertex_count; ++i) {
         if (!std::isfinite(opt_vertex_lats_deg[i]) || std::abs(opt_vertex_lats_deg[i]) > 90.0 ||
             !std::isfinite(opt_vertex_lons_deg[i]) || std::abs(opt_vertex_lons_deg[i]) > 360.0) {
@@ -1411,7 +1497,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
         return TV_FOG_SDF_NEEDS_FULL_REBUILD;
     };
     const auto no_op = [&]() noexcept {
-        session->fill_view(out_view);
+        session->source = source;
         return TV_FOG_SDF_NO_OP;
     };
 
@@ -1421,10 +1507,8 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
             opt_vertex_lats_deg, opt_vertex_lons_deg, opt_vertex_count)) {
         return no_op();
     }
-    if (session->meta.resolved_lod != TV_FOG_UNION_LOD_RES10 ||
-        (opt_vertex_count == 0u && traverse::fog::detail::union_uses_exact_cells(union_handle))) {
-        return rebuild();
-    }
+    if (opt_vertex_count == 0u) return TV_FOG_SDF_NEEDS_EXACT_M0;
+    if (session->meta.resolved_lod != TV_FOG_UNION_LOD_RES10) return rebuild();
 
     try {
         const auto t0 = std::chrono::steady_clock::now();
@@ -1447,7 +1531,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
         session->patch_outer_segs.clear();
         double r_hex_m = 1.0;
 
-        if (opt_vertex_count >= 3u) {
+        {
             std::array<GridPt2, 16> poly{};
             for (uint32_t i = 0u; i < opt_vertex_count; ++i) {
                 double ve = 0.0;
@@ -1468,121 +1552,20 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
             for (uint32_t i = 0u, j = opt_vertex_count - 1u; i < opt_vertex_count; j = i++) {
                 session->patch_outer_segs.push_back(GridSeg2{poly[j], poly[i]});
             }
-        } else {
-            // INVARIANT: Match fog_union RES10 304440-column Web-Mercator sharp-hex M_0 rosette 1:1.
-            const double dx_col = kEarthCircumM / static_cast<double>(kSharpHexWorldColsRes10);
-            const double hex_radius = dx_col / kSqrt3;
-            const double u_x = 0.5 * dx_col;
-            const double u_y = 0.5 * hex_radius;
-            const double row_step_y = 1.5 * hex_radius;
-
-            const double norm_lon = normalize_lon(center_lon_deg);
-            const double px = lon_to_merc_m(norm_lon);
-            const double py = lat_to_merc_m(center_lat_deg);
-            int32_t q0 = 0;
-            int32_t r0 = 0;
-            pixel_to_axial_hex(px, py, hex_radius, q0, r0);
-
-            const double clamped_lat = std::clamp(center_lat_deg, -82.0, 82.0);
-            const double r_merc = kSharpHexGroundRadiusRes10M / std::cos(clamped_lat * kDegToRad);
-            const double r_merc_sq = r_merc * r_merc;
-            const int32_t k_hex = std::clamp(
-                static_cast<int32_t>(std::floor((r_merc + hex_radius) / row_step_y)),
-                0,
-                8
-            );
-            const auto k_pt = static_cast<ptrdiff_t>(k_hex);
-            const size_t span = size_t{2} * static_cast<size_t>(k_hex) + size_t{3};
-            session->patch_occ.assign(span * span, 0u);
-
-            for (int32_t dq = -k_hex; dq <= k_hex; ++dq) {
-                const int32_t dr_lo = std::max(-k_hex, -k_hex - dq);
-                const int32_t dr_hi = std::min(k_hex, k_hex - dq);
-                const int32_t q = q0 + dq;
-                for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
-                    const int32_t r = r0 + dr;
-                    if (dq != 0 || dr != 0) {
-                        const double hx = dx_col * (static_cast<double>(q) + 0.5 * static_cast<double>(r));
-                        const double hy = row_step_y * static_cast<double>(r);
-                        const double ddx = hx - px;
-                        const double ddy = hy - py;
-                        if (ddx * ddx + ddy * ddy > r_merc_sq) {
-                            continue;
-                        }
-                    }
-                    const auto occ_r = static_cast<size_t>(static_cast<ptrdiff_t>(dr) + k_pt + 1);
-                    const auto occ_q = static_cast<size_t>(static_cast<ptrdiff_t>(dq) + k_pt + 1);
-                    session->patch_occ[occ_r * span + occ_q] = 1u;
-                }
-            }
-
-            session->patch_outer_segs.reserve(24u);
-            for (int32_t dq = -k_hex; dq <= k_hex; ++dq) {
-                const int32_t dr_lo = std::max(-k_hex, -k_hex - dq);
-                const int32_t dr_hi = std::min(k_hex, k_hex - dq);
-                const int32_t q = q0 + dq;
-                for (int32_t dr = dr_lo; dr <= dr_hi; ++dr) {
-                    const auto occ_r = static_cast<size_t>(static_cast<ptrdiff_t>(dr) + k_pt + 1);
-                    const auto occ_q = static_cast<size_t>(static_cast<ptrdiff_t>(dq) + k_pt + 1);
-                    if (session->patch_occ[occ_r * span + occ_q] == 0u) {
-                        continue;
-                    }
-                    const int32_t r = r0 + dr;
-                    const int32_t cx_h = 2 * q + r;
-                    const int32_t cy_h = 3 * r;
-                    for (int e = 0; e < 6; ++e) {
-                        const auto nb_r = static_cast<size_t>(
-                            static_cast<ptrdiff_t>(dr) + static_cast<ptrdiff_t>(kHexNbDr[e]) + k_pt + 1
-                        );
-                        const auto nb_q = static_cast<size_t>(
-                            static_cast<ptrdiff_t>(dq) + static_cast<ptrdiff_t>(kHexNbDq[e]) + k_pt + 1
-                        );
-                        if (session->patch_occ[nb_r * span + nb_q] != 0u) {
-                            continue;
-                        }
-                        const int next_e = (e == 5) ? 0 : (e + 1);
-                        const double v0_mx = static_cast<double>(cx_h + kHexVertDx[e]) * u_x;
-                        const double v0_my = static_cast<double>(cy_h + kHexVertDy[e]) * u_y;
-                        const double v1_mx = static_cast<double>(cx_h + kHexVertDx[next_e]) * u_x;
-                        const double v1_my = static_cast<double>(cy_h + kHexVertDy[next_e]) * u_y;
-
-                        double e0 = 0.0;
-                        double n0 = 0.0;
-                        double e1 = 0.0;
-                        double n1 = 0.0;
-                        geo_to_anchor_local_m(
-                            merc_m_to_lat(v0_my),
-                            merc_m_to_lon(v0_mx),
-                            anchor_merc_y,
-                            session->meta.anchor_lon_deg,
-                            circum_cos_a,
-                            e0,
-                            n0
-                        );
-                        geo_to_anchor_local_m(
-                            merc_m_to_lat(v1_my),
-                            merc_m_to_lon(v1_mx),
-                            anchor_merc_y,
-                            session->meta.anchor_lon_deg,
-                            circum_cos_a,
-                            e1,
-                            n1
-                        );
-                        session->patch_outer_segs.push_back(GridSeg2{GridPt2{e0, n0}, GridPt2{e1, n1}});
-                        r_hex_m = std::max({r_hex_m, std::hypot(e0 - ce, n0 - cn), std::hypot(e1 - ce, n1 - cn)});
-                    }
-                }
-            }
-        }
-
-        if (session->patch_outer_segs.empty()) {
-            return no_op();
         }
 
         const double mpt = session->meta.meters_per_texel;
-        if (opt_vertex_count == 0u) {
-            if (mpt > traverse::fog::detail::lattice_inradius_merc(session->meta.resolved_lod) * cos_a) return rebuild();
-        } else {
+        double orientation = 0.;
+        for (size_t i = 0; i < session->patch_outer_segs.size(); ++i) {
+            const auto& seg = session->patch_outer_segs[i];
+            const auto& next = session->patch_outer_segs[(i + 1) % opt_vertex_count];
+            const double turn = (seg.b.x - seg.a.x) * (next.b.y - seg.b.y) -
+                                (seg.b.y - seg.a.y) * (next.b.x - seg.b.x);
+            if (turn * orientation < 0.) return rebuild();
+            if (turn != 0.) orientation = turn;
+        }
+        if (orientation == 0.) return TV_FOG_SDF_ERR_INVALID_ARG;
+        {
             GridPt2 centroid{};
             for (const auto& seg : session->patch_outer_segs) {
                 centroid.x += seg.a.x / opt_vertex_count;
@@ -1647,6 +1630,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
         };
 
         // min(d_old, d_hex) is a union SDF only for disjoint interiors with no shared edges.
+        const auto& previous = session->unclamped.empty() ? session->r16f_texels : session->unclamped;
         if (session->has_geometry) {
             const auto radius = static_cast<int32_t>(std::ceil(r_hex_m / mpt));
             if (cx - radius < 0 || cy - radius < 0 || cx + radius >= w || cy + radius >= h) {
@@ -1656,7 +1640,7 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
             for (int32_t y = cy - radius; y <= cy + radius; ++y) {
                 const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
                 for (int32_t x = cx - radius; x <= cx + radius; ++x) {
-                    if (decode_f16(session->r16f_texels[row + static_cast<size_t>(x)]) <= mpt &&
+                    if (decode_f16(previous[row + static_cast<size_t>(x)]) <= mpt &&
                         patch_distance(x, y) <= mpt) {
                         return rebuild();
                     }
@@ -1664,19 +1648,53 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
             }
         }
 
+        const int rect_w = x1 - x0 + 1, rect_h = y1 - y0 + 1;
+        const size_t stride = static_cast<size_t>(rect_w);
+        const size_t rect_size = stride * static_cast<size_t>(rect_h);
+        const bool masked = !session->unclamped.empty();
+        session->patch_texels.resize(masked ? 2 * rect_size : rect_size);
         for (int32_t y = y0; y <= y1; ++y) {
             const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(w);
             for (int32_t x = x0; x <= x1; ++x) {
                 const float d_poly = patch_distance(x, y);
-                const float d_old = decode_f16(session->r16f_texels[row_off + static_cast<size_t>(x)]);
-                if (d_poly < d_old) {
-                    session->r16f_texels[row_off + static_cast<size_t>(x)] =
-                        encode_f16(std::clamp(d_poly, -kSdfClampMeters, kSdfClampMeters));
-                }
+                const auto old = previous[row_off + static_cast<size_t>(x)];
+                const size_t idx = static_cast<size_t>(y - y0) * stride + static_cast<size_t>(x - x0);
+                session->patch_texels[idx] = d_poly < decode_f16(old)
+                    ? encode_f16(std::clamp(d_poly, -kSdfClampMeters, kSdfClampMeters)) : old;
             }
+        }
+        auto* patch = session->patch_texels.data();
+        if (masked) {
+            std::copy_n(patch, rect_size, patch + rect_size);
+            if (session->protect(union_handle, patch, x0, y0, rect_w, rect_h) && !paired)
+                return TV_FOG_SDF_NEEDS_EXACT_M0;
+        }
+        if (paired) {
+            const size_t start = session->coordinates.size() / 2;
+            session->coordinates.reserve(2 * (start + opt_vertex_count + 1));
+            session->starts.reserve(session->starts.size() + 1);
+            session->counts.reserve(session->counts.size() + 1);
+            session->kinds.reserve(session->kinds.size() + 1);
+            const double base_lon = normalize_lon(opt_vertex_lons_deg[0]);
+            for (uint32_t k = 0; k <= opt_vertex_count; ++k) {
+                const auto j = (orientation > 0. ? k : opt_vertex_count - k) % opt_vertex_count;
+                session->coordinates.push_back(opt_vertex_lats_deg[j]);
+                session->coordinates.push_back(base_lon + wrap_lon_delta(normalize_lon(opt_vertex_lons_deg[j]) - base_lon));
+            }
+            session->starts.push_back(static_cast<uint32_t>(start));
+            session->counts.push_back(opt_vertex_count + 1);
+            session->kinds.push_back(TV_FOG_RING_REVEALED_HOLE);
+            session->meta.source_ring_count = static_cast<uint32_t>(session->starts.size());
+        }
+        for (int y = y0; y <= y1; ++y) {
+            const auto dst = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x0);
+            const auto* src = patch + static_cast<size_t>(y - y0) * stride;
+            std::copy_n(src, stride, session->r16f_texels.data() + dst);
+            if (masked) std::copy_n(src + rect_size, stride, session->unclamped.data() + dst);
         }
 
         const auto t1 = std::chrono::steady_clock::now();
+        session->source = source;
         session->has_geometry = true;
         session->meta.generation_id = session->next_generation++;
         out_dirty_rect->x0 = static_cast<uint32_t>(x0);
@@ -1691,6 +1709,23 @@ TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
     } catch (const std::bad_alloc&) {
         return TV_FOG_SDF_ERR_OUT_OF_MEMORY;
     }
+}
+
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_unlocked_hex_r16f(
+    tv_fog_sdf_session_t* session, const tv_fog_union_t* source, double lat, double lon,
+    const double* lats, const double* lons, uint32_t count, tv_fog_sdf_dirty_rect_t* rect, tv_fog_sdf_view_t* out
+) {
+    return patch_hex(session, source, lat, lon, lats, lons, count, rect, out, false);
+}
+
+TV_FOG_API tv_fog_sdf_status_t tv_fog_sdf_patch_paired_hex_r16f(
+    tv_fog_sdf_session_t* session, const tv_fog_union_t* source, double lat, double lon,
+    const double* lats, const double* lons, uint32_t count, tv_fog_sdf_dirty_rect_t* rect, tv_fog_sdf_paired_view_t* out
+) {
+    if (out) *out = {};
+    const auto status = patch_hex(session, source, lat, lon, lats, lons, count, rect, out ? &out->aux_sdf : nullptr, true);
+    if (status == TV_FOG_SDF_OK) session->fill_pair(*out);
+    return status;
 }
 
 TV_FOG_API void tv_fog_volumetric_theme_init_default(

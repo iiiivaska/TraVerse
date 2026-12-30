@@ -216,6 +216,13 @@ class NativeFogUnionEngine(
         )
     }
 
+    fun setExactH3Cells(cellIds: LongArray): TvFogStatus = lock.withLock {
+        revision++
+        exactReady = false
+        if (handle <= 0L || cellIds.size > MAX_FOG_CELLS) return@withLock TvFogStatus.ERR_INVALID_ARG
+        bridge.setExactH3Cells(handle, cellIds).also { exactReady = it == TvFogStatus.OK }
+    }
+
     fun buildExactPolygons(
         vertexLatsDeg: DoubleArray,
         vertexLonsDeg: DoubleArray,
