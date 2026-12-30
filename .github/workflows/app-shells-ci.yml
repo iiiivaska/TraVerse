@@ -128,9 +128,10 @@ jobs:
             --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}"
 
       - name: Set up Gradle 8.13
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Run Android DI/UI unit tests and assemble debug + release APKs (TV_ROUTE_WITH_VALHALLA=ON)
         run: |
@@ -182,9 +183,10 @@ jobs:
           java-version: "21"
 
       - name: Set up Gradle 8.13
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Link KMP TraVersePresentationCore.framework (iosSimulatorArm64 + SKIE 0.10.16)
         run: |

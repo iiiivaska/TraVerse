@@ -289,9 +289,10 @@ jobs:
           java-version: "21"
 
       - name: Set up Gradle 8.13
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Cache Valhalla XCFramework & tzdata
         uses: actions/cache@v6
