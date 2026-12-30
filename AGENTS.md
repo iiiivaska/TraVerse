@@ -9,6 +9,31 @@ Treat this repository as a **clean slate** during product discovery: avoid impor
 - **Russian (primary founder-facing language)**: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `PRODUCT.md`, `docs/product/**`, `docs/research/market/**`, `docs/design/**` (including `CHANGELOG.md`), **all GitHub Issues, PR descriptions, and comments**, **all Figma covers, pages, section descriptions, changelogs, and design notes** (keeping bracketed machine tags `[READY FOR DEV]`, `[EXPERIMENTAL]`, etc.), and all founder-facing discussions.
 - **English (code & internal agent infra)**: `AGENTS.md`, `.agents/skills/**`, `docs/agents/**`, `CONTEXT.md`, `docs/adr/**`, `docs/research/tech/**`, source code, identifiers, tests, and Conventional Commit prefixes (`feat|fix|docs|...`; commit/PR summary text may be Russian or English).
 
+## Temporary files and dependency caches (all agents, including QA)
+
+- Coordinators must pass these rules to every worker, including workers on older branches. Each worker owns its cleanup. Keep one private directory per task, record its absolute path in the task log, and put temporary copies, scripts, downloads, logs, probes, captures, emulator data and build outputs there. For a single noninteractive batch use this pattern. Run it from outside scratch, with an absolute TMPDIR. For multiple calls, keep the same directory until the last call and run equivalent cleanup in a finalizer.
+
+```sh
+/bin/sh <<'TRAVERSE_BATCH'
+  set -eu
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/traverse.XXXXXXXX") || exit 1
+  case "$scratch" in /*) ;; *) exit 1 ;; esac
+  readonly scratch
+  trap 'rm -rf -- "${scratch:?}"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  export TMPDIR="$scratch/"
+  printf 'Task scratch %s\n' "$scratch"
+  # Run foreground steps here. Save required evidence outside scratch before exit.
+TRAVERSE_BATCH
+```
+
+- Reuse dependency downloads across trusted local worktrees. Keep the existing HOME, Gradle User Home (default ~/.gradle), Kotlin/Native data (~/.konan), Android SDK, and SwiftPM shared cache. Do not copy them into scratch or create per-ticket homes. Keep Gradle build caching enabled. Share writable Gradle caches only between processes that can communicate for locking. For sandboxed or clean-cache tests use an approved read-only dependency seed with a private writable cache, or a fresh private cache if required. Record the exception and remove private copies afterwards.
+- Isolate mutable state. Use worktree-local Gradle project outputs, swift build/test --scratch-path "$scratch/spm", and xcodebuild -derivedDataPath "$scratch/dd". For scripts/build-ios-testflight.sh set TRAVERSE_IOS_BUILD_CACHE only if required inputs are available there and preserve release artifacts. Never concurrently write the same build tree, SwiftPM checkout, simulator or AVD. Reuse an idle compatible test device when safe.
+- On success, failure, cancellation or handoff, first save required reports, evidence and deliverables to their agreed durable destination. Stop and wait for owned jobs, shut down and delete only disposable devices created by this task by exact ID and device set, and remove all owned temporary files, including those outside scratch. Never sweep shared temp roots, caches, personal devices, user files or another worker's worktree. Follow the normal worktree lifecycle. If interrupted, reconcile recorded paths on resume after confirming ownership and inactivity.
+- Before reporting completion, verify the recorded scratch paths and disposable devices are gone. Report cleanup status and the exact path or ID, reason and follow-up for any leftovers. Coordinators must check this at handoff.
+
 ## Repository Map
 
 Read the relevant pointer before acting in that area:
