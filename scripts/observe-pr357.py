@@ -282,7 +282,7 @@ class Reader:
         record, identity, editors, edits = candidates[0]
         require(record["rest"]["id"] == 8223465531)
         body = record["rest"]["body"]
-        normalized = wire(body, target["head"], record["rest"])
+        normalized = wire(body, target["head"], record["rest"], edit_count=len(editors))
         record["rest"]["body"] = record["graphql"]["body"] = normalized
         findings = profile["summary"](target, record, identity, editors)
         return {
@@ -450,7 +450,7 @@ def project(rows, target):
     ]
 
 
-def wire(body, head, comment):
+def wire(body, head, comment, *, edit_count=0):
     header, state, tail = body.split("\n", 2)
     require(header == profile["SUMMARY"] and state.startswith(profile["STATE"]) and state.endswith(" -->"))
     raw = state[len(profile["STATE"]) : -4]
@@ -463,10 +463,12 @@ def wire(body, head, comment):
     lines = tail.split("\n")
     row = lines[8]
     match = re.fullmatch(
-        r'\| 📝 \*\*Code Review\*\* \| ✅ \*\*Completed\*\* <relative-time datetime="([^"]+)">\1</relative-time> \| `([a-f0-9]{7})` \| PR opened \|',
+        r'\| 📝 \*\*Code Review\*\* \| ✅ \*\*Completed\*\* <relative-time datetime="([^"]+)">\1</relative-time> \| `([a-f0-9]{7})` \| (PR opened|New commits) \|',
         row,
     )
     require(match and match[2] == head[:7])
+    # The second completed cycle on this comment already had four distinct edits.
+    require(match[3] != "New commits" or edit_count >= 4)
     require(utc(comment["created_at"]) <= utc(match[1]) <= utc(comment["updated_at"]))
     lines[8] = "{row}"
     # Pin the static presentation surrounding the single varying result row.

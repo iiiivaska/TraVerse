@@ -187,6 +187,12 @@ class ReaderTests(unittest.TestCase):
             "sha",
             "security",
             "markup",
+            "new_valid",
+            "new_short",
+            "new_duplicate",
+            "new_editor",
+            "new_stale",
+            "new_unknown",
         ):
             with self.subTest(case=case):
                 r = reader()
@@ -224,6 +230,19 @@ class ReaderTests(unittest.TestCase):
                     + HEAD[:7]
                     + "` | PR opened |"
                 )
+                if case.startswith("new_"):
+                    tail = tail.replace("PR opened", "New commits" if case != "new_unknown" else "New commit")
+                    edits[1:1] = [
+                        dict(edits[0], id=f"extra{i}", editedAt=f"2026-12-30T14:08:3{i}Z") for i in range(2)
+                    ]
+                    if case == "new_short":
+                        edits.pop(1)
+                    if case == "new_duplicate":
+                        edits[1]["id"] = edits[2]["id"]
+                    if case == "new_editor":
+                        edits[1]["editor"] = dict(edits[1]["editor"], id="other")
+                    if case == "new_stale":
+                        state["code_review"]["commit_sha"] = HEAD[:7] + "0" * 33
                 prefix = "> " if case == "markup" else ""
                 rest["body"] = gql["body"] = (
                     prefix
@@ -237,8 +256,13 @@ class ReaderTests(unittest.TestCase):
                 r.rest = Mock(return_value=[rest])
                 r.graph = Mock(side_effect=[[gql], edits])
                 with patch.dict(G, TEMPLATE_SHA=hashlib.sha256(("\n" * 8 + "{row}").encode()).hexdigest()):
-                    if case == "valid":
+                    if case in ("valid", "new_valid"):
                         self.assertEqual(r.comments()["status"], "completed")
+                    elif case in ("new_short", "new_duplicate", "new_editor", "new_stale", "new_unknown"):
+                        with self.assertRaises(D) as error:
+                            r.comments()
+                        expected = "BLOCKED" if case in ("new_editor", "new_stale") else "UNVERIFIED"
+                        self.assertEqual(error.exception.state, expected)
                     else:
                         with self.assertRaises((D, KeyError)):
                             r.comments()
