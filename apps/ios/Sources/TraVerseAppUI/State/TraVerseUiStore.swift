@@ -802,6 +802,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func attachLiveActivityController(_ controller: IosRideLiveActivityController) {
+        controller.canDeliverGuidance = { [weak self] in self?.phoneGuidance?.canPublishSystemGuidance == true }
         liveActivityController = controller
     }
 
@@ -3136,6 +3137,16 @@ public final class TraVerseUiStore: ObservableObject {
             phoneGuidance = IosPhoneGuidanceOwner(driver: driver) { [weak self] in
                 self?.applyPhoneGuidanceHud(.cleared)
             }
+            phoneGuidance?.suspendCommand = { [weak self] in
+                guard let self else { return }
+                self.activeRide.hasActivePlannedRoute = false
+                self.activeRide.maneuverDistanceText = nil
+                self.activeRide.maneuverInstructionText = nil
+                self.activeRide.roundaboutExitCount = 0
+                self.activeRide.thenManeuverText = nil
+                self.activeRide.thenManeuverIcon = nil
+                self.clearVerifiedLiveGuidance()
+            }
         }
         #endif
         return phoneGuidance != nil
@@ -3652,7 +3663,9 @@ public final class TraVerseUiStore: ObservableObject {
         liveSpeedMps: Double? = nil
     ) {
         guard let session = liveActivitySession else { return }
-        if phase != .recording { verifiedLiveGuidance = nil }
+        if phase != .recording || (verifiedLiveGuidance != nil && phoneGuidance?.canPublishSystemGuidance != true) {
+            verifiedLiveGuidance = nil
+        }
         let resolvedDistance = distanceMeters ?? lastActiveRideDistanceMeters
         let resolvedElapsedMs = elapsedMs ?? currentActiveRideElapsedMs()
         let resolvedHexCount = newHexCount ?? lastActiveRideNewHexCount

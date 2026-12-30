@@ -59,6 +59,8 @@ final class IosPhoneGuidanceOwnerTests: XCTestCase {
         XCTAssertTrue(fx.owner.start(rideId: "ride-A", verified: route))
         let entered = expectation(description: "solve owns cache")
         let refreshed = expectation(description: "one coalesced refresh")
+        var suspended = 0
+        fx.owner.suspendCommand = { suspended += 1 }
         fx.driver.didRefresh = { refreshed.fulfill() }
         actor.hold(entered: entered)
         defer { actor.release.signal() }
@@ -69,6 +71,7 @@ final class IosPhoneGuidanceOwnerTests: XCTestCase {
         fx.owner.refresh()
         fx.owner.refresh()
         XCTAssertFalse(fx.owner.canPublishSystemGuidance)
+        XCTAssertEqual(suspended, 1)
         XCTAssertEqual(fx.driver.events, ["start:ride-A"])
         XCTAssertEqual(fx.clears, 0)
         actor.release.signal()

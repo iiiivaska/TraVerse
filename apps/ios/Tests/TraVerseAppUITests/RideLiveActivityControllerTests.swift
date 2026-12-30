@@ -509,6 +509,25 @@ final class RideLiveActivityControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testBusyAtDeliveryStripsQueuedTurnButPreservesRideTelemetry() async {
+        let client = MockRideLiveActivityClient()
+        let controller = IosRideLiveActivityController(client: client)
+        let session = controller.begin()
+        let turn = VerifiedRideActivityGuidance(generation: 1, policy: 1, symbol: .turnRight, meters: 120)
+        controller.startOrUpdate(session: session, phase: .recording, elapsedActiveMs: 1_000,
+                                 distanceMeters: 80, speedKmh: 14, newHexCount: 2)
+        controller.startOrUpdate(session: session, phase: .recording, elapsedActiveMs: 1_500,
+                                 distanceMeters: 90, speedKmh: 14, newHexCount: 3, guidance: turn)
+        controller.canDeliverGuidance = { false }
+        await controller.flushPendingOperations()
+        let sent = client.snapshotUpdates()
+        XCTAssertEqual(sent.map(\.state.maneuverSymbol), [.freeRide])
+        XCTAssertEqual(sent.first?.state.maneuverDistanceText, "")
+        XCTAssertEqual(sent.first?.state.phase, .recording)
+        XCTAssertEqual(sent.first?.state.newHexCount, 3)
+    }
+
+    @MainActor
     func testRevocationSkipsQueuedManeuverAndKeepsRideMetrics() async {
         let client = MockRideLiveActivityClient()
         let controller = IosRideLiveActivityController(client: client)

@@ -55,6 +55,7 @@ protocol IosPhoneGuidanceDriving: AnyObject {
 final class IosPhoneGuidanceOwner {
     private let driver: any IosPhoneGuidanceDriving
     private let clearHud: () -> Void
+    var suspendCommand: () -> Void = {}
     private var proof: IosVerifiedGuidanceRoute?
     private var recording = false
     private(set) var rideId: String?
@@ -139,6 +140,8 @@ final class IosPhoneGuidanceOwner {
             revoke()
         case .busy:
             guard pendingCheck == nil else { return false }
+            driver.silence()
+            suspendCommand()
             pendingCheck = Task { [weak self] in
                 guard !Task.isCancelled else { return }
                 let state: IndexedRouteState = await withCheckedContinuation { continuation in

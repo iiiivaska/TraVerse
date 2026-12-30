@@ -53,6 +53,11 @@ internal class IosPhoneGuidanceEffects(
             }
             guiding = false
             sink.invalidateCues()
+            // The common driver has already deduplicated this frame. A clear must survive denied output.
+            if (version === state.version) {
+                val status = if (state.status == GuidanceStatus.STALE_FIX) state.status else GuidanceStatus.WAITING_FOR_FIX
+                hud.updateHud(state.copy(status = status, route = null, nextManeuver = null))
+            }
             return
         }
         if (version !== state.version) {

@@ -169,6 +169,7 @@ public final class IosRideLiveActivityController {
     private var session: UInt64?
     private var lastGuidance: VerifiedRideActivityGuidance?
     private var guidanceFence: UInt64 = 0
+    var canDeliverGuidance: @MainActor () -> Bool = { true }
     private var startDenied = false
 
     public init(
@@ -280,7 +281,8 @@ public final class IosRideLiveActivityController {
         enqueueOperation { [weak self] in
             guard let self, self.session == session, self.activeActivityId == id,
                   state.maneuverSymbol == .freeRide || self.guidanceFence == fence else { return }
-            await self.client.updateActivity(id: id, state: state, staleDate: staleDate)
+            let safe = state.maneuverSymbol == .freeRide || self.canDeliverGuidance()
+            await self.client.updateActivity(id: id, state: safe ? state : state.withoutGuidance(), staleDate: staleDate)
         }
     }
 
