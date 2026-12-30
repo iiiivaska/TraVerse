@@ -66,6 +66,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Run L2 platform-adapters JVM tests (including live default JNI load)
         run: |

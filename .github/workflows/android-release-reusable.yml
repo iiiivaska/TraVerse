@@ -263,6 +263,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Stage temporary Android release keystore (when signing secrets configured)
         if: steps.preflight.outputs.has_keystore == '1'

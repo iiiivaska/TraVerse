@@ -68,6 +68,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Build Android Compose library, catalog-app & run unit tests
         run: |

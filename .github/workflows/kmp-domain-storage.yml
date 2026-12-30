@@ -53,6 +53,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Run L1 domain-core & L2 storage JVM tests and SQLDelight migration checks
         run: |

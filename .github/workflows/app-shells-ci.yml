@@ -131,6 +131,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Run Android DI/UI unit tests and assemble debug + release APKs (TV_ROUTE_WITH_VALHALLA=ON)
         run: |
@@ -185,6 +186,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+          cache-provider: basic
 
       - name: Link KMP TraVersePresentationCore.framework (iosSimulatorArm64 + SKIE 0.10.16)
         run: |
