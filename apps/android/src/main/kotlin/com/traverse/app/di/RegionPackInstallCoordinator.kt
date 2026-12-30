@@ -57,6 +57,7 @@ class RegionPackInstallCoordinator(
     private val lastKnownLocationProvider: () -> GeoCoordinate? = { null },
     private val onPackMounted: (suspend (InstalledRegionPackMetadata) -> Unit)? = null,
     private val activePackIdProvider: () -> String = { defaultPackId },
+    private val onPacksChanged: () -> Unit = {},
 ) {
     private val stateLock = Any()
     private var catalogJob: Job? = null
@@ -151,23 +152,31 @@ class RegionPackInstallCoordinator(
         }
     }
 
-    suspend fun persistInstalledPack(metadata: InstalledRegionPackMetadata) {
+    suspend fun persistInstalledPack(
+        metadata: InstalledRegionPackMetadata,
+        promoteAsHomePack: Boolean = false,
+    ) {
         val existingPacks = runCatching { storage.getAllRegionPacks() }.getOrDefault(emptyList())
-        for (existing in existingPacks) {
-            if (existing.isHomePack && existing.packId != metadata.packId) {
-                runCatching { storage.saveRegionPack(existing.copy(isHomePack = false)) }
+        val currentQuota = runCatching { storage.getQuotaState() }.getOrNull()
+        val existingHomeId = currentQuota?.homeRegionPackId
+            ?: existingPacks.firstOrNull { it.isHomePack }?.packId
+        val shouldBeHome = promoteAsHomePack || existingHomeId == null || existingHomeId == metadata.packId
+        if (promoteAsHomePack) {
+            for (existing in existingPacks) {
+                if (existing.isHomePack && existing.packId != metadata.packId) {
+                    runCatching { storage.saveRegionPack(existing.copy(isHomePack = false)) }
+                }
             }
         }
         val nowMs = clock.nowEpochMs().coerceAtLeast(0L)
         val regionPack = metadata.toRegionPack(
             downloadedAtMs = nowMs,
-            isHomePack = true,
+            isHomePack = shouldBeHome,
             fallbackHexCount = demHexCountProvider(metadata.packId),
         )
         storage.saveRegionPack(regionPack)
-        // INVARIANT: ADR-004 §2.3 — initialize quota_state.home_region_pack_id on first install so onboarding->switch cannot bypass 30d cooldown.
-        val currentQuota = runCatching { storage.getQuotaState() }.getOrNull()
-        if (currentQuota != null && currentQuota.homeRegionPackId == null) {
+        // INVARIANT: ADR-004 §2.3 — initialize quota_state.home_region_pack_id on first install (or legacy center -> full Moscow soft upgrade).
+        if (currentQuota != null && (currentQuota.homeRegionPackId == null || promoteAsHomePack)) {
             runCatching {
                 storage.saveQuotaState(
                     currentQuota.copy(
@@ -186,8 +195,71 @@ class RegionPackInstallCoordinator(
                 bbox = metadata.bbox,
             )
         }
+        onPacksChanged()
         onAtlasReload()
         onPackMounted?.invoke(metadata)
+    }
+
+    suspend fun syncAllInstalledPacksOnDisk() {
+        val diskIds = installedPackIdsOnDisk().sorted()
+        if (diskIds.isEmpty()) {
+            onPacksChanged()
+            return
+        }
+        var existingPacks = runCatching { storage.getAllRegionPacks() }.getOrDefault(emptyList())
+        for (packId in diskIds) {
+            val packDir = File(regionPacksRoot, packId)
+            val catalogEntry = _catalog.value?.packs?.firstOrNull { it.packId == packId }
+            val metadata = RegionPackManifestParser.parseInstalledDirectory(
+                packDirectory = packDir,
+                catalogEntry = catalogEntry,
+                fallbackHexCount = demHexCountProvider(packId),
+            ) ?: continue
+            val existing = existingPacks.firstOrNull { it.packId == packId }
+            if (existing == null || !existing.isDownloaded) {
+                val currentQuota = runCatching { storage.getQuotaState() }.getOrNull()
+                val existingHomeId = currentQuota?.homeRegionPackId
+                    ?: existingPacks.firstOrNull { it.isHomePack }?.packId
+                val shouldBeHome = existingHomeId == null || existingHomeId == packId
+                val nowMs = clock.nowEpochMs().coerceAtLeast(0L)
+                val saved = metadata.toRegionPack(
+                    downloadedAtMs = nowMs,
+                    isHomePack = shouldBeHome,
+                    fallbackHexCount = demHexCountProvider(packId),
+                )
+                runCatching { storage.saveRegionPack(saved) }
+                if (currentQuota != null && currentQuota.homeRegionPackId == null) {
+                    runCatching {
+                        storage.saveQuotaState(
+                            currentQuota.copy(
+                                homeRegionPackId = packId,
+                                maxSeenWallClockMs = maxOf(currentQuota.maxSeenWallClockMs, nowMs),
+                            ),
+                        )
+                    }
+                }
+                existingPacks = runCatching { storage.getAllRegionPacks() }.getOrDefault(existingPacks)
+            }
+            onPackMounted?.invoke(metadata)
+        }
+        val bestId = findBestInstalledPackIdOnDisk()
+        if (bestId != null) {
+            val bestDir = File(regionPacksRoot, bestId)
+            val catalogEntry = _catalog.value?.packs?.firstOrNull { it.packId == bestId }
+            val meta = RegionPackManifestParser.parseInstalledDirectory(
+                packDirectory = bestDir,
+                catalogEntry = catalogEntry,
+                fallbackHexCount = demHexCountProvider(bestId),
+            )
+            synchronized(stateLock) {
+                _uiState.value = RegionPackDownloadUiState.Installed(
+                    packDir = bestDir,
+                    bbox = meta?.bbox ?: catalogEntry?.bbox,
+                )
+            }
+        }
+        onPacksChanged()
+        onAtlasReload()
     }
 
     fun prefetchCatalog(): Job {
@@ -207,10 +279,8 @@ class RegionPackInstallCoordinator(
                 if (fetched != null) {
                     _catalog.value = fetched
                 }
+                syncAllInstalledPacksOnDisk()
                 val installedId = findBestInstalledPackIdOnDisk()
-                if (installedId != null) {
-                    syncAlreadyInstalledPackIfNeeded(installedId)
-                }
                 val activeCatalog = fetched ?: _catalog.value
                 if (activeCatalog != null) {
                     maybeStartSoftAutoUpgrade(activeCatalog, installedId)
@@ -226,6 +296,9 @@ class RegionPackInstallCoordinator(
         currentlyInstalledPackId: String?,
     ) {
         if (currentlyInstalledPackId != AndroidLocalPreferences.LEGACY_MOSCOW_CENTER_PACK_ID) return
+        val installedOnDisk = installedPackIdsOnDisk()
+        if (installedOnDisk != setOf(AndroidLocalPreferences.LEGACY_MOSCOW_CENTER_PACK_ID)) return
+        if ("ru-mos-region" in installedOnDisk) return
         val fullPackDir = File(regionPacksRoot, AndroidLocalPreferences.FULL_MOSCOW_PACK_ID)
         if (isPackInstalledOnDisk(fullPackDir)) return
         val preferred = resolvePreferredCatalogEntry(
@@ -262,7 +335,7 @@ class RegionPackInstallCoordinator(
                         }
                     }.getOrDefault(false)
                     if (!alreadyMounted || !persistedAsHome) {
-                        persistInstalledPack(resolvedMeta)
+                        persistInstalledPack(resolvedMeta, promoteAsHomePack = true)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -292,6 +365,7 @@ class RegionPackInstallCoordinator(
                 bbox = metadata?.bbox ?: catalogEntry?.bbox,
             )
         }
+        onPacksChanged()
         onAtlasReload()
         if (metadata != null) {
             onPackMounted?.invoke(metadata)
@@ -300,6 +374,7 @@ class RegionPackInstallCoordinator(
     }
 
     suspend fun handlePackDeleted(packId: String) {
+        onPacksChanged()
         val currentlyMountedId = synchronized(stateLock) {
             (_uiState.value as? RegionPackDownloadUiState.Installed)?.packDir?.name
         }
@@ -315,8 +390,8 @@ class RegionPackInstallCoordinator(
                 lastFraction = 0.0
                 _uiState.value = RegionPackDownloadUiState.Idle
             }
-            onAtlasReload()
         }
+        onAtlasReload()
     }
 
     fun cancelPackDownload(packId: String) {

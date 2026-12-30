@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -96,6 +97,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.di.TraVerseWorldMapLibreBootstrap
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.Cartography35Assets
@@ -104,7 +106,8 @@ import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.hairlineBorder
-import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.TraVerseOsmAttributionBadge
+import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.PostcardGeometryLayout
 import com.traverse.app.ui.model.HudBannerDirection
@@ -137,7 +140,6 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.privacy.UnifiedExportSnapshot
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -1251,6 +1253,7 @@ fun PostRideAntiCheatQuarantineScreen(
                 .weight(0.95f),
         ) {
             if (host != null && rideSegments.isNotEmpty()) {
+                var attributionHeightPx by remember { mutableIntStateOf(0) }
                 RideDetailLiveMapLibreView(
                     host = host,
                     displaySegments = rideSegments,
@@ -1258,6 +1261,13 @@ fun PostRideAntiCheatQuarantineScreen(
                     unlockedHexIds = rideUnlockedHexIds,
                     maskedPrivacyZones = maskedPrivacyZones,
                     allowSegmentFallback = !isPrivacyMaskApplied,
+                    bottomOverlayHeightPx = attributionHeightPx,
+                )
+                TraVerseOsmAttributionBadge(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .onSizeChanged { attributionHeightPx = it.height }
+                        .padding(theme.metrics.spacingSm),
                 )
             } else {
                 AtlasMapBackdrop(
@@ -2004,14 +2014,11 @@ private fun PostcardLiveMapLibreSnapshot(
     val boundsPaddingPx = remember(density, theme.metrics.spacing3xl) {
         with(density) { theme.metrics.spacing3xl.roundToPx() }
     }
-    val downloadState by host.downloadState.collectAsStateWithLifecycle()
-    val installedPackDir = remember(host, downloadState) { host.resolveInstalledPackDir(downloadState) }
-    val regionalTiles = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
+    remember(context) {
+        TraVerseWorldMapLibreBootstrap.install(context)
+        true
     }
-    val packBBox = remember(host, downloadState, regionalTiles) {
-        if (regionalTiles != null) host.resolvePackBBox(downloadState) else null
-    }
+    val worldSnapshot by host.graph.worldMountedPacks.collectAsStateWithLifecycle()
     var overviewTilesFile by remember(context) {
         mutableStateOf(
             OverviewBasemapExtractor.destinationFile(context.noBackupFilesDir)
@@ -2087,7 +2094,7 @@ private fun PostcardLiveMapLibreSnapshot(
         }
     }
 
-    LaunchedEffect(map, theme, regionalTiles, overviewTilesFile, packBBox, trackGeoJson) {
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, trackGeoJson) {
         val active = map ?: return@LaunchedEffect
         style = null
         fogReady = false
@@ -2096,10 +2103,10 @@ private fun PostcardLiveMapLibreSnapshot(
         active.uiSettings.isCompassEnabled = false
         active.uiSettings.setAllGesturesEnabled(false)
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(host.graph.nativeFogPrepBridge, theme)
-        val styleJson = offlineStyle(
+        val styleJson = offlineWorldStyle(
             overviewTiles = overviewTilesFile,
-            regionalTiles = regionalTiles,
-            regionalPackBBox = packBBox,
+            worldTileGeneration = worldSnapshot.generation,
+            installedPackBBoxes = worldSnapshot.bboxes,
             theme = theme,
             relief = false,
         )

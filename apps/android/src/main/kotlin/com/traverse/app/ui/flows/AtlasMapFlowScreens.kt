@@ -13,16 +13,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -44,8 +48,10 @@ import androidx.compose.ui.res.painterResource
 import com.traverse.app.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,6 +89,7 @@ import com.traverse.app.ui.model.AtlasDisplayProjection
 import com.traverse.app.ui.model.ElevationScrubReadout
 import com.traverse.app.ui.model.ExactRouteBuilderProjection
 import com.traverse.app.ui.model.GarageBikePillItem
+import com.traverse.app.ui.model.InlineRegionDownloadOfferUiModel
 import com.traverse.app.ui.model.ManualRouteBuilderProjection
 import com.traverse.app.ui.model.MapSignalHudProjection
 import com.traverse.app.ui.model.QuestDisplayProjection
@@ -118,6 +125,7 @@ import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.search.GazetteerKind
 import com.traverse.domain.search.GazetteerSearchResult
 import com.traverse.presentation.atlas.SavedRouteSummary
+import com.traverse.presentation.packs.RegionPackGroupSection
 import com.traverse.presentation.packs.RegionPackItemUiModel
 import com.traverse.presentation.packs.RegionPackManagerUiState
 import java.util.Locale
@@ -213,6 +221,9 @@ fun MapHomeDefaultScreen(
     onLayersSheetOpenChange: (Boolean) -> Unit = {},
     is3dPitchActive: Boolean = false,
     onToggle2d3dPitch: () -> Unit = onCycleTrackingMode,
+    onDownloadInlineOffer: (String) -> Unit = {},
+    onCancelInlineOfferDownload: (String) -> Unit = {},
+    onDismissInlineOffer: (String) -> Unit = {},
 ) {
     AtlasMapOperateScreen(
         atlas = atlas,
@@ -268,6 +279,9 @@ fun MapHomeDefaultScreen(
         initialSavedRoutesTab = initialSavedRoutesTab,
         initialLayersSheetOpen = initialLayersSheetOpen,
         onLayersSheetOpenChange = onLayersSheetOpenChange,
+        onDownloadInlineOffer = onDownloadInlineOffer,
+        onCancelInlineOfferDownload = onCancelInlineOfferDownload,
+        onDismissInlineOffer = onDismissInlineOffer,
         modifier = modifier,
     )
 }
@@ -339,6 +353,9 @@ fun MapHomeDarkScreen(
     onLayersSheetOpenChange: (Boolean) -> Unit = {},
     is3dPitchActive: Boolean = false,
     onToggle2d3dPitch: () -> Unit = onCycleTrackingMode,
+    onDownloadInlineOffer: (String) -> Unit = {},
+    onCancelInlineOfferDownload: (String) -> Unit = {},
+    onDismissInlineOffer: (String) -> Unit = {},
 ) {
     AtlasMapOperateScreen(
         atlas = atlas,
@@ -394,6 +411,9 @@ fun MapHomeDarkScreen(
         initialSavedRoutesTab = initialSavedRoutesTab,
         initialLayersSheetOpen = initialLayersSheetOpen,
         onLayersSheetOpenChange = onLayersSheetOpenChange,
+        onDownloadInlineOffer = onDownloadInlineOffer,
+        onCancelInlineOfferDownload = onCancelInlineOfferDownload,
+        onDismissInlineOffer = onDismissInlineOffer,
         modifier = modifier,
     )
 }
@@ -453,12 +473,18 @@ private fun AtlasMapOperateScreen(
     initialSavedRoutesTab: Boolean = false,
     initialLayersSheetOpen: Boolean = false,
     onLayersSheetOpenChange: (Boolean) -> Unit = {},
+    onDownloadInlineOffer: (String) -> Unit = {},
+    onCancelInlineOfferDownload: (String) -> Unit = {},
+    onDismissInlineOffer: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
     val density = LocalDensity.current
     val view = LocalView.current
     var containerHeightDp by remember { mutableFloatStateOf(720f) }
+    var inlineChipExtraHeightPx by remember { mutableIntStateOf(0) }
+    var measuredSheetPadDp by remember { mutableStateOf(0.dp) }
+    val navBarsBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var sheetDetent by remember(initialSheetDetent) { mutableStateOf(initialSheetDetent) }
     var showLayersSheet by remember(initialLayersSheetOpen) { mutableStateOf(initialLayersSheetOpen) }
     val setLayersSheet: (Boolean) -> Unit = { open ->
@@ -580,11 +606,9 @@ private fun AtlasMapOperateScreen(
                     .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
             )
         } else {
-            val cityLabel = atlas.activePackName.takeUnless { it == "Нет загруженного пака" } ?: "Атлас"
-            val pctText = TraVerseUiProjector.formatDecimalCommaRu(atlas.explorationPercentPrecise, 1)
             PassiveCityProgressPill(
-                cityName = cityLabel,
-                percentText = "$pctText%",
+                cityName = atlas.topPillTitleRu,
+                percentText = atlas.topPillMetricRu,
                 degradedText = signalHud.degradedPillText,
                 onOpenSearch = {
                     TvHaptics.perform(view, TvHapticCue.Selection)
@@ -599,7 +623,30 @@ private fun AtlasMapOperateScreen(
         }
 
         // Bottom stack: unified 44×140dp frosted Map Controls Stack anchored cleanly above the active sheet + Floating Tab Dock
-        val dockBottomClearance = theme.metrics.touchHudPrimary + theme.metrics.spacingLg
+            val dockBottomClearance = theme.metrics.touchHudPrimary + theme.metrics.spacingLg
+        val visibleInlineOffer = atlas.inlinePackOffer?.takeIf {
+            !exactRoute.isActive && sheetDetent == TvSheetDetent.Peek
+        }
+        val effectiveInlineChipPx = if (visibleInlineOffer != null) inlineChipExtraHeightPx else 0
+        LaunchedEffect(
+            measuredSheetPadDp,
+            effectiveInlineChipPx,
+            exactRoute.isActive,
+            navBarsBottomDp,
+            dockBottomClearance,
+        ) {
+            val totalBottomDp = if (exactRoute.isActive) {
+                measuredSheetPadDp
+            } else {
+                val chipExtraDp = if (effectiveInlineChipPx > 0) {
+                    with(density) { effectiveInlineChipPx.toDp() } + theme.metrics.spacingSm
+                } else {
+                    0.dp
+                }
+                measuredSheetPadDp + dockBottomClearance + navBarsBottomDp + chipExtraDp
+            }
+            onMapBottomPaddingChange(totalBottomDp)
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -653,6 +700,30 @@ private fun AtlasMapOperateScreen(
                 }
             }
 
+            if (visibleInlineOffer != null) {
+                InlineRegionDownloadChip(
+                    offer = visibleInlineOffer,
+                    onDownloadClick = { packId ->
+                        TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                        onDownloadInlineOffer(packId)
+                    },
+                    onCancelClick = { packId ->
+                        TvHaptics.perform(view, TvHapticCue.LightImpact)
+                        onCancelInlineOfferDownload(packId)
+                    },
+                    onDismissClick = { packId ->
+                        TvHaptics.perform(view, TvHapticCue.LightImpact)
+                        onDismissInlineOffer(packId)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingXs)
+                        .onSizeChanged { sz ->
+                            inlineChipExtraHeightPx = sz.height
+                        },
+                )
+            }
+
             if (exactRoute.isActive) {
                 ExactRouteBuilderSheet(
                     exactRoute = exactRoute,
@@ -674,7 +745,7 @@ private fun AtlasMapOperateScreen(
                     onScrubElevationFraction = onScrubElevationFraction,
                     modifier = Modifier.onSizeChanged { sz ->
                         if (sz.height > 0) {
-                            onMapBottomPaddingChange(with(density) { sz.height.toDp() })
+                            measuredSheetPadDp = with(density) { sz.height.toDp() }
                         }
                     },
                 )
@@ -697,7 +768,9 @@ private fun AtlasMapOperateScreen(
                             }
                         },
                         containerHeight = containerHeightDp.dp,
-                        onMapBottomPaddingChange = { pad -> onMapBottomPaddingChange(pad + dockBottomClearance) },
+                        onMapBottomPaddingChange = { pad ->
+                            measuredSheetPadDp = pad
+                        },
                         modifier = if (sheetDetent == TvSheetDetent.Peek) {
                             Modifier
                                 .padding(horizontal = theme.metrics.spacingLg)
@@ -766,6 +839,7 @@ private fun AtlasMapOperateScreen(
                     query = searchQuery,
                     results = searchResults,
                     isIndexing = isGazetteerIndexing,
+                    searchableRegionCount = atlas.searchableRegionCount,
                     onQueryChange = onUpdateSearchQuery,
                     onClose = onCloseSearch,
                     onFlyTo = onSelectSearchResultFlyTo,
@@ -1765,14 +1839,15 @@ internal fun deduplicateGazetteerResults(
     results: List<GazetteerSearchResult>,
 ): List<GazetteerSearchResult> {
     if (results.size <= 1) return results
-    val bestByKey = LinkedHashMap<Pair<String, GazetteerKind>, GazetteerSearchResult>(results.size)
+    val bestByKey = LinkedHashMap<Triple<String, GazetteerKind, String>, GazetteerSearchResult>(results.size)
     for (candidate in results) {
         val normalizedName = candidate.entry.nameRu
             .trim()
             .replace(Regex("\\s+"), " ")
             .lowercase(Locale("ru"))
             .replace('ё', 'е')
-        val key = normalizedName to candidate.entry.kind
+        val packScope = candidate.entry.packId ?: candidate.entry.regionLabel.orEmpty()
+        val key = Triple(normalizedName, candidate.entry.kind, packScope)
         val existing = bestByKey[key]
         if (existing == null) {
             bestByKey[key] = candidate
@@ -1796,10 +1871,128 @@ private enum class SearchFilterOption(val labelRu: String) {
 }
 
 @Composable
+private fun InlineRegionDownloadChip(
+    offer: InlineRegionDownloadOfferUiModel,
+    onDownloadClick: (String) -> Unit,
+    onCancelClick: (String) -> Unit,
+    onDismissClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val minTouchTarget = theme.metrics.touchMin + theme.metrics.spacingXs
+    val pct = (offer.downloadFraction * 100.0).roundToInt().coerceIn(0, 100)
+    Surface(
+        modifier = modifier
+            .defaultMinSize(minHeight = minTouchTarget)
+            .semantics {
+                role = Role.Button
+                contentDescription = if (offer.isDownloading) {
+                    "Загрузка региона ${offer.displayName}: $pct%"
+                } else {
+                    "Скачать регион ${offer.displayName} (${offer.sizeLabelRu})"
+                }
+            },
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = theme.colors.surfaceGlass.copy(alpha = 0.94f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary.copy(alpha = 0.42f)),
+        shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.floatingControl.elevation,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minTouchTarget),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = minTouchTarget)
+                    .then(
+                        if (!offer.isDownloading) {
+                            Modifier.clickable { onDownloadClick(offer.packId) }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(
+                        start = theme.metrics.spacingMd,
+                        end = theme.metrics.spacingXs,
+                        top = theme.metrics.spacingXs,
+                        bottom = theme.metrics.spacingXs,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(theme.metrics.spacing3xl)
+                        .clip(CircleShape)
+                        .background(theme.colors.accentPrimarySoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.DownloadOffline,
+                        size = theme.metrics.spacingLg,
+                        tint = theme.colors.accentPrimary,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
+                ) {
+                    Text(
+                        text = if (offer.isDownloading) {
+                            "Загрузка: ${offer.displayName} · $pct%"
+                        } else {
+                            "Скачать ${offer.displayName} · ${offer.sizeLabelRu}"
+                        },
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (offer.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { offer.downloadFraction.toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = theme.colors.accentPrimary,
+                            trackColor = theme.colors.surfaceSunken,
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(minTouchTarget)
+                    .clickable {
+                        if (offer.isDownloading) {
+                            onCancelClick(offer.packId)
+                        } else {
+                            onDismissClick(offer.packId)
+                        }
+                    }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = if (offer.isDownloading) "Отменить загрузку" else "Скрыть предложение региона"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                TvIconView(
+                    icon = TvIcon.Close,
+                    size = theme.metrics.spacingLg,
+                    tint = theme.colors.inkSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun OfflineGazetteerSearchSheet(
     query: String,
     results: List<GazetteerSearchResult>,
     isIndexing: Boolean,
+    searchableRegionCount: Int = 0,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
     onFlyTo: (GazetteerSearchResult) -> Unit,
@@ -2000,7 +2193,7 @@ private fun OfflineGazetteerSearchSheet(
                     )
                 } else if (filteredResults.isEmpty() && !isIndexing) {
                     Text(
-                        text = "По запросу ничего не найдено в активном регионе",
+                        text = "По запросу ничего не найдено в загруженных регионах",
                         style = theme.typography.bodySecondary.textStyle,
                         color = theme.colors.inkSecondary,
                     )
@@ -2014,6 +2207,10 @@ private fun OfflineGazetteerSearchSheet(
                             GazetteerKind.WATER -> "Водоём"
                             GazetteerKind.STREET -> "Улица"
                         }
+                        val regionPart = entry.regionLabel
+                            ?.takeIf { it.isNotBlank() && !it.equals(entry.nameRu, ignoreCase = true) }
+                            ?.let { " · $it" }
+                            .orEmpty()
                         val distPart = result.distanceFromCameraMeters?.let { meters ->
                             if (meters >= 1_000.0) {
                                 " · ${TraVerseUiProjector.formatDecimalCommaRu(meters / 1_000.0, 1)} км"
@@ -2083,10 +2280,11 @@ private fun OfflineGazetteerSearchSheet(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "$kindLabel$distPart",
+                                            text = "$kindLabel$regionPart$distPart",
                                             style = theme.typography.captionMetric.textStyle,
                                             color = theme.colors.inkSecondary,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                     Surface(
@@ -2169,7 +2367,11 @@ private fun OfflineGazetteerSearchSheet(
             }
 
             Text(
-                text = "Офлайн-база города · поиск работает без интернета",
+                text = if (searchableRegionCount >= 2) {
+                    "Офлайн-поиск по $searchableRegionCount регионам · работает без интернета"
+                } else {
+                    "Офлайн-база регионов · поиск работает без интернета"
+                },
                 style = theme.typography.captionMetric.textStyle,
                 color = theme.colors.inkTertiary,
                 textAlign = TextAlign.Center,
@@ -2861,13 +3063,16 @@ fun MapHomeOfflineScreen(
     onRecenter: () -> Unit,
     onDownloadPack: (String) -> Unit = {},
     onCancelDownload: (String) -> Unit = {},
-    onActivatePack: (String) -> Unit = {},
+    onFocusRegionOnMap: (String) -> Unit = {},
+    onUpdateSearchQuery: (String) -> Unit = {},
     onDeletePack: (String) -> Unit = {},
     onOpenPaywall: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val view = LocalView.current
     var pendingDeletePack by remember { mutableStateOf<RegionPackItemUiModel?>(null) }
+    var collapsedGroupCodes by remember { mutableStateOf(emptySet<String>()) }
 
     pendingDeletePack?.let { target ->
         AlertDialog(
@@ -2912,6 +3117,41 @@ fun MapHomeOfflineScreen(
         )
     }
 
+    val isSearchActive = packManager.searchQuery.isNotBlank()
+    val useLegacyPacksFallback = !isSearchActive &&
+        packManager.downloadedPacks.isEmpty() &&
+        packManager.groupedAvailablePacks.isEmpty() &&
+        packManager.packs.isNotEmpty()
+    val downloadedList = remember(packManager.downloadedPacks, packManager.packs, useLegacyPacksFallback) {
+        if (useLegacyPacksFallback) {
+            packManager.packs.filter { it.isDownloaded }
+        } else {
+            packManager.downloadedPacks
+        }
+    }
+    val groupedSections: List<RegionPackGroupSection> = remember(
+        packManager.groupedAvailablePacks,
+        packManager.packs,
+        useLegacyPacksFallback,
+    ) {
+        if (useLegacyPacksFallback) {
+            val available = packManager.packs.filter { !it.isDownloaded }
+            available
+                .groupBy { it.regionGroup }
+                .entries
+                .sortedBy { it.key.sortOrder }
+                .map { (grp, list) ->
+                    RegionPackGroupSection(
+                        group = grp,
+                        titleRu = grp.displayTitleRu,
+                        packs = list,
+                    )
+                }
+        } else {
+            packManager.groupedAvailablePacks
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2923,90 +3163,442 @@ fun MapHomeOfflineScreen(
             onBack = onBackToOnlineMap,
         )
 
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(
+                horizontal = theme.metrics.spacingLg,
+                vertical = theme.metrics.spacingMd,
+            ),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {
+            item(key = "pack_search_bar", contentType = "search_bar") {
+                OutlinedTextField(
+                    value = packManager.searchQuery,
+                    onValueChange = onUpdateSearchQuery,
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_search),
+                            contentDescription = null,
+                            modifier = Modifier.size(theme.metrics.spacingXl),
+                            tint = theme.colors.inkTertiary,
+                        )
+                    },
+                    trailingIcon = if (packManager.searchQuery.isNotEmpty()) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .size(theme.metrics.touchMin)
+                                    .clickable { onUpdateSearchQuery("") }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Очистить поиск региона"
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TvIconView(
+                                    icon = TvIcon.Close,
+                                    size = theme.metrics.spacingLg,
+                                    tint = theme.colors.inkSecondary,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    placeholder = {
+                        Text(
+                            text = "Поиск города, области или округа…",
+                            style = theme.typography.bodySecondary.textStyle,
+                        )
+                    },
+                    shape = RoundedCornerShape(theme.metrics.radiusButtonLg),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = theme.colors.surfaceCard,
+                        unfocusedContainerColor = theme.colors.surfaceCard,
+                        focusedBorderColor = theme.colors.accentPrimary,
+                        unfocusedBorderColor = theme.colors.borderSubtle,
+                    ),
+                    singleLine = true,
+                    textStyle = theme.typography.bodyPrimary.textStyle,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             if (!packManager.isProUnlocked && !packManager.freeLimitBannerMessage.isNullOrBlank()) {
-                TvStatusBanner(
-                    title = "Доступен 1 офлайн-регион",
-                    message = packManager.freeLimitBannerMessage.orEmpty(),
-                    tone = TvStatusBannerTone.Amber,
-                )
-                TvSecondaryButton(
-                    title = "Открыть все регионы в Pro",
-                    onClick = onOpenPaywall,
-                )
+                item(key = "free_limit_banner", contentType = "banner") {
+                    Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
+                        TvStatusBanner(
+                            title = "Доступен 1 офлайн-регион",
+                            message = packManager.freeLimitBannerMessage.orEmpty(),
+                            tone = TvStatusBannerTone.Amber,
+                        )
+                        TvSecondaryButton(
+                            title = "Открыть все регионы в Pro",
+                            onClick = onOpenPaywall,
+                        )
+                    }
+                }
             }
 
             if (!packManager.errorMessage.isNullOrBlank()) {
-                TvToast(message = packManager.errorMessage.orEmpty(), tone = TvToastTone.Error)
+                item(key = "pack_error_toast", contentType = "toast") {
+                    TvToast(message = packManager.errorMessage.orEmpty(), tone = TvToastTone.Error)
+                }
             }
 
-            if (packManager.packs.isEmpty()) {
-                TvDownloadRowCard(
-                    title = atlas.activePackName,
-                    subtitle = atlas.activePackSummary,
-                    actionLabel = if (atlas.activePackSizeMb > 0) "Готово" else "Нет",
-                    state = if (atlas.activePackSizeMb > 0) TvDownloadRowState.Installed else TvDownloadRowState.Default,
-                    onActionClick = onRecenter,
-                )
-            } else {
-                packManager.packs.forEach { pack ->
-                    RegionPackManagerItemCard(
+            if (downloadedList.isNotEmpty()) {
+                item(key = "downloaded_section_header", contentType = "section_header") {
+                    val totalSizeText = formatPackSizeMiB(
+                        packManager.downloadedTotalSizeBytes.takeIf { it > 0L }?.let { it.toDouble() / (1024.0 * 1024.0) }
+                            ?: downloadedList.sumOf { it.sizeMiB },
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = theme.metrics.spacingXs),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "На карте · ${downloadedList.size}",
+                            style = theme.typography.sectionTitle.textStyle,
+                            color = theme.colors.inkPrimary,
+                        )
+                        Text(
+                            text = totalSizeText,
+                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.inkSecondary,
+                        )
+                    }
+                }
+                items(
+                    items = downloadedList,
+                    key = { "downloaded:${it.packId}" },
+                    contentType = { "downloaded_pack" },
+                ) { pack ->
+                    DownloadedRegionPackCard(
                         pack = pack,
+                        theme = theme,
                         showHomeBadge = !packManager.isProUnlocked && pack.isHomePack,
-                        onDownload = { onDownloadPack(pack.packId) },
-                        onCancel = { onCancelDownload(pack.packId) },
-                        onActivate = { onActivatePack(pack.packId) },
-                        onRequestDelete = { pendingDeletePack = pack },
+                        onFocusOnMap = {
+                            TvHaptics.perform(view, TvHapticCue.Selection)
+                            onFocusRegionOnMap(pack.packId)
+                        },
+                        onRequestDelete = {
+                            TvHaptics.perform(view, TvHapticCue.LightImpact)
+                            pendingDeletePack = pack
+                        },
+                    )
+                }
+            }
+
+            if (!isSearchActive && packManager.nearbyAvailablePacks.isNotEmpty()) {
+                item(key = "nearby_section_header", contentType = "section_header") {
+                    Text(
+                        text = "Рядом с вами",
+                        style = theme.typography.sectionTitle.textStyle,
+                        color = theme.colors.inkPrimary,
+                        modifier = Modifier.padding(top = theme.metrics.spacingXs),
+                    )
+                }
+                items(
+                    items = packManager.nearbyAvailablePacks,
+                    key = { "nearby:${it.packId}" },
+                    contentType = { "available_pack" },
+                ) { pack ->
+                    AvailableRegionPackCard(
+                        pack = pack,
+                        theme = theme,
+                        showDistance = true,
+                        onDownload = {
+                            TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                            onDownloadPack(pack.packId)
+                        },
+                        onCancel = {
+                            TvHaptics.perform(view, TvHapticCue.LightImpact)
+                            onCancelDownload(pack.packId)
+                        },
+                    )
+                }
+            }
+
+            for (section in groupedSections) {
+                val groupCode = section.group.code
+                val isExpanded = isSearchActive || groupCode !in collapsedGroupCodes
+                item(key = "group_hdr:$groupCode", contentType = "group_header") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = theme.metrics.touchMin)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "${section.titleRu}: регионов ${section.packs.size}"
+                            },
+                        shape = RoundedCornerShape(theme.metrics.radiusMd),
+                        color = theme.colors.surfaceSunken,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = theme.metrics.touchMin)
+                                .clickable {
+                                    TvHaptics.perform(view, TvHapticCue.Selection)
+                                    collapsedGroupCodes = if (groupCode in collapsedGroupCodes) {
+                                        collapsedGroupCodes - groupCode
+                                    } else {
+                                        collapsedGroupCodes + groupCode
+                                    }
+                                }
+                                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = section.titleRu,
+                                style = theme.typography.sectionTitle.textStyle,
+                                color = theme.colors.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                                    color = theme.colors.surfaceCard,
+                                ) {
+                                    Text(
+                                        text = section.packs.size.toString(),
+                                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                        color = theme.colors.inkSecondary,
+                                        modifier = Modifier.padding(
+                                            horizontal = theme.metrics.spacingSm,
+                                            vertical = theme.strongBorder,
+                                        ),
+                                    )
+                                }
+                                TvIconView(
+                                    icon = TvIcon.ChevronForward,
+                                    size = theme.metrics.spacingLg,
+                                    tint = theme.colors.inkSecondary,
+                                    modifier = Modifier.graphicsLayer {
+                                        rotationZ = if (isExpanded) 90f else 0f
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (isExpanded) {
+                    items(
+                        items = section.packs,
+                        key = { "avail:$groupCode:${it.packId}" },
+                        contentType = { "available_pack" },
+                    ) { pack ->
+                        AvailableRegionPackCard(
+                            pack = pack,
+                            theme = theme,
+                            showDistance = false,
+                            onDownload = {
+                                TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                                onDownloadPack(pack.packId)
+                            },
+                            onCancel = {
+                                TvHaptics.perform(view, TvHapticCue.LightImpact)
+                                onCancelDownload(pack.packId)
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (isSearchActive && downloadedList.isEmpty() && groupedSections.isEmpty()) {
+                item(key = "empty_search_state", contentType = "empty_state") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(theme.metrics.radiusLg),
+                        color = theme.colors.surfaceCard,
+                    ) {
+                        Text(
+                            text = "По запросу «${packManager.searchQuery}» регионы не найдены",
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.inkSecondary,
+                            modifier = Modifier.padding(theme.metrics.spacingLg),
+                        )
+                    }
+                }
+            }
+
+            if (packManager.packs.isEmpty() && !isSearchActive) {
+                item(key = "fallback_single_row", contentType = "fallback") {
+                    TvDownloadRowCard(
+                        title = atlas.activePackName,
+                        subtitle = atlas.activePackSummary,
+                        actionLabel = if (atlas.activePackSizeMb > 0) "На карте" else "Нет",
+                        state = if (atlas.activePackSizeMb > 0) TvDownloadRowState.Installed else TvDownloadRowState.Default,
+                        onActionClick = onRecenter,
                     )
                 }
             }
 
             if (!questExportStatusMessage.isNullOrBlank()) {
-                TvToast(message = questExportStatusMessage, tone = questExportStatusTone)
+                item(key = "quest_export_toast", contentType = "toast") {
+                    TvToast(message = questExportStatusMessage, tone = questExportStatusTone)
+                }
             }
-
-            TvPrimaryButton(
-                title = "Начать поездку офлайн",
-                onClick = onStartOfflineRide,
-            )
-            TvSecondaryButton(
-                title = "Экспорт маршрута в GPX",
-                onClick = onExportQuestGpx,
-                state = if (quest.hasRoute) TvSecondaryButtonState.Default else TvSecondaryButtonState.Disabled,
-            )
         }
     }
 }
 
 @Composable
-private fun RegionPackManagerItemCard(
+private fun DownloadedRegionPackCard(
     pack: RegionPackItemUiModel,
+    theme: TvTheme,
     showHomeBadge: Boolean,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onActivate: () -> Unit,
+    onFocusOnMap: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
-    val theme = LocalTvTheme.current
     val sizeText = formatPackSizeMiB(pack.sizeMiB)
+    val pctPart = if (pack.totalRideableHexCount > 0L) {
+        " · открыто ${TraVerseUiProjector.formatDecimalCommaRu((pack.unlockedFraction * 100.0).coerceIn(0.0, 100.0), 1)}%"
+    } else {
+        ""
+    }
+    val homePart = if (showHomeBadge) " · Основной" else ""
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                role = Role.Button
+                contentDescription = "Показать ${pack.displayName} на карте"
+            },
+        shape = RoundedCornerShape(theme.metrics.radiusLg),
+        color = theme.colors.surfaceCard,
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onFocusOnMap)
+                .padding(
+                    start = theme.metrics.spacingLg,
+                    end = theme.metrics.spacingSm,
+                    top = theme.metrics.spacingMd,
+                    bottom = theme.metrics.spacingMd,
+                ),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = pack.displayName,
+                            style = theme.typography.sectionTitle.textStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = theme.colors.statusOkSoft,
+                        ) {
+                            Text(
+                                text = "На карте",
+                                style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                color = theme.colors.statusOk,
+                                modifier = Modifier.padding(
+                                    horizontal = theme.metrics.spacingSm,
+                                    vertical = theme.strongBorder,
+                                ),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "$sizeText$pctPart$homePart",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(theme.metrics.touchMin)
+                        .clip(CircleShape)
+                        .clickable(onClick = onRequestDelete)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Удалить карту ${pack.displayName}"
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.Trash,
+                        size = theme.metrics.spacingLg,
+                        tint = theme.colors.inkSecondary,
+                    )
+                }
+            }
+            if (!pack.coveredByPackName.isNullOrBlank()) {
+                Text(
+                    text = "Входит в «${pack.coveredByPackName}» — можно удалить для экономии места",
+                    style = theme.typography.captionMetric.textStyle,
+                    color = theme.colors.inkTertiary,
+                    modifier = Modifier.padding(end = theme.metrics.spacingMd),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvailableRegionPackCard(
+    pack: RegionPackItemUiModel,
+    theme: TvTheme,
+    showDistance: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val sizeText = formatPackSizeMiB(pack.sizeMiB)
+    val distPart = if (showDistance && pack.distanceFromReferenceKm != null && pack.distanceFromReferenceKm!!.isFinite()) {
+        val km = pack.distanceFromReferenceKm!!.roundToInt()
+        if (km <= 1) " · рядом" else " · ~$km км"
+    } else {
+        ""
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(theme.metrics.radiusLg),
         color = theme.colors.surfaceCard,
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(theme.metrics.spacingLg),
+                .padding(
+                    start = theme.metrics.spacingLg,
+                    end = theme.metrics.spacingMd,
+                    top = theme.metrics.spacingMd,
+                    bottom = theme.metrics.spacingMd,
+                ),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
         ) {
             Row(
@@ -3014,24 +3606,61 @@ private fun RegionPackManagerItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = theme.metrics.spacingSm),
+                    verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
+                ) {
                     Text(
                         text = pack.displayName,
-                        style = theme.typography.sectionTitle.textStyle,
+                        style = theme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
                         color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (showHomeBadge) "$sizeText · Основной регион" else sizeText,
-                        style = theme.typography.bodySecondary.textStyle,
+                        text = "$sizeText$distPart",
+                        style = theme.typography.captionMetric.textStyle,
                         color = theme.colors.inkSecondary,
+                        maxLines = 1,
                     )
                 }
-                if (pack.isActive) {
-                    Text(
-                        text = "Активен",
-                        style = theme.typography.captionMetric.textStyle,
-                        color = theme.colors.accentPrimary,
-                    )
+
+                if (pack.isDownloading) {
+                    TraVerseCompactChipButton(label = "Отменить", onClick = onCancel)
+                } else {
+                    Surface(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Скачать карту ${pack.displayName} ($sizeText)"
+                            },
+                        shape = RoundedCornerShape(theme.metrics.radiusPill),
+                        color = theme.colors.accentPrimarySoft,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = theme.metrics.touchMin)
+                                .clickable(onClick = onDownload)
+                                .padding(horizontal = theme.metrics.spacingMd),
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TvIconView(
+                                icon = TvIcon.DownloadOffline,
+                                size = theme.metrics.spacingLg,
+                                tint = theme.colors.accentPrimary,
+                            )
+                            Text(
+                                text = "Скачать",
+                                style = theme.typography.buttonLabel.textStyle,
+                                color = theme.colors.accentPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -3043,40 +3672,10 @@ private fun RegionPackManagerItemCard(
                     color = theme.colors.accentPrimary,
                     trackColor = theme.colors.surfaceElevated,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Загружается · $pct%",
-                        style = theme.typography.bodySecondary.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                    TraVerseCompactChipButton(label = "Отменить", onClick = onCancel)
-                }
-            } else if (pack.isDownloaded) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                ) {
-                    if (!pack.isActive) {
-                        TvPrimaryButton(
-                            title = "Выбрать",
-                            onClick = onActivate,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    TvSecondaryButton(
-                        title = "Удалить",
-                        onClick = onRequestDelete,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            } else {
-                TvPrimaryButton(
-                    title = "Скачать · $sizeText",
-                    onClick = onDownload,
+                Text(
+                    text = "Загружается · $pct%",
+                    style = theme.typography.captionMetric.textStyle,
+                    color = theme.colors.inkSecondary,
                 )
             }
         }

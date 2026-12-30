@@ -204,7 +204,11 @@ data class RegionPackCatalogEntry(
     val manifestPath: String,
     val manifestSha256: String,
     val epoch: String,
+    val regionGroup: String? = null,
 ) {
+    // INVARIANT: ADR-006 §5.2 — prevent catalog pack IDs or region names in logs/crash breadcrumbs.
+    override fun toString(): String = "RegionPackCatalogEntry(<redacted>)"
+
     fun validate() {
         if (!RegionPackPathValidator.isValidPackId(packId)) {
             throw RegionPackCatalogException("Unsafe pack_id: $packId")
@@ -286,6 +290,11 @@ data class RegionPackCatalog(
                     manifestPath = obj.requireString("manifest_path"),
                     manifestSha256 = obj.requireString("manifest_sha256"),
                     epoch = obj.requireString("epoch"),
+                    regionGroup = (obj["region_group"] as? JsonPrimitive)
+                        ?.takeIf { it.isString }
+                        ?.content
+                        ?.trim()
+                        ?.takeIf(String::isNotEmpty),
                 )
             }
             return RegionPackCatalog(

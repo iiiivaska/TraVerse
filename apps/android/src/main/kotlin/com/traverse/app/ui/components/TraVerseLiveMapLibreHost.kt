@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -58,6 +60,9 @@ import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.app.di.TraVerseWorldMapLibreBootstrap
+import com.traverse.app.di.TraVerseWorldTileCallFactory
+import com.traverse.app.di.WorldPackPathCanonicalizer
 import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.CompassHeadingSample
 import com.traverse.designsystem.components.TvHapticCue
@@ -84,6 +89,7 @@ import com.traverse.mapfog.FogVisualConfig
 import com.traverse.mapfog.MapEngineController
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.FogDisplayMode
+import com.traverse.presentation.packs.RegionPackManagerIntent
 import java.io.File
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -104,6 +110,7 @@ import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.LocationComponentOptions
 import org.maplibre.android.location.modes.CameraMode
@@ -276,6 +283,13 @@ enum class MapCameraCycleStage {
     OVERVIEW_2D,
 }
 
+// Identity distinguishes repeated requests for the same place and protects against late acknowledgements.
+internal sealed class MapCameraCommand {
+    class FlyTo(val coordinate: GeoCoordinate) : MapCameraCommand()
+    class FitBounds(val bbox: RegionBBox) : MapCameraCommand()
+    class Recenter : MapCameraCommand()
+}
+
 internal class LiveMapHost(
     val graph: TraVerseAppGraph,
     val preview: Boolean,
@@ -297,11 +311,12 @@ internal class LiveMapHost(
     private val _cameraCycleStage = MutableStateFlow(MapCameraCycleStage.CENTER_2D)
     val cameraCycleStage: StateFlow<MapCameraCycleStage> = _cameraCycleStage.asStateFlow()
 
-    private val _recenterTrigger = MutableStateFlow(0L)
-    val recenterTrigger: StateFlow<Long> = _recenterTrigger.asStateFlow()
+    private val _pendingCameraCommand = MutableStateFlow<MapCameraCommand?>(null)
+    val pendingCameraCommand = _pendingCameraCommand.asStateFlow()
 
-    private val _flyToTarget = MutableStateFlow<Pair<Long, GeoCoordinate>?>(null)
-    val flyToTarget: StateFlow<Pair<Long, GeoCoordinate>?> = _flyToTarget.asStateFlow()
+    fun acknowledgeCameraCommand(command: MapCameraCommand) {
+        _pendingCameraCommand.compareAndSet(command, null)
+    }
 
     private val _hasLocationPermission = MutableStateFlow(false)
     val hasLocationPermission: StateFlow<Boolean> = _hasLocationPermission.asStateFlow()
@@ -318,6 +333,9 @@ internal class LiveMapHost(
     private val _activeCameraCenter = MutableStateFlow<GeoCoordinate?>(null)
     val activeCameraCenter: StateFlow<GeoCoordinate?> = _activeCameraCenter.asStateFlow()
 
+    private val _activeCameraZoom = MutableStateFlow(LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
+    val activeCameraZoom: StateFlow<Double> = _activeCameraZoom.asStateFlow()
+
     private var reduceMotionEnabled: Boolean = false
 
     fun updateLocationPermission(granted: Boolean) {
@@ -332,7 +350,7 @@ internal class LiveMapHost(
     }
 
     fun requestRecenter() {
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        _pendingCameraCommand.value = MapCameraCommand.Recenter()
     }
 
     fun requestFlyTo(
@@ -346,8 +364,21 @@ internal class LiveMapHost(
                 isActiveRideRecording = false,
             )
         }
-        val nextSeq = (_flyToTarget.value?.first ?: 0L) + 1L
-        _flyToTarget.value = nextSeq to coordinate
+        _pendingCameraCommand.value = MapCameraCommand.FlyTo(coordinate)
+    }
+
+    fun requestFlyToBounds(
+        bbox: RegionBBox,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        synchronized(cameraEngine) {
+            _cameraSnapshot.value = cameraEngine.onUserPanOrRotateGesture(
+                nowMs = nowMs,
+                currentCameraBearingDeg = _cameraSnapshot.value.cameraBearingDeg,
+                isActiveRideRecording = false,
+            )
+        }
+        _pendingCameraCommand.value = MapCameraCommand.FitBounds(bbox)
     }
 
     // 3-state camera cycle (B8): Центр (2D) -> 3D-курс (50°) -> 2D-обзор -> Центр
@@ -375,7 +406,7 @@ internal class LiveMapHost(
             }
         }
         _cameraSnapshot.value = next
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        requestRecenter()
         return next
     }
 
@@ -400,7 +431,7 @@ internal class LiveMapHost(
             }
         }
         _cameraSnapshot.value = next
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        requestRecenter()
         return next
     }
 
@@ -437,7 +468,7 @@ internal class LiveMapHost(
             cameraEngine.onManualRecenterInHud(nowMs, isActiveRideRecording = true)
         }
         _cameraSnapshot.value = next
-        _recenterTrigger.value = _recenterTrigger.value + 1L
+        requestRecenter()
         return next
     }
 
@@ -518,17 +549,40 @@ internal class LiveMapHost(
         _activeCameraCenter.value = center
     }
 
-    fun resolveInstalledPackDir(state: RegionPackDownloadUiState): File? {
-        if (state is RegionPackDownloadUiState.Installed) {
-            if (File(state.packDir, "basemap.pmtiles").isFile) {
-                return state.packDir
-            }
+    internal fun updateActiveCameraViewport(center: GeoCoordinate?, zoom: Double?) {
+        if (center != null) {
+            _activeCameraCenter.value = center
         }
-        val fallback = graph.regionPackDirectory
-        return if (File(fallback, "basemap.pmtiles").isFile) fallback else null
+        if (zoom != null && zoom.isFinite()) {
+            _activeCameraZoom.value = zoom
+        }
+    }
+
+    fun resolveInstalledPackDir(state: RegionPackDownloadUiState): File? {
+        val focusedId = graph.atlasMapViewModel.uiState.value.focusedRegionPackId
+        val mounted = graph.worldMountedPacks.value.mountedPacks
+        val packId = mounted.firstOrNull { it.packId == focusedId }?.packId
+            ?: mounted.firstOrNull()?.packId
+            ?: (state as? RegionPackDownloadUiState.Installed)?.packDir?.name
+            ?: graph.localPreferences.activeRegionPackId
+        return WorldPackPathCanonicalizer.canonicalizeBasemapPmtiles(graph.regionPacksRoot, packId)?.parentFile
     }
 
     fun resolvePackBBox(state: RegionPackDownloadUiState): RegionPackCatalogBBox? {
+        val focusedId = graph.atlasMapViewModel.uiState.value.focusedRegionPackId
+        val mounted = graph.worldMountedPacks.value.mountedPacks
+        if (focusedId != null) {
+            mounted.firstOrNull { it.packId == focusedId }?.bbox?.let { return it }
+        }
+        val cam = _activeCameraCenter.value
+        if (cam != null) {
+            mounted
+                .filter { it.bbox.contains(cam) }
+                .minByOrNull { it.bbox.areaDegreesSq }
+                ?.bbox
+                ?.let { return it }
+        }
+        mounted.firstOrNull()?.bbox?.let { return it }
         if (state is RegionPackDownloadUiState.Installed && state.bbox != null) {
             return state.bbox
         }
@@ -582,10 +636,54 @@ internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean, initialP
         initialPitchDeg = initialPitchDeg,
     )
 
+internal fun offlineWorldStyle(
+    overviewTiles: File?,
+    worldTileGeneration: Long,
+    installedPackBBoxes: List<RegionPackCatalogBBox>,
+    theme: TvTheme,
+    relief: Boolean,
+    initialPitchDeg: Double = 0.0,
+): String {
+    return offlineStyleInternal(
+        overviewTiles = overviewTiles,
+        regionalTiles = null,
+        regionalPackBBox = null,
+        worldTileUrlTemplate = if (installedPackBBoxes.isNotEmpty()) {
+            TraVerseWorldTileCallFactory.tileUrlTemplate(worldTileGeneration)
+        } else {
+            null
+        },
+        installedPackBBoxes = installedPackBBoxes,
+        theme = theme,
+        relief = relief,
+        initialPitchDeg = initialPitchDeg,
+    )
+}
+
 internal fun offlineStyle(
     overviewTiles: File?,
     regionalTiles: File?,
     regionalPackBBox: RegionPackCatalogBBox?,
+    theme: TvTheme,
+    relief: Boolean,
+    initialPitchDeg: Double = 0.0,
+): String = offlineStyleInternal(
+    overviewTiles = overviewTiles,
+    regionalTiles = regionalTiles,
+    regionalPackBBox = regionalPackBBox,
+    worldTileUrlTemplate = null,
+    installedPackBBoxes = emptyList(),
+    theme = theme,
+    relief = relief,
+    initialPitchDeg = initialPitchDeg,
+)
+
+private fun offlineStyleInternal(
+    overviewTiles: File?,
+    regionalTiles: File?,
+    regionalPackBBox: RegionPackCatalogBBox?,
+    worldTileUrlTemplate: String?,
+    installedPackBBoxes: List<RegionPackCatalogBBox>,
     theme: TvTheme,
     relief: Boolean,
     initialPitchDeg: Double = 0.0,
@@ -624,19 +722,32 @@ internal fun offlineStyle(
         return """{"id":"$id","type":"$type","source":"$sourceId","source-layer":"$sourceLayer",$minZoomFragment$maxZoomFragment$filter$layoutFragment"paint":{$paint}}"""
     }
 
+    val useWorldRegional = worldTileUrlTemplate != null && installedPackBBoxes.isNotEmpty()
+    val hasRegionalVectors = useWorldRegional || regionalTiles != null
+    val regionalSourceId = if (useWorldRegional) "world-regional" else "regional"
+    val maskBBoxes: List<RegionPackCatalogBBox> = when {
+        useWorldRegional -> installedPackBBoxes
+        regionalTiles != null && regionalPackBBox != null -> listOf(regionalPackBBox)
+        else -> emptyList()
+    }
+
     val sources = mutableListOf<String>()
     if (overviewTiles != null) {
         sources += """"overview":{"type":"vector","url":"pmtiles://file://${overviewTiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"}"""
     }
-    if (regionalTiles != null) {
+    if (useWorldRegional) {
+        sources += """"world-regional":{"type":"vector","tiles":["$worldTileUrlTemplate"],"minzoom":7,"maxzoom":14,"attribution":"$OSM_ATTRIBUTION"}"""
+    } else if (regionalTiles != null) {
         sources += """"regional":{"type":"vector","url":"pmtiles://file://${regionalTiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"}"""
     }
-    if (regionalTiles != null && regionalPackBBox != null) {
-        val minLon = regionalPackBBox.minLon
-        val minLat = regionalPackBBox.minLat
-        val maxLon = regionalPackBBox.maxLon
-        val maxLat = regionalPackBBox.maxLat
-        sources += """"regional-mask":{"type":"geojson","data":{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[$minLon,$minLat],[$maxLon,$minLat],[$maxLon,$maxLat],[$minLon,$maxLat],[$minLon,$minLat]]]}}}"""
+    if (maskBBoxes.size == 1) {
+        val box = maskBBoxes[0]
+        sources += """"regional-mask":{"type":"geojson","data":{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[${box.minLon},${box.minLat}],[${box.maxLon},${box.minLat}],[${box.maxLon},${box.maxLat}],[${box.minLon},${box.maxLat}],[${box.minLon},${box.minLat}]]]}}}"""
+    } else if (maskBBoxes.size > 1) {
+        val multiRings = maskBBoxes.joinToString(",") { box ->
+            "[[[${box.minLon},${box.minLat}],[${box.maxLon},${box.minLat}],[${box.maxLon},${box.maxLat}],[${box.minLon},${box.maxLat}],[${box.minLon},${box.minLat}]]]"
+        }
+        sources += """"regional-mask":{"type":"geojson","data":{"type":"Feature","geometry":{"type":"MultiPolygon","coordinates":[$multiRings]}}}"""
     }
     sources += """"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"manual-hex-polygons":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
@@ -701,20 +812,40 @@ internal fun offlineStyle(
         )
     }
 
-    if (regionalTiles != null && regionalPackBBox != null) {
-        // INVARIANT: cover coarse z6 overview vectors strictly inside packBBox at street zooms z7+.
+    if (hasRegionalVectors && maskBBoxes.isNotEmpty()) {
+        // INVARIANT: cover coarse z6 overview vectors strictly inside installed pack bboxes at street zooms z7+.
         layers += """{"id":"regional-ground","type":"fill","source":"regional-mask","minzoom":7,"paint":{"fill-color":"${m.landHex}","fill-opacity":1.0}}"""
     }
 
-    val regionalBaseZoom = if (overviewTiles != null) 7.0 else 0.0
+    val regionalBaseZoom = if (overviewTiles != null || useWorldRegional) 7.0 else 0.0
     fun rZoom(target: Double): Double? = maxOf(regionalBaseZoom, target).takeIf { it > 0.0 }
+    fun rLayer(
+        id: String,
+        type: String,
+        sourceLayer: String,
+        paint: String,
+        filter: String = "",
+        layout: String = "",
+        minZoom: Double? = null,
+        maxZoom: Double? = null,
+    ): String = layer(
+        id = id,
+        type = type,
+        sourceId = regionalSourceId,
+        sourceLayer = sourceLayer,
+        paint = paint,
+        filter = filter,
+        layout = layout,
+        minZoom = minZoom,
+        maxZoom = maxZoom,
+    )
 
-    if (regionalTiles != null) {
+    if (hasRegionalVectors) {
         // Cartography 3.5 Tactile Adventure Atlas: warm land, botanical parks & stipple
         layers += layer(
             "landuse-residential",
             "fill",
-            "regional",
+            regionalSourceId,
             "landuse",
             """"fill-color":"${m.landuseResidentialHex}","fill-opacity":["interpolate",["linear"],["zoom"],10.5,0.0,12.0,0.78]""",
             filter = """"filter":["in",["get","class"],["literal",["residential","suburb","quarter","neighbourhood"]]],""",
@@ -723,7 +854,7 @@ internal fun offlineStyle(
         layers += layer(
             "landuse-industrial",
             "fill",
-            "regional",
+            regionalSourceId,
             "landuse",
             """"fill-color":"${m.landuseIndustrialHex}","fill-opacity":["interpolate",["linear"],["zoom"],11.0,0.0,12.5,0.74]""",
             filter = """"filter":["in",["get","class"],["literal",["industrial","commercial","retail","railway","garages","construction","quarry"]]],""",
@@ -732,7 +863,7 @@ internal fun offlineStyle(
         layers += layer(
             "landuse-park",
             "fill",
-            "regional",
+            regionalSourceId,
             "landuse",
             """"fill-color":"${m.parkHex}","fill-opacity":0.80""",
             filter = """"filter":["in",["get","class"],["literal",["park","recreation_ground","cemetery","pitch","stadium","playground","leisure","zoo","theme_park"]]],""",
@@ -741,7 +872,7 @@ internal fun offlineStyle(
         layers += layer(
             "landcover-grass",
             "fill",
-            "regional",
+            regionalSourceId,
             "landcover",
             """"fill-color":"${m.grassHex}","fill-opacity":0.88""",
             filter = """"filter":["any",["==",["get","class"],"grass"],["in",["get","subclass"],["literal",["park","garden","recreation_ground","meadow","grassland","village_green","orchard"]]]],""",
@@ -750,7 +881,7 @@ internal fun offlineStyle(
         layers += layer(
             "landcover-sand",
             "fill",
-            "regional",
+            regionalSourceId,
             "landcover",
             """"fill-color":"${m.sandHex}","fill-opacity":0.90""",
             filter = """"filter":["any",["==",["get","class"],"sand"],["in",["get","subclass"],["literal",["sand","beach"]]]],""",
@@ -761,7 +892,7 @@ internal fun offlineStyle(
         layers += layer(
             "parks",
             "fill",
-            "regional",
+            regionalSourceId,
             "park",
             """"fill-color":"${m.parkHex}","fill-opacity":0.90""",
             filter = parkPolyFilter,
@@ -772,7 +903,7 @@ internal fun offlineStyle(
         layers += layer(
             "landcover-wood",
             "fill",
-            "regional",
+            regionalSourceId,
             "landcover",
             """"fill-color":"${m.forestHex}","fill-opacity":0.92""",
             filter = woodFilter,
@@ -782,7 +913,7 @@ internal fun offlineStyle(
         layers += layer(
             "forest-outline",
             "line",
-            "regional",
+            regionalSourceId,
             "landcover",
             """"line-color":"${m.forestOutlineHex}","line-width":1.0,"line-opacity":$forestOutlineOpacity""",
             filter = woodFilter,
@@ -792,7 +923,7 @@ internal fun offlineStyle(
         layers += layer(
             "park-stipple",
             "fill",
-            "regional",
+            regionalSourceId,
             "park",
             """"fill-pattern":"${Cartography35Assets.IMAGE_BOTANICAL_STIPPLE_64}","fill-opacity":$stippleOpacity""",
             filter = parkPolyFilter,
@@ -806,12 +937,12 @@ internal fun offlineStyle(
     val contourLabelOpacity = if (isSunlightHud) "0.0" else formatJsonFloat(Cartography35Assets.DEM_CONTOURS_LABEL_OPACITY)
     layers += """{"id":"${Cartography35Assets.LAYER_DEM_CONTOURS_LINE_ID}","type":"line","source":"${Cartography35Assets.SOURCE_DEM_CONTOURS_ID}","minzoom":${formatZoom(Cartography35Assets.DEM_CONTOURS_LINE_MIN_ZOOM)},"layout":{"visibility":"$reliefVisibility","line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.contourHexRgb}","line-width":["case",["==",["get","major"],1],${Cartography35Assets.DEM_CONTOURS_MAJOR_WIDTH},${Cartography35Assets.DEM_CONTOURS_MINOR_WIDTH}],"line-opacity":$contourOpacityExpr}}"""
 
-    if (regionalTiles != null) {
+    if (hasRegionalVectors) {
         // 3-Layer Sunken Shoreline Water (water-fill -> water-shallow-rim -> water-inner-glow -> water-stroke)
         layers += layer(
             "waterways",
             "line",
-            "regional",
+            regionalSourceId,
             "waterway",
             """"line-color":"${m.waterStrokeHex}","line-width":["interpolate",["exponential",1.5],["zoom"],10,["match",["get","class"],"river",1.6,"canal",1.1,0.6],14,["match",["get","class"],"river",4.2,"canal",2.6,1.3],16,["match",["get","class"],"river",7.2,"canal",4.4,2.1]],"line-opacity":0.92""",
             filter = """"filter":["!=",["get","brunnel"],"tunnel"],""",
@@ -821,7 +952,7 @@ internal fun offlineStyle(
         layers += layer(
             "waterways-tunnel",
             "line",
-            "regional",
+            regionalSourceId,
             "waterway",
             """"line-color":"${m.waterStrokeHex}","line-width":1.0,"line-dasharray":[3,3],"line-opacity":0.32""",
             filter = """"filter":["==",["get","brunnel"],"tunnel"],""",
@@ -830,7 +961,7 @@ internal fun offlineStyle(
         layers += layer(
             "water",
             "fill",
-            "regional",
+            regionalSourceId,
             "water",
             """"fill-color":"${m.waterHex}"""",
             minZoom = rZoom(7.0),
@@ -839,7 +970,7 @@ internal fun offlineStyle(
         layers += layer(
             "water-shallow-rim",
             "line",
-            "regional",
+            regionalSourceId,
             "water",
             """"line-color":"${m.waterShallowRimHex}","line-width":["interpolate",["linear"],["zoom"],12,2.5,16,5.5],"line-blur":1.5,"line-opacity":$shallowRimOpacity""",
             minZoom = rZoom(10.0),
@@ -848,7 +979,7 @@ internal fun offlineStyle(
         layers += layer(
             "water-inner-glow",
             "line",
-            "regional",
+            regionalSourceId,
             "water",
             """"line-color":"${m.waterDepthShadowHex}","line-width":["interpolate",["linear"],["zoom"],10,3.0,16,7.5],"line-blur":["interpolate",["linear"],["zoom"],10,2.2,16,5.0],"line-opacity":$waterDepthOpacity""",
             minZoom = rZoom(10.0),
@@ -856,7 +987,7 @@ internal fun offlineStyle(
         layers += layer(
             "water-stroke",
             "line",
-            "regional",
+            regionalSourceId,
             "water",
             """"line-color":"${m.waterStrokeHex}","line-width":["interpolate",["linear"],["zoom"],8,0.9,14,1.0,17,1.25],"line-opacity":0.90""",
             minZoom = rZoom(8.0),
@@ -866,7 +997,7 @@ internal fun offlineStyle(
         layers += layer(
             "buildings-2d",
             "fill",
-            "regional",
+            regionalSourceId,
             "building",
             """"fill-color":"${m.buildingMidHex}","fill-outline-color":"${m.buildingOutline.cssRgba()}","fill-opacity":["interpolate",["linear"],["zoom"],13.0,0.0,13.8,0.88,15.0,0.65]""",
             minZoom = rZoom(13.0),
@@ -878,7 +1009,7 @@ internal fun offlineStyle(
         layers += layer(
             "tunnel-casing",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["exponential",1.5],["zoom"],11,2.2,14,5.4,16,10.0],"line-dasharray":[3,3],"line-opacity":0.38""",
             filter = tunnelFilter,
@@ -888,7 +1019,7 @@ internal fun offlineStyle(
         layers += layer(
             "tunnel-fill",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":["match",["get","class"],["motorway","trunk"],"${m.roadMotorwayHex}","primary","${m.roadPrimaryHex}",["secondary","tertiary"],"${m.roadMajorHex}","${m.roadMinorHex}"],"line-width":["interpolate",["exponential",1.5],["zoom"],11,1.2,14,3.8,16,7.8],"line-opacity":0.38""",
             filter = tunnelFilter,
@@ -902,7 +1033,7 @@ internal fun offlineStyle(
         layers += layer(
             "rail-base",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.railHex}","line-width":["interpolate",["linear"],["zoom"],11,0.7,14,1.2,16,1.8,18,2.4],"line-opacity":0.85""",
             filter = railFilter,
@@ -911,7 +1042,7 @@ internal fun offlineStyle(
         layers += layer(
             "rail-dashes",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.railHex}","line-width":["interpolate",["linear"],["zoom"],12.5,1.8,16,3.6,18,4.8],"line-dasharray":[1,5],"line-opacity":0.72""",
             filter = railFilter,
@@ -922,7 +1053,7 @@ internal fun offlineStyle(
         layers += layer(
             "path-line",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.pathHex}","line-width":["interpolate",["exponential",1.5],["zoom"],14,0.9,16,1.5,18,2.2],"line-dasharray":[2.2,2.2],"line-opacity":0.82""",
             filter = """"filter":["all",["==",["get","class"],"path"],["in",["get","subclass"],["literal",["footway","pedestrian","path","steps"]]],["!=",["get","bicycle"],"designated"],$SURFACE_ROAD_GUARDS],""",
@@ -935,7 +1066,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-service",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadServiceHex}","line-width":["interpolate",["exponential",1.5],["zoom"],14.5,1.2,16,2.2,18,4.2],"line-opacity":$roadServiceOpacity""",
             filter = """"filter":["all",["in",["get","class"],["literal",["service","track"]]],$SURFACE_ROAD_GUARDS],""",
@@ -947,7 +1078,7 @@ internal fun offlineStyle(
         layers += layer(
             "roads-casing",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadMinorCasingHex}","line-width":["interpolate",["exponential",1.5],["zoom"],13.5,2.4,14,2.9,16,5.6,18,9.0],"line-opacity":["interpolate",["linear"],["zoom"],13.5,0.0,14.2,1.0]""",
             filter = minorFilter,
@@ -957,7 +1088,7 @@ internal fun offlineStyle(
         layers += layer(
             "roads",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadMinorHex}","line-width":["interpolate",["exponential",1.5],["zoom"],12.5,1.0,14,1.9,16,4.5,18,7.8],"line-opacity":["interpolate",["linear"],["zoom"],12.5,0.0,13.5,1.0]""",
             filter = minorFilter,
@@ -969,7 +1100,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-secondary-casing",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["exponential",1.5],["zoom"],10,1.8,12,3.0,14,5.0,16,8.4,18,12.8]""",
             filter = secondaryFilter,
@@ -979,7 +1110,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-secondary",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadMajorHex}","line-width":["interpolate",["exponential",1.5],["zoom"],10,0.8,12,1.6,14,3.5,16,6.9,18,11.2]""",
             filter = secondaryFilter,
@@ -991,7 +1122,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-primary-casing",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadPrimaryCasingHex}","line-width":["interpolate",["exponential",1.5],["zoom"],8,1.8,10,2.6,12,4.4,14,6.8,16,11.4,18,16.8]""",
             filter = primaryFilter,
@@ -1001,7 +1132,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-primary",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadPrimaryHex}","line-width":["interpolate",["exponential",1.5],["zoom"],8,0.8,10,1.2,12,2.5,14,4.9,16,9.4,18,14.8]""",
             filter = primaryFilter,
@@ -1013,7 +1144,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-motorway-casing",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadMotorwayCasingHex}","line-width":["interpolate",["exponential",1.5],["zoom"],6,["case",["==",["get","ramp"],1],1.4,2.2],10,["case",["==",["get","ramp"],1],2.4,3.8],12,["case",["==",["get","ramp"],1],3.4,5.4],14,["case",["==",["get","ramp"],1],5.2,8.4],16,["case",["==",["get","ramp"],1],8.6,14.0],18,["case",["==",["get","ramp"],1],13.0,20.8]]""",
             filter = motorwayFilter,
@@ -1023,7 +1154,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-motorway",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.roadMotorwayHex}","line-width":["interpolate",["exponential",1.5],["zoom"],6,["case",["==",["get","ramp"],1],0.6,1.0],10,["case",["==",["get","ramp"],1],1.1,1.8],12,["case",["==",["get","ramp"],1],2.0,3.4],14,["case",["==",["get","ramp"],1],3.8,6.2],16,["case",["==",["get","ramp"],1],6.8,11.8],18,["case",["==",["get","ramp"],1],11.0,18.4]]""",
             filter = motorwayFilter,
@@ -1037,7 +1168,7 @@ internal fun offlineStyle(
         layers += layer(
             "cycleway-casing",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.landHex}","line-width":["interpolate",["exponential",1.5],["zoom"],11.5,3.6,14,4.4,16,5.2,18,6.0],"line-opacity":0.68""",
             filter = cyclewayFilter,
@@ -1047,7 +1178,7 @@ internal fun offlineStyle(
         layers += layer(
             "cycleways",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.cyclewayHex}","line-opacity":$cyclewayOpacity,"line-width":["interpolate",["exponential",1.5],["zoom"],11.5,2.2,14,2.8,16,3.4,18,4.0]""",
             filter = cyclewayFilter,
@@ -1062,7 +1193,7 @@ internal fun offlineStyle(
         layers += layer(
             "bridge-drop-shadow",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.bridgeShadowHex}","line-opacity":$bridgeShadowOpacity,"line-blur":2.8,"line-translate":[0,2.2],"line-translate-anchor":"viewport","line-width":["interpolate",["exponential",1.5],["zoom"],10,["match",["get","class"],["motorway","trunk"],5.5,"primary",4.4,["secondary","tertiary"],3.2,2.1],14,["match",["get","class"],["motorway","trunk"],10.8,"primary",8.7,["secondary","tertiary"],6.9,4.6],16,["match",["get","class"],["motorway","trunk"],17.2,"primary",14.0,["secondary","tertiary"],11.0,7.8],18,["match",["get","class"],["motorway","trunk"],25.0,"primary",20.2,["secondary","tertiary"],16.1,11.7]]""",
             filter = bridgeFilter,
@@ -1072,7 +1203,7 @@ internal fun offlineStyle(
         layers += layer(
             "bridge-casing",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":"${m.bridgeCasingHex}","line-width":["interpolate",["exponential",1.5],["zoom"],10,["match",["get","class"],["motorway","trunk"],4.8,"primary",3.8,["secondary","tertiary"],2.8,1.8],14,["match",["get","class"],["motorway","trunk"],9.4,"primary",7.6,["secondary","tertiary"],6.0,4.0],16,["match",["get","class"],["motorway","trunk"],15.0,"primary",12.2,["secondary","tertiary"],9.6,6.8],18,["match",["get","class"],["motorway","trunk"],21.8,"primary",17.6,["secondary","tertiary"],14.0,10.2]]""",
             filter = bridgeFilter,
@@ -1082,7 +1213,7 @@ internal fun offlineStyle(
         layers += layer(
             "bridge-fill",
             "line",
-            "regional",
+            regionalSourceId,
             "transportation",
             """"line-color":["match",["get","class"],["motorway","trunk"],"${m.roadMotorwayHex}","primary","${m.roadPrimaryHex}",["secondary","tertiary"],"${m.roadMajorHex}","${m.roadMinorHex}"],"line-width":["interpolate",["exponential",1.5],["zoom"],10,["match",["get","class"],["motorway","trunk"],1.8,"primary",1.2,["secondary","tertiary"],0.8,0.5],14,["match",["get","class"],["motorway","trunk"],6.2,"primary",4.9,["secondary","tertiary"],3.5,1.9],16,["match",["get","class"],["motorway","trunk"],11.8,"primary",9.4,["secondary","tertiary"],6.9,4.5],18,["match",["get","class"],["motorway","trunk"],18.4,"primary",14.8,["secondary","tertiary"],11.2,7.8]]""",
             filter = bridgeFilter,
@@ -1099,7 +1230,7 @@ internal fun offlineStyle(
         layers += layer(
             "building-shadow",
             "fill",
-            "regional",
+            regionalSourceId,
             "building",
             """"fill-color":"${m.buildingShadowHex}","fill-opacity":$buildingShadowOpacityExpr,"fill-translate":[2.2,2.2],"fill-translate-anchor":"map"""",
             minZoom = rZoom(14.5),
@@ -1140,7 +1271,7 @@ internal fun offlineStyle(
         layers += layer(
             "buildings-3d",
             "fill-extrusion",
-            "regional",
+            regionalSourceId,
             "building",
             """"fill-extrusion-color":$building3dColorExpr,"fill-extrusion-base":$buildingBaseExpr,"fill-extrusion-height":$buildingHeightExpr,"fill-extrusion-vertical-gradient":true,"fill-extrusion-rounded-corner-distance":$roundedCornerExpr,"fill-extrusion-opacity":["interpolate",["linear"],["zoom"],13.8,0.0,14.8,$building3dOpacityMax]""",
             filter = """"filter":["!=",["get","hide_3d"],true],""",
@@ -1154,7 +1285,7 @@ internal fun offlineStyle(
         layers += layer(
             "water-name-line",
             "symbol",
-            "regional",
+            regionalSourceId,
             "waterway",
             """"text-color":"${m.labelWaterHex}","text-halo-color":"${m.waterHex}","text-halo-width":1.8,"text-halo-blur":0.4""",
             filter = """"filter":$HAS_ANY_NAME_FILTER,""",
@@ -1164,7 +1295,7 @@ internal fun offlineStyle(
         layers += layer(
             "water-name-point",
             "symbol",
-            "regional",
+            regionalSourceId,
             "water_name",
             """"text-color":"${m.labelWaterHex}","text-halo-color":"${m.waterHex}","text-halo-width":1.8,"text-halo-blur":0.4""",
             filter = """"filter":$HAS_ANY_NAME_FILTER,""",
@@ -1174,7 +1305,7 @@ internal fun offlineStyle(
         layers += layer(
             "park-label",
             "symbol",
-            "regional",
+            regionalSourceId,
             "park",
             """"text-color":"${m.labelParkHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.8,"text-halo-blur":0.4""",
             filter = """"filter":["all",["==",["geometry-type"],"Point"],["!=",["get","class"],"protected_area"],["!=",["get","class"],"historic"],$HAS_ANY_NAME_FILTER],""",
@@ -1184,7 +1315,7 @@ internal fun offlineStyle(
         layers += layer(
             "poi-transit",
             "symbol",
-            "regional",
+            regionalSourceId,
             "poi",
             """"text-color":"${m.labelTransitHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.7,"text-halo-blur":0.4""",
             filter = """"filter":["all",["in",["get","class"],["literal",["railway","subway","transit"]]],$HAS_ANY_NAME_FILTER],""",
@@ -1194,7 +1325,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-label-minor",
             "symbol",
-            "regional",
+            regionalSourceId,
             "transportation_name",
             """"text-color":"${m.labelSecondaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.6,"text-halo-blur":0.4""",
             filter = """"filter":["all",["in",["get","class"],["literal",["minor","residential"]]],$HAS_ANY_NAME_FILTER],""",
@@ -1204,7 +1335,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-label-secondary",
             "symbol",
-            "regional",
+            regionalSourceId,
             "transportation_name",
             """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.8,"text-halo-blur":0.4""",
             filter = """"filter":["all",["in",["get","class"],["literal",["secondary","tertiary"]]],$HAS_ANY_NAME_FILTER],""",
@@ -1214,7 +1345,7 @@ internal fun offlineStyle(
         layers += layer(
             "road-label-primary",
             "symbol",
-            "regional",
+            regionalSourceId,
             "transportation_name",
             """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":2.0,"text-halo-blur":0.4""",
             filter = """"filter":["all",["in",["get","class"],["literal",["motorway","trunk","primary"]]],$HAS_ANY_NAME_FILTER],""",
@@ -1288,7 +1419,7 @@ internal fun offlineStyle(
     )
     val mistOuterOpacity = if (isSunlightHud || m.fogCloudRimAlpha <= 0f) "0.0" else formatJsonFloat(m.fogCloudRimAlpha)
     val frontierBloomOpacity = if (isSunlightHud || m.fogFrontierBloomAlpha <= 0f) "0.0" else formatJsonFloat(m.fogFrontierBloomAlpha)
-    if (regionalTiles == null) {
+    if (!hasRegionalVectors) {
         layers += """{"id":"manual-hex-fill","type":"fill","source":"manual-hex-polygons","paint":{"fill-color":"$secondaryCss","fill-opacity":0.24}}"""
         layers += """{"id":"manual-hex-stroke","type":"line","source":"manual-hex-polygons","paint":{"line-color":"$secondaryCss","line-width":2.2}}"""
         layers += """{"id":"${LiveMapHost.LAYER_PLANNED_ROUTE_CASING_ID}","type":"line","source":"route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.routeCasingHex}","line-width":["interpolate",["linear"],["zoom"],10,9.0,15,12.0],"line-opacity":$routeCasingOpacity}}"""
@@ -1314,12 +1445,12 @@ internal fun offlineStyle(
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.fogFrontierBloomHex}","line-width":["interpolate",["linear"],["zoom"],10,2.0,12,2.8,14,3.6,15,4.4,17,5.2],"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierBloomOpacity}}"""
     layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"butt","line-join":"miter","line-miter-limit":$miterLimitStr},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":["interpolate",["linear"],["zoom"],10,${formatJsonFloat(m.frontierWidthZ10)},12,${formatJsonFloat(m.frontierWidthZ12)},14,${formatJsonFloat(m.frontierWidthZ14)},15,${formatJsonFloat(m.frontierWidthZ15)},17,${formatJsonFloat(m.frontierWidthZ17)}]}}"""
 
-    if (regionalTiles != null) {
+    if (hasRegionalVectors) {
         // Macro orientation labels ABOVE fog so riders can plan routes into unexplored districts & cities.
         layers += layer(
             "place-neighbourhood",
             "symbol",
-            "regional",
+            regionalSourceId,
             "place",
             """"text-color":"${m.labelSecondaryHex}","text-opacity":0.82,"text-halo-color":"$labelHaloRgba","text-halo-width":1.6,"text-halo-blur":0.4""",
             filter = """"filter":["all",["==",["get","class"],"neighbourhood"],$HAS_ANY_NAME_FILTER],""",
@@ -1330,7 +1461,7 @@ internal fun offlineStyle(
         layers += layer(
             "place-suburb",
             "symbol",
-            "regional",
+            regionalSourceId,
             "place",
             """"text-color":"${m.labelSecondaryHex}","text-opacity":0.86,"text-halo-color":"$labelHaloRgba","text-halo-width":1.8,"text-halo-blur":0.4""",
             filter = """"filter":["all",["in",["get","class"],["literal",["suburb","quarter"]]],$HAS_ANY_NAME_FILTER],""",
@@ -1341,7 +1472,7 @@ internal fun offlineStyle(
         layers += layer(
             "place-city",
             "symbol",
-            "regional",
+            regionalSourceId,
             "place",
             """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":2.0,"text-halo-blur":0.4""",
             filter = """"filter":["all",["in",["get","class"],["literal",["city","town","village"]]],$HAS_ANY_NAME_FILTER],""",
@@ -1497,8 +1628,10 @@ internal fun TraVerseLiveMapLibreHost(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val theme = LocalTvTheme.current
-    val tilesFile = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
+    val density = LocalDensity.current
+    remember(context) {
+        TraVerseWorldMapLibreBootstrap.install(context)
+        true
     }
     var overviewTilesFile by remember(context) {
         mutableStateOf(
@@ -1515,17 +1648,14 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
     val downloadState by host.downloadState.collectAsStateWithLifecycle()
-    val packBBox = remember(host, downloadState, installedPackDir) {
-        if (tilesFile != null) host.resolvePackBBox(downloadState) else null
-    }
     val hasLocationPermission by host.hasLocationPermission.collectAsStateWithLifecycle()
-    val recenterTrigger by host.recenterTrigger.collectAsStateWithLifecycle()
-    val flyToTarget by host.flyToTarget.collectAsStateWithLifecycle()
+    val cameraCommand by host.pendingCameraCommand.collectAsStateWithLifecycle()
     val cameraSnapshot by host.cameraSnapshot.collectAsStateWithLifecycle()
     val cameraCycleStage by host.cameraCycleStage.collectAsStateWithLifecycle()
     val layerVisibility by host.layerVisibility.collectAsStateWithLifecycle()
     val elevationScrubCoordinate by host.elevationScrubCoordinate.collectAsStateWithLifecycle()
     val bottomMapPaddingPx by host.bottomMapPaddingPx.collectAsStateWithLifecycle()
+    val worldSnapshot by host.graph.worldMountedPacks.collectAsStateWithLifecycle()
     val view = remember(context, owner) {
         MapView(context, MapEngineController.defaultSurfaceViewOptions()).apply {
             onCreate(null)
@@ -1545,8 +1675,18 @@ internal fun TraVerseLiveMapLibreHost(
     var draggingWaypointOverride by remember(view) { mutableStateOf<Pair<UuidV7, GeoCoordinate>?>(null) }
     val relief = backdrop == AtlasBackdropStyle.RELIEF_HILLSHADE || layerVisibility.showRelief
     val isActiveRideBackdrop = backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION
+    val effectiveBottomMapPaddingPx = if (privacyCenter != null || isActiveRideBackdrop) 0 else bottomMapPaddingPx
     val graph = host.graph
     val atlas by graph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+    val packBBox = remember(host, downloadState, installedPackDir, atlas.installedPackBBoxes) {
+        if (atlas.installedPackBBoxes.isNotEmpty()) {
+            null
+        } else if (installedPackDir != null) {
+            host.resolvePackBBox(downloadState)
+        } else {
+            null
+        }
+    }
     val activeRide by graph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val lastLiveCoordinate by graph.lastLiveCoordinate.collectAsStateWithLifecycle()
 
@@ -1567,6 +1707,18 @@ internal fun TraVerseLiveMapLibreHost(
                     .fillMaxWidth()
                     .height(theme.metrics.spacing3xl * 3)
                     .background(Brush.verticalGradient(listOf(topColor, Color.Transparent))),
+            )
+        }
+        if (backdrop != AtlasBackdropStyle.SHARE_POSTCARD) {
+            val bottomAttributionOffset = with(density) { effectiveBottomMapPaddingPx.toDp() } + theme.metrics.spacingSm
+            TraVerseOsmAttributionBadge(
+                interactive = backdrop != AtlasBackdropStyle.SUNLIGHT_NAVIGATION,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(
+                        start = theme.metrics.spacingLg,
+                        bottom = bottomAttributionOffset,
+                    ),
             )
         }
     }
@@ -1629,10 +1781,12 @@ internal fun TraVerseLiveMapLibreHost(
     val latestThemeForCamera by rememberUpdatedState(theme)
     val latestReliefForCamera by rememberUpdatedState(relief)
     var lastQuantizedPitchDeg by remember(view) { mutableIntStateOf(-1) }
+    var lastContextKey by remember(view) { mutableStateOf("") }
     val emitViewportSnapshot = remember(host) {
         { activeMap: MapLibreMap ->
             val b = activeMap.projection.visibleRegion.latLngBounds
             val target = activeMap.cameraPosition.target
+            val camZoom = activeMap.cameraPosition.zoom
             currentTiltDeg = activeMap.cameraPosition.tilt.toFloat()
             val quantized = Cartography35Assets.quantizePitchDeg(activeMap.cameraPosition.tilt)
             if (quantized != lastQuantizedPitchDeg) {
@@ -1653,21 +1807,45 @@ internal fun TraVerseLiveMapLibreHost(
                     isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
                 )
             if (shouldUpdateCenter && target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
-                host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
+                val centerCoord = GeoCoordinate(target.latitude, target.longitude)
+                host.updateActiveCameraViewport(centerCoord, camZoom)
+                if (latestBackdropForCamera == AtlasBackdropStyle.STANDARD_QUEST ||
+                    latestBackdropForCamera == AtlasBackdropStyle.RELIEF_HILLSHADE
+                ) {
+                    val latBucket = (target.latitude * 2_000.0).toLong()
+                    val lonBucket = (target.longitude * 2_000.0).toLong()
+                    val zoomBucket = (camZoom * 20.0).toInt()
+                    val nextKey = "$latBucket:$lonBucket:$zoomBucket"
+                    if (nextKey != lastContextKey) {
+                        lastContextKey = nextKey
+                        graph.atlasMapViewModel.onIntent(
+                            AtlasMapIntent.UpdateViewportContext(
+                                centerLatDeg = target.latitude,
+                                centerLonDeg = target.longitude,
+                                zoom = camZoom,
+                            ),
+                        )
+                        if (graph.lastLiveCoordinate.value == null) {
+                            graph.regionPackManagerViewModel.onIntent(
+                                RegionPackManagerIntent.UpdateReferenceLocation(centerCoord),
+                            )
+                        }
+                    }
+                }
             }
             viewport = NativeFogViewport(
                 b.latitudeSouth,
                 b.latitudeNorth,
                 b.longitudeWest,
                 b.longitudeEast,
-                activeMap.cameraPosition.zoom,
+                camZoom,
                 activeMap.cameraPosition.tilt.toFloat(),
                 0.15f,
                 System.nanoTime(),
             )
         }
     }
-    DisposableEffect(map, theme, tilesFile, packBBox) {
+    DisposableEffect(map, theme, worldSnapshot.generation) {
         val active = map
         val idle = MapLibreMap.OnCameraIdleListener {
             active?.let { emitViewportSnapshot(it) }
@@ -1714,10 +1892,7 @@ internal fun TraVerseLiveMapLibreHost(
         }
         if (active != null) {
             active.uiSettings.isLogoEnabled = false
-            // INVARIANT: ADR-002 §5.1 — keep native MapLibre ODbL attribution enabled whenever live OSM vector tiles render.
-            active.uiSettings.isAttributionEnabled = true
-            active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
-            active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
+            active.uiSettings.isAttributionEnabled = false
             active.uiSettings.isCompassEnabled = false
             // Clamp 3D camera pitch <= 55 deg so MapLibre background void never intrudes above the horizon gradient.
             active.setMaxPitchPreference(Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
@@ -1729,9 +1904,10 @@ internal fun TraVerseLiveMapLibreHost(
             val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
                 hasLocationPermission = false,
                 lastKnownUserLocation = null,
-                installedPackBBox = packBBox,
+                installedPackBBox = worldSnapshot.bboxes.firstOrNull() ?: packBBox,
             )
-            val initialZoom = if (tilesFile != null) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else 4.5
+            val hasRegionalPacks = worldSnapshot.mountedPacks.isNotEmpty()
+            val initialZoom = if (hasRegionalPacks) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else 4.5
             // INVARIANT: Cartography 3.5 decouples Relief toggle from forced camera tilt so relief works cleanly in both 2D (0°) and 3D (50°).
             val resolvedTilt = when {
                 debugCamera != null && debugCamera.tilt >= 0.0 ->
@@ -1767,18 +1943,18 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
 
-    // INVARIANT: Decouple DEM Relief toggle from full styleJSON reload — toggling showRelief dynamically updates ImageSource + contours/terraces with 240ms crossfade and zero camera pitch override.
-    LaunchedEffect(map, theme, tilesFile, overviewTilesFile, packBBox) {
+    // INVARIANT: Reload style ONLY when theme, overview extract, or mounted pack generation changes — zero reloads on pan/zoom or DEM toggle.
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation) {
         val active = map ?: return@LaunchedEffect
         style = null
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
         val initialPitch = active.cameraPosition.tilt
             .takeIf { it.isFinite() && it >= 0.0 }
             ?: currentTiltDeg.toDouble()
-        val styleJson = offlineStyle(
+        val styleJson = offlineWorldStyle(
             overviewTiles = overviewTilesFile,
-            regionalTiles = tilesFile,
-            regionalPackBBox = packBBox,
+            worldTileGeneration = worldSnapshot.generation,
+            installedPackBBoxes = worldSnapshot.bboxes,
             theme = theme,
             relief = false,
             initialPitchDeg = initialPitch,
@@ -1849,49 +2025,72 @@ internal fun TraVerseLiveMapLibreHost(
         )
     }
 
-    LaunchedEffect(style, relief, installedPackDir, theme) {
+    val activeDemPacks = remember(relief, viewport, worldSnapshot.mountedPacks) {
+        val vp = viewport
+        if (!relief || vp == null) {
+            emptyList()
+        } else {
+            Cartography35Assets.selectViewportDemPacks(
+                mountedPacks = worldSnapshot.mountedPacks,
+                minLat = vp.minLat,
+                maxLat = vp.maxLat,
+                minLon = vp.minLon,
+                maxLon = vp.maxLon,
+                zoom = vp.zoom,
+            )
+        }
+    }
+    val activeDemPackIdsKey = remember(activeDemPacks) {
+        activeDemPacks.joinToString("|") { it.packId }
+    }
+    LaunchedEffect(style, relief, activeDemPackIdsKey, installedPackDir?.takeIf { worldSnapshot.mountedPacks.isEmpty() }, theme) {
         val loaded = style ?: return@LaunchedEffect
         val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
-        if (!relief || isSunlightHud || installedPackDir == null) {
-            Cartography35Assets.applyDemReliefToStyleWithCrossfade(
+        if (!relief || isSunlightHud) {
+            Cartography35Assets.applyMultiPackDemReliefToStyleWithCrossfade(
                 style = loaded,
-                assets = null,
+                assetsList = emptyList(),
                 showRelief = false,
                 theme = theme,
             )
             return@LaunchedEffect
         }
-        val packId = installedPackDir.name
-        val assets = Cartography35Assets.loadOrBuildDemReliefV2(
-            packDir = installedPackDir,
-            packId = packId,
-            theme = theme,
-            demProvider = graph.demElevationProvider as? RegionPackDemProvider,
-            recordingBridge = graph.nativeRecording,
-            fogBridge = graph.nativeFogPrepBridge,
-        )
-        Cartography35Assets.applyDemReliefToStyleWithCrossfade(
+        val demAssets = if (activeDemPacks.isNotEmpty()) {
+            activeDemPacks.mapNotNull { pack ->
+                Cartography35Assets.loadOrBuildDemReliefV2(
+                    packDir = pack.canonicalPackDir,
+                    packId = pack.packId,
+                    theme = theme,
+                    demProvider = graph.demElevationProvider as? RegionPackDemProvider,
+                    recordingBridge = graph.nativeRecording,
+                    fogBridge = graph.nativeFogPrepBridge,
+                )
+            }
+        } else if (worldSnapshot.mountedPacks.isEmpty() && installedPackDir != null) {
+            listOfNotNull(
+                Cartography35Assets.loadOrBuildDemReliefV2(
+                    packDir = installedPackDir,
+                    packId = installedPackDir.name,
+                    theme = theme,
+                    demProvider = graph.demElevationProvider as? RegionPackDemProvider,
+                    recordingBridge = graph.nativeRecording,
+                    fogBridge = graph.nativeFogPrepBridge,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+        Cartography35Assets.applyMultiPackDemReliefToStyleWithCrossfade(
             style = loaded,
-            assets = assets,
-            showRelief = true,
+            assetsList = demAssets,
+            showRelief = demAssets.isNotEmpty(),
             theme = theme,
         )
     }
 
-    LaunchedEffect(map, bottomMapPaddingPx, atlas.isExactRouteBuilderActive, theme) {
+    LaunchedEffect(map, effectiveBottomMapPaddingPx) {
         val active = map ?: return@LaunchedEffect
-        active.setPadding(0, 0, 0, bottomMapPaddingPx)
-        val densityPx = context.resources.displayMetrics.density
-        val statusTopPx = ViewCompat.getRootWindowInsets(view)
-            ?.getInsets(WindowInsetsCompat.Type.statusBars())
-            ?.top
-            ?.takeIf { it > 0 }
-            ?: (42f * densityPx).toInt()
-        val topExtraPx = (76f * densityPx).toInt()
-        val sidePx = (14f * densityPx).toInt()
-        active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
-        active.uiSettings.setAttributionMargins(sidePx, statusTopPx + topExtraPx, sidePx, 0)
-        active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
+        active.setPadding(0, 0, 0, effectiveBottomMapPaddingPx)
     }
 
     LaunchedEffect(map, style, hasLocationPermission) {
@@ -1913,56 +2112,86 @@ internal fun TraVerseLiveMapLibreHost(
         )
     }
 
-    LaunchedEffect(map, style, recenterTrigger, backdrop) {
-        if (recenterTrigger <= 0L) return@LaunchedEffect
-        if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
+    LaunchedEffect(map, style, cameraCommand, backdrop) {
+        val command = cameraCommand ?: return@LaunchedEffect
         val active = map ?: return@LaunchedEffect
-        if (style == null) return@LaunchedEffect
-        val userLocation = if (hasLocationPermission) {
-            resolveLastKnownUserLocation(context, active) ?: lastLiveCoordinate
-        } else {
-            null
+        if (style == null || command !== host.pendingCameraCommand.value) return@LaunchedEffect
+        when (command) {
+            is MapCameraCommand.FitBounds -> {
+                val targetBox = command.bbox
+                val paddingPx = with(density) { (theme.metrics.touchMin + theme.metrics.spacingXs).roundToPx() }
+                val latSpan = (targetBox.maxLat - targetBox.minLat).coerceAtLeast(1e-4)
+                val lonSpan = (targetBox.maxLon - targetBox.minLon).coerceAtLeast(1e-4)
+                val bounds = LatLngBounds.from(
+                    targetBox.minLat + latSpan,
+                    targetBox.minLon + lonSpan,
+                    targetBox.minLat,
+                    targetBox.minLon,
+                )
+                val update = CameraUpdateFactory.newLatLngBounds(
+                    bounds,
+                    paddingPx,
+                    paddingPx,
+                    paddingPx,
+                    maxOf(paddingPx, bottomMapPaddingPx + paddingPx / 2),
+                )
+                runCatching {
+                    if (cameraSnapshot.animateCamera) active.animateCamera(update, 540) else active.moveCamera(update)
+                }.onFailure {
+                    val center = targetBox.center
+                    active.moveCamera(
+                        CameraUpdateFactory.newLatLngZoom(LatLng(center.latDeg, center.lonDeg), 11.2),
+                    )
+                }
+            }
+            is MapCameraCommand.Recenter -> {
+                if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
+                val userLocation = if (hasLocationPermission) {
+                    resolveLastKnownUserLocation(context, active) ?: lastLiveCoordinate
+                } else {
+                    null
+                }
+                val target = LiveMapCameraPolicy.resolveRecenterTarget(
+                    hasLocationPermission = hasLocationPermission,
+                    lastKnownUserLocation = userLocation,
+                    installedPackBBox = host.resolvePackBBox(downloadState),
+                )
+                val snap = cameraSnapshot
+                val targetZoom = when (cameraCycleStage) {
+                    MapCameraCycleStage.OVERVIEW_2D -> LiveMapHost.OVERVIEW_2D_ZOOM
+                    MapCameraCycleStage.COURSE_3D_50 -> maxOf(active.cameraPosition.zoom, 15.2)
+                    MapCameraCycleStage.CENTER_2D -> maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
+                }
+                val targetTilt = when {
+                    cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ->
+                        if (snap.animateCamera) LiveMapHost.COURSE_3D_PITCH_DEG else 0.0
+                    else -> snap.cameraPitchDeg
+                }.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
+                val nextCamera = CameraPosition.Builder(active.cameraPosition)
+                    .target(LatLng(target.latDeg, target.lonDeg))
+                    .zoom(targetZoom)
+                    .bearing(if (cameraCycleStage == MapCameraCycleStage.OVERVIEW_2D) 0.0 else snap.cameraBearingDeg)
+                    .tilt(targetTilt)
+                    .build()
+                val update = CameraUpdateFactory.newCameraPosition(nextCamera)
+                if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
+            }
+            is MapCameraCommand.FlyTo -> {
+                val targetCoord = command.coordinate
+                val nextCamera = CameraPosition.Builder(active.cameraPosition)
+                    .target(LatLng(targetCoord.latDeg, targetCoord.lonDeg))
+                    .zoom(maxOf(active.cameraPosition.zoom, LiveMapHost.FLY_TO_ZOOM))
+                    .tilt(0.0)
+                    .build()
+                val update = CameraUpdateFactory.newCameraPosition(nextCamera)
+                if (cameraSnapshot.animateCamera) active.animateCamera(update, 480) else active.moveCamera(update)
+            }
         }
-        val target = LiveMapCameraPolicy.resolveRecenterTarget(
-            hasLocationPermission = hasLocationPermission,
-            lastKnownUserLocation = userLocation,
-            installedPackBBox = host.resolvePackBBox(downloadState),
-        )
-        val snap = cameraSnapshot
-        val targetZoom = when (cameraCycleStage) {
-            MapCameraCycleStage.OVERVIEW_2D -> LiveMapHost.OVERVIEW_2D_ZOOM
-            MapCameraCycleStage.COURSE_3D_50 -> maxOf(active.cameraPosition.zoom, 15.2)
-            MapCameraCycleStage.CENTER_2D -> maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
-        }
-        val targetTilt = when {
-            cameraCycleStage == MapCameraCycleStage.COURSE_3D_50 ->
-                if (snap.animateCamera) LiveMapHost.COURSE_3D_PITCH_DEG else 0.0
-            else -> snap.cameraPitchDeg
-        }.coerceIn(0.0, Cartography35Assets.MAX_3D_CAMERA_PITCH_DEG)
-        val nextCamera = CameraPosition.Builder(active.cameraPosition)
-            .target(LatLng(target.latDeg, target.lonDeg))
-            .zoom(targetZoom)
-            .bearing(if (cameraCycleStage == MapCameraCycleStage.OVERVIEW_2D) 0.0 else snap.cameraBearingDeg)
-            .tilt(targetTilt)
-            .build()
-        val update = CameraUpdateFactory.newCameraPosition(nextCamera)
-        if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
-    }
-
-    LaunchedEffect(map, style, flyToTarget) {
-        val targetCoord = flyToTarget?.second ?: return@LaunchedEffect
-        val active = map ?: return@LaunchedEffect
-        if (style == null) return@LaunchedEffect
-        val nextCamera = CameraPosition.Builder(active.cameraPosition)
-            .target(LatLng(targetCoord.latDeg, targetCoord.lonDeg))
-            .zoom(maxOf(active.cameraPosition.zoom, LiveMapHost.FLY_TO_ZOOM))
-            .tilt(0.0)
-            .build()
-        val update = CameraUpdateFactory.newCameraPosition(nextCamera)
-        if (cameraSnapshot.animateCamera) active.animateCamera(update, 480) else active.moveCamera(update)
+        host.acknowledgeCameraCommand(command)
     }
 
     LaunchedEffect(map, style, backdrop, cameraSnapshot, lastLiveCoordinate) {
+        if (cameraCommand != null || host.pendingCameraCommand.value != null) return@LaunchedEffect
         if (host.debugCameraOverride != null) return@LaunchedEffect
         if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
         val active = map ?: return@LaunchedEffect
@@ -2214,9 +2443,7 @@ internal fun TraVerseLiveMapLibreHost(
             val regionName = latestRegionName
             dragDebounceJob = tapScope.launch {
                 if (!immediate) delay(LiveMapCameraPolicy.WAYPOINT_DRAG_DEBOUNCE_MS)
-                withContext(Dispatchers.IO) {
-                    runCatching { graph.ensureRoutingOpenForPack() }
-                }
+                // RegionPackRouting mounts from all waypoints under its compute lock.
                 graph.atlasMapViewModel.onIntent(
                     AtlasMapIntent.MoveExactWaypoint(
                         id = pinId,
@@ -2358,7 +2585,7 @@ internal fun TraVerseLiveMapLibreHost(
             graph.foregroundRouting.whileInUse {
                 if (host.preview && previewLine == null) {
                     previewLine = withContext(Dispatchers.IO) {
-                        graph.routingAdapter.computeRoute(moscowQuestWaypoints)?.let {
+                        graph.regionPackRouting.computeRoute(moscowQuestWaypoints)?.let {
                             LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
                         }
                     }

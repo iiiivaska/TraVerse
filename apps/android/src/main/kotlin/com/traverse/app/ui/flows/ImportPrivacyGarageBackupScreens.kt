@@ -1960,15 +1960,10 @@ fun SettingsHubScreen(
                 },
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    val offlineSubtitle = if (atlas.activePackSizeMb > 0) {
-                        "${atlas.activePackName} · ${atlas.activePackSizeMb} МБ"
-                    } else {
-                        "Скачать карту города"
-                    }
                     SettingsListNavigationRow(
                         icon = TvIcon.DownloadOffline,
                         title = "Офлайн-карты",
-                        subtitle = offlineSubtitle,
+                        subtitle = atlas.offlineSettingsSummaryRu,
                         onClick = onOpenOfflinePacks,
                     )
                     HorizontalDivider(

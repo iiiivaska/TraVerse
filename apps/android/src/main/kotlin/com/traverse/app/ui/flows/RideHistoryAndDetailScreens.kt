@@ -76,17 +76,18 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.di.TraVerseWorldMapLibreBootstrap
 import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
-import com.traverse.app.ui.components.OSM_ATTRIBUTION
 import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseElevationChart
+import com.traverse.app.ui.components.TraVerseOsmAttributionBadge
 import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.hairlineBorder
-import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.AndroidShareExportGateway
 import com.traverse.app.ui.model.TerritoryDashboardProjection
@@ -2138,16 +2139,12 @@ private fun RideDetailTrackMapHero(
             }
         }
 
-        if (host == null) {
-            Text(
-                text = OSM_ATTRIBUTION,
-                style = theme.typography.bodyCaption.textStyle,
-                color = theme.colors.inkTertiary,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(theme.metrics.spacingSm),
-            )
-        }
+        TraVerseOsmAttributionBadge(
+            interactive = true,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(theme.metrics.spacingSm),
+        )
     }
 }
 
@@ -2182,26 +2179,22 @@ internal fun RideDetailLiveMapLibreView(
     unlockedHexIds: Set<HexId> = emptySet(),
     maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
     allowSegmentFallback: Boolean = true,
+    bottomOverlayHeightPx: Int = 0,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val theme = LocalTvTheme.current
     val density = LocalDensity.current
+    remember(context) {
+        TraVerseWorldMapLibreBootstrap.install(context)
+        true
+    }
+    val worldSnapshot by host.graph.worldMountedPacks.collectAsStateWithLifecycle()
     val boundsPaddingPx = remember(density, theme.metrics.spacing3xl) {
         with(density) { theme.metrics.spacing3xl.roundToPx() }
     }
     val topOverlayPaddingPx = remember(density, theme.metrics.spacing3xl, theme.metrics.touchMin) {
         with(density) { (theme.metrics.spacing3xl + theme.metrics.touchMin).roundToPx() }
-    }
-    val downloadState by host.downloadState.collectAsStateWithLifecycle()
-    val installedPackDir = remember(host, downloadState) {
-        host.resolveInstalledPackDir(downloadState)
-    }
-    val regionalTiles = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
-    }
-    val packBBox = remember(host, downloadState, regionalTiles) {
-        if (regionalTiles != null) host.resolvePackBBox(downloadState) else null
     }
     var overviewTilesFile by remember(context) {
         mutableStateOf(
@@ -2281,16 +2274,16 @@ internal fun RideDetailLiveMapLibreView(
         RideDetailTrackGeoJsonBuilder.computeBounds(displaySegments)
     }
 
-    LaunchedEffect(map, theme, regionalTiles, overviewTilesFile, packBBox) {
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation) {
         val active = map ?: return@LaunchedEffect
         style = null
         active.uiSettings.isLogoEnabled = false
-        active.uiSettings.isAttributionEnabled = true
+        active.uiSettings.isAttributionEnabled = false
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(host.graph.nativeFogPrepBridge, theme)
-        val styleJson = offlineStyle(
+        val styleJson = offlineWorldStyle(
             overviewTiles = overviewTilesFile,
-            regionalTiles = regionalTiles,
-            regionalPackBBox = packBBox,
+            worldTileGeneration = worldSnapshot.generation,
+            installedPackBBoxes = worldSnapshot.bboxes,
             theme = theme,
             relief = false,
         )
@@ -2519,7 +2512,8 @@ internal fun RideDetailLiveMapLibreView(
             ?.setGeoJson(scrubGeoJson)
     }
 
-    LaunchedEffect(map, style, trackBounds, boundsPaddingPx, topOverlayPaddingPx) {
+    val bottomPaddingPx = maxOf(boundsPaddingPx, bottomOverlayHeightPx)
+    LaunchedEffect(map, style, trackBounds, boundsPaddingPx, topOverlayPaddingPx, bottomPaddingPx) {
         val active = map ?: return@LaunchedEffect
         if (style == null || trackBounds == null) return@LaunchedEffect
         if (trackBounds.isDegenerate) {
@@ -2542,7 +2536,7 @@ internal fun RideDetailLiveMapLibreView(
                     boundsPaddingPx,
                     topOverlayPaddingPx,
                     boundsPaddingPx,
-                    boundsPaddingPx,
+                    bottomPaddingPx,
                 ),
             )
         }

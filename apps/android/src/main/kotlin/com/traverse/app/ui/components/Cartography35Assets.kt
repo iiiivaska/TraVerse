@@ -11,6 +11,9 @@ import com.traverse.adapters.nativebridge.RegionPackDemProvider
 import com.traverse.adapters.nativebridge.TvFogCloudPreset
 import com.traverse.adapters.nativebridge.TvFogDemPalette
 import com.traverse.adapters.nativebridge.TvFogStatus
+import com.traverse.app.di.MountedWorldPack
+import com.traverse.app.di.RegionPackCatalogBBox
+import com.traverse.app.di.WorldTileRouterCoordinator
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.designsystem.generated.TvVisualPreset
@@ -95,6 +98,9 @@ internal object Cartography35Assets {
 
     const val SOURCE_DEM_HILLSHADE_ID: String = "dem-hillshade"
     const val LAYER_DEM_HILLSHADE_ID: String = "dem-hillshade-raster"
+    const val SOURCE_DEM_HILLSHADE_SECONDARY_ID: String = "dem-hillshade-2"
+    const val LAYER_DEM_HILLSHADE_SECONDARY_ID: String = "dem-hillshade-raster-2"
+    const val MAX_ACTIVE_DEM_SLOTS: Int = 2
     const val SOURCE_DEM_TERRACES_ID: String = "dem-terraces"
     const val LAYER_DEM_TERRACES_ID: String = "dem-terraces-3d"
     const val SOURCE_DEM_CONTOURS_ID: String = "dem-contours"
@@ -182,6 +188,85 @@ internal object Cartography35Assets {
     private val patternCache = ConcurrentHashMap<String, Cartography35PatternSet>()
     private val patternMutexes = ConcurrentHashMap<String, Mutex>()
     private val demPackMutexes = ConcurrentHashMap<String, Mutex>()
+    private val demMemoryCacheLock = Any()
+    private val demMemoryCache = object : LinkedHashMap<String, DemReliefV2PackAssets>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DemReliefV2PackAssets>?): Boolean =
+            size > MAX_ACTIVE_DEM_SLOTS
+    }
+
+    internal fun selectViewportDemPacks(
+        mountedPacks: List<MountedWorldPack>,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        maxSlots: Int = MAX_ACTIVE_DEM_SLOTS,
+    ): List<MountedWorldPack> {
+        if (!zoom.isFinite() || zoom < DEM_HILLSHADE_MIN_ZOOM || mountedPacks.isEmpty() || maxSlots <= 0) {
+            return emptyList()
+        }
+        if (!minLat.isFinite() || !maxLat.isFinite() || !minLon.isFinite() || !maxLon.isFinite()) {
+            return emptyList()
+        }
+        val vpMinLat = minOf(minLat, maxLat)
+        val vpMaxLat = maxOf(minLat, maxLat)
+        val vpMinLon = minOf(minLon, maxLon)
+        val vpMaxLon = maxOf(minLon, maxLon)
+        val viewportBox = RegionPackCatalogBBox(
+            minLon = vpMinLon,
+            minLat = vpMinLat,
+            maxLon = if (vpMaxLon > vpMinLon) vpMaxLon else vpMinLon + 1e-4,
+            maxLat = if (vpMaxLat > vpMinLat) vpMaxLat else vpMinLat + 1e-4,
+        )
+        val intersecting = mountedPacks.filter { pack ->
+            WorldTileRouterCoordinator.bboxesIntersect(pack.bbox, viewportBox)
+        }
+        if (intersecting.isEmpty()) return emptyList()
+        // Suppress child city pack when its enclosing oblast pack is also installed & visible to prevent double hillshade stacking.
+        val nonNested = intersecting.filter { candidate ->
+            intersecting.none { parent ->
+                parent.packId != candidate.packId &&
+                    parent.bbox.areaDegreesSq > candidate.bbox.areaDegreesSq &&
+                    WorldTileRouterCoordinator.bboxContains(parent.bbox, candidate.bbox)
+            }
+        }.ifEmpty { intersecting }
+
+        val centerLat = (vpMinLat + vpMaxLat) * 0.5
+        val centerLon = (vpMinLon + vpMaxLon) * 0.5
+        return nonNested
+            .sortedWith(
+                compareBy<MountedWorldPack> { pack ->
+                    val clampedLat = centerLat.coerceIn(pack.bbox.minLat, pack.bbox.maxLat)
+                    val clampedLon = centerLon.coerceIn(pack.bbox.minLon, pack.bbox.maxLon)
+                    val dLat = centerLat - clampedLat
+                    val dLon = centerLon - clampedLon
+                    dLat * dLat + dLon * dLon
+                }
+                    .thenBy { it.bbox.areaDegreesSq }
+                    .thenBy { it.packId },
+            )
+            .take(maxSlots)
+    }
+
+    internal fun mergeDemContourFeatureCollections(geoJsons: List<String>): String {
+        val nonEmptyBodies = ArrayList<String>(geoJsons.size)
+        for (raw in geoJsons) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            val featuresKeyIdx = trimmed.indexOf("\"features\"")
+            if (featuresKeyIdx < 0) continue
+            val openBracket = trimmed.indexOf('[', featuresKeyIdx)
+            val closeBracket = trimmed.lastIndexOf(']')
+            if (openBracket < 0 || closeBracket <= openBracket) continue
+            val inner = trimmed.substring(openBracket + 1, closeBracket).trim()
+            if (inner.isNotEmpty()) {
+                nonEmptyBodies += inner
+            }
+        }
+        if (nonEmptyBodies.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
+        return """{"type":"FeatureCollection","features":[${nonEmptyBodies.joinToString(",")}]}"""
+    }
 
     fun resolveCloudTuning(theme: TvTheme): NativeCloudTuning {
         val m = theme.mapFog
@@ -822,12 +907,20 @@ internal object Cartography35Assets {
         val presetKey = resolvePresetCacheKey(theme)
         val hexSize = hexIndexFile.length()
         val hexMtime = hexIndexFile.lastModified()
+        val memKey = "${packDir.absolutePath}|$presetKey|$hexSize|$hexMtime"
+        synchronized(demMemoryCacheLock) {
+            demMemoryCache[memKey]?.takeIf { !it.hillshadeBitmap.isRecycled }
+        }?.let { return it }
+
         val pngFile = File(packDir, "dem_relief_${DEM_CACHE_VERSION}_$presetKey.png")
         val contoursFile = File(packDir, "dem_contours_$DEM_CACHE_VERSION.geojson")
         val metaFile = File(packDir, "dem_bounds_$DEM_CACHE_VERSION.meta")
 
-        readCachedDemReliefV3(pngFile, contoursFile, metaFile, hexSize, hexMtime)?.let {
-            return it
+        readCachedDemReliefV3(pngFile, contoursFile, metaFile, hexSize, hexMtime)?.let { cached ->
+            synchronized(demMemoryCacheLock) {
+                demMemoryCache[memKey] = cached
+            }
+            return cached
         }
 
         val samples = demProvider?.extractDemSamplesForPack(packId)
@@ -891,7 +984,11 @@ internal object Cartography35Assets {
             maxLat = built.maxLat,
             minLon = built.minLon,
             maxLon = built.maxLon,
-        )
+        ).also { created ->
+            synchronized(demMemoryCacheLock) {
+                demMemoryCache[memKey] = created
+            }
+        }
     }
 
     suspend fun applyDemReliefToStyleWithCrossfade(
@@ -900,11 +997,27 @@ internal object Cartography35Assets {
         showRelief: Boolean,
         theme: TvTheme,
     ) {
+        applyMultiPackDemReliefToStyleWithCrossfade(
+            style = style,
+            assetsList = listOfNotNull(assets),
+            showRelief = showRelief,
+            theme = theme,
+        )
+    }
+
+    suspend fun applyMultiPackDemReliefToStyleWithCrossfade(
+        style: Style,
+        assetsList: List<DemReliefV2PackAssets>,
+        showRelief: Boolean,
+        theme: TvTheme,
+    ) {
         val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
-        val active = showRelief && !isSunlightHud && assets != null && !assets.hillshadeBitmap.isRecycled
+        val validAssets = assetsList.filter { !it.hillshadeBitmap.isRecycled }.take(MAX_ACTIVE_DEM_SLOTS)
+        val active = showRelief && !isSunlightHud && validAssets.isNotEmpty()
         if (!active) {
             val hasVisibleDem = !isSunlightHud && (
                 style.getLayer(LAYER_DEM_HILLSHADE_ID) != null ||
+                    style.getLayer(LAYER_DEM_HILLSHADE_SECONDARY_ID) != null ||
                     style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) != null
                 )
             if (hasVisibleDem) {
@@ -912,18 +1025,18 @@ internal object Cartography35Assets {
                 // Cancellation-safe: a rapid OFF -> ON toggle cancels this LaunchedEffect before removing layers.
                 delay(DEM_CROSSFADE_MS)
             }
-            applyDemReliefToStyle(
+            applyMultiPackDemReliefToStyle(
                 style = style,
-                assets = null,
+                assetsList = emptyList(),
                 showRelief = false,
                 theme = theme,
             )
             return
         }
 
-        applyDemReliefToStyle(
+        applyMultiPackDemReliefToStyle(
             style = style,
-            assets = assets,
+            assetsList = validAssets,
             showRelief = true,
             theme = theme,
         )
@@ -932,6 +1045,10 @@ internal object Cartography35Assets {
     internal fun fadeOutDemReliefOpacity(style: Style) {
         val transition = TransitionOptions(DEM_CROSSFADE_MS, 0L)
         (style.getLayer(LAYER_DEM_HILLSHADE_ID) as? RasterLayer)?.apply {
+            setRasterOpacityTransition(transition)
+            setProperties(PropertyFactory.rasterOpacity(0f))
+        }
+        (style.getLayer(LAYER_DEM_HILLSHADE_SECONDARY_ID) as? RasterLayer)?.apply {
             setRasterOpacityTransition(transition)
             setProperties(PropertyFactory.rasterOpacity(0f))
         }
@@ -951,46 +1068,72 @@ internal object Cartography35Assets {
         showRelief: Boolean,
         theme: TvTheme,
     ) {
+        applyMultiPackDemReliefToStyle(
+            style = style,
+            assetsList = listOfNotNull(assets),
+            showRelief = showRelief,
+            theme = theme,
+        )
+    }
+
+    fun applyMultiPackDemReliefToStyle(
+        style: Style,
+        assetsList: List<DemReliefV2PackAssets>,
+        showRelief: Boolean,
+        theme: TvTheme,
+    ) {
         val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
-        val active = showRelief && !isSunlightHud && assets != null && !assets.hillshadeBitmap.isRecycled
+        val validAssets = assetsList.filter { !it.hillshadeBitmap.isRecycled }.take(MAX_ACTIVE_DEM_SLOTS)
+        val active = showRelief && !isSunlightHud && validAssets.isNotEmpty()
         val visProp = PropertyFactory.visibility(if (active) Property.VISIBLE else Property.NONE)
+        val slotSpecs = listOf(
+            SOURCE_DEM_HILLSHADE_ID to LAYER_DEM_HILLSHADE_ID,
+            SOURCE_DEM_HILLSHADE_SECONDARY_ID to LAYER_DEM_HILLSHADE_SECONDARY_ID,
+        )
+        for ((srcId, layerId) in slotSpecs) {
+            runCatching { style.removeLayer(layerId) }
+            runCatching { style.removeSource(srcId) }
+        }
         if (!active) {
-            runCatching { style.removeLayer(LAYER_DEM_HILLSHADE_ID) }
-            runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
             style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(EMPTY_FEATURE_COLLECTION_JSON)
             style.getLayer(LAYER_DEM_CONTOURS_LINE_ID)?.setProperties(visProp)
             style.getLayer(LAYER_DEM_CONTOURS_LABEL_ID)?.setProperties(visProp)
             return
         }
 
-        val data = assets!!
-        val quad = LatLngQuad(
-            LatLng(data.maxLat, data.minLon),
-            LatLng(data.maxLat, data.maxLon),
-            LatLng(data.minLat, data.maxLon),
-            LatLng(data.minLat, data.minLon),
-        )
         val transition = TransitionOptions(DEM_CROSSFADE_MS, 0L)
-        runCatching { style.removeLayer(LAYER_DEM_HILLSHADE_ID) }
-        runCatching { style.removeSource(SOURCE_DEM_HILLSHADE_ID) }
-        runCatching {
-            style.addSource(ImageSource(SOURCE_DEM_HILLSHADE_ID, quad, data.hillshadeBitmap))
-            val rasterLayer = RasterLayer(LAYER_DEM_HILLSHADE_ID, SOURCE_DEM_HILLSHADE_ID).withProperties(
-                PropertyFactory.rasterOpacity(DEM_RASTER_OPACITY),
-                PropertyFactory.rasterFadeDuration(DEM_CROSSFADE_MS.toFloat()),
-                PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
+        validAssets.forEachIndexed { idx, data ->
+            val (srcId, layerId) = slotSpecs[idx]
+            val quad = LatLngQuad(
+                LatLng(data.maxLat, data.minLon),
+                LatLng(data.maxLat, data.maxLon),
+                LatLng(data.minLat, data.maxLon),
+                LatLng(data.minLat, data.minLon),
             )
-            rasterLayer.minZoom = DEM_HILLSHADE_MIN_ZOOM
-            rasterLayer.setRasterOpacityTransition(transition)
-            when {
-                style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) != null ->
-                    style.addLayerBelow(rasterLayer, LAYER_DEM_CONTOURS_LINE_ID)
-                style.getLayer("waterways") != null ->
-                    style.addLayerBelow(rasterLayer, "waterways")
-                else -> style.addLayer(rasterLayer)
+            runCatching {
+                style.addSource(ImageSource(srcId, quad, data.hillshadeBitmap))
+                val rasterLayer = RasterLayer(layerId, srcId).withProperties(
+                    PropertyFactory.rasterOpacity(DEM_RASTER_OPACITY),
+                    PropertyFactory.rasterFadeDuration(DEM_CROSSFADE_MS.toFloat()),
+                    PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
+                )
+                rasterLayer.minZoom = DEM_HILLSHADE_MIN_ZOOM
+                rasterLayer.setRasterOpacityTransition(transition)
+                when {
+                    style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) != null ->
+                        style.addLayerBelow(rasterLayer, LAYER_DEM_CONTOURS_LINE_ID)
+                    style.getLayer("waterways") != null ->
+                        style.addLayerBelow(rasterLayer, "waterways")
+                    else -> style.addLayer(rasterLayer)
+                }
             }
         }
-        style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(data.contoursGeoJson)
+        val mergedContours = if (validAssets.size == 1) {
+            validAssets[0].contoursGeoJson
+        } else {
+            mergeDemContourFeatureCollections(validAssets.map { it.contoursGeoJson })
+        }
+        style.getSourceAs<GeoJsonSource>(SOURCE_DEM_CONTOURS_ID)?.setGeoJson(mergedContours)
         val contourOpExpr = buildDemContourOpacityExpressionJson(theme)
         (style.getLayer(LAYER_DEM_CONTOURS_LINE_ID) as? LineLayer)?.apply {
             setLineOpacityTransition(transition)

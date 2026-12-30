@@ -6,13 +6,18 @@ import com.traverse.adapters.nativebridge.NativeRoutingBridge
 import com.traverse.app.di.AndroidLocalPreferences
 import com.traverse.app.di.AndroidRegionPackDownloadAdapter
 import com.traverse.app.di.RegionPackManifestParser
+import com.traverse.app.di.RegionPackDownloadUiState
+import com.traverse.domain.quest.RegionBBox
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.di.TraVerseNativeBridges
 import com.traverse.app.di.TraVerseStoragePaths
 import com.traverse.app.ui.components.LiveMapHost
+import com.traverse.app.ui.components.MapCameraCommand
 import com.traverse.app.ui.components.MapCameraCycleStage
 import com.traverse.app.ui.components.buildLiveSessionTrackFeatureCollection
 import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.offlineWorldStyle
+import com.traverse.app.ui.io.AndroidTimeLapseMp4Exporter
 import com.traverse.app.ui.flows.RideSilhouetteBuilder
 import com.traverse.app.ui.flows.deduplicateGazetteerResults
 import com.traverse.app.ui.io.AndroidLocationSignalSample
@@ -51,10 +56,16 @@ import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.seconds
 import java.util.concurrent.CopyOnWriteArrayList
 import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.presentation.summary.PostRideSummaryUiState
@@ -678,6 +689,7 @@ class AndroidFieldNavigatorV21Test {
     }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun bufferedHudLifecycleChannelDeletesWalImmediatelyAndDeliversRideFinalizedAndEmptyRideDiscardedAfterZeroSubscriberGap() {
         val tempRoot = Files.createTempDirectory("traverse-v21-buffered-lifecycle").toFile()
         try {
@@ -696,35 +708,47 @@ class AndroidFieldNavigatorV21Test {
             )
             val nowBaseMs = 1_770_000_000_000L
             var fakeNowMs = nowBaseMs
-            val graph = TraVerseAppGraph.create(
-                riderId = UuidV7.generate(nowBaseMs),
-                storageHandle = storageHandle,
-                nativeBridges = TraVerseNativeBridges(
-                    recording = jni.recording,
-                    routing = NoOpRoutingBridge,
-                    fogPrep = NoOpFogPrepBridge,
-                ),
-                localPreferences = AndroidLocalPreferences.inMemory(),
-                clock = Clock { fakeNowMs },
-            )
-            try {
-                runBlocking {
-                    // Case 1: RideFinalized emitted with ZERO active UI collectors (simulating Activity recreation during finishRide()).
-                    graph.activeRideHudViewModel.onIntent(
-                        ActiveRideHudIntent.StartRide(
-                            riderId = graph.riderId,
-                            title = "Заезд без активного UI",
-                        ),
-                    )
-                    withTimeout(3_000L) {
-                        while (graph.activeRideHudViewModel.uiState.value.phase != RideRecordingPhase.RECORDING) {
-                            delay(10L)
-                        }
+            runTest(timeout = 3.seconds) {
+                val graph = TraVerseAppGraph.create(
+                    riderId = UuidV7.generate(nowBaseMs),
+                    storageHandle = storageHandle,
+                    nativeBridges = TraVerseNativeBridges(
+                        recording = jni.recording,
+                        routing = NoOpRoutingBridge,
+                        fogPrep = NoOpFogPrepBridge,
+                    ),
+                    localPreferences = AndroidLocalPreferences.inMemory(),
+                    clock = Clock { fakeNowMs },
+                    parentScope = this,
+                    ownsScope = false,
+                )
+                try {
+                    val hud = graph.activeRideHudViewModel
+                    suspend fun startRide(title: String): UuidV7 {
+                        hud.onIntent(ActiveRideHudIntent.StartRide(riderId = graph.riderId, title = title))
+                        hud.uiState.first { it.phase == RideRecordingPhase.RECORDING }
+                        // RECORDING is published before StartRide releases its transition gate.
+                        runCurrent()
+                        assertEquals(RideRecordingPhase.RECORDING, hud.uiState.value.phase)
+                        return assertNotNull(hud.uiState.value.activeRideId)
                     }
-                    val finalizedRideId = assertNotNull(graph.activeRideHudViewModel.uiState.value.activeRideId)
+
+                    suspend fun collectBufferedEffects(): List<ActiveRideHudEffect> {
+                        val effects = mutableListOf<ActiveRideHudEffect>()
+                        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+                            graph.activeRideHudEffects.collect { effects.add(it) }
+                        }
+                        try {
+                            runCurrent()
+                        } finally {
+                            collector.cancelAndJoin()
+                        }
+                        return effects
+                    }
+
+                    val finalizedRideId = startRide("Заезд без активного UI")
                     val finalizedWal = AndroidWalCrashRecovery.walFileFor(paths.walDirectory, finalizedRideId)
                     assertTrue(finalizedWal.isFile, "WAL file must exist while recording")
-
                     val rideFixes = listOf(
                         Triple(55.7330, 37.6020, 2_000L),
                         Triple(55.7332, 37.6023, 7_000L),
@@ -732,7 +756,7 @@ class AndroidFieldNavigatorV21Test {
                     )
                     rideFixes.forEachIndexed { idx, (lat, lon, offsetMs) ->
                         fakeNowMs = nowBaseMs + offsetMs
-                        graph.activeRideHudViewModel.onIntent(
+                        hud.onIntent(
                             ActiveRideHudIntent.RecordFix(
                                 point = TrackPoint(
                                     latDeg = lat,
@@ -744,82 +768,46 @@ class AndroidFieldNavigatorV21Test {
                                 discoveredHexId = HexId(0x8a1f1d480000010L + idx),
                             ),
                         )
-                    }
-                    withTimeout(3_000L) {
-                        while (graph.activeRideHudViewModel.uiState.value.confirmedFixCount < rideFixes.size) {
-                            delay(10L)
-                        }
+                        runCurrent()
+                        assertEquals(idx + 1, hud.uiState.value.confirmedFixCount)
                     }
 
-                    // Finalize while ZERO UI subscribers are attached to graph.activeRideHudEffects!
                     fakeNowMs = nowBaseMs + 20_000L
-                    graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
-                    withTimeout(3_000L) {
-                        while (finalizedWal.exists()) {
-                            delay(10L)
-                        }
-                    }
-                    assertFalse(finalizedWal.exists(), "ADR-003 §2.3: WAL must be deleted immediately in TraVerseAppGraph even with 0 UI subscribers")
-
-                    // Attach UI collector AFTER finishRide() completed -> must still receive buffered RideFinalized!
-                    val reattachedEffects = CopyOnWriteArrayList<ActiveRideHudEffect>()
-                    val collector1 = launch(start = CoroutineStart.UNDISPATCHED) {
-                        graph.activeRideHudEffects.collect { reattachedEffects.add(it) }
-                    }
-                    try {
-                        withTimeout(3_000L) {
-                            while (reattachedEffects.none { it is ActiveRideHudEffect.RideFinalized && it.ride.id == finalizedRideId }) {
-                                delay(10L)
-                            }
-                        }
-                    } finally {
-                        collector1.cancel()
-                    }
-                    assertTrue(reattachedEffects.any { it is ActiveRideHudEffect.RideFinalized && it.ride.id == finalizedRideId })
-
-                    // Case 2: EmptyRideDiscarded emitted while ZERO UI subscribers are attached (collector1 was cancelled).
-                    fakeNowMs = nowBaseMs + 30_000L
-                    graph.activeRideHudViewModel.onIntent(
-                        ActiveRideHudIntent.StartRide(
-                            riderId = graph.riderId,
-                            title = "Пустой заезд без UI",
-                        ),
+                    hud.onIntent(ActiveRideHudIntent.FinishRide)
+                    hud.uiState.first { it.phase == RideRecordingPhase.SUMMARY || it.phase == RideRecordingPhase.PAUSED }
+                    runCurrent()
+                    assertFalse(finalizedWal.exists(), "Finalized WAL must be removed before UI reattaches")
+                    assertEquals(RideRecordingPhase.SUMMARY, hud.uiState.value.phase)
+                    val completed = assertNotNull(hud.uiState.value.completedRide)
+                    assertEquals(finalizedRideId, completed.id)
+                    assertNotNull(graph.storage.getRideById(finalizedRideId))
+                    val first = collectBufferedEffects()
+                    val expectedFirst = listOf(
+                        ActiveRideHudEffect.RideStarted(finalizedRideId),
+                        ActiveRideHudEffect.RideFinalized(completed),
                     )
-                    withTimeout(3_000L) {
-                        while (graph.activeRideHudViewModel.uiState.value.phase != RideRecordingPhase.RECORDING) {
-                            delay(10L)
-                        }
-                    }
-                    val emptyRideId = assertNotNull(graph.activeRideHudViewModel.uiState.value.activeRideId)
+                    assertEquals(expectedFirst, first)
+
+                    fakeNowMs = nowBaseMs + 30_000L
+                    val emptyRideId = startRide("Пустой заезд без UI")
                     val emptyWal = AndroidWalCrashRecovery.walFileFor(paths.walDirectory, emptyRideId)
                     assertTrue(emptyWal.isFile, "WAL file must exist for started empty ride")
-
                     fakeNowMs = nowBaseMs + 35_000L
-                    graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
-                    withTimeout(3_000L) {
-                        while (emptyWal.exists()) {
-                            delay(10L)
-                        }
-                    }
-                    assertFalse(emptyWal.exists(), "ADR-003 §2.3: Empty ride WAL must be deleted immediately even with 0 UI subscribers")
-
-                    val reattachedEffects2 = CopyOnWriteArrayList<ActiveRideHudEffect>()
-                    val collector2 = launch(start = CoroutineStart.UNDISPATCHED) {
-                        graph.activeRideHudEffects.collect { reattachedEffects2.add(it) }
-                    }
-                    try {
-                        withTimeout(3_000L) {
-                            while (reattachedEffects2.none { it is ActiveRideHudEffect.EmptyRideDiscarded && it.rideId == emptyRideId }) {
-                                delay(10L)
-                            }
-                        }
-                    } finally {
-                        collector2.cancel()
-                    }
-                    assertTrue(reattachedEffects2.any { it is ActiveRideHudEffect.EmptyRideDiscarded && it.rideId == emptyRideId })
+                    hud.onIntent(ActiveRideHudIntent.FinishRide)
+                    hud.uiState.first { it.phase == RideRecordingPhase.IDLE || it.phase == RideRecordingPhase.PAUSED }
+                    runCurrent()
+                    assertFalse(emptyWal.exists(), "Empty ride WAL must be removed before UI reattaches")
+                    assertEquals(RideRecordingPhase.IDLE, hud.uiState.value.phase)
+                    assertNull(graph.storage.getRideById(emptyRideId))
+                    assertEquals(
+                        listOf(ActiveRideHudEffect.RideStarted(emptyRideId), ActiveRideHudEffect.EmptyRideDiscarded(emptyRideId)),
+                        collectBufferedEffects(),
+                    )
+                    assertEquals(expectedFirst, first)
+                    assertTrue(collectBufferedEffects().isEmpty())
+                } finally {
+                    graph.close()
                 }
-            } finally {
-                graph.close()
             }
         } finally {
             tempRoot.deleteRecursively()
@@ -827,7 +815,64 @@ class AndroidFieldNavigatorV21Test {
     }
 
     @Test
-    fun requestFlyToSwitchesToFreePanPreservingBearingAndIgnoresSubsequentLocationSignals() {
+    fun rejectedBasemapCannotReturnThroughInstalledStateOrPreferences() = withMapHost { host ->
+        val packDir = host.graph.regionPackDirectory.apply { mkdirs() }
+        val installed = RegionPackDownloadUiState.Installed(packDir, null)
+        val artifact = File(packDir, "basemap.pmtiles")
+        val overview = File(packDir.parentFile, "overview.pmtiles")
+        fun verifyOverviewOnly() {
+            assertNull(host.resolveInstalledPackDir(installed))
+            assertNull(host.resolveInstalledPackDir(RegionPackDownloadUiState.Idle))
+            val snapshot = host.graph.worldTileRouterCoordinator.refreshFromDisk()
+            assertTrue(snapshot.mountedPacks.isEmpty())
+            val styles = listOf(
+                offlineWorldStyle(overview, snapshot.generation, snapshot.bboxes, TvTheme.Alabaster, false),
+                AndroidTimeLapseMp4Exporter.buildCleanBaseMapStyleJson(
+                    overview, TvTheme.Alabaster, snapshot.generation, snapshot.bboxes,
+                ),
+            )
+            for (style in styles) {
+                assertTrue(style.contains(overview.absolutePath))
+                assertFalse(style.contains("basemap.pmtiles"))
+                assertFalse(style.contains("world.traverse.local"))
+            }
+        }
+        artifact.createNewFile()
+        verifyOverviewOnly()
+        artifact.delete()
+        val outside = File(host.graph.regionPacksRoot.parentFile, "outside").apply { writeText("fixture") }
+        Files.createSymbolicLink(artifact.toPath(), outside.toPath())
+        verifyOverviewOnly()
+    }
+
+    @Test
+    fun newCameraRequestsReplaceOlderCommandsAcrossMapRecreation() = withMapHost { host ->
+        val minsk = GeoCoordinate(53.9, 27.56)
+        val moscow = RegionBBox(55.6, 55.9, 37.35, 37.85)
+        host.requestFlyTo(minsk)
+        val old = assertNotNull(host.pendingCameraCommand.value)
+        host.requestFlyToBounds(moscow)
+        host.acknowledgeCameraCommand(old)
+        val bounds = host.pendingCameraCommand.value as MapCameraCommand.FitBounds
+        assertEquals(moscow, bounds.bbox)
+        host.acknowledgeCameraCommand(bounds)
+        assertNull(host.pendingCameraCommand.value)
+
+        host.requestFlyToBounds(moscow)
+        host.requestFlyTo(minsk)
+        val search = host.pendingCameraCommand.value as MapCameraCommand.FlyTo
+        assertEquals(minsk, search.coordinate)
+        host.requestRecenter()
+        host.acknowledgeCameraCommand(search)
+        val recenter = host.pendingCameraCommand.value as MapCameraCommand.Recenter
+        host.requestRecenter()
+        host.acknowledgeCameraCommand(recenter)
+        assertTrue(host.pendingCameraCommand.value is MapCameraCommand.Recenter)
+        host.requestFlyToBounds(moscow)
+        assertTrue(host.pendingCameraCommand.value is MapCameraCommand.FitBounds)
+    }
+
+    private fun withMapHost(block: (LiveMapHost) -> Unit) {
         val tempRoot = Files.createTempDirectory("traverse-v21-flyto-freepan").toFile()
         try {
             val paths = TraVerseStoragePaths(
@@ -850,64 +895,67 @@ class AndroidFieldNavigatorV21Test {
                 ),
             )
             try {
-                val host = LiveMapHost(graph = graph, preview = false)
-
-                // 1. From FOLLOW_NORTH_UP -> requestFlyTo enters FREE_PAN and subsequent 1 Hz GPS fixes keep FREE_PAN.
-                assertEquals(MapCameraTrackingMode.FOLLOW_NORTH_UP, host.cameraSnapshot.value.mode)
-                val targetNorthUp = GeoCoordinate(55.7558, 37.6173)
-                host.requestFlyTo(targetNorthUp, nowMs = 1_000L)
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-                assertEquals(targetNorthUp, host.flyToTarget.value?.second)
-
-                host.onLocationSignal(
-                    signal = AndroidLocationSignalSample(
-                        coordinate = GeoCoordinate(55.7310, 37.6010),
-                        horizontalAccuracyMeters = 5.0,
-                        speedMps = 4.5,
-                        bearingDeg = 90.0,
-                        timestampMs = 2_000L,
-                    ),
-                )
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-
-                // 2. From FOLLOW_HEADING_UP -> requestFlyTo enters FREE_PAN preserving non-zero cameraBearingDeg, and subsequent GPS fixes keep FREE_PAN + bearing.
-                host.cycleTrackingMode(nowMs = 3_000L)
-                assertEquals(MapCameraTrackingMode.FOLLOW_HEADING_UP, host.cameraSnapshot.value.mode)
-                host.onLocationSignal(
-                    signal = AndroidLocationSignalSample(
-                        coordinate = GeoCoordinate(55.7320, 37.6020),
-                        horizontalAccuracyMeters = 5.0,
-                        speedMps = 6.0,
-                        bearingDeg = 135.0,
-                        timestampMs = 4_000L,
-                    ),
-                )
-                val bearingBeforeFlyTo = host.cameraSnapshot.value.cameraBearingDeg
-                assertTrue(bearingBeforeFlyTo != 0.0, "Expected non-zero heading bearing in FOLLOW_HEADING_UP")
-
-                val targetHeadingUp = GeoCoordinate(55.7290, 37.6010)
-                host.requestFlyTo(targetHeadingUp, nowMs = 5_000L)
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-                assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
-                assertEquals(targetHeadingUp, host.flyToTarget.value?.second)
-
-                host.onLocationSignal(
-                    signal = AndroidLocationSignalSample(
-                        coordinate = GeoCoordinate(55.7330, 37.6030),
-                        horizontalAccuracyMeters = 5.0,
-                        speedMps = 6.0,
-                        bearingDeg = 220.0,
-                        timestampMs = 6_000L,
-                    ),
-                )
-                assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
-                assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
+                block(LiveMapHost(graph = graph, preview = false))
             } finally {
                 graph.close()
             }
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun requestFlyToSwitchesToFreePanPreservingBearingAndIgnoresSubsequentLocationSignals() = withMapHost { host ->
+        // 1. From FOLLOW_NORTH_UP -> requestFlyTo enters FREE_PAN and subsequent 1 Hz GPS fixes keep FREE_PAN.
+        assertEquals(MapCameraTrackingMode.FOLLOW_NORTH_UP, host.cameraSnapshot.value.mode)
+        val targetNorthUp = GeoCoordinate(55.7558, 37.6173)
+        host.requestFlyTo(targetNorthUp, nowMs = 1_000L)
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+        assertEquals(targetNorthUp, (host.pendingCameraCommand.value as MapCameraCommand.FlyTo).coordinate)
+
+        host.onLocationSignal(
+            signal = AndroidLocationSignalSample(
+                coordinate = GeoCoordinate(55.7310, 37.6010),
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 4.5,
+                bearingDeg = 90.0,
+                timestampMs = 2_000L,
+            ),
+        )
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+
+        // 2. From FOLLOW_HEADING_UP -> requestFlyTo enters FREE_PAN preserving non-zero cameraBearingDeg, and subsequent GPS fixes keep FREE_PAN + bearing.
+        host.cycleTrackingMode(nowMs = 3_000L)
+        assertEquals(MapCameraTrackingMode.FOLLOW_HEADING_UP, host.cameraSnapshot.value.mode)
+        host.onLocationSignal(
+            signal = AndroidLocationSignalSample(
+                coordinate = GeoCoordinate(55.7320, 37.6020),
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 6.0,
+                bearingDeg = 135.0,
+                timestampMs = 4_000L,
+            ),
+        )
+        val bearingBeforeFlyTo = host.cameraSnapshot.value.cameraBearingDeg
+        assertTrue(bearingBeforeFlyTo != 0.0, "Expected non-zero heading bearing in FOLLOW_HEADING_UP")
+
+        val targetHeadingUp = GeoCoordinate(55.7290, 37.6010)
+        host.requestFlyTo(targetHeadingUp, nowMs = 5_000L)
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+        assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
+        assertEquals(targetHeadingUp, (host.pendingCameraCommand.value as MapCameraCommand.FlyTo).coordinate)
+
+        host.onLocationSignal(
+            signal = AndroidLocationSignalSample(
+                coordinate = GeoCoordinate(55.7330, 37.6030),
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 6.0,
+                bearingDeg = 220.0,
+                timestampMs = 6_000L,
+            ),
+        )
+        assertEquals(MapCameraTrackingMode.FREE_PAN, host.cameraSnapshot.value.mode)
+        assertEquals(bearingBeforeFlyTo, host.cameraSnapshot.value.cameraBearingDeg)
     }
 
     @Test

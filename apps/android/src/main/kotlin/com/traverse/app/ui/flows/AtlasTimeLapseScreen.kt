@@ -47,7 +47,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -71,6 +73,7 @@ import com.traverse.adapters.nativebridge.NativeFogViewport
 import com.traverse.app.R
 import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.di.RegionPackCatalogBBox
+import com.traverse.app.di.TraVerseWorldMapLibreBootstrap
 import com.traverse.app.ui.components.FogGeoJsonPayload
 import com.traverse.app.ui.components.FogUnionGeometry
 import com.traverse.app.ui.components.FogUnionGeometryCache
@@ -79,12 +82,12 @@ import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.NativeSharpHexFogSession
-import com.traverse.app.ui.components.OSM_ATTRIBUTION
 import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseFogStylePolicy
+import com.traverse.app.ui.components.TraVerseOsmAttributionBadge
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.components.Cartography35Assets
-import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.components.rememberAndroidReduceMotion
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.MilestonePostcardLayout
@@ -117,7 +120,6 @@ import com.traverse.presentation.timelapse.AtlasTimeLapseShareSnapshot
 import com.traverse.presentation.timelapse.AtlasTimeLapseUiState
 import com.traverse.presentation.timelapse.TimeLapsePeriodFilter
 import com.traverse.presentation.timelapse.TimeLapseVideoExportState
-import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.coroutines.resume
@@ -283,6 +285,8 @@ fun AtlasTimeLapseScreen(
     }
     val dockCorner = theme.metrics.radiusXl
     val controlSize = theme.metrics.touchMin + theme.metrics.spacingXs
+    val density = LocalDensity.current
+    var bottomDockHeightPx by remember { mutableIntStateOf(0) }
 
     Box(
         modifier = modifier
@@ -302,6 +306,17 @@ fun AtlasTimeLapseScreen(
                 totalHexCount = state.timeline?.totalHexCount ?: 0,
             )
         }
+
+        val attributionBottomPad = with(density) { bottomDockHeightPx.toDp() } + theme.metrics.spacingSm
+        TraVerseOsmAttributionBadge(
+            interactive = true,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(
+                    start = theme.metrics.spacingLg,
+                    bottom = attributionBottomPad,
+                ),
+        )
 
         // Top floating glass bar: Close button (left) + Counter pill (right)
         Row(
@@ -365,6 +380,7 @@ fun AtlasTimeLapseScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { bottomDockHeightPx = it.height }
                 .navigationBarsPadding()
                 .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
             shape = RoundedCornerShape(dockCorner),
@@ -909,16 +925,15 @@ private fun AtlasTimeLapseLiveMapView(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val theme = LocalTvTheme.current
+    remember(context) {
+        TraVerseWorldMapLibreBootstrap.install(context)
+        true
+    }
     val graph = host.graph
     val downloadState by host.downloadState.collectAsStateWithLifecycle()
-    val installedPackDir = remember(host, downloadState) {
-        host.resolveInstalledPackDir(downloadState)
-    }
-    val tilesFile = remember(installedPackDir) {
-        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
-    }
-    val packBBox = remember(host, downloadState, tilesFile) {
-        if (tilesFile != null) host.resolvePackBBox(downloadState) else null
+    val worldSnapshot by graph.worldMountedPacks.collectAsStateWithLifecycle()
+    val packBBox = remember(host, downloadState, worldSnapshot) {
+        if (worldSnapshot.mountedPacks.isNotEmpty()) host.resolvePackBBox(downloadState) else null
     }
     var overviewTilesFile by remember(context) {
         mutableStateOf(
@@ -1009,7 +1024,7 @@ private fun AtlasTimeLapseLiveMapView(
         }
     }
 
-    DisposableEffect(map, theme, tilesFile, packBBox) {
+    DisposableEffect(map, theme, packBBox) {
         val active = map
         val idleListener = MapLibreMap.OnCameraIdleListener {
             active?.let { emitTimeLapseViewportSnapshot(it) }
@@ -1023,36 +1038,35 @@ private fun AtlasTimeLapseLiveMapView(
         }
     }
 
-    LaunchedEffect(map, theme, tilesFile, overviewTilesFile, packBBox, reduceMotion) {
+    LaunchedEffect(map, theme, overviewTilesFile, worldSnapshot.generation, reduceMotion) {
         val active = map ?: return@LaunchedEffect
         style = null
         active.uiSettings.isLogoEnabled = false
-        active.uiSettings.isAttributionEnabled = true
-        active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
-        active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
+        active.uiSettings.isAttributionEnabled = false
         active.uiSettings.isCompassEnabled = false
 
         val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
             hasLocationPermission = false,
             lastKnownUserLocation = null,
-            installedPackBBox = packBBox,
+            installedPackBBox = worldSnapshot.bboxes.firstOrNull() ?: packBBox,
         )
+        val hasRegional = worldSnapshot.mountedPacks.isNotEmpty()
         if (active.cameraPosition.zoom < 1.0) {
             active.moveCamera(
                 CameraUpdateFactory.newCameraPosition(
                     CameraPosition.Builder()
                         .target(LatLng(defaultTarget.latDeg, defaultTarget.lonDeg))
-                        .zoom(if (tilesFile != null) 12.6 else 4.5)
+                        .zoom(if (hasRegional) 12.6 else 4.5)
                         .tilt(if (reduceMotion) 0.0 else 32.0)
                         .build(),
                 ),
             )
         }
         val patterns = Cartography35Assets.getOrBuildPatternSetAsync(graph.nativeFogPrepBridge, theme)
-        val styleJson = offlineStyle(
+        val styleJson = offlineWorldStyle(
             overviewTiles = overviewTilesFile,
-            regionalTiles = tilesFile,
-            regionalPackBBox = packBBox,
+            worldTileGeneration = worldSnapshot.generation,
+            installedPackBBoxes = worldSnapshot.bboxes,
             theme = theme,
             relief = false,
             initialPitchDeg = if (reduceMotion) 0.0 else 32.0,
@@ -1070,20 +1084,6 @@ private fun AtlasTimeLapseLiveMapView(
         }
         style = loaded
         emitTimeLapseViewportSnapshot(active)
-    }
-
-    LaunchedEffect(map, theme) {
-        val active = map ?: return@LaunchedEffect
-        val densityPx = context.resources.displayMetrics.density
-        val statusTopPx = ViewCompat.getRootWindowInsets(view)
-            ?.getInsets(WindowInsetsCompat.Type.statusBars())
-            ?.top
-            ?.takeIf { it > 0 }
-            ?: (42f * densityPx).toInt()
-        val sidePx = (14f * densityPx).toInt()
-        active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
-        active.uiSettings.setAttributionMargins(sidePx, statusTopPx + (64f * densityPx).toInt(), sidePx, 0)
-        active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
     }
 
     val nativeTimeLapseFogSession = remember(view) {
@@ -1224,14 +1224,5 @@ private fun AtlasTimeLapseFallbackCanvas(
                 style = Stroke(width = 4f, join = StrokeJoin.Miter),
             )
         }
-        Text(
-            text = OSM_ATTRIBUTION,
-            style = theme.typography.bodyCaption.textStyle,
-            color = theme.colors.inkTertiary,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(theme.metrics.spacingMd),
-        )
     }
 }

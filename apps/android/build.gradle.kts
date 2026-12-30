@@ -260,6 +260,7 @@ dependencies {
 
     implementation(libs.sqldelight.android.driver)
     implementation(libs.revenuecat.purchases)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 

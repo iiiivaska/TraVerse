@@ -43,9 +43,11 @@ import com.traverse.adapters.nativebridge.TvFogUnionStyle
 import com.traverse.adapters.nativebridge.TvRecStatus
 import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.di.RegionPackCatalogBBox
+import com.traverse.app.di.TraVerseWorldMapLibreBootstrap
+import com.traverse.app.di.WorldMountedPacksSnapshot
 import com.traverse.app.ui.components.Cartography35Assets
 import com.traverse.app.ui.components.SparseFogUnionBuilder
-import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.offlineWorldStyle
 import com.traverse.app.ui.flows.AtlasTimeLapseUiFormatter
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.designsystem.generated.TvTheme
@@ -308,7 +310,7 @@ class AndroidTimeLapseMp4Exporter(
     private val fogUnionBridge: NativeFogUnionBridge?,
     private val gazetteerIndex: GazetteerIndexPort? = null,
     private val activePackDirProvider: () -> File? = { null },
-    private val activePackBBoxProvider: () -> RegionPackCatalogBBox? = { null },
+    private val worldSnapshotProvider: () -> WorldMountedPacksSnapshot = { WorldMountedPacksSnapshot() },
     private val activeThemeProvider: () -> TvTheme = { TvTheme.Alabaster },
     private val snapshotProvider: (suspend (WebMercatorCameraFrame, TvTheme) -> Bitmap?)? = null,
 ) : TimeLapseVideoExporterPort {
@@ -598,18 +600,17 @@ class AndroidTimeLapseMp4Exporter(
         theme: TvTheme,
     ): Bitmap? {
         val ctx = context ?: return null
-        val packDir = activePackDirProvider()
-        val regionalTiles = packDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
+        TraVerseWorldMapLibreBootstrap.install(ctx)
+        val worldSnapshot = worldSnapshotProvider()
         val overviewTiles = OverviewBasemapExtractor.destinationFile(ctx.noBackupFilesDir)
             .takeIf { it.isFile && it.length() > 0L }
-        if (regionalTiles == null && overviewTiles == null) return null
+        if (worldSnapshot.mountedPacks.isEmpty() && overviewTiles == null) return null
 
-        val packBBox = activePackBBoxProvider()
         val cleanStyleJson = buildCleanBaseMapStyleJson(
             overviewTiles = overviewTiles,
-            regionalTiles = regionalTiles,
-            packBBox = packBBox,
             theme = theme,
+            worldTileGeneration = worldSnapshot.generation,
+            installedPackBBoxes = worldSnapshot.bboxes,
         )
 
         return withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) {
@@ -799,14 +800,14 @@ class AndroidTimeLapseMp4Exporter(
          */
         internal fun buildCleanBaseMapStyleJson(
             overviewTiles: File?,
-            regionalTiles: File?,
-            packBBox: RegionPackCatalogBBox?,
             theme: TvTheme,
+            worldTileGeneration: Long = 1L,
+            installedPackBBoxes: List<RegionPackCatalogBBox> = emptyList(),
         ): String {
-            val base = offlineStyle(
+            val base = offlineWorldStyle(
                 overviewTiles = overviewTiles,
-                regionalTiles = regionalTiles,
-                regionalPackBBox = packBBox,
+                worldTileGeneration = worldTileGeneration,
+                installedPackBBoxes = installedPackBBoxes,
                 theme = theme,
                 relief = false,
             )
