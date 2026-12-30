@@ -140,6 +140,7 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.presentation.ride.RideRecordingPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -453,6 +454,7 @@ fun RideHudActiveSunlightScreen(
                         )
                         Text(
                             text = when {
+                                hud.phase == RideRecordingPhase.FINALIZING -> "Сохранение"
                                 hud.isAutoPaused -> "Автопауза"
                                 hud.isPaused -> "Пауза"
                                 else -> "Запись идёт"
@@ -783,6 +785,12 @@ fun RideHudActiveSunlightScreen(
                 icon = TvIcon.Lock,
                 holdDurationMillis = ActiveRideHudPolicy.RAIN_LOCK_UNLOCK_HOLD_MS,
                 onConfirm = { rainLocked = false },
+            )
+        } else if (hud.isSavePending) {
+            TvPrimaryButton(
+                title = "Повторить сохранение",
+                onClick = onFinishRide,
+                modifier = Modifier.fillMaxWidth(),
             )
         } else {
             Row(
@@ -1174,12 +1182,16 @@ fun RideHudGpsLostTunnelScreen(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
                     Text(
-                        text = "Слабый сигнал GPS",
+                        text = if (hud.isSavePending) "Пауза" else "Слабый сигнал GPS",
                         style = theme.typography.sectionTitle.textStyle,
                         color = theme.colors.inkPrimary,
                     )
                     Text(
-                        text = "Поездка не прерывается — трек автоматически продолжится на выезде из тоннеля.",
+                        text = if (hud.isSavePending) {
+                            hud.errorMessage ?: "Не удалось сохранить заезд."
+                        } else {
+                            "Поездка не прерывается — трек автоматически продолжится на выезде из тоннеля."
+                        },
                         style = theme.typography.bodySecondary.textStyle,
                         color = theme.colors.inkSecondary,
                     )
@@ -1206,7 +1218,7 @@ fun RideHudGpsLostTunnelScreen(
                 modifier = Modifier.weight(1f),
             )
             TvPrimaryButton(
-                title = "Завершить",
+                title = if (hud.isSavePending) "Сохранить" else "Завершить",
                 onClick = onFinishRide,
                 modifier = Modifier.weight(1f),
             )

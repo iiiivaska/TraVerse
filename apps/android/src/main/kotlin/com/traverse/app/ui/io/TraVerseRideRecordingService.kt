@@ -171,8 +171,8 @@ class TraVerseRideRecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         val appGraph = (application as? TraVerseApplication)?.appGraph
-        if (action == ACTION_STOP) {
-            val hudState = appGraph?.activeRideHudViewModel?.uiState?.value
+        val hudState = appGraph?.activeRideHudViewModel?.uiState?.value
+        if (action == ACTION_STOP || hudState?.isSavePending == true) {
             stopRecordingAndSelf(
                 preservePausedTimer = hudState?.phase == RideRecordingPhase.PAUSED,
                 startedAtMs = hudState?.startedAtMs,
@@ -365,6 +365,10 @@ class TraVerseRideRecordingService : Service() {
 
                     RideRecordingPhase.PAUSED -> {
                         releaseScreenOffRoutingLease()
+                        if (hudState.isSavePending) {
+                            stopRecordingAndSelf(preservePausedTimer = true, startedAtMs = hudState.startedAtMs)
+                            return@collect
+                        }
                         // INVARIANT: Stop GPS fixes immediately while manually PAUSED, but keep FGS alive so lock-screen Resume avoids API 34+ ForegroundServiceStartNotAllowedException.
                         if (!shouldKeepGpsListening(hudState)) {
                             stopGpsListening()

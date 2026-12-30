@@ -6,6 +6,7 @@ import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.RecordingPort
+import com.traverse.domain.ports.RecordingSessionStatusPort
 import com.traverse.domain.ports.RedactorPort
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,7 +19,7 @@ class NativeRecordingAdapter(
     private val gapBreakMs: Long = DEFAULT_GAP_BREAK_MS,
     private val elevationProvider: DemElevationProvider? = null,
     private val onDiagnostic: ((String) -> Unit)? = null,
-) : RecordingPort {
+) : RecordingPort, RecordingSessionStatusPort {
     private val mutex = Mutex()
     private val activeSessions = LinkedHashMap<UuidV7, ActiveWalSession>()
     private val pendingFinalizationPaths = LinkedHashMap<UuidV7, String>()
@@ -57,6 +58,10 @@ class NativeRecordingAdapter(
         true
     }
 
+    override suspend fun isSessionOpen(rideId: UuidV7): Boolean = mutex.withLock {
+        rideId in activeSessions
+    }
+
     override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean = mutex.withLock {
         val session = activeSessions[rideId] ?: return@withLock false
         val nativeFix = point.toNativeGpsFix(0)
@@ -72,12 +77,12 @@ class NativeRecordingAdapter(
         finalizedTracks[rideId]?.let { return@withLock it }
         val active = activeSessions.remove(rideId)
         val walPath = if (active != null) {
-            // INVARIANT: remove session before closeWal so retry/concurrent finalizeRide never double-closes native handle.
+            // A bridge can throw after closing the handle. Retry recovery by path without closing twice.
+            pendingFinalizationPaths[rideId] = active.walPath
             val closeStatus = bridge.closeWal(active.walHandle)
             if (closeStatus != TvRecStatus.OK) {
                 emitDiagnostic("WAL close warning for ride $rideId status=$closeStatus")
             }
-            pendingFinalizationPaths[rideId] = active.walPath
             active.walPath
         } else {
             pendingFinalizationPaths[rideId] ?: return@withLock null

@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -136,6 +137,33 @@ class NativeRecordingAdapterTest {
         assertFalse(adapter.startRide(rideId))
         assertFalse(adapter.appendFix(rideId, TrackPoint(52.5145, 13.3501, 1_000L)))
         assertNull(adapter.finalizeRide(rideId))
+    }
+
+    @Test
+    fun exceptionReturningFromCloseRetainsRecoveryPathOnlyForThatRide() = runTest {
+        val native = FakeNativeRecordingBridge()
+        val bridge = object : NativeRecordingBridge by native {
+            override fun closeWal(walHandle: Long): TvRecStatus {
+                assertEquals(TvRecStatus.OK, native.closeWal(walHandle))
+                error("Lost close response")
+            }
+        }
+        val adapter = NativeRecordingAdapter(bridge, "/var/tmp/wal", uuidGen, redactor)
+        val id = uuidGen.next()
+        val other = uuidGen.next()
+        assertFalse(adapter.isSessionOpen(id))
+        assertTrue(adapter.startRide(id))
+        assertTrue(adapter.isSessionOpen(id))
+        assertFalse(adapter.isSessionOpen(other))
+        assertTrue(adapter.appendFix(id, TrackPoint(47.0, 8.0, 1000L)))
+        assertFailsWith<IllegalStateException> { adapter.finalizeRide(id) }
+        assertFalse(adapter.isSessionOpen(id))
+        assertFalse(adapter.startRide(id))
+        val track = assertNotNull(adapter.finalizeRide(id))
+        assertEquals(id, track.rideId)
+        assertEquals(listOf(1000L), track.allPoints.map { it.timestampMs })
+        assertEquals(1, native.closeCountByHandle.values.sum())
+        assertFalse(adapter.isSessionOpen(id))
     }
 
     @Test

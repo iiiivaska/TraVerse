@@ -2772,7 +2772,7 @@ fun TraVerseAppRoot(
                         appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
                     },
                     onReturnToActiveHud = {
-                        if (hudState.phase == RideRecordingPhase.PAUSED) {
+                        if (hud.canResumeRide) {
                             appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
                         }
                         navigateTo(preferredHudDestination())

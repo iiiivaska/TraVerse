@@ -77,6 +77,7 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RecordingPort
+import com.traverse.domain.ports.RecordingSessionStatusPort
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.search.PackGazetteerSource
@@ -822,11 +823,6 @@ class TraVerseAppGraph private constructor(
                 elevationProvider = resolvedDemProvider,
                 onDiagnostic = diagnosticHook,
             )
-            // INVARIANT: ADR-006 §4.3 — bind Ride start/finish/discard transitions to ObservabilityHub remote deferral.
-            val lifecycleRecordingPort = ObservabilityLifecycleRecordingPort(
-                delegate = recordingAdapter,
-                observabilityHub = resolvedObsHub,
-            )
             val circleClipperAdapter = NativeCircleClipperAdapter(
                 bridge = observedRecordingBridge,
                 hexCenterResolver = hexCenterResolver ?: h3::center,
@@ -1056,6 +1052,18 @@ class TraVerseAppGraph private constructor(
                 announcer = voiceAnnouncer,
                 localPreferences = localPreferences,
                 clock = clock,
+            )
+            val lifecycleRecordingPort = AndroidRideRecordingPort(
+                delegate = recordingAdapter,
+                observabilityHub = resolvedObsHub,
+                beforeFirstFix = { rideId ->
+                    val hud = graphRef.get()?.activeRideHudViewModel?.uiState?.value
+                    if (hud != null && hud.activeRideId == rideId) {
+                        hud.selectedBikeId?.let { bikeId ->
+                            AndroidWalCrashRecovery.saveBikeSelection(storageHandle.paths.walDirectory, rideId, bikeId)
+                        }
+                    }
+                },
             )
             val activeRideHudViewModel = ActiveRideHudViewModel(
                 recordingPort = lifecycleRecordingPort,
@@ -1502,10 +1510,16 @@ class TraVerseAppGraph private constructor(
     }
 }
 
-private class ObservabilityLifecycleRecordingPort(
+private class AndroidRideRecordingPort(
     private val delegate: RecordingPort,
     private val observabilityHub: ObservabilityHub,
-) : RecordingPort {
+    private val beforeFirstFix: (UuidV7) -> Unit,
+) : RecordingPort, RecordingSessionStatusPort {
+    override suspend fun isSessionOpen(rideId: UuidV7): Boolean =
+        (delegate as? RecordingSessionStatusPort)?.isSessionOpen(rideId) == true
+
+    private var preparedRideId: UuidV7? = null
+
     override suspend fun startRide(rideId: UuidV7): Boolean {
         val started = delegate.startRide(rideId)
         if (started) {
@@ -1515,6 +1529,14 @@ private class ObservabilityLifecycleRecordingPort(
     }
 
     override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean {
+        if (preparedRideId != rideId) {
+            try {
+                beforeFirstFix(rideId)
+                preparedRideId = rideId
+            } catch (_: java.io.IOException) {
+                // Preserve GPS recording even on metadata I/O failure and retry on the next append.
+            }
+        }
         val ok = delegate.appendFix(rideId, point)
         if (!ok) {
             observabilityHub.notifyNativeDrainAvailable()
