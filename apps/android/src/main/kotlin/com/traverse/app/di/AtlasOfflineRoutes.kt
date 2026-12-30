@@ -47,6 +47,26 @@ internal class AtlasPlan(
     val guidanceAdmission: (OfflineRouteCandidate) -> AndroidVerifiedGuidanceRoute? = { null },
 )
 
+internal class AtlasGuidanceGraph(
+    private val binding: PhoneRoutingBinding,
+    private val archive: BicycleArchive,
+    private val mounted: () -> Boolean,
+    private val indexedStillCurrent: (BicycleArchive, Long) -> Boolean,
+    checkedPort: RoutingEnginePort,
+) {
+    fun graphCurrent(): Boolean = binding.archive == archive.path && binding.epoch == archive.epoch &&
+        mounted() && indexedStillCurrent(archive, binding.actorGeneration)
+
+    val graph = PhoneRoutingGraph(binding) { expected, compute ->
+        if (expected != binding || !graphCurrent()) PhoneGraphUse.Unknown
+        else {
+            val calculated = withContext(Dispatchers.IO) { compute(checkedPort) }
+            // The archive can be replaced while the checked solve returns to the owner.
+            if (graphCurrent()) PhoneGraphUse.Completed(binding, calculated) else PhoneGraphUse.Unknown
+        }
+    }
+}
+
 internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
     private val sequence = AtomicLong()
 
@@ -167,9 +187,6 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                         graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
                     }
                     if (!stillCurrent()) return@withContext stale
-                    fun graphCurrent(): Boolean = !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
-                        graph.regionPackDirectory == dir && graphFiles(dir) == before.files &&
-                        graph.routingAdapter.graphRevision == actorRevision
                     val binding = PhoneRoutingBinding(
                         archive = archive.path,
                         epoch = archive.epoch,
@@ -196,13 +213,15 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                             ?.takeIf { it.evidence.verdict == RouteAccess.ALLOWED && it.evidence.reason == BicycleAccessReason.VERIFIED }
                             ?.let { ComputedRouteCandidates(it.route) }
                     }
-                    val phoneGraph = PhoneRoutingGraph(binding) { expected, compute ->
-                        if (expected != binding || !graphCurrent()) PhoneGraphUse.Unknown
-                        else {
-                            val calculated = withContext(Dispatchers.IO) { compute(checkedPort) }
-                            if (graphCurrent()) PhoneGraphUse.Completed(binding, calculated) else PhoneGraphUse.Unknown
-                        }
-                    }
+                    val phoneGraph = AtlasGuidanceGraph(
+                        binding, archive,
+                        mounted = {
+                            !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
+                                graph.regionPackDirectory == dir && graphFiles(dir) == before.files
+                        },
+                        indexedStillCurrent = graph.routingAdapter::indexedStillCurrent,
+                        checkedPort = checkedPort,
+                    )
                     AtlasPlan(
                         result.candidates, ready = true, revalidate = ::revalidate, stillCurrent = ::stillCurrent,
                         guidanceAdmission = { candidate ->
@@ -215,8 +234,8 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                                         PhoneRouteLink(candidate.route.id, result.revision, binding),
                                     ), candidate.waypoints,
                                 ),
-                                phoneGraph,
-                                ::graphCurrent,
+                                phoneGraph.graph,
+                                phoneGraph::graphCurrent,
                             )
                         },
                     )

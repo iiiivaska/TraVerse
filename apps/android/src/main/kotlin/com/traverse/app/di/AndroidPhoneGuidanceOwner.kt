@@ -126,6 +126,10 @@ internal class AndroidPhoneGuidanceOwner(
             val effects = bindEffects(object : PhoneGuidanceOutput {
                 override fun updateHud(state: PhoneGuidanceHud) {
                     val ride = held ?: return
+                    if (state.route != null && currentGraph() == null) {
+                        withdrawRoute(ride)
+                        return
+                    }
                     if (display.value?.guidance?.version !== state.version) versionSinceMs = clock()
                     if (systemDisplay.value?.key?.version !== state.version || state.status != GuidanceStatus.GUIDING) {
                         systemDisplay.value = null
@@ -152,7 +156,9 @@ internal class AndroidPhoneGuidanceOwner(
                         null
                     }
                 }
-                override fun showCue(id: GuidanceCueId, text: String) = Unit
+                override fun showCue(id: GuidanceCueId, text: String) {
+                    if (currentGraph() == null) held?.let(::withdrawRoute)
+                }
                 override fun pulse(id: GuidanceCueId) = Unit
             })
             revokeEffects = effects.output::invalidateCues
@@ -285,9 +291,15 @@ internal class AndroidPhoneGuidanceOwner(
             ride.session = session
             inputs.trySend(PhoneGuidanceInput.Start(session, ride.proof.selection))
         } else if (currentGraph() == null) {
-            revokeOutput()
-            inputs.trySend(PhoneGuidanceInput.Refresh)
+            withdrawRoute(ride)
         }
+    }
+
+    private fun withdrawRoute(ride: ManagedRide) {
+        revokeOutput()
+        // Keep ownership until the recording ends, otherwise the HUD can fall back to the legacy route.
+        if (display.value?.guidance?.route != null) display.value = AndroidGuidanceHud(ride.id, null)
+        inputs.trySend(PhoneGuidanceInput.Refresh)
     }
 
     private fun stop(ride: ManagedRide) {

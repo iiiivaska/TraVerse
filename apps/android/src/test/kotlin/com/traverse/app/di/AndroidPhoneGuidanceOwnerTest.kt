@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import com.traverse.adapters.nativebridge.BicycleArchive
 import com.traverse.app.ui.io.RideVoiceAnnouncing
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Route
@@ -18,12 +19,18 @@ import com.traverse.domain.navigation.PhoneRoutingBinding
 import com.traverse.domain.navigation.PhoneRoutingGraph
 import com.traverse.domain.navigation.RideVoiceUtterance
 import com.traverse.domain.navigation.VoiceLocale
+import com.traverse.domain.ports.ComputedRouteCandidates
+import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.presentation.privacy.PrivacyZoneUiState
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -168,6 +175,103 @@ class AndroidPhoneGuidanceOwnerTest {
         f.close()
     }
 
+    @Test
+    fun indexedRideRejectsEqualMetadataArchiveAndIndexSwapsWithoutReturningToLegacy() = runTest {
+        for (file in listOf("routing.tar", "routing.tar.tvba")) {
+            val f = Fixture(this)
+            val snapshot = SnapshotFiles()
+            try {
+                val proof = f.indexedProof(snapshot)
+                assertTrue(f.start(proof))
+                f.fix(1_000)
+                val previous = assertNotNull(f.owner.hud.value?.guidance)
+                assertEquals(GuidanceStatus.GUIDING, previous.status)
+                assertNotNull(f.owner.currentSystemSummary())
+                f.fix(2_000)
+                assertEquals(previous.version, f.owner.hud.value?.guidance?.version)
+                val before = f.invalidations
+                snapshot.swap(file)
+                assertFalse(proof.stillCurrent())
+                assertNull(f.owner.currentSystemSummary())
+                f.output.updateHud(previous)
+                assertNull(f.owner.hud.value?.guidance?.route)
+                assertNull(f.owner.systemSummary.value)
+                f.fix(3_000)
+                assertEquals(GuidanceStatus.GRAPH_UNAVAILABLE, f.status())
+                assertNull(f.owner.hud.value?.guidance?.nextManeuver)
+                assertTrue(f.invalidations > before)
+                assertTrue(f.voice.phoneOwnsVoice)
+                assertEquals(rideId, f.owner.hud.value?.rideId)
+                assertEquals(rideId, f.rides.value.activeRideId)
+                assertEquals(RideRecordingPhase.RECORDING, f.rides.value.phase)
+            } finally {
+                f.close()
+                snapshot.close()
+            }
+        }
+    }
+
+    @Test
+    fun indexedSolveChecksTheSameBindingAfterComputationBeforePublishing() = runTest {
+        val f = Fixture(this)
+        val snapshot = SnapshotFiles()
+        try {
+            val proof = f.indexedProof(snapshot)
+            val graph = proof.graph
+            assertTrue(f.start(proof))
+            f.fix(1_000)
+            val result = ComputedRouteCandidates(proof.selection.route)
+            val control = graph.actor.use(graph.binding) { result }
+            assertTrue(control is PhoneGraphUse.Completed && control.result === result)
+            assertEquals(PhoneGraphUse.Unknown, graph.actor.use(graph.binding.copy(epoch = "other")) {
+                error("Wrong epoch must not compute")
+            })
+            val raced = graph.actor.use(graph.binding) {
+                snapshot.swap("routing.tar.tvba")
+                result
+            }
+            assertEquals(PhoneGraphUse.Unknown, raced)
+            f.fix(2_000)
+            assertEquals(GuidanceStatus.GRAPH_UNAVAILABLE, f.status())
+            assertNull(f.owner.hud.value?.guidance?.route)
+            assertEquals(rideId, f.rides.value.activeRideId)
+            assertTrue(f.voice.phoneOwnsVoice)
+        } finally {
+            f.close()
+            snapshot.close()
+        }
+    }
+
+    // Model the native quick identity check independently of the coarse Android file metadata.
+    private class SnapshotFiles {
+        private val dir = Files.createTempDirectory("indexed-guidance")
+        private val files = listOf("routing.tar", "routing.tar.tvba").map {
+            val path = Files.write(dir.resolve(it), byteArrayOf(1, 2, 3, 4))
+            Files.setLastModifiedTime(path, FileTime.fromMillis(1_700_000_000_000L))
+        }
+        val archive = BicycleArchive(files.first().toString(), "fixture-epoch")
+        private fun keys() = files.map { requireNotNull(Files.readAttributes(it, BasicFileAttributes::class.java).fileKey()) }
+        private fun stamps() = files.map { Files.size(it) to Files.getLastModifiedTime(it) }
+        private val pinned = keys()
+        private val installed = stamps()
+        fun mounted() = stamps() == installed
+        fun indexedStillCurrent(source: BicycleArchive, actor: Long): Boolean {
+            assertTrue(source === archive)
+            assertEquals("fixture-epoch", source.epoch)
+            assertEquals(4L, actor)
+            return keys() == pinned
+        }
+        fun swap(name: String) {
+            val original = dir.resolve(name)
+            val next = Files.write(dir.resolve("next"), byteArrayOf(4, 3, 2, 1))
+            Files.setLastModifiedTime(next, Files.getLastModifiedTime(original))
+            Files.move(next, original, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            assertTrue(mounted())
+            assertFalse(keys() == pinned)
+        }
+        fun close() { dir.toFile().deleteRecursively() }
+    }
+
     private class Fixture(private val scope: TestScope) {
         val rides = MutableStateFlow(ActiveRideHudUiState())
         val privacy = MutableStateFlow(PrivacyZoneUiState(hasLoaded = true))
@@ -209,7 +313,19 @@ class AndroidPhoneGuidanceOwnerTest {
             graph,
         ) { graphCurrent }
 
-        suspend fun start(): Boolean = owner.startVerified(proof()) {
+        fun indexedProof(files: SnapshotFiles): AndroidVerifiedGuidanceRoute {
+            val bound = binding.copy(archive = files.archive.path, epoch = files.archive.epoch)
+            val checkedPort = object : RoutingEnginePort {
+                override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? = error("No legacy solve")
+            }
+            val indexed = AtlasGuidanceGraph(bound, files.archive, files::mounted, files::indexedStillCurrent, checkedPort)
+            return AndroidVerifiedGuidanceRoute(
+                PhoneGuidanceRoute(route, 1, PhoneRouteAdmission.Verified(PhoneRouteLink(route.id, 1, bound))),
+                indexed.graph, indexed::graphCurrent,
+            )
+        }
+
+        suspend fun start(selection: AndroidVerifiedGuidanceRoute = proof()): Boolean = owner.startVerified(selection) {
             rides.value = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, activeRideId = rideId, activeRoute = route)
             true
         }.also { scope.runCurrent() }
