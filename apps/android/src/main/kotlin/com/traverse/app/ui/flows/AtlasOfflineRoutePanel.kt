@@ -29,7 +29,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.traverse.app.di.AndroidVerifiedGuidanceRoute
 import com.traverse.app.di.AtlasOfflineRoutes
 import com.traverse.app.di.AtlasPlan
@@ -172,7 +171,7 @@ internal fun AtlasOfflineRoutePanel(
                 val active = index == selected
                 Surface(shape = RoundedCornerShape(theme.metrics.radiusMd),
                     color = if (active) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated) {
-                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    Column(Modifier.fillMaxWidth().heightIn(min = theme.metrics.touchMin)
                         .semantics(mergeDescendants = true) { this.selected = active }
                         .clickable(enabled = !checking) {
                             if (plan?.ready == true && plan?.stillCurrent?.invoke() != true) {
@@ -238,7 +237,7 @@ internal fun AtlasOfflineRoutePanel(
 
 @Composable
 private fun Action(text: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = LocalTvTheme.current.metrics.touchMin)) {
         Text(text, color = LocalTvTheme.current.colors.accentPrimary)
     }
 }
