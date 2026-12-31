@@ -298,6 +298,7 @@ public enum FogLayerZOrderPolicy {
     ]
 
     public static let aboveFogLayerIds: Set<String> = [
+        Cartography35DemReliefCache.contoursLabelLayerId,
         "place-neighbourhood",
         "place-suburb",
         "place-city",
@@ -1272,7 +1273,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public private(set) var lastFogUnionUsedNativeEngine: Bool = false
     public private(set) var lastFogUnionBuildTimeUs: UInt64 = 0
     private var demReliefBuildTask: Task<Void, Never>?
-    private var lastRequestedDemKey: String?
+    private let demLoader = DemReliefLoader()
+    private struct DemRequest: Equatable {
+        let directory: URL
+        let box: RegionPackCatalogBBox
+        let preset: String
+    }
+    private var lastRequestedDemKey: DemRequest?
     public var onRouteBuilderTapWithHitRadius: (@MainActor (_ coordinate: RedactedGeoPoint, _ hitRadiusMeters: Double) -> Void)?
     public var onDragExactWaypoint: (@MainActor (_ waypointId: String, _ coordinate: RedactedGeoPoint, _ isEnded: Bool) -> Void)?
     public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
@@ -1523,36 +1530,38 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             return
         }
         let packDirectory = basemap.deletingLastPathComponent()
-        let packId = packDirectory.lastPathComponent
-        let presetKey = Cartography35PatternAtlas.themeCacheKey(for: theme)
-        let requestKey = "\(packId)::\(presetKey)"
-        if activeDemRelief?.packId == packId && activeDemRelief?.presetKey == presetKey {
-            return
-        }
-        if lastRequestedDemKey == requestKey && demReliefBuildTask != nil {
-            return
-        }
+        let requestKey = DemRequest(directory: packDirectory, box: packBBox,
+                                    preset: Cartography35PatternAtlas.themeCacheKey(for: theme))
+        guard lastRequestedDemKey != requestKey else { return }
         lastRequestedDemKey = requestKey
         let coreRef = nativeCore
+        let loader = demLoader
         demReliefBuildTask?.cancel()
         demReliefBuildTask = Task { @MainActor [weak self] in
-            let descriptor = await Task.detached(priority: .userInitiated) {
-                Cartography35DemReliefCache.loadOrBuild(
-                    packDirectory: packDirectory,
-                    packBBox: packBBox,
-                    theme: theme,
-                    demProvider: demProvider,
-                    nativeCore: coreRef
-                )
-            }.value
-            guard !Task.isCancelled,
-                  let self,
-                  self.basemap == basemap,
+            guard !Task.isCancelled else { return }
+            if let current = self?.activeDemRelief,
+               current.packId == packDirectory.lastPathComponent, current.presetKey == requestKey.preset,
+               current.bbox == packBBox, current.indexRevision == DemIndexRevision(packDirectory) {
+                self?.demReliefBuildTask = nil
+                return
+            }
+            let descriptor = await loader.load(
+                packDirectory: packDirectory, packBBox: packBBox, theme: theme,
+                demProvider: demProvider, nativeCore: coreRef
+            )
+            guard !Task.isCancelled, let self, self.basemap == basemap,
                   self.lastRequestedDemKey == requestKey else { return }
             self.demReliefBuildTask = nil
+            if descriptor == nil { self.lastRequestedDemKey = nil }
+            #if DEBUG
+            if descriptor != nil { DemTiming.mark("dem-ready") }
+            #endif
             if self.activeDemRelief != descriptor {
                 self.activeDemRelief = descriptor
                 self.demReliefRevision &+= 1
+            }
+            if let descriptor, descriptor.needsPersistence {
+                await loader.persist(descriptor)
             }
         }
     }
@@ -3344,6 +3353,7 @@ private struct LiveAtlasMapHost: View {
 }
 
 private struct AtlasMapView: UIViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.tvTheme) var theme
     let provider: LiveMapLibreViewportProvider
     let basemap: URL?
@@ -3539,7 +3549,8 @@ private struct AtlasMapView: UIViewRepresentable {
             exactWaypointsRevisionChanged: previous.exactWaypointsRevision != exactWaypointsRevision,
             elevationScrubRevisionChanged: previous.elevationScrubRevision != elevationScrubRevision,
             liveOverlayRevisionChanged: previous.liveOverlayRevision != liveOverlayRevision,
-            demReliefChanged: previous.demReliefRevision != demReliefRevision || previous.activeDemRelief != activeDemRelief,
+            demReliefChanged: previous.demReliefRevision != demReliefRevision || previous.activeDemRelief != activeDemRelief
+                || previous.reduceMotion != reduceMotion,
             contoursVisibilityChanged: contoursChanged
         )
         provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
@@ -3746,7 +3757,7 @@ private struct AtlasMapView: UIViewRepresentable {
         private var cachedDirectionalPuckThemeKey: String?
         private var coveredFogBounds: NativeFogViewportBBox?
         private var lastFogZoom: Double?
-        private var appliedDemDescriptorKey: String?
+        private var appliedDemDescriptorKey: UUID?
         private var demReliefFadeOutTask: Task<Void, Never>?
 
         deinit {
@@ -3766,14 +3777,6 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func style(_ view: AtlasMapView) -> String {
-            let expectedPackId = view.basemap?.deletingLastPathComponent().lastPathComponent
-            let expectedPresetKey = Cartography35PatternAtlas.themeCacheKey(for: view.theme)
-            let matchedDemRelief: Cartography35DemReliefDescriptor? = {
-                guard let dem = view.activeDemRelief,
-                      dem.packId == expectedPackId,
-                      dem.presetKey == expectedPresetKey else { return nil }
-                return dem
-            }()
             let is3D = view.settings.cameraPitchDeg >= 20.0 || view.provider.liveCameraPitchDeg >= 20.0
             return (try? OfflineAtlasStyle.json(
                 basemap: view.basemap,
@@ -3784,7 +3787,6 @@ private struct AtlasMapView: UIViewRepresentable {
                 cyclewaysVisible: view.settings.isCyclewaysVisible,
                 contoursVisible: view.settings.isContoursVisible,
                 buildingsVisible: view.settings.isBuildings3DVisible,
-                demRelief: matchedDemRelief,
                 is3DMode: is3D
             )) ?? "{}"
         }
@@ -4060,7 +4062,7 @@ private struct AtlasMapView: UIViewRepresentable {
         ) {
             guard let style = overrideStyle ?? map.style else { return }
             if plan.syncDemRelief {
-                syncDemReliefOverlay(on: map, style: style)
+                syncDemReliefOverlay(on: style)
             }
             if plan.syncFog || plan.syncLiveRideOverlay {
                 syncFogOverlay(on: map, style: style)
@@ -4491,225 +4493,128 @@ private struct AtlasMapView: UIViewRepresentable {
             return renderer.uiImage
         }
 
-        private func syncDemReliefOverlay(on map: MLNMapView, style: MLNStyle) {
-            let isSunlight = view.theme.mode == .sunlightHud
-            let shouldShowRelief = view.settings.isReliefMode && !isSunlight
-            let shouldShowContours = shouldShowRelief && view.settings.isContoursVisible
-            let crossfade = MLNTransition(duration: 0.24, delay: 0.0)
+        private typealias Dem = Cartography35DemReliefCache
 
-            let expectedPackId = view.basemap?.deletingLastPathComponent().lastPathComponent
-            let expectedPresetKey = Cartography35PatternAtlas.themeCacheKey(for: view.theme)
-            let matchedDem: Cartography35DemReliefDescriptor? = {
-                guard let dem = view.activeDemRelief,
-                      dem.packId == expectedPackId,
-                      dem.presetKey == expectedPresetKey else { return nil }
-                return dem
-            }()
-
-            if !shouldShowRelief {
-                demReliefFadeOutTask?.cancel()
-                if let hillshade = style.layer(withIdentifier: Cartography35DemReliefCache.hillshadeLayerId) as? MLNRasterStyleLayer {
-                    hillshade.rasterOpacityTransition = crossfade
-                    hillshade.rasterOpacity = NSExpression(forConstantValue: 0.0)
-                }
-                if let terraces = style.layer(withIdentifier: Cartography35DemReliefCache.terracesLayerId) as? MLNFillExtrusionStyleLayer {
-                    terraces.fillExtrusionOpacityTransition = crossfade
-                    terraces.fillExtrusionOpacity = NSExpression(forConstantValue: 0.0)
-                }
-                if let contoursLine = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLineLayerId) as? MLNLineStyleLayer {
-                    contoursLine.lineOpacityTransition = crossfade
-                    contoursLine.lineOpacity = NSExpression(forConstantValue: 0.0)
-                }
-                if let contoursLabel = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLabelLayerId) as? MLNSymbolStyleLayer {
-                    contoursLabel.textOpacityTransition = crossfade
-                    contoursLabel.textOpacity = NSExpression(forConstantValue: 0.0)
-                }
-                // Let the 240 ms opacity fade-out complete before hiding DEM layers (cancelled if toggled back ON mid-fade).
-                demReliefFadeOutTask = Task { @MainActor [weak self, weak style] in
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    guard !Task.isCancelled, let self, let currentStyle = style else { return }
-                    for layerId in [
-                        Cartography35DemReliefCache.hillshadeLayerId,
-                        Cartography35DemReliefCache.terracesLayerId,
-                        Cartography35DemReliefCache.contoursLineLayerId,
-                        Cartography35DemReliefCache.contoursLabelLayerId,
-                    ] {
-                        currentStyle.layer(withIdentifier: layerId)?.isVisible = false
-                    }
-                    self.demReliefFadeOutTask = nil
-                }
-                return
-            }
-
+        private func syncDemReliefOverlay(on style: MLNStyle) {
+            let presentation = DemPresentation(theme: view.theme, reduceMotion: view.reduceMotion)
+            let fade = MLNTransition(duration: presentation.duration, delay: 0)
             demReliefFadeOutTask?.cancel()
             demReliefFadeOutTask = nil
-
-            guard let dem = matchedDem else { return }
-            let descriptorKey = "\(dem.packId)::\(dem.presetKey)::\(dem.hillshadeImageURL.path)"
-
-            // If DEM descriptor changed (e.g., first lazy generation or pack switch), rebuild DEM sources/layers dynamically below water.
-            if appliedDemDescriptorKey != descriptorKey
-                || style.source(withIdentifier: Cartography35DemReliefCache.hillshadeSourceId) == nil {
-                for layerId in [
-                    Cartography35DemReliefCache.contoursLabelLayerId,
-                    Cartography35DemReliefCache.contoursLineLayerId,
-                    Cartography35DemReliefCache.terracesLayerId,
-                    Cartography35DemReliefCache.hillshadeLayerId,
-                ] {
-                    if let existing = style.layer(withIdentifier: layerId) {
-                        style.removeLayer(existing)
-                    }
+            var active = false
+            if view.settings.isReliefMode, view.theme.mode != .sunlightHud,
+               let dem = view.activeDemRelief, dem.bbox == view.packBBox,
+               dem.packId == view.basemap?.deletingLastPathComponent().lastPathComponent,
+               dem.presetKey == Cartography35PatternAtlas.themeCacheKey(for: view.theme) {
+                if appliedDemDescriptorKey != dem.id || style.source(withIdentifier: Dem.hillshadeSourceId) == nil {
+                    appliedDemDescriptorKey = installRelief(dem, on: style) ? dem.id : nil
                 }
-                for sourceId in [
-                    Cartography35DemReliefCache.contoursSourceId,
-                    Cartography35DemReliefCache.terracesSourceId,
-                    Cartography35DemReliefCache.hillshadeSourceId,
-                ] {
-                    if let existing = style.source(withIdentifier: sourceId) {
-                        style.removeSource(existing)
-                    }
-                }
-
-                let b = dem.bbox
-                let quad = MLNCoordinateQuad(
-                    topLeft: CLLocationCoordinate2D(latitude: b.maxLat, longitude: b.minLon),
-                    bottomLeft: CLLocationCoordinate2D(latitude: b.minLat, longitude: b.minLon),
-                    bottomRight: CLLocationCoordinate2D(latitude: b.minLat, longitude: b.maxLon),
-                    topRight: CLLocationCoordinate2D(latitude: b.maxLat, longitude: b.maxLon)
-                )
-                let hillshadeSource = MLNImageSource(
-                    identifier: Cartography35DemReliefCache.hillshadeSourceId,
-                    coordinateQuad: quad,
-                    url: dem.hillshadeImageURL
-                )
-                let terracesSource = MLNShapeSource(
-                    identifier: Cartography35DemReliefCache.terracesSourceId,
-                    url: dem.terracesGeoJsonURL,
-                    options: nil
-                )
-                let contoursSource = MLNShapeSource(
-                    identifier: Cartography35DemReliefCache.contoursSourceId,
-                    url: dem.contoursGeoJsonURL,
-                    options: nil
-                )
-                style.addSource(hillshadeSource)
-                style.addSource(terracesSource)
-                style.addSource(contoursSource)
-
-                // INVARIANT: Strict Z-Order — DEM relief & contours sit ABOVE landcover-wood/park-stipple and STRICTLY BELOW waterways/water/roads/buildings-3d/3D clouds.
-                let waterAnchor: MLNStyleLayer? = style.layer(withIdentifier: "waterways")
-                    ?? style.layer(withIdentifier: "waterways-tunnel")
-                    ?? style.layer(withIdentifier: "water")
-                let m = view.theme.mapFog
-                let contourColor: UIColor = .init(m.contour.color)
-                let terraceColor: UIColor = .init(m.reliefTerrace.color)
-                let haloColor: UIColor = .init(m.labelHalo.color)
-
-                let hillshadeLayer = MLNRasterStyleLayer(
-                    identifier: Cartography35DemReliefCache.hillshadeLayerId,
-                    source: hillshadeSource
-                )
-                hillshadeLayer.rasterResamplingMode = NSExpression(forConstantValue: "linear")
-                hillshadeLayer.rasterOpacityTransition = crossfade
-                hillshadeLayer.rasterOpacity = NSExpression(forConstantValue: 0.88)
-
-                let terracesLayer = MLNFillExtrusionStyleLayer(
-                    identifier: Cartography35DemReliefCache.terracesLayerId,
-                    source: terracesSource
-                )
-                terracesLayer.minimumZoomLevel = 10.5
-                terracesLayer.maximumZoomLevel = 15.6
-                terracesLayer.fillExtrusionColor = NSExpression(forConstantValue: terraceColor)
-                terracesLayer.fillExtrusionBase = NSExpression(forKeyPath: "base_m")
-                terracesLayer.fillExtrusionHeight = NSExpression(forKeyPath: "height_m")
-                terracesLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: true)
-                terracesLayer.fillExtrusionOpacityTransition = crossfade
-                terracesLayer.fillExtrusionOpacity = NSExpression(
-                    forMLNInterpolating: .zoomLevelVariable,
-                    curveType: .linear,
-                    parameters: nil,
-                    stops: NSExpression(forConstantValue: [10.5: 0.0, 11.5: 0.34, 14.5: 0.24, 15.5: 0.0])
-                )
-
-                let contoursLine = MLNLineStyleLayer(
-                    identifier: Cartography35DemReliefCache.contoursLineLayerId,
-                    source: contoursSource
-                )
-                contoursLine.minimumZoomLevel = 11.0
-                contoursLine.lineCap = NSExpression(forConstantValue: "round")
-                contoursLine.lineJoin = NSExpression(forConstantValue: "round")
-                contoursLine.lineColor = NSExpression(forConstantValue: contourColor)
-                contoursLine.lineWidth = NSExpression(
-                    format: "TERNARY(major == 1, 1.15, 0.65)"
-                )
-                contoursLine.lineOpacityTransition = crossfade
-                contoursLine.lineOpacity = NSExpression(
-                    format: "TERNARY(major == 1, 0.52, 0.28)"
-                )
-                contoursLine.isVisible = shouldShowContours
-
-                let contoursLabel = MLNSymbolStyleLayer(
-                    identifier: Cartography35DemReliefCache.contoursLabelLayerId,
-                    source: contoursSource
-                )
-                contoursLabel.minimumZoomLevel = 12.5
-                contoursLabel.predicate = NSPredicate(format: "major == 1")
-                contoursLabel.symbolPlacement = NSExpression(forConstantValue: "line")
-                contoursLabel.symbolSpacing = NSExpression(forConstantValue: 320)
-                contoursLabel.text = NSExpression(mglJSONObject: ["concat", ["to-string", ["get", "ele"]], " м"])
-                contoursLabel.textFontNames = NSExpression(forConstantValue: [OfflineAtlasStyle.fontRegular])
-                contoursLabel.textFontSize = NSExpression(forConstantValue: 10.0)
-                contoursLabel.maximumTextAngle = NSExpression(forConstantValue: 30)
-                contoursLabel.textColor = NSExpression(forConstantValue: contourColor)
-                contoursLabel.textOpacityTransition = crossfade
-                contoursLabel.textOpacity = NSExpression(forConstantValue: 0.82)
-                contoursLabel.textHaloColor = NSExpression(forConstantValue: haloColor)
-                contoursLabel.textHaloWidth = NSExpression(forConstantValue: 1.4)
-                contoursLabel.textHaloBlur = NSExpression(forConstantValue: 0.3)
-                contoursLabel.isVisible = shouldShowContours
-
-                if let waterAnchor {
-                    style.insertLayer(hillshadeLayer, below: waterAnchor)
-                    style.insertLayer(terracesLayer, above: hillshadeLayer)
-                    style.insertLayer(contoursLine, above: terracesLayer)
-                    style.insertLayer(contoursLabel, above: contoursLine)
-                } else {
-                    style.addLayer(hillshadeLayer)
-                    style.addLayer(terracesLayer)
-                    style.addLayer(contoursLine)
-                    style.addLayer(contoursLabel)
-                }
-                appliedDemDescriptorKey = descriptorKey
+                active = appliedDemDescriptorKey == dem.id
+            }
+            guard let raster = style.layer(withIdentifier: Dem.hillshadeLayerId) as? MLNRasterStyleLayer,
+                  let lines = style.layer(withIdentifier: Dem.contoursLineLayerId) as? MLNLineStyleLayer,
+                  let labels = style.layer(withIdentifier: Dem.contoursLabelLayerId) as? MLNSymbolStyleLayer else { return }
+            let contours = active && view.settings.isContoursVisible
+            if active { raster.isVisible = true }
+            if contours {
+                lines.isVisible = true
+                labels.isVisible = true
+            }
+            raster.rasterOpacityTransition = fade
+            raster.rasterOpacity = NSExpression(forConstantValue: active ? 0.94 : 0)
+            lines.lineOpacityTransition = fade
+            lines.lineOpacity = contours
+                ? NSExpression(mglJSONObject: ["case", ["==", ["get", "major"], 1], presentation.major, presentation.minor])
+                : NSExpression(forConstantValue: 0)
+            labels.textOpacityTransition = contours ? MLNTransition(duration: 0, delay: 0) : fade
+            labels.textOpacity = NSExpression(forConstantValue: contours ? 1.0 : 0)
+            if contours {
+                #if DEBUG
+                DemTiming.mark("labels-submitted")
+                #endif
                 return
             }
+            demReliefFadeOutTask = Task { @MainActor [weak style] in
+                try? await Task.sleep(for: .seconds(presentation.duration))
+                guard !Task.isCancelled, let style else { return }
+                style.layer(withIdentifier: Dem.hillshadeLayerId)?.isVisible = active
+                style.layer(withIdentifier: Dem.contoursLineLayerId)?.isVisible = false
+                style.layer(withIdentifier: Dem.contoursLabelLayerId)?.isVisible = false
+                if !active {
+                    for id in [Dem.contoursLabelLayerId, Dem.contoursLineLayerId, Dem.hillshadeLayerId] {
+                        if let layer = style.layer(withIdentifier: id) { style.removeLayer(layer) }
+                    }
+                    for id in [Dem.contoursSourceId, Dem.hillshadeSourceId] {
+                        if let source = style.source(withIdentifier: id) { style.removeSource(source) }
+                    }
+                }
+            }
+        }
 
-            if let hillshade = style.layer(withIdentifier: Cartography35DemReliefCache.hillshadeLayerId) as? MLNRasterStyleLayer {
-                hillshade.isVisible = true
-                hillshade.rasterOpacityTransition = crossfade
-                hillshade.rasterOpacity = NSExpression(forConstantValue: 0.88)
+        private func installRelief(_ dem: Cartography35DemReliefDescriptor, on style: MLNStyle) -> Bool {
+            guard let water = style.layer(withIdentifier: "waterways")
+                    ?? style.layer(withIdentifier: "waterways-tunnel") ?? style.layer(withIdentifier: "water"),
+                  let buildings = style.layer(withIdentifier: FogLayerZOrderPolicy.buildings3DLayerId),
+                  let shape = try? MLNShape(data: dem.contours, encoding: String.Encoding.utf8.rawValue) else { return false }
+            for id in [Dem.contoursLabelLayerId, Dem.contoursLineLayerId, Dem.hillshadeLayerId] {
+                if let layer = style.layer(withIdentifier: id) { style.removeLayer(layer) }
             }
-            if let terraces = style.layer(withIdentifier: Cartography35DemReliefCache.terracesLayerId) as? MLNFillExtrusionStyleLayer {
-                terraces.isVisible = true
-                terraces.fillExtrusionOpacityTransition = crossfade
-                terraces.fillExtrusionOpacity = NSExpression(
-                    forMLNInterpolating: .zoomLevelVariable,
-                    curveType: .linear,
-                    parameters: nil,
-                    stops: NSExpression(forConstantValue: [10.5: 0.0, 11.5: 0.34, 14.5: 0.24, 15.5: 0.0])
-                )
+            for id in [Dem.contoursSourceId, Dem.hillshadeSourceId] {
+                if let source = style.source(withIdentifier: id) { style.removeSource(source) }
             }
-            if let contoursLine = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLineLayerId) as? MLNLineStyleLayer {
-                contoursLine.isVisible = shouldShowContours
-                contoursLine.lineOpacityTransition = crossfade
-                contoursLine.lineOpacity = shouldShowContours
-                    ? NSExpression(format: "TERNARY(major == 1, 0.52, 0.28)")
-                    : NSExpression(forConstantValue: 0.0)
+            let b = dem.bbox
+            let quad = MLNCoordinateQuad(
+                topLeft: CLLocationCoordinate2D(latitude: b.maxLat, longitude: b.minLon),
+                bottomLeft: CLLocationCoordinate2D(latitude: b.minLat, longitude: b.minLon),
+                bottomRight: CLLocationCoordinate2D(latitude: b.minLat, longitude: b.maxLon),
+                topRight: CLLocationCoordinate2D(latitude: b.maxLat, longitude: b.maxLon)
+            )
+            let hillshade = MLNImageSource(identifier: Dem.hillshadeSourceId, coordinateQuad: quad, image: UIImage(cgImage: dem.image))
+            let contours = MLNShapeSource(identifier: Dem.contoursSourceId, shape: shape, options: nil)
+            style.addSource(hillshade)
+            style.addSource(contours)
+
+            let raster = MLNRasterStyleLayer(identifier: Dem.hillshadeLayerId, source: hillshade)
+            raster.minimumZoomLevel = 7
+            raster.rasterResamplingMode = NSExpression(forConstantValue: "linear")
+            raster.rasterOpacity = NSExpression(forConstantValue: 0)
+            style.insertLayer(raster, below: water)
+
+            let contourColor: UIColor = .init(view.theme.mapFog.contour.color)
+            let haloColor: UIColor = .init(view.theme.mapFog.labelHalo.color)
+            let color = contourColor.withAlphaComponent(1)
+            let lines = MLNLineStyleLayer(identifier: Dem.contoursLineLayerId, source: contours)
+            lines.minimumZoomLevel = 10.5
+            lines.lineCap = NSExpression(forConstantValue: "round")
+            lines.lineJoin = NSExpression(forConstantValue: "round")
+            lines.lineColor = NSExpression(forConstantValue: color)
+            lines.lineWidth = NSExpression(format: "TERNARY(major == 1, 1.75, 0.95)")
+            lines.lineOpacity = NSExpression(forConstantValue: 0)
+            style.insertLayer(lines, above: raster)
+
+            let labels = MLNSymbolStyleLayer(identifier: Dem.contoursLabelLayerId, source: contours)
+            labels.minimumZoomLevel = 11.5
+            labels.predicate = NSPredicate(format: "major == 1")
+            labels.symbolPlacement = NSExpression(forConstantValue: "line")
+            labels.symbolSpacing = NSExpression(forConstantValue: 220)
+            labels.text = NSExpression(mglJSONObject: ["concat", ["to-string", ["get", "ele"]], " м"])
+            labels.textFontNames = NSExpression(forConstantValue: [OfflineAtlasStyle.fontRegular])
+            labels.textFontSize = NSExpression(forConstantValue: 11)
+            labels.textPadding = NSExpression(forConstantValue: 6)
+            labels.maximumTextAngle = NSExpression(forConstantValue: 30)
+            let elevationInk: UIColor = .init(view.theme.colors.inkPrimary)
+            labels.textColor = NSExpression(forConstantValue: elevationInk)
+            labels.textOpacity = NSExpression(forConstantValue: 0)
+            labels.textHaloColor = NSExpression(forConstantValue: haloColor.withAlphaComponent(1))
+            labels.textHaloWidth = NSExpression(forConstantValue: 1.8)
+            labels.textHaloBlur = NSExpression(forConstantValue: 0.3)
+            if let cloud = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) {
+                style.insertLayer(labels, above: cloud)
+            } else if let anchor = style.layers.first(where: { FogLayerZOrderPolicy.aboveFogLayerIds.contains($0.identifier) }) {
+                style.insertLayer(labels, below: anchor)
+            } else {
+                style.insertLayer(labels, above: buildings)
             }
-            if let contoursLabel = style.layer(withIdentifier: Cartography35DemReliefCache.contoursLabelLayerId) as? MLNSymbolStyleLayer {
-                contoursLabel.isVisible = shouldShowContours
-                contoursLabel.textOpacityTransition = crossfade
-                contoursLabel.textOpacity = NSExpression(forConstantValue: shouldShowContours ? 0.82 : 0.0)
-            }
+            return true
         }
 
         private func syncFogOverlay(on map: MLNMapView, style: MLNStyle) {

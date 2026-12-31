@@ -1198,7 +1198,7 @@ final class Cartography20IosTests: XCTestCase {
         }
     }
 
-    func testCartography35DemReliefBuildCacheZOrderAndFlatSunlightGracefulSkip() throws {
+    func testCartography35DemReliefBuildMigratesV2AndSkipsSunlight() throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("c35-dem-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -1217,80 +1217,50 @@ final class Cartography20IosTests: XCTestCase {
             }
         }
 
+        let stale = ["dem_relief_v2_alpine.png", "dem_contours_v2.geojson", "dem_terraces_v2.geojson", ".dem_relief_v2_obsidian.meta.json"]
+        for file in stale + ["rider_v2.json"] {
+            try Data("stale".utf8).write(to: tmpDir.appendingPathComponent(file))
+        }
         let built = try XCTUnwrap(
             Cartography35DemReliefCache.buildAndCacheFromSamples(
                 samples: samples,
                 packDirectory: tmpDir,
                 packBBox: bbox,
-                theme: .alpine
+                theme: .alpine, deferPersistence: true
             )
         )
         XCTAssertEqual(built.presetKey, "alpine")
+        XCTAssertFalse(built.contours.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: built.hillshadeImageURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: built.contoursGeoJsonURL.path))
+        Cartography35DemReliefCache.persist(built)
         XCTAssertTrue(FileManager.default.fileExists(atPath: built.hillshadeImageURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: built.terracesGeoJsonURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: built.contoursGeoJsonURL.path))
-        XCTAssertGreaterThan(built.terraceBandCount, 0)
-
-        let pngHeader = try Data(contentsOf: built.hillshadeImageURL).prefix(8)
-        XCTAssertEqual(Array(pngHeader), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "DEM hillshade must be a valid PNG")
-        let terracesText = try String(contentsOf: built.terracesGeoJsonURL, encoding: .utf8)
-        XCTAssertTrue(terracesText.contains("base_m"))
-        XCTAssertTrue(terracesText.contains("height_m"))
-        let contoursText = try String(contentsOf: built.contoursGeoJsonURL, encoding: .utf8)
-        XCTAssertTrue(contoursText.contains("\"ele\""))
-        XCTAssertTrue(contoursText.contains("\"major\""))
-
-        // Verify DEM relief layers insert strictly ABOVE wood/parks and BELOW water/buildings/roads/fog.
-        let reliefJson = try OfflineAtlasStyle.json(
-            basemap: sampleBasemap,
-            packBBox: bbox,
-            overviewBasemap: sampleOverview,
-            theme: .alpine,
-            relief: true,
-            demRelief: built,
-            is3DMode: true
-        )
-        let reliefStyle = try parseStyle(reliefJson)
-        let (orderedIds, map) = try layersById(reliefStyle)
-        let demOrder = [
-            "landcover-wood",
-            "park-stipple",
-            Cartography35DemReliefCache.hillshadeLayerId,
-            Cartography35DemReliefCache.terracesLayerId,
-            Cartography35DemReliefCache.contoursLineLayerId,
-            Cartography35DemReliefCache.contoursLabelLayerId,
-            "waterways",
-            "water",
-            "buildings-3d",
-        ]
-        var prevIdx = -1
-        for id in demOrder {
-            let idx = try XCTUnwrap(orderedIds.firstIndex(of: id), "Missing DEM layer \(id)")
-            XCTAssertGreaterThan(idx, prevIdx, "DEM layer \(id) out of Z-order")
-            prevIdx = idx
+        XCTAssertEqual(built.hillshadeImageURL.lastPathComponent, "dem_relief_v3_alpine.png")
+        XCTAssertEqual(built.contoursGeoJsonURL.lastPathComponent, "dem_contours_v3.geojson")
+        for file in stale {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: tmpDir.appendingPathComponent(file).path))
         }
-        let terracesLayer = try XCTUnwrap(map[Cartography35DemReliefCache.terracesLayerId])
-        XCTAssertEqual(terracesLayer["type"] as? String, "fill-extrusion")
-        XCTAssertEqual(terracesLayer["minzoom"] as? Double, 10.5)
-        XCTAssertEqual(terracesLayer["maxzoom"] as? Double, 15.6)
-        let terracesPaint = try XCTUnwrap(terracesLayer["paint"] as? [String: Any])
-        XCTAssertEqual(terracesPaint["fill-extrusion-color"] as? String, TvTheme.alpine.mapFog.reliefTerrace.hex)
-        XCTAssertEqual(terracesPaint["fill-extrusion-vertical-gradient"] as? Bool, true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tmpDir.appendingPathComponent("rider_v2.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmpDir.appendingPathComponent("dem_terraces_v3.geojson").path))
+        XCTAssertEqual(max(built.image.width, built.image.height), 1024)
+        XCTAssertEqual(try Data(contentsOf: built.contoursGeoJsonURL), built.contours)
+        XCTAssertTrue(Cartography35DemReliefCache.isValidPngFile(at: built.hillshadeImageURL))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: built.contours) as? [String: Any])
+        let features = try XCTUnwrap(json["features"] as? [[String: Any]])
+        XCTAssertFalse(features.isEmpty)
+        for feature in features {
+            let properties = try XCTUnwrap(feature["properties"] as? [String: Any])
+            let elevation = try XCTUnwrap(properties["ele"] as? Int)
+            XCTAssertTrue(elevation.isMultiple(of: 10))
+            XCTAssertEqual(properties["major"] as? Int, elevation.isMultiple(of: 20) ? 1 : 0)
+        }
 
-        // Sunlight HUD MUST suppress DEM relief completely even when relief=true & demRelief != nil.
-        let sunReliefJson = try OfflineAtlasStyle.json(
-            basemap: sampleBasemap,
-            packBBox: bbox,
-            overviewBasemap: sampleOverview,
-            theme: .sunlightHud,
-            relief: true,
-            demRelief: built,
-            is3DMode: true
+        let style = try OfflineAtlasStyle.json(
+            basemap: sampleBasemap, packBBox: bbox, theme: .alpine, relief: true, is3DMode: true
         )
-        let (sunIds, _) = try layersById(try parseStyle(sunReliefJson))
-        XCTAssertFalse(sunIds.contains(Cartography35DemReliefCache.hillshadeLayerId))
-        XCTAssertFalse(sunIds.contains(Cartography35DemReliefCache.terracesLayerId))
-        XCTAssertFalse(sunIds.contains(Cartography35DemReliefCache.contoursLineLayerId))
+        XCTAssertFalse(style.contains("dem-terraces"))
+        XCTAssertFalse(style.contains("dem_relief_v"))
+        XCTAssertFalse(style.contains("dem_contours_v"))
 
         // Empty samples & Sunlight HUD builder return nil gracefully with 0 crash.
         XCTAssertNil(Cartography35DemReliefCache.buildAndCacheFromSamples(
@@ -1305,6 +1275,49 @@ final class Cartography20IosTests: XCTestCase {
             packBBox: bbox,
             theme: .sunlightHud
         ))
+    }
+
+    func testDemCacheRejectsStaleVersionAndChangedIndexEvenWithValidPNG() throws {
+        guard let path = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"] else {
+            throw XCTSkip("Set TRAVERSE_NATIVE_CORE_DYLIB for the DEM cache integration test")
+        }
+        let core = try DlopenNativeCoreBridge(libraryPath: path)
+        defer { core.close() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let pack = root.appendingPathComponent("ru-mow-moscow")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let index = pack.appendingPathComponent(RegionPackDemProvider.hexIndexFilename)
+        try Data([1]).write(to: index)
+        let provider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        var samples: [tv_fog_dem_sample_t] = []
+        for i in 0..<100 {
+            let lat = 55.65 + Double(i / 10) / 50
+            let lon = 37.4 + Double(i % 10) / 25
+            samples.append(tv_fog_dem_sample_t(lat_deg: lat, lon_deg: lon, elevation_m: Int16(110 + i), reserved: 0))
+        }
+        let built = try XCTUnwrap(Cartography35DemReliefCache.buildAndCacheFromSamples(
+            samples: samples, packDirectory: pack, packBBox: moscowBBox, theme: .alabaster
+        ))
+        func readCache() -> Cartography35DemReliefDescriptor? {
+            Cartography35DemReliefCache.loadOrBuild(
+                packDirectory: pack, packBBox: moscowBBox, theme: .alabaster, demProvider: provider
+            )
+        }
+        XCTAssertEqual(readCache()?.contours, built.contours)
+        XCTAssertEqual(provider.fileReadCount, 0)
+        let header = pack.appendingPathComponent(".dem_relief_v3_alabaster.meta.json")
+        let current = try Data(contentsOf: header)
+        var stale = try XCTUnwrap(JSONSerialization.jsonObject(with: current) as? [String: Any])
+        XCTAssertEqual(stale["version"] as? Int, 3)
+        stale["version"] = 2
+        try JSONSerialization.data(withJSONObject: stale).write(to: header)
+        XCTAssertNil(readCache())
+        try current.write(to: header)
+        try Data([2]).write(to: index, options: .atomic)
+        Cartography35DemReliefCache.persist(built)
+        XCTAssertEqual(try Data(contentsOf: header), current)
+        XCTAssertNil(readCache())
     }
 
     func testCartography35StraightToPremultipliedRgbaAndCloudStippleTileGeneration() throws {
@@ -1521,26 +1534,16 @@ final class Cartography20IosTests: XCTestCase {
             0.0
         )
 
-        // 2. DEM disk cache rejects empty or non-PNG files and accepts valid 8-byte PNG header + non-empty GeoJSON.
-        let pngURL = tmpDir.appendingPathComponent("dem_relief_v2_alabaster.png")
-        let terrURL = tmpDir.appendingPathComponent("dem_terraces_v2.geojson")
-        let contURL = tmpDir.appendingPathComponent("dem_contours_v2.geojson")
-        try Data().write(to: pngURL)
-        try Data("{\"type\":\"FeatureCollection\",\"features\":[]}".utf8).write(to: terrURL)
-        try Data("{\"type\":\"FeatureCollection\",\"features\":[]}".utf8).write(to: contURL)
-        XCTAssertFalse(Cartography35DemReliefCache.isValidPngFile(at: pngURL))
-        XCTAssertFalse(Cartography35DemReliefCache.isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL))
-
-        try Data("NOT_A_PNG_HEADER".utf8).write(to: pngURL)
-        XCTAssertFalse(Cartography35DemReliefCache.isValidPngFile(at: pngURL))
-
-        let validPngBytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]
-        try Data(validPngBytes).write(to: pngURL)
-        XCTAssertTrue(Cartography35DemReliefCache.isValidPngFile(at: pngURL))
-        XCTAssertTrue(Cartography35DemReliefCache.isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL))
-
-        try Data().write(to: terrURL)
-        XCTAssertFalse(Cartography35DemReliefCache.isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL))
+        let url = Cartography35DemReliefCache.hillshadeURL(in: tmpDir, presetKey: "alabaster")
+        for bytes in [Data(), Data("not PNG".utf8), Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])] {
+            try bytes.write(to: url)
+            XCTAssertFalse(Cartography35DemReliefCache.isValidPngFile(at: url))
+        }
+        for theme in [TvTheme.alabaster, .alpine, .obsidian] {
+            XCTAssertEqual(theme.mapFog.contour.alpha, 1)
+            XCTAssertEqual(DemPresentation(theme: theme, reduceMotion: true).duration, 0)
+            XCTAssertEqual(DemPresentation(theme: theme, reduceMotion: false).duration, 0.24)
+        }
     }
 
     // MARK: - Cartography 3.5++ Canonical 3D Z-Order, Dual-Pass Peek-Through Route & Tomographic 3D Clouds
@@ -1828,6 +1831,35 @@ final class Cartography20IosTests: XCTestCase {
 
             XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(groundShadow, width: 704, height: 704))
             XCTAssertNotNil(Cartography35RgbaConverter.makeCGImageFromStraightRgba(crown, width: 704, height: 704))
+        }
+    }
+}
+
+extension Cartography20IosTests {
+    func testElevationLabelsRemainLegibleWhenFogIsReinstalled() {
+        let label = Cartography35DemReliefCache.contoursLabelLayerId
+        let stack = ["water", "buildings-3d", "road-label", label, "route-stroke-xray"]
+        XCTAssertEqual(FogLayerZOrderPolicy.lowestAnchorLayerId(in: stack), label)
+        XCTAssertFalse(FogLayerZOrderPolicy.aboveFogLayerIds.contains(Cartography35DemReliefCache.hillshadeLayerId))
+        XCTAssertFalse(FogLayerZOrderPolicy.aboveFogLayerIds.contains(Cartography35DemReliefCache.contoursLineLayerId))
+    }
+}
+
+extension Cartography20IosTests {
+    func testTerrainEnhancementPreservesFlatTintsAndMissingCoverage() {
+        for (preset, valley, shadow) in [
+            ("alpine", [126, 178, 150], [28, 46, 42]),
+            ("alabaster", [140, 184, 174], [34, 46, 66]),
+            ("obsidian", [20, 56, 82], [2, 5, 14])
+        ] {
+            var pixels = (valley + [40] + shadow + [90, 255, 250, 230, 80, 10, 4, 8, 0]).map { UInt8($0) }
+            let original = pixels
+            Cartography35DemReliefCache.enhanceShading(&pixels, presetKey: preset)
+            XCTAssertEqual(pixels[3], 40)
+            XCTAssertGreaterThan(pixels[7], 90)
+            XCTAssertGreaterThan(pixels[11], 80)
+            XCTAssertEqual(pixels[15], 0)
+            for i in pixels.indices where i % 4 != 3 { XCTAssertEqual(pixels[i], original[i]) }
         }
     }
 }

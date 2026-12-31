@@ -53,7 +53,6 @@ enum OfflineAtlasStyle {
         contoursVisible: Bool = true,
         buildingsVisible: Bool = true,
         glyphsTemplate: String? = nil,
-        demRelief: Cartography35DemReliefDescriptor? = nil,
         is3DMode: Bool = false
     ) throws -> String {
         let m = theme.mapFog
@@ -98,13 +97,6 @@ enum OfflineAtlasStyle {
             let floorMinZoom: Double? = overviewBasemap != nil ? 7.0 : nil
 
             layers.append(contentsOf: makeLandscapeLayers(m: m, isSunlight: isSunlight, floorMinZoom: floorMinZoom))
-            if relief, !isSunlight, let demRelief {
-                let demSources = makeDemReliefSources(demRelief: demRelief)
-                for (key, value) in demSources {
-                    sources[key] = value
-                }
-                layers.append(contentsOf: makeDemReliefLayers(m: m, contoursVisible: contoursVisible))
-            }
             layers.append(contentsOf: makeWaterLayers(m: m, isSunlight: isSunlight, floorMinZoom: floorMinZoom))
             // INVARIANT: Canonical 3D Z-order — buildings-2d, all ground roads, cycleways, bridges, and building-shadow MUST sit strictly below buildings-3d so 2D lines never slice across 3D building roofs at pitch 50°.
             layers.append(makeGroundBuildingFootprintLayer(m: m, floorMinZoom: floorMinZoom))
@@ -444,117 +436,6 @@ enum OfflineAtlasStyle {
                 minZoom: effectiveMinZoom(12.0, floor: floorMinZoom),
                 visible: !isSunlight
             ),
-        ]
-    }
-
-    private static func makeDemReliefSources(demRelief: Cartography35DemReliefDescriptor) -> [String: Any] {
-        let b = demRelief.bbox
-        return [
-            Cartography35DemReliefCache.hillshadeSourceId: [
-                "type": "image",
-                "url": demRelief.hillshadeImageURL.absoluteString,
-                "coordinates": [
-                    [b.minLon, b.maxLat],
-                    [b.maxLon, b.maxLat],
-                    [b.maxLon, b.minLat],
-                    [b.minLon, b.minLat],
-                ],
-            ],
-            Cartography35DemReliefCache.terracesSourceId: [
-                "type": "geojson",
-                "data": demRelief.terracesGeoJsonURL.absoluteString,
-            ],
-            Cartography35DemReliefCache.contoursSourceId: [
-                "type": "geojson",
-                "data": demRelief.contoursGeoJsonURL.absoluteString,
-            ],
-        ]
-    }
-
-    private static func makeDemReliefLayers(
-        m: TvMapFogTokens,
-        contoursVisible: Bool
-    ) -> [[String: Any]] {
-        let terraceOpacity: [Any] = [
-            "interpolate", ["linear"], ["zoom"],
-            10.5, 0.0,
-            11.5, 0.34,
-            14.5, 0.24,
-            15.5, 0.0,
-        ]
-        let contourWidth: [Any] = ["case", ["==", ["get", "major"], 1], 1.15, 0.65]
-        let contourOpacity: [Any] = ["case", ["==", ["get", "major"], 1], 0.52, 0.28]
-        let contourLabelText: [Any] = ["concat", ["to-string", ["get", "ele"]], " м"]
-
-        var contoursLineLayout: [String: Any] = ["line-cap": "round", "line-join": "round"]
-        var contoursLabelLayout: [String: Any] = [
-            "symbol-placement": "line",
-            "symbol-spacing": 320,
-            "text-field": contourLabelText,
-            "text-font": [fontRegular],
-            "text-size": 10.0,
-            "text-max-angle": 30,
-        ]
-        if !contoursVisible {
-            contoursLineLayout["visibility"] = "none"
-            contoursLabelLayout["visibility"] = "none"
-        }
-
-        return [
-            [
-                "id": Cartography35DemReliefCache.hillshadeLayerId,
-                "type": "raster",
-                "source": Cartography35DemReliefCache.hillshadeSourceId,
-                "paint": [
-                    "raster-opacity": 0.88,
-                    "raster-opacity-transition": ["duration": 240, "delay": 0],
-                    "raster-resampling": "linear",
-                ],
-            ],
-            [
-                "id": Cartography35DemReliefCache.terracesLayerId,
-                "type": "fill-extrusion",
-                "source": Cartography35DemReliefCache.terracesSourceId,
-                "minzoom": 10.5,
-                "maxzoom": 15.6,
-                "paint": [
-                    "fill-extrusion-color": rgbHex(m.reliefTerrace),
-                    "fill-extrusion-base": ["get", "base_m"] as [Any],
-                    "fill-extrusion-height": ["get", "height_m"] as [Any],
-                    "fill-extrusion-vertical-gradient": true,
-                    "fill-extrusion-opacity": terraceOpacity,
-                    "fill-extrusion-opacity-transition": ["duration": 240, "delay": 0],
-                ],
-            ],
-            [
-                "id": Cartography35DemReliefCache.contoursLineLayerId,
-                "type": "line",
-                "source": Cartography35DemReliefCache.contoursSourceId,
-                "minzoom": 11.0,
-                "layout": contoursLineLayout,
-                "paint": [
-                    "line-color": rgbHex(m.contour),
-                    "line-width": contourWidth,
-                    "line-opacity": contourOpacity,
-                    "line-opacity-transition": ["duration": 240, "delay": 0],
-                ],
-            ],
-            [
-                "id": Cartography35DemReliefCache.contoursLabelLayerId,
-                "type": "symbol",
-                "source": Cartography35DemReliefCache.contoursSourceId,
-                "minzoom": 12.5,
-                "filter": ["==", ["get", "major"], 1] as [Any],
-                "layout": contoursLabelLayout,
-                "paint": [
-                    "text-color": rgbHex(m.contour),
-                    "text-opacity": 0.82,
-                    "text-opacity-transition": ["duration": 240, "delay": 0],
-                    "text-halo-color": cssColor(m.labelHalo),
-                    "text-halo-width": 1.4,
-                    "text-halo-blur": 0.3,
-                ],
-            ],
         ]
     }
 

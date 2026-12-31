@@ -234,7 +234,6 @@ final class TraVerse22Pr5bTests: XCTestCase {
             cyclewaysVisible: true,
             contoursVisible: true,
             buildingsVisible: false,
-            demRelief: nil,
             is3DMode: false
         )
         let styleObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(styleJson.utf8)) as? [String: Any])

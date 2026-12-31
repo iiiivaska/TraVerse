@@ -2023,6 +2023,9 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func setReliefModeEnabled(_ enabled: Bool) {
+        #if DEBUG
+        if enabled && !atlasMap.isReliefMode { DemTiming.mark("relief-on") }
+        #endif
         atlasMap.isReliefMode = enabled
         atlasMap.isContoursLayerVisible = enabled
     }
