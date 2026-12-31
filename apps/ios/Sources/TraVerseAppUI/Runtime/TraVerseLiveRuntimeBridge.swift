@@ -1739,7 +1739,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     @discardableResult
     public func finalizeActiveRideFromWal() -> RecoveredWalRide? {
-        let (storeRef, rideTitle, rideQuestId, rideBikeId, pauseControllerRef, sessionActiveElapsedMs) = lock.withLock {
+        let pauseControllerRef = lock.withLock { pauseController }
+        let locationAdapter = (pauseControllerRef as? LiveCoreLocationAdapter).flatMap {
+            $0.walRecorder === walRecorder ? $0 : nil
+        }
+        let finalizingSession = locationAdapter?.claimWalFinalization()
+        if locationAdapter != nil && finalizingSession == nil { return nil }
+        let (storeRef, rideTitle, rideQuestId, rideBikeId, sessionActiveElapsedMs) = lock.withLock {
             invalidateActiveAutoRerouteLocked()
             isRideSessionActive = false
             isPaused = false
@@ -1750,15 +1756,31 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             lastFinalizedActiveElapsedMs = capturedElapsedMs
             activeRideQuestId = nil
             activeRideBikeId = nil
-            return (store, activeRideTitle, capturedQuestId, capturedBikeId, pauseController, capturedElapsedMs)
+            return (store, activeRideTitle, capturedQuestId, capturedBikeId, capturedElapsedMs)
         }
-        let activeRideId = walRecorder.currentRideId
+        let activeRideId = finalizingSession?.rideId ?? walRecorder.currentRideId
+        func completeLocationSession(removeWalId: String? = nil, removeAfterStop: Bool = false) {
+            if let locationAdapter, let finalizingSession {
+                locationAdapter.completeWalFinalization(finalizingSession, removeWal: removeWalId == finalizingSession.rideId)
+                return
+            }
+            if !removeAfterStop, let removeWalId { walRecorder.removeWalFile(rideId: removeWalId) }
+            pauseControllerRef?.stopBackgroundSession()
+            if removeAfterStop, let removeWalId { walRecorder.removeWalFile(rideId: removeWalId) }
+        }
         // INVARIANT: ADR-003 §2.3 — keep WAL intact during recovery; delete WAL only after main.sqlite commit succeeds.
         let recovered: RecoveredWalRide?
         do {
-            recovered = try walRecorder.finalizeActiveRide(confirmedDescent: false, removeWalAfterRecovery: false)
+            if let locationAdapter, let finalizingSession {
+                recovered = try locationAdapter.recoverFinalizingWal(finalizingSession)
+            } else {
+                recovered = try walRecorder.finalizeActiveRide(confirmedDescent: false, removeWalAfterRecovery: false)
+            }
+        } catch LiveCoreLocationAdapter.WalFinalizationError.superseded {
+            completeLocationSession()
+            return nil
         } catch {
-            pauseControllerRef?.stopBackgroundSession()
+            completeLocationSession()
             Task { @MainActor in
                 storeRef?.notifyRideFinalizationFailed(
                     message: "Не удалось прочитать WAL-файл заезда — данные сохранены на диске для восстановления.",
@@ -1769,10 +1791,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
 
         guard let recovered else {
-            pauseControllerRef?.stopBackgroundSession()
-            if let activeRideId {
-                walRecorder.removeWalFile(rideId: activeRideId)
-            }
+            completeLocationSession(removeWalId: activeRideId, removeAfterStop: true)
             Task { @MainActor in storeRef?.notifyRideDiscardedEmpty(rideId: activeRideId) }
             return nil
         }
@@ -1781,7 +1800,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         do {
             savedRide = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId, bikeId: rideBikeId)
         } catch {
-            pauseControllerRef?.stopBackgroundSession()
+            completeLocationSession()
             Task { @MainActor in
                 storeRef?.notifyRideFinalizationFailed(
                     message: "Не удалось сохранить заезд в main.sqlite — WAL сохранён на диске для восстановления.",
@@ -1794,8 +1813,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let sessionNewHexCount = lock.withLock {
             Set(recovered.unlockedCells).subtracting(rideBaselineCells).count
         }
-        walRecorder.removeWalFile(rideId: recovered.rideId)
-        pauseControllerRef?.stopBackgroundSession()
+        completeLocationSession(removeWalId: recovered.rideId)
         Task { @MainActor in
             storeRef?.notifyCompletedRideAvailable(
                 rideId: recovered.rideId,

@@ -116,6 +116,53 @@ private final class RecordingSessionProbe: NativeCoreBridging, @unchecked Sendab
     func close() {}
 }
 
+private final class RuntimeFinalizeWalProbe: NativeCoreBridging, @unchecked Sendable {
+    enum Event: Equatable { case append(Int64), close, recover }
+    private let lock = NSLock()
+    private var recorded: [NativeTrackPoint] = []
+    private var trace: [Event] = []
+    var events: [Event] { lock.withLock { trace } }
+
+    func abiSnapshot() throws -> NativeCoreABISnapshot {
+        NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+    }
+
+    func openWal(path: String) throws -> UInt64 {
+        try Data().write(to: URL(fileURLWithPath: path))
+        return 42
+    }
+
+    func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws {
+        lock.withLock {
+            recorded.append(point)
+            trace.append(.append(point.timestampMs))
+        }
+    }
+
+    func closeWal(handle: UInt64) throws { lock.withLock { trace.append(.close) } }
+
+    func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult {
+        lock.withLock {
+            trace.append(.recover)
+            return NativeWalRecoveryResult(fixes: recorded, segmentCount: 1)
+        }
+    }
+
+    func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
+        [0x8a283082800ffff]
+    }
+
+    func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+        0x8828308281fffff
+    }
+
+    func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 {
+        0x872830828ffffff
+    }
+
+    func close() {}
+}
+
 final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
     private func nativeBridge() throws -> DlopenNativeCoreBridge {
         guard let path = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"] else {
@@ -681,6 +728,112 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
         XCTAssertEqual(store.postRide.integrity, .trimmedMotorized)
         XCTAssertEqual(store.postRide.quarantinedSegmentCount, 1)
         XCTAssertTrue(store.postRide.canOverrideDescent)
+    }
+
+    @MainActor
+    func testRuntimeFinalizeDrainsAdmittedBatchBeforeCloseAndPreservesRetry() async throws {
+        let manager = CLLocationManager()
+        let first: Int64 = 1_770_000_000_000
+        let last = first + 1_000
+        func location(_ timestamp: Int64, longitude: Double) -> CLLocation {
+            CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 55.75, longitude: longitude),
+                altitude: 145, horizontalAccuracy: 5, verticalAccuracy: 4,
+                course: 90, speed: 6.5, timestamp: Date(timeIntervalSince1970: Double(timestamp) / 1_000)
+            )
+        }
+
+        for (attached, rejectSave) in [(false, false), (true, false), (true, true)] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tv-runtime-finalize-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let db = directory.appendingPathComponent("main.sqlite")
+            let store = try SqliteAtlasMainStore(mainSqliteURL: db)
+            defer { store.close() }
+            func exec(_ sql: String) throws {
+                try SqliteAtlasMainStore.withReadWriteDatabase(at: db) { db in
+                    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }
+            }
+            if rejectSave {
+                try exec("""
+                    CREATE TRIGGER reject_test_ride BEFORE INSERT ON rides
+                    BEGIN SELECT RAISE(ABORT, 'fixture save'); END
+                    """)
+            }
+            let accepted = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let probe = RuntimeFinalizeWalProbe()
+            let recorder = LiveWalRideRecorder(walDirectoryURL: directory, nativeCore: probe)
+            let adapter = LiveCoreLocationAdapter(
+                manager: SpyLocationManager(), walRecorder: recorder,
+                onAcceptedFix: { point in
+                    guard point.timestampMs == first else { return }
+                    accepted.signal()
+                    _ = release.wait(timeout: .now() + 10)
+                }
+            )
+            let bridge = TraVerseLiveRuntimeBridge(
+                persistence: store, riderID: TraVerseUuidV7Generator.generate(),
+                nativeCore: probe, walRecorder: recorder, pauseController: attached ? adapter : nil
+            )
+            let id = TraVerseUuidV7Generator.generate()
+            try adapter.startBackgroundSession(rideId: id)
+            defer { adapter.stopBackgroundSession() }
+            defer { release.signal() }
+            let walURL = recorder.walFileURL(for: id)
+            adapter.locationManager(manager, didUpdateLocations: [location(first, longitude: 37.60)])
+            XCTAssertEqual(accepted.wait(timeout: .now() + 5), .success)
+            adapter.locationManager(manager, didUpdateLocations: [location(last, longitude: 37.6001)])
+
+            if !attached {
+                // The old direct path can close and recover while the second admitted batch is still queued.
+                XCTAssertEqual(bridge.finalizeActiveRideFromWal()?.endedAtMs, first)
+                XCTAssertEqual(probe.events, [.append(first), .close, .recover])
+                release.signal()
+                adapter.flushWalQueue()
+                continue
+            }
+
+            let finish = Task.detached { bridge.finalizeActiveRideFromWal() }
+            for _ in 0..<500 where adapter.isUpdatingLocation {
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+            XCTAssertFalse(adapter.isUpdatingLocation)
+            XCTAssertEqual(probe.events, [.append(first)])
+            XCTAssertNil(bridge.finalizeActiveRideFromWal())
+            release.signal()
+            let recovered = await finish.value
+            XCTAssertEqual(probe.events, [.append(first), .append(last), .close, .recover])
+            if rejectSave {
+                XCTAssertNil(recovered)
+                XCTAssertFalse(try store.hasPersistedRideSync(rideId: id))
+                XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path))
+                try exec("DROP TRIGGER reject_test_ride")
+                let retry = try await recorder.recoverPendingRides(into: bridge)
+                XCTAssertEqual(retry.map(\.endedAtMs), [last])
+                let replay = try await recorder.recoverPendingRides(into: bridge)
+                XCTAssertTrue(replay.isEmpty)
+            } else {
+                XCTAssertEqual(recovered?.endedAtMs, last)
+            }
+            XCTAssertEqual(try store.rideByIdSync(rideId: id)?.endedAtMs, last)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: walURL.path))
+
+            // A captured generation must not close or unlink a reopened WAL of the same ride ID.
+            try adapter.startBackgroundSession(rideId: id)
+            let superseded = try XCTUnwrap(adapter.claimWalFinalization())
+            adapter.stopBackgroundSession()
+            try adapter.startBackgroundSession(rideId: id)
+            let beforeStale = probe.events
+            XCTAssertThrowsError(try adapter.recoverFinalizingWal(superseded))
+            adapter.completeWalFinalization(superseded, removeWal: true)
+            XCTAssertEqual(probe.events, beforeStale)
+            XCTAssertEqual(recorder.currentRideId, id)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path))
+        }
     }
 
     @MainActor

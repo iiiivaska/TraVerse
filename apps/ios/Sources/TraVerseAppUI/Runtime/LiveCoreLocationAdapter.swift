@@ -640,6 +640,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     private let lock = NSLock()
     // INVARIANT: ADR-003 §2.3 — isolate 1Hz WAL fsync writes onto a dedicated serial background queue so CLLocationManager callbacks never block the main thread.
     private let walQueue = DispatchQueue(label: "com.traverse.gps.wal.serial", qos: .userInitiated)
+    private let walQueueKey = DispatchSpecificKey<Bool>()
     private let manager: any LocationManagerControlling
     private let bundle: Bundle
     private let filter: LiveLocationFixFilter
@@ -661,12 +662,13 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     private var _latestHeadingSample: LiveHeadingSample?
     private let _hasBackgroundLocationCapability: Bool
     private var _backgroundLocationEnabled = false
-    private struct RecordingSession: Equatable, Sendable {
+    struct RecordingSession: Equatable, Sendable {
         let rideId: String
         let generation = UUID()
     }
 
     private var _recordingSession: RecordingSession?
+    private var _finalizingSession: RecordingSession?
     private var _isPaused = false
     private var _currentSegmentIndex: UInt32 = 0
     private var _hasRecordedFixInCurrentSegment = false
@@ -703,6 +705,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         self._accuracyAuthorization = Self.mapAccuracyAuthorization(resolvedManager.accuracyAuthorization)
         self._hasBackgroundLocationCapability = Self.hasLocationBackgroundMode(in: bundle)
         super.init()
+        walQueue.setSpecific(key: walQueueKey, value: true)
 
         // INVARIANT: Apple 2.5.4 — keep background GPS + blue indicator OFF by default and during passive Atlas monitoring; enable ONLY inside startBackgroundSession() for an active ride.
         resolvedManager.delegate = self
@@ -888,6 +891,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
                 filter.reset()
                 lock.withLock {
                     _recordingSession = session
+                    _finalizingSession = nil
                     _isUpdatingLocation = false
                 }
             }
@@ -918,8 +922,41 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     }
 
     public func stopBackgroundSession() {
-        let (wasUpdating, wasBackgroundEnabled, closingSession) = lock.withLock { () -> (Bool, Bool, RecordingSession?) in
-            let prevUpdating = _isUpdatingLocation
+        stopBackgroundSession(finalizing: nil, removeWal: false)
+    }
+
+    func claimWalFinalization() -> RecordingSession? {
+        guard DispatchQueue.getSpecific(key: walQueueKey) == nil else { return nil }
+        return lock.withLock {
+            guard _isUpdatingLocation, let session = _recordingSession else { return nil }
+            _isUpdatingLocation = false
+            _finalizingSession = session
+            return session
+        }
+    }
+
+    enum WalFinalizationError: Error { case superseded }
+
+    func recoverFinalizingWal(_ session: RecordingSession) throws -> RecoveredWalRide? {
+        guard DispatchQueue.getSpecific(key: walQueueKey) == nil else { throw WalFinalizationError.superseded }
+        return try walQueue.sync {
+            guard lock.withLock({ _recordingSession == session && _finalizingSession == session }),
+                  let walRecorder, walRecorder.currentRideId == session.rideId
+            else { throw WalFinalizationError.superseded }
+            return try walRecorder.finalizeActiveRide()
+        }
+    }
+
+    func completeWalFinalization(_ session: RecordingSession, removeWal: Bool) {
+        stopBackgroundSession(finalizing: session, removeWal: removeWal)
+    }
+
+    private func stopBackgroundSession(finalizing: RecordingSession?, removeWal: Bool) {
+        let stopping = lock.withLock { () -> (Bool, Bool, RecordingSession?)? in
+            if let finalizing {
+                guard _recordingSession == finalizing, _finalizingSession == finalizing else { return nil }
+            }
+            let prevUpdating = _isUpdatingLocation || _finalizingSession != nil
             let prevBackground = _backgroundLocationEnabled
             _isUpdatingLocation = false
             // INVARIANT: Reset _isMonitoringForegroundLocation when stopping CLLocationManager so post-ride Atlas can restart live blue-dot updates.
@@ -927,6 +964,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             _backgroundLocationEnabled = false
             return (prevUpdating, prevBackground, _recordingSession)
         }
+        guard let (wasUpdating, wasBackgroundEnabled, closingSession) = stopping else { return }
         if wasUpdating {
             manager.stopUpdatingLocation()
             manager.stopUpdatingHeadingIfAvailable()
@@ -949,13 +987,18 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             let shouldClose = lock.withLock {
                 guard _recordingSession == closingSession, !_isUpdatingLocation else { return false }
                 _recordingSession = nil
+                _finalizingSession = nil
                 _isPaused = false
                 _currentSegmentIndex = 0
                 _hasRecordedFixInCurrentSegment = false
                 return true
             }
             guard shouldClose else { return }
-            walRecorder?.closeActiveSession()
+            if let finalizing {
+                if removeWal { walRecorder?.removeWalFile(rideId: finalizing.rideId) }
+            } else {
+                walRecorder?.closeActiveSession()
+            }
             filter.reset()
         }
     }
