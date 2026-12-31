@@ -109,14 +109,19 @@ class RegionPackDistributionTest {
             it.fill(marker, 64, 96)
             MessageDigest.getInstance("SHA-256").digest(tar).copyInto(it, 96)
         }
-        fun manifest(data: ByteArray, source: Byte = data[64]): ByteArray {
+        fun manifest(
+            data: ByteArray,
+            source: Byte = data[64],
+            filename: String = "routing.tar.tvba",
+            length: Int = data.size,
+        ): ByteArray {
             val fingerprint = sha256Hex(data)
             return legacy.decodeToString().replace(
                 "\"artifacts\": {",
                 """
                 "graph_epoch_id": "moscow-2026-12", "epoch_fingerprint_sha256": "$fingerprint",
                 "artifacts": {
-                  "routing_tvba": {"filename":"routing.tar.tvba", "bytes":${data.size},
+                  "routing_tvba": {"filename":"$filename", "bytes":$length,
                     "sha256":"${sha256Hex(data)}", "epoch_fingerprint_sha256":"$fingerprint",
                     "osm_snapshot_sha256":"${"%02x".format(source).repeat(32)}"},
                 """.trimIndent(),
@@ -150,21 +155,36 @@ class RegionPackDistributionTest {
         try {
             val clean = body(1)
             val wet = body(2)
+            fun assertCommitted(doc: ByteArray, expected: ByteArray?) {
+                val dir = File(root, id)
+                assertContentEquals(doc, File(dir, "manifest.json").readBytes())
+                for (file in listOf("routing.tar", "basemap.pmtiles", "hex_index.bin.zst")) {
+                    assertContentEquals(tar, File(dir, file).readBytes())
+                }
+                if (expected == null) assertFalse(index.exists()) else assertContentEquals(expected, index.readBytes())
+            }
+            suspend fun reject(doc: ByteArray, data: ByteArray?, pin: ByteArray = doc, reason: String) {
+                val failure = assertFailsWith<IOException> { install(doc, data, pin) }
+                assertTrue(failure.message.orEmpty().contains(reason), "Expected $reason, got ${failure.message}")
+                assertCommitted(manifest(clean), clean)
+            }
             install(manifest(clean), clean)
-            assertFailsWith<IOException> { install(manifest(wet), wet, manifest(clean)) }
-            assertFailsWith<IOException> { install(manifest(wet), clean) }
-            assertFailsWith<IOException> { install(manifest(wet, 1), wet) }
-            assertFailsWith<IOException> { install(manifest(wet), null) }
-            assertContentEquals(clean, index.readBytes())
-            assertContentEquals(manifest(clean), File(index.parentFile, "manifest.json").readBytes())
+            assertCommitted(manifest(clean), clean)
+            reject(manifest(wet), wet, manifest(clean), "Manifest SHA-256 mismatch")
+            reject(manifest(wet), clean, reason = "SHA-256 verification failed")
+            reject(manifest(wet, 1), wet, reason = "Staged bicycle index")
+            reject(manifest(wet, filename = "other.tvba"), wet, reason = "Unsafe or invalid artifact descriptor")
+            reject(manifest(wet, length = 159), wet, reason = "Invalid bicycle index binding")
+            reject(manifest(wet, length = wet.size - 1), wet, reason = "exceeded declared byte length")
+            reject(manifest(wet), null, reason = "HTTP status 404")
             install(manifest(wet), wet)
-            assertContentEquals(wet, index.readBytes())
+            assertCommitted(manifest(wet), wet)
             install(legacy, null)
-            assertFalse(index.exists())
+            assertCommitted(legacy, null)
             val partial = File(root, ".partial-${sha256Hex(manifest(clean))}").apply { mkdirs() }
             File(partial, index.name).writeBytes(clean)
             install(manifest(clean), null, pin = null)
-            assertFalse(index.exists())
+            assertCommitted(manifest(clean), null)
         } finally {
             root.deleteRecursively()
         }
