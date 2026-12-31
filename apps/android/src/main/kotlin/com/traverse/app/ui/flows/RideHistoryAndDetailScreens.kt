@@ -474,6 +474,7 @@ fun JournalLogbookScreen(
     onOpenMilestonePostcard: () -> Unit,
     rideSilhouettes: Map<UuidV7, List<List<Pair<Float, Float>>>> = emptyMap(),
     modifier: Modifier = Modifier,
+    confirmedProgress: (@Composable () -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val view = LocalView.current
@@ -575,9 +576,6 @@ fun JournalLogbookScreen(
                 rideHistory.allSummaries.sumOf { it.distanceMeters } / 1000.0
             }
             val seasonKmText = remember(seasonKm) { TraVerseUiProjector.formatDecimalCommaRu(seasonKm, 1) }
-            val pctText = remember(territoryDashboard.masteryPercentPrecise) {
-                TraVerseUiProjector.formatDecimalCommaRu(territoryDashboard.masteryPercentPrecise, 1)
-            }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -592,45 +590,18 @@ fun JournalLogbookScreen(
                         .padding(theme.metrics.spacingLg),
                     verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        Text(
-                            text = "$seasonKmText км",
-                            style = theme.typography.displayHero.textStyle,
-                            color = theme.colors.inkPrimary,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "${territoryDashboard.regionName} · $pctText%",
-                            style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                            color = theme.colors.accentPrimary,
-                            maxLines = 1,
-                        )
-                    }
                     Text(
-                        text = "${rideHistory.allSummaries.size} заездов · ${TraVerseUiProjector.formatIntSpaced(territoryDashboard.shareableHexCount)} открытых гексов",
+                        text = "$seasonKmText км",
+                        style = theme.typography.displayHero.textStyle,
+                        color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "Все поездки",
                         style = theme.typography.bodySecondary.textStyle,
                         color = theme.colors.inkSecondary,
                         maxLines = 1,
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(theme.metrics.spacingXs + theme.hairlineBorder)
-                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                            .background(theme.colors.surfaceSunken),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(territoryDashboard.masteryProgressFraction.coerceIn(0.03f, 1f))
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                                .background(theme.colors.accentPrimary),
-                        )
-                    }
                 }
             }
         }
@@ -689,6 +660,11 @@ fun JournalLogbookScreen(
 
         when (selectedSegment) {
             JournalSegment.RIDES -> {
+                if (rideHistory.allSummaries.isNotEmpty() && confirmedProgress != null) {
+                    Box(modifier = Modifier.padding(horizontal = theme.metrics.spacingLg)) {
+                        confirmedProgress()
+                    }
+                }
                 JournalRidesSegmentContent(
                     state = rideHistory,
                     rideSilhouettes = rideSilhouettes,
@@ -1210,25 +1186,12 @@ private fun JournalRideRow(
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
-            ) {
-                Text(
-                    text = distanceText,
-                    style = theme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                    color = theme.colors.inkPrimary,
-                    maxLines = 1,
-                )
-                if (summary.unlockedHexCount > 0) {
-                    Text(
-                        text = "+${TraVerseUiProjector.russianHexNounPhrase(summary.unlockedHexCount)}",
-                        style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                        color = theme.colors.accentSecondary,
-                        maxLines = 1,
-                    )
-                }
-            }
+            Text(
+                text = distanceText,
+                style = theme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                color = theme.colors.inkPrimary,
+                maxLines = 1,
+            )
             TvIconView(
                 icon = TvIcon.ChevronForward,
                 size = theme.metrics.spacingLg,
@@ -1474,6 +1437,7 @@ fun RideDetailScreen(
     onRepeatRoute: ((reverse: Boolean) -> Unit)? = null,
     sampleElevationAt: ((Double) -> com.traverse.domain.navigation.ElevationScrubSample?)? = null,
     modifier: Modifier = Modifier,
+    confirmedProgress: (@Composable () -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val view = LocalView.current
@@ -1650,7 +1614,6 @@ fun RideDetailScreen(
                 ) {
                     val kmText = TraVerseUiProjector.formatDecimalCommaRu(ride.distanceMeters / 1000.0, 1)
                     val durationText = RideHistoryUiFormatter.formatDurationHuman(ride.endedAtMs - ride.startedAtMs)
-                    val hexesStripText = RideHistoryUiFormatter.formatNewHexesStripRu(ride.unlockedHexIds.size)
                     val dateText = RideHistoryUiFormatter.formatRideDateTime(ride.startedAtMs)
                     val bikeLabel = RideHistoryUiFormatter.resolveRideBikeDisplayLabel(ride.bikeId, state.bikes)
 
@@ -1805,12 +1768,13 @@ fun RideDetailScreen(
                         }
                     }
 
-                    // Single clean 3-metric strip without nested cards
                     Text(
-                        text = "$kmText км · $durationText · $hexesStripText",
+                        text = "$kmText км · $durationText",
                         style = theme.typography.metricInline.textStyle,
                         color = theme.colors.inkPrimary,
                     )
+
+                    confirmedProgress?.invoke()
 
                     // Interactive elevation profile with >= 20dp horizontal inset for Android Predictive Back
                     if (state.hasElevationData && state.elevationProfileMeters.size >= 2) {

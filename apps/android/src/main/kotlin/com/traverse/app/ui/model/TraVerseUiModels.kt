@@ -1816,12 +1816,12 @@ object TraVerseUiProjector {
                 } else {
                     ""
                 }
-                "Исключено $qKm км$speedSuffix (${state.quarantinedSegmentCount} сегм.) из Fog of War. Основной заезд ($kmText км · +$displayHexes гекс) полностью сохранён."
+                "Исключено $qKm км$speedSuffix (${state.quarantinedSegmentCount} сегм.) из Fog of War. Основной заезд ($kmText км) полностью сохранён."
             }
             hasQuarantine && ride != null ->
-                "Сегментов в карантине: ${state.quarantinedSegmentCount}. Аномальные участки исключены из Fog of War, основной заезд ($kmText км · +$displayHexes гекс) сохранён."
+                "Сегментов в карантине: ${state.quarantinedSegmentCount}. Аномальные участки исключены из Fog of War, основной заезд ($kmText км) сохранён."
             hasQuarantine && showDemo ->
-                "Последние 4.2 км (ср. 64 км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд ($kmText км · +$displayHexes гекс) полностью сохранён."
+                "Последние 4.2 км (ср. 64 км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд ($kmText км) полностью сохранён."
             else -> ""
         }
 

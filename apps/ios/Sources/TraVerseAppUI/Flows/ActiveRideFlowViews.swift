@@ -1087,10 +1087,7 @@ private struct PostRideCelebrationView: View {
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
-        let afterPct = String(format: "%.1f%%", store.postRide.cityPercentAfterTenths).replacingOccurrences(of: ".", with: ",")
         let localizedDist = store.postRide.acceptedDistanceKm.replacingOccurrences(of: ".", with: ",")
-        let hexWord = PostRideShareCardView.russianHexWordLowercase(for: store.postRide.acceptedHexCount)
         let gainInt = Int(max(0.0, store.postRide.elevationGainMeters).rounded())
         let providerRadius = (store.mapViewportProvider as? LiveMapLibreViewportProvider)?
             .maskedPrivacyZones
@@ -1130,34 +1127,18 @@ private struct PostRideCelebrationView: View {
                             .tvTextStyle(theme.typography.titleScreen)
                             .foregroundStyle(theme.colors.inkPrimary)
                             .lineLimit(2)
-                        Text("\(store.atlasMap.locationTitle) · открыто \(afterPct)")
+                        Text(store.atlasMap.locationTitle)
                             .tvTextStyle(theme.typography.bodySecondary)
                             .monospacedDigit()
                             .foregroundStyle(theme.colors.inkSecondary)
                     }
 
-                    // Hero Distance + Calm Hex Delta Pill
-                    HStack(alignment: .center, spacing: theme.metrics.spacingMd) {
-                        Text("\(localizedDist) км")
-                            .font(theme.typography.symbolFont(size: heroDistSize, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.colors.inkPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-
-                        HStack(spacing: theme.metrics.spacingXs) {
-                            TvIconView(.hexagon, size: theme.metrics.spacingMd, color: theme.colors.accentSecondary, weight: .semibold, filled: true)
-                            Text("+\(store.postRide.acceptedHexCount) \(hexWord)")
-                                .tvTextStyle(theme.typography.bodyMedium)
-                                .fontWeight(.semibold)
-                                .monospacedDigit()
-                                .foregroundStyle(theme.colors.accentSecondary)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, theme.metrics.spacingMd)
-                        .padding(.vertical, theme.metrics.spacingSm)
-                        .background(theme.colors.accentSecondarySoft, in: pillShape)
-                    }
+                    Text("\(localizedDist) км")
+                        .font(theme.typography.symbolFont(size: heroDistSize, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
 
                     // Clean 3-up metrics strip (no nested box soup)
                     HStack(spacing: theme.metrics.spacingMd) {
@@ -1201,6 +1182,8 @@ private struct PostRideCelebrationView: View {
                         }
                         .buttonStyle(.plain)
                     }
+
+                    ConfirmedRideProgressCard(content: .init(progress: store.confirmedPostRideProgress))
 
                     VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                         Text("Название поездки")
@@ -1297,6 +1280,7 @@ private struct PostRideCelebrationView: View {
 
 private struct PostRideActionBar: View {
     @Environment(\.tvTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let showPostcardButton: Bool
     let onOpenPostcard: () -> Void
     let onDismissToMap: () -> Void
@@ -1304,13 +1288,17 @@ private struct PostRideActionBar: View {
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let buttonShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let stackActions = dynamicTypeSize.isAccessibilitySize
+        let actions = stackActions
+            ? AnyLayout(VStackLayout(spacing: theme.metrics.spacingSm))
+            : AnyLayout(HStackLayout(spacing: theme.metrics.spacingSm))
 
         VStack(spacing: 0) {
             Rectangle()
                 .fill(theme.colors.borderSubtle)
                 .frame(height: sizing.hairline)
 
-            HStack(spacing: theme.metrics.spacingSm) {
+            actions {
                 if showPostcardButton {
                     Button {
                         TvHaptics.trigger(.mediumImpact)
@@ -1322,8 +1310,10 @@ private struct PostRideActionBar: View {
                                 .tvTextStyle(theme.typography.bodyPrimary)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(theme.colors.inkOnAccent)
-                                .lineLimit(1)
+                                .multilineTextAlignment(.center)
                         }
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .padding(.vertical, theme.metrics.spacingXs)
                         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchHudSecondary)
                         .background(theme.colors.accentPrimary, in: buttonShape)
                     }
@@ -1338,9 +1328,10 @@ private struct PostRideActionBar: View {
                         .tvTextStyle(theme.typography.bodyPrimary)
                         .fontWeight(.semibold)
                         .foregroundStyle(theme.colors.inkPrimary)
-                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
                         .padding(.horizontal, theme.metrics.spacingLg)
-                        .frame(maxWidth: showPostcardButton ? nil : .infinity, minHeight: theme.metrics.touchHudSecondary)
+                        .padding(.vertical, theme.metrics.spacingXs)
+                        .frame(maxWidth: showPostcardButton && !stackActions ? nil : .infinity, minHeight: theme.metrics.touchHudSecondary)
                         .background(theme.colors.surfaceElevated, in: buttonShape)
                         .overlay(buttonShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
                 }
@@ -1396,16 +1387,15 @@ private struct PostRideQuarantineReviewView: View {
                 VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
                     TvInverseHeaderPill(
                         title: "ЗАСЧИТАНО В АТЛАС",
-                        value: "\(store.postRide.acceptedDistanceKm) КМ · +\(store.postRide.acceptedHexCount) ГЕКС"
+                        value: "\(store.postRide.acceptedDistanceKm) КМ"
                     )
 
                     let quarantineMessage: String = {
-                        let hexWord = TraVerseUiStore.russianHexWord(for: store.postRide.acceptedHexCount)
                         if let tailKm = store.postRide.quarantinedTailKm,
                            let speedKmh = store.postRide.quarantinedSpeedKmh {
-                            return "Последние \(tailKm) км (ср. \(speedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) \(hexWord)) полностью сохранён."
+                            return "Последние \(tailKm) км (ср. \(speedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км) полностью сохранён."
                         }
-                        return "Исключено подозрительных сегментов: \(max(1, store.postRide.quarantinedSegmentCount)). Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) \(hexWord)) полностью сохранён."
+                        return "Исключено подозрительных сегментов: \(max(1, store.postRide.quarantinedSegmentCount)). Основной заезд (\(store.postRide.acceptedDistanceKm) км) полностью сохранён."
                     }()
                     let quarantineValue: String = {
                         if let tailKm = store.postRide.quarantinedTailKm,
@@ -1422,12 +1412,6 @@ private struct PostRideQuarantineReviewView: View {
                         secondaryActionLabel: "Это был спуск",
                         onPrimaryAction: { store.keepQuarantinedTrim() },
                         onSecondaryAction: { store.overrideQuarantinedDescent() }
-                    )
-
-                    TvLeaderRow(
-                        label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
-                        value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
-                        accent: .cobalt
                     )
 
                     TvLeaderRow(
@@ -1486,17 +1470,15 @@ private struct PostcardActivityShareSheet: UIViewControllerRepresentable {
 
 private struct PostcardFooterView: View {
     @Environment(\.tvTheme) private var theme
-    let acceptedHexCount: Int
+    let confirmedNewHexCount: Int?
     let acceptedDistanceKm: String
-    let regionTitle: String
-    let unlockedPercentRu: String
+    let regionCaption: String
     let durationFormatted: String
     let elevationGainMeters: Double
     let privacyFooterLabel: String
     let isPrivacyMasked: Bool
 
     var body: some View {
-        let hexWord = PostRideShareCardView.russianHexWordLowercase(for: acceptedHexCount)
         let formattedDistance = acceptedDistanceKm.replacingOccurrences(of: ".", with: ",")
         let gainInt = Int(max(0.0, elevationGainMeters).rounded())
         let heroSize: TvDimension = theme.metrics.spacing2xl + theme.metrics.spacingMd
@@ -1509,19 +1491,21 @@ private struct PostcardFooterView: View {
                 .lineLimit(1)
 
             HStack(spacing: theme.metrics.spacingSm) {
-                Text("+\(acceptedHexCount) \(hexWord)")
-                    .tvTextStyle(theme.typography.bodyMedium)
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.colors.accentSecondary)
-                Text("· \(durationFormatted) · ↑ \(gainInt) м")
+                if let metric = PostRideShareCardView.confirmedOpeningLabel(confirmedNewHexCount) {
+                    Text(metric)
+                        .tvTextStyle(theme.typography.bodyMedium)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.colors.accentSecondary)
+                }
+                Text("\(durationFormatted) · ↑ \(gainInt) м")
                     .tvTextStyle(theme.typography.bodySecondary)
                     .monospacedDigit()
                     .foregroundStyle(theme.colors.inkSecondary)
             }
             .lineLimit(1)
 
-            Text("\(regionTitle) · открыто \(unlockedPercentRu)")
+            Text(regionCaption)
                 .tvTextStyle(theme.typography.bodySecondary)
                 .monospacedDigit()
                 .foregroundStyle(theme.colors.inkSecondary)
@@ -1641,10 +1625,10 @@ private struct PostcardShareActionBar: View {
 private struct PostcardExportCanvasView: View {
     let theme: TvTheme
     let mapContext: TraVerseMapViewportContext
-    let acceptedHexCount: Int
+    let confirmedNewHexCount: Int?
     let acceptedDistanceKm: String
     let regionTitle: String
-    let unlockedPercentRu: String
+    let regionCaption: String
     let durationFormatted: String
     let elevationGainMeters: Double
     let isPrivacyZoneMasked: Bool
@@ -1698,10 +1682,9 @@ private struct PostcardExportCanvasView: View {
             }
 
             PostcardFooterView(
-                acceptedHexCount: acceptedHexCount,
+                confirmedNewHexCount: confirmedNewHexCount,
                 acceptedDistanceKm: acceptedDistanceKm,
-                regionTitle: regionTitle,
-                unlockedPercentRu: unlockedPercentRu,
+                regionCaption: regionCaption,
                 durationFormatted: durationFormatted,
                 elevationGainMeters: elevationGainMeters,
                 privacyFooterLabel: privacyFooter,
@@ -1824,10 +1807,9 @@ public struct PostRideShareCardView: View {
                     }
 
                     PostcardFooterView(
-                        acceptedHexCount: store.postRide.acceptedHexCount,
+                        confirmedNewHexCount: store.postRide.activePrivacyZoneCount == 0 ? store.confirmedPostRideProgress?.confirmedExportNewHexCount : nil,
                         acceptedDistanceKm: store.postRide.acceptedDistanceKm,
-                        regionTitle: store.atlasMap.locationTitle,
-                        unlockedPercentRu: store.atlasMap.formattedUnlockedPercentRu,
+                        regionCaption: store.postcardAtlasRegionCaption,
                         durationFormatted: store.postRide.durationFormatted,
                         elevationGainMeters: store.postRide.elevationGainMeters,
                         privacyFooterLabel: privacyFooter,
@@ -1896,19 +1878,22 @@ public struct PostRideShareCardView: View {
     ) -> URL? {
         // INVARIANT: Apple 5.1.3 — block social postcard export when ride is not eligible.
         guard store.postRide.isSocialShareEligible else { return nil }
+        store.refreshPostcardAtlasCoverage()
         let resolvedTheme = theme ?? store.resolvedTheme
         let mapContext = store.makeMapViewportContext(for: .sharePostcard, bottomInsetOverride: 0)
         let hasActivePrivacyZone = store.atlasMap.privacyZoneMasked && store.postRide.activePrivacyZoneCount > 0
         let activeRadius = hasActivePrivacyZone ? (store.postRide.privacyZoneRadiusMeters ?? store.privacyZone.radiusMeters) : nil
+        let confirmedProgress = store.confirmedPostRideProgress
+        let confirmedNewHexCount = store.postRide.activePrivacyZoneCount == 0 ? confirmedProgress?.confirmedExportNewHexCount : nil
         #if canImport(UIKit)
         let mapSnapshot = (store.mapViewportProvider as? LiveMapLibreViewportProvider)?.capturePostcardSnapshotImage()
         let content = PostcardExportCanvasView(
             theme: resolvedTheme,
             mapContext: mapContext,
-            acceptedHexCount: store.postRide.acceptedHexCount,
+            confirmedNewHexCount: confirmedNewHexCount,
             acceptedDistanceKm: store.postRide.acceptedDistanceKm,
             regionTitle: store.atlasMap.locationTitle,
-            unlockedPercentRu: store.atlasMap.formattedUnlockedPercentRu,
+            regionCaption: store.postcardAtlasRegionCaption,
             durationFormatted: store.postRide.durationFormatted,
             elevationGainMeters: store.postRide.elevationGainMeters,
             isPrivacyZoneMasked: hasActivePrivacyZone,
@@ -1920,10 +1905,10 @@ public struct PostRideShareCardView: View {
         let content = PostcardExportCanvasView(
             theme: resolvedTheme,
             mapContext: mapContext,
-            acceptedHexCount: store.postRide.acceptedHexCount,
+            confirmedNewHexCount: confirmedNewHexCount,
             acceptedDistanceKm: store.postRide.acceptedDistanceKm,
             regionTitle: store.atlasMap.locationTitle,
-            unlockedPercentRu: store.atlasMap.formattedUnlockedPercentRu,
+            regionCaption: store.postcardAtlasRegionCaption,
             durationFormatted: store.postRide.durationFormatted,
             elevationGainMeters: store.postRide.elevationGainMeters,
             isPrivacyZoneMasked: hasActivePrivacyZone,
@@ -1935,12 +1920,12 @@ public struct PostRideShareCardView: View {
         let renderer = ImageRenderer(content: content)
         renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
         renderer.scale = 2.0
-
         let fileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("traverse-postcard-\(UUID().uuidString).png")
 
         #if canImport(UIKit)
         guard let uiImage = renderer.uiImage, let data = uiImage.pngData() else { return nil }
+        guard confirmedNewHexCount == nil || store.confirmedPostRideProgress == confirmedProgress else { return nil }
         do {
             try data.write(to: fileURL, options: .atomic)
             return fileURL
@@ -1953,7 +1938,8 @@ public struct PostRideShareCardView: View {
             return nil
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
-        guard CGImageDestinationFinalize(destination) else {
+        guard CGImageDestinationFinalize(destination),
+              confirmedNewHexCount == nil || store.confirmedPostRideProgress == confirmedProgress else {
             try? FileManager.default.removeItem(at: fileURL)
             return nil
         }
@@ -1974,6 +1960,11 @@ public struct PostRideShareCardView: View {
         case 2, 3, 4: return "ГЕКСА"
         default: return "ГЕКСОВ"
         }
+    }
+
+    internal static func confirmedOpeningLabel(_ count: Int?) -> String? {
+        guard let count else { return nil }
+        return "\(count == 0 ? "" : "+")\(count) \(russianHexWordLowercase(for: count))"
     }
 
     internal static func russianHexWordLowercase(for count: Int) -> String {

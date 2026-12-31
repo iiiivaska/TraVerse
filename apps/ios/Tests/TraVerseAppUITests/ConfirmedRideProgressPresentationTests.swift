@@ -1,0 +1,195 @@
+import SQLite3
+import XCTest
+@testable import TraVerseAppUI
+
+final class ConfirmedRideProgressPresentationTests: XCTestCase {
+    @MainActor
+    func testFinishPostcardPercentRequiresVerifiedNonemptyAtlasCoverage() {
+        let store = TraVerseUiStore(atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.atlasMap.locationTitle = "Тестовый регион"
+        store.regionPackManager.activePackId = "fixture"
+        var counts: (opened: Int, total: Int)?
+        store.onReadVerifiedPostcardAtlasCoverage = { _ in counts }
+
+        store.refreshPostcardAtlasCoverage()
+        XCTAssertEqual(store.postcardAtlasRegionCaption, "Тестовый регион")
+
+        counts = (0, 0)
+        store.refreshPostcardAtlasCoverage()
+        XCTAssertEqual(store.postcardAtlasRegionCaption, "Тестовый регион")
+
+        counts = (0, 10)
+        store.refreshPostcardAtlasCoverage()
+        XCTAssertEqual(store.postcardAtlasRegionCaption, "Тестовый регион · открыто 0,0%")
+
+        counts = (2, 10)
+        store.refreshPostcardAtlasCoverage()
+        XCTAssertEqual(store.postcardAtlasRegionCaption, "Тестовый регион · открыто 20,0%")
+
+        counts = (1, 10_000)
+        store.refreshPostcardAtlasCoverage()
+        XCTAssertEqual(store.postcardAtlasRegionCaption, "Тестовый регион · открыто <0,1%")
+
+        store.regionPackManager.activePackId = "different"
+        XCTAssertEqual(store.postcardAtlasRegionCaption, "Тестовый регион")
+    }
+
+    @MainActor
+    func testPostcardPNGRequiresSQLiteReadToFinish() throws {
+        var handle: OpaquePointer?
+        let openStatus = sqlite3_open(":memory:", &handle)
+        defer { sqlite3_close(handle) }
+        XCTAssertEqual(openStatus, SQLITE_OK)
+        let db = try XCTUnwrap(handle)
+
+        func execute(_ sql: String) throws {
+            let status = sqlite3_exec(db, sql, nil, nil, nil)
+            guard status == SQLITE_OK else {
+                XCTFail(String(cString: sqlite3_errmsg(db)))
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+
+        let store = TraVerseUiStore(atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.atlasMap.locationTitle = "Тестовый регион"
+        store.regionPackManager.activePackId = "fixture"
+        store.postRide.isSocialShareEligible = true
+        store.onReadVerifiedPostcardAtlasCoverage = { _ in
+            guard let cells = try? SqliteAtlasMainStore.readShareableUnlockedCellIDs(
+                from: db, requireCompleteRead: true
+            ) else { return nil }
+            return (cells.filter { (1...10).contains($0) }.count, 10)
+        }
+
+        func export(_ expectedCaption: String) throws -> Data {
+            let url = try XCTUnwrap(PostRideShareCardView.renderPostcardPng(store: store))
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(store.postcardAtlasRegionCaption, expectedCaption)
+            let data = try Data(contentsOf: url)
+            XCTAssertGreaterThan(data.count, 24)
+            XCTAssertEqual(Array(data.prefix(24)), [
+                137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+                0, 0, 4, 56, 0, 0, 7, 128,
+            ])
+            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+            attachment.name = expectedCaption
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            return data
+        }
+
+        XCTAssertThrowsError(try SqliteAtlasMainStore.readShareableUnlockedCellIDs(from: db, requireCompleteRead: true))
+        XCTAssertEqual(try SqliteAtlasMainStore.readShareableUnlockedCellIDs(from: db), [])
+        try execute("""
+            CREATE TABLE fixture_rides (id INTEGER PRIMARY KEY, source_provider TEXT);
+            CREATE TABLE ride_hex_witness (ride_id INTEGER, h3_res10 INTEGER PRIMARY KEY);
+            CREATE VIEW rides AS
+                SELECT id, source_provider, 1 AS social_visibility_eligible FROM fixture_rides;
+            """)
+        let verifiedZero = try export("Тестовый регион · открыто 0,0%")
+        try execute("""
+            INSERT INTO fixture_rides VALUES (1, 'NATIVE_GPS'), (2, 'NATIVE_GPS'), (3, 'APPLE_HEALTHKIT');
+            INSERT INTO ride_hex_witness VALUES (1, 1), (2, 2), (3, 3);
+            """)
+        let verifiedTwo = try export("Тестовый регион · открыто 20,0%")
+        XCTAssertNotEqual(verifiedZero, verifiedTwo)
+
+        try execute("UPDATE fixture_rides SET source_provider = 'NATIVE_GPS' WHERE id = 3;")
+        for (failingRide, expectedFirstStep) in [(1, SQLITE_ERROR), (3, SQLITE_ROW)] {
+            try execute("""
+                DROP VIEW rides;
+                CREATE VIEW rides AS
+                    SELECT id, source_provider,
+                        abs(CASE WHEN id = \(failingRide) THEN -9223372036854775808 ELSE 1 END)
+                            AS social_visibility_eligible
+                    FROM fixture_rides;
+                """)
+            var probe: OpaquePointer?
+            defer { sqlite3_finalize(probe) }
+            XCTAssertEqual(sqlite3_prepare_v2(db, """
+                SELECT DISTINCT w.h3_res10 FROM ride_hex_witness w
+                INNER JOIN rides r ON r.id = w.ride_id
+                WHERE r.source_provider != 'APPLE_HEALTHKIT' AND r.social_visibility_eligible != 0
+                ORDER BY w.h3_res10 ASC;
+                """, -1, &probe, nil), SQLITE_OK)
+            XCTAssertEqual(sqlite3_step(probe), expectedFirstStep)
+            XCTAssertThrowsError(try SqliteAtlasMainStore.readShareableUnlockedCellIDs(from: db, requireCompleteRead: true))
+        }
+
+        let unknown = try export("Тестовый регион")
+        XCTAssertNotEqual(unknown, verifiedZero)
+        XCTAssertNotEqual(unknown, verifiedTwo)
+    }
+
+    func testPartialEvidenceSeparatesRideLevelFromUnconfirmedAndMeasuredOpenings() {
+        var progress = makeProgress(rideId: "ride-a")
+        let partial = ConfirmedRideProgressContent(progress: progress)
+        XCTAssertEqual(partial.details, [
+            "Поездок в журнале: 5", "Уровень в истории: 5", "Нет данных по району",
+        ])
+
+        progress.confirmedNewHexCount = 0
+        let zero = ConfirmedRideProgressContent(progress: progress)
+        XCTAssertTrue(zero.details.contains("Новые гексы: 0"))
+        progress.confirmedNewHexCount = 2
+        let measured = ConfirmedRideProgressContent(progress: progress)
+        XCTAssertTrue(measured.details.contains("Новые гексы: +2"))
+
+        let history = ConfirmedRideProgressContent(progress: makeProgress(rideId: nil), isHistory: true)
+        XCTAssertEqual(history.details, [
+            "Поездок в журнале: 5", "Уровни: 1, 2, 5", "Нет данных по району",
+        ])
+    }
+
+    @MainActor
+    func testPostcardDoesNotPromoteUnknownOrAStaleRideToConfirmedZero() {
+        let store = TraVerseUiStore()
+        var current = makeProgress(rideId: "ride-a")
+        store.onReadConfirmedRideProgress = { _ in current }
+
+        current.confirmedNewHexCount = 1
+        let unknown = store.confirmedPostcardOpenings(rideId: "ride-a", expected: current)
+        XCTAssertNil(PostRideShareCardView.confirmedOpeningLabel(unknown))
+
+        current.confirmedExportNewHexCount = 0
+        let verified = current
+        let zero = store.confirmedPostcardOpenings(rideId: "ride-a", expected: verified)
+        XCTAssertEqual(PostRideShareCardView.confirmedOpeningLabel(zero), "0 гексов")
+        XCTAssertNil(store.confirmedPostcardOpenings(rideId: "ride-b", expected: verified))
+
+        current = makeProgress(rideId: "ride-a", observationVersion: 5)
+        XCTAssertNil(store.confirmedPostcardOpenings(rideId: "ride-a", expected: verified))
+        store.onReadConfirmedRideProgress = { _ in nil }
+        XCTAssertNil(store.confirmedPostcardOpenings(rideId: "ride-a", expected: verified))
+    }
+
+    @MainActor
+    func testSwitchDeletionAndPolicyLossHideThePreviousRideProgress() {
+        let store = TraVerseUiStore()
+        var current: ConfirmedRideProgressSummary? = makeProgress(rideId: "ride-a")
+        store.onReadConfirmedRideProgress = { _ in current }
+        store.postRide.completedRideId = "ride-a"
+        store.activeRide.completedRideId = "ride-a"
+        XCTAssertEqual(store.confirmedPostRideProgress?.rideRepeatLevel, 5)
+
+        store.activeRide.completedRideId = "ride-b"
+        XCTAssertNil(store.confirmedPostRideProgress)
+        store.postRide.completedRideId = "ride-b"
+        XCTAssertNil(store.confirmedPostRideProgress)
+        current = makeProgress(rideId: "ride-b")
+        XCTAssertEqual(store.confirmedPostRideProgress?.rideId, "ride-b")
+
+        current = nil
+        let hidden = ConfirmedRideProgressContent(progress: store.confirmedPostRideProgress)
+        XCTAssertEqual(hidden.title, "Прогресс недоступен")
+        XCTAssertTrue(hidden.details.isEmpty)
+    }
+
+    private func makeProgress(rideId: String?, observationVersion: Int64 = 4) -> ConfirmedRideProgressSummary {
+        ConfirmedRideProgressSummary(
+            observationVersion: observationVersion, confirmedRideCount: 5, longestStreakDays: 2, ruleVersion: 1,
+            repeatThresholds: [1, 2, 5], streakThresholds: [1, 2],
+            rideId: rideId, rideRepeatLevel: rideId == nil ? nil : 5
+        )
+    }
+}

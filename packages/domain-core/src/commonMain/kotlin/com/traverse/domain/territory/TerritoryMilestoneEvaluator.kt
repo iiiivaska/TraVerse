@@ -341,7 +341,7 @@ object TerritoryMilestoneEvaluator {
         }
     }
 
-    private fun meetsPercentThreshold(
+    internal fun meetsPercentThreshold(
         unlockedCount: Long,
         totalCount: Long,
         percentThreshold: Int,

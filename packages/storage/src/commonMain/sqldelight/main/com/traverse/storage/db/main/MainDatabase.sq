@@ -207,6 +207,16 @@ SELECT
 FROM rides
 ORDER BY started_at_ms DESC, id DESC;
 
+selectConfirmedProgressRides:
+SELECT id, ended_at_ms FROM rides
+WHERE rider_id = ? AND social_visibility_eligible = 1
+ORDER BY id;
+
+selectConfirmedProgressHexIds:
+SELECT DISTINCT w.h3_res10
+FROM ride_hex_witness w JOIN rides r ON r.id = w.ride_id
+WHERE r.rider_id = ? AND r.social_visibility_eligible = 1;
+
 selectRideMetadataById:
 SELECT id, bike_id, distance_meters FROM rides WHERE id = ?;
 
@@ -322,6 +332,9 @@ INSERT OR REPLACE INTO privacy_zones(
 
 selectAllPrivacyZones:
 SELECT * FROM privacy_zones ORDER BY created_at_ms ASC, id ASC;
+
+countActiveProgressPrivacyZones:
+SELECT COUNT(*) FROM privacy_zones WHERE active != 0;
 
 deletePrivacyZoneById:
 DELETE FROM privacy_zones WHERE id = ?;

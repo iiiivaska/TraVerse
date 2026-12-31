@@ -67,6 +67,8 @@ import com.traverse.app.ui.flows.DataMilestoneShareCardScreen
 import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
 import com.traverse.app.ui.flows.GarageEditBikeScreen
 import com.traverse.app.ui.flows.ImportLocalBulkZipScreen
+import com.traverse.app.ui.flows.ConfirmedRideProgressSection
+import com.traverse.app.ui.flows.ConfirmedRideProgressTarget
 import com.traverse.app.ui.flows.JournalLogbookScreen
 import com.traverse.app.ui.flows.MapHomeColdStartFogScreen
 import com.traverse.app.ui.flows.MapHomeDarkScreen
@@ -1641,7 +1643,10 @@ fun TraVerseAppRoot(
                         val rideTitle = currentRide?.title?.takeIf { it.isNotBlank() } ?: "Заезд TraVerse"
                         val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
                         val activeZones = maxOf(summaryUi.activePrivacyZoneCount, effect.snapshot.appliedZoneIds.size)
-                        val unlockedHexCount = currentRide?.unlockedHexIds?.size ?: effect.snapshot.maskedHexIds.size
+                        val receiptRevision = appGraph.rideProgressReader.currentRevision()
+                        val confirmedNewHexCount = if (currentRide?.id == effect.snapshot.rideId && activeZones == 0) {
+                            appGraph.rideProgressReader.confirmedNewHexCountForExport(effect.snapshot.rideId, receiptRevision)
+                        } else null
                         val shareTheme = TvTheme.resolve(postcardPreset, postcardPreset.defaultMode)
                         try {
                             val artifact = withContext(Dispatchers.IO) {
@@ -1652,9 +1657,13 @@ fun TraVerseAppRoot(
                                     snapshot = effect.snapshot,
                                     theme = shareTheme,
                                     activePrivacyZoneCount = activeZones,
-                                    unlockedHexCount = unlockedHexCount,
+                                    confirmedNewHexCount = confirmedNewHexCount,
                                     mapSnapshotBitmap = capturedPostcardMapBitmap,
                                 )
+                            }
+                            if (confirmedNewHexCount != null && appGraph.rideProgressReader.currentRevision() != receiptRevision) {
+                                artifact.postcardFile?.delete()
+                                error("Прогресс поездки изменился. Повторите экспорт.")
                             }
                             AndroidShareExportGateway.launchSharesheet(context, artifact, rideTitle)
                             shareStatusTone = TvToastTone.Success
@@ -1702,7 +1711,10 @@ fun TraVerseAppRoot(
                         val rideTitle = currentRide?.title?.takeIf { it.isNotBlank() } ?: "Заезд TraVerse"
                         val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
                         val activeZones = maxOf(detailUi.activePrivacyZoneCount, effect.snapshot.appliedZoneIds.size)
-                        val unlockedHexCount = currentRide?.unlockedHexIds?.size ?: effect.snapshot.maskedHexIds.size
+                        val receiptRevision = appGraph.rideProgressReader.currentRevision()
+                        val confirmedNewHexCount = if (currentRide?.id == effect.snapshot.rideId && activeZones == 0) {
+                            appGraph.rideProgressReader.confirmedNewHexCountForExport(effect.snapshot.rideId, receiptRevision)
+                        } else null
                         try {
                             val artifact = withContext(Dispatchers.IO) {
                                 AndroidShareExportGateway.prepareArtifact(
@@ -1712,8 +1724,12 @@ fun TraVerseAppRoot(
                                     snapshot = effect.snapshot,
                                     theme = TvTheme.AtlasDark,
                                     activePrivacyZoneCount = activeZones,
-                                    unlockedHexCount = unlockedHexCount,
+                                    confirmedNewHexCount = confirmedNewHexCount,
                                 )
+                            }
+                            if (confirmedNewHexCount != null && appGraph.rideProgressReader.currentRevision() != receiptRevision) {
+                                artifact.postcardFile?.delete()
+                                error("Прогресс поездки изменился. Повторите экспорт.")
                             }
                             AndroidShareExportGateway.launchSharesheet(context, artifact, rideTitle)
                             rideDetailStatusTone = TvToastTone.Success
@@ -2900,6 +2916,13 @@ fun TraVerseAppRoot(
                     maskedPrivacyZones = activePrivacyZones,
                     primaryPrivacyRadiusLabel = postRidePrivacyStatus.primaryRadiusLabelRu,
                     isPrivacyMaskApplied = isPrivacyMaskApplied,
+                    confirmedProgress = {
+                        ConfirmedRideProgressSection(
+                            reader = appGraph.rideProgressReader,
+                            revisions = appGraph.rideProgressRevisions,
+                            target = ConfirmedRideProgressTarget.Ride(summary.rideId, currentRide?.id),
+                        )
+                    },
                     onUpdateRideTitle = { newTitle ->
                         val targetId = summaryState.ride?.id ?: summary.rideId
                         if (targetId != null) {
@@ -2975,8 +2998,14 @@ fun TraVerseAppRoot(
                         regionName = summaryRegionName,
                     )
                 }
+                val progressRevision by appGraph.rideProgressRevisions.collectAsStateWithLifecycle(initialValue = null)
+                val previewRideId = summaryState.exportPreview?.rideId
+                val confirmedNewHexCount = previewRideId
+                    ?.takeIf { it == summaryState.ride?.id && activePrivacyZones.isEmpty() }
+                    ?.let { appGraph.rideProgressReader.confirmedNewHexCountForExport(it, progressRevision) }
                 PostRideShareCardPrivacyZoneScreen(
                     summary = summary,
+                    confirmedNewHexCount = confirmedNewHexCount,
                     shareStatusMessage = shareStatusMessage,
                     shareStatusTone = shareStatusTone,
                     exportPreview = summaryState.exportPreview,
@@ -3035,6 +3064,13 @@ fun TraVerseAppRoot(
                 JournalLogbookScreen(
                     rideHistory = rideHistoryState,
                     territoryDashboard = territoryDashboard,
+                    confirmedProgress = {
+                        ConfirmedRideProgressSection(
+                            reader = appGraph.rideProgressReader,
+                            revisions = appGraph.rideProgressRevisions,
+                            target = ConfirmedRideProgressTarget.History,
+                        )
+                    },
                     rideSilhouettes = rideSilhouettes,
                     onQuickImportFile = {
                         if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
@@ -3160,10 +3196,9 @@ fun TraVerseAppRoot(
             TraVerseDestination.RideDetail -> {
                 val rideDetailState by appGraph.rideDetailViewModel.uiState.collectAsStateWithLifecycle()
                 val rideHistoryState by appGraph.rideHistoryViewModel.uiState.collectAsStateWithLifecycle()
-                val activeRideId = navState.activeRideDetailId
-                LaunchedEffect(activeRideId, rideHistoryState.allSummaries) {
-                    val targetId = activeRideId?.let { raw -> runCatching { UuidV7(raw) }.getOrNull() }
-                        ?: rideHistoryState.allSummaries.firstOrNull()?.id
+                val targetId = navState.activeRideDetailId?.let { UuidV7.parseOrNull(it) }
+                    ?: rideHistoryState.allSummaries.firstOrNull()?.id
+                LaunchedEffect(navState.activeRideDetailId, rideHistoryState.allSummaries) {
                     if (targetId != null &&
                         rideDetailState.ride?.id != targetId &&
                         !rideDetailState.isLoading
@@ -3179,6 +3214,13 @@ fun TraVerseAppRoot(
                 }
                 RideDetailScreen(
                     state = rideDetailState,
+                    confirmedProgress = {
+                        ConfirmedRideProgressSection(
+                            reader = appGraph.rideProgressReader,
+                            revisions = appGraph.rideProgressRevisions,
+                            target = ConfirmedRideProgressTarget.Ride(targetId, rideDetailState.ride?.id),
+                        )
+                    },
                     primaryPrivacyRadiusLabel = ridePrivacyStatus.primaryRadiusLabelRu,
                     activePrivacyZones = activeRidePrivacyZones,
                     statusMessage = rideDetailStatusMessage,

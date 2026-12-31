@@ -109,6 +109,8 @@ import com.traverse.presentation.paywall.BillingActionPort
 import com.traverse.presentation.paywall.BillingActionResult
 import com.traverse.presentation.paywall.PaywallViewModel
 import com.traverse.presentation.privacy.PrivacyZoneViewModel
+import com.traverse.presentation.progress.ConfirmedProgressSource
+import com.traverse.presentation.progress.RideProgressReader
 import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudViewModel
 import com.traverse.presentation.ride.RideRecordingPhase
@@ -117,6 +119,7 @@ import com.traverse.presentation.summary.PostRideSummaryViewModel
 import com.traverse.presentation.summary.TrackHexResolverPort
 import com.traverse.presentation.timelapse.AtlasTimeLapseViewModel
 import com.traverse.presentation.timelapse.TimeLapseVideoExporterPort
+import com.traverse.storage.MainRideProgressSource
 import com.traverse.storage.StorageRepository
 import com.traverse.storage.backup.AtlasBackupService
 import com.traverse.storage.backup.JvmZipArchiveCodec
@@ -255,6 +258,8 @@ class TraVerseAppGraph private constructor(
     val activeRideHudViewModel: ActiveRideHudViewModel,
     private val activeRideHudUiEffectsChannel: Channel<ActiveRideHudEffect>,
     val postRideSummaryViewModel: PostRideSummaryViewModel,
+    val rideProgressReader: RideProgressReader,
+    private val mainRideProgressSource: MainRideProgressSource,
     val bulkImportViewModel: BulkImportViewModel,
     val privacyZoneViewModel: PrivacyZoneViewModel,
     val bikeGarageViewModel: BikeGarageViewModel,
@@ -435,6 +440,7 @@ class TraVerseAppGraph private constructor(
     }
 
     val activeRideHudEffects: Flow<ActiveRideHudEffect> = activeRideHudUiEffectsChannel.receiveAsFlow()
+    val rideProgressRevisions = mainRideProgressSource.projectionRevisions
 
     val storage: StorageRepository
         get() = storageHandle.repository
@@ -445,6 +451,7 @@ class TraVerseAppGraph private constructor(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         phoneGuidance?.close()
+        mainRideProgressSource.close()
         voiceGuidanceController.shutdown()
         activityTracker?.close()
         uncaughtExceptionBridge.uninstall()
@@ -1157,6 +1164,12 @@ class TraVerseAppGraph private constructor(
                     }
                 }
             }
+            val mainRideProgress = storageHandle.repository.observeMainRideProgress(riderId, vmScope)
+            val rideProgressReader = RideProgressReader(object : ConfirmedProgressSource {
+                override fun currentSnapshot() = mainRideProgress.currentSnapshot()
+
+                override fun currentProjection() = mainRideProgress.currentProjection()
+            })
             val postRideSummaryViewModel = PostRideSummaryViewModel(
                 storagePort = storageHandle.repository,
                 circleClipper = circleClipperAdapter,
@@ -1167,6 +1180,7 @@ class TraVerseAppGraph private constructor(
                 regionPackHexIndex = resolvedRegionPackHexIndex,
                 elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
                 autoPauseEnabledProvider = { localPreferences.isAutoPauseEnabled },
+                refreshConfirmedProgress = mainRideProgress::requestRefresh,
             )
             val bulkImportViewModel = BulkImportViewModel(
                 storagePort = storageHandle.repository,
@@ -1493,6 +1507,8 @@ class TraVerseAppGraph private constructor(
                 activeRideHudViewModel = activeRideHudViewModel,
                 activeRideHudUiEffectsChannel = activeRideHudUiEffectsChannel,
                 postRideSummaryViewModel = postRideSummaryViewModel,
+                rideProgressReader = rideProgressReader,
+                mainRideProgressSource = mainRideProgress,
                 bulkImportViewModel = bulkImportViewModel,
                 privacyZoneViewModel = privacyZoneViewModel,
                 bikeGarageViewModel = bikeGarageViewModel,

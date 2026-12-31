@@ -174,7 +174,7 @@ object PostcardGeometryLayout {
     fun buildRenderSpec(
         rideTitle: String,
         distanceKmText: String,
-        unlockedHexCount: Int,
+        confirmedNewHexCount: Int?,
         snapshot: UnifiedExportSnapshot,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
         mapLeft: Float = 64f,
@@ -184,7 +184,7 @@ object PostcardGeometryLayout {
     ): PostcardRenderSpec {
         val hasPrivacyZone = activePrivacyZoneCount > 0 || snapshot.appliedZoneIds.isNotEmpty()
         val safeTitle = rideTitle.trim().ifEmpty { "Заезд TraVerse" }
-        val safeHexes = unlockedHexCount.coerceAtLeast(0)
+        val hexMetric = postcardOpeningMetric(confirmedNewHexCount.takeUnless { hasPrivacyZone })
         val geometry = projectMaskedTrack(
             snapshot = snapshot,
             left = mapLeft,
@@ -194,7 +194,7 @@ object PostcardGeometryLayout {
         )
         return PostcardRenderSpec(
             rideTitle = safeTitle,
-            heroMetricText = "+${com.traverse.app.ui.model.TraVerseUiProjector.russianHexNounPhrase(safeHexes)} · ${distanceKmText.replace('.', ',')} км",
+            heroMetricText = listOfNotNull(hexMetric, "${distanceKmText.replace('.', ',')} км").joinToString(" · "),
             headerBadgeText = if (hasPrivacyZone) "ДОМ СКРЫТ" else "ЗОНА НЕ ЗАДАНА",
             privacyBadgeText = if (hasPrivacyZone) "Privacy Zone скрыта" else "Privacy Zone не задана",
             privacySummaryText = if (hasPrivacyZone) {
@@ -209,13 +209,19 @@ object PostcardGeometryLayout {
     }
 }
 
+internal fun postcardOpeningMetric(confirmedCount: Int?): String? =
+    confirmedCount?.let {
+        val phrase = com.traverse.app.ui.model.TraVerseUiProjector.russianHexNounPhrase(it)
+        if (it == 0) phrase else "+$phrase"
+    }
+
 object AndroidPostcardRenderer {
     private const val SHARED_EXPORTS_DIR = "shared_exports"
 
     fun render9x16Bitmap(
         rideTitle: String,
         distanceKmText: String,
-        unlockedHexCount: Int,
+        confirmedNewHexCount: Int?,
         snapshot: UnifiedExportSnapshot,
         theme: TvTheme = TvTheme.AtlasDark,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
@@ -231,7 +237,7 @@ object AndroidPostcardRenderer {
         val spec = PostcardGeometryLayout.buildRenderSpec(
             rideTitle = rideTitle,
             distanceKmText = distanceKmText,
-            unlockedHexCount = unlockedHexCount,
+            confirmedNewHexCount = confirmedNewHexCount,
             snapshot = snapshot,
             activePrivacyZoneCount = activePrivacyZoneCount,
             mapLeft = mapRect.left,
@@ -248,7 +254,7 @@ object AndroidPostcardRenderer {
         cacheDir: File,
         rideTitle: String,
         distanceKmText: String,
-        unlockedHexCount: Int,
+        confirmedNewHexCount: Int?,
         snapshot: UnifiedExportSnapshot,
         theme: TvTheme = TvTheme.AtlasDark,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
@@ -257,7 +263,7 @@ object AndroidPostcardRenderer {
         val bitmap = render9x16Bitmap(
             rideTitle = rideTitle,
             distanceKmText = distanceKmText,
-            unlockedHexCount = unlockedHexCount,
+            confirmedNewHexCount = confirmedNewHexCount,
             snapshot = snapshot,
             theme = theme,
             activePrivacyZoneCount = activePrivacyZoneCount,

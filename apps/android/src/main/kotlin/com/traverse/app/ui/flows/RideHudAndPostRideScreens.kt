@@ -1264,6 +1264,7 @@ fun PostRideAntiCheatQuarantineScreen(
     onSaveAndOpenShareCard: () -> Unit,
     onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
+    confirmedProgress: (@Composable () -> Unit)? = null,
     rideSegments: List<TrackSegment> = emptyList(),
     rideUnlockedHexIds: Set<HexId> = emptySet(),
     maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
@@ -1386,13 +1387,16 @@ fun PostRideAntiCheatQuarantineScreen(
             color = theme.colors.surfacePrimary,
             border = if (theme.isDarkAppearance) BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassBorder) else null,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(theme.metrics.spacingLg),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            PostRideSummaryPanel(
+                pinPostcard = !summary.hasQuarantinedTail,
+                isPreparingExport = summary.isPreparingExport,
+                onOpenPostcard = {
+                    val trimmed = draftTitle.trim()
+                    if (trimmed.isNotEmpty() && trimmed != summary.rideTitle.trim()) {
+                        onUpdateRideTitle(trimmed)
+                    }
+                    onSaveAndOpenShareCard()
+                },
             ) {
                 if (!summary.hasQuarantinedTail) {
                     // TraVerse 3.0 Post-Ride Celebration Summary
@@ -1436,36 +1440,12 @@ fun PostRideAntiCheatQuarantineScreen(
                         }
                     }
 
-                    // Hero Distance + Calm AccentSecondary Hexes & City Delta pill
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${summary.distanceKmText.replace('.', ',')} км",
-                            style = theme.typography.displayHero.resolvedForFontScale(fontScale),
-                            color = theme.colors.inkPrimary,
-                            maxLines = 1,
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(theme.metrics.radiusChip),
-                            color = theme.colors.accentSecondarySoft,
-                        ) {
-                            Text(
-                                text = "+${TraVerseUiProjector.russianHexNounPhrase(summary.unlockedHexCount)}" +
-                                    (summary.cityDeltaText?.let { " · $it" }.orEmpty()),
-                                style = theme.typography.captionMetric.textStyle.copy(fontWeight = FontWeight.Bold),
-                                color = theme.colors.accentSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(
-                                    horizontal = theme.metrics.spacingMd,
-                                    vertical = theme.metrics.spacingSm,
-                                ),
-                            )
-                        }
-                    }
+                    Text(
+                        text = "${summary.distanceKmText.replace('.', ',')} км",
+                        style = theme.typography.displayHero.resolvedForFontScale(fontScale),
+                        color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                    )
 
                     // Clean 3-up metrics (В пути · Средняя · Набор)
                     Row(
@@ -1596,12 +1576,7 @@ fun PostRideAntiCheatQuarantineScreen(
                         }
                     }
 
-                    if (summary.unlockedAchievementTitles.isNotEmpty()) {
-                        TvToast(
-                            message = "Новое достижение: ${summary.unlockedAchievementTitles.first()}",
-                            tone = TvToastTone.Success,
-                        )
-                    } else if (summary.isDescentOverridden) {
+                    if (summary.isDescentOverridden) {
                         TvToast(
                             message = "Спуск подтверждён — участки восстановлены на карте",
                             tone = TvToastTone.Info,
@@ -1614,7 +1589,7 @@ fun PostRideAntiCheatQuarantineScreen(
                         color = theme.colors.inkPrimary,
                     )
                     Text(
-                        text = "${summary.distanceKmText.replace('.', ',')} км · +${summary.unlockedHexCount} новых участков",
+                        text = "${summary.distanceKmText.replace('.', ',')} км",
                         style = theme.typography.metricInline.textStyle,
                         color = theme.colors.inkSecondary,
                     )
@@ -1640,23 +1615,53 @@ fun PostRideAntiCheatQuarantineScreen(
                     }
                 }
 
+                confirmedProgress?.invoke()
+
                 if (!summary.errorMessage.isNullOrBlank()) {
                     TvToast(message = summary.errorMessage, tone = TvToastTone.Error)
                 }
-
-                TraVerse20PrimaryActionButton(
-                    title = "Открытка 9:16",
-                    onClick = {
-                        val trimmed = draftTitle.trim()
-                        if (trimmed.isNotEmpty() && trimmed != summary.rideTitle.trim()) {
-                            onUpdateRideTitle(trimmed)
-                        }
-                        onSaveAndOpenShareCard()
-                    },
-                    isLoading = summary.isPreparingExport,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
+        }
+    }
+}
+
+@Composable
+private fun PostRideSummaryPanel(
+    pinPostcard: Boolean,
+    isPreparingExport: Boolean,
+    onOpenPostcard: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    val action: @Composable (Modifier) -> Unit = { modifier ->
+        TraVerse20PrimaryActionButton(
+            title = "Открытка 9:16",
+            onClick = onOpenPostcard,
+            isLoading = isPreparingExport,
+            modifier = modifier.fillMaxWidth(),
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(theme.metrics.spacingLg),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+        ) {
+            content()
+            if (!pinPostcard) action(Modifier)
+        }
+        if (pinPostcard) {
+            action(
+                Modifier.padding(
+                    start = theme.metrics.spacingLg,
+                    end = theme.metrics.spacingLg,
+                    bottom = theme.metrics.spacingMd,
+                ),
+            )
         }
     }
 }
@@ -1713,6 +1718,7 @@ fun PostRideShareCardPrivacyZoneScreen(
     onSelectPreset: ((TvVisualPreset) -> Unit)? = null,
     maskedPrivacyZones: List<com.traverse.domain.model.PrivacyZone> = emptyList(),
     primaryPrivacyRadiusLabel: String? = null,
+    confirmedNewHexCount: Int? = null,
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
@@ -1883,14 +1889,16 @@ fun PostRideShareCardPrivacyZoneScreen(
                             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            com.traverse.app.ui.io.postcardOpeningMetric(confirmedNewHexCount.takeUnless { hasActivePrivacyZone })?.let { metric ->
+                                Text(
+                                    text = metric,
+                                    style = posterTheme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.Bold),
+                                    color = posterTheme.colors.accentSecondary,
+                                    maxLines = 1,
+                                )
+                            }
                             Text(
-                                text = "+${TraVerseUiProjector.russianHexNounPhrase(summary.unlockedHexCount)}",
-                                style = posterTheme.typography.metricInline.textStyle.copy(fontWeight = FontWeight.Bold),
-                                color = posterTheme.colors.accentSecondary,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "· ${summary.activeDurationText} · ${summary.elevationGainMetersText}",
+                                text = "${summary.activeDurationText} · ${summary.elevationGainMetersText}",
                                 style = posterTheme.typography.bodySecondary.textStyle,
                                 color = posterTheme.colors.inkSecondary,
                                 maxLines = 1,

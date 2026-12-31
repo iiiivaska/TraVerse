@@ -7,6 +7,114 @@ import XCTest
 @testable import TraVerseAppUI
 
 final class TraVerseProductionAppTests: XCTestCase {
+    func testRecoveredRideRefreshesConfirmedFactsOnlyAfterSuccessfulSave() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let backing = try SqliteAtlasMainStore(mainSqliteURL: directory.appendingPathComponent("main.sqlite"))
+        defer { backing.close() }
+        let persistence = SwitchablePersistencePort(backing: backing)
+        let bridge = makeConfirmedProgressBridge(persistence: persistence, directory: directory)
+        let ride = makeConfirmedProgressRide()
+
+        try bridge.loadPersistedState()
+        bridge.loadPostRideSummary(rideId: ride.rideId)
+        XCTAssertEqual(persistence.progressRefreshRideCounts, [0, 0])
+
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await bridge.persistRecoveredRide(ride)
+        }
+        do {
+            try await cancelled.value
+            XCTFail("Cancelled recovery saved a ride")
+        } catch is CancellationError {}
+        XCTAssertEqual(persistence.progressRefreshRideCounts, [0, 0])
+        XCTAssertEqual(try backing.persistedRideCountSync(), 0)
+
+        persistence.failSaves = true
+        XCTAssertThrowsError(try bridge.persistRecoveredRideSync(ride, title: nil))
+        XCTAssertEqual(persistence.progressRefreshRideCounts, [0, 0])
+
+        persistence.failSaves = false
+        _ = try bridge.persistRecoveredRideSync(ride, title: nil)
+        _ = try bridge.persistRecoveredRideSync(ride, title: nil)
+        XCTAssertEqual(persistence.progressRefreshRideCounts, [0, 0, 1, 1])
+        XCTAssertNil(try bridge.confirmedRideProgress())
+    }
+
+    #if canImport(TraVerseStorage)
+    func testLiveConfirmedProgressReloadsAfterRecoveryAndPrivacyChanges() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = LiveAtlasRideStorage(paths: try TraVerseStoragePaths.defaultContainer(baseDirectory: directory))
+        let bridge = makeConfirmedProgressBridge(persistence: storage, directory: directory)
+        let ride = makeConfirmedProgressRide()
+
+        try bridge.loadPersistedState()
+        let before = try await waitForConfirmedProgress(bridge)
+        XCTAssertEqual(before.confirmedRideCount, 0)
+
+        try await bridge.persistRecoveredRide(ride)
+        let committed = try await waitForConfirmedProgress(bridge)
+        XCTAssertEqual(committed.confirmedRideCount, 1)
+        XCTAssertEqual(committed.repeatThresholds, [1])
+        let selected = try XCTUnwrap(bridge.confirmedRideProgress(rideId: ride.rideId))
+        XCTAssertEqual(selected.rideId, ride.rideId)
+        XCTAssertEqual(selected.rideRepeatLevel, 1)
+        XCTAssertNil(selected.confirmedNewHexCount)
+        XCTAssertNil(try bridge.confirmedRideProgress(rideId: TraVerseUuidV7Generator.generate()))
+        bridge.loadPostRideSummary(rideId: ride.rideId)
+        let reloaded = try await waitForConfirmedProgress(bridge)
+        XCTAssertGreaterThan(reloaded.observationVersion, committed.observationVersion)
+        XCTAssertEqual(reloaded.repeatThresholds, committed.repeatThresholds)
+
+        let zoneId = TraVerseUuidV7Generator.generate()
+        try storage.savePrivacyZoneSync(PersistedPrivacyZone(
+            id: zoneId, name: "Synthetic", kind: "HOME", centerLatDeg: 0, centerLonDeg: 0,
+            radiusMeters: 500, jitterLatDeg: 0, jitterLonDeg: 0, createdAtMs: 0
+        ))
+        XCTAssertNil(try bridge.confirmedRideProgress())
+        XCTAssertNil(try bridge.confirmedRideProgress(rideId: ride.rideId))
+        XCTAssertTrue(try storage.deletePrivacyZoneSync(zoneId: zoneId))
+        let restored = try await waitForConfirmedProgress(bridge)
+        XCTAssertGreaterThan(restored.observationVersion, reloaded.observationVersion)
+        XCTAssertEqual(restored.repeatThresholds, committed.repeatThresholds)
+    }
+
+    private func waitForConfirmedProgress(_ bridge: TraVerseLiveRuntimeBridge) async throws -> ConfirmedRideProgressSummary {
+        for _ in 0..<100 {
+            if let progress = try bridge.confirmedRideProgress() { return progress }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return try XCTUnwrap(bridge.confirmedRideProgress())
+    }
+    #endif
+
+    private func makeConfirmedProgressBridge(
+        persistence: any AtlasRidePersistencePort,
+        directory: URL
+    ) -> TraVerseLiveRuntimeBridge {
+        let core = MockPersistenceNativeCore()
+        return TraVerseLiveRuntimeBridge(
+            persistence: persistence, riderID: TraVerseUuidV7Generator.generate(), nativeCore: core,
+            walRecorder: LiveWalRideRecorder(walDirectoryURL: directory.appendingPathComponent("wal"), nativeCore: core)
+        )
+    }
+
+    private func makeConfirmedProgressRide() -> RecoveredWalRide {
+        RecoveredWalRide(
+            rideId: TraVerseUuidV7Generator.generate(),
+            fixes: [
+                NativeTrackPoint(timestampMs: 1_000, lat: 0, lon: 0),
+                NativeTrackPoint(timestampMs: 2_000, lat: 0, lon: 0.001),
+            ],
+            unlockedCells: [0x8a283082800ffff], startH3Res8: 0x8828308281fffff,
+            distanceMeters: 100, startedAtMs: 1_000, endedAtMs: 2_000, segmentCount: 1,
+            gapBreakCount: 0, droppedCorruptTail: false, integrityFlag: .clean
+        )
+    }
+
     func testRuntimeConfigurationResolvesValidProductionValuesAndRedactsSecrets() {
         let validSentry = "https://0123456789abcdef@o12345.ingest.de.sentry.io/987654"
         let validRc = "appl_LiveTestKey1234567890"
@@ -1132,6 +1240,7 @@ private final class SwitchablePersistencePort: AtlasRidePersistencePort, @unchec
     private let lock = NSLock()
     private let backing: SqliteAtlasMainStore
     private var _failSaves = false
+    private var _progressRefreshRideCounts: [Int] = []
 
     init(backing: SqliteAtlasMainStore) {
         self.backing = backing
@@ -1140,6 +1249,15 @@ private final class SwitchablePersistencePort: AtlasRidePersistencePort, @unchec
     var failSaves: Bool {
         get { lock.withLock { _failSaves } }
         set { lock.withLock { _failSaves = newValue } }
+    }
+
+    var progressRefreshRideCounts: [Int] {
+        lock.withLock { _progressRefreshRideCounts }
+    }
+
+    func requestConfirmedRideProgressRefresh(riderId: String) {
+        guard let count = try? backing.persistedRideCountSync() else { return }
+        lock.withLock { _progressRefreshRideCounts.append(count) }
     }
 
     func hasPersistedRideSync(rideId: String) throws -> Bool {
