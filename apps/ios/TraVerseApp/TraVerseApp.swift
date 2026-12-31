@@ -241,6 +241,10 @@ private final class TraVerseAppController: ObservableObject {
             provider = LiveMapLibreViewportProvider(regionPacksRoot: paths.regionPacksDirectoryURL)
         }
         self.mapProvider = provider
+        provider.onReadPostcardPrivacyZones = { [weak storage] in
+            guard let storage else { throw CocoaError(.fileReadUnknown) }
+            return try storage.activePrivacyZonesSync()
+        }
         provider.attachDemProvider(demProvider)
         provider.attachNativeCore(nativeCore)
 
@@ -468,6 +472,17 @@ private final class TraVerseAppController: ObservableObject {
         }
         uiStore.onShareableUnlockedHexIds = { [weak bridge] in
             Set(bridge?.shareableUnlockedCellIDs() ?? [])
+        }
+        uiStore.onReadVerifiedPostcardAtlasCoverage = { [weak self, weak demProvider, weak storage] packId in
+            guard let directory = self?.activePackDirectory, directory.lastPathComponent == packId,
+                  let expectedCount = Self.manifestHexCount(at: directory), expectedCount > 0,
+                  let index = demProvider?.rideableHexSnapshot(packId: packId), index.count == expectedCount,
+                  let storage, let zones = try? storage.activePrivacyZonesSync(), zones.isEmpty,
+                  let unlocked = try? storage.verifiedPostcardUnlockedCellIDsSync() else { return nil }
+            let opened = Set(unlocked).reduce(into: 0) { count, cellId in
+                if index.containsCell(cellId) { count += 1 }
+            }
+            return (opened, expectedCount)
         }
         uiStore.onResolveH3Neighbors = { [weak nativeCore] cell in
             (try? nativeCore?.gridDiskK1(cell)) ?? [cell]

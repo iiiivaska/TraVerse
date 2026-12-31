@@ -6,14 +6,46 @@ import app.cash.sqldelight.driver.native.NativeSqliteDriver
 import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.Ride
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.territory.RideAchievementKind
+import com.traverse.domain.territory.ProgressAvailability
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.main.MainDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+
+class IosConfirmedRideProgress internal constructor(
+    val observationVersion: Long,
+    val confirmedRideCount: Int,
+    val longestStreakDays: Int,
+    val ruleVersion: Long,
+    val repeatThresholds: List<Int>,
+    val streakThresholds: List<Int>,
+    val rideId: String?,
+    val rideRepeatLevel: Int?,
+    val confirmedNewHexCount: Int?,
+    val confirmedExportNewHexCount: Int?,
+)
+
+interface IosConfirmedRideProgressObserver {
+    fun progressDidChange()
+}
 
 class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hkPath: String, cachePath: String) {
     private val drivers = mutableListOf<NativeSqliteDriver>()
     private val cacheDb: UnlockedHexCacheDatabase
     private val repository: StorageRepository
+    private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var progressRider: UuidV7? = null
+    private var progressSource: MainRideProgressSource? = null
+    private var progressObserver: IosConfirmedRideProgressObserver? = null
+    private var progressObservationJob: Job? = null
 
     init {
         try {
@@ -108,6 +140,51 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
             "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
         }
         repository.saveRideBlocking(ride)
+    }
+
+    @Throws(Exception::class)
+    fun refreshConfirmedRideProgress(riderId: String) {
+        val rider = UuidV7.parse(riderId)
+        if (progressRider != rider) {
+            progressSource?.let { source -> runBlocking { source.closeAndJoin() } }
+            progressSource = repository.observeMainRideProgress(rider, progressScope)
+            progressRider = rider
+            observeConfirmedRideProgress(progressObserver)
+        } else {
+            progressSource?.requestRefresh()
+        }
+    }
+
+    @Throws(Exception::class)
+    fun confirmedRideProgress(riderId: String): IosConfirmedRideProgress? =
+        confirmedRideProgressForRide(riderId, null)
+
+    @Throws(Exception::class)
+    fun confirmedRideProgressForRide(riderId: String, rideId: String?): IosConfirmedRideProgress? {
+        if (progressRider != UuidV7.parse(riderId)) return null
+        val source = progressSource ?: return null
+        val projection = source.currentProjection() ?: return null
+        val revision = projection.revision ?: return null
+        val ride = rideId?.let { UuidV7.parseOrNull(it) ?: return null }
+        if (ride != null && projection.rideAvailability(ride) == ProgressAvailability.UNOBSERVABLE) return null
+        val count = projection.confirmedRideCount ?: return null
+        val streak = projection.longestStreakDays ?: return null
+        val result = IosConfirmedRideProgress(
+            revision.observationVersion, count, streak, revision.ruleVersion,
+            projection.achievements.filter { it.kind == RideAchievementKind.REPEAT }.map { it.threshold },
+            projection.achievements.filter { it.kind == RideAchievementKind.STREAK }.map { it.threshold },
+            ride?.value, ride?.let(projection::repeatLevelForRide), ride?.let(projection::confirmedNewHexCount),
+            ride?.let(projection::confirmedNewHexCountForExport),
+        )
+        return result.takeIf { source.currentProjection() === projection }
+    }
+
+    fun observeConfirmedRideProgress(observer: IosConfirmedRideProgressObserver?) {
+        progressObservationJob?.cancel()
+        progressObserver = observer
+        progressObservationJob = progressSource?.let { source ->
+            observer?.let { progressScope.launch { source.observeProjectionChanges(observer::progressDidChange) } }
+        }
     }
 
     @Throws(Exception::class)
@@ -250,6 +327,11 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
         repository.restoreAtlasEntries(entries.mapValues { it.value.encodeToByteArray() })
 
     fun close() {
+        observeConfirmedRideProgress(null)
+        progressSource?.let { source -> runBlocking { source.closeAndJoin() } }
+        progressSource = null
+        progressRider = null
+        progressScope.cancel()
         drivers.asReversed().forEach { it.close() }
         drivers.clear()
     }

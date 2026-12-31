@@ -495,7 +495,7 @@ class RideHistoryAndDetailScreenTest {
                     snapshot = shareEffect.snapshot,
                     theme = TvTheme.AtlasDark,
                     activePrivacyZoneCount = 1,
-                    unlockedHexCount = 1,
+                    confirmedNewHexCount = 1,
                 )
                 assertTrue(artifact.gpxFile.isFile)
                 assertTrue(artifact.trimmedMeters > 0)

@@ -194,12 +194,20 @@ class AndroidParityPr3Test {
         val specZero = PostcardGeometryLayout.buildRenderSpec(
             rideTitle = "Утренний заезд",
             distanceKmText = "4.2",
-            unlockedHexCount = 3,
+            confirmedNewHexCount = 0,
             snapshot = snapshotZeroZones,
             activePrivacyZoneCount = 0,
         )
         assertEquals("ЗОНА НЕ ЗАДАНА", specZero.headerBadgeText)
         assertEquals("Privacy Zone не задана", specZero.privacyBadgeText)
+        assertEquals("0 гексов · 4,2 км", specZero.heroMetricText)
+        val unknown = PostcardGeometryLayout.buildRenderSpec(
+            rideTitle = "Повторный проезд",
+            distanceKmText = "4.2",
+            confirmedNewHexCount = null,
+            snapshot = snapshotZeroZones,
+        )
+        assertEquals("4,2 км", unknown.heroMetricText)
         assertFalse(specZero.showPrivacyZoneChip)
         assertEquals("© OpenStreetMap contributors", specZero.attributionText)
         assertEquals("PostcardRenderSpec(<redacted>)", specZero.toString())
@@ -219,12 +227,13 @@ class AndroidParityPr3Test {
         val specClipped = PostcardGeometryLayout.buildRenderSpec(
             rideTitle = "Заезд мимо дома",
             distanceKmText = "6.4",
-            unlockedHexCount = 8,
+            confirmedNewHexCount = 8,
             snapshot = snapshotClipped,
             activePrivacyZoneCount = 1,
         )
         assertEquals("ДОМ СКРЫТ", specClipped.headerBadgeText)
         assertEquals("Privacy Zone скрыта", specClipped.privacyBadgeText)
+        assertEquals("6,4 км", specClipped.heroMetricText)
         assertTrue(specClipped.showPrivacyZoneChip)
         assertEquals(2, specClipped.geometry.segments.size)
         assertEquals(1, specClipped.geometry.gapMarkers.size)
@@ -233,6 +242,11 @@ class AndroidParityPr3Test {
         val zeroSummary = AndroidShareExportGateway.buildShareSummaryText("Утро", "4.2", snapshotZeroZones, 0)
         assertTrue(zeroSummary.contains("Privacy Zone не задана"))
         assertTrue(zeroSummary.contains("© OpenStreetMap contributors"))
+        assertFalse(zeroSummary.contains("гекс"))
+        val confirmedZeroSummary = AndroidShareExportGateway.buildShareSummaryText(
+            "Утро", "4.2", snapshotZeroZones, confirmedNewHexCount = 0,
+        )
+        assertTrue(confirmedZeroSummary.contains("0 гексов"))
         val clippedSummary = AndroidShareExportGateway.buildShareSummaryText("Вечер", "6.4", snapshotClipped, 1)
         assertTrue(clippedSummary.contains("скрыто 1 зон"))
         assertTrue(clippedSummary.contains("95 м"))

@@ -651,6 +651,10 @@ public struct RideHistoryLedgerSection: View {
                 TvToast(message: errorMessage, tone: .error)
             }
 
+            if !history.allSummaries.isEmpty {
+                ConfirmedRideProgressCard(content: .init(progress: store.confirmedRideProgress(rideId: nil), isHistory: true))
+            }
+
             if history.isLoading && history.allSummaries.isEmpty {
                 TvLoadingSkeleton(lineCount: 3)
             } else if history.allSummaries.isEmpty {
@@ -918,6 +922,7 @@ private struct RideDetailActivityShareSheet: UIViewControllerRepresentable {
 
 public struct RideDetailView: View {
     @Environment(\.tvTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var store: TraVerseUiStore
     public let rideId: String
 
@@ -992,6 +997,10 @@ public struct RideDetailView: View {
                                         cardShape: cardShape,
                                         sizing: sizing
                                     )
+
+                                    if ride.id == rideId {
+                                        ConfirmedRideProgressCard(content: .init(progress: store.confirmedRideProgress(rideId: rideId)))
+                                    }
 
                                     // 3. Interactive Elevation Profile Chart (12pt horizontal Canvas inset, scrubs live map marker)
                                     RideDetailElevationProfileCard(
@@ -1158,8 +1167,6 @@ public struct RideDetailView: View {
             rideBikeId: ride.bikeId,
             availableBikes: store.bikeGarage.bikes
         )
-        let displayedHexCount = detail.displayedUnlockedHexCount
-        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(displayedHexCount)) \(TraVerseUiStore.russianNewHexPhrase(for: displayedHexCount))"
         let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let isDeletedBike = RideHistoryUiFormatter.isRideBikeDeleted(
             rideBikeId: ride.bikeId,
@@ -1249,8 +1256,7 @@ public struct RideDetailView: View {
                 .background(theme.colors.surfaceElevated, in: cardShape)
             }
 
-            // Single calm 3-metric row without nested card clutter
-            Text("\(kmText) · \(durationText) · \(hexCountText)")
+            Text("\(kmText) · \(durationText)")
                 .tvTextStyle(theme.typography.metricInline)
                 .foregroundStyle(theme.colors.inkPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1295,6 +1301,9 @@ public struct RideDetailView: View {
         let canShareGpxAndRepeat = detail.isExternalShareAllowed && !isHealthKitRide
         let canExportPostcard = canShareGpxAndRepeat || isHealthKitRide
         let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let actions = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: theme.metrics.spacingSm))
+            : AnyLayout(HStackLayout(spacing: theme.metrics.spacingSm))
 
         return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
             if isHealthKitRide {
@@ -1320,7 +1329,7 @@ public struct RideDetailView: View {
                 TvToast(message: errorMessage, tone: .error)
             }
 
-            HStack(spacing: theme.metrics.spacingSm) {
+            actions {
                 Button {
                     if isHealthKitRide {
                         TvHaptics.trigger(.lightImpact)
@@ -1341,9 +1350,10 @@ public struct RideDetailView: View {
                         Text("Открытка 9:16")
                             .tvTextStyle(theme.typography.buttonLabel)
                             .foregroundStyle(theme.colors.inkOnAccent)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .multilineTextAlignment(.center)
                     }
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .padding(.vertical, theme.metrics.spacingXs)
                     .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
                     .background(canExportPostcard ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: ctaShape)
                 }
@@ -1361,8 +1371,9 @@ public struct RideDetailView: View {
                     Text("Экспорт GPX")
                         .tvTextStyle(theme.typography.buttonLabel)
                         .foregroundStyle(canShareGpxAndRepeat && !detail.isLoading ? theme.colors.inkPrimary : theme.colors.inkTertiary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .padding(.vertical, theme.metrics.spacingXs)
                         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
                         .background(theme.colors.surfaceElevated, in: ctaShape)
                 }
@@ -1426,6 +1437,7 @@ public struct RideDetailView: View {
         let mapProvider = store.mapViewportProvider as? LiveMapLibreViewportProvider
         let nativeCore = mapProvider?.attachedNativeCore
         let gazetteer = store.onLoadGazetteerMacroEntries?() ?? []
+        let expectedProgress = store.confirmedRideProgress(rideId: ride.id)
         let preRenderedMap = await TimeLapseMp4Exporter.renderRidePostcardMapImage(
             ride: ride,
             maskedSegments: maskedSegments,
@@ -1436,6 +1448,10 @@ public struct RideDetailView: View {
             hexCenterResolver: store.onResolveH3Center,
             gazetteerEntries: gazetteer
         )
+        guard store.rideDetail.ride?.id == ride.id else { return }
+        let confirmedNewHexCount = activeZones.isEmpty
+            ? store.confirmedPostcardOpenings(rideId: ride.id, expected: expectedProgress)
+            : nil
         if let pngURL = Self.renderRideDetailPostcardPng(
             ride: ride,
             displayTitle: displayTitle,
@@ -1445,8 +1461,15 @@ public struct RideDetailView: View {
             activePrivacyRadiusMeters: activeZones.map { Int($0.radiusMeters.rounded()) }.max(),
             theme: theme,
             includeHealthKitVisualsOnDevice: includeHealthKitVisualsOnDevice,
-            preRenderedMapImage: preRenderedMap
+            preRenderedMapImage: preRenderedMap,
+            confirmedNewHexCount: confirmedNewHexCount
         ) {
+            if confirmedNewHexCount != nil,
+               store.confirmedPostcardOpenings(rideId: ride.id, expected: expectedProgress) != confirmedNewHexCount {
+                try? FileManager.default.removeItem(at: pngURL)
+                store.rideDetail.errorMessage = "Прогресс поездки изменился. Повторите экспорт."
+                return
+            }
             store.rideDetail.errorMessage = nil
             store.rideDetail.statusMessage = "Открытка 9:16 готова к отправке"
             lastPresentedShareURL = pngURL
@@ -1466,7 +1489,8 @@ public struct RideDetailView: View {
         activePrivacyRadiusMeters: Int? = nil,
         theme: TvTheme,
         includeHealthKitVisualsOnDevice: Bool = false,
-        preRenderedMapImage: CGImage? = nil
+        preRenderedMapImage: CGImage? = nil,
+        confirmedNewHexCount: Int? = nil
     ) -> URL? {
         // INVARIANT: Apple 5.1.3(i) defense-in-depth — default path rejects APPLE_HEALTHKIT rides;
         // only explicit on-device visual opt-in (includeHealthKitVisualsOnDevice == true) renders a zero-biometric PNG.
@@ -1484,7 +1508,8 @@ public struct RideDetailView: View {
             elevationProfile: elevationProfile,
             activePrivacyZoneCount: activePrivacyZoneCount,
             activePrivacyRadiusMeters: activePrivacyRadiusMeters,
-            preRenderedMapImage: preRenderedMapImage
+            preRenderedMapImage: preRenderedMapImage,
+            confirmedNewHexCount: !ride.provenance.sourceProvider.isHealthKit && activePrivacyZoneCount == 0 ? confirmedNewHexCount : nil
         )
         let renderer = ImageRenderer(content: content)
         renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
@@ -2200,6 +2225,7 @@ private struct RideDetailPostcardExportCanvasView: View {
     let activePrivacyZoneCount: Int
     let activePrivacyRadiusMeters: Int?
     let preRenderedMapImage: CGImage?
+    let confirmedNewHexCount: Int?
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -2214,7 +2240,9 @@ private struct RideDetailPostcardExportCanvasView: View {
             let radius = activePrivacyRadiusMeters.map { PrivacyZoneUiSnapshot.formatRadiusRu(Double($0)) } ?? "500 м"
             return "Дом скрыт · \(radius)"
         }()
-        let hexHero = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) \(TraVerseUiStore.russianHexWord(for: ride.unlockedHexIds.count)) · \(kmText)"
+        let hero = [PostRideShareCardView.confirmedOpeningLabel(confirmedNewHexCount), kmText]
+            .compactMap { $0 }
+            .joined(separator: " · ")
         let secondaryMetrics = elevationProfile.hasElevationData
             ? "\(durationText) · Набор +\(gainInt) м"
             : durationText
@@ -2233,7 +2261,7 @@ private struct RideDetailPostcardExportCanvasView: View {
 
             // Floating frosted metrics card matching Time-Lapse 9:16 MP4 visual language 1:1
             VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                Text(hexHero)
+                Text(hero)
                     .tvTextStyle(theme.typography.titleLarge)
                     .foregroundStyle(theme.colors.accentPrimary)
                     .lineLimit(1)

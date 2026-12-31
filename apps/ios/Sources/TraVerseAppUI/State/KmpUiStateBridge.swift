@@ -309,6 +309,9 @@ extension TraVerseUiStore {
         case .userOverriddenDescent: postRide.integrity = .userOverriddenDescent
         }
         if let ride = state.ride {
+            if activeRide.completedRideId == ride.id.value {
+                postRide.completedRideId = ride.id.value
+            }
             postRide.acceptedDistanceKm = String(format: "%.1f", ride.distanceMeters / 1000.0)
             postRide.acceptedHexCount = ride.unlockedHexIds.count
         }

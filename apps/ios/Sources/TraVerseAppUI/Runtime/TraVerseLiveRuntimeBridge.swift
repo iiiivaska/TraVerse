@@ -165,6 +165,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             persistedPrivacyZones = loadedZones
             cachedBikes = loadedBikes
         }
+        persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
     }
 
     private func invalidateActiveAutoRerouteLocked() {
@@ -298,7 +299,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func allRideSummaries() throws -> [PersistedRideSummary] {
-        try persistence.allRideSummariesSync()
+        persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
+        return try persistence.allRideSummariesSync()
+    }
+
+    public func confirmedRideProgress(rideId: String? = nil) throws -> ConfirmedRideProgressSummary? {
+        try persistence.confirmedRideProgressSync(riderId: riderID, rideId: rideId)
     }
 
     public func rideDetail(rideId: String) throws -> PersistedRideDetail? {
@@ -1094,6 +1100,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             )
         }
         store.onClearAtlasRoute = { [weak self] in self?.clearPlannedRoute() }
+        store.onReadConfirmedRideProgress = { [weak self] rideId in
+            try? self?.confirmedRideProgress(rideId: rideId)
+        }
+        persistence.observeConfirmedRideProgress { [weak store] in
+            Task { @MainActor in store?.objectWillChange.send() }
+        }
         if store.onLoadSmartGarageHealthKitInputs == nil {
             store.onLoadSmartGarageHealthKitInputs = { [weak self] bikeId in
                 self?.loadSmartGarageHealthKitInputs(forBikeId: bikeId) ?? ([], [])
@@ -1173,6 +1185,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private enum RecoveryError: Error { case recordedBikeUnavailable }
 
     public func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
+        try Task.checkCancellation()
         try persistRecoveredRideSync(ride, title: nil, questId: nil)
     }
 
@@ -1223,6 +1236,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         )
         // INVARIANT: ADR-003 §2.1–2.3 — commit Ride/Track/Hex to main.sqlite before removing WAL; never clobber Quest planned Route with completed Track.
         try persistence.saveMainRideSync(record: record)
+        persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
         let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
         let (storeRef, writeBackPort) = lock.withLock { () -> (TraVerseUiStore?, (any TraVerseHealthKitWriteBackPort)?) in
             unlockedCells.formUnion(record.unlockedHexIds)
@@ -1798,8 +1812,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         return recovered
     }
 
-    public func loadPostRideSummary(rideId: String) {}
-    public func loadCompletedRideSummaryIfAvailable() {}
+    public func loadPostRideSummary(rideId: String) {
+        persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
+    }
+
+    public func loadCompletedRideSummaryIfAvailable() {
+        persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
+    }
 
     public func prepareExportPreview(seed: Int64, forSocialShare: Bool) {
         let storeRef = lock.withLock { store }

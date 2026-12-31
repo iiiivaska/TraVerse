@@ -607,6 +607,11 @@ final class Issue166BootMapHudTests: XCTestCase {
         store.postRide.acceptedDistanceKm = "4.6"
         store.postRide.isSocialShareEligible = true
 
+        store.atlasMap.privacyZoneMasked = true
+        store.postRide.activePrivacyZoneCount = 1
+        XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store), "A protected export requires a live map")
+        store.atlasMap.privacyZoneMasked = false
+        store.postRide.activePrivacyZoneCount = 0
         let exportedURL = try XCTUnwrap(PostRideShareCardView.renderPostcardPng(store: store))
         defer { try? FileManager.default.removeItem(at: exportedURL) }
         let pngData = try Data(contentsOf: exportedURL)

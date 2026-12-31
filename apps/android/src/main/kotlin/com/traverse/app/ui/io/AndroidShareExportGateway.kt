@@ -66,6 +66,7 @@ object AndroidShareExportGateway {
         distanceKmText: String,
         snapshot: UnifiedExportSnapshot,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
+        confirmedNewHexCount: Int? = null,
     ): String {
         val title = rideTitle.ifBlank { "Заезд TraVerse" }
         val trimMeters = snapshot.appliedTrimMeters.toInt().coerceAtLeast(0)
@@ -75,7 +76,8 @@ object AndroidShareExportGateway {
         } else {
             "Privacy Zone не задана"
         }
-        return "$title · $distanceKmText км · +${snapshot.maskedHexIds.size} гекс (H3 Res 10)\n$privacyLine · © OpenStreetMap contributors · TraVerse"
+        val metrics = listOfNotNull(title, "$distanceKmText км", postcardOpeningMetric(confirmedNewHexCount.takeIf { zoneCount == 0 }))
+        return "${metrics.joinToString(" · ")}\n$privacyLine · © OpenStreetMap contributors · TraVerse"
     }
 
     fun prepareArtifact(
@@ -85,7 +87,7 @@ object AndroidShareExportGateway {
         snapshot: UnifiedExportSnapshot,
         theme: TvTheme = TvTheme.AtlasDark,
         activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
-        unlockedHexCount: Int = snapshot.maskedHexIds.size,
+        confirmedNewHexCount: Int? = null,
         mapSnapshotBitmap: android.graphics.Bitmap? = null,
     ): PreparedShareArtifact {
         val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
@@ -96,7 +98,7 @@ object AndroidShareExportGateway {
             cacheDir = cacheDir,
             rideTitle = rideTitle,
             distanceKmText = distanceKmText,
-            unlockedHexCount = unlockedHexCount,
+            confirmedNewHexCount = confirmedNewHexCount,
             snapshot = snapshot,
             theme = theme,
             activePrivacyZoneCount = activePrivacyZoneCount,
@@ -104,7 +106,7 @@ object AndroidShareExportGateway {
         )
         return PreparedShareArtifact(
             gpxFile = gpxFile,
-            summaryText = buildShareSummaryText(rideTitle, distanceKmText, snapshot, activePrivacyZoneCount),
+            summaryText = buildShareSummaryText(rideTitle, distanceKmText, snapshot, activePrivacyZoneCount, confirmedNewHexCount),
             trimmedMeters = snapshot.appliedTrimMeters.toInt().coerceAtLeast(0),
             postcardFile = postcardFile,
         )

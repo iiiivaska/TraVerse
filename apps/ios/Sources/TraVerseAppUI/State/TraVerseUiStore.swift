@@ -26,6 +26,59 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public private(set) var navigationRootRoute: TraVerseScreenRoute
     @Published public var navigationStackPath: [TraVerseScreenRoute] = []
     @Published public var journalSegment: TraVerseJournalSegment = .rides
+    var onReadConfirmedRideProgress: ((String?) -> ConfirmedRideProgressSummary?)?
+    public var onReadVerifiedPostcardAtlasCoverage: ((String) -> (opened: Int, total: Int)?)?
+    @Published private var postcardAtlasCoverage: PostcardAtlasCoverage?
+
+    private struct PostcardAtlasCoverage: Equatable {
+        let packId: String
+        let percent: String
+    }
+
+    var postcardAtlasRegionCaption: String {
+        guard let coverage = postcardAtlasCoverage,
+              coverage.packId == regionPackManager.activePackId,
+              postRide.activePrivacyZoneCount == 0,
+              !atlasMap.privacyZoneMasked else { return atlasMap.locationTitle }
+        return "\(atlasMap.locationTitle) · открыто \(coverage.percent)"
+    }
+
+    func refreshPostcardAtlasCoverage() {
+        let coverage = regionPackManager.activePackId.flatMap { packId -> PostcardAtlasCoverage? in
+            guard postRide.activePrivacyZoneCount == 0, !atlasMap.privacyZoneMasked,
+                  let counts = onReadVerifiedPostcardAtlasCoverage?(packId),
+                  counts.total > 0, (0...counts.total).contains(counts.opened) else { return nil }
+            let percent = Double(counts.opened) / Double(counts.total) * 100
+            let text: String
+            if counts.opened > 0 && percent < 0.05 {
+                text = "<0,1%"
+            } else if counts.opened < counts.total && percent >= 99.95 {
+                text = "<100%"
+            } else {
+                text = String(format: "%.1f%%", percent).replacingOccurrences(of: ".", with: ",")
+            }
+            return PostcardAtlasCoverage(packId: packId, percent: text)
+        }
+        if postcardAtlasCoverage != coverage { postcardAtlasCoverage = coverage }
+    }
+
+    func confirmedRideProgress(rideId: String?) -> ConfirmedRideProgressSummary? {
+        guard let progress = onReadConfirmedRideProgress?(rideId), progress.rideId == rideId else { return nil }
+        return progress
+    }
+
+    func confirmedPostcardOpenings(rideId: String, expected: ConfirmedRideProgressSummary?) -> Int? {
+        guard let expected, expected.rideId == rideId, confirmedRideProgress(rideId: rideId) == expected else {
+            return nil
+        }
+        return expected.confirmedExportNewHexCount
+    }
+
+    var confirmedPostRideProgress: ConfirmedRideProgressSummary? {
+        guard let rideId = postRide.completedRideId,
+              activeRide.completedRideId == rideId else { return nil }
+        return confirmedRideProgress(rideId: rideId)
+    }
     @Published public var timeLapse: AtlasTimeLapseUiSnapshot = .empty
     @Published public var themeModeOverride: TvThemeMode?
     @Published public var themePreference: TraVerseThemePreference = .auto
@@ -1079,12 +1132,13 @@ public final class TraVerseUiStore: ObservableObject {
         let effectivePrivacyZoneMasked: Bool = (style == .postRideCelebration)
             ? (atlasMap.privacyZoneMasked && postRide.activePrivacyZoneCount > 0)
             : atlasMap.privacyZoneMasked
+        let protectedPostcard = style == .sharePostcard && effectivePrivacyZoneMasked && postRide.activePrivacyZoneCount > 0
         return TraVerseMapViewportContext(
             style: style,
             regionPackName: atlasMap.activePackName,
             unlockedPercent: atlasMap.unlockedPercent,
             unlockedHexCount: atlasMap.unlockedHexCount,
-            isFogOverlayVisible: atlasMap.isFogOverlayVisible,
+            isFogOverlayVisible: protectedPostcard || atlasMap.isFogOverlayVisible,
             isOffline: atlasMap.isOffline,
             isReliefMode: atlasMap.isReliefMode,
             privacyZoneMasked: effectivePrivacyZoneMasked,
@@ -3854,6 +3908,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func preparePostcardExportPreview() {
+        refreshPostcardAtlasCoverage()
         guard postRide.isSocialShareEligible else { return }
         postRide.errorMessage = nil
         postRide.exportConfirmed = false
@@ -6204,6 +6259,7 @@ public final class TraVerseUiStore: ObservableObject {
         // INVARIANT: Apple 5.1.3 — strictly use shareable (non-APPLE_HEALTHKIT) hexes from main.sqlite.
         let shareableIds = onShareableUnlockedHexIds?() ?? []
         territoryDashboard = evaluateTerritoryDashboardSnapshot(forHexIds: shareableIds)
+        if currentRoute == .postRideShareCard { refreshPostcardAtlasCoverage() }
     }
 
     public func buildLiveMilestonePostcardSpec(

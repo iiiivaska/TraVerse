@@ -303,6 +303,7 @@ public class PostRideSummaryViewModel(
     private val autoPauseEnabledProvider: () -> Boolean = { true },
     private val smartGaragePort: com.traverse.presentation.garage.SmartGaragePort =
         resolveDefaultSmartGaragePort(storagePort),
+    private val refreshConfirmedProgress: (() -> Unit)? = null,
 ) : StateViewModel<PostRideSummaryUiState, PostRideSummaryEffect>(
     initialState = PostRideSummaryUiState(),
     scope = scope,
@@ -404,6 +405,7 @@ public class PostRideSummaryViewModel(
         precomputedSummary: PostRideSummaryModel? = null,
         autoPauseEnabled: Boolean? = null,
     ) {
+        refreshConfirmedProgress?.invoke()
         val loadGeneration = ++rideLoadGeneration
         invalidateExportPreview()
         loadJob?.cancel()

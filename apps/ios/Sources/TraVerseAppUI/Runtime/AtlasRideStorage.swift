@@ -897,9 +897,26 @@ public struct PersistedTimedHexUnlock: Codable, Equatable, Hashable, Comparable,
     }
 }
 
+public struct ConfirmedRideProgressSummary: Sendable, Equatable {
+    public let observationVersion: Int64
+    public let confirmedRideCount: Int
+    public let longestStreakDays: Int
+    public let ruleVersion: Int64
+    public let repeatThresholds: [Int]
+    public let streakThresholds: [Int]
+    public var rideId: String? = nil
+    public var rideRepeatLevel: Int? = nil
+    public var confirmedNewHexCount: Int? = nil
+    public var confirmedExportNewHexCount: Int? = nil
+}
+
 public protocol AtlasRidePersistencePort: Sendable {
     func hasPersistedRideSync(rideId: String) throws -> Bool
     func saveMainRideSync(record: AtlasMainRideRecord) throws
+    func requestConfirmedRideProgressRefresh(riderId: String)
+    func confirmedRideProgressSync(riderId: String) throws -> ConfirmedRideProgressSummary?
+    func confirmedRideProgressSync(riderId: String, rideId: String?) throws -> ConfirmedRideProgressSummary?
+    func observeConfirmedRideProgress(_ onChange: @escaping @Sendable () -> Void)
     @discardableResult
     func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String
     func allRideSummariesSync() throws -> [PersistedRideSummary]
@@ -958,6 +975,13 @@ public protocol AtlasRidePersistencePort: Sendable {
 }
 
 public extension AtlasRidePersistencePort {
+    func requestConfirmedRideProgressRefresh(riderId: String) {}
+    func confirmedRideProgressSync(riderId: String) throws -> ConfirmedRideProgressSummary? { nil }
+    func confirmedRideProgressSync(riderId: String, rideId: String?) throws -> ConfirmedRideProgressSummary? {
+        guard rideId == nil else { return nil }
+        return try confirmedRideProgressSync(riderId: riderId)
+    }
+    func observeConfirmedRideProgress(_ onChange: @escaping @Sendable () -> Void) {}
     func allRideSummariesSync() throws -> [PersistedRideSummary] { [] }
     func rideByIdSync(rideId: String) throws -> PersistedRideDetail? { nil }
     @discardableResult
@@ -2316,7 +2340,10 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         }
     }
 
-    internal static func readShareableUnlockedCellIDs(at databaseURL: URL) throws -> [UInt64] {
+    internal static func readShareableUnlockedCellIDs(
+        at databaseURL: URL,
+        requireCompleteRead: Bool = false
+    ) throws -> [UInt64] {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(
             databaseURL.path,
@@ -2329,13 +2356,15 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         }
         defer { sqlite3_close(handle) }
         sqlite3_busy_timeout(handle, 1_000)
-        return try readShareableUnlockedCellIDs(from: handle)
+        return try readShareableUnlockedCellIDs(from: handle, requireCompleteRead: requireCompleteRead)
     }
 
-    internal static func readShareableUnlockedCellIDs(from db: OpaquePointer) throws -> [UInt64] {
-        guard tableExists(db: db, name: "ride_hex_witness"),
-              tableExists(db: db, name: "rides") else {
-            return []
+    internal static func readShareableUnlockedCellIDs(
+        from db: OpaquePointer,
+        requireCompleteRead: Bool = false
+    ) throws -> [UInt64] {
+        if !requireCompleteRead {
+            guard tableExists(db: db, name: "ride_hex_witness"), tableExists(db: db, name: "rides") else { return [] }
         }
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
@@ -2351,8 +2380,13 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             throw CocoaError(.fileReadUnknown)
         }
         var ids = [UInt64]()
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        var status = sqlite3_step(stmt)
+        while status == SQLITE_ROW {
             ids.append(UInt64(bitPattern: sqlite3_column_int64(stmt, 0)))
+            status = sqlite3_step(stmt)
+        }
+        if requireCompleteRead && status != SQLITE_DONE {
+            throw CocoaError(.fileReadUnknown)
         }
         return ids
     }
@@ -4593,14 +4627,64 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
 #if canImport(TraVerseStorage)
 import TraVerseStorage
 
+private final class ConfirmedRideProgressObserver: NSObject, IosConfirmedRideProgressObserver {
+    private let onChange: @Sendable () -> Void
+
+    init(onChange: @escaping @Sendable () -> Void) {
+        self.onChange = onChange
+        super.init()
+    }
+
+    func progressDidChange() { onChange() }
+}
+
 public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistencePort, @unchecked Sendable {
     private let paths: TraVerseStoragePaths
     private let lock = NSLock()
     private let silhouetteCache = SqliteAtlasMainStore.RideSilhouetteCache()
     private var storage: IosAtlasStorage?
+    private var confirmedProgressObserver: ConfirmedRideProgressObserver?
+    private var confirmedProgressRiderId: String?
     private var hasOpenedOnce = false
 
     public init(paths: TraVerseStoragePaths) { self.paths = paths }
+
+    public func requestConfirmedRideProgressRefresh(riderId: String) {
+        lock.withLock {
+            confirmedProgressRiderId = riderId
+            _ = try? storage?.refreshConfirmedRideProgress(riderId: riderId)
+        }
+    }
+
+    public func confirmedRideProgressSync(riderId: String) throws -> ConfirmedRideProgressSummary? {
+        try confirmedRideProgressSync(riderId: riderId, rideId: nil)
+    }
+
+    public func confirmedRideProgressSync(riderId: String, rideId: String?) throws -> ConfirmedRideProgressSummary? {
+        try lock.withLock {
+            guard let progress = try storage?.confirmedRideProgressForRide(riderId: riderId, rideId: rideId) else { return nil }
+            return ConfirmedRideProgressSummary(
+                observationVersion: progress.observationVersion,
+                confirmedRideCount: Int(progress.confirmedRideCount),
+                longestStreakDays: Int(progress.longestStreakDays),
+                ruleVersion: progress.ruleVersion,
+                repeatThresholds: progress.repeatThresholds.map { Int($0.int32Value) },
+                streakThresholds: progress.streakThresholds.map { Int($0.int32Value) },
+                rideId: progress.rideId,
+                rideRepeatLevel: progress.rideRepeatLevel.map { Int($0.int32Value) },
+                confirmedNewHexCount: progress.confirmedNewHexCount.map { Int($0.int32Value) },
+                confirmedExportNewHexCount: progress.confirmedExportNewHexCount.map { Int($0.int32Value) }
+            )
+        }
+    }
+
+    public func observeConfirmedRideProgress(_ onChange: @escaping @Sendable () -> Void) {
+        lock.withLock {
+            let observer = ConfirmedRideProgressObserver(onChange: onChange)
+            confirmedProgressObserver = observer
+            storage?.observeConfirmedRideProgress(observer: observer)
+        }
+    }
 
     private func ensureOpenedIfNeeded() throws {
         let alreadyOpen = lock.withLock { hasOpenedOnce }
@@ -4626,6 +4710,15 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         try lock.withLock {
             _ = try openLocked()
             return try SqliteAtlasMainStore.readShareableUnlockedCellIDs(at: paths.mainSqliteURL)
+        }
+    }
+
+    public func verifiedPostcardUnlockedCellIDsSync() throws -> [UInt64] {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.readShareableUnlockedCellIDs(
+                at: paths.mainSqliteURL, requireCompleteRead: true
+            )
         }
     }
 
@@ -5102,6 +5195,10 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
         }
         let value = try IosAtlasStorage(mainPath: main.path, hkPath: hk.path, cachePath: cache.path)
+        value.observeConfirmedRideProgress(observer: confirmedProgressObserver)
+        if let confirmedProgressRiderId {
+            try? value.refreshConfirmedRideProgress(riderId: confirmedProgressRiderId)
+        }
         storage = value
         return value
     }

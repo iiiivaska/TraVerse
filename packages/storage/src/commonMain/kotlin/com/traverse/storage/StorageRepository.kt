@@ -33,6 +33,7 @@ import com.traverse.storage.db.main.Rides
 import com.traverse.storage.db.main.Saved_routes
 import com.traverse.storage.db.main.SelectAllRideSummaries
 import com.traverse.storage.backup.AtlasBackupService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -77,6 +78,9 @@ class StorageRepository(
     private val cacheDb: UnlockedHexCacheDatabase,
     private val json: Json = DEFAULT_JSON,
 ) : StoragePort, SavedRouteStorage, SmartGarageStorage {
+
+    fun observeMainRideProgress(riderId: UuidV7, scope: CoroutineScope): MainRideProgressSource =
+        MainRideProgressSource(mainDb, riderId, scope)
 
     internal fun <T> inStorageTransaction(block: suspend () -> T): T = storageTransaction(block)
 
