@@ -1,5 +1,6 @@
 import Combine
 import CoreLocation
+import Darwin
 import MapLibre
 import SwiftUI
 import TraVerseAppCore
@@ -79,11 +80,20 @@ final class FinishPostcardFrameTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let pending = PostcardShareItem(fileURL: url, frame: original, store: store)
         let sheet = UIActivityViewController(activityItems: [pending], applicationActivities: nil)
-        XCTAssertNotEqual(pending.activityViewControllerPlaceholderItem(sheet) as? URL, url)
+        XCTAssertEqual(pending.activityViewControllerPlaceholderItem(sheet) as? Data, Data())
         XCTAssertEqual(pending.validatedURL(), url)
+        let originalPNG = try Data(contentsOf: url)
+        let early = try XCTUnwrap(pending.activityViewController(sheet, itemForActivityType: .copyToPasteboard) as? Data)
+        var attributes = stat()
+        XCTAssertEqual(lstat(url.path, &attributes), 0)
         stored = [zone(55.75)]
         XCTAssertNil(pending.activityViewController(sheet, itemForActivityType: nil))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let status = lstat(url.path, &attributes)
+        let code = errno
+        XCTAssertEqual(status, -1)
+        XCTAssertEqual(code, ENOENT)
+        XCTAssertNil(pending.activityViewController(sheet, itemForActivityType: .copyToPasteboard))
+        XCTAssertEqual(early, originalPNG)
         XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store))
         XCTAssertNil(provider.currentPostcardFrame)
         provider.updateMaskedPrivacyZones(stored.map { $0.toNativeCircle() })

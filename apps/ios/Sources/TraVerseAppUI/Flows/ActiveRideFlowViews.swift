@@ -1457,7 +1457,7 @@ final class PostcardShareItem: NSObject, Identifiable {
     private weak var store: TraVerseUiStore?
     private let rideID: String?
     private var fileURL: URL?
-    private var activityStarted = false
+    private var revoked = false
 
     init(fileURL: URL, frame: PostcardFrame?, store: TraVerseUiStore) {
         self.fileURL = fileURL
@@ -1467,25 +1467,28 @@ final class PostcardShareItem: NSObject, Identifiable {
     }
 
     func validatedURL() -> URL? {
-        guard fileURL != nil else { return nil }
+        guard !revoked, fileURL != nil else { return nil }
         guard let store, store.currentRoute == .postRideShareCard,
               (store.postRide.completedRideId ?? store.activeRide.completedRideId) == rideID,
               store.postRide.isSocialShareEligible, store.postRide.exportConfirmed,
               PostRideShareCardView.matchesFrame(frame, store: store, verifyMask: true) else {
-            withdrawIfPending()
+            discard()
             return nil
         }
         return fileURL
     }
 
-    func withdrawIfPending() {
-        if !activityStarted { discard() }
-    }
-
     func discard() {
+        revoked = true
         guard let fileURL else { return }
-        self.fileURL = nil
-        try? FileManager.default.removeItem(at: fileURL)
+        do {
+            try FileManager.default.removeItem(at: fileURL)
+            self.fileURL = nil
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            self.fileURL = nil
+        } catch {
+            // Keep the path for a later dismissal or deinit retry, never for sharing.
+        }
     }
 
     deinit {
@@ -1496,23 +1499,32 @@ final class PostcardShareItem: NSObject, Identifiable {
 #if canImport(UIKit)
 extension PostcardShareItem: UIActivityItemSource {
     nonisolated func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
-        // UIKit asks for the type before selection. Never expose the pending file here.
-        URL(fileURLWithPath: "/postcard.png")
+        Data()
+    }
+
+    nonisolated func activityViewController(
+        _ activityViewController: UIActivityViewController, dataTypeIdentifierForActivityType activityType: UIActivity.ActivityType?
+    ) -> String {
+        "public.png"
     }
 
     nonisolated func activityViewController(
         _ activityViewController: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?
     ) -> Any? {
         guard Thread.isMainThread else {
-            Task { @MainActor in self.withdrawIfPending() }
+            Task { @MainActor in self.discard() }
             return nil
         }
-        let url: URL? = MainActor.assumeIsolated {
+        // UIKit may prefetch even a typed item. A consumer must not depend on the lifetime of our file.
+        let png: Data? = MainActor.assumeIsolated {
             guard let url = validatedURL() else { return nil }
-            if activityType != nil { activityStarted = true }
-            return url
+            guard let data = try? Data(contentsOf: url), !data.isEmpty, validatedURL() == url else {
+                discard()
+                return nil
+            }
+            return data
         }
-        return url
+        return png
     }
 }
 
@@ -1935,7 +1947,7 @@ public struct PostRideShareCardView: View {
     }
 
     private func dismissShare(_ item: PostcardShareItem) {
-        item.withdrawIfPending()
+        item.discard()
         guard shareItem === item else { return }
         shareItem = nil
         store.postRide.exportConfirmed = false

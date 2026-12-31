@@ -64,7 +64,7 @@ final class ConfirmedRideProgressPresentationTests: XCTestCase {
         try Data([1]).write(to: first)
         let cancelled = PostcardShareItem(fileURL: first, frame: nil, store: store)
         XCTAssertEqual(cancelled.validatedURL(), first)
-        cancelled.withdrawIfPending()
+        cancelled.discard()
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
         XCTAssertNil(cancelled.validatedURL())
 
@@ -226,21 +226,28 @@ final class ConfirmedRideProgressPresentationTests: XCTestCase {
 
     #if canImport(UIKit)
     @MainActor
-    func testFinishPostcardDefersLocalCleanupDuringAnActivityUntilCompletion() throws {
+    func testFinishPostcardTypedPrefetchDoesNotPreventCleanupWithoutCompletion() throws {
         let store = TraVerseUiStore(initialRoute: .postRideShareCard, atlasMap: .liveEmpty, postRide: .liveEmpty)
         store.postRide.exportConfirmed = true
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        try Data([3]).write(to: url)
+        let url = try XCTUnwrap(PostRideShareCardView.renderPostcardPng(store: store))
         defer { try? FileManager.default.removeItem(at: url) }
         let item = PostcardShareItem(fileURL: url, frame: nil, store: store)
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
-        let activity = UIActivity.ActivityType(rawValue: "local.synthetic")
-        XCTAssertEqual(item.activityViewController(sheet, itemForActivityType: activity) as? URL, url)
-        item.withdrawIfPending()
+        XCTAssertEqual(item.activityViewControllerPlaceholderItem(sheet) as? Data, Data())
+        XCTAssertEqual(item.activityViewController(sheet, dataTypeIdentifierForActivityType: nil), "public.png")
+        let original = try Data(contentsOf: url)
+        let prefetched = try XCTUnwrap(item.activityViewController(sheet, itemForActivityType: .copyToPasteboard) as? Data)
+        XCTAssertEqual(item.activityViewController(sheet, itemForActivityType: nil) as? Data, original)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         item.discard()
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-        XCTAssertNil(item.activityViewController(sheet, itemForActivityType: activity))
+        XCTAssertEqual(prefetched, original)
+        let png = try XCTUnwrap(UIImage(data: prefetched)?.cgImage)
+        XCTAssertEqual(png.width, 1080)
+        XCTAssertEqual(png.height, 1920)
+        XCTAssertNil(item.activityViewController(sheet, itemForActivityType: nil))
+        XCTAssertNil(item.activityViewController(sheet, itemForActivityType: .copyToPasteboard))
+        item.discard()
     }
 
     @MainActor
