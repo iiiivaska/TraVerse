@@ -154,7 +154,7 @@ final class RegionPackDistributionTests: XCTestCase {
             var data = Data(repeating: 0, count: 216)
             data.replaceSubrange(0..<8, with: "TVBA0001".utf8)
             data.replaceSubrange(64..<96, with: Data(repeating: marker, count: 32))
-            data.replaceSubrange(96..<128, with: SHA256.hash(data: tar))
+            data.replaceSubrange(96..<128, with: Data(SHA256.hash(data: tar)))
             return data
         }
         func manifest(_ data: Data, source: UInt8? = nil) throws -> Data {
