@@ -92,31 +92,68 @@ final class PostcardRouteClearanceTests: XCTestCase {
         let east = try XCTUnwrap(H3CellGeometry.latLngToCell(lat: home.lat, lon: home.lon + 0.3))
         let distant = try XCTUnwrap(H3CellGeometry.cellToLatLng(east))
         let far = FogCellInput(cellId: east, parentBucketId: 2, centerLat: distant.latDeg, centerLon: distant.lonDeg)
-        let provider = LiveMapLibreViewportProvider(
-            regionPacksRoot: FileManager.default.temporaryDirectory, route: line, cells: [cell, far]
-        )
-        XCTAssertEqual(neighbor.latDeg, home.lat + 713 / 111_195, accuracy: 1e-8)
-        XCTAssertEqual(boundary.count, 6)
-        let partial = FogUnionContourBuilder.build(cells: [far])
-        for trim in [100.0, 150.0] {
-            provider.updateMaskedPrivacyZones([])
+        let witnessed = [cell, far]
+        let unwitnessed = [far]
+        let partial = FogUnionContourBuilder.build(cells: unwitnessed)
+
+        func maskedProvider(_ cells: [FogCellInput], trim: Double) -> LiveMapLibreViewportProvider {
+            let provider = LiveMapLibreViewportProvider(
+                regionPacksRoot: FileManager.default.temporaryDirectory, route: line, cells: cells
+            )
             provider.updateMaskedPrivacyZones([home], extraTrimMeters: trim)
             XCTAssertEqual(provider.privacyTrimMeters, trim)
+            XCTAssertEqual(provider.maskedPrivacyZones.count, 1)
+            XCTAssertEqual(provider.maskedPrivacyZones.first?.lat, home.lat)
+            XCTAssertEqual(provider.maskedPrivacyZones.first?.lon, home.lon)
             XCTAssertEqual(provider.maskedPrivacyZones.first?.radiusMeters, 500)
-            for zoom in [7.0, 13, 7] {
-                let geometry = provider.postcardFog(partial, viewport: nil, zoom: zoom)
-                XCTAssertEqual(FogUnionContourBuilder.contains(neighbor, in: geometry), trim == 100)
-                XCTAssertTrue(FogUnionContourBuilder.contains(distant, in: geometry))
-                XCTAssertFalse(FogUnionContourBuilder.contains(point(0, 0), in: geometry))
-                if trim == 100 {
-                    let vertices = geometry.revealedHoles.flatMap { $0 }
-                    for vertex in boundary {
-                        XCTAssertTrue(vertices.contains {
-                            abs($0.latDeg - vertex.latDeg) < 1e-8 && abs($0.lonDeg - vertex.lonDeg) < 1e-8
-                        })
-                    }
-                }
+            return provider
+        }
+
+        func checkControls(_ geometry: FogUnionGeometry) {
+            XCTAssertTrue(FogUnionContourBuilder.contains(distant, in: geometry))
+            XCTAssertFalse(FogUnionContourBuilder.contains(point(0, 0), in: geometry))
+        }
+
+        let withWitness = maskedProvider(witnessed, trim: 100)
+        let withoutWitness = maskedProvider(unwitnessed, trim: 100)
+        let maximumTrim = maskedProvider(witnessed, trim: 150)
+        for zoom in [7.0, 13, 7] {
+            let open = withWitness.postcardFog(partial, viewport: nil, zoom: zoom)
+            let closed = withoutWitness.postcardFog(partial, viewport: nil, zoom: zoom)
+            let intersecting = maximumTrim.postcardFog(partial, viewport: nil, zoom: zoom)
+            XCTAssertTrue(FogUnionContourBuilder.contains(neighbor, in: open))
+            XCTAssertFalse(FogUnionContourBuilder.contains(neighbor, in: closed))
+            XCTAssertFalse(FogUnionContourBuilder.contains(neighbor, in: intersecting))
+            for geometry in [open, closed, intersecting] {
+                checkControls(geometry)
             }
+
+            let openVertices = open.revealedHoles.flatMap { $0 }
+            let closedVertices = closed.revealedHoles.flatMap { $0 }
+            for vertex in boundary {
+                XCTAssertTrue(openVertices.contains {
+                    abs($0.latDeg - vertex.latDeg) < 1e-8 && abs($0.lonDeg - vertex.lonDeg) < 1e-8
+                })
+                XCTAssertFalse(closedVertices.contains {
+                    abs($0.latDeg - vertex.latDeg) < 1e-8 && abs($0.lonDeg - vertex.lonDeg) < 1e-8
+                })
+            }
+        }
+
+        let observedTrim = 143.96752915919706
+        let effectiveHome = NativeCircle(lat: home.lat, lon: home.lon, radiusMeters: home.radiusMeters + observedTrim)
+        for inputs in [witnessed, unwitnessed] {
+            // The exact territory builder uses the conservative radius + 1 m check.
+            let strict = FogUnionContourBuilder.build(cells: inputs, excluding: [effectiveHome])
+            let provider = maskedProvider(inputs, trim: observedTrim)
+            let postcard = provider.postcardFog(partial, viewport: nil, zoom: 7)
+            let expected = FogUnionContourBuilder.contains(neighbor, in: strict)
+            let observed = FogUnionContourBuilder.contains(neighbor, in: postcard)
+            print("POSTCARD_NEIGHBOR z7 trim=\(observedTrim) witness=\(inputs.count == witnessed.count) strict=\(expected) postcard=\(observed)")
+            XCTAssertFalse(expected)
+            XCTAssertEqual(observed, expected)
+            checkControls(strict)
+            checkControls(postcard)
         }
     }
 }
