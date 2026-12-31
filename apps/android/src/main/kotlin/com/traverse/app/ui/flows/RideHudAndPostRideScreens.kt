@@ -451,7 +451,7 @@ fun RideHudActiveSunlightScreen(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        hud.isAutoPaused -> theme.colors.accentAmber
+                                        hud.startActionLabel != null || hud.isAutoPaused -> theme.colors.accentAmber
                                         hud.isPaused -> theme.colors.wearSoon
                                         else -> theme.colors.wearOk
                                     },
@@ -800,6 +800,12 @@ fun RideHudActiveSunlightScreen(
                 icon = TvIcon.Lock,
                 holdDurationMillis = ActiveRideHudPolicy.RAIN_LOCK_UNLOCK_HOLD_MS,
                 onConfirm = { rainLocked = false },
+            )
+        } else if (hud.startActionLabel != null) {
+            TvPrimaryButton(
+                title = hud.startActionLabel,
+                onClick = onTogglePauseResume,
+                modifier = Modifier.fillMaxWidth(),
             )
         } else if (hud.isSavePending) {
             TvPrimaryButton(
