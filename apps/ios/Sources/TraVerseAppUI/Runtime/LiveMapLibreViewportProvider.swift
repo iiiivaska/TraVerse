@@ -3964,7 +3964,8 @@ private struct AtlasMapView: UIViewRepresentable {
             view.provider.awaitPostcardFrame(on: map)
             let cover = UIView(frame: map.bounds)
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            cover.backgroundColor = UIColor(view.theme.colors.mapFogFill).withAlphaComponent(1)
+            let fogColor: UIColor = .init(view.theme.colors.mapFogFill)
+            cover.backgroundColor = fogColor.withAlphaComponent(1)
             map.addSubview(cover)
             postcardCover = cover
         }
