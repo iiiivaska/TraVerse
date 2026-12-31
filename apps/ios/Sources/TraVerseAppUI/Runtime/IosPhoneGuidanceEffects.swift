@@ -15,7 +15,9 @@ struct IosGuidanceVoice: Equatable {
     ) -> Self? {
         // AVSpeechSynthesisProvider voices are advertised as enhanced, even when an extension supplies any identifier.
         advertised.first { voice in
-            voice.compact && voice.identifier.hasPrefix("com.apple.voice.compact.") &&
+            voice.compact &&
+                (voice.identifier.hasPrefix("com.apple.voice.compact.") ||
+                    voice.identifier == "com.apple.voice.super-compact.ru-RU.Milena") &&
                 voice.language.caseInsensitiveCompare("ru-RU") == .orderedSame &&
                 resolve(voice.identifier) == voice
         }
