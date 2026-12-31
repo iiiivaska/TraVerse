@@ -614,6 +614,7 @@ data class RideHudDisplayProjection(
     val averageSpeedKmhText: String = "0,0 км/ч",
     val elevationGainMetersText: String = "+0 м",
     val recordingGuidanceNote: String? = null,
+    val startActionLabel: String? = null,
 ) {
     val canResumeRide: Boolean get() = isPaused && !isSavePending
 }
@@ -1473,6 +1474,7 @@ object TraVerseUiProjector {
         gpsSignalLostDurationMs: Long = 0L,
         currentGradePercent: Double? = null,
         climbRemainingMeters: Int? = null,
+        hasLocationPermission: Boolean = true,
     ): RideHudDisplayProjection {
         val effectiveElapsedMs = maxOf(state.elapsedActiveMs, liveElapsedMs.coerceAtLeast(0L))
         val hasLiveFixes = state.confirmedFixCount > 0 || state.distanceMeters > 0.0
@@ -1531,10 +1533,12 @@ object TraVerseUiProjector {
             "СВОБОДНЫЙ ЗАЕЗД"
         }
         val isPaused = state.phase == RideRecordingPhase.PAUSED
-        val isAwaitingGps = !hasLiveFixes && !showDemo && !state.isSavePending
+        val notStarted = !state.isRideActive && !state.isSavePending && !usePreviewFixtures
+        val isAwaitingGps = !notStarted && !hasLiveFixes && !showDemo && !state.isSavePending
         val fixCount = if (hasLiveFixes || !showDemo) state.confirmedFixCount else 2358
 
         val statusLabel = when {
+            notStarted -> "Запись не началась"
             state.isSavePending && isPaused -> "ПАУЗА · ЗАЕЗД НЕ СОХРАНЁН"
             state.isRerouting -> "ПЕРЕСТРАИВАЮ МАРШРУТ…"
             state.isAutoPaused -> "АВТОПАУЗА · GPS АКТИВЕН"
@@ -1570,6 +1574,7 @@ object TraVerseUiProjector {
             null
         }
         val cleanManeuverDistance = when {
+            notStarted -> statusLabel
             state.isRerouting -> "Перестраиваю маршрут…"
             upcomingOdin != null -> formatOdinDistanceLabelRu(upcomingOdin.distanceMeters)
             banner.hasPlannedRoute -> "Через ${banner.distanceText.lowercase(Locale("ru"))}"
@@ -1617,7 +1622,7 @@ object TraVerseUiProjector {
             bannerDistanceText = banner.distanceText,
             bannerInstructionText = banner.instructionText,
             bannerDirection = banner.direction,
-            hasPlannedRoute = hasActiveOrPlannedRoute || banner.hasPlannedRoute,
+            hasPlannedRoute = !notStarted && (hasActiveOrPlannedRoute || banner.hasPlannedRoute),
             isVoiceEnabled = isVoiceEnabled,
             canFinishRide = state.phase == RideRecordingPhase.RECORDING || state.phase == RideRecordingPhase.PAUSED || showDemo,
             isSavePending = state.isSavePending && isPaused,
@@ -1631,9 +1636,15 @@ object TraVerseUiProjector {
             hudElapsedCleanText = hudElapsedClean,
             hudManeuverCleanDistanceText = cleanManeuverDistance,
             hudManeuverCleanInstructionText = cleanManeuverInstruction,
-            isRerouting = state.isRerouting,
-            isOffRoute = state.isOffRoute,
-            isAutoPaused = state.isAutoPaused,
+            recordingGuidanceNote = if (notStarted && !hasLocationPermission) "Нет доступа к GPS" else null,
+            startActionLabel = when {
+                !notStarted -> null
+                hasLocationPermission -> "Начать запись"
+                else -> "Разрешить геолокацию"
+            },
+            isRerouting = !notStarted && state.isRerouting,
+            isOffRoute = !notStarted && state.isOffRoute,
+            isAutoPaused = !notStarted && state.isAutoPaused,
             nextManeuverStreetName = state.nextManeuverStreetName ?: upcomingOdin?.streetName,
             nextManeuverRoundaboutExit = state.nextManeuverRoundaboutExit.takeIf { it > 0 }
                 ?: upcomingOdin?.roundaboutExitCount ?: 0,

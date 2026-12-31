@@ -364,6 +364,7 @@ fun TraVerseAppRoot(
     var hasRequestedLocationPermission by rememberSaveable { mutableStateOf(false) }
     var showPermissionRationale by rememberSaveable { mutableStateOf(false) }
     var pendingRideTitle by remember { mutableStateOf<String?>(null) }
+    var requestedRideTitle by remember { mutableStateOf("Заезд") }
     var startWithAtlasRoute by rememberSaveable { mutableStateOf(false) }
     var hasDeferredRegionPackToWifi by rememberSaveable { mutableStateOf(false) }
     var billingCatalog by remember { mutableStateOf(BillingStorefrontCatalog.offlineDefault()) }
@@ -1198,6 +1199,7 @@ fun TraVerseAppRoot(
     }
 
     val requestRideLocationPermissions: (String, Boolean) -> Unit = { title, bypassRationale ->
+        requestedRideTitle = title
         syncLocationAuthorization()
         val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
         val activity = context as? Activity
@@ -2725,6 +2727,7 @@ fun TraVerseAppRoot(
                         gpsSignalLostDurationMs = gpsSignalLostDurationMs,
                         currentGradePercent = liveClimbTelemetry?.first,
                         climbRemainingMeters = liveClimbTelemetry?.second,
+                        hasLocationPermission = hasLocationPermission,
                     )
                     val withGuidance = phone?.showAvailability(base) ?: base
                     if (locationPermissionDenied && !hasLocationPermission) {
@@ -2738,7 +2741,11 @@ fun TraVerseAppRoot(
                     signalHud = mapSignalHud,
                     initialShowMapOverlay = debugInitialHudMapOverlay,
                     onRecenterInHud = { mapHost?.recenterInHud() },
-                    onTogglePauseResume = {
+                    onTogglePauseResume = toggle@{
+                        if (projectedHud.startActionLabel != null) {
+                            requestRideLocationPermissions(requestedRideTitle, false)
+                            return@toggle
+                        }
                         val fallbackTitle = hudState.rideTitle.orEmpty().ifBlank { "Заезд" }
                         startWithAtlasRoute = false
                         explicitRide = null
