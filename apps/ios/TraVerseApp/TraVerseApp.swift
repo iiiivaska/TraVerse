@@ -241,6 +241,10 @@ private final class TraVerseAppController: ObservableObject {
             provider = LiveMapLibreViewportProvider(regionPacksRoot: paths.regionPacksDirectoryURL)
         }
         self.mapProvider = provider
+        provider.onReadPostcardPrivacyZones = { [weak storage] in
+            guard let storage else { throw CocoaError(.fileReadUnknown) }
+            return try storage.activePrivacyZonesSync()
+        }
         provider.attachDemProvider(demProvider)
         provider.attachNativeCore(nativeCore)
 

@@ -1700,6 +1700,7 @@ public struct PostRideShareCardView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
     @State private var shareItem: PostcardShareItem?
+    @State private var readyFrame: PostcardFrame?
 
     public init(store: TraVerseUiStore) {
         self.store = store
@@ -1835,12 +1836,17 @@ public struct PostRideShareCardView: View {
             .padding(.vertical, theme.metrics.spacingMd)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PostcardShareActionBar(
-                isEnabled: store.postRide.isSocialShareEligible,
-                isLoading: store.postRide.isPreparingExport,
-                onShare: { handleShareTap() },
-                onDismissToMap: { store.dismissPostcardToAtlas() }
-            )
+            #if canImport(MapLibre) && canImport(UIKit)
+            if let provider = store.mapViewportProvider as? LiveMapLibreViewportProvider {
+                shareActions.onReceive(provider.postcardFrames) { frame in
+                    if readyFrame != frame { readyFrame = frame }
+                }
+            } else {
+                shareActions
+            }
+            #else
+            shareActions
+            #endif
         }
         .background(theme.colors.surfaceBase)
         #if canImport(UIKit)
@@ -1850,9 +1856,41 @@ public struct PostRideShareCardView: View {
         #endif
     }
 
+    private var canShare: Bool {
+        store.postRide.isSocialShareEligible && !store.postRide.isPreparingExport
+            && (store.appGraph == nil || store.postRide.isExportPreviewReady)
+            && Self.matchesFrame(readyFrame, store: store)
+    }
+
+    private var shareActions: some View {
+        PostcardShareActionBar(
+            isEnabled: store.postRide.isSocialShareEligible,
+            isLoading: store.postRide.isSocialShareEligible && !canShare,
+            onShare: handleShareTap,
+            onDismissToMap: { store.dismissPostcardToAtlas() }
+        )
+    }
+
+    @MainActor
+    private static func matchesFrame(
+        _ frame: PostcardFrame?, store: TraVerseUiStore, verifyMask: Bool = false
+    ) -> Bool {
+        #if canImport(MapLibre) && canImport(UIKit)
+        if let provider = store.mapViewportProvider as? LiveMapLibreViewportProvider {
+            guard let frame, frame == provider.currentPostcardFrame,
+                  frame.masked == store.atlasMap.privacyZoneMasked,
+                  frame.fogVisible == store.atlasMap.isFogOverlayVisible,
+                  provider.maskedPrivacyZones.count == store.postRide.activePrivacyZoneCount else { return false }
+            return !verifyMask || provider.validatePostcard(frame)
+        }
+        #endif
+        return store.appGraph == nil && store.mapViewportProvider == nil
+            && !store.atlasMap.privacyZoneMasked && store.postRide.activePrivacyZoneCount == 0
+    }
+
     private func handleShareTap() {
-        // INVARIANT: Apple 5.1.3 — HealthKit-sourced rides must never be rendered or shared externally.
-        guard store.postRide.isSocialShareEligible else { return }
+        guard canShare, Self.matchesFrame(readyFrame, store: store, verifyMask: true) else { return }
+        let frame = readyFrame
         store.confirmPostcardShare()
         guard store.postRide.exportConfirmed else { return }
         let selectedTheme: TvTheme = {
@@ -1862,8 +1900,16 @@ public struct PostRideShareCardView: View {
             case .obsidian: return TvTheme.obsidianDark
             }
         }()
-        guard let pngURL = Self.renderPostcardPng(store: store, theme: selectedTheme) else {
-            store.postRide.errorMessage = "Не удалось сформировать PNG-открытку для экспорта."
+        guard let pngURL = Self.renderPostcardPng(store: store, theme: selectedTheme, expectedFrame: frame) else {
+            store.postRide.exportConfirmed = false
+            if canShare {
+                store.postRide.errorMessage = "Не удалось сформировать PNG-открытку для экспорта."
+            }
+            return
+        }
+        guard store.postRide.isSocialShareEligible, readyFrame == frame, Self.matchesFrame(frame, store: store) else {
+            try? FileManager.default.removeItem(at: pngURL)
+            store.postRide.exportConfirmed = false
             return
         }
         shareItem = PostcardShareItem(fileURL: pngURL)
@@ -1873,7 +1919,8 @@ public struct PostRideShareCardView: View {
     internal static func renderPostcardPng(
         store: TraVerseUiStore,
         theme: TvTheme? = nil,
-        mapSnapshotImage: Image? = nil
+        mapSnapshotImage: Image? = nil,
+        expectedFrame: PostcardFrame? = nil
     ) -> URL? {
         // INVARIANT: Apple 5.1.3 — block social postcard export when ride is not eligible.
         guard store.postRide.isSocialShareEligible else { return nil }
@@ -1884,12 +1931,20 @@ public struct PostRideShareCardView: View {
         let activeRadius = hasActivePrivacyZone ? (store.postRide.privacyZoneRadiusMeters ?? store.privacyZone.radiusMeters) : nil
         let confirmedProgress = store.confirmedPostRideProgress
         let confirmedNewHexCount = store.postRide.activePrivacyZoneCount == 0 ? confirmedProgress?.confirmedExportNewHexCount : nil
-        #if canImport(UIKit)
-        let snapshot = mapSnapshotImage
-            ?? (store.mapViewportProvider as? LiveMapLibreViewportProvider)
-                .flatMap { $0.capturePostcardSnapshotImage() }
-                .map { Image(uiImage: $0) }
+        #if canImport(MapLibre) && canImport(UIKit)
+        let provider = store.mapViewportProvider as? LiveMapLibreViewportProvider
+        let frame = expectedFrame ?? provider?.currentPostcardFrame
+        guard matchesFrame(frame, store: store) else { return nil }
+        let snapshot: Image?
+        if let provider {
+            guard let image = provider.capturePostcardSnapshotImage() else { return nil }
+            snapshot = Image(uiImage: image)
+        } else {
+            snapshot = mapSnapshotImage
+        }
         #else
+        let frame = expectedFrame
+        guard matchesFrame(frame, store: store) else { return nil }
         let snapshot = mapSnapshotImage
         #endif
         let content = PostcardExportCanvasView(
@@ -1918,9 +1973,14 @@ public struct PostRideShareCardView: View {
 
         #if canImport(UIKit)
         guard let uiImage = renderer.uiImage, let data = uiImage.pngData() else { return nil }
-        guard confirmedNewHexCount == nil || store.confirmedPostRideProgress == confirmedProgress else { return nil }
+        guard confirmedNewHexCount == nil || store.confirmedPostRideProgress == confirmedProgress,
+              store.postRide.isSocialShareEligible, matchesFrame(frame, store: store, verifyMask: true) else { return nil }
         do {
             try data.write(to: fileURL, options: .atomic)
+            guard store.postRide.isSocialShareEligible, matchesFrame(frame, store: store, verifyMask: true) else {
+                try? FileManager.default.removeItem(at: fileURL)
+                return nil
+            }
             return fileURL
         } catch {
             return nil

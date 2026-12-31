@@ -1,8 +1,12 @@
+import Combine
 import CoreImage
 import MapFogEngine
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum FogViewportCoveragePolicy {
     public static let overscanSpanMultiplier: Double = 2.0
@@ -1084,6 +1088,30 @@ public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
     }
 }
 
+struct PostcardFrame: Equatable {
+    private let submission = UUID()
+    private let mapID: ObjectIdentifier
+    let revision: UInt64
+    let masked: Bool
+    let fogVisible: Bool
+    private var complete = false
+
+    init(map: AnyObject, revision: UInt64, masked: Bool, fogVisible: Bool) {
+        mapID = ObjectIdentifier(map)
+        self.revision = revision
+        self.masked = masked
+        self.fogVisible = fogVisible
+    }
+
+    mutating func didRender(on map: AnyObject, fullyRendered: Bool) {
+        if mapID == ObjectIdentifier(map) { complete = fullyRendered }
+    }
+
+    func acceptsIdle(on map: AnyObject, revision: UInt64) -> Bool {
+        complete && mapID == ObjectIdentifier(map) && self.revision == revision
+    }
+}
+
 @MainActor
 public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
     public nonisolated static let defaultOverviewCenter = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
@@ -1137,6 +1165,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
     public var onPrivacyZoneCameraCenterChanged: (@MainActor (_ coordinate: RedactedGeoPoint) -> Void)?
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
+    var onReadPostcardPrivacyZones: (() throws -> [PersistedPrivacyZone])?
     private var reloadID: UInt64 = 0
     private var cellsRevision: UInt64 = 0
     private var liveSessionCellsRevision: UInt64 = 0
@@ -1149,7 +1178,19 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private var combinedLivePrecomputeTask: Task<Void, Never>?
     public private(set) var center: RedactedGeoPoint
     #if canImport(MapLibre) && canImport(UIKit)
-    private weak var latestPostcardMapView: MLNMapView?
+    fileprivate weak var latestPostcardMapView: MLNMapView?
+    private let readyPostcard = CurrentValueSubject<PostcardFrame?, Never>(nil)
+    private var waitingForPostcardMask = false
+    @Published fileprivate var postcardRetry: UInt64 = 0
+
+    var postcardFrames: AnyPublisher<PostcardFrame?, Never> {
+        readyPostcard.combineLatest($revision) { frame, current in
+            frame?.revision == current ? frame : nil
+        }
+        .removeDuplicates()
+        .receive(on: DispatchQueue.main)
+        .eraseToAnyPublisher()
+    }
     #endif
 
     public nonisolated static func makeFogVisualConfig(
@@ -1682,11 +1723,27 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         privacyZonePreviewCenter = center
     }
 
-    public func updateMaskedPrivacyZones(_ zones: [NativeCircle]) {
-        let same = maskedPrivacyZones.count == zones.count && zip(maskedPrivacyZones, zones).allSatisfy { lhs, rhs in
+    private func matchesPrivacyZones(_ zones: [NativeCircle]) -> Bool {
+        maskedPrivacyZones.count == zones.count && zip(maskedPrivacyZones, zones).allSatisfy { lhs, rhs in
             lhs.lat == rhs.lat && lhs.lon == rhs.lon && lhs.radiusMeters == rhs.radiusMeters
         }
-        guard !same else { return }
+    }
+
+    func postcardMaskIsCurrent() -> Bool {
+        guard let read = onReadPostcardPrivacyZones, let zones = try? read() else { return false }
+        return matchesPrivacyZones(zones.filter(\.active).map { $0.toNativeCircle() })
+    }
+
+    public func updateMaskedPrivacyZones(_ zones: [NativeCircle]) {
+        let changed = !matchesPrivacyZones(zones)
+        #if canImport(MapLibre) && canImport(UIKit)
+        if changed || waitingForPostcardMask {
+            waitingForPostcardMask = false
+            revokePostcard()
+            if !changed { postcardRetry &+= 1 }
+        }
+        #endif
+        guard changed else { return }
         maskedPrivacyZones = zones
         privacyZonesRevision &+= 1
         cachedMaskedFogUnion = nil
@@ -2254,23 +2311,68 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         return controller
     }
 
+    #if canImport(UIKit)
+    static func renderPostcardSnapshot(bounds: CGRect, draw: () -> Bool) -> UIImage? {
+        var rendered = false
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { _ in rendered = draw() }
+        return rendered ? image : nil
+    }
+    #endif
+
     #if canImport(MapLibre) && canImport(UIKit)
-    fileprivate func registerMapView(_ mapView: MLNMapView, style: TraVerseMapBackdropStyle) {
-        if style == .sharePostcard {
-            latestPostcardMapView = mapView
+    private func revokePostcard() {
+        readyPostcard.send(nil)
+        latestPostcardMapView?.isHidden = true
+    }
+
+    fileprivate func awaitPostcardFrame(on map: MLNMapView) {
+        if map === latestPostcardMapView { readyPostcard.send(nil) }
+    }
+
+    fileprivate func acceptPostcard(_ frame: PostcardFrame, on map: MLNMapView, cover: UIView) {
+        guard map === latestPostcardMapView, cover.superview === map,
+              frame.acceptsIdle(on: map, revision: revision),
+              !map.isHidden, map.bounds.width > 1, map.bounds.height > 1,
+              maskedPrivacyZones.isEmpty || (frame.masked && frame.fogVisible) else { return }
+        guard postcardMaskIsCurrent() else {
+            waitingForPostcardMask = true
+            return
         }
+        guard map === latestPostcardMapView, !map.isHidden, frame.revision == revision else { return }
+        waitingForPostcardMask = false
+        cover.removeFromSuperview()
+        readyPostcard.send(frame)
+    }
+
+    var currentPostcardFrame: PostcardFrame? {
+        guard let frame = readyPostcard.value, let map = latestPostcardMapView,
+              map.window != nil, !map.isHidden, map.bounds.width > 1, map.bounds.height > 1,
+              frame.acceptsIdle(on: map, revision: revision) else { return nil }
+        return frame
+    }
+
+    func validatePostcard(_ frame: PostcardFrame) -> Bool {
+        guard currentPostcardFrame == frame else { return false }
+        guard postcardMaskIsCurrent() else {
+            revokePostcard()
+            postcardRetry &+= 1
+            return false
+        }
+        return currentPostcardFrame == frame
     }
 
     public func capturePostcardSnapshotImage() -> UIImage? {
-        guard let mapView = latestPostcardMapView,
-              mapView.bounds.width > 1,
-              mapView.bounds.height > 1 else {
-            return nil
+        guard let frame = currentPostcardFrame, validatePostcard(frame),
+              let map = latestPostcardMapView else { return nil }
+        let snapshot = Self.renderPostcardSnapshot(bounds: map.bounds) {
+            map.drawHierarchy(in: map.bounds, afterScreenUpdates: true)
         }
-        let renderer = UIGraphicsImageRenderer(bounds: mapView.bounds)
-        return renderer.image { _ in
-            mapView.drawHierarchy(in: mapView.bounds, afterScreenUpdates: false)
+        guard currentPostcardFrame == frame else { return nil }
+        if snapshot == nil {
+            revokePostcard()
+            postcardRetry &+= 1
         }
+        return snapshot
     }
 
     public func capturePostcardSnapshotAsync(
@@ -2378,7 +2480,6 @@ private struct OffscreenAtlasMask: View {
 
 #if canImport(MapLibre) && canImport(UIKit)
 import MapLibre
-import UIKit
 
 #if DEBUG
 private enum DebugMapCameraOverride {
@@ -3022,12 +3123,21 @@ enum Cartography35FogStyleApplier {
 }
 
 private struct LiveAtlasMapHost: View {
+    private struct MapIdentity: Hashable {
+        let provider: ObjectIdentifier
+        let postcardRevision: UInt64?
+        let retry: UInt64?
+        let masked: Bool?
+        let fogVisible: Bool?
+    }
+
     @Environment(\.tvTheme) private var theme
     @ObservedObject var provider: LiveMapLibreViewportProvider
     let settings: TraVerseMapViewportContext
     let select: ((RedactedGeoPoint) -> Void)?
 
     var body: some View {
+        let postcard = settings.style == .sharePostcard
         let effectivePitch = provider.effectiveHorizonPitchDeg(settingsPitchDeg: settings.cameraPitchDeg)
         let horizonOpacity = Cartography35HorizonPolicy.opacity(
             pitchDeg: effectivePitch,
@@ -3057,7 +3167,14 @@ private struct LiveAtlasMapHost: View {
                 settings: settings,
                 select: select
             )
-            .id(ObjectIdentifier(provider))
+            // A late MapLibre callback has no revision of its own.
+            .id(MapIdentity(
+                provider: ObjectIdentifier(provider),
+                postcardRevision: postcard ? provider.revision : nil,
+                retry: postcard ? provider.postcardRetry : nil,
+                masked: postcard ? settings.privacyZoneMasked : nil,
+                fogVisible: postcard ? settings.isFogOverlayVisible : nil
+            ))
 
             if horizonOpacity > 0.001 {
                 LinearGradient(
@@ -3224,7 +3341,10 @@ private struct AtlasMapView: UIViewRepresentable {
         }
         #endif
         provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
-        provider.registerMapView(map, style: settings.style)
+        if isPostcard {
+            provider.latestPostcardMapView = map
+            context.coordinator.coverPostcard(map)
+        }
         if let style = map.style { context.coordinator.mapView(map, didFinishLoading: style) }
         map.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
         let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.longPressed(_:)))
@@ -3280,7 +3400,6 @@ private struct AtlasMapView: UIViewRepresentable {
             || abs(previous.settings.cameraPitchDeg - settings.cameraPitchDeg) >= 1.5
 
         delegate.view = self
-        provider.registerMapView(map, style: settings.style)
 
         let isPostcard = settings.style == .sharePostcard
         let isActiveRideHud = settings.style == .sunlightActiveRide
@@ -3312,6 +3431,10 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         if syncPlan.reloadStyle {
+            if isPostcard {
+                delegate.postcardFrame = nil
+                delegate.coverPostcard(map)
+            }
             map.styleJSON = delegate.style(self)
             let hasDebugCameraOverride: Bool = {
                 #if DEBUG
@@ -3660,6 +3783,30 @@ private struct AtlasMapView: UIViewRepresentable {
             )
         }
 
+        var postcardFrame: PostcardFrame?
+        private weak var postcardCover: UIView?
+
+        func coverPostcard(_ map: MLNMapView) {
+            guard postcardCover?.superview == nil else { return }
+            view.provider.awaitPostcardFrame(on: map)
+            let cover = UIView(frame: map.bounds)
+            cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            cover.backgroundColor = UIColor(view.theme.colors.mapFogFill).withAlphaComponent(1)
+            map.addSubview(cover)
+            postcardCover = cover
+        }
+
+        func mapViewDidFinishRenderingFrame(_ map: MLNMapView, fullyRendered: Bool) {
+            guard postcardFrame != nil else { return }
+            postcardFrame?.didRender(on: map, fullyRendered: fullyRendered)
+            if !fullyRendered { coverPostcard(map) }
+        }
+
+        func mapViewDidBecomeIdle(_ map: MLNMapView) {
+            guard let postcardFrame, let cover = postcardCover else { return }
+            view.provider.acceptPostcard(postcardFrame, on: map, cover: cover)
+        }
+
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
             // INVARIANT: Register Cartography 3.5 procedural cloud/stipple patterns synchronously in didFinishLoadingStyle.
             Cartography35PatternAtlas.registerImages(on: style, theme: view.theme)
@@ -3678,6 +3825,13 @@ private struct AtlasMapView: UIViewRepresentable {
             map.camera = camera
             view.provider.updateLiveCameraPitch(resolvedPitch)
             syncDynamicOverlays(on: map, style: style)
+            if view.settings.style == .sharePostcard {
+                coverPostcard(map)
+                postcardFrame = PostcardFrame(
+                    map: map, revision: view.revision,
+                    masked: view.settings.privacyZoneMasked, fogVisible: view.settings.isFogOverlayVisible
+                )
+            }
             if view.settings.isRouteBuilderActive {
                 fitCameraToRouteAndWaypoints(on: map, animated: false)
             }

@@ -1,4 +1,5 @@
 import SQLite3
+import TraVerseAppCore
 import XCTest
 #if canImport(UIKit)
 import SwiftUI
@@ -7,6 +8,49 @@ import UIKit
 @testable import TraVerseAppUI
 
 final class ConfirmedRideProgressPresentationTests: XCTestCase {
+    func testFinishPostcardRequiresACompleteFrameThenIdleOnTheSameMapAndRevision() {
+        let map = NSObject()
+        let previous = NSObject()
+        var frame = PostcardFrame(map: map, revision: 42, masked: true, fogVisible: true)
+        XCTAssertFalse(frame.acceptsIdle(on: map, revision: 42))
+        frame.didRender(on: previous, fullyRendered: true)
+        XCTAssertFalse(frame.acceptsIdle(on: map, revision: 42))
+        frame.didRender(on: map, fullyRendered: true)
+        XCTAssertFalse(frame.acceptsIdle(on: previous, revision: 42))
+        XCTAssertFalse(frame.acceptsIdle(on: map, revision: 43))
+        frame.didRender(on: map, fullyRendered: false)
+        XCTAssertFalse(frame.acceptsIdle(on: map, revision: 42))
+        frame.didRender(on: map, fullyRendered: true)
+        XCTAssertTrue(frame.acceptsIdle(on: map, revision: 42))
+    }
+
+    @MainActor
+    func testFinishPostcardChecksTheEffectiveMaskBeforeProviderNotification() {
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        func zone(jitter: Double) -> PersistedPrivacyZone {
+            PersistedPrivacyZone(
+                id: "home", name: "Synthetic", kind: "HOME", centerLatDeg: 1, centerLonDeg: 2,
+                radiusMeters: 500, jitterLatDeg: jitter, jitterLonDeg: 0, createdAtMs: 1
+            )
+        }
+        var zones = [zone(jitter: 0.001)]
+        provider.onReadPostcardPrivacyZones = { zones }
+        provider.updateMaskedPrivacyZones(zones.map { $0.toNativeCircle() })
+        XCTAssertTrue(provider.postcardMaskIsCurrent())
+        zones = [zone(jitter: -0.001)]
+        XCTAssertFalse(provider.postcardMaskIsCurrent())
+        provider.updateMaskedPrivacyZones(zones.map { $0.toNativeCircle() })
+        XCTAssertTrue(provider.postcardMaskIsCurrent())
+        zones = []
+        XCTAssertFalse(provider.postcardMaskIsCurrent())
+        provider.updateMaskedPrivacyZones([])
+        XCTAssertTrue(provider.postcardMaskIsCurrent())
+        provider.onReadPostcardPrivacyZones = { throw CocoaError(.fileReadUnknown) }
+        XCTAssertFalse(provider.postcardMaskIsCurrent())
+        provider.onReadPostcardPrivacyZones = nil
+        XCTAssertFalse(provider.postcardMaskIsCurrent())
+    }
+
     @MainActor
     func testFinishPostcardPercentRequiresVerifiedNonemptyAtlasCoverage() {
         let store = TraVerseUiStore(atlasMap: .liveEmpty, postRide: .liveEmpty)
@@ -126,6 +170,24 @@ final class ConfirmedRideProgressPresentationTests: XCTestCase {
     }
 
     #if canImport(UIKit)
+    @MainActor
+    func testFinishPostcardDiscardsAnUnsuccessfulHierarchyDraw() {
+        let bounds = CGRect(x: 0, y: 0, width: 120, height: 160)
+        XCTAssertNil(LiveMapLibreViewportProvider.renderPostcardSnapshot(bounds: bounds) { false })
+        XCTAssertNotNil(LiveMapLibreViewportProvider.renderPostcardSnapshot(bounds: bounds) { true })
+    }
+
+    @MainActor
+    func testFinishPostcardCannotReplaceAnUnreadyMapWithAnInjectedSnapshot() {
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        let store = TraVerseUiStore(mapViewportProvider: provider, atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.postRide.isSocialShareEligible = true
+        store.notifyExportPreviewReady()
+        provider.onReadPostcardPrivacyZones = { [] }
+        XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store))
+        XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store, mapSnapshotImage: Image(systemName: "map")))
+    }
+
     @MainActor
     func testFinishPostcardKeepsNineBySixteenWithLiveMapSnapshot() throws {
         let store = TraVerseUiStore(atlasMap: .liveEmpty, postRide: .liveEmpty)
