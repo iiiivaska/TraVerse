@@ -661,7 +661,12 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     private var _latestHeadingSample: LiveHeadingSample?
     private let _hasBackgroundLocationCapability: Bool
     private var _backgroundLocationEnabled = false
-    private var _activeRideId: String?
+    private struct RecordingSession: Equatable, Sendable {
+        let rideId: String
+        let generation = UUID()
+    }
+
+    private var _recordingSession: RecordingSession?
     private var _isPaused = false
     private var _currentSegmentIndex: UInt32 = 0
     private var _hasRecordedFixInCurrentSegment = false
@@ -787,7 +792,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     public func pauseRecording() {
         walQueue.sync {
             lock.withLock {
-                guard _activeRideId != nil || _isUpdatingLocation else { return }
+                guard _recordingSession != nil || _isUpdatingLocation else { return }
                 _isPaused = true
             }
             filter.reset()
@@ -875,28 +880,33 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             break
         }
 
-        if let walRecorder {
-            do {
-                let bikeId = bikeIdForNewRide()
-                try walQueue.sync {
-                    try walRecorder.openSession(rideId: rideId, bikeId: bikeId)
+        let session = RecordingSession(rideId: rideId)
+        let bikeId = walRecorder == nil ? nil : bikeIdForNewRide()
+        do {
+            try walQueue.sync {
+                try walRecorder?.openSession(rideId: session.rideId, bikeId: bikeId)
+                filter.reset()
+                lock.withLock {
+                    _recordingSession = session
+                    _isUpdatingLocation = false
                 }
-            } catch {
-                throw LiveCoreLocationError.walOpenFailed
             }
+        } catch {
+            throw LiveCoreLocationError.walOpenFailed
         }
 
-        walQueue.sync { filter.reset() }
         let allowBg = Self.hasLocationBackgroundMode(in: bundle)
         manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: allowBg)
-        lock.withLock {
-            _activeRideId = rideId
+        let activated = lock.withLock {
+            guard _recordingSession == session else { return false }
             _backgroundLocationEnabled = allowBg
             _isUpdatingLocation = true
             _isPaused = false
             _currentSegmentIndex = 0
             _hasRecordedFixInCurrentSegment = false
+            return true
         }
+        guard activated else { return }
         #if os(iOS)
         if allowBg, #available(iOS 17.0, *) {
             let session = CLBackgroundActivitySession()
@@ -908,18 +918,14 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     }
 
     public func stopBackgroundSession() {
-        let (wasUpdating, wasBackgroundEnabled) = lock.withLock { () -> (Bool, Bool) in
+        let (wasUpdating, wasBackgroundEnabled, closingSession) = lock.withLock { () -> (Bool, Bool, RecordingSession?) in
             let prevUpdating = _isUpdatingLocation
             let prevBackground = _backgroundLocationEnabled
             _isUpdatingLocation = false
             // INVARIANT: Reset _isMonitoringForegroundLocation when stopping CLLocationManager so post-ride Atlas can restart live blue-dot updates.
             _isMonitoringForegroundLocation = false
             _backgroundLocationEnabled = false
-            _activeRideId = nil
-            _isPaused = false
-            _currentSegmentIndex = 0
-            _hasRecordedFixInCurrentSegment = false
-            return (prevUpdating, prevBackground)
+            return (prevUpdating, prevBackground, _recordingSession)
         }
         if wasUpdating {
             manager.stopUpdatingLocation()
@@ -939,6 +945,16 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         }
         #endif
         walQueue.sync {
+            // Admitted batches are ahead of this barrier, even after location updates stop.
+            let shouldClose = lock.withLock {
+                guard _recordingSession == closingSession, !_isUpdatingLocation else { return false }
+                _recordingSession = nil
+                _isPaused = false
+                _currentSegmentIndex = 0
+                _hasRecordedFixInCurrentSegment = false
+                return true
+            }
+            guard shouldClose else { return }
             walRecorder?.closeActiveSession()
             filter.reset()
         }
@@ -965,7 +981,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         switch evaluation {
         case .accepted(var point):
             point.segment = segment
-            if let walRecorder, lock.withLock({ _activeRideId != nil }) {
+            if let walRecorder, lock.withLock({ _recordingSession != nil }) {
                 do {
                     try walRecorder.appendFix(point)
                 } catch {
@@ -1025,8 +1041,10 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
 
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard !locations.isEmpty else { return }
-        let (isRecording, isMonitoring) = lock.withLock { (_isUpdatingLocation, _isMonitoringForegroundLocation) }
-        guard isRecording || isMonitoring else { return }
+        let (session, isMonitoring) = lock.withLock {
+            (_isUpdatingLocation ? _recordingSession : nil, _isMonitoringForegroundLocation)
+        }
+        guard session != nil || isMonitoring else { return }
 
         if let best = locations.reversed().first(where: { loc in
             loc.horizontalAccuracy > 0
@@ -1057,11 +1075,14 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             onLocationTelemetryUpdate?(telemetry)
         }
 
-        guard isRecording else { return }
-        walQueue.async { [weak self] in
-            guard let self, self.lock.withLock({ self._isUpdatingLocation }) else { return }
-            for location in locations {
-                _ = self.processLocationOnWalQueue(location)
+        guard let session else { return }
+        lock.withLock {
+            guard _isUpdatingLocation, _recordingSession == session else { return }
+            walQueue.async { [weak self] in
+                guard let self, self.lock.withLock({ self._recordingSession == session }) else { return }
+                for location in locations {
+                    _ = self.processLocationOnWalQueue(location)
+                }
             }
         }
     }

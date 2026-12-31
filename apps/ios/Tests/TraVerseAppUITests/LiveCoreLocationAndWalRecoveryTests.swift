@@ -32,6 +32,7 @@ private final class SpyLocationManager: LocationManagerControlling, @unchecked S
     private(set) var alwaysRequests = 0
     private(set) var startCalls = 0
     private(set) var stopCalls = 0
+    var onStop: (() -> Void)?
     private(set) var configuredAllowsBackground: [Bool] = []
 
     init(
@@ -45,7 +46,10 @@ private final class SpyLocationManager: LocationManagerControlling, @unchecked S
     func requestWhenInUseAuthorization() { whenInUseRequests += 1 }
     func requestAlwaysAuthorization() { alwaysRequests += 1 }
     func startUpdatingLocation() { startCalls += 1 }
-    func stopUpdatingLocation() { stopCalls += 1 }
+    func stopUpdatingLocation() {
+        stopCalls += 1
+        onStop?()
+    }
 
     func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {
         desiredAccuracy = kCLLocationAccuracyBest
@@ -73,6 +77,43 @@ private actor InMemoryRecoveredRideStore: RecoveredWalRidePersisting {
     func snapshot() -> (rideCount: Int, bikeDistance: Double, hexCount: Int) {
         (ridesById.count, bikeCumulativeDistanceMeters, unlockedCells.count)
     }
+}
+
+private final class RecordingSessionProbe: NativeCoreBridging, @unchecked Sendable {
+    struct Frame: Equatable {
+        let handle: UInt64
+        let timestamp: Int64
+    }
+
+    private let lock = NSLock()
+    private var nextHandle: UInt64 = 0
+    private var storedFrames: [Frame] = []
+    private let beforeAppend: @Sendable (NativeTrackPoint) throws -> Void
+
+    init(beforeAppend: @escaping @Sendable (NativeTrackPoint) throws -> Void = { _ in }) {
+        self.beforeAppend = beforeAppend
+    }
+
+    var frames: [Frame] { lock.withLock { storedFrames } }
+
+    func abiSnapshot() throws -> NativeCoreABISnapshot {
+        NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+    }
+
+    func openWal(path: String) throws -> UInt64 {
+        lock.withLock {
+            nextHandle += 1
+            return nextHandle
+        }
+    }
+
+    func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws {
+        try beforeAppend(point)
+        lock.withLock { storedFrames.append(Frame(handle: handle, timestamp: point.timestampMs)) }
+    }
+
+    func closeWal(handle: UInt64) throws {}
+    func close() {}
 }
 
 final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
@@ -640,6 +681,82 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
         XCTAssertEqual(store.postRide.integrity, .trimmedMotorized)
         XCTAssertEqual(store.postRide.quarantinedSegmentCount, 1)
         XCTAssertTrue(store.postRide.canOverrideDescent)
+    }
+
+    @MainActor
+    func testRecordingGenerationRejectsLateCallbackAndDrainsAdmittedBatch() throws {
+        final class TelemetryHook: @unchecked Sendable {
+            var run: (() -> Void)?
+        }
+        func location(_ second: Int) -> CLLocation {
+            CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 55.75, longitude: 37.60 + Double(second) * 0.0001),
+                altitude: 145, horizontalAccuracy: 5, verticalAccuracy: 4,
+                course: 90, speed: 6.5,
+                timestamp: Date(timeIntervalSince1970: 1_770_000_000 + Double(second))
+            )
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tv-wal-generation-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = CLLocationManager()
+        for reusesRideId in [false, true] {
+            let hook = TelemetryHook()
+            defer { hook.run = nil }
+            let probe = RecordingSessionProbe()
+            let recorder = LiveWalRideRecorder(walDirectoryURL: directory, nativeCore: probe)
+            let adapter = LiveCoreLocationAdapter(
+                manager: SpyLocationManager(),
+                bundle: StubBundleWithBackgroundModes(modes: nil),
+                walRecorder: recorder,
+                onLocationTelemetryUpdate: { _ in hook.run?() }
+            )
+            let first = TraVerseUuidV7Generator.generate()
+            let next = reusesRideId ? first : TraVerseUuidV7Generator.generate()
+            try adapter.startBackgroundSession(rideId: first)
+            defer { adapter.stopBackgroundSession() }
+            hook.run = {
+                adapter.stopBackgroundSession()
+                do {
+                    try adapter.startBackgroundSession(rideId: next)
+                } catch {
+                    XCTFail("Replacement session did not start: \(error)")
+                }
+            }
+            adapter.locationManager(manager, didUpdateLocations: [location(0)])
+            adapter.flushWalQueue()
+            XCTAssertTrue(probe.frames.isEmpty)
+            XCTAssertEqual(recorder.currentRideId, next)
+            hook.run = nil
+            adapter.locationManager(manager, didUpdateLocations: [location(1)])
+            adapter.flushWalQueue()
+            XCTAssertEqual(probe.frames, [.init(handle: 2, timestamp: 1_770_000_001_000)])
+        }
+
+        let appendEntered = DispatchSemaphore(value: 0)
+        let appendRelease = DispatchSemaphore(value: 0)
+        let probe = RecordingSessionProbe { point in
+            if point.timestampMs == 1_770_000_002_000 {
+                appendEntered.signal()
+                guard appendRelease.wait(timeout: .now() + 5) == .success else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+        }
+        let spy = SpyLocationManager()
+        spy.onStop = { appendRelease.signal() }
+        let recorder = LiveWalRideRecorder(walDirectoryURL: directory, nativeCore: probe)
+        let adapter = LiveCoreLocationAdapter(manager: spy, walRecorder: recorder)
+        try adapter.startBackgroundSession(rideId: TraVerseUuidV7Generator.generate())
+        defer { adapter.stopBackgroundSession() }
+        adapter.locationManager(manager, didUpdateLocations: [location(2)])
+        XCTAssertEqual(appendEntered.wait(timeout: .now() + 5), .success)
+        adapter.locationManager(manager, didUpdateLocations: [location(3)])
+        adapter.stopBackgroundSession()
+        XCTAssertEqual(probe.frames, [
+            .init(handle: 1, timestamp: 1_770_000_002_000),
+            .init(handle: 1, timestamp: 1_770_000_003_000),
+        ])
+        XCTAssertNil(recorder.currentRideId)
     }
 
     @MainActor
