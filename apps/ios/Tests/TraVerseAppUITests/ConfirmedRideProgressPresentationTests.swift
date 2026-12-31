@@ -1,5 +1,9 @@
 import SQLite3
 import XCTest
+#if canImport(UIKit)
+import SwiftUI
+import UIKit
+#endif
 @testable import TraVerseAppUI
 
 final class ConfirmedRideProgressPresentationTests: XCTestCase {
@@ -120,6 +124,28 @@ final class ConfirmedRideProgressPresentationTests: XCTestCase {
         XCTAssertNotEqual(unknown, verifiedZero)
         XCTAssertNotEqual(unknown, verifiedTwo)
     }
+
+    #if canImport(UIKit)
+    @MainActor
+    func testFinishPostcardKeepsNineBySixteenWithLiveMapSnapshot() throws {
+        let store = TraVerseUiStore(atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.postRide.isSocialShareEligible = true
+        let bounds = CGRect(x: 0, y: 0, width: 362, height: 472)
+        let liveMap = UIGraphicsImageRenderer(bounds: bounds).image { context in
+            UIColor.blue.setFill()
+            context.fill(bounds)
+        }
+
+        let url = try XCTUnwrap(PostRideShareCardView.renderPostcardPng(
+            store: store, mapSnapshotImage: Image(uiImage: liveMap)
+        ))
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let image = try XCTUnwrap(UIImage(contentsOfFile: url.path)?.cgImage)
+        XCTAssertEqual(image.width, 1080)
+        XCTAssertEqual(image.height, 1920)
+    }
+    #endif
 
     func testPartialEvidenceSeparatesRideLevelFromUnconfirmedAndMeasuredOpenings() {
         var progress = makeProgress(rideId: "ride-a")

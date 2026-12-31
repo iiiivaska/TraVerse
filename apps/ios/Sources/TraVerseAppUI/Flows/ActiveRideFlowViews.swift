@@ -1634,9 +1634,8 @@ private struct PostcardExportCanvasView: View {
     let isPrivacyZoneMasked: Bool
     let privacyZoneName: String
     let privacyZoneRadiusMeters: Int?
-    #if canImport(UIKit)
-    let mapSnapshotImage: UIImage?
-    #endif
+    let mapSnapshotImage: Image?
+    static let canvasSize = CGSize(width: 540, height: 960)
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -1649,17 +1648,15 @@ private struct PostcardExportCanvasView: View {
 
         ZStack(alignment: .bottom) {
             Group {
-                #if canImport(UIKit)
                 if let mapSnapshotImage {
-                    Image(uiImage: mapSnapshotImage)
-                        .resizable()
-                        .scaledToFill()
+                    Color.clear.overlay {
+                        mapSnapshotImage
+                            .resizable()
+                            .scaledToFill()
+                    }
                 } else {
                     TraVerseMapViewportBackdrop(context: mapContext, provider: nil)
                 }
-                #else
-                TraVerseMapViewportBackdrop(context: mapContext, provider: nil)
-                #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -1691,6 +1688,7 @@ private struct PostcardExportCanvasView: View {
                 isPrivacyMasked: isPrivacyZoneMasked
             )
         }
+        .frame(width: Self.canvasSize.width, height: Self.canvasSize.height)
         .background(theme.colors.surfacePrimary)
         .clipShape(cardShape)
         .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
@@ -1874,7 +1872,8 @@ public struct PostRideShareCardView: View {
     @MainActor
     internal static func renderPostcardPng(
         store: TraVerseUiStore,
-        theme: TvTheme? = nil
+        theme: TvTheme? = nil,
+        mapSnapshotImage: Image? = nil
     ) -> URL? {
         // INVARIANT: Apple 5.1.3 — block social postcard export when ride is not eligible.
         guard store.postRide.isSocialShareEligible else { return nil }
@@ -1886,7 +1885,13 @@ public struct PostRideShareCardView: View {
         let confirmedProgress = store.confirmedPostRideProgress
         let confirmedNewHexCount = store.postRide.activePrivacyZoneCount == 0 ? confirmedProgress?.confirmedExportNewHexCount : nil
         #if canImport(UIKit)
-        let mapSnapshot = (store.mapViewportProvider as? LiveMapLibreViewportProvider)?.capturePostcardSnapshotImage()
+        let snapshot = mapSnapshotImage
+            ?? (store.mapViewportProvider as? LiveMapLibreViewportProvider)
+                .flatMap { $0.capturePostcardSnapshotImage() }
+                .map { Image(uiImage: $0) }
+        #else
+        let snapshot = mapSnapshotImage
+        #endif
         let content = PostcardExportCanvasView(
             theme: resolvedTheme,
             mapContext: mapContext,
@@ -1899,26 +1904,14 @@ public struct PostRideShareCardView: View {
             isPrivacyZoneMasked: hasActivePrivacyZone,
             privacyZoneName: store.postRide.privacyZoneName,
             privacyZoneRadiusMeters: activeRadius,
-            mapSnapshotImage: mapSnapshot
+            mapSnapshotImage: snapshot
         )
-        #else
-        let content = PostcardExportCanvasView(
-            theme: resolvedTheme,
-            mapContext: mapContext,
-            confirmedNewHexCount: confirmedNewHexCount,
-            acceptedDistanceKm: store.postRide.acceptedDistanceKm,
-            regionTitle: store.atlasMap.locationTitle,
-            regionCaption: store.postcardAtlasRegionCaption,
-            durationFormatted: store.postRide.durationFormatted,
-            elevationGainMeters: store.postRide.elevationGainMeters,
-            isPrivacyZoneMasked: hasActivePrivacyZone,
-            privacyZoneName: store.postRide.privacyZoneName,
-            privacyZoneRadiusMeters: activeRadius
-        )
-        #endif
 
         let renderer = ImageRenderer(content: content)
-        renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
+        renderer.proposedSize = ProposedViewSize(
+            width: PostcardExportCanvasView.canvasSize.width,
+            height: PostcardExportCanvasView.canvasSize.height
+        )
         renderer.scale = 2.0
         let fileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("traverse-postcard-\(UUID().uuidString).png")
