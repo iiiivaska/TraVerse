@@ -97,6 +97,100 @@ class RegionPackDistributionTest {
     }
 
     @Test
+    fun catalogOnlyBicycleIndexCommitsWithPackAndCannotLeakThroughResume() = runTest {
+        val root = Files.createTempDirectory("tvba-install").toFile()
+        val id = "ru-mow-moscow-center"
+        val base = "https://cdn.traverse.test"
+        val tar = "shared graph".toByteArray()
+        val legacy = buildManifestBytes(basemap = tar, routing = tar, hexIndex = tar)
+        val index = File(root, "$id/routing.tar.tvba")
+        fun body(marker: Byte) = ByteArray(216).also {
+            "TVBA0001".toByteArray().copyInto(it)
+            it.fill(marker, 64, 96)
+            MessageDigest.getInstance("SHA-256").digest(tar).copyInto(it, 96)
+        }
+        fun manifest(
+            data: ByteArray,
+            source: Byte = data[64],
+            filename: String = "routing.tar.tvba",
+            length: Int = data.size,
+        ): ByteArray {
+            val fingerprint = sha256Hex(data)
+            return legacy.decodeToString().replace(
+                "\"artifacts\": {",
+                """
+                "graph_epoch_id": "moscow-2026-12", "epoch_fingerprint_sha256": "$fingerprint",
+                "artifacts": {
+                  "routing_tvba": {"filename":"$filename", "bytes":$length,
+                    "sha256":"${sha256Hex(data)}", "epoch_fingerprint_sha256":"$fingerprint",
+                    "osm_snapshot_sha256":"${"%02x".format(source).repeat(32)}"},
+                """.trimIndent(),
+            ).toByteArray()
+        }
+        suspend fun install(doc: ByteArray, data: ByteArray?, pin: ByteArray? = doc) {
+            val requested = mutableListOf<String>()
+            val transport = RegionPackHttpTransport { url, _ ->
+                val name = url.substringAfterLast('/')
+                requested += name
+                val payload = when (name) {
+                    "catalog.json" -> buildCatalogBytes(manifestBytes = checkNotNull(pin), totalBytes = 1024L)
+                    "manifest.json" -> doc
+                    "routing.tar.tvba" -> data
+                    else -> tar
+                }
+                RegionPackHttpResponse(if (payload == null) 404 else 200, url, emptyMap(), ByteArrayInputStream(payload ?: byteArrayOf()))
+            }
+            var total = 0L
+            val adapter = AndroidRegionPackDownloadAdapter(
+                root, sources = if (pin == null) mapOf(id to base) else emptyMap(),
+                catalogClient = RegionPackCatalogClient(baseUrl = base, cacheFile = File(root, ".catalog"), transport = transport),
+                transport = transport, onByteProgress = { _, size -> total = size },
+            )
+            val result = adapter.resumeDownload(id)
+            val included = pin != null && !doc.contentEquals(legacy)
+            assertEquals(included, "routing.tar.tvba" in requested)
+            assertEquals(3L * tar.size + (if (included) 216 else 0), total)
+            assertEquals(total + doc.size, result.installedMetadata?.sizeBytes)
+        }
+        try {
+            val clean = body(1)
+            val wet = body(2)
+            fun assertCommitted(doc: ByteArray, expected: ByteArray?) {
+                val dir = File(root, id)
+                assertContentEquals(doc, File(dir, "manifest.json").readBytes())
+                for (file in listOf("routing.tar", "basemap.pmtiles", "hex_index.bin.zst")) {
+                    assertContentEquals(tar, File(dir, file).readBytes())
+                }
+                if (expected == null) assertFalse(index.exists()) else assertContentEquals(expected, index.readBytes())
+            }
+            suspend fun reject(doc: ByteArray, data: ByteArray?, pin: ByteArray = doc, reason: String) {
+                val failure = assertFailsWith<IOException> { install(doc, data, pin) }
+                assertTrue(failure.message.orEmpty().contains(reason), "Expected $reason, got ${failure.message}")
+                assertCommitted(manifest(clean), clean)
+            }
+            install(manifest(clean), clean)
+            assertCommitted(manifest(clean), clean)
+            reject(manifest(wet), wet, manifest(clean), "Manifest SHA-256 mismatch")
+            reject(manifest(wet), clean, reason = "SHA-256 verification failed")
+            reject(manifest(wet, 1), wet, reason = "Staged bicycle index")
+            reject(manifest(wet, filename = "other.tvba"), wet, reason = "Unsafe or invalid artifact descriptor")
+            reject(manifest(wet, length = 159), wet, reason = "Invalid bicycle index binding")
+            reject(manifest(wet, length = wet.size - 1), wet, reason = "exceeded declared byte length")
+            reject(manifest(wet), null, reason = "HTTP status 404")
+            install(manifest(wet), wet)
+            assertCommitted(manifest(wet), wet)
+            install(legacy, null)
+            assertCommitted(legacy, null)
+            val partial = File(root, ".partial-${sha256Hex(manifest(clean))}").apply { mkdirs() }
+            File(partial, index.name).writeBytes(clean)
+            install(manifest(clean), null, pin = null)
+            assertCommitted(manifest(clean), null)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun catalogClientCachesValidCatalogFallsBackOfflineAndEnforcesHttpsInProd() = runTest {
         val tempRoot = Files.createTempDirectory("traverse-android-catalog").toFile()
         try {

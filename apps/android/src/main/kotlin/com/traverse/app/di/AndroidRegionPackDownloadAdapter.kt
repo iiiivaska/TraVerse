@@ -19,10 +19,12 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -143,7 +145,9 @@ object RegionPackManifestParser {
         val artifactBytesSum = AndroidRegionPackDownloadAdapter.REQUIRED_ARTIFACT_KEYS.sumOf { key ->
             (artifactsObj?.get(key) as? JsonObject)?.optionalLong("bytes")?.coerceAtLeast(0L) ?: 0L
         }
-        val computedTotalBytes = (artifactBytesSum + manifestByteSize.coerceAtLeast(0L)).coerceAtLeast(0L)
+        val tvbaBytes = (artifactsObj?.get("routing_tvba") as? JsonObject)?.optionalLong("bytes")
+            ?.takeIf { it in 160L..(64L shl 20) && File(packDirectory, "routing.tar.tvba").length() == it } ?: 0L
+        val computedTotalBytes = (artifactBytesSum + tvbaBytes + manifestByteSize.coerceAtLeast(0L)).coerceAtLeast(0L)
         val resolvedTotalBytes = if (computedTotalBytes > 0L) {
             computedTotalBytes
         } else {
@@ -383,7 +387,9 @@ class AndroidRegionPackDownloadAdapter(
         val artifactsObj = manifestObj["artifacts"] as? JsonObject
             ?: throw CorruptRegionPackException("manifest.json missing 'artifacts' object")
 
-        val artifacts = REQUIRED_ARTIFACTS.map { (key, expectedFilename) ->
+        val includeTvba = source.expectedManifestSha256 != null && "routing_tvba" in artifactsObj
+        val required = if (includeTvba) REQUIRED_ARTIFACTS + ("routing_tvba" to TVBA_FILE) else REQUIRED_ARTIFACTS
+        val artifacts = required.map { (key, expectedFilename) ->
             val entryObj = artifactsObj[key] as? JsonObject
                 ?: throw CorruptRegionPackException("manifest.json missing required artifact '$key'")
             val filename = try {
@@ -401,6 +407,16 @@ class AndroidRegionPackDownloadAdapter(
             } catch (err: RegionPackCatalogException) {
                 throw CorruptRegionPackException(err.message ?: "Invalid sha256", err)
             }
+            if (key == "routing_tvba") {
+                val fingerprint = manifestObj.requireString("epoch_fingerprint_sha256")
+                val snapshot = entryObj.requireString("osm_snapshot_sha256")
+                if (bytes !in 160L..(64L shl 20) ||
+                    manifestObj.requireString("graph_epoch_id") != source.catalogEntry?.epoch ||
+                    !RegionPackPathValidator.isValidHex64(fingerprint) ||
+                    entryObj.requireString("epoch_fingerprint_sha256") != fingerprint ||
+                    !RegionPackPathValidator.isValidHex64(snapshot) || snapshot.all { it == '0' }
+                ) throw CorruptRegionPackException("Invalid bicycle index binding")
+            }
             if (filename != expectedFilename ||
                 filename.contains('/') ||
                 filename.contains('\\') ||
@@ -415,7 +431,8 @@ class AndroidRegionPackDownloadAdapter(
 
         val canonicalRoot = root.canonicalFile
         val destination = File(canonicalRoot, packId).canonicalFile
-        val staging = File(canonicalRoot, ".partial-$manifestDigest").canonicalFile
+        val staging = File(canonicalRoot, ".partial-$manifestDigest")
+        if (Files.isSymbolicLink(staging.toPath())) throw CorruptRegionPackException("Invalid staging directory")
         if (destination.parentFile != canonicalRoot || staging.parentFile != canonicalRoot) {
             throw CorruptRegionPackException("Resolved Region Pack directory escapes root")
         }
@@ -424,6 +441,11 @@ class AndroidRegionPackDownloadAdapter(
             throw IOException("Failed to create Region Pack root directory")
         }
 
+        // A direct install may reuse a catalog download's staging directory for identical manifest bytes.
+        for (name in listOf(TVBA_FILE, "$TVBA_FILE.part")) {
+            val path = File(staging, name).toPath()
+            if (!includeTvba || Files.isSymbolicLink(path)) Files.deleteIfExists(path)
+        }
         val missing = artifacts.filterNot { matches(File(staging, it.filename), it) }.toMutableList()
         val routingSpec = artifacts.first { it.key == "routing_tar" }
         // The assembled tar adds a 512-byte header and a padded 16-byte index entry per member (ADR-002 §2.3).
@@ -519,6 +541,23 @@ class AndroidRegionPackDownloadAdapter(
         }
         atomicMove(tmpManifest, stagedManifest)
 
+        if (includeTvba) {
+            val index = File(staging, TVBA_FILE)
+            val snapshot = (artifactsObj.getValue("routing_tvba") as JsonObject).requireString("osm_snapshot_sha256")
+            val indexSpec = artifacts.first { it.key == "routing_tvba" }
+            if (Files.isSymbolicLink(index.toPath()) || !matches(index, indexSpec)) {
+                throw CorruptRegionPackException("Invalid staged bicycle index")
+            }
+            val header = ByteArray(128)
+            DataInputStream(FileInputStream(index)).use { it.readFully(header) }
+            fun field(offset: Int) = header.copyOfRange(offset, offset + 32).joinToString("") { "%02x".format(it) }
+            if (!header.copyOfRange(0, 8).contentEquals("TVBA0001".toByteArray()) ||
+                field(64) != snapshot || field(96) != routingSpec.sha256 ||
+                !matches(File(staging, routingSpec.filename), routingSpec) ||
+                sha256Hex(stagedManifest.readBytes()) != source.expectedManifestSha256
+            ) throw CorruptRegionPackException("Staged bicycle index does not match the catalog pack")
+        }
+        if (isCancelled()) throw CancellationException("Region Pack download cancelled")
         swapStagingIntoDestination(canonicalRoot, staging, destination, packId)
         reportBytes(totalPackBytes, final = true)
         val installedMetadata = RegionPackManifestParser.parseFromManifestObject(
@@ -752,6 +791,7 @@ class AndroidRegionPackDownloadAdapter(
 
     companion object {
         const val WAL_RESERVE_BYTES: Long = 150L * 1024L * 1024L
+        private const val TVBA_FILE = "routing.tar.tvba"
         private const val MAX_MANIFEST_BYTES: Int = 4 * 1024 * 1024
         private const val STREAM_BUFFER_BYTES: Int = 64 * 1024
         private const val PROGRESS_THROTTLE_BYTES: Long = 64L * 1024L

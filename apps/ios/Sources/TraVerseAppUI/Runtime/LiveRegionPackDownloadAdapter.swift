@@ -6,6 +6,8 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     private struct Manifest: Decodable {
         let schema_version: Int
         let pack_id: String
+        let graph_epoch_id: String?
+        let epoch_fingerprint_sha256: String?
         let artifacts: [String: Artifact]
     }
 
@@ -13,12 +15,15 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         let filename: String
         let bytes: Int
         let sha256: String
+        let epoch_fingerprint_sha256: String?
+        let osm_snapshot_sha256: String?
     }
 
     private struct ResolvedSource: Sendable {
         let baseURL: URL
         let expectedPackId: String?
         let expectedManifestSha256: String?
+        let expectedEpoch: String?
     }
 
     private static let walReserveBytes: Int64 = 150 * 1024 * 1024
@@ -116,7 +121,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             try Task.checkCancellation()
             let resolved: ResolvedSource
             if let direct = directSource {
-                resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil)
+                resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil, expectedEpoch: nil)
             } else if let catalog {
                 let entry = try await catalog.entry(for: packName)
                 try Task.checkCancellation()
@@ -124,7 +129,8 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                 resolved = ResolvedSource(
                     baseURL: baseURL,
                     expectedPackId: entry.packId,
-                    expectedManifestSha256: entry.manifestSha256
+                    expectedManifestSha256: entry.manifestSha256,
+                    expectedEpoch: entry.epoch
                 )
             } else {
                 throw CocoaError(.fileReadNoSuchFile)
@@ -136,7 +142,8 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                     jobID: jobID,
                     source: url,
                     expectedPackId: resolved.expectedPackId,
-                    expectedManifestSha256: resolved.expectedManifestSha256
+                    expectedManifestSha256: resolved.expectedManifestSha256,
+                    expectedEpoch: resolved.expectedEpoch
                 )
             }
         }
@@ -186,7 +193,8 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         jobID: UUID,
         source: URL,
         expectedPackId: String?,
-        expectedManifestSha256: String?
+        expectedManifestSha256: String?,
+        expectedEpoch: String?
     ) async throws -> RegionPackDownloadResult {
         try Task.checkCancellation()
         let manifestURL = source.appendingPathComponent("manifest.json")
@@ -238,11 +246,23 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             throw CocoaError(.fileReadCorruptFile)
         }
 
-        let required = [
+        let tvba = expectedManifestSha256 == nil ? nil : metadata.artifacts["routing_tvba"]
+        let tvbaName = "routing.tar.tvba"
+        var required = [
             ("basemap_pmtiles", "basemap.pmtiles"),
             ("routing_tar", "routing.tar"),
             ("hex_index_bin_zst", "hex_index.bin.zst"),
         ]
+        if let tvba {
+            guard (160...(64 << 20)).contains(tvba.bytes),
+                  let expectedEpoch, metadata.graph_epoch_id == expectedEpoch,
+                  let fingerprint = metadata.epoch_fingerprint_sha256,
+                  RegionPackPathValidator.isValidHex64(fingerprint), tvba.epoch_fingerprint_sha256 == fingerprint,
+                  let snapshot = tvba.osm_snapshot_sha256,
+                  RegionPackPathValidator.isValidHex64(snapshot), snapshot.contains(where: { $0 != "0" })
+            else { throw CocoaError(.fileReadCorruptFile) }
+            required.append(("routing_tvba", tvbaName))
+        }
         let artifacts = try required.map { key, filename in
             guard let artifact = metadata.artifacts[key],
                   artifact.filename == filename,
@@ -261,7 +281,8 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         let destination = root.appendingPathComponent(metadata.pack_id)
         let staging = root.appendingPathComponent(".partial-" + digest)
         let canonicalRootPath = root.standardizedFileURL.path
-        guard destination.standardizedFileURL.deletingLastPathComponent().path == canonicalRootPath,
+        guard (try? fm.destinationOfSymbolicLink(atPath: staging.path)) == nil,
+              destination.standardizedFileURL.deletingLastPathComponent().path == canonicalRootPath,
               staging.standardizedFileURL.deletingLastPathComponent().path == canonicalRootPath
         else {
             throw CocoaError(.fileReadCorruptFile)
@@ -272,6 +293,13 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         attributes.isExcludedFromBackup = true
         try root.setResourceValues(attributes)
 
+        // Staging is keyed by manifest digest, which is shared by direct and catalog sources.
+        for name in [tvbaName, tvbaName + ".part"] {
+            let item = staging.appendingPathComponent(name)
+            if tvba == nil || (try? fm.destinationOfSymbolicLink(atPath: item.path)) != nil {
+                if unlink(item.path) != 0 && errno != ENOENT { throw POSIXError(.EIO) }
+            }
+        }
         let missing = try artifacts.filter { try !matches(staging.appendingPathComponent($0.filename), $0) }
         guard let routing = metadata.artifacts["routing_tar"] else { throw CocoaError(.fileReadCorruptFile) }
         // The assembled tar adds a 512-byte header and a padded 16-byte index entry per member (ADR-002 §2.3).
@@ -351,7 +379,22 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         }
         try Task.checkCancellation()
         try checkSpace()
-        try bytes.write(to: staging.appendingPathComponent("manifest.json"), options: .atomic)
+        let stagedManifest = staging.appendingPathComponent("manifest.json")
+        try bytes.write(to: stagedManifest, options: .atomic)
+        if let tvba {
+            let index = staging.appendingPathComponent(tvbaName)
+            guard (try? fm.destinationOfSymbolicLink(atPath: index.path)) == nil, try matches(index, tvba)
+            else { throw CocoaError(.fileReadCorruptFile) }
+            let file = try FileHandle(forReadingFrom: index)
+            defer { try? file.close() }
+            guard let header = try file.read(upToCount: 128), header.count == 128,
+                  header.prefix(8) == Data("TVBA0001".utf8),
+                  header[64..<96].map({ String(format: "%02x", $0) }).joined() == tvba.osm_snapshot_sha256,
+                  header[96..<128].map({ String(format: "%02x", $0) }).joined() == routing.sha256,
+                  try matches(staging.appendingPathComponent(routing.filename), routing),
+                  try Data(contentsOf: stagedManifest) == bytes
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
         try Task.checkCancellation()
         if fm.fileExists(atPath: destination.path) {
             guard renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_SWAP)) == 0 else {

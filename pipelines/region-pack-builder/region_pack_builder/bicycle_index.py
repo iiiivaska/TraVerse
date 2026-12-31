@@ -1,4 +1,4 @@
-"""Opt-in local builder for a single immutable bicycle graph and its TVBA0001 sidecar."""
+"""Opt-in TVBA0001 export for an immutable bicycle graph or its selected tiles."""
 
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ import hashlib
 from importlib.metadata import version
 import json
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 
 from .epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
-from .routing_tar import CanonicalTile, build_routing_tar
+from .routing_tar import RoutingTarSummary, build_routing_tar
 
 INCOMPLETE, CONDITIONAL, DENIED, DISMOUNT, BARRIER, VERIFIED = 2, 3, 4, 5, 6, 9
 LUA_SHA = "78e9a0ba023c6e1a036ee587fce0a5958f1cff929995b5346582c3e85283f437"
@@ -135,6 +136,27 @@ def _records(pbf):
     return (len(ways), len(nodes), len(turns)), payload
 
 
+def _encode(summary: RoutingTarSummary, source_sha: str, counts, records) -> bytes:
+    header = HEADER.pack(b"TVBA0001", 30903, 1, *counts, 0x1E)
+    return header + bytes.fromhex(LUA_SHA + source_sha + summary.tar_sha256 + summary.tile_catalog_sha256) + records
+
+
+def pack_index(source: Path, expected_sha: str, summary: RoutingTarSummary) -> bytes:
+    # Bind the full pre-filter snapshot to this exact tar, including cross-tile turn rules.
+    if not expected_sha or source.is_symlink() or not source.is_file():
+        raise ValueError("Unconfirmed bicycle source snapshot")
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "source.osm.pbf"
+        shutil.copyfile(source, snapshot)
+        if sha256_file(snapshot) != expected_sha:
+            raise ValueError("Bicycle source snapshot changed")
+        try:
+            counts, records = _records(snapshot)
+        except ModuleNotFoundError as exc:
+            raise ValueError("Exporting routing.tar.tvba requires osmium") from exc
+    return _encode(summary, expected_sha, counts, records)
+
+
 def build_indexed_graph(source: Path, output: Path, *, complete_source_sha256: str):
     """The supplied digest must identify the complete source extract, before lossy road filtering."""
     from .moscow_live import build_graph
@@ -154,14 +176,7 @@ def build_indexed_graph(source: Path, output: Path, *, complete_source_sha256: s
             raise ValueError("Source changed during build")
         bundle = work / "bundle"
         summary = build_routing_tar(work / "tiles", bundle / "routing.tar")
-        catalogue = hashlib.sha256()
-        for name, digest in sorted(summary.all_tile_sha256.items()):
-            tile = CanonicalTile.from_rel_path(name)
-            size = (work / "tiles" / name).stat().st_size
-            catalogue.update(struct.pack("<II", tile.packed_graph_id, size))
-            catalogue.update(bytes.fromhex(digest))
-        header = HEADER.pack(b"TVBA0001", 30903, 1, *counts, 0x1E)
-        body = header + bytes.fromhex(LUA_SHA + complete_source_sha256 + summary.tar_sha256) + catalogue.digest() + records
+        body = _encode(summary, complete_source_sha256, counts, records)
         epoch = "tvba1-" + hashlib.sha256(body).hexdigest()
         (bundle / "routing.tar.tvba").write_bytes(body)
         bundle.rename(output)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -216,6 +217,7 @@ class RoutingTarSummary:
     ancestor_sha256: dict[str, str]
     all_tile_sha256: dict[str, str]
     tiles_by_level: dict[str, int]
+    tile_catalog_sha256: str
 
 
 def _check_tile_hierarchy(
@@ -388,6 +390,7 @@ def build_routing_tar(
     tmp_path = out_tar.with_suffix(out_tar.suffix + ".tmp")
 
     tar_hasher = hashlib.sha256()
+    catalog = hashlib.sha256()
     all_tile_sha256: dict[str, str] = {}
     ancestor_sha256: dict[str, str] = {}
     owned_l2: list[int] = []
@@ -416,6 +419,8 @@ def build_routing_tar(
                     total_bytes += pad
 
                 tile_digest = hashlib.sha256(payload).hexdigest()
+                catalog.update(struct.pack("<II", ct.packed_graph_id, len(payload)))
+                catalog.update(bytes.fromhex(tile_digest))
                 all_tile_sha256[ct.rel_path] = tile_digest
                 level_counts[str(ct.level)] += 1
                 if ct.level == 2:
@@ -446,6 +451,7 @@ def build_routing_tar(
         ancestor_sha256=ancestor_sha256,
         all_tile_sha256=all_tile_sha256,
         tiles_by_level=level_counts,
+        tile_catalog_sha256=catalog.hexdigest(),
     )
 
 
@@ -468,6 +474,7 @@ def validate_routing_tar(
     seen_eof = False
     prev_tile: CanonicalTile | None = None
     seen_tiles: set[CanonicalTile] = set()
+    catalog = hashlib.sha256()
     all_tile_sha256: dict[str, str] = {}
     ancestor_sha256: dict[str, str] = {}
     owned_l2: list[int] = []
@@ -544,6 +551,8 @@ def validate_routing_tar(
             raise RoutingTarError(f"Non-zero padding bytes after tile {member_name}")
 
         digest = hashlib.sha256(payload).hexdigest()
+        catalog.update(struct.pack("<II", ct.packed_graph_id, size))
+        catalog.update(bytes.fromhex(digest))
         all_tile_sha256[ct.rel_path] = digest
         level_counts[str(ct.level)] += 1
         if ct.level == 2:
@@ -570,4 +579,5 @@ def validate_routing_tar(
         ancestor_sha256=ancestor_sha256,
         all_tile_sha256=all_tile_sha256,
         tiles_by_level=level_counts,
+        tile_catalog_sha256=catalog.hexdigest(),
     )

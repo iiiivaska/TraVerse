@@ -142,6 +142,88 @@ final class RegionPackDistributionTests: XCTestCase {
         return try JSONSerialization.data(withJSONObject: catalog, options: .sortedKeys)
     }
 
+    func testCatalogOnlyBicycleIndexCommitsWithPackAndCannotLeakThroughResume() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "ru-mow-moscow-center"
+        let base = try XCTUnwrap(URL(string: "https://cdn.traverse.test"))
+        let tar = Data("shared graph".utf8)
+        let legacy = try makeManifestData(basemap: tar, routing: tar, hexIndex: tar)
+        let index = root.appendingPathComponent(id).appendingPathComponent("routing.tar.tvba")
+        func body(_ marker: UInt8) -> Data {
+            var data = Data(repeating: 0, count: 216)
+            data.replaceSubrange(0..<8, with: "TVBA0001".utf8)
+            data.replaceSubrange(64..<96, with: Data(repeating: marker, count: 32))
+            data.replaceSubrange(96..<128, with: SHA256.hash(data: tar))
+            return data
+        }
+        func manifest(_ data: Data, source: UInt8? = nil) throws -> Data {
+            var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: legacy) as? [String: Any])
+            var files = try XCTUnwrap(doc["artifacts"] as? [String: Any])
+            let fingerprint = AtlasBackupPreconditionValidator.sha256Hex(of: data)
+            doc["graph_epoch_id"] = "moscow-2026-12"
+            doc["epoch_fingerprint_sha256"] = fingerprint
+            files["routing_tvba"] = [
+                "filename": "routing.tar.tvba", "bytes": data.count, "sha256": fingerprint,
+                "epoch_fingerprint_sha256": fingerprint,
+                "osm_snapshot_sha256": String(repeating: String(format: "%02x", source ?? data[64]), count: 32)
+            ] as [String: Any]
+            doc["artifacts"] = files
+            return try JSONSerialization.data(withJSONObject: doc, options: .sortedKeys)
+        }
+        func install(_ doc: Data, _ data: Data?, pin: Data? = nil, direct: Bool = false) async throws {
+            let session = makeMockSession()
+            let catalog = try makeCatalogData(manifestBytes: pin ?? doc, totalBytes: 1024)
+            MockRegionPackURLProtocol.setHandler { request in
+                let url = try XCTUnwrap(request.url)
+                let payload: Data?
+                switch url.lastPathComponent {
+                case "catalog.json": payload = catalog
+                case "manifest.json": payload = doc
+                case "routing.tar.tvba":
+                    XCTAssertFalse(direct)
+                    payload = data
+                default: payload = tar
+                }
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: payload == nil ? 404 : 200,
+                                                           httpVersion: "HTTP/1.1", headerFields: nil))
+                return (response, payload ?? Data(), nil)
+            }
+            let client = RegionPackCatalogClient(baseURL: base, cacheFileURL: root.appendingPathComponent(".catalog"), session: session)
+            let expected = Int64(tar.count * 3 + (direct || doc == legacy ? 0 : 216))
+            let adapter = LiveRegionPackDownloadAdapter(
+                root: root, sources: direct ? [id: base] : [:], catalogClient: client, session: session,
+                byteProgress: { _, total in XCTAssertEqual(total, expected) }
+            )
+            let result = try await adapter.resumeDownload(packName: id)
+            XCTAssertTrue(result.isComplete)
+        }
+        let clean = body(1), wet = body(2)
+        let first = try manifest(clean), next = try manifest(wet)
+        try await install(first, clean)
+        let failures: [(Data, Data?, Data?)] = [
+            (next, wet, first), (next, clean, nil), (try manifest(wet, source: 1), wet, nil), (next, nil, nil)
+        ]
+        for (doc, data, pin) in failures {
+            do {
+                try await install(doc, data, pin: pin)
+                XCTFail("Unverified replacement committed")
+            } catch {
+                XCTAssertEqual(try Data(contentsOf: index), clean)
+                XCTAssertEqual(try Data(contentsOf: index.deletingLastPathComponent().appendingPathComponent("manifest.json")), first)
+            }
+        }
+        try await install(next, wet)
+        XCTAssertEqual(try Data(contentsOf: index), wet)
+        try await install(legacy, nil)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: index.path))
+        let partial = root.appendingPathComponent(".partial-" + AtlasBackupPreconditionValidator.sha256Hex(of: first))
+        try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+        try clean.write(to: partial.appendingPathComponent("routing.tar.tvba"))
+        try await install(first, nil, direct: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: index.path))
+    }
+
     func testCatalogClientCachesValidCatalogFallsBackOfflineAndValidatesConfig() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tempDir) }
