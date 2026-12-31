@@ -1578,6 +1578,68 @@ public enum IndexedRouteState: Sendable, Equatable {
     case current, busy, changed
 }
 
+// Mirrors AccessFile::matches and archive_current for the lifetime of one locked actor.
+private struct IndexedFileIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let changeSeconds, changeNanos, modifiedSeconds, modifiedNanos: Int64
+
+    init?(_ path: String) {
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        size = info.st_size
+        #if canImport(Darwin)
+        let change = info.st_ctimespec, modified = info.st_mtimespec
+        #else
+        let change = info.st_ctim, modified = info.st_mtim
+        #endif
+        changeSeconds = Int64(change.tv_sec)
+        changeNanos = Int64(change.tv_nsec)
+        modifiedSeconds = Int64(modified.tv_sec)
+        modifiedNanos = Int64(modified.tv_nsec)
+    }
+}
+
+internal final class CachedRoutingActor {
+    let handle: OpaquePointer
+    private let combinedPath: String
+    private var pinned: [IndexedFileIdentity]?
+    private var validated = false
+
+    init(handle: OpaquePointer, combinedPath: String) {
+        self.handle = handle
+        self.combinedPath = combinedPath
+    }
+
+    // Only the indexed solve can replace the native index without reopening the actor.
+    func invalidateIndex() { validated = false }
+
+    func check(key: RoutingActorCacheKey, full: Bool, validate: () -> Bool) -> IndexedRouteState {
+        func identities() -> [IndexedFileIdentity]? {
+            guard let tar = IndexedFileIdentity(key.routingTarPath),
+                  let sidecar = IndexedFileIdentity(key.routingTarPath + ".tvba"),
+                  let assembled = IndexedFileIdentity(combinedPath),
+                  let manifest = IndexedFileIdentity(key.packDirectoryPath + "/manifest.json") else { return nil }
+            return [tar, sidecar, assembled, manifest]
+        }
+        guard !Task.isCancelled else { return .busy }
+        guard let before = identities(), pinned == nil || pinned == before else { return .changed }
+        if Thread.isMainThread {
+            return !full && validated ? .current : .busy
+        }
+        validated = false
+        // A lightweight worker check may renew a full proof, never establish one.
+        guard full || pinned != nil, validate(), identities() == before else { return .changed }
+        guard !Task.isCancelled else { return .busy }
+        pinned = before
+        validated = true
+        return .current
+    }
+}
+
 internal final class RoutingActorCache<Handle>: @unchecked Sendable {
     private let lock = NSLock()
     private var cachedKey: RoutingActorCacheKey?
@@ -1600,6 +1662,14 @@ internal final class RoutingActorCache<Handle>: @unchecked Sendable {
     func checkCurrentActor(
         key: RoutingActorCacheKey, revision: Int, waitForActor: Bool, body: (Handle) -> Bool
     ) -> IndexedRouteState {
+        inspectCurrentActor(key: key, revision: revision, waitForActor: waitForActor) {
+            body($0) ? .current : .changed
+        }
+    }
+
+    func inspectCurrentActor(
+        key: RoutingActorCacheKey, revision: Int, waitForActor: Bool, body: (Handle) -> IndexedRouteState
+    ) -> IndexedRouteState {
         if waitForActor && !Thread.isMainThread {
             lock.lock()
         } else if !lock.try() {
@@ -1607,7 +1677,7 @@ internal final class RoutingActorCache<Handle>: @unchecked Sendable {
         }
         defer { lock.unlock() }
         guard openCount == revision, cachedKey == key, let handle = cachedHandle else { return .changed }
-        return body(handle) ? .current : .changed
+        return body(handle)
     }
 
     func withActor<T>(
@@ -1880,7 +1950,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     private let rwLock: UnsafeMutablePointer<pthread_rwlock_t>
     private var handle: UnsafeMutableRawPointer?
     // INVARIANT: Lock ordering is strictly rwLock -> routeActorCache.lock / FogUnionHandleBox.lock -> activeFogBoxesLock; close() destroys handles before dlclose().
-    private let routeActorCache = RoutingActorCache<OpaquePointer>()
+    private let routeActorCache = RoutingActorCache<CachedRoutingActor>()
     private let activeFogBoxesLock = NSLock()
     private var nextFogBoxId: UInt64 = 1
     private var activeFogBoxes: [UInt64: FogUnionHandleBox] = [:]
@@ -2332,16 +2402,16 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                         }
                     }
                     var opened: OpaquePointer?
-                    try withUnsafeBytes(of: &output.combined_tar_path) {
-                        try self.check(Int32(openActor($0.bindMemory(to: CChar.self).baseAddress!, &opened).rawValue))
+                    return try withUnsafeBytes(of: &output.combined_tar_path) {
+                        let path = $0.bindMemory(to: CChar.self).baseAddress!
+                        try self.check(Int32(openActor(path, &opened).rawValue))
+                        guard let opened else { throw NativeCoreBridgeError.unavailable }
+                        return CachedRoutingActor(handle: opened, combinedPath: String(cString: path))
                     }
-                    guard let opened else { throw NativeCoreBridgeError.unavailable }
-                    return opened
                 },
-                close: { actor in
-                    closeActor(actor)
-                },
-                body: { actor in
+                close: { closeActor($0.handle) },
+                body: { session in
+                    let actor = session.handle
                     let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
                     if allowRouteV2Symbol, let rawV2 = dlsym(lib, "tv_route_actor_route_v2") {
                         let routeV2 = unsafeBitCast(rawV2, to: RouteV2.self)
@@ -2449,15 +2519,18 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         let status = wait ? pthread_rwlock_rdlock(rwLock) : pthread_rwlock_tryrdlock(rwLock)
         guard status == 0 else { return status == EBUSY ? .busy : .changed }
         defer { pthread_rwlock_unlock(rwLock) }
-        guard let lib = handle, let symbol = dlsym(lib, "tv_route_actor_validate_indexed_v1"),
+        guard let lib = handle,
               let key = try? RoutingActorCacheKey.make(packDirectory: pack, graphEpochId: epoch) else { return .changed }
-        typealias Check = @convention(c) (OpaquePointer, UnsafePointer<tv_route_pack_input_t>?, UInt32) -> tv_route_status_t
-        let check = unsafeBitCast(symbol, to: Check.self)
-        return routeActorCache.checkCurrentActor(key: key, revision: revision, waitForActor: wait) { actor in
-            key.routingTarPath.withCString { path in
-                epoch.withCString { value in
-                    var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: value)
-                    return check(actor, &source, verifyContents ? 1 : 0).rawValue == 0
+        return routeActorCache.inspectCurrentActor(key: key, revision: revision, waitForActor: wait) { session in
+            session.check(key: key, full: verifyContents) {
+                guard let symbol = dlsym(lib, "tv_route_actor_validate_indexed_v1") else { return false }
+                typealias Check = @convention(c) (OpaquePointer, UnsafePointer<tv_route_pack_input_t>?, UInt32) -> tv_route_status_t
+                let check = unsafeBitCast(symbol, to: Check.self)
+                return key.routingTarPath.withCString { path in
+                    epoch.withCString { value in
+                        var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: value)
+                        return check(session.handle, &source, verifyContents ? 1 : 0).rawValue == 0
+                    }
                 }
             }
         }
@@ -2539,16 +2612,16 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                         }
                     }
                     var opened: OpaquePointer?
-                    try withUnsafeBytes(of: &output.combined_tar_path) {
-                        try self.check(Int32(openActor($0.bindMemory(to: CChar.self).baseAddress!, &opened).rawValue))
+                    return try withUnsafeBytes(of: &output.combined_tar_path) {
+                        let path = $0.bindMemory(to: CChar.self).baseAddress!
+                        try self.check(Int32(openActor(path, &opened).rawValue))
+                        guard let opened else { throw NativeCoreBridgeError.unavailable }
+                        return CachedRoutingActor(handle: opened, combinedPath: String(cString: path))
                     }
-                    guard let opened else { throw NativeCoreBridgeError.unavailable }
-                    return opened
                 },
-                close: { actor in
-                    closeActor(actor)
-                },
-                body: { actor, actorRevision in
+                close: { closeActor($0.handle) },
+                body: { session, actorRevision in
+                    let actor = session.handle
                     let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
                     var outResp = tv_route_response_v3_t()
                     var evidence = tv_route_access_v1_t()
@@ -2579,6 +2652,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                         )
                         if checkAccess { try Task.checkCancellation() }
                         if checkAccess, let symbol = dlsym(lib, "tv_route_actor_route_indexed_v1") {
+                            session.invalidateIndex()
                             let solve = unsafeBitCast(symbol, to: IndexedV1.self)
                             try cacheKey.routingTarPath.withCString { path in
                                 try metadata.graph_epoch_id.withCString { epoch in
