@@ -824,7 +824,9 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
 
             // A captured generation must not close or unlink a reopened WAL of the same ride ID.
             try adapter.startBackgroundSession(rideId: id)
-            let superseded = try XCTUnwrap(adapter.claimWalFinalization())
+            guard case .active(let superseded) = adapter.claimWalFinalization() else {
+                return XCTFail("Expected the reopened session to be active")
+            }
             adapter.stopBackgroundSession()
             try adapter.startBackgroundSession(rideId: id)
             let beforeStale = probe.events
@@ -834,6 +836,87 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
             XCTAssertEqual(recorder.currentRideId, id)
             XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path))
         }
+    }
+
+    @MainActor
+    func testFinishAfterPermissionRevocationExitsFinalizingAndRetainsRideWal() async throws {
+        struct TestHealthKit: HealthKitPort { func purgeAllHealthKitData() {} }
+        struct TestEntitlements: RevenueCatEntitlementPort {
+            func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
+        }
+        struct TestRedactor: RedactorPort { func redactMessage(_ raw: String) -> String { "" } }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tv-paused-finish-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: directory)
+        let persistence = try SqliteAtlasMainStore(mainSqliteURL: paths.mainSqliteURL)
+        defer { persistence.close() }
+        let probe = RuntimeFinalizeWalProbe()
+        let recorder = LiveWalRideRecorder(walDirectoryURL: directory.appendingPathComponent("wal"), nativeCore: probe)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: persistence, riderID: TraVerseUuidV7Generator.generate(),
+            nativeCore: probe, walRecorder: recorder
+        )
+        let manager = SpyLocationManager(authorizationStatus: .notDetermined)
+        let adapter = LiveCoreLocationAdapter(
+            manager: manager, bundle: StubBundleWithBackgroundModes(modes: nil), walRecorder: recorder,
+            onAuthorizationChange: { [weak bridge] status, accuracy in
+                bridge?.notifyAuthorizationChanged(status, accuracy: accuracy)
+            }
+        )
+        bridge.attachPauseController(adapter)
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths, nativeCore: probe, locationSession: adapter,
+            healthKit: TestHealthKit(), entitlements: TestEntitlements(), redactor: TestRedactor(),
+            screens: bridge.makeScreenBundle()
+        )
+        defer { graph.close() }
+        let store = TraVerseUiStore(appGraph: graph, initialRoute: .mapHomeDefault, intentForwarder: bridge)
+        bridge.attach(store: store)
+
+        manager.authorizationStatus = .authorizedAlways
+        adapter.handleAuthorizationChange(status: .authorizedAlways, accuracy: .fullAccuracy)
+        store.startQuestRide(questTitle: "Synthetic")
+        XCTAssertEqual(store.activeRide.phase, .recording)
+        let rideId = try XCTUnwrap(recorder.currentRideId)
+        let wal = recorder.walFileURL(for: rideId)
+        let locationManager = CLLocationManager()
+        let first: Int64 = 1_770_000_000_000
+        let last = first + 1_000
+        for (timestamp, longitude) in [(first, 37.60), (last, 37.6001)] {
+            let point = CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 55.75, longitude: longitude),
+                altitude: 145, horizontalAccuracy: 5, verticalAccuracy: 4, course: 90, speed: 6.5,
+                timestamp: Date(timeIntervalSince1970: Double(timestamp) / 1_000)
+            )
+            adapter.locationManager(locationManager, didUpdateLocations: [point])
+        }
+        adapter.flushWalQueue()
+        XCTAssertEqual(probe.events, [.append(first), .append(last)])
+
+        manager.authorizationStatus = .denied
+        adapter.handleAuthorizationChange(status: .denied, accuracy: .fullAccuracy)
+        for _ in 0..<100 where store.activeRide.phase != .paused { await Task.yield() }
+        XCTAssertEqual(store.activeRide.phase, .paused)
+        XCTAssertNil(recorder.currentRideId)
+        XCTAssertEqual(probe.events, [.append(first), .append(last), .close])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wal.path))
+
+        store.finishActiveRide()
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
+        graph.activeRideHud.finishRide()
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
+        for _ in 0..<100 where store.activeRide.phase == .finalizing { await Task.yield() }
+        XCTAssertEqual(store.activeRide.phase, .idle)
+        let error = try XCTUnwrap(store.activeRide.errorMessage)
+        XCTAssertTrue(error.contains("WAL сохранён для восстановления"))
+        graph.activeRideHud.finishRide()
+        await Task.yield()
+        XCTAssertEqual(store.activeRide.errorMessage, error)
+        XCTAssertNil(store.activeRide.completedRideId)
+        XCTAssertFalse(try persistence.hasPersistedRideSync(rideId: rideId))
+        XCTAssertEqual(recorder.discoverPendingWalRideIDs(), [rideId])
+        XCTAssertEqual(probe.events, [.append(first), .append(last), .close])
     }
 
     @MainActor

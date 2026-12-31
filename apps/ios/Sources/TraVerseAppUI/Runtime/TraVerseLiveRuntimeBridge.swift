@@ -1743,8 +1743,35 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let locationAdapter = (pauseControllerRef as? LiveCoreLocationAdapter).flatMap {
             $0.walRecorder === walRecorder ? $0 : nil
         }
-        let finalizingSession = locationAdapter?.claimWalFinalization()
-        if locationAdapter != nil && finalizingSession == nil { return nil }
+        let finalizingSession: LiveCoreLocationAdapter.RecordingSession?
+        if let locationAdapter {
+            switch locationAdapter.claimWalFinalization() {
+            case .active(let session):
+                finalizingSession = session
+            case .stoppedForPermission(let session):
+                let storeRef = lock.withLock { store }
+                Task { @MainActor in
+                    guard let storeRef, storeRef.activeRide.phase == .finalizing,
+                          locationAdapter.isCurrentPermissionStop(session) else { return }
+                    self.lock.withLock {
+                        self.invalidateActiveAutoRerouteLocked()
+                        self.isRideSessionActive = false
+                        self.isPaused = false
+                        self.lastFix = nil
+                    }
+                    storeRef.notifyRideFinalizationFailed(
+                        message: "Запись остановлена после отзыва доступа к GPS. WAL сохранён для восстановления.",
+                        rideId: session.rideId,
+                        locationAlreadyStopped: true
+                    )
+                }
+                return nil
+            case .inFlight, .unavailable:
+                return nil
+            }
+        } else {
+            finalizingSession = nil
+        }
         let (storeRef, rideTitle, rideQuestId, rideBikeId, sessionActiveElapsedMs) = lock.withLock {
             invalidateActiveAutoRerouteLocked()
             isRideSessionActive = false

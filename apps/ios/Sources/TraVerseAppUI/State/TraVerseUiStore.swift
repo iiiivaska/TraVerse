@@ -3859,7 +3859,11 @@ public final class TraVerseUiStore: ObservableObject {
         atlasMap.errorMessage = message
     }
 
-    public func notifyRideFinalizationFailed(message: String, rideId: String? = nil) {
+    public func notifyRideFinalizationFailed(
+        message: String,
+        rideId: String? = nil,
+        locationAlreadyStopped: Bool = false
+    ) {
         if let managed = phoneGuidanceRideId, let rideId, managed != rideId { return }
         stopPhoneGuidance()
         stopAndResetRideElapsedTimer()
@@ -3870,7 +3874,9 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.isRerouting = false
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
-        appGraph?.locationSession.stopBackgroundSession()
+        if !locationAlreadyStopped {
+            appGraph?.locationSession.stopBackgroundSession()
+        }
         if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudActiveNight || currentRoute == .rideHudGpsLostTunnel {
             navigate(to: preferredAtlasRoute)
         }

@@ -669,6 +669,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
 
     private var _recordingSession: RecordingSession?
     private var _finalizingSession: RecordingSession?
+    private var _permissionStop: (session: RecordingSession, reported: Bool)?
     private var _isPaused = false
     private var _currentSegmentIndex: UInt32 = 0
     private var _hasRecordedFixInCurrentSegment = false
@@ -892,6 +893,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
                 lock.withLock {
                     _recordingSession = session
                     _finalizingSession = nil
+                    _permissionStop = nil
                     _isUpdatingLocation = false
                 }
             }
@@ -925,14 +927,32 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         stopBackgroundSession(finalizing: nil, removeWal: false)
     }
 
-    func claimWalFinalization() -> RecordingSession? {
-        guard DispatchQueue.getSpecific(key: walQueueKey) == nil else { return nil }
+    enum WalFinalizationClaim {
+        case active(RecordingSession)
+        case stoppedForPermission(RecordingSession)
+        case inFlight
+        case unavailable
+    }
+
+    func claimWalFinalization() -> WalFinalizationClaim {
+        guard DispatchQueue.getSpecific(key: walQueueKey) == nil else { return .unavailable }
         return lock.withLock {
-            guard _isUpdatingLocation, let session = _recordingSession else { return nil }
-            _isUpdatingLocation = false
-            _finalizingSession = session
-            return session
+            if _finalizingSession != nil { return .inFlight }
+            if _isUpdatingLocation, let session = _recordingSession {
+                _isUpdatingLocation = false
+                _finalizingSession = session
+                return .active(session)
+            }
+            if _recordingSession == nil, let stop = _permissionStop, !stop.reported {
+                _permissionStop = (stop.session, true)
+                return .stoppedForPermission(stop.session)
+            }
+            return .unavailable
         }
+    }
+
+    func isCurrentPermissionStop(_ session: RecordingSession) -> Bool {
+        lock.withLock { _recordingSession == nil && _permissionStop?.session == session }
     }
 
     enum WalFinalizationError: Error { case superseded }
@@ -951,8 +971,9 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         stopBackgroundSession(finalizing: session, removeWal: removeWal)
     }
 
-    private func stopBackgroundSession(finalizing: RecordingSession?, removeWal: Bool) {
+    private func stopBackgroundSession(finalizing: RecordingSession?, removeWal: Bool, permissionRevoked: Bool = false) {
         let stopping = lock.withLock { () -> (Bool, Bool, RecordingSession?)? in
+            if permissionRevoked, _finalizingSession != nil { return nil }
             if let finalizing {
                 guard _recordingSession == finalizing, _finalizingSession == finalizing else { return nil }
             }
@@ -998,6 +1019,9 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
                 if removeWal { walRecorder?.removeWalFile(rideId: finalizing.rideId) }
             } else {
                 walRecorder?.closeActiveSession()
+                if permissionRevoked, let closingSession {
+                    lock.withLock { _permissionStop = (closingSession, false) }
+                }
             }
             filter.reset()
         }
@@ -1070,7 +1094,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         }
         if shouldStop {
             // INVARIANT: ADR-003 §2.3 — stop active GPS updates cleanly on mid-ride permission revocation while preserving confirmed WAL frames.
-            stopBackgroundSession()
+            stopBackgroundSession(finalizing: nil, removeWal: false, permissionRevoked: true)
         } else if shouldStopForegroundOnly {
             manager.stopUpdatingLocation()
             manager.stopUpdatingHeadingIfAvailable()
