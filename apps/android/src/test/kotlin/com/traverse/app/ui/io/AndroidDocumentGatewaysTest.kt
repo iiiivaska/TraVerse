@@ -75,6 +75,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFails
 import kotlin.test.assertTrue
 
@@ -341,6 +342,13 @@ class AndroidDocumentGatewaysTest {
                             TrackPoint(48.152000, 11.608000, 1_760_000_060_000L, 521.0, 5.0, 6.4),
                         ),
                     ),
+                    TrackSegment(
+                        index = 1,
+                        points = listOf(
+                            TrackPoint(48.154000, 11.612000, 1_760_000_120_000L, 523.0, 5.0, 6.4),
+                            TrackPoint(48.160000, 11.618000, 1_760_000_180_000L, 525.0, 5.0, 6.5),
+                        ),
+                    ),
                 ),
                 maskedFogCorridors = emptyList(),
                 maskedHexIds = setOf(HexId(0x8a1f1d4a8907fffL), HexId(0x8a1f1d4a8917fffL)),
@@ -361,11 +369,54 @@ class AndroidDocumentGatewaysTest {
             assertTrue(xml.contains("lat=\"48.145000\" lon=\"11.596000\""))
             assertTrue(xml.contains("lat=\"48.152000\" lon=\"11.608000\""))
             assertTrue(!xml.contains("48.1372"))
+            assertTrue(!xml.contains("11.5756"))
+
+            val coordinatesBySegment = Regex("""<trkseg>([\s\S]*?)</trkseg>""")
+                .findAll(xml)
+                .map { segment ->
+                    Regex("""<trkpt lat="([^"]+)" lon="([^"]+)"[>]""")
+                        .findAll(segment.groupValues[1])
+                        .map { it.groupValues[1] to it.groupValues[2] }
+                        .toList()
+                }
+                .toList()
+            assertEquals(
+                listOf(
+                    listOf("48.145000" to "11.596000", "48.152000" to "11.608000"),
+                    listOf("48.154000" to "11.612000", "48.160000" to "11.618000"),
+                ),
+                coordinatesBySegment,
+            )
+
+            val withoutZone = snapshot.copy(appliedZoneIds = emptyList())
+            fun summary(
+                source: UnifiedExportSnapshot,
+                confirmedNewHexCount: Int?,
+                activePrivacyZoneCount: Int = source.appliedZoneIds.size,
+            ): String = AndroidShareExportGateway.buildShareSummaryText(
+                rideTitle = "Loop & Bridge <Test>",
+                distanceKmText = "12.4",
+                snapshot = source,
+                activePrivacyZoneCount = activePrivacyZoneCount,
+                confirmedNewHexCount = confirmedNewHexCount,
+            )
+            val maskedWithReceipt = summary(snapshot, confirmedNewHexCount = 3, activePrivacyZoneCount = 0)
+            val unknown = summary(withoutZone, confirmedNewHexCount = null)
+            val confirmed = summary(withoutZone, confirmedNewHexCount = 3)
 
             assertTrue(artifact.summaryText.contains("12.4 км"))
-            assertTrue(artifact.summaryText.contains("+2 гекс"))
             assertTrue(artifact.summaryText.contains("112 м"))
             assertTrue(!artifact.summaryText.contains("48.145"))
+            assertEquals(artifact.summaryText, maskedWithReceipt)
+            assertFalse(artifact.summaryText.contains("гекс"))
+            assertFalse(unknown.contains("гекс"))
+            assertTrue(confirmed.contains(" · +3 гекса\n"))
+            assertFalse(confirmed.contains("+2 гекс"))
+            for (text in listOf(artifact.summaryText, unknown, confirmed)) {
+                assertFalse(text.contains("48.1372"))
+                assertFalse(text.contains("11.5756"))
+                assertFalse(Regex("""\d+\.\d{3,}""").containsMatchIn(text))
+            }
         } finally {
             tempRoot.deleteRecursively()
         }
