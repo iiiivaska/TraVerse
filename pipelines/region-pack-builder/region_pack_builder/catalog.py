@@ -187,6 +187,14 @@ def discover_pack_dirs(packs_dir: Path) -> list[Path]:
     return found
 
 
+def download_bytes(artifacts: Mapping[str, Any], manifest_size: int) -> int:
+    """Count client downloads from the validated effective manifest, excluding routing.tar.zst."""
+    keys = ("basemap_pmtiles", "routing_tar", "hex_index_bin_zst")
+    if "routing_tvba" in artifacts:
+        keys += ("routing_tvba",)
+    return manifest_size + sum(int(artifacts[key]["bytes"]) for key in keys)
+
+
 def build_catalog_entries_with_dirs(
     packs_dir: Path,
     *,
@@ -217,12 +225,7 @@ def build_catalog_entries_with_dirs(
         manifest_file = pack_dir / "manifest.json"
         manifest_sha256 = sha256_file(manifest_file)
         artifacts = manifest["artifacts"]
-        required_bytes = (
-            int(artifacts["basemap_pmtiles"]["bytes"])
-            + int(artifacts["routing_tar"]["bytes"])
-            + int(artifacts["hex_index_bin_zst"]["bytes"])
-            + manifest_file.stat().st_size
-        )
+        required_bytes = download_bytes(artifacts, manifest_file.stat().st_size)
         prefix_parts = [normalized_prefix, pack_id, pack_version, "manifest.json"] if normalized_prefix else [pack_id, pack_version, "manifest.json"]
         manifest_rel = validate_relative_path("/".join(prefix_parts), "manifest_path", require_basename="manifest.json")
 
