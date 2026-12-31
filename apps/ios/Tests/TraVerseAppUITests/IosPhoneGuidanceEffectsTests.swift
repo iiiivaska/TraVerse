@@ -3,6 +3,19 @@ import Foundation
 import XCTest
 
 final class IosPhoneGuidanceEffectsTests: XCTestCase {
+    func testBundledMilenaStillRequiresExactInstalledSystemVoice() {
+        let id = "com.apple.voice.super-compact.ru-RU.Milena"
+        let voice = IosGuidanceVoice(identifier: id, language: "ru-RU", compact: true)
+        XCTAssertEqual(IosGuidanceVoice.installedRussian(in: [voice]) { _ in voice }, voice)
+        XCTAssertNil(IosGuidanceVoice.installedRussian(in: [voice]) { _ in nil })
+        for invalid in [IosGuidanceVoice(identifier: id, language: "ru-RU", compact: false),
+                        IosGuidanceVoice(identifier: id, language: "ru", compact: true),
+                        IosGuidanceVoice(identifier: id + ".other", language: "ru-RU", compact: true)] {
+            XCTAssertNil(IosGuidanceVoice.installedRussian(in: [invalid]) { _ in invalid })
+            XCTAssertNil(IosGuidanceVoice.installedRussian(in: [voice]) { _ in invalid })
+        }
+    }
+
     func testInstalledCompactRussianVoiceRequiresExactResolution() {
         let local = IosGuidanceVoice(identifier: "com.apple.voice.compact.ru-RU.fixture", language: "ru-RU", compact: true)
         let provider = IosGuidanceVoice(identifier: local.identifier, language: "ru-RU", compact: false)
