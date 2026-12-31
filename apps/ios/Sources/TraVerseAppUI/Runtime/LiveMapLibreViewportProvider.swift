@@ -1089,7 +1089,7 @@ public final class SharpHexNativeFogUnionRunner: @unchecked Sendable {
 }
 
 struct PostcardFrame: Equatable {
-    private let submission = UUID()
+    private var submission = UUID()
     private let mapID: ObjectIdentifier
     let revision: UInt64
     let masked: Bool
@@ -1104,7 +1104,9 @@ struct PostcardFrame: Equatable {
     }
 
     mutating func didRender(on map: AnyObject, fullyRendered: Bool) {
-        if mapID == ObjectIdentifier(map) { complete = fullyRendered }
+        guard mapID == ObjectIdentifier(map) else { return }
+        if complete && !fullyRendered { submission = UUID() }
+        complete = fullyRendered
     }
 
     func acceptsIdle(on map: AnyObject, revision: UInt64) -> Bool {
@@ -1178,7 +1180,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private var combinedLivePrecomputeTask: Task<Void, Never>?
     public private(set) var center: RedactedGeoPoint
     #if canImport(MapLibre) && canImport(UIKit)
-    fileprivate weak var latestPostcardMapView: MLNMapView?
+    fileprivate(set) weak var latestPostcardMapView: MLNMapView?
     private let readyPostcard = CurrentValueSubject<PostcardFrame?, Never>(nil)
     private var waitingForPostcardMask = false
     @Published fileprivate var postcardRetry: UInt64 = 0

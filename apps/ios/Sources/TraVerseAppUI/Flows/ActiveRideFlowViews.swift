@@ -1451,17 +1451,80 @@ public struct PostRideAntiCheatView: View {
     }
 }
 
-private struct PostcardShareItem: Identifiable {
-    let id = UUID()
-    let fileURL: URL
+@MainActor
+final class PostcardShareItem: NSObject, Identifiable {
+    let frame: PostcardFrame?
+    private weak var store: TraVerseUiStore?
+    private let rideID: String?
+    private var fileURL: URL?
+    private var activityStarted = false
+
+    init(fileURL: URL, frame: PostcardFrame?, store: TraVerseUiStore) {
+        self.fileURL = fileURL
+        self.frame = frame
+        self.store = store
+        rideID = store.postRide.completedRideId ?? store.activeRide.completedRideId
+    }
+
+    func validatedURL() -> URL? {
+        guard fileURL != nil else { return nil }
+        guard let store, store.currentRoute == .postRideShareCard,
+              (store.postRide.completedRideId ?? store.activeRide.completedRideId) == rideID,
+              store.postRide.isSocialShareEligible, store.postRide.exportConfirmed,
+              PostRideShareCardView.matchesFrame(frame, store: store, verifyMask: true) else {
+            withdrawIfPending()
+            return nil
+        }
+        return fileURL
+    }
+
+    func withdrawIfPending() {
+        if !activityStarted { discard() }
+    }
+
+    func discard() {
+        guard let fileURL else { return }
+        self.fileURL = nil
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    deinit {
+        if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
+    }
 }
 
 #if canImport(UIKit)
+extension PostcardShareItem: UIActivityItemSource {
+    nonisolated func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
+        // UIKit asks for the type before selection. Never expose the pending file here.
+        URL(fileURLWithPath: "/postcard.png")
+    }
+
+    nonisolated func activityViewController(
+        _ activityViewController: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?
+    ) -> Any? {
+        guard Thread.isMainThread else {
+            Task { @MainActor in self.withdrawIfPending() }
+            return nil
+        }
+        let url: URL? = MainActor.assumeIsolated {
+            guard let url = validatedURL() else { return nil }
+            if activityType != nil { activityStarted = true }
+            return url
+        }
+        return url
+    }
+}
+
 private struct PostcardActivityShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
+    let item: PostcardShareItem
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        controller.completionWithItemsHandler = { [item] _, _, _, _ in
+            Task { @MainActor in item.discard() }
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
@@ -1838,7 +1901,9 @@ public struct PostRideShareCardView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             #if canImport(MapLibre) && canImport(UIKit)
             if let provider = store.mapViewportProvider as? LiveMapLibreViewportProvider {
-                shareActions.onReceive(provider.postcardFrames) { frame in
+                shareActions.onReceive(provider.postcardFrames) { _ in
+                    let frame = provider.currentPostcardFrame
+                    if let shareItem, shareItem.frame != frame { dismissShare(shareItem) }
                     if readyFrame != frame { readyFrame = frame }
                 }
             } else {
@@ -1851,9 +1916,29 @@ public struct PostRideShareCardView: View {
         .background(theme.colors.surfaceBase)
         #if canImport(UIKit)
         .sheet(item: $shareItem) { item in
-            PostcardActivityShareSheet(items: [item.fileURL])
+            PostcardActivityShareSheet(item: item)
+                .onAppear {
+                    if item.validatedURL() == nil { dismissShare(item) }
+                }
+                .onDisappear { dismissShare(item) }
+        }
+        .onChange(of: store.currentRoute) { route in
+            if route != .postRideShareCard, let shareItem { dismissShare(shareItem) }
+        }
+        .onChange(of: store.postRide.completedRideId ?? store.activeRide.completedRideId) { _ in
+            if let shareItem { dismissShare(shareItem) }
+        }
+        .onChange(of: canShare) { allowed in
+            if !allowed, let shareItem { dismissShare(shareItem) }
         }
         #endif
+    }
+
+    private func dismissShare(_ item: PostcardShareItem) {
+        item.withdrawIfPending()
+        guard shareItem === item else { return }
+        shareItem = nil
+        store.postRide.exportConfirmed = false
     }
 
     private var canShare: Bool {
@@ -1872,14 +1957,15 @@ public struct PostRideShareCardView: View {
     }
 
     @MainActor
-    private static func matchesFrame(
+    fileprivate static func matchesFrame(
         _ frame: PostcardFrame?, store: TraVerseUiStore, verifyMask: Bool = false
     ) -> Bool {
         #if canImport(MapLibre) && canImport(UIKit)
         if let provider = store.mapViewportProvider as? LiveMapLibreViewportProvider {
+            let context = store.makeMapViewportContext(for: .sharePostcard, bottomInsetOverride: 0)
             guard let frame, frame == provider.currentPostcardFrame,
-                  frame.masked == store.atlasMap.privacyZoneMasked,
-                  frame.fogVisible == store.atlasMap.isFogOverlayVisible,
+                  frame.masked == context.privacyZoneMasked,
+                  frame.fogVisible == context.isFogOverlayVisible,
                   provider.maskedPrivacyZones.count == store.postRide.activePrivacyZoneCount else { return false }
             return !verifyMask || provider.validatePostcard(frame)
         }
@@ -1889,7 +1975,7 @@ public struct PostRideShareCardView: View {
     }
 
     private func handleShareTap() {
-        guard canShare, Self.matchesFrame(readyFrame, store: store, verifyMask: true) else { return }
+        guard shareItem == nil, canShare, Self.matchesFrame(readyFrame, store: store, verifyMask: true) else { return }
         let frame = readyFrame
         store.confirmPostcardShare()
         guard store.postRide.exportConfirmed else { return }
@@ -1912,7 +1998,7 @@ public struct PostRideShareCardView: View {
             store.postRide.exportConfirmed = false
             return
         }
-        shareItem = PostcardShareItem(fileURL: pngURL)
+        shareItem = PostcardShareItem(fileURL: pngURL, frame: frame, store: store)
     }
 
     @MainActor

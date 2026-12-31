@@ -8,6 +8,28 @@ import UIKit
 @testable import TraVerseAppUI
 
 final class ConfirmedRideProgressPresentationTests: XCTestCase {
+    @MainActor
+    func testFinishPostcardUsesLocalFogOnlyWhenProtected() {
+        let store = TraVerseUiStore(atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.setFogOverlayVisible(false)
+        XCTAssertFalse(store.makeMapViewportContext(for: .sharePostcard).isFogOverlayVisible)
+
+        store.atlasMap.privacyZoneMasked = true
+        store.postRide.activePrivacyZoneCount = 1
+        let protected = store.makeMapViewportContext(for: .sharePostcard, bottomInsetOverride: 0)
+        XCTAssertTrue(protected.isFogOverlayVisible)
+        XCTAssertTrue(protected.privacyZoneMasked)
+        XCTAssertFalse(store.makeMapViewportContext(for: .atlasCorridor).isFogOverlayVisible)
+        XCTAssertFalse(store.makeMapViewportContext(for: .postRideCelebration).isFogOverlayVisible)
+        XCTAssertFalse(store.atlasMap.isFogOverlayVisible)
+        store.setFogOverlayVisible(true)
+        XCTAssertEqual(store.makeMapViewportContext(for: .sharePostcard, bottomInsetOverride: 0), protected)
+        store.setFogOverlayVisible(false)
+        store.atlasMap.privacyZoneMasked = false
+        store.postRide.activePrivacyZoneCount = 0
+        XCTAssertFalse(store.makeMapViewportContext(for: .sharePostcard).isFogOverlayVisible)
+    }
+
     func testFinishPostcardRequiresACompleteFrameThenIdleOnTheSameMapAndRevision() {
         let map = NSObject()
         let previous = NSObject()
@@ -22,6 +44,39 @@ final class ConfirmedRideProgressPresentationTests: XCTestCase {
         XCTAssertFalse(frame.acceptsIdle(on: map, revision: 42))
         frame.didRender(on: map, fullyRendered: true)
         XCTAssertTrue(frame.acceptsIdle(on: map, revision: 42))
+        let accepted = frame
+        frame.didRender(on: previous, fullyRendered: false)
+        XCTAssertEqual(frame, accepted)
+        frame.didRender(on: map, fullyRendered: false)
+        frame.didRender(on: map, fullyRendered: true)
+        XCTAssertNotEqual(frame, accepted, "An interrupted frame must not revive a pending share")
+    }
+
+    @MainActor
+    func testFinishPostcardRevokesOnlyItsOwnTemporaryFile() throws {
+        let store = TraVerseUiStore(initialRoute: .postRideShareCard, atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.postRide.exportConfirmed = true
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.png")
+        let next = directory.appendingPathComponent("next.png")
+        try Data([1]).write(to: first)
+        let cancelled = PostcardShareItem(fileURL: first, frame: nil, store: store)
+        XCTAssertEqual(cancelled.validatedURL(), first)
+        cancelled.withdrawIfPending()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertNil(cancelled.validatedURL())
+
+        try Data([2]).write(to: next)
+        let pending = PostcardShareItem(fileURL: next, frame: nil, store: store)
+        cancelled.discard()
+        XCTAssertEqual(pending.validatedURL(), next)
+        store.postRide.isSocialShareEligible = false
+        XCTAssertNil(pending.validatedURL())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: next.path))
+        store.postRide.isSocialShareEligible = true
+        XCTAssertNil(pending.validatedURL())
     }
 
     @MainActor
@@ -170,6 +225,24 @@ final class ConfirmedRideProgressPresentationTests: XCTestCase {
     }
 
     #if canImport(UIKit)
+    @MainActor
+    func testFinishPostcardDefersLocalCleanupDuringAnActivityUntilCompletion() throws {
+        let store = TraVerseUiStore(initialRoute: .postRideShareCard, atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.postRide.exportConfirmed = true
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try Data([3]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = PostcardShareItem(fileURL: url, frame: nil, store: store)
+        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        let activity = UIActivity.ActivityType(rawValue: "local.synthetic")
+        XCTAssertEqual(item.activityViewController(sheet, itemForActivityType: activity) as? URL, url)
+        item.withdrawIfPending()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        item.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNil(item.activityViewController(sheet, itemForActivityType: activity))
+    }
+
     @MainActor
     func testFinishPostcardDiscardsAnUnsuccessfulHierarchyDraw() {
         let bounds = CGRect(x: 0, y: 0, width: 120, height: 160)

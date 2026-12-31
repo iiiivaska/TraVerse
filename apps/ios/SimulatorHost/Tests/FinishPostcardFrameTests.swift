@@ -1,4 +1,6 @@
 import Combine
+import CoreLocation
+import MapLibre
 import SwiftUI
 import TraVerseAppCore
 import UIKit
@@ -9,11 +11,12 @@ final class FinishPostcardFrameTests: XCTestCase {
     @MainActor
     func testFinishPostcardWaitsForMovedMaskAndRecoversAfterRemoval() async throws {
         let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        provider.debugInitialZoomLevel = 7
         let store = TraVerseUiStore(
             initialRoute: .postRideShareCard, mapViewportProvider: provider, atlasMap: .liveEmpty, postRide: .liveEmpty
         )
         store.atlasMap.locationAuthorization = .denied
-        store.atlasMap.isFogOverlayVisible = true
+        store.setFogOverlayVisible(false)
         store.atlasMap.privacyZoneMasked = true
         store.postRide.activePrivacyZoneCount = 1
         store.postRide.isSocialShareEligible = true
@@ -55,15 +58,50 @@ final class FinishPostcardFrameTests: XCTestCase {
             XCTAssertEqual(image.height, 1920)
         }
 
+        func projection() throws -> [CGPoint] {
+            let map = try XCTUnwrap(provider.latestPostcardMapView)
+            XCTAssertEqual(map.zoomLevel, 7, accuracy: 0.000001)
+            let anchors = [
+                CLLocationCoordinate2D(latitude: 55.751, longitude: 37.62),
+                CLLocationCoordinate2D(latitude: 55.801, longitude: 37.62),
+                CLLocationCoordinate2D(latitude: 55.751, longitude: 37.90)
+            ]
+            return [map.bounds.origin, CGPoint(x: map.bounds.maxX, y: map.bounds.maxY)]
+                + anchors.map { map.convert($0, toPointTo: map) }
+        }
+
         let original = try await waitForFrame()
+        XCTAssertTrue(original.masked && original.fogVisible)
+        XCTAssertFalse(store.atlasMap.isFogOverlayVisible)
+        let before = try projection()
+        store.confirmPostcardShare()
+        let url = try XCTUnwrap(PostRideShareCardView.renderPostcardPng(store: store, expectedFrame: original))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pending = PostcardShareItem(fileURL: url, frame: original, store: store)
+        let sheet = UIActivityViewController(activityItems: [pending], applicationActivities: nil)
+        XCTAssertNotEqual(pending.activityViewControllerPlaceholderItem(sheet) as? URL, url)
+        XCTAssertEqual(pending.validatedURL(), url)
         stored = [zone(55.75)]
+        XCTAssertNil(pending.activityViewController(sheet, itemForActivityType: nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store))
         XCTAssertNil(provider.currentPostcardFrame)
         provider.updateMaskedPrivacyZones(stored.map { $0.toNativeCircle() })
         XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store))
         let moved = try await waitForFrame()
+        XCTAssertTrue(moved.masked && moved.fogVisible)
+        XCTAssertFalse(store.atlasMap.isFogOverlayVisible)
+        for (lhs, rhs) in zip(before, try projection()) {
+            XCTAssertEqual(lhs.x, rhs.x, accuracy: 0.01)
+            XCTAssertEqual(lhs.y, rhs.y, accuracy: 0.01)
+        }
+        XCTAssertNil(pending.validatedURL())
         XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store, expectedFrame: original))
         try checkExport(moved)
+        store.setFogOverlayVisible(true)
+        XCTAssertEqual(provider.currentPostcardFrame, moved)
+        try checkExport(moved)
+        store.setFogOverlayVisible(false)
 
         // A write can commit after the capture check but before the URL is handed off.
         provider.onReadPostcardPrivacyZones = {
@@ -80,6 +118,8 @@ final class FinishPostcardFrameTests: XCTestCase {
         provider.updateMaskedPrivacyZones([])
         XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store))
         let unmasked = try await waitForFrame()
+        XCTAssertFalse(unmasked.masked)
+        XCTAssertFalse(unmasked.fogVisible)
         XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store, expectedFrame: moved))
         try checkExport(unmasked)
     }

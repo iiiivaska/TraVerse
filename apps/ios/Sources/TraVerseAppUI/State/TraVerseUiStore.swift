@@ -1132,12 +1132,13 @@ public final class TraVerseUiStore: ObservableObject {
         let effectivePrivacyZoneMasked: Bool = (style == .postRideCelebration)
             ? (atlasMap.privacyZoneMasked && postRide.activePrivacyZoneCount > 0)
             : atlasMap.privacyZoneMasked
+        let protectedPostcard = style == .sharePostcard && effectivePrivacyZoneMasked && postRide.activePrivacyZoneCount > 0
         return TraVerseMapViewportContext(
             style: style,
             regionPackName: atlasMap.activePackName,
             unlockedPercent: atlasMap.unlockedPercent,
             unlockedHexCount: atlasMap.unlockedHexCount,
-            isFogOverlayVisible: atlasMap.isFogOverlayVisible,
+            isFogOverlayVisible: protectedPostcard || atlasMap.isFogOverlayVisible,
             isOffline: atlasMap.isOffline,
             isReliefMode: atlasMap.isReliefMode,
             privacyZoneMasked: effectivePrivacyZoneMasked,
