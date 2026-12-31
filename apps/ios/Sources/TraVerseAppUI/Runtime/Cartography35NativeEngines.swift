@@ -2,6 +2,9 @@ import CFogPrep
 import CoreGraphics
 import Foundation
 import ImageIO
+#if DEBUG
+import os.signpost
+#endif
 import MapFogEngine
 import TraVerseAppCore
 import TraVerseDesignSystem
@@ -79,6 +82,10 @@ public enum Cartography35RgbaConverter {
         guard let cgImage = makeCGImageFromStraightRgba(straightRgba, width: width, height: height) else {
             return nil
         }
+        return encodePng(cgImage)
+    }
+
+    static func encodePng(_ cgImage: CGImage) -> Data? {
         let mutableData = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(mutableData, "public.png" as CFString, 1, nil) else {
             return nil
@@ -652,153 +659,173 @@ public enum Cartography35HorizonPolicy {
     }
 }
 
-// MARK: - Offline 3D Maquette DEM Relief Generator & Disk Cache
+#if DEBUG
+enum DemTiming {
+    private static let log = OSLog(subsystem: "app.traverse", category: .pointsOfInterest)
+
+    static func mark(_ phase: StaticString) {
+        guard ProcessInfo.processInfo.arguments.contains("--qa-dem-timing") else { return }
+        os_signpost(.event, log: log, name: phase)
+    }
+}
+#endif
+
+struct DemIndexRevision: Codable, Equatable, Sendable {
+    let inode: UInt64
+    let size: UInt64
+    let modified: TimeInterval
+
+    init?(_ directory: URL) {
+        let index = directory.appendingPathComponent(RegionPackDemProvider.hexIndexFilename)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: index.path),
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              let size = attrs[.size] as? NSNumber, size.uint64Value > 0,
+              let date = attrs[.modificationDate] as? Date else { return nil }
+        self.inode = inode.uint64Value
+        self.size = size.uint64Value
+        modified = date.timeIntervalSince1970
+    }
+}
 
 public struct Cartography35DemReliefDescriptor: Sendable, Equatable {
+    let id = UUID()
     public let packId: String
     public let presetKey: String
     public let bbox: RegionPackCatalogBBox
     public let hillshadeImageURL: URL
-    public let terracesGeoJsonURL: URL
     public let contoursGeoJsonURL: URL
-    public let terraceBandCount: Int
+    let image: CGImage
+    let contours: Data
+    let indexRevision: DemIndexRevision?
+    let needsPersistence: Bool
 
-    public init(
-        packId: String,
-        presetKey: String,
-        bbox: RegionPackCatalogBBox,
-        hillshadeImageURL: URL,
-        terracesGeoJsonURL: URL,
-        contoursGeoJsonURL: URL,
-        terraceBandCount: Int
-    ) {
-        self.packId = packId
-        self.presetKey = presetKey
-        self.bbox = bbox
-        self.hillshadeImageURL = hillshadeImageURL
-        self.terracesGeoJsonURL = terracesGeoJsonURL
-        self.contoursGeoJsonURL = contoursGeoJsonURL
-        self.terraceBandCount = terraceBandCount
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+
+struct DemPresentation {
+    let minor: Double
+    let major: Double
+    let duration: Double
+
+    init(theme: TvTheme, reduceMotion: Bool) {
+        switch Cartography35PatternAtlas.themeCacheKey(for: theme) {
+        case "alpine": (minor, major) = (0.50, 0.88)
+        case "obsidian": (minor, major) = (0.49, 0.88)
+        case "sunlight": (minor, major) = (0, 0)
+        default: (minor, major) = (0.46, 0.86)
+        }
+        duration = reduceMotion ? 0 : 0.24
+    }
+}
+
+actor DemReliefLoader {
+    func load(
+        packDirectory: URL,
+        packBBox: RegionPackCatalogBBox,
+        theme: TvTheme,
+        demProvider: RegionPackDemProvider,
+        nativeCore: (any NativeCoreBridging)?
+    ) -> Cartography35DemReliefDescriptor? {
+        guard !Task.isCancelled else { return nil }
+        return Cartography35DemReliefCache.loadOrBuild(
+            packDirectory: packDirectory, packBBox: packBBox, theme: theme,
+            demProvider: demProvider, nativeCore: nativeCore, deferPersistence: true
+        )
+    }
+
+    func persist(_ descriptor: Cartography35DemReliefDescriptor) {
+        Cartography35DemReliefCache.persist(descriptor)
     }
 }
 
 public enum Cartography35DemReliefCache {
     public static let hillshadeSourceId = "dem-hillshade-source"
-    public static let terracesSourceId = "dem-terraces-source"
     public static let contoursSourceId = "dem-contours-source"
 
     public static let hillshadeLayerId = "dem-hillshade-raster"
-    public static let terracesLayerId = "dem-terraces-3d"
     public static let contoursLineLayerId = "dem-contours-line"
     public static let contoursLabelLayerId = "dem-contours-label"
 
-    private static let cacheVersion = 2
+    private static let cacheVersion = 3
     private static let defaultMaxDimensionPx: UInt32 = 1024
-    private static let defaultMinorStepMeters: UInt32 = 10
-    private static let defaultMajorStepMeters: UInt32 = 20
-    private static let defaultTerraceBandCount: UInt32 = 6
-    private static let defaultTerraceMaxDimPx: UInt32 = 512
-    private static let defaultTerraceStepHeightMeters: Float = 1.6
-    private static let defaultMinElevationStepMeters: Float = 8.0
+    // Zero delegates contour spacing to the native P95–P05 relief calculation.
+    private static let adaptiveStepMeters: UInt32 = 0
 
     private struct CacheMeta: Codable, Equatable {
         let version: Int
-        let hexIndexSize: UInt64
-        let hexIndexMtime: Int64
-        let terraceBandCount: Int
+        let packId: String
+        let indexRevision: DemIndexRevision
+        let bbox: RegionPackCatalogBBox
     }
 
     public static func hillshadeURL(in packDirectory: URL, presetKey: String) -> URL {
-        packDirectory.appendingPathComponent("dem_relief_v2_\(presetKey).png", isDirectory: false)
-    }
-
-    public static func terracesURL(in packDirectory: URL) -> URL {
-        packDirectory.appendingPathComponent("dem_terraces_v2.geojson", isDirectory: false)
+        packDirectory.appendingPathComponent("dem_relief_v3_\(presetKey).png", isDirectory: false)
     }
 
     public static func contoursURL(in packDirectory: URL) -> URL {
-        packDirectory.appendingPathComponent("dem_contours_v2.geojson", isDirectory: false)
+        packDirectory.appendingPathComponent("dem_contours_v3.geojson", isDirectory: false)
     }
 
     private static func metaURL(in packDirectory: URL, presetKey: String) -> URL {
-        packDirectory.appendingPathComponent(".dem_relief_v2_\(presetKey).meta.json", isDirectory: false)
+        packDirectory.appendingPathComponent(".dem_relief_v3_\(presetKey).meta.json", isDirectory: false)
     }
 
-    private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-
-    private static func isNonEmptyFile(at url: URL) -> Bool {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.uint64Value else {
-            return false
+    private static func purgeLegacyCache(in directory: URL) {
+        var names = ["dem_contours_v2.geojson", "dem_terraces_v2.geojson", "dem_bounds_v2.meta"]
+        for key in ["alabaster", "alpine", "obsidian", "sunlight"] {
+            names += ["dem_relief_v2_\(key).png", ".dem_relief_v2_\(key).meta.json"]
         }
-        return size > 0
-    }
-
-    public static func isValidPngFile(at url: URL) -> Bool {
-        guard isNonEmptyFile(at: url),
-              let handle = try? FileHandle(forReadingFrom: url) else {
-            return false
+        for name in names {
+            let url = directory.appendingPathComponent(name, isDirectory: false)
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            try? FileManager.default.removeItem(at: url)
         }
-        defer { try? handle.close() }
-        guard let header = try? handle.read(upToCount: pngSignature.count),
-              header.count == pngSignature.count else {
-            return false
-        }
-        return Array(header) == pngSignature
     }
 
-    public static func isValidCachedArtifactSet(
-        pngURL: URL,
-        terrURL: URL,
-        contURL: URL
-    ) -> Bool {
-        isValidPngFile(at: pngURL) && isNonEmptyFile(at: terrURL) && isNonEmptyFile(at: contURL)
+    private static func decodePNG(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetType(source) as String? == "public.png",
+              CGImageSourceGetStatus(source) == .statusComplete,
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int,
+              let height = info[kCGImagePropertyPixelHeight] as? Int,
+              max(width, height) <= defaultMaxDimensionPx else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
-    /// Loads cached 3D Maquette DEM relief artifacts from `<packDir>` or builds them off-MainActor via C++20 `tv_fog_dem_build_relief_v2`.
-    /// Uses `nativeCore.batchResolveFogCells` + `nativeCore.buildDemReliefV2` when available (1 batch H3 call, 0 per-cell FFI loops).
-    /// Returns `nil` cleanly on Sunlight HUD, missing `hex_index.bin.zst`, or completely flat packs.
+    public static func isValidPngFile(at url: URL) -> Bool { decodePNG(url) != nil }
+
     public static func loadOrBuild(
         packDirectory: URL,
         packBBox: RegionPackCatalogBBox,
         theme: TvTheme,
         demProvider: RegionPackDemProvider,
-        nativeCore: (any NativeCoreBridging)? = nil
+        nativeCore: (any NativeCoreBridging)? = nil,
+        deferPersistence: Bool = false
     ) -> Cartography35DemReliefDescriptor? {
         guard theme.mode != .sunlightHud else { return nil }
         let packId = packDirectory.lastPathComponent
         let presetKey = Cartography35PatternAtlas.themeCacheKey(for: theme)
-        let fm = FileManager.default
-        let hexIndexFile = packDirectory.appendingPathComponent(RegionPackDemProvider.hexIndexFilename, isDirectory: false)
-        guard let hexAttrs = try? fm.attributesOfItem(atPath: hexIndexFile.path),
-              let hexSize = (hexAttrs[.size] as? NSNumber)?.uint64Value,
-              hexSize > 0 else {
-            return nil
-        }
-        let hexMtime = Int64(((hexAttrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0).rounded())
-
+        guard let indexRevision = DemIndexRevision(packDirectory) else { return nil }
         let pngURL = hillshadeURL(in: packDirectory, presetKey: presetKey)
-        let terrURL = terracesURL(in: packDirectory)
         let contURL = contoursURL(in: packDirectory)
         let metaFile = metaURL(in: packDirectory, presetKey: presetKey)
-
-        if isValidCachedArtifactSet(pngURL: pngURL, terrURL: terrURL, contURL: contURL),
-           let metaData = try? Data(contentsOf: metaFile),
+        if let metaData = try? Data(contentsOf: metaFile),
            let meta = try? JSONDecoder().decode(CacheMeta.self, from: metaData),
-           meta.version == cacheVersion,
-           meta.hexIndexSize == hexSize,
-           meta.hexIndexMtime == hexMtime {
+           meta == CacheMeta(version: cacheVersion, packId: packId, indexRevision: indexRevision, bbox: packBBox),
+           let image = decodePNG(pngURL),
+           let data = try? Data(contentsOf: contURL),
+           let collection = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           collection["type"] as? String == "FeatureCollection", collection["features"] is [Any],
+           !Task.isCancelled, indexRevision == DemIndexRevision(packDirectory) {
             return Cartography35DemReliefDescriptor(
-                packId: packId,
-                presetKey: presetKey,
-                bbox: packBBox,
-                hillshadeImageURL: pngURL,
-                terracesGeoJsonURL: terrURL,
-                contoursGeoJsonURL: contURL,
-                terraceBandCount: meta.terraceBandCount
+                packId: packId, presetKey: presetKey, bbox: packBBox,
+                hillshadeImageURL: pngURL, contoursGeoJsonURL: contURL, image: image, contours: data,
+                indexRevision: indexRevision, needsPersistence: false
             )
         }
 
+        demProvider.invalidateSnapshot()
         guard let snapshot = demProvider.rideableHexSnapshot(packId: packId), !snapshot.isEmpty else {
             return nil
         }
@@ -808,12 +835,13 @@ public enum Cartography35DemReliefCache {
         validIds.reserveCapacity(snapshot.count)
         validElevs.reserveCapacity(snapshot.count)
         for i in 0..<snapshot.count {
+            if i.isMultiple(of: 16_384), Task.isCancelled { return nil }
             let elev = snapshot.elevationsMeters[i]
             guard RideableHexSnapshot.isValidElevationMeters(elev) else { continue }
             validIds.append(snapshot.sortedH3Ids[i])
             validElevs.append(elev)
         }
-        guard !validIds.isEmpty else { return nil }
+        guard !validIds.isEmpty, !Task.isCancelled else { return nil }
 
         if let nativeCore,
            let batchResolved = try? nativeCore.batchResolveFogCells(validIds),
@@ -833,35 +861,33 @@ public enum Cartography35DemReliefCache {
                 minLon: packBBox.minLon,
                 maxLon: packBBox.maxLon,
                 maxDimensionPx: defaultMaxDimensionPx,
-                minorStepMeters: defaultMinorStepMeters,
-                majorStepMeters: defaultMajorStepMeters,
+                minorStepMeters: adaptiveStepMeters,
+                majorStepMeters: adaptiveStepMeters,
                 palette: Cartography35PatternAtlas.nativeDemPalette(for: theme),
-                terraceBandCount: defaultTerraceBandCount,
-                terraceMaxDimensionPx: defaultTerraceMaxDimPx,
-                terraceStepHeightMeters: defaultTerraceStepHeightMeters,
-                minElevationStepMeters: defaultMinElevationStepMeters
+                terraceBandCount: 0,
+                terraceMaxDimensionPx: 0,
+                terraceStepHeightMeters: 0,
+                minElevationStepMeters: 0
             )
             if let output = try? nativeCore.buildDemReliefV2(samples: bridgeSamples, options: opts),
                output.width > 0,
                output.height > 0,
                output.rgbaPixels.count == output.width * output.height * 4,
-               let descriptor = persistDemReliefArtifacts(
+               let descriptor = prepareDemRelief(
                    straightRgba: Array(output.rgbaPixels),
                    width: output.width,
                    height: output.height,
-                   terracesGeoJson: output.terracesGeoJson,
-                   contoursGeoJson: output.contoursGeoJson,
-                   terraceBandCount: output.terraceBandCount,
+                   contoursData: Data(output.contoursGeoJson.utf8),
                    packDirectory: packDirectory,
                    packBBox: packBBox,
                    presetKey: presetKey,
-                   hexSize: hexSize,
-                   hexMtime: hexMtime
+                   indexRevision: indexRevision, deferPersistence: deferPersistence
                ) {
                 return descriptor
             }
         }
 
+        guard !Task.isCancelled else { return nil }
         var samples: [tv_fog_dem_sample_t] = []
         samples.reserveCapacity(validIds.count)
         for i in 0..<validIds.count {
@@ -880,86 +906,91 @@ public enum Cartography35DemReliefCache {
             packDirectory: packDirectory,
             packBBox: packBBox,
             theme: theme,
-            hexSize: hexSize,
-            hexMtime: hexMtime
+            indexRevision: indexRevision, deferPersistence: deferPersistence
         )
     }
 
-    private static func persistDemReliefArtifacts(
+    // Native DEM combines hypsometric tint and directional light. Keep the low-slope tint and coverage holes intact.
+    static func enhanceShading(_ pixels: inout [UInt8], presetKey: String) {
+        let dark = presetKey == "obsidian"
+        let low = dark ? 52 : 150
+        let high = dark ? 150 : 190
+        let levels: [Int] = (0...255).map { value in
+            let deviation = max(0, low - value, value - high)
+            return min(100, deviation * (dark ? 3 : 2))
+        }
+        guard pixels.count.isMultiple(of: 4) else { return }
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let alpha = Int(pixels[i + 3])
+            guard alpha > 6, alpha < 220 else { continue }
+            let luminance = (Int(pixels[i]) + 2 * Int(pixels[i + 1]) + Int(pixels[i + 2])) / 4
+            let amount = levels[luminance] * min(100, (alpha - 6) * 5)
+            let boost = alpha * (220 - alpha) * amount / 2_500_000
+            pixels[i + 3] = UInt8(alpha + boost)
+        }
+    }
+
+    private static func prepareDemRelief(
         straightRgba: [UInt8],
         width: Int,
         height: Int,
-        terracesGeoJson: String,
-        contoursGeoJson: String,
-        terraceBandCount: Int,
+        contoursData: Data,
         packDirectory: URL,
         packBBox: RegionPackCatalogBBox,
         presetKey: String,
-        hexSize: UInt64,
-        hexMtime: Int64
+        indexRevision: DemIndexRevision?,
+        deferPersistence: Bool
     ) -> Cartography35DemReliefDescriptor? {
-        guard let pngData = Cartography35RgbaConverter.encodePngFromStraightRgba(
-            straightRgba,
-            width: width,
-            height: height
-        ) else {
-            return nil
-        }
-        let packId = packDirectory.lastPathComponent
-        let emptyCollection = Data("{\"type\":\"FeatureCollection\",\"features\":[]}".utf8)
-        let terracesData = terracesGeoJson.isEmpty ? emptyCollection : Data(terracesGeoJson.utf8)
-        let contoursData = contoursGeoJson.isEmpty ? emptyCollection : Data(contoursGeoJson.utf8)
+        guard !Task.isCancelled else { return nil }
+        var enhanced = straightRgba
+        enhanceShading(&enhanced, presetKey: presetKey)
+        guard let image = Cartography35RgbaConverter.makeCGImageFromStraightRgba(enhanced, width: width, height: height),
+              !Task.isCancelled, indexRevision == DemIndexRevision(packDirectory) else { return nil }
+        let dem = Cartography35DemReliefDescriptor(
+            packId: packDirectory.lastPathComponent, presetKey: presetKey, bbox: packBBox,
+            hillshadeImageURL: hillshadeURL(in: packDirectory, presetKey: presetKey),
+            contoursGeoJsonURL: contoursURL(in: packDirectory), image: image, contours: contoursData,
+            indexRevision: indexRevision, needsPersistence: deferPersistence
+        )
+        if !deferPersistence { persist(dem) }
+        return dem
+    }
 
-        let pngURL = hillshadeURL(in: packDirectory, presetKey: presetKey)
-        let terrURL = terracesURL(in: packDirectory)
-        let contURL = contoursURL(in: packDirectory)
-        let metaFile = metaURL(in: packDirectory, presetKey: presetKey)
-
+    static func persist(_ dem: Cartography35DemReliefDescriptor) {
+        let directory = dem.hillshadeImageURL.deletingLastPathComponent()
+        guard !Task.isCancelled, let png = Cartography35RgbaConverter.encodePng(dem.image),
+              !Task.isCancelled, dem.indexRevision == DemIndexRevision(directory) else { return }
+        let header = metaURL(in: directory, presetKey: dem.presetKey)
         do {
-            try pngData.write(to: pngURL, options: .atomic)
-            try terracesData.write(to: terrURL, options: .atomic)
-            try contoursData.write(to: contURL, options: .atomic)
-            if hexSize > 0 {
-                let meta = CacheMeta(
-                    version: cacheVersion,
-                    hexIndexSize: hexSize,
-                    hexIndexMtime: hexMtime,
-                    terraceBandCount: terraceBandCount
-                )
-                let encodedMeta = try JSONEncoder().encode(meta)
-                try encodedMeta.write(to: metaFile, options: .atomic)
+            // Publish metadata last so an interrupted write cannot validate a partial cache.
+            if FileManager.default.fileExists(atPath: header.path) { try FileManager.default.removeItem(at: header) }
+            try png.write(to: dem.hillshadeImageURL, options: .atomic)
+            try dem.contours.write(to: dem.contoursGeoJsonURL, options: .atomic)
+            if let revision = dem.indexRevision, revision == DemIndexRevision(directory) {
+                let meta = CacheMeta(version: cacheVersion, packId: dem.packId, indexRevision: revision, bbox: dem.bbox)
+                try JSONEncoder().encode(meta).write(to: header, options: .atomic)
             }
-            for var url in [pngURL, terrURL, contURL, metaFile] {
+            for var url in [dem.hillshadeImageURL, dem.contoursGeoJsonURL, header] {
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = true
                 try? url.setResourceValues(values)
             }
+            purgeLegacyCache(in: directory)
         } catch {
-            return nil
+            // A read-only region can still display the in-memory relief.
         }
-
-        return Cartography35DemReliefDescriptor(
-            packId: packId,
-            presetKey: presetKey,
-            bbox: packBBox,
-            hillshadeImageURL: pngURL,
-            terracesGeoJsonURL: terrURL,
-            contoursGeoJsonURL: contURL,
-            terraceBandCount: terraceBandCount
-        )
     }
 
-    /// Direct C++20 `tv_fog_dem_build_relief_v2` builder exposed for deterministic unit tests and cache generation.
-    public static func buildAndCacheFromSamples(
+    static func buildAndCacheFromSamples(
         samples: [tv_fog_dem_sample_t],
         packDirectory: URL,
         packBBox: RegionPackCatalogBBox,
         theme: TvTheme,
-        hexSize: UInt64 = 0,
-        hexMtime: Int64 = 0
+        indexRevision: DemIndexRevision? = nil,
+        deferPersistence: Bool = false
     ) -> Cartography35DemReliefDescriptor? {
         guard theme.mode != .sunlightHud, !samples.isEmpty else { return nil }
-        let packId = packDirectory.lastPathComponent
+        let revision = indexRevision ?? DemIndexRevision(packDirectory)
         let presetKey = Cartography35PatternAtlas.themeCacheKey(for: theme)
 
         var options = tv_fog_dem_v2_options_t(
@@ -969,14 +1000,14 @@ public enum Cartography35DemReliefCache {
                 min_lon: packBBox.minLon,
                 max_lon: packBBox.maxLon,
                 max_dimension_px: defaultMaxDimensionPx,
-                minor_step_m: defaultMinorStepMeters,
-                major_step_m: defaultMajorStepMeters
+                minor_step_m: adaptiveStepMeters,
+                major_step_m: adaptiveStepMeters
             ),
             palette: Cartography35PatternAtlas.demPalette(for: theme).rawValue,
-            terrace_band_count: defaultTerraceBandCount,
-            terrace_max_dim_px: defaultTerraceMaxDimPx,
-            terrace_step_height_m: defaultTerraceStepHeightMeters,
-            min_elevation_step_m: defaultMinElevationStepMeters
+            terrace_band_count: 0,
+            terrace_max_dim_px: 0,
+            terrace_step_height_m: 0,
+            min_elevation_step_m: 0
         )
 
         var out = tv_fog_dem_output_v2_t()
@@ -994,64 +1025,12 @@ public enum Cartography35DemReliefCache {
 
         let byteCount = Int(out.width) * Int(out.height) * 4
         let straightRgba = Array(UnsafeBufferPointer(start: rgbaPtr, count: byteCount))
-        guard let pngData = Cartography35RgbaConverter.encodePngFromStraightRgba(
-            straightRgba,
-            width: Int(out.width),
-            height: Int(out.height)
-        ) else {
-            return nil
-        }
-
-        let emptyCollection = Data("{\"type\":\"FeatureCollection\",\"features\":[]}".utf8)
-        let terracesData: Data = {
-            if let ptr = out.terraces_geojson_utf8, out.terraces_geojson_len > 0 {
-                return Data(bytes: ptr, count: out.terraces_geojson_len)
-            }
-            return emptyCollection
-        }()
-        let contoursData: Data = {
-            if let ptr = out.contours_geojson_utf8, out.contours_geojson_len > 0 {
-                return Data(bytes: ptr, count: out.contours_geojson_len)
-            }
-            return emptyCollection
-        }()
-
-        let pngURL = hillshadeURL(in: packDirectory, presetKey: presetKey)
-        let terrURL = terracesURL(in: packDirectory)
-        let contURL = contoursURL(in: packDirectory)
-        let metaFile = metaURL(in: packDirectory, presetKey: presetKey)
-
-        do {
-            try pngData.write(to: pngURL, options: .atomic)
-            try terracesData.write(to: terrURL, options: .atomic)
-            try contoursData.write(to: contURL, options: .atomic)
-            if hexSize > 0 {
-                let meta = CacheMeta(
-                    version: cacheVersion,
-                    hexIndexSize: hexSize,
-                    hexIndexMtime: hexMtime,
-                    terraceBandCount: Int(out.terrace_band_count)
-                )
-                let encodedMeta = try JSONEncoder().encode(meta)
-                try encodedMeta.write(to: metaFile, options: .atomic)
-            }
-            for var url in [pngURL, terrURL, contURL, metaFile] {
-                var values = URLResourceValues()
-                values.isExcludedFromBackup = true
-                try? url.setResourceValues(values)
-            }
-        } catch {
-            return nil
-        }
-
-        return Cartography35DemReliefDescriptor(
-            packId: packId,
-            presetKey: presetKey,
-            bbox: packBBox,
-            hillshadeImageURL: pngURL,
-            terracesGeoJsonURL: terrURL,
-            contoursGeoJsonURL: contURL,
-            terraceBandCount: Int(out.terrace_band_count)
+        guard let contours = out.contours_geojson_utf8, out.contours_geojson_len > 0 else { return nil }
+        return prepareDemRelief(
+            straightRgba: straightRgba, width: Int(out.width), height: Int(out.height),
+            contoursData: Data(bytes: contours, count: out.contours_geojson_len),
+            packDirectory: packDirectory, packBBox: packBBox, presetKey: presetKey,
+            indexRevision: revision, deferPersistence: deferPersistence
         )
     }
 }
