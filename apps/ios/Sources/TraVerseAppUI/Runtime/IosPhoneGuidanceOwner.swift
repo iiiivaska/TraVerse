@@ -61,6 +61,7 @@ final class IosPhoneGuidanceOwner {
     private(set) var rideId: String?
     private(set) var pendingCheck: Task<Void, Never>?
     private var resumePending = false
+    private var commandSuspended = false
     var canPublishSystemGuidance: Bool { recording && proof?.stillCurrent() == true }
 
     init(driver: any IosPhoneGuidanceDriving, clearHud: @escaping () -> Void) {
@@ -125,12 +126,14 @@ final class IosPhoneGuidanceOwner {
         pendingCheck?.cancel()
         pendingCheck = nil
         resumePending = false
+        commandSuspended = false
     }
 
     private func validate() -> Bool {
         guard let proof, let rideId else { return false }
         switch proof.check(false) {
         case .current:
+            commandSuspended = false
             if resumePending {
                 resumePending = false
                 driver.resume(rideId: rideId)
@@ -139,9 +142,13 @@ final class IosPhoneGuidanceOwner {
         case .changed:
             revoke()
         case .busy:
+            // A fresh fix can restore a turn before the first worker's reply reaches Main.
+            if !commandSuspended {
+                commandSuspended = true
+                driver.silence()
+                suspendCommand()
+            }
             guard pendingCheck == nil else { return false }
-            driver.silence()
-            suspendCommand()
             pendingCheck = Task { [weak self] in
                 guard !Task.isCancelled else { return }
                 let state: IndexedRouteState = await withCheckedContinuation { continuation in

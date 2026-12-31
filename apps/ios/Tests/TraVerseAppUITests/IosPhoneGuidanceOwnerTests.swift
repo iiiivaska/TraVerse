@@ -1,4 +1,5 @@
 import Foundation
+import TraVerseLiveActivityContract
 @testable import TraVerseAppCore
 @testable import TraVerseAppUI
 import XCTest
@@ -80,6 +81,94 @@ final class IosPhoneGuidanceOwnerTests: XCTestCase {
         XCTAssertEqual(fx.driver.events, ["start:ride-A", "refresh", "fix:ride-A"])
         XCTAssertTrue(fx.owner.canPublishSystemGuidance)
         XCTAssertEqual(fx.owner.rideId, "ride-A")
+    }
+
+    @MainActor
+    func testSecondBusyClearsReissuedTurnWhileFirstCheckIsPending() async throws {
+        let fx = Fixture()
+        let actor = try HeldActor()
+        let checked = expectation(description: "first worker checked the original actor")
+        let deliver = DispatchSemaphore(value: 0)
+        defer { deliver.signal(); actor.release.signal() }
+        let proof = fx.verified(check: { wait in
+            let state = actor.check(wait)
+            if wait {
+                checked.fulfill()
+                XCTAssertEqual(deliver.wait(timeout: .now() + 5), .success)
+            }
+            return state
+        })
+        let client = MockRideLiveActivityClient()
+        let activity = IosRideLiveActivityController(client: client)
+        let session = activity.begin()
+        let line = [RedactedGeoPoint(latDeg: 0, lonDeg: 0), RedactedGeoPoint(latDeg: 0.001, lonDeg: 0.001)]
+        var hud = IosPhoneGuidanceHudState.cleared
+        var next = "TURN_LEFT"
+        @MainActor func display(_ status: String, _ direction: String?) {
+            hud = IosPhoneGuidanceHudState(
+                route: status == "STALE_FIX" ? [] : line, direction: direction,
+                distance: direction == nil ? nil : "100 м", instruction: direction, roundaboutExit: 0, status: status
+            )
+            let turn = direction.map {
+                VerifiedRideActivityGuidance(generation: 1, policy: 1,
+                                             symbol: $0 == "TURN_LEFT" ? .turnLeft : .turnRight, meters: 100)
+            }
+            activity.startOrUpdate(session: session, phase: .recording, elapsedActiveMs: 1_000,
+                                   distanceMeters: 80, speedKmh: 14, newHexCount: 2, guidance: turn)
+        }
+        activity.canDeliverGuidance = { [weak owner = fx.owner] in owner?.canPublishSystemGuidance == true }
+        fx.driver.didFix = { display("GUIDING", next) }
+        fx.driver.didRefresh = { display("STALE_FIX", nil) }
+        fx.owner.suspendCommand = { display("WAITING_FOR_FIX", nil) }
+        XCTAssertTrue(fx.owner.start(rideId: "ride-A", verified: proof))
+        fx.fix()
+        XCTAssertEqual(hud.route.count, 2)
+        XCTAssertEqual(hud.direction, "TURN_LEFT")
+        XCTAssertEqual(client.snapshotStarts().first?.state.maneuverSymbol, .turnLeft)
+
+        let first = expectation(description: "first busy")
+        actor.hold(entered: first)
+        await fulfillment(of: [first], timeout: 2)
+        fx.owner.refresh()
+        let pending = try XCTUnwrap(fx.owner.pendingCheck)
+        actor.release.signal()
+        await fulfillment(of: [checked], timeout: 2)
+        await activity.flushPendingOperations()
+        XCTAssertNil(hud.direction)
+        XCTAssertEqual(client.snapshotUpdates().last?.state.maneuverSymbol, .freeRide)
+
+        next = "TURN_RIGHT"
+        fx.fix()
+        await activity.flushPendingOperations()
+        XCTAssertEqual(hud.route.count, 2)
+        XCTAssertEqual(hud.direction, "TURN_RIGHT")
+        XCTAssertEqual(client.snapshotUpdates().last?.state.maneuverSymbol, .turnRight)
+        let second = expectation(description: "second busy")
+        actor.hold(entered: second)
+        await fulfillment(of: [second], timeout: 2)
+        fx.owner.refresh()
+        fx.owner.refresh()
+        await activity.flushPendingOperations()
+        XCTAssertEqual(fx.owner.pendingCheck, pending)
+        XCTAssertEqual(fx.driver.silences, 2)
+        XCTAssertNil(hud.direction)
+        XCTAssertNil(hud.distance)
+        XCTAssertEqual(client.snapshotUpdates().map(\.state.maneuverSymbol), [.freeRide, .turnRight, .freeRide])
+        XCTAssertFalse(fx.owner.canPublishSystemGuidance)
+        actor.release.signal()
+        let unlocked = await Task.detached { actor.check(true) }.value
+        XCTAssertEqual(unlocked, .current)
+        deliver.signal()
+        await pending.value
+        await activity.flushPendingOperations()
+        XCTAssertEqual(hud.status, "STALE_FIX")
+        XCTAssertTrue(hud.route.isEmpty)
+        XCTAssertNil(hud.direction)
+        XCTAssertEqual(client.snapshotUpdates().last?.state.maneuverSymbol, .freeRide)
+        XCTAssertEqual(client.snapshotUpdates().last?.state.phase, .recording)
+        XCTAssertEqual(fx.owner.rideId, "ride-A")
+        XCTAssertNil(fx.owner.pendingCheck)
+        XCTAssertEqual(fx.driver.events, ["start:ride-A", "fix:ride-A", "fix:ride-A", "refresh"])
     }
 
     @MainActor
@@ -317,6 +406,8 @@ final class IosPhoneGuidanceOwnerTests: XCTestCase {
     @MainActor
     private final class Driver: IosPhoneGuidanceDriving {
         var events: [String] = []
+        var silences = 0
+        var didFix: (() -> Void)?
         var didRefresh: (() -> Void)?
         var didRevoke: (() -> Void)?
         func start(rideId: String, verified: IosVerifiedGuidanceRoute) -> Bool { events.append("start:\(rideId)"); return true }
@@ -324,8 +415,11 @@ final class IosPhoneGuidanceOwnerTests: XCTestCase {
         func resume(rideId: String) { events.append("resume:\(rideId)") }
         func revoke(rideId: String) { events.append("revoke:\(rideId)"); didRevoke?() }
         func stop(rideId: String) { events.append("stop:\(rideId)") }
-        func fix(rideId: String, point: RedactedGeoPoint, sampleMs: Int64, accuracy: Double, speed: Double) { events.append("fix:\(rideId)") }
+        func fix(rideId: String, point: RedactedGeoPoint, sampleMs: Int64, accuracy: Double, speed: Double) {
+            events.append("fix:\(rideId)")
+            didFix?()
+        }
         func refresh() { events.append("refresh"); didRefresh?() }
-        func silence() {}
+        func silence() { silences += 1 }
     }
 }

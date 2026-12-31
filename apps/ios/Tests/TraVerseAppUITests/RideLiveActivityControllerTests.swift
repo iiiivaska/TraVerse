@@ -5,7 +5,7 @@ import TraVerseLiveActivityContract
 import XCTest
 @testable import TraVerseAppUI
 
-private final class MockRideLiveActivityClient: RideLiveActivityClientPort, @unchecked Sendable {
+final class MockRideLiveActivityClient: RideLiveActivityClientPort, @unchecked Sendable {
     struct StartCall: Equatable {
         let id: String
         let state: RideLiveActivityState
