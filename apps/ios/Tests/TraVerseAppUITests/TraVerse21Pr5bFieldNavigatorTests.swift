@@ -73,7 +73,7 @@ private final class SpyLiveActivityClientV21: RideLiveActivityClientPort, @unche
     var areActivitiesEnabled: Bool { true }
     func activeActivityIds() -> [String] { states.isEmpty ? [] : ["act-1"] }
 
-    func startActivity(rideSessionTag: String, initialState: RideLiveActivityState, staleDate: Date) throws -> String {
+    func startActivity(initialState: RideLiveActivityState, staleDate: Date) throws -> String {
         lock.withLock { states.append(initialState) }
         return "act-1"
     }

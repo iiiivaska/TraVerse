@@ -8,6 +8,7 @@ import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.UuidV7
 import java.io.File
+import java.io.IOException
 
 object AndroidWalCrashRecovery {
     private const val WAL_PREFIX = "active_ride_"
@@ -16,10 +17,27 @@ object AndroidWalCrashRecovery {
     fun walFileFor(walDirectory: File, rideId: UuidV7): File =
         File(walDirectory, "$WAL_PREFIX${rideId.value}$WAL_SUFFIX")
 
+    private fun bikeFileFor(wal: File): File = File(wal.parentFile, "${wal.name}.bike")
+
+    // Sync before the first append so a recoverable WAL already has its original bike selection.
+    internal fun saveBikeSelection(walDirectory: File, rideId: UuidV7, bikeId: UuidV7) {
+        bikeFileFor(walFileFor(walDirectory, rideId)).outputStream().use {
+            it.write(bikeId.value.toByteArray(Charsets.US_ASCII))
+            it.fd.sync()
+        }
+    }
+
+    private fun readBikeSelection(wal: File): UuidV7? {
+        val file = bikeFileFor(wal)
+        if (!file.exists() || file.length() != 36L) return null
+        return UuidV7.parseOrNull(file.readText(Charsets.US_ASCII))
+    }
+
     fun deleteWalFile(walDirectory: File, rideId: UuidV7): Boolean {
         val file = walFileFor(walDirectory, rideId)
-        if (!file.exists()) return false
-        return runCatching { file.delete() }.getOrDefault(false)
+        val deleted = runCatching { file.delete() }.getOrDefault(false)
+        if (deleted || !file.exists()) runCatching { bikeFileFor(file).delete() }
+        return deleted
     }
 
     fun discoverPendingWalFiles(
@@ -51,13 +69,12 @@ object AndroidWalCrashRecovery {
         val pending = discoverPendingWalFiles(appGraph.storagePaths.walDirectory, excludeRideId = activeRideId)
         if (pending.isEmpty()) return emptyList()
 
-        val resolvedBikeId = bikeId ?: appGraph.storage.getAllBikes().firstOrNull { it.isPrimary }?.id
         val recovered = mutableListOf<Ride>()
 
         for ((rideId, walFile) in pending) {
             if (appGraph.storage.getRideById(rideId) != null) {
                 if (removeWalAfterPersist) {
-                    runCatching { walFile.delete() }
+                    deleteWalFile(appGraph.storagePaths.walDirectory, rideId)
                 }
                 continue
             }
@@ -70,11 +87,17 @@ object AndroidWalCrashRecovery {
             val allPoints = track.allPoints
             if (allPoints.isEmpty()) {
                 if (removeWalAfterPersist) {
-                    runCatching { walFile.delete() }
+                    deleteWalFile(appGraph.storagePaths.walDirectory, rideId)
                 }
                 continue
             }
 
+            // Legacy WALs carry no bike selection. The current primary may belong to another session.
+            val resolvedBikeId = try {
+                readBikeSelection(walFile) ?: bikeId
+            } catch (_: IOException) {
+                continue
+            }
             val firstPoint = allPoints.first()
             val lastPoint = allPoints.last()
             val startCell = appGraph.startCellResolver.resolveStartH3Res8(firstPoint) ?: continue
@@ -109,7 +132,7 @@ object AndroidWalCrashRecovery {
             )
             appGraph.storage.ingestRideWithDeduplication(ride, appGraph.deduplicator)
             if (removeWalAfterPersist) {
-                runCatching { walFile.delete() }
+                deleteWalFile(appGraph.storagePaths.walDirectory, rideId)
             }
             recovered += ride
         }

@@ -20,8 +20,7 @@ struct TraVerseRideLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RideLiveActivityAttributes.self) { context in
             RideLiveActivityLockScreenView(
-                state: context.state,
-                sessionTag: context.attributes.rideSessionTag,
+                state: context.isStale ? context.state.withoutGuidance() : context.state,
                 theme: theme
             )
             .tvTheme(theme)
@@ -29,7 +28,7 @@ struct TraVerseRideLiveActivityWidget: Widget {
             .activityBackgroundTint(theme.colors.surfaceHudBase)
             .activitySystemActionForegroundColor(theme.colors.inkPrimary)
         } dynamicIsland: { context in
-            let state = context.state
+            let state = context.isStale ? context.state.withoutGuidance() : context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     RideLiveActivityLeadingBadge(state: state, theme: theme)
@@ -53,18 +52,26 @@ struct TraVerseRideLiveActivityWidget: Widget {
                         weight: .semibold,
                         filled: state.maneuverSymbol == .freeRide
                     )
-                    Text("\(state.distanceKmText) км")
-                        .font(theme.typography.captionMetric.font)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .lineLimit(1)
+                    if state.maneuverSymbol == .freeRide && state.phase == .recording {
+                        Text("\(state.distanceKmText) км")
+                            .font(theme.typography.captionMetric.font)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .lineLimit(1)
+                    }
                 }
+                .accessibilityLabel(state.maneuverInstructionText)
                 .tvTheme(theme)
             } compactTrailing: {
                 Group {
-                    if state.phase == .paused {
-                        Text("Пауза")
+                    if state.phase != .recording {
+                        Text(state.maneuverInstructionText)
                             .font(theme.typography.captionMetric.font)
                             .foregroundStyle(theme.colors.accentAmber)
+                            .lineLimit(1)
+                    } else if state.maneuverSymbol != .freeRide {
+                        Text(state.maneuverDistanceText.isEmpty ? state.maneuverInstructionText : state.maneuverDistanceText)
+                            .font(theme.typography.captionMetric.font)
+                            .foregroundStyle(theme.colors.inkPrimary)
                             .lineLimit(1)
                     } else {
                         HStack(spacing: theme.metrics.spacingXs) {
@@ -85,11 +92,11 @@ struct TraVerseRideLiveActivityWidget: Widget {
                 .tvTheme(theme)
             } minimal: {
                 Group {
-                    if state.phase == .paused {
+                    if state.phase != .recording {
                         TvIconView(
-                            .pause,
+                            RideLiveActivityPresentation.leadingIcon(for: state),
                             size: theme.metrics.spacingMd,
-                            color: theme.colors.accentAmber,
+                            color: RideLiveActivityPresentation.statusAccentColor(for: state, theme: theme),
                             weight: .bold
                         )
                     } else if state.maneuverSymbol != .freeRide {
@@ -125,9 +132,8 @@ struct TraVerseRideLiveActivityWidget: Widget {
 
 private enum RideLiveActivityPresentation {
     static func leadingIcon(for state: RideLiveActivityState) -> TvIcon {
-        if state.phase == .paused {
-            return .pause
-        }
+        if state.phase == .paused { return .pause }
+        if state.phase == .finalizing { return .finishFlag }
         switch state.maneuverSymbol {
         case .freeRide:
             return .bicycle
@@ -139,6 +145,8 @@ private enum RideLiveActivityPresentation {
             return .turnRight
         case .uTurn:
             return .undo
+        case .roundabout:
+            return .refresh
         case .arrive:
             return .finishFlag
         }
@@ -170,7 +178,6 @@ private enum RideLiveActivityPresentation {
 
 private struct RideLiveActivityLockScreenView: View {
     let state: RideLiveActivityState
-    let sessionTag: String
     let theme: TvTheme
 
     var body: some View {
@@ -182,13 +189,6 @@ private struct RideLiveActivityLockScreenView: View {
             }
 
             RideLiveActivityMetricTriad(state: state, theme: theme)
-
-            if !sessionTag.isEmpty {
-                Text(sessionTag)
-                    .font(theme.typography.bodyCaption.font)
-                    .foregroundStyle(theme.colors.inkTertiary)
-                    .lineLimit(1)
-            }
         }
         .padding(theme.metrics.spacingMd)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -208,10 +208,18 @@ private struct RideLiveActivityLeadingBadge: View {
                 color: accent,
                 weight: .semibold
             )
-            Text(RideLiveActivityPresentation.headerHeadline(for: state))
-                .font(theme.typography.buttonLabel.font)
-                .foregroundStyle(theme.colors.inkPrimary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(RideLiveActivityPresentation.headerHeadline(for: state))
+                    .font(theme.typography.buttonLabel.font)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .lineLimit(1)
+                if state.phase == .recording && state.maneuverSymbol != .freeRide {
+                    Text("Запись заезда")
+                        .font(theme.typography.bodyCaption.font)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
         }
         .padding(.horizontal, theme.metrics.spacingSm)
         .padding(.vertical, theme.metrics.spacingXs)

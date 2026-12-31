@@ -268,6 +268,57 @@ TV_ROUTE_API tv_route_status_t tv_route_actor_route_v3(
     tv_route_response_v3_t* out_resp
 );
 
+typedef enum tv_route_access_t {
+    TV_ROUTE_ACCESS_UNKNOWN = 0,
+    TV_ROUTE_ACCESS_DENIED = 1,
+    TV_ROUTE_ACCESS_ALLOWED = 2
+} tv_route_access_t;
+
+typedef enum tv_route_access_reason_t {
+    TV_ROUTE_ACCESS_NO_EVIDENCE = 0,
+    TV_ROUTE_ACCESS_UNATTESTED = 1,
+    TV_ROUTE_ACCESS_INCOMPLETE = 2,
+    TV_ROUTE_ACCESS_CONDITIONAL = 3,
+    TV_ROUTE_ACCESS_DIRECTION = 4,
+    TV_ROUTE_ACCESS_DISMOUNT = 5,
+    TV_ROUTE_ACCESS_BARRIER = 6,
+    TV_ROUTE_ACCESS_TURN = 7,
+    TV_ROUTE_ACCESS_RESTRICTED = 8,
+    TV_ROUTE_ACCESS_VERIFIED = 9
+} tv_route_access_reason_t;
+
+typedef struct tv_route_access_v1_t {
+    uint32_t version;
+    uint32_t verdict;
+    uint32_t reason;
+    uint32_t edge_count;
+} tv_route_access_v1_t;
+
+/* Single solve. Evidence applies only to this response on this actor. Release with tv_route_response_v3_free. */
+TV_ROUTE_API tv_route_status_t tv_route_actor_route_checked_v1(
+    tv_route_actor_t* actor,
+    const tv_route_request_t* req,
+    const tv_route_options_v3_t* opts,
+    tv_route_response_v3_t* out_resp,
+    tv_route_access_v1_t* out_access
+);
+
+/* One source archive, routing.tar.tvba and the epoch returned by the local index builder. */
+TV_ROUTE_API tv_route_status_t tv_route_actor_route_indexed_v1(
+    tv_route_actor_t* actor,
+    const tv_route_request_t* req,
+    const tv_route_options_v3_t* opts,
+    const tv_route_pack_input_t* source,
+    tv_route_response_v3_t* out_resp,
+    tv_route_access_v1_t* out_access
+);
+
+/* Recheck the existing proof without solving or loading a replacement. Full check off-thread,
+ * then identity-only at handoff. No proof, closed actor or changed files fail closed. */
+TV_ROUTE_API tv_route_status_t tv_route_actor_validate_indexed_v1(
+    tv_route_actor_t* actor, const tv_route_pack_input_t* source, uint32_t verify_contents
+);
+
 /* Releases heap-owned fields inside tv_route_response_v3_t (base + maneuvers) and zeroes the struct. */
 TV_ROUTE_API void tv_route_response_v3_free(tv_route_response_v3_t* resp);
 

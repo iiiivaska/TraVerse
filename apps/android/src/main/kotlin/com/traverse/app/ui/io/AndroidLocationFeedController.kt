@@ -308,6 +308,7 @@ class AndroidLocationFeedController(
         onFix: (TrackPoint) -> Unit,
         onSignal: ((AndroidLocationSignalSample) -> Unit)?,
         onPermissionRevoked: (() -> Unit)? = null,
+        onTimedFix: ((TrackPoint, Long) -> Unit)? = null,
     ): Boolean {
         if (!hasAnyLocationPermission()) {
             onPermissionRevoked?.invoke()
@@ -322,6 +323,9 @@ class AndroidLocationFeedController(
                 if (hasAnyLocationPermission()) {
                     onSignal?.invoke(signal)
                 }
+            },
+            onTimedFix = { point, elapsedMs ->
+                if (hasAnyLocationPermission()) onTimedFix?.invoke(point, elapsedMs)
             },
             onFix = { point ->
                 if (!hasAnyLocationPermission()) {
@@ -383,6 +387,7 @@ class AndroidLocationFeedController(
         internal fun createCompatLocationListener(
             driftFilter: AndroidStationaryDriftFilter = AndroidStationaryDriftFilter(),
             onSignal: ((AndroidLocationSignalSample) -> Unit)? = null,
+            onTimedFix: ((TrackPoint, Long) -> Unit)? = null,
             onFix: (TrackPoint) -> Unit,
         ): LocationListener =
             object : LocationListener {
@@ -391,6 +396,8 @@ class AndroidLocationFeedController(
                     val point = AndroidLocationFeedMapper.fromAndroidLocation(location) ?: return
                     if (!driftFilter.accept(point)) return
                     onFix(point)
+                    val elapsedMs = location.elapsedRealtimeNanos / 1_000_000L
+                    if (elapsedMs > 0) onTimedFix?.invoke(point, elapsedMs)
                 }
 
                 override fun onProviderEnabled(provider: String) = Unit

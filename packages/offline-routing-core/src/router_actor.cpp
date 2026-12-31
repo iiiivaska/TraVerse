@@ -35,6 +35,7 @@
 #include <valhalla/exceptions.h>
 #include <valhalla/tyr/actor.h>
 #include <valhalla/valhalla.h>
+#include "valhalla_access.hpp"
 #endif
 
 struct tv_route_actor_t {
@@ -149,6 +150,7 @@ public:
             cleanup_mapping();
             return TV_ROUTE_ERR_CORRUPT_ARCHIVE;
         }
+        opened_ = st;
         mapped_size_ = static_cast<size_t>(st.st_size);
 
         void* ptr = ::mmap(nullptr, mapped_size_, PROT_READ, MAP_PRIVATE, fd_, 0);
@@ -350,7 +352,9 @@ public:
     tv_route_status_t route_v3(
         const tv_route_request_t* req,
         const tv_route_options_v3_t* opts,
-        tv_route_response_v3_t* out_resp
+        tv_route_response_v3_t* out_resp,
+        tv_route_access_v1_t* access = nullptr,
+        const tv_route_pack_input_t* source = nullptr
     ) {
         if (req == nullptr || out_resp == nullptr || req->waypoints == nullptr ||
             req->waypoint_count < 2u ||
@@ -434,9 +438,27 @@ public:
                        opts_copy,
                        cutoff_m,
                        steps_factor,
-                       out_resp]() {
-            return route_v3_on_worker(waypoints, opts_copy, cutoff_m, steps_factor, out_resp);
+                       out_resp, access, source]() {
+            return route_v3_on_worker(waypoints, opts_copy, cutoff_m, steps_factor, out_resp, access, source);
         });
+    }
+
+    tv_route_status_t validate_indexed(const tv_route_pack_input_t& source, bool full) {
+#if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
+        return submit([this, &source, full]() {
+            if (!index_ || !archive_current() || !index_->current(source.tar_path, source.graph_epoch_id)) {
+                return TV_ROUTE_ERR_EPOCH_MISMATCH;
+            }
+            if (full && !index_->verify_contents(source.tar_path, source.graph_epoch_id, graph_digest())) {
+                return TV_ROUTE_ERR_EPOCH_MISMATCH;
+            }
+            return archive_current() ? TV_ROUTE_OK : TV_ROUTE_ERR_EPOCH_MISMATCH;
+        });
+#else
+        (void)source;
+        (void)full;
+        return TV_ROUTE_ERR_EPOCH_MISMATCH;
+#endif
     }
 
     tv_route_status_t trace_attributes(
@@ -580,7 +602,8 @@ private:
             std::istringstream cfg_stream(cfg_json);
             boost::property_tree::ptree pt;
             boost::property_tree::read_json(cfg_stream, pt);
-            valhalla_actor_ = std::make_unique<valhalla::tyr::actor_t>(pt, true);
+            reader_ = std::make_unique<valhalla::baldr::GraphReader>(pt.get_child("mjolnir"));
+            valhalla_actor_ = std::make_unique<valhalla::tyr::actor_t>(pt, *reader_, true);
         } catch (...) {
             init_st = TV_ROUTE_ERR_INTERNAL;
         }
@@ -628,6 +651,7 @@ private:
 
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
         valhalla_actor_.reset();
+        reader_.reset();
 #endif
     }
 
@@ -1076,20 +1100,104 @@ private:
 #endif
     }
 
+    bool archive_current() const {
+        struct stat now{};
+        if (::stat(tar_path_.c_str(), &now) != 0 || opened_.st_dev != now.st_dev ||
+            opened_.st_ino != now.st_ino || opened_.st_size != now.st_size) return false;
+#if defined(__APPLE__)
+        return opened_.st_ctimespec.tv_sec == now.st_ctimespec.tv_sec &&
+               opened_.st_ctimespec.tv_nsec == now.st_ctimespec.tv_nsec &&
+               opened_.st_mtimespec.tv_sec == now.st_mtimespec.tv_sec &&
+               opened_.st_mtimespec.tv_nsec == now.st_mtimespec.tv_nsec;
+#else
+        return opened_.st_ctim.tv_sec == now.st_ctim.tv_sec && opened_.st_ctim.tv_nsec == now.st_ctim.tv_nsec &&
+               opened_.st_mtim.tv_sec == now.st_mtim.tv_sec && opened_.st_mtim.tv_nsec == now.st_mtim.tv_nsec;
+#endif
+    }
+
+#if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
+    BicycleIndex::Digest graph_digest() const {
+        std::vector<MappedTileInfo> ordered;
+        ordered.reserve(tiles_.size());
+        for (const auto& entry : tiles_) ordered.push_back(entry.second);
+        std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+        Sha256 catalogue;
+        for (const auto& tile : ordered) {
+            uint8_t header[8];
+            encode_le_u32(tile.key.packed_graph_id(), header);
+            encode_le_u32(tile.size, header + 4);
+            Sha256 hash;
+            hash.update(mapped_ptr_ + tile.offset, tile.size);
+            const auto digest = hash.finalize();
+            catalogue.update(header, sizeof(header));
+            catalogue.update(digest.data(), digest.size());
+        }
+        return catalogue.finalize();
+    }
+
+    const BicycleIndex* access_index(const tv_route_pack_input_t* source, tv_route_costing_t profile) {
+        if (!source || !source->tar_path || !source->graph_epoch_id || profile == TV_ROUTE_COSTING_BICYCLE ||
+            std::strncmp(source->graph_epoch_id, "tvba1-", 6) != 0) return nullptr;
+        if (index_ && index_->current(source->tar_path, source->graph_epoch_id)) return index_.get();
+        index_.reset();
+        auto proof = std::make_unique<BicycleIndex>();
+        if (!proof->load(source->tar_path, source->graph_epoch_id, graph_digest())) return nullptr;
+        for (const auto& entry : tiles_) {
+            const auto& item = entry.second;
+            const valhalla::baldr::GraphId id(item.key.tile_index, item.key.level, 0);
+            const auto tile = reader_->GetGraphTile(id);
+            if (!tile) return nullptr;
+            for (uint32_t i = 0; i < tile->header()->directededgecount(); ++i) {
+                if (!proof->covers(tile->edgeinfo(tile->directededge(i)).wayid())) return nullptr;
+            }
+        }
+        index_ = std::move(proof);
+        return index_.get();
+    }
+#endif
+
     tv_route_status_t route_v3_on_worker(
         const std::vector<tv_route_coord_t>& waypoints,
         const tv_route_options_v3_t& opts,
         double cutoff_m,
         double steps_factor,
-        tv_route_response_v3_t* out_resp
+        tv_route_response_v3_t* out_resp,
+        tv_route_access_v1_t* access,
+        [[maybe_unused]] const tv_route_pack_input_t* source
     ) {
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
         if (!valhalla_actor_) {
             return TV_ROUTE_ERR_INTERNAL;
         }
         try {
-            const std::string req_json =
-                build_valhalla_route_request_v3_json(waypoints, opts, cutoff_m, steps_factor);
+            if (access) {
+                if (!archive_current()) return TV_ROUTE_ERR_EPOCH_MISMATCH;
+                const BicycleIndex* proof = nullptr;
+                try {
+                    proof = access_index(source, opts.base.bike_costing);
+                } catch (const std::exception&) {
+                    index_.reset();
+                }
+                const bool through = proof && std::any_of(waypoints.begin() + 1, waypoints.end() - 1,
+                    [proof](const auto& point) { return !proof->has_junction(point); });
+                const auto req_json = build_valhalla_route_request_v3_json(waypoints, opts, cutoff_m, steps_factor, through);
+                valhalla::Api api;
+                const auto json = valhalla_actor_->route(req_json, nullptr, &api);
+                const bool loop = waypoints.front().lat == waypoints.back().lat &&
+                                  waypoints.front().lon == waypoints.back().lon;
+                tv_route_access_v1_t evidence{};
+                try {
+                    evidence = audit_bicycle_trip(api, *reader_, waypoints.size(), loop, proof);
+                } catch (const std::exception&) {
+                    evidence = {1, TV_ROUTE_ACCESS_UNKNOWN, TV_ROUTE_ACCESS_INCOMPLETE, 0};
+                }
+                if (!archive_current()) return TV_ROUTE_ERR_EPOCH_MISMATCH;
+                if (proof && !proof->current(source->tar_path, source->graph_epoch_id)) return TV_ROUTE_ERR_EPOCH_MISMATCH;
+                const auto status = parse_valhalla_route_json_v3(json, waypoints, out_resp);
+                if (status == TV_ROUTE_OK) *access = evidence;
+                return status;
+            }
+            const auto req_json = build_valhalla_route_request_v3_json(waypoints, opts, cutoff_m, steps_factor);
             const std::string raw_json = valhalla_actor_->route(req_json);
             return parse_valhalla_route_json_v3(raw_json, waypoints, out_resp);
         } catch (const valhalla::valhalla_exception_t& ex) {
@@ -1099,6 +1207,7 @@ private:
             return TV_ROUTE_ERR_NO_PATH;
         }
 #else
+        if (access) *access = {1, TV_ROUTE_ACCESS_UNKNOWN, TV_ROUTE_ACCESS_NO_EVIDENCE, 0};
         const tv_route_status_t base_st =
             route_on_worker(waypoints, opts.base.bike_costing, cutoff_m, steps_factor, &out_resp->base);
         if (base_st != TV_ROUTE_OK) {
@@ -1211,6 +1320,7 @@ private:
     }
 
     std::string tar_path_;
+    struct stat opened_{};
     int fd_ = -1;
     const uint8_t* mapped_ptr_ = nullptr;
     size_t mapped_size_ = 0u;
@@ -1230,6 +1340,8 @@ private:
     std::deque<std::shared_ptr<WorkItem>> queue_;
 
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
+    std::unique_ptr<BicycleIndex> index_;
+    std::unique_ptr<valhalla::baldr::GraphReader> reader_;
     std::unique_ptr<valhalla::tyr::actor_t> valhalla_actor_;
 #endif
 };
@@ -1481,6 +1593,45 @@ TV_ROUTE_API tv_route_status_t tv_route_actor_route_v3(
         return st;
     } catch (const std::bad_alloc&) {
         return TV_ROUTE_ERR_OUT_OF_MEMORY;
+    } catch (...) {
+        return TV_ROUTE_ERR_INTERNAL;
+    }
+}
+
+TV_ROUTE_API tv_route_status_t tv_route_actor_route_checked_v1(
+    tv_route_actor_t* actor, const tv_route_request_t* req, const tv_route_options_v3_t* opts,
+    tv_route_response_v3_t* out_resp, tv_route_access_v1_t* out_access
+) {
+    return tv_route_actor_route_indexed_v1(actor, req, opts, nullptr, out_resp, out_access);
+}
+
+TV_ROUTE_API tv_route_status_t tv_route_actor_route_indexed_v1(
+    tv_route_actor_t* actor, const tv_route_request_t* req, const tv_route_options_v3_t* opts,
+    const tv_route_pack_input_t* source, tv_route_response_v3_t* out_resp, tv_route_access_v1_t* out_access
+) {
+    if (!out_access) return TV_ROUTE_ERR_INVALID_ARG;
+    *out_access = {};
+    auto* impl = traverse::route::detail::as_impl(actor);
+    if (!impl || !req || !opts || !out_resp || opts->base.max_alternates != 0u ||
+        req->waypoint_count > 50u) return TV_ROUTE_ERR_INVALID_ARG;
+    try {
+        return impl->route_v3(req, opts, out_resp, out_access, source);
+    } catch (const std::bad_alloc&) {
+        return TV_ROUTE_ERR_OUT_OF_MEMORY;
+    } catch (...) {
+        return TV_ROUTE_ERR_INTERNAL;
+    }
+}
+
+TV_ROUTE_API tv_route_status_t tv_route_actor_validate_indexed_v1(
+    tv_route_actor_t* actor, const tv_route_pack_input_t* source, uint32_t verify_contents
+) {
+    auto* impl = traverse::route::detail::as_impl(actor);
+    if (!impl || !source || !source->tar_path || !source->graph_epoch_id || verify_contents > 1) {
+        return TV_ROUTE_ERR_INVALID_ARG;
+    }
+    try {
+        return impl->validate_indexed(*source, verify_contents != 0);
     } catch (...) {
         return TV_ROUTE_ERR_INTERNAL;
     }

@@ -76,6 +76,10 @@ public final class TraVerseUiStore: ObservableObject {
     public let appGraph: TraVerseAppGraph?
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
     public let voiceGuidance: IosRideVoiceGuidanceController
+    private var phoneGuidance: IosPhoneGuidanceOwner?
+    private var phoneGuidanceRideId: String?
+    internal var isPhoneGuidanceRide: Bool { phoneGuidanceRideId != nil }
+    internal var onPhoneGuidanceOwnershipChanged: ((Bool) -> Void)?
     public private(set) var liveActivityController: IosRideLiveActivityController
     public var onRefreshTerritoryStats: (@MainActor () async -> Void)?
     public var onRefreshDatabaseSummary: (@MainActor () async -> Void)?
@@ -89,6 +93,8 @@ public final class TraVerseUiStore: ObservableObject {
     public var onDeleteManagedRegionPack: (@MainActor (String) async -> Bool)?
     public var onComputeManualRoute: (@MainActor (_ waypoints: [RedactedGeoPoint], _ selectedHexes: [ManualSelectedRouteHex], _ returnToOrigin: Bool, _ profile: BikeValhallaProfile) async -> ManualComputedRouteResult?)?
     public var onComputeExactWaypointRoute: (@MainActor (_ waypoints: [PlannedWaypoint], _ riderOrigin: RedactedGeoPoint?, _ returnToOrigin: Bool, _ profile: BikeValhallaProfile, _ preferences: TraVerseRoutingPreferences) async -> ExactWaypointComputedRoute?)?
+    var onPreviewAtlasRoute: (@Sendable (AtlasRouteInput) -> AtlasPreviewResult)?
+    var onClearAtlasRoute: (() -> Void)?
     public var onComputeSmartFogLoop: (@MainActor (_ preset: LoopDistancePreset, _ strategy: FogLoopStrategy, _ variantIndex: Int, _ profile: BikeValhallaProfile, _ preferences: TraVerseRoutingPreferences) async -> SmartFogLoopResult?)?
     public var onRestoreAutoQuest: (@MainActor () async -> Void)?
     public var onResolveH3Cell: ((RedactedGeoPoint) -> UInt64?)?
@@ -182,7 +188,12 @@ public final class TraVerseUiStore: ObservableObject {
     private var hasActiveVoiceRideSession: Bool = false
     private var lastActiveRideDistanceMeters: Double = 0.0
     private var lastActiveRideNewHexCount: Int = 0
-    private var lastLiveActivityProgress: RouteProgress?
+    private var liveActivitySession: UInt64?
+    private var recordingRideId: String?
+    private var verifiedLiveGuidance: VerifiedRideActivityGuidance?
+    private var liveGuidanceGeneration: Int64 = -1
+    private var liveGuidancePolicy: Int64 = -1
+    private var retiredLiveGuidanceGeneration: Int64 = -1
     private var hasPendingQuestStart: Bool = false
     private var pendingQuestTitle: String?
     private var isAwaitingCreatedPrivacyZoneSync: Bool = false
@@ -791,6 +802,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func attachLiveActivityController(_ controller: IosRideLiveActivityController) {
+        controller.canDeliverGuidance = { [weak self] in self?.phoneGuidance?.canPublishSystemGuidance == true }
         liveActivityController = controller
     }
 
@@ -976,6 +988,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     private func updateRemainingQuestGoalDistance(currentLocation: RedactedGeoPoint?) {
+        guard phoneGuidanceRideId == nil else { return }
         if activeQuestRoutePoints.count >= 2,
            let progress = voiceGuidance.currentRouteProgress(for: currentLocation) {
             applyRouteProgressToHud(progress)
@@ -1621,6 +1634,60 @@ public final class TraVerseUiStore: ObservableObject {
         let nextVariant = atlasMap.smartLoopVariantIndex + 1
         atlasMap.smartLoopVariantIndex = nextVariant
         generateSmartFogLoop(preset: atlasMap.smartLoopPreset, variantIndex: nextVariant)
+    }
+
+    func previewAtlasRoute(_ input: AtlasRouteInput) async -> AtlasPreviewResult {
+        guard let compute = onPreviewAtlasRoute else { return .unavailable("Планировщик недоступен.") }
+        if let quotaStore {
+            let decision = quotaStore.canGenerateQuest(
+                accessState: effectiveHasProAccess ? .proActive : .free,
+                targetRegionPackId: regionPackManager.activePackId ?? RegionPackCatalogSelector.preferredFullMoscowPackId
+            )
+            guard case .allowed = decision else {
+                return .unavailable("Проверьте домашний регион и лимит квестов.")
+            }
+        }
+        let job = Task.detached(priority: .userInitiated) { compute(input) }
+        let result = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+        guard !Task.isCancelled else { return .unavailable("Расчёт отменён.") }
+        if case .preview(let options) = result, options.first?.stillCurrent() != true {
+            return .unavailable("Данные изменились. Постройте маршрут заново.")
+        }
+        if case .preview(let options) = result, options.first?.gaps.isEmpty == true, !effectiveHasProAccess {
+            _ = try? quotaStore?.recordQuestGenerationResult(isOnboardingFirstQuest: false, succeeded: true)
+        }
+        return result
+    }
+
+    @Published private(set) var hasAtlasPreview = false
+    @Published private(set) var atlasPreviewSelection: UInt64 = 0
+
+    func showAtlasPreview(_ option: AtlasPreviewOption?) {
+        hasAtlasPreview = option != nil
+        if option != nil { atlasPreviewSelection &+= 1 }
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updatePlannerPreview(
+            option?.route.points ?? [], markers: option?.forecastMarkers ?? [],
+            loop: option?.waypoints.first == option?.waypoints.last
+        )
+    }
+
+    func restoreAtlasRoute() {
+        hasAtlasPreview = false
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updatePlannerPreview(nil)
+    }
+
+    func startAtlasRoute(_ option: AtlasPreviewOption, input: AtlasRouteInput) -> Bool {
+        guard option.gaps.isEmpty, option.stillCurrent(), let admission = option.guidance else { return false }
+        let started = startVerifiedPhoneRide(admission, title: "Квест в туман")
+        if started { restoreAtlasRoute() }
+        return started
+    }
+
+    func startUnplannedRide() {
+        onClearAtlasRoute?()
+        setActiveQuestRoute([], odinManeuvers: [])
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute([])
+        startQuestRide(questTitle: "Свободный заезд")
     }
 
     public func generateSmartFogLoop(
@@ -2390,7 +2457,6 @@ public final class TraVerseUiStore: ObservableObject {
         (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(routePoints)
         voiceGuidance.onRouteRerouted()
         if let progress = voiceGuidance.currentRouteProgress(for: latestUserLocation) {
-            lastLiveActivityProgress = progress
             applyRouteProgressToHud(progress)
         }
         let livePhase: RideLiveActivityPhase = (activeRide.phase == .paused || activeRide.isAutoPaused) ? .paused : .recording
@@ -2914,6 +2980,14 @@ public final class TraVerseUiStore: ObservableObject {
 
     // INVARIANT: ADR-001 §2 — Never enter active recording HUD without dispatching StartRide and starting background GPS session when appGraph is wired.
     public func startQuestRide(questTitle: String? = nil) {
+        startQuestRide(questTitle: questTitle, verifiedGuidance: nil)
+    }
+
+    private func startQuestRide(questTitle: String?, verifiedGuidance: IosVerifiedGuidanceRoute?) {
+        if let verifiedGuidance {
+            guard appGraph != nil, !activeRide.isRideActive, preparePhoneGuidance(),
+                  verifiedGuidance.stillCurrent() else { return }
+        }
         atlasMap.errorMessage = nil
         activeRide.errorMessage = nil
 
@@ -2924,8 +2998,8 @@ public final class TraVerseUiStore: ObservableObject {
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
             } catch LiveCoreLocationError.permissionNotDetermined {
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
-                hasPendingQuestStart = true
-                pendingQuestTitle = questTitle
+                hasPendingQuestStart = verifiedGuidance == nil
+                pendingQuestTitle = verifiedGuidance == nil ? questTitle : nil
                 return
             } catch LiveCoreLocationError.permissionDenied, LiveCoreLocationError.permissionRestricted {
                 hasPendingQuestStart = false
@@ -2944,6 +3018,14 @@ public final class TraVerseUiStore: ObservableObject {
             hasPendingQuestStart = false
             pendingQuestTitle = nil
 
+            if let verifiedGuidance {
+                guard verifiedGuidance.stillCurrent() else {
+                    graph.locationSession.stopBackgroundSession()
+                    return
+                }
+                voiceGuidance.onRideDiscarded()
+                onPhoneGuidanceOwnershipChanged?(true)
+            }
             if let forwarder = intentForwarder {
                 let effectiveQuestId: String? = activeQuestRoutePoints.count >= 2
                     ? (activeQuestId ?? TraVerseUuidV7Generator.generate())
@@ -2953,12 +3035,15 @@ public final class TraVerseUiStore: ObservableObject {
                     questId: effectiveQuestId
                 )
                 guard dispatched else {
+                    if verifiedGuidance != nil { onPhoneGuidanceOwnershipChanged?(false) }
                     graph.locationSession.stopBackgroundSession()
                     requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
                     atlasMap.errorMessage = "Не удалось запустить WAL-запись заезда в ядре."
                     return
                 }
             }
+            recordingRideId = rideId
+            if verifiedGuidance != nil { phoneGuidanceRideId = rideId }
             activeRide.completedRideId = nil
             activeRide.isScreenLocked = false
             activeRide.currentGradePercent = nil
@@ -2992,8 +3077,7 @@ public final class TraVerseUiStore: ObservableObject {
         lastActiveRideDistanceMeters = 0.0
         lastActiveRideNewHexCount = 0
         rideStartCityPercentTenths = atlasMap.unlockedPercentTenths > 0 ? atlasMap.unlockedPercentTenths : Double(atlasMap.unlockedPercent)
-        lastLiveActivityProgress = voiceGuidance.currentRouteProgress(for: latestUserLocation)
-        hasActiveVoiceRideSession = true
+        hasActiveVoiceRideSession = phoneGuidanceRideId == nil
         activeRide.hasActivePlannedRoute = activeQuestRoutePoints.count >= 2
         activeRide.isRerouting = false
         activeRide.isAutoPaused = false
@@ -3015,14 +3099,148 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
         activeRide.liveSpeedKmhFormatted = "0.0"
         activeRide.phase = .recording
+        verifiedLiveGuidance = nil
+        liveActivitySession = liveActivityController.begin()
         activeRide.isGpsSignalLost = false
         let hudCam = cameraTrackingEngine.setMode(.followHeadingUp, nowMs: voiceClockEpochMs(), isActiveRideRecording: true)
         applyCameraTrackingSnapshot(hudCam)
-        voiceGuidance.onRideStarted()
+        if let verifiedGuidance, let rideId = phoneGuidanceRideId {
+            if phoneGuidance?.start(rideId: rideId, verified: verifiedGuidance) != true {
+                applyPhoneGuidanceHud(.cleared)
+            }
+        } else {
+            voiceGuidance.onRideStarted()
+        }
         startRideElapsedTimer()
         syncLiveActivity(phase: .recording, distanceMeters: 0.0, elapsedMs: 0, newHexCount: 0)
         let startNightHud = (currentRoute == .mapHomeDark || resolvedThemeMode == .atlasDark)
         navigate(to: startNightHud ? .rideHudActiveNight : .rideHudActiveSunlight)
+    }
+
+    @discardableResult
+    internal func startVerifiedPhoneRide(_ route: IosVerifiedGuidanceRoute, title: String) -> Bool {
+        guard phoneGuidanceRideId == nil else { return false }
+        startQuestRide(questTitle: title, verifiedGuidance: route)
+        return phoneGuidanceRideId != nil
+    }
+
+    private func preparePhoneGuidance() -> Bool {
+        #if os(iOS) && canImport(TraVerseStorage)
+        if phoneGuidance == nil {
+            let driver = KmpIosPhoneGuidanceDriver(
+                voiceEnabled: { [weak self] in self?.activeRide.isVoiceGuidanceEnabled == true },
+                publicGuidance: { [weak self] generation, policy, guidance in
+                    self?.applyVerifiedLiveGuidance(generation: generation, policy: policy, guidance: guidance)
+                },
+                display: { [weak self] in self?.applyPhoneGuidanceHud($0) }
+            )
+            phoneGuidance = IosPhoneGuidanceOwner(driver: driver) { [weak self] in
+                self?.applyPhoneGuidanceHud(.cleared)
+            }
+            phoneGuidance?.suspendCommand = { [weak self] in
+                guard let self else { return }
+                self.activeRide.hasActivePlannedRoute = false
+                self.activeRide.maneuverDistanceText = nil
+                self.activeRide.maneuverInstructionText = nil
+                self.activeRide.roundaboutExitCount = 0
+                self.activeRide.thenManeuverText = nil
+                self.activeRide.thenManeuverIcon = nil
+                self.clearVerifiedLiveGuidance()
+            }
+        }
+        #endif
+        return phoneGuidance != nil
+    }
+
+    internal func acceptPhoneGuidanceFix(
+        rideId: String, point: RedactedGeoPoint, sampleMs: Int64, accuracy: Double, speed: Double
+    ) {
+        guard phoneGuidanceRideId == rideId, activeRide.phase == .recording, !activeRide.isAutoPaused,
+              atlasMap.locationAuthorization == .authorizedAlways ||
+                  atlasMap.locationAuthorization == .authorizedWhenInUse else { return }
+        phoneGuidance?.fix(rideId: rideId, point: point, sampleMs: sampleMs, accuracy: accuracy, speed: speed)
+    }
+
+    internal func revokePhoneGuidance() {
+        guard phoneGuidanceRideId != nil else { return }
+        retireLiveGuidance()
+        phoneGuidance?.revoke()
+        applyPhoneGuidanceHud(.cleared)
+    }
+
+    private func stopPhoneGuidance() {
+        guard phoneGuidanceRideId != nil else { return }
+        phoneGuidance?.stop()
+        phoneGuidanceRideId = nil
+        onPhoneGuidanceOwnershipChanged?(false)
+    }
+
+    private func applyPhoneGuidanceHud(_ state: IosPhoneGuidanceHudState) {
+        guard phoneGuidanceRideId != nil else { return }
+        let visible = activeRide.phase == .recording && !activeRide.isAutoPaused
+        let route = visible ? state.route : []
+        let next = visible && state.status == "GUIDING" ? state.direction : nil
+        activeRide.hasActivePlannedRoute = next != nil
+        activeRide.isRerouting = visible && state.status == "REROUTING"
+        activeRide.maneuverDistanceText = next != nil ? state.distance : nil
+        activeRide.roundaboutExitCount = next != nil ? state.roundaboutExit : 0
+        activeRide.thenManeuverText = nil
+        activeRide.thenManeuverIcon = nil
+        activeRide.maneuverIcon = switch next {
+        case "TURN_LEFT", "KEEP_LEFT": .turnLeft
+        case "TURN_RIGHT", "KEEP_RIGHT": .turnRight
+        case "U_TURN": .undo
+        case "ARRIVE_GOAL": .finishFlag
+        default: .straight
+        }
+        if next != nil {
+            activeRide.maneuverInstructionText = state.instruction
+        } else {
+            activeRide.maneuverInstructionText = switch state.status {
+            case "WAITING_FOR_FIX", "STALE_FIX": "Ожидаем точный GPS"
+            case "OFF_ROUTE": "Вы вне маршрута"
+            case "REROUTE_FAILED": "Не удалось перестроить маршрут"
+            case "ROUTE_STALE", "GRAPH_UNAVAILABLE", "ROUTING_UNAVAILABLE": "Ведение недоступно"
+            case "STOPPED" where visible: "Ведение недоступно"
+            default: nil
+            }
+        }
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(route)
+        if !visible || ["STOPPED", "GRAPH_UNAVAILABLE", "ROUTE_STALE", "ROUTE_UNVERIFIED"].contains(state.status) {
+            retireLiveGuidance()
+        } else if state.status != "GUIDING" {
+            clearVerifiedLiveGuidance()
+        }
+    }
+
+    private func retireLiveGuidance() {
+        retiredLiveGuidanceGeneration = max(retiredLiveGuidanceGeneration, liveGuidanceGeneration)
+        clearVerifiedLiveGuidance()
+    }
+
+    private func applyVerifiedLiveGuidance(
+        generation: Int64, policy: Int64, guidance: VerifiedRideActivityGuidance?
+    ) {
+        guard generation >= liveGuidanceGeneration, policy >= liveGuidancePolicy else { return }
+        liveGuidanceGeneration = generation
+        liveGuidancePolicy = policy
+        guard phoneGuidanceRideId != nil, phoneGuidance?.canPublishSystemGuidance == true,
+              activeRide.phase == .recording, !activeRide.isAutoPaused else {
+            clearVerifiedLiveGuidance()
+            return
+        }
+        if guidance != nil && generation <= retiredLiveGuidanceGeneration { return }
+        guard verifiedLiveGuidance != guidance else { return }
+        verifiedLiveGuidance = guidance
+        syncLiveActivity(phase: .recording)
+    }
+
+    private func clearVerifiedLiveGuidance() {
+        guard verifiedLiveGuidance != nil else { return }
+        verifiedLiveGuidance = nil
+        if activeRide.phase == .recording {
+            syncLiveActivity(phase: activeRide.isAutoPaused ? .paused : .recording)
+        }
     }
 
     public func toggleRideHudTheme() {
@@ -3060,6 +3278,7 @@ public final class TraVerseUiStore: ObservableObject {
         }
 
         if status == .denied || status == .restricted {
+            revokePhoneGuidance()
             atlasMap.locationStatusNotice = nil
             if hasPendingQuestStart {
                 hasPendingQuestStart = false
@@ -3086,13 +3305,16 @@ public final class TraVerseUiStore: ObservableObject {
         isAutoPaused: Bool = false,
         elevationGainMeters: Double? = nil,
         liveSessionCells: [FogCellInput]? = nil,
-        liveTrackPoints: [RedactedGeoPoint]? = nil
+        liveTrackPoints: [RedactedGeoPoint]? = nil,
+        sourceRideId: String? = nil
     ) {
+        if let sourceRideId, let recordingRideId, sourceRideId != recordingRideId { return }
         if let currentSpeedMps, currentSpeedMps.isFinite, currentSpeedMps >= 0 {
             lastLiveSpeedMps = currentSpeedMps
         }
         let wasAutoPaused = activeRide.isAutoPaused
         activeRide.isAutoPaused = isAutoPaused
+        phoneGuidance?.update(recording: activeRide.phase == .recording && !isAutoPaused)
         if isAutoPaused {
             freezeActiveRideMonotonicSegment()
         } else if wasAutoPaused && activeRide.phase == .recording && rideActiveSegmentStartUptimeNs == nil {
@@ -3147,12 +3369,11 @@ public final class TraVerseUiStore: ObservableObject {
                 liveTrack: liveTrackPoints ?? liveMap.liveSessionTrack
             )
         }
-        if let progress = voiceGuidance.evaluateLiveFix(
+        if phoneGuidanceRideId == nil, let progress = voiceGuidance.evaluateLiveFix(
             location: resolvedLocation,
             newHexCount: clampedNewHexes,
             nowMs: voiceClockEpochMs()
         ) {
-            lastLiveActivityProgress = progress
             applyRouteProgressToHud(progress)
         } else if currentLocation == nil {
             updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
@@ -3188,6 +3409,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     internal func performRideElapsedTimerTick() {
         guard activeRide.phase == .recording else { return }
+        phoneGuidance?.refresh()
         if !activeRide.isAutoPaused {
             let elapsedMs = currentActiveRideElapsedMs()
             activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: elapsedMs)
@@ -3242,6 +3464,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func applyRecoveredWalRide(
         _ recovered: RecoveredWalRide,
+        recordedBikeId: String? = nil,
         sessionNewHexCount: Int? = nil,
         activeDurationMs: Int64? = nil
     ) {
@@ -3268,7 +3491,10 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.durationFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: resolvedDurationMs)
         postRide.elevationGainMeters = activeRide.elevationGainMeters
         postRide.rideTitle = activeRideTitleForBanner ?? atlasMap.questTitleLight
-        postRide.selectedBikeId = bikeGarage.selectedBikeId ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })?.id ?? bikeGarage.bikes.first?.id
+        postRide.selectedBikeId = recordedBikeId
+            ?? bikeGarage.selectedBikeId
+            ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })?.id
+            ?? bikeGarage.bikes.first?.id
         postRide.cityPercentBeforeTenths = rideStartCityPercentTenths
         postRide.postcardThemePreset = resolvedTheme.preset
         if let selectedBikeId = postRide.selectedBikeId {
@@ -3343,7 +3569,8 @@ public final class TraVerseUiStore: ObservableObject {
             activeRide.isAutoPaused = false
             activeRide.phase = .recording
             startRideElapsedTimer()
-            voiceGuidance.onRideResumed()
+            if phoneGuidanceRideId == nil { voiceGuidance.onRideResumed() }
+            else { phoneGuidance?.update(recording: true) }
             syncLiveActivity(phase: .recording)
             appGraph?.activeRideHud.resumeRide()
         case .recording:
@@ -3351,7 +3578,8 @@ public final class TraVerseUiStore: ObservableObject {
             activeRide.isAutoPaused = false
             activeRide.phase = .paused
             activeRide.liveSpeedKmhFormatted = "0.0"
-            voiceGuidance.onRidePaused()
+            if phoneGuidanceRideId == nil { voiceGuidance.onRidePaused() }
+            else { phoneGuidance?.update(recording: false) }
             syncLiveActivity(phase: .paused)
             appGraph?.activeRideHud.pauseRide()
         case .idle, .finalizing, .summary:
@@ -3372,6 +3600,7 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.isVoiceGuidanceEnabled = enabled
         userDefaults?.set(enabled, forKey: Self.voiceGuidanceEnabledDefaultsKey)
         voiceGuidance.setVoiceEnabled(enabled)
+        if !enabled { phoneGuidance?.silence() }
     }
 
     public func updateRideProgressScrubber(_ normalizedValue: Double) {
@@ -3386,6 +3615,7 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.isRerouting = false
         activeRide.errorMessage = nil
         activeRide.phase = .finalizing
+        phoneGuidance?.update(recording: false)
         syncLiveActivity(phase: .finalizing)
         appGraph?.activeRideHud.finishRide()
 
@@ -3432,6 +3662,10 @@ public final class TraVerseUiStore: ObservableObject {
         newHexCount: Int? = nil,
         liveSpeedMps: Double? = nil
     ) {
+        guard let session = liveActivitySession else { return }
+        if phase != .recording || (verifiedLiveGuidance != nil && phoneGuidance?.canPublishSystemGuidance != true) {
+            verifiedLiveGuidance = nil
+        }
         let resolvedDistance = distanceMeters ?? lastActiveRideDistanceMeters
         let resolvedElapsedMs = elapsedMs ?? currentActiveRideElapsedMs()
         let resolvedHexCount = newHexCount ?? lastActiveRideNewHexCount
@@ -3444,14 +3678,13 @@ public final class TraVerseUiStore: ObservableObject {
             return 0.0
         }()
         liveActivityController.startOrUpdate(
+            session: session,
             phase: phase,
             elapsedActiveMs: resolvedElapsedMs,
             distanceMeters: resolvedDistance,
             speedKmh: speedKmh,
             newHexCount: resolvedHexCount,
-            nextManeuver: lastLiveActivityProgress?.nextManeuver,
-            distanceToNextManeuverMeters: lastLiveActivityProgress?.distanceToNextManeuverMeters,
-            bikeProfileTag: bikeGarage.valhallaProfile.upperTag
+            guidance: verifiedLiveGuidance
         )
     }
 
@@ -3481,7 +3714,9 @@ public final class TraVerseUiStore: ObservableObject {
         } else {
             finalState = nil
         }
-        lastLiveActivityProgress = nil
+        liveActivitySession = nil
+        verifiedLiveGuidance = nil
+        recordingRideId = nil
         liveActivityController.end(finalState: finalState, showSummaryFlash: showSummaryFlash)
     }
 
@@ -3496,6 +3731,9 @@ public final class TraVerseUiStore: ObservableObject {
         distanceMeters: Double? = nil,
         newHexCount: Int? = nil
     ) {
+        guard activeRide.completedRideId != rideId else { return }
+        if let recordingRideId, recordingRideId != rideId { return }
+        stopPhoneGuidance()
         let finalElapsedMs = currentActiveRideElapsedMs()
         lastCompletedRideActiveElapsedMs = finalElapsedMs
         lastCompletedRideSessionNewHexCount = newHexCount ?? lastActiveRideNewHexCount
@@ -3531,7 +3769,9 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
-    public func notifyRideDiscardedEmpty() {
+    public func notifyRideDiscardedEmpty(rideId: String? = nil) {
+        if let managed = phoneGuidanceRideId, let rideId, managed != rideId { return }
+        stopPhoneGuidance()
         stopAndResetRideElapsedTimer()
         lastCompletedRideActiveElapsedMs = nil
         lastCompletedRideSessionNewHexCount = nil
@@ -3549,6 +3789,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func notifyRideStartFailed(message: String) {
+        stopPhoneGuidance()
         stopAndResetRideElapsedTimer()
         hasActiveVoiceRideSession = false
         voiceGuidance.onRideDiscarded()
@@ -3564,7 +3805,9 @@ public final class TraVerseUiStore: ObservableObject {
         atlasMap.errorMessage = message
     }
 
-    public func notifyRideFinalizationFailed(message: String) {
+    public func notifyRideFinalizationFailed(message: String, rideId: String? = nil) {
+        if let managed = phoneGuidanceRideId, let rideId, managed != rideId { return }
+        stopPhoneGuidance()
         stopAndResetRideElapsedTimer()
         hasActiveVoiceRideSession = false
         voiceGuidance.onRideDiscarded()
@@ -3745,6 +3988,7 @@ public final class TraVerseUiStore: ObservableObject {
     @discardableResult
     public func deleteActivePrivacyZone() -> Bool {
         guard let zoneId = privacyZone.editingZoneId else { return false }
+        revokePhoneGuidance()
         let deleted: Bool
         if let onDeletePrivacyZone {
             deleted = onDeletePrivacyZone(zoneId)
@@ -3799,6 +4043,7 @@ public final class TraVerseUiStore: ObservableObject {
 
         privacyZone.errorMessage = nil
         privacyZone.statusMessage = nil
+        revokePhoneGuidance()
         privacyZone.isSaving = true
         defer { privacyZone.isSaving = false }
 

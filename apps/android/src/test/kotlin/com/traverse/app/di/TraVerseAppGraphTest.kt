@@ -841,7 +841,7 @@ class TraVerseAppGraphTest {
                 telemetryTransport = transport,
             )
 
-            // 1. Start Ride & record a confirmed GPS fix
+            val fixTimestampMs = 1_770_000_001_000L
             graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
             advanceUntilIdle()
             graph.activeRideHudViewModel.onIntent(
@@ -849,7 +849,7 @@ class TraVerseAppGraphTest {
                     point = TrackPoint(
                         latDeg = 52.5200,
                         lonDeg = 13.4050,
-                        timestampMs = 1_770_000_001_000L,
+                        timestampMs = fixTimestampMs,
                         horizontalAccuracyMeters = 4.0,
                         speedMps = 6.0,
                     ),
@@ -859,19 +859,31 @@ class TraVerseAppGraphTest {
             advanceUntilIdle()
             assertTrue(graph.observabilityHub.isRideActive())
 
-            // 2. First FinishRide fails WAL recovery -> HUD stays PAUSED, rideActive MUST remain true (0 remote uploads)
+            val rideId = assertNotNull(graph.activeRideHudViewModel.uiState.value.activeRideId)
+            assertTrue(graph.recordingAdapter.isSessionOpen(rideId))
             graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
             advanceUntilIdle()
-            assertEquals(RideRecordingPhase.PAUSED, graph.activeRideHudViewModel.uiState.value.phase)
+            val pending = graph.activeRideHudViewModel.uiState.value
+            assertEquals(RideRecordingPhase.PAUSED, pending.phase)
+            assertEquals(1, pending.confirmedFixCount)
+            assertNotNull(pending.errorMessage)
+            assertTrue(pending.isSavePending)
+            assertFalse(pending.gpsListeningRequired)
+            assertFalse(graph.recordingAdapter.isSessionOpen(rideId))
+            assertTrue(graph.storage.getMainRidesOnly().isEmpty())
             assertTrue(
                 graph.observabilityHub.isRideActive(),
                 "Failed WAL finalization returning to PAUSED must keep rideActive = true (ADR-006 §4.3)",
             )
 
-            // 3. Resume Ride -> non-fatal events emitted after resume MUST remain deferred (0 uploads)
+            // ERR_IO follows closeWal: recording cannot resume, but telemetry stays deferred until commit.
             graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(TrackPoint(52.5201, 13.4051, timestampMs = fixTimestampMs + 1_000L)),
+            )
             advanceUntilIdle()
-            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+            assertEquals(pending, graph.activeRideHudViewModel.uiState.value)
+            assertTrue(graph.observabilityHub.isRideActive())
             graph.observabilityHub.emit(
                 com.traverse.adapters.observability.LogRecord(
                     channel = com.traverse.adapters.observability.LogChannel.SDK_REC_WAL,
@@ -881,9 +893,8 @@ class TraVerseAppGraphTest {
                 ),
             )
             graph.observabilityHub.drainNow()
-            assertEquals(0, postedEnvelopes.size, "Resumed Ride after failed finalize must keep non-fatal uploads deferred")
+            assertEquals(0, postedEnvelopes.size, "Pending save must keep non-fatal uploads deferred after a rejected ResumeRide")
 
-            // 4. Retry FinishRide succeeds -> HUD reaches SUMMARY, rideActive flips false and deferred event flushes
             graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
             advanceUntilIdle()
             assertEquals(RideRecordingPhase.SUMMARY, graph.activeRideHudViewModel.uiState.value.phase)
@@ -892,6 +903,9 @@ class TraVerseAppGraphTest {
             assertEquals(1, postedEnvelopes.size)
             assertTrue(postedEnvelopes.single().contains("\"event\":\"WAL_APPEND_ERR\""))
 
+            val saved = graph.storage.getMainRidesOnly().single()
+            assertEquals(rideId, saved.id)
+            assertEquals(fixTimestampMs, assertNotNull(saved.track).allPoints.single().timestampMs)
             graph.close()
         } finally {
             tempRoot.deleteRecursively()

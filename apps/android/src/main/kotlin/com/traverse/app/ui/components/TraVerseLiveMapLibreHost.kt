@@ -52,6 +52,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.traverse.app.ui.model.routeForRide
 import com.traverse.adapters.nativebridge.FogFrameOutcome
 import com.traverse.adapters.nativebridge.NativeFogCellInput
 import com.traverse.adapters.nativebridge.NativeFogViewport
@@ -290,11 +291,16 @@ internal sealed class MapCameraCommand {
     class Recenter : MapCameraCommand()
 }
 
+internal class LiveRoutePreview(val option: com.traverse.domain.quest.OfflineRouteCandidate?) {
+    val route get() = option?.route
+}
+
 internal class LiveMapHost(
     val graph: TraVerseAppGraph,
     val preview: Boolean,
     val debugCameraOverride: DebugCameraOverride? = null,
 ) {
+    val routePreview = MutableStateFlow<LiveRoutePreview?>(null)
     val downloadState: StateFlow<RegionPackDownloadUiState>
         get() = graph.regionPackInstallCoordinator.uiState
 
@@ -1493,7 +1499,8 @@ private fun offlineStyleInternal(
     layers += """{"id":"${LiveMapHost.LAYER_LIVE_SESSION_TRACK_XRAY_ID}","type":"line","source":"${LiveMapHost.SOURCE_LIVE_SESSION_TRACK_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.trackHex}","line-width":["interpolate",["linear"],["zoom"],10,4.5,15,6.0],"line-opacity":$xrayOpacity}}"""
     layers += """{"id":"elevation-scrub-marker","type":"circle","source":"${LiveMapHost.SOURCE_ELEVATION_SCRUB_CURSOR_ID}","paint":{"circle-color":"${m.pinFillHex}","circle-radius":7.0,"circle-stroke-color":"${m.pinBorderHex}","circle-stroke-width":2.5}}"""
     layers += """{"id":"manual-hex-pins","type":"symbol","source":"manual-hex-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
-    layers += """{"id":"exact-waypoint-pins","type":"symbol","source":"exact-waypoint-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
+    layers += """{"id":"atlas-forecast-markers","type":"symbol","source":"exact-waypoint-pins","filter":["==","icon","preview-new"],"layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
+    layers += """{"id":"exact-waypoint-pins","type":"symbol","source":"exact-waypoint-pins","filter":["!=","icon","preview-new"],"layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
     return """{"version":8,"glyphs":"$OFFLINE_GLYPHS_URL","light":{"anchor":"map","color":"$lightColorHex","intensity":$lightIntensity,"position":[1.35,315,38]},"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
 }
 
@@ -1585,6 +1592,7 @@ private fun renderNumberedPinBitmap(
     borderArgb: Int,
     textArgb: Int,
     sizePx: Int = 84,
+    label: String = number.toString(),
 ): Bitmap {
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
@@ -1612,7 +1620,7 @@ private fun renderNumberedPinBitmap(
     canvas.drawCircle(cx, cy, radius, fillPaint)
     canvas.drawCircle(cx, cy, radius, borderPaint)
     val textBaseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-    canvas.drawText(number.toString(), cx, textBaseline, textPaint)
+    canvas.drawText(label, cx, textBaseline, textPaint)
     return bitmap
 }
 
@@ -1688,6 +1696,8 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
     val activeRide by graph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
+    val phoneGuidance = graph.phoneGuidance?.hud?.collectAsStateWithLifecycle()?.value
+        ?.takeIf { it.rideId == activeRide.activeRideId }
     val lastLiveCoordinate by graph.lastLiveCoordinate.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -2000,6 +2010,10 @@ internal fun TraVerseLiveMapLibreHost(
                 ),
             )
         }
+        for (letter in listOf("A", "B")) {
+            loaded.addImage("preview-$letter", renderNumberedPinBitmap(0, pinFillArgb, pinBorderArgb, pinInkArgb, 136, letter))
+        }
+        loaded.addImage("preview-new", renderNumberedPinBitmap(0, pinBorderArgb, pinFillArgb, pinInkArgb, 38, ""))
         style = loaded
         lastQuantizedPitchDeg = Cartography35Assets.quantizePitchDeg(active.cameraPosition.tilt)
         Cartography35Assets.syncPitchCoupled3DElevation(
@@ -2563,7 +2577,9 @@ internal fun TraVerseLiveMapLibreHost(
             ?.setGeoJson(buildManualHexPinFeatures(visibleHexes))
     }
 
-    LaunchedEffect(style, backdrop, atlas.isExactRouteBuilderActive, atlas.exactWaypoints, draggingWaypointOverride) {
+    val offlinePreview by host.routePreview.collectAsStateWithLifecycle()
+    LaunchedEffect(style, backdrop, atlas.isExactRouteBuilderActive, atlas.exactWaypoints, draggingWaypointOverride,
+        offlinePreview, activeRide.isRideActive) {
         val loaded = style ?: return@LaunchedEffect
         val visiblePins = if (ManualRouteMapInteractionPolicy.shouldShowExactWaypointOverlays(
                 backdrop = backdrop,
@@ -2575,8 +2591,21 @@ internal fun TraVerseLiveMapLibreHost(
         } else {
             emptyList()
         }
-        loaded.getSourceAs<GeoJsonSource>("exact-waypoint-pins")
-            ?.setGeoJson(buildExactWaypointPinFeatures(visiblePins, draggingWaypointOverride))
+        val selected = offlinePreview?.option
+        val markers = if (selected != null && !activeRide.isRideActive && !atlas.isExactRouteBuilderActive &&
+            backdrop == AtlasBackdropStyle.STANDARD_QUEST
+        ) {
+            val features = mutableListOf<Feature>()
+            fun mark(point: Point, icon: String) {
+                features += Feature.fromGeometry(point).apply { addStringProperty("icon", icon) }
+            }
+            selected.forecastMarkers.forEach { mark(Point.fromLngLat(it.lonDeg, it.latDeg), "preview-new") }
+            val line = LineString.fromPolyline(selected.route.encodedPolyline, selected.route.polylinePrecision).coordinates()
+            mark(line.first(), "preview-A")
+            if (selected.waypoints.first() != selected.waypoints.last()) mark(line.last(), "preview-B")
+            FeatureCollection.fromFeatures(features)
+        } else buildExactWaypointPinFeatures(visiblePins, draggingWaypointOverride)
+        loaded.getSourceAs<GeoJsonSource>("exact-waypoint-pins")?.setGeoJson(markers)
     }
 
     var previewLine by remember(host) { mutableStateOf<LineString?>(null) }
@@ -2595,18 +2624,23 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
     val route = remember(
+        offlinePreview,
         backdrop,
         atlas.plannedRoute,
         activeRide.activeRoute,
         activeRide.isRideActive,
+        activeRide.phase,
+        activeRide.isAutoPaused,
+        phoneGuidance,
         previewLine,
         atlas.isManualRouteBuilderActive,
         atlas.isExactRouteBuilderActive,
     ) {
-        val effectiveRoute = if (activeRide.isRideActive && activeRide.activeRoute != null) {
-            activeRide.activeRoute
-        } else {
-            atlas.plannedRoute
+        val effectiveRoute = when {
+            phoneGuidance != null -> phoneGuidance.routeForRide(activeRide)
+            activeRide.isRideActive -> activeRide.activeRoute
+            offlinePreview != null && backdrop == AtlasBackdropStyle.STANDARD_QUEST -> offlinePreview?.route
+            else -> atlas.plannedRoute
         }
         if (!LiveMapOverlayPolicy.shouldRenderPlannedRoute(
                 backdrop = backdrop,
@@ -2619,11 +2653,33 @@ internal fun TraVerseLiveMapLibreHost(
         } else {
             effectiveRoute?.let {
                 LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
-            } ?: previewLine
+            } ?: previewLine.takeIf { phoneGuidance == null && offlinePreview == null && !activeRide.isRideActive }
         }
     }
-    LaunchedEffect(style, route) {
-        val source = style?.getSourceAs<GeoJsonSource>("route") ?: return@LaunchedEffect
+    LaunchedEffect(map, offlinePreview, activeRide.isRideActive, backdrop, bottomMapPaddingPx) {
+        val active = map ?: return@LaunchedEffect
+        val preview = offlinePreview?.route ?: return@LaunchedEffect
+        if (activeRide.isRideActive || backdrop != AtlasBackdropStyle.STANDARD_QUEST) return@LaunchedEffect
+        val bounds = org.maplibre.android.geometry.LatLngBounds.Builder()
+        val points = LineString.fromPolyline(preview.encodedPolyline, preview.polylinePrecision).coordinates()
+        points.forEach { bounds.include(LatLng(it.latitude(), it.longitude())) }
+        // CameraUpdateFactory replaces the map padding when fitting bounds.
+        val density = context.resources.displayMetrics.density
+        val top = minOf((112 * density).toInt(), view.height / 4)
+        val bottom = (bottomMapPaddingPx + (36 * density).toInt()).coerceAtMost((view.height - top - (64 * density).toInt()).coerceAtLeast(0))
+        val side = minOf((72 * density).toInt(), view.width / 4)
+        if (view.height > top + bottom && view.width > 2 * side) {
+            active.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), side, top, side, bottom))
+        }
+    }
+    val selectedLightPreview = offlinePreview?.route != null && backdrop == AtlasBackdropStyle.STANDARD_QUEST &&
+        !activeRide.isRideActive && !atlas.isExactRouteBuilderActive && !atlas.isManualRouteBuilderActive &&
+        theme.mode == TvThemeMode.AtlasLight && !theme.isDarkAppearance
+    val routeOpacity = if (selectedLightPreview) theme.mapFog.plannedRoute.alpha else Cartography35Assets.resolveRouteXrayOpacity(theme)
+    LaunchedEffect(style, route, routeOpacity) {
+        val loaded = style ?: return@LaunchedEffect
+        val source = loaded.getSourceAs<GeoJsonSource>("route") ?: return@LaunchedEffect
+        loaded.getLayer(LiveMapHost.LAYER_PLANNED_ROUTE_XRAY_ID)?.setProperties(PropertyFactory.lineOpacity(routeOpacity))
         if (route != null) {
             source.setGeoJson(route)
         } else {

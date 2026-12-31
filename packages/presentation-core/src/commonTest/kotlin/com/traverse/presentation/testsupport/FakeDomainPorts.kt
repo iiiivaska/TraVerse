@@ -24,6 +24,7 @@ import com.traverse.domain.ports.ClippedTrackResult
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.EntitlementProvider
 import com.traverse.domain.ports.RecordingPort
+import com.traverse.domain.ports.RecordingSessionStatusPort
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.ports.StoragePort
@@ -238,7 +239,7 @@ internal open class FakeStoragePort : StoragePort {
     }
 }
 
-internal class FakeRecordingPort : RecordingPort {
+internal class FakeRecordingPort : RecordingPort, RecordingSessionStatusPort {
     var startRideCalls: Int = 0
     var appendFixCalls: Int = 0
     var finalizeRideCalls: Int = 0
@@ -249,12 +250,16 @@ internal class FakeRecordingPort : RecordingPort {
     var onFinalizeRide: (suspend (UuidV7) -> Track?)? = null
 
     private val recordedSegments = linkedMapOf<UuidV7, MutableList<TrackPoint>>()
+    private val openRides = mutableSetOf<UuidV7>()
+
+    override suspend fun isSessionOpen(rideId: UuidV7): Boolean = rideId in openRides
 
     override suspend fun startRide(rideId: UuidV7): Boolean {
         startRideCalls++
         val custom = onStartRide
         val ok = if (custom != null) custom(rideId) else startResult
         if (ok) {
+            openRides.add(rideId)
             recordedSegments.getOrPut(rideId) { mutableListOf() }
         }
         return ok
@@ -262,6 +267,7 @@ internal class FakeRecordingPort : RecordingPort {
 
     override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean {
         appendFixCalls++
+        if (rideId !in openRides) return false
         val custom = onAppendFix
         val ok = if (custom != null) custom(rideId, point) else appendResult
         if (ok) {
@@ -273,7 +279,8 @@ internal class FakeRecordingPort : RecordingPort {
     override suspend fun finalizeRide(rideId: UuidV7): Track? {
         finalizeRideCalls++
         val custom = onFinalizeRide
-        if (custom != null) return custom(rideId)
+        if (custom != null) return custom(rideId).also { openRides.remove(rideId) }
+        openRides.remove(rideId)
         val pts = recordedSegments[rideId] ?: return null
         return Track(
             id = UuidV7.generate(timestampMs = pts.firstOrNull()?.timestampMs ?: 1_700_000_000_000L),

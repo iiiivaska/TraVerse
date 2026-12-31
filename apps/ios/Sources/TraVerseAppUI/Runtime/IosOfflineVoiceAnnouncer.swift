@@ -1184,21 +1184,51 @@ public final class LiveAVSpeechOfflineSpeaker: NSObject, OfflineVoiceSpeaking, A
         set { lock.withLock { _delegate = newValue } }
     }
 
-    public override init() {
+    private let installedRussianOnly: Bool
+
+    public override convenience init() {
+        self.init(installedRussianOnly: false)
+    }
+
+    init(installedRussianOnly: Bool) {
+        self.installedRussianOnly = installedRussianOnly
         super.init()
         synthesizer.delegate = self
+        #if os(iOS)
+        if installedRussianOnly { synthesizer.usesApplicationAudioSession = true }
+        #endif
+    }
+
+    static func installedRussianVoice() -> AVSpeechSynthesisVoice? {
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+        let candidates = voices.map {
+            IosGuidanceVoice(identifier: $0.identifier, language: $0.language, compact: $0.quality == .default)
+        }
+        let selected = IosGuidanceVoice.installedRussian(in: candidates) { identifier in
+            guard let voice = AVSpeechSynthesisVoice(identifier: identifier) else { return nil }
+            return IosGuidanceVoice(identifier: voice.identifier, language: voice.language, compact: voice.quality == .default)
+        }
+        guard let selected, let voice = AVSpeechSynthesisVoice(identifier: selected.identifier),
+              voice.identifier == selected.identifier, voice.quality == .default,
+              voice.language.caseInsensitiveCompare("ru-RU") == .orderedSame else { return nil }
+        return voice
     }
 
     public func speak(_ request: OfflineSpeechRequest) -> Bool {
+        let voice: AVSpeechSynthesisVoice?
+        if installedRussianOnly {
+            guard request.languageCode == "ru-RU", let localVoice = Self.installedRussianVoice() else { return false }
+            voice = localVoice
+        } else {
+            voice = AVSpeechSynthesisVoice.speechVoices()
+                .first(where: { $0.language.lowercased() == request.languageCode.lowercased() })
+                ?? AVSpeechSynthesisVoice(language: request.languageCode)
+        }
         if request.interruptCurrent {
             synthesizer.stopSpeaking(at: .immediate)
         }
         let utterance = AVSpeechUtterance(string: request.text)
-        // INVARIANT: ADR-003 & v1.2-F — strictly offline on-device AVSpeechSynthesisVoice.
-        let matchingVoice = AVSpeechSynthesisVoice.speechVoices()
-            .first(where: { $0.language.lowercased() == request.languageCode.lowercased() })
-            ?? AVSpeechSynthesisVoice(language: request.languageCode)
-        utterance.voice = matchingVoice
+        utterance.voice = voice
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
         lock.withLock {
@@ -1238,6 +1268,7 @@ public final class IosOfflineVoiceAnnouncer: RideVoiceAnnouncing, OfflineVoiceSp
     private let audioSession: any AudioDuckingSessionControlling
     private var inFlightIds = Set<UInt64>()
     private var nextId: UInt64 = 0
+    private var completions: [UInt64: @Sendable (Bool) -> Void] = [:]
     private var isSessionActive = false
 
     public init(
@@ -1259,56 +1290,77 @@ public final class IosOfflineVoiceAnnouncer: RideVoiceAnnouncing, OfflineVoiceSp
     #endif
 
     public func speak(_ utterance: RideVoiceUtterance, locale: VoiceLocale) {
-        let text = utterance.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        submit(utterance, locale: locale, completion: nil)
+    }
 
-        let request: OfflineSpeechRequest? = lock.withLock {
-            nextId &+= 1
-            let id = nextId
-            if utterance.interruptCurrent {
-                // WHY: Clear superseded IDs and track the replacement ID before stopSpeaking so didCancel(oldId) never drops ducking mid-phrase.
-                inFlightIds.removeAll()
-            }
-            inFlightIds.insert(id)
+    func speak(
+        _ utterance: RideVoiceUtterance,
+        locale: VoiceLocale,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
+        submit(utterance, locale: locale, completion: completion)
+    }
+
+    private func submit(
+        _ utterance: RideVoiceUtterance,
+        locale: VoiceLocale,
+        completion: (@Sendable (Bool) -> Void)?
+    ) {
+        let text = utterance.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            completion?(false)
+            return
+        }
+
+        let (request, cancelled): (OfflineSpeechRequest?, [@Sendable (Bool) -> Void]) = lock.withLock {
             if !isSessionActive {
-                guard audioSession.activateForVoiceDucking() else {
-                    inFlightIds.remove(id)
-                    return nil
-                }
+                guard audioSession.activateForVoiceDucking() else { return (nil, []) }
                 isSessionActive = true
             }
-            return OfflineSpeechRequest(
+            nextId &+= 1
+            let id = nextId
+            let cancelled: [@Sendable (Bool) -> Void]
+            if utterance.interruptCurrent {
+                // Register the replacement before stopSpeaking can deliver didCancel for the previous utterance.
+                cancelled = Array(completions.values)
+                completions.removeAll()
+                inFlightIds.removeAll()
+            } else {
+                cancelled = []
+            }
+            inFlightIds.insert(id)
+            completions[id] = completion
+            return (OfflineSpeechRequest(
                 id: id,
                 text: text,
                 languageCode: locale.bcp47Tag,
                 interruptCurrent: utterance.interruptCurrent
-            )
+            ), cancelled)
         }
-
-        guard let request else { return }
-        let started = speaker.speak(request)
-        if !started {
-            lock.withLock {
-                inFlightIds.remove(request.id)
-                if inFlightIds.isEmpty && isSessionActive {
-                    isSessionActive = false
-                    audioSession.deactivateAndNotifyOthers()
-                }
-            }
+        cancelled.forEach { $0(false) }
+        guard let request else {
+            completion?(false)
+            return
+        }
+        if !speaker.speak(request) {
+            completeUtterance(id: request.id, success: false)
         }
     }
 
     public func offlineVoiceSpeaker(didFinishUtteranceId id: UInt64) {
-        completeUtterance(id: id)
+        completeUtterance(id: id, success: true)
     }
 
     public func offlineVoiceSpeaker(didCancelUtteranceId id: UInt64) {
-        completeUtterance(id: id)
+        completeUtterance(id: id, success: false)
     }
 
     public func stopAndDeactivateSession() {
-        lock.withLock {
+        let cancelled = lock.withLock {
             inFlightIds.removeAll()
+            let cancelled = Array(completions.values)
+            completions.removeAll()
+            return cancelled
         }
         speaker.stopImmediately()
         lock.withLock {
@@ -1317,16 +1369,19 @@ public final class IosOfflineVoiceAnnouncer: RideVoiceAnnouncing, OfflineVoiceSp
                 audioSession.deactivateAndNotifyOthers()
             }
         }
+        cancelled.forEach { $0(false) }
     }
 
-    private func completeUtterance(id: UInt64) {
-        lock.withLock {
-            guard inFlightIds.remove(id) != nil else { return }
+    private func completeUtterance(id: UInt64, success: Bool) {
+        let completion: (@Sendable (Bool) -> Void)? = lock.withLock {
+            guard inFlightIds.remove(id) != nil else { return nil }
             if inFlightIds.isEmpty && isSessionActive {
                 isSessionActive = false
                 audioSession.deactivateAndNotifyOthers()
             }
+            return completions.removeValue(forKey: id)
         }
+        completion?(success)
     }
 }
 

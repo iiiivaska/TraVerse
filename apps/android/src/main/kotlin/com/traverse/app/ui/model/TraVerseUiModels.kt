@@ -593,6 +593,7 @@ data class RideHudDisplayProjection(
     val hasPlannedRoute: Boolean = false,
     val isVoiceEnabled: Boolean = true,
     val canFinishRide: Boolean = false,
+    val isSavePending: Boolean = false,
     val isGpsWeakOrLost: Boolean = false,
     val activeClimbGradePercent: Double? = null,
     val activeClimbRemainingMeters: Int? = null,
@@ -612,7 +613,10 @@ data class RideHudDisplayProjection(
     val thenManeuverIcon: ThenManeuverIconKind? = null,
     val averageSpeedKmhText: String = "0,0 км/ч",
     val elevationGainMetersText: String = "+0 м",
-)
+    val recordingGuidanceNote: String? = null,
+) {
+    val canResumeRide: Boolean get() = isPaused && !isSavePending
+}
 
 @Immutable
 data class PostRideDisplayProjection(
@@ -1527,10 +1531,11 @@ object TraVerseUiProjector {
             "СВОБОДНЫЙ ЗАЕЗД"
         }
         val isPaused = state.phase == RideRecordingPhase.PAUSED
-        val isAwaitingGps = !hasLiveFixes && !showDemo
+        val isAwaitingGps = !hasLiveFixes && !showDemo && !state.isSavePending
         val fixCount = if (hasLiveFixes || !showDemo) state.confirmedFixCount else 2358
 
         val statusLabel = when {
+            state.isSavePending && isPaused -> "ПАУЗА · ЗАЕЗД НЕ СОХРАНЁН"
             state.isRerouting -> "ПЕРЕСТРАИВАЮ МАРШРУТ…"
             state.isAutoPaused -> "АВТОПАУЗА · GPS АКТИВЕН"
             isPaused -> "ПАУЗА · WAL 1 ГЦ СОХРАНЁН"
@@ -1615,6 +1620,7 @@ object TraVerseUiProjector {
             hasPlannedRoute = hasActiveOrPlannedRoute || banner.hasPlannedRoute,
             isVoiceEnabled = isVoiceEnabled,
             canFinishRide = state.phase == RideRecordingPhase.RECORDING || state.phase == RideRecordingPhase.PAUSED || showDemo,
+            isSavePending = state.isSavePending && isPaused,
             isGpsWeakOrLost = isGpsWeakOrLost,
             activeClimbGradePercent = activeClimbGrade,
             activeClimbRemainingMeters = activeClimbMeters,

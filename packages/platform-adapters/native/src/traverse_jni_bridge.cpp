@@ -1878,10 +1878,9 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptio
     }
 }
 
-JNIEXPORT jbyteArray JNICALL
-Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV3Native(
+static jbyteArray compute_maneuvers(
     JNIEnv* env,
-    jclass /*clazz*/,
+    bool checked,
     jlong handle,
     jdoubleArray waypoint_lat_lons,
     jdouble search_cutoff_m,
@@ -1890,10 +1889,11 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptio
     jint road_pref_code,
     jint opt_mode_code,
     jint language_code,
-    jdoubleArray out_metrics
+    jdoubleArray out_metrics,
+    const tv_route_pack_input_t* source = nullptr
 ) {
     try {
-        constexpr jsize kRouteV3MetricsLen = 6;
+        const jsize kRouteV3MetricsLen = checked ? 10 : 6;
         if (env == nullptr || waypoint_lat_lons == nullptr || out_metrics == nullptr) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Route arrays must not be null");
             return nullptr;
@@ -1941,7 +1941,8 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptio
             coords[static_cast<size_t>(i)] = tv_route_coord_t{lat, lon};
         }
 
-        jdouble metrics[kRouteV3MetricsLen] = {};
+        jdouble metrics[10] = {};
+        tv_route_access_v1_t evidence{};
         metrics[0] = static_cast<jdouble>(TV_ROUTE_ERR_INVALID_ARG);
 
         auto entry = actor_registry().get(handle);
@@ -1974,7 +1975,9 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptio
                 opts.base.flags = 0u;
                 opts.language = static_cast<uint32_t>(language);
 
-                st = tv_route_actor_route_v3(entry->raw, &req, &opts, &resp.value);
+                st = checked
+                    ? tv_route_actor_route_indexed_v1(entry->raw, &req, &opts, source, &resp.value, &evidence)
+                    : tv_route_actor_route_v3(entry->raw, &req, &opts, &resp.value);
             }
         }
 
@@ -1989,6 +1992,10 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptio
         metrics[3] = resp.value.base.max_snap_distance_m;
         metrics[4] = static_cast<jdouble>(resp.value.base.tiles_traversed);
         metrics[5] = static_cast<jdouble>(maneuver_count);
+        metrics[6] = evidence.version;
+        metrics[7] = evidence.verdict;
+        metrics[8] = evidence.reason;
+        metrics[9] = evidence.edge_count;
 
         env->SetDoubleArrayRegion(out_metrics, 0, kRouteV3MetricsLen, metrics);
         if (env->ExceptionCheck() || st != TV_ROUTE_OK || resp.value.base.polyline6 == nullptr) {
@@ -2063,6 +2070,88 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptio
         throw_java_exception(env, "java/lang/RuntimeException", "Native route v3 compute failure");
         return nullptr;
     }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV3Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray waypoint_lat_lons,
+    jdouble search_cutoff_m,
+    jdouble steps_factor,
+    jint costing_code,
+    jint road_pref_code,
+    jint opt_mode_code,
+    jint language_code,
+    jdoubleArray out_metrics
+) {
+    return compute_maneuvers(env, false, handle, waypoint_lat_lons, search_cutoff_m, steps_factor,
+                             costing_code, road_pref_code, opt_mode_code, language_code, out_metrics);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeCheckedV1Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray waypoint_lat_lons,
+    jdouble search_cutoff_m,
+    jdouble steps_factor,
+    jint costing_code,
+    jint road_pref_code,
+    jint opt_mode_code,
+    jint language_code,
+    jdoubleArray out_metrics
+) {
+    return compute_maneuvers(env, true, handle, waypoint_lat_lons, search_cutoff_m, steps_factor,
+                             costing_code, road_pref_code, opt_mode_code, language_code, out_metrics);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeValidateIndexedV1Native(
+    JNIEnv* env, jclass, jlong handle, jstring archive, jstring epoch, jboolean verify_contents
+) {
+    try {
+        ScopedJniUtfChars path(env, archive);
+        if (!path.valid()) return JNI_FALSE;
+        ScopedJniUtfChars revision(env, epoch);
+        if (!revision.valid()) return JNI_FALSE;
+        const tv_route_pack_input_t source{path.c_str(), revision.c_str()};
+        auto entry = actor_registry().get(handle);
+        if (!entry) return JNI_FALSE;
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        return entry->raw && tv_route_actor_validate_indexed_v1(
+            entry->raw, &source, verify_contents == JNI_TRUE ? 1u : 0u
+        ) == TV_ROUTE_OK ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeIndexedV1Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray waypoint_lat_lons,
+    jdouble search_cutoff_m,
+    jdouble steps_factor,
+    jint costing_code,
+    jint road_pref_code,
+    jint opt_mode_code,
+    jint language_code,
+    jdoubleArray out_metrics,
+    jstring archive,
+    jstring epoch
+) {
+    ScopedJniUtfChars path(env, archive);
+    if (!path.valid()) return nullptr;
+    ScopedJniUtfChars revision(env, epoch);
+    if (!revision.valid()) return nullptr;
+    const tv_route_pack_input_t source{path.c_str(), revision.c_str()};
+    return compute_maneuvers(env, true, handle, waypoint_lat_lons, search_cutoff_m, steps_factor,
+                             costing_code, road_pref_code, opt_mode_code, language_code, out_metrics, &source);
 }
 
 JNIEXPORT jint JNICALL

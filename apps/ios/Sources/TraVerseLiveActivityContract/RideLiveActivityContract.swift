@@ -15,6 +15,7 @@ public enum RideLiveActivityManeuverSymbol: String, Codable, Equatable, Hashable
     case turnRight = "TURN_RIGHT"
     case sharpRight = "SHARP_RIGHT"
     case uTurn = "U_TURN"
+    case roundabout = "ROUNDABOUT"
     case arrive = "ARRIVE"
     case freeRide = "FREE_RIDE"
 }
@@ -31,36 +32,78 @@ public struct RideLiveActivityState: Codable, Equatable, Hashable, Sendable, Cus
     public let phase: RideLiveActivityPhase
     public let elapsedActiveMs: Int64
     public let chronometerBaseDate: Date
-    public let elapsedStaticText: String
-    public let distanceKmText: String
-    public let speedKmhText: String
     public let newHexCount: Int
     public let maneuverSymbol: RideLiveActivityManeuverSymbol
-    public let maneuverDistanceText: String
-    public let maneuverInstructionText: String
+    private let distanceTenthsKm: Int64
+    private let speedTenthsKmh: Int64
+    private let roundedManeuverMeters: Int64?
 
-    public init(
+    public var elapsedStaticText: String { RideLiveActivityTelemetryFormatter.formatElapsedDuration(elapsedMs: elapsedActiveMs) }
+    public var distanceKmText: String { RideLiveActivityTelemetryFormatter.formatOneDecimal(Double(distanceTenthsKm) / 10) }
+    public var speedKmhText: String { RideLiveActivityTelemetryFormatter.formatOneDecimal(Double(speedTenthsKmh) / 10) }
+    public var maneuverDistanceText: String {
+        RideLiveActivityTelemetryFormatter.formatManeuverDistanceRu(roundedManeuverMeters.map(Double.init))
+    }
+    public var maneuverInstructionText: String {
+        RideLiveActivityTelemetryFormatter.formatInstructionRu(phase: phase, symbol: maneuverSymbol)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case phase, elapsedActiveMs, chronometerBaseDate, newHexCount, maneuverSymbol
+        case distanceTenthsKm, speedTenthsKmh, roundedManeuverMeters
+    }
+
+    private enum LegacyKeys: String, CodingKey {
+        case distanceKmText, speedKmhText
+    }
+
+    fileprivate init(
         phase: RideLiveActivityPhase,
         elapsedActiveMs: Int64,
         chronometerBaseDate: Date,
-        elapsedStaticText: String,
-        distanceKmText: String,
-        speedKmhText: String,
         newHexCount: Int,
+        distanceTenthsKm: Int64,
+        speedTenthsKmh: Int64,
         maneuverSymbol: RideLiveActivityManeuverSymbol,
-        maneuverDistanceText: String,
-        maneuverInstructionText: String
+        roundedManeuverMeters: Int64?
     ) {
         self.phase = phase
         self.elapsedActiveMs = max(0, elapsedActiveMs)
         self.chronometerBaseDate = chronometerBaseDate
-        self.elapsedStaticText = elapsedStaticText
-        self.distanceKmText = distanceKmText
-        self.speedKmhText = speedKmhText
         self.newHexCount = max(0, newHexCount)
-        self.maneuverSymbol = maneuverSymbol
-        self.maneuverDistanceText = maneuverDistanceText
-        self.maneuverInstructionText = maneuverInstructionText
+        self.distanceTenthsKm = max(0, distanceTenthsKm)
+        self.speedTenthsKmh = max(0, speedTenthsKmh)
+        self.maneuverSymbol = phase == .recording ? maneuverSymbol : .freeRide
+        self.roundedManeuverMeters = self.maneuverSymbol == .freeRide ? nil : roundedManeuverMeters
+    }
+
+    public init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        func metric(_ key: CodingKeys, legacyKey: LegacyKeys) -> Int64 {
+            if let value = try? data.decode(Int64.self, forKey: key) { return value }
+            guard let text = try? legacy.decode(String.self, forKey: legacyKey) else { return 0 }
+            return RideLiveActivityTelemetryFormatter.tenths(Double(text) ?? 0)
+        }
+        let typedPayload = data.contains(.distanceTenthsKm)
+        self.init(
+            phase: try data.decode(RideLiveActivityPhase.self, forKey: .phase),
+            elapsedActiveMs: try data.decode(Int64.self, forKey: .elapsedActiveMs),
+            chronometerBaseDate: try data.decode(Date.self, forKey: .chronometerBaseDate),
+            newHexCount: try data.decode(Int.self, forKey: .newHexCount),
+            distanceTenthsKm: metric(.distanceTenthsKm, legacyKey: .distanceKmText),
+            speedTenthsKmh: metric(.speedTenthsKmh, legacyKey: .speedKmhText),
+            maneuverSymbol: typedPayload ? (try? data.decode(RideLiveActivityManeuverSymbol.self, forKey: .maneuverSymbol)) ?? .freeRide : .freeRide,
+            roundedManeuverMeters: try? data.decode(Int64.self, forKey: .roundedManeuverMeters)
+        )
+    }
+
+    public func withoutGuidance() -> Self {
+        Self(
+            phase: phase, elapsedActiveMs: elapsedActiveMs, chronometerBaseDate: chronometerBaseDate,
+            newHexCount: newHexCount, distanceTenthsKm: distanceTenthsKm, speedTenthsKmh: speedTenthsKmh,
+            maneuverSymbol: .freeRide, roundedManeuverMeters: nil
+        )
     }
 
     public var description: String {
@@ -121,23 +164,27 @@ public enum RideLiveActivityTelemetryFormatter {
         let safeSpeedKmh = (speedKmh.isFinite && speedKmh >= 0.0) ? speedKmh : 0.0
         let safeHexCount = max(0, newHexCount)
 
-        let maneuverDistanceText: String = {
-            guard maneuverSymbol != .freeRide else { return "" }
-            return formatManeuverDistanceRu(distanceToNextManeuverMeters)
-        }()
-
         return RideLiveActivityState(
             phase: phase,
             elapsedActiveMs: safeElapsedMs,
             chronometerBaseDate: baseDate,
-            elapsedStaticText: formatElapsedDuration(elapsedMs: safeElapsedMs),
-            distanceKmText: formatOneDecimal(safeDistanceMeters / metersPerKm),
-            speedKmhText: formatOneDecimal(safeSpeedKmh),
             newHexCount: safeHexCount,
+            distanceTenthsKm: tenths(safeDistanceMeters / metersPerKm),
+            speedTenthsKmh: tenths(safeSpeedKmh),
             maneuverSymbol: maneuverSymbol,
-            maneuverDistanceText: maneuverDistanceText,
-            maneuverInstructionText: formatInstructionRu(phase: phase, symbol: maneuverSymbol)
+            roundedManeuverMeters: roundedMeters(distanceToNextManeuverMeters)
         )
+    }
+
+    private static func roundedMeters(_ value: Double?) -> Int64? {
+        guard let value, value.isFinite, value >= 0 else { return nil }
+        let safe = min(value, 999_999_900)
+        let step: Double = safe >= 1_000 ? 100 : safe >= 100 ? 10 : 5
+        return Int64((safe / step).rounded() * step)
+    }
+
+    fileprivate static func tenths(_ value: Double) -> Int64 {
+        Int64((min(max(value.isFinite ? value : 0, 0), 999_999.9) * 10).rounded())
     }
 
     public static func formatElapsedDuration(elapsedMs: Int64) -> String {
@@ -188,6 +235,7 @@ public enum RideLiveActivityTelemetryFormatter {
             case .turnRight: return "Направо"
             case .sharpRight: return "Резко направо"
             case .uTurn: return "Разворот"
+            case .roundabout: return "Кольцо"
             case .arrive: return "Финиш"
             }
         }
@@ -208,11 +256,7 @@ import ActivityKit
 public struct RideLiveActivityAttributes: ActivityAttributes, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public typealias ContentState = RideLiveActivityState
 
-    public let rideSessionTag: String
-
-    public init(rideSessionTag: String) {
-        self.rideSessionTag = rideSessionTag
-    }
+    public init() {}
 
     public var description: String {
         "RideLiveActivityAttributes(<redacted>)"

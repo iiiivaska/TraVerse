@@ -130,6 +130,11 @@ interface RecordingPort {
     suspend fun finalizeRide(rideId: UuidV7): Track?
 }
 
+interface RecordingSessionStatusPort {
+    // Only an open writer for this ride permits resume after an exceptional finish.
+    suspend fun isSessionOpen(rideId: UuidV7): Boolean
+}
+
 /**
  * Dependency-inverted persistence port implemented by `packages/storage` (ADR-001 §4.2 & ADR-003).
  * Exposes suspending operations with caller-owned cancellation and zero leaked coroutine scopes.

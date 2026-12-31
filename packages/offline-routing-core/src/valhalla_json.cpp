@@ -649,7 +649,8 @@ std::string build_valhalla_route_request_v2_json(
     const std::vector<tv_route_coord_t>& waypoints,
     const tv_route_options_v2_t& opts,
     double cutoff_m,
-    double steps_factor
+    double steps_factor,
+    bool through
 ) {
     const auto cutoff_u = static_cast<unsigned int>(std::max<long>(1L, std::lround(cutoff_m)));
     std::string req_json = "{\"locations\":[";
@@ -666,6 +667,11 @@ std::string build_valhalla_route_request_v2_json(
             waypoints[i].lon,
             cutoff_u);
         req_json += loc_buf;
+        // An intermediate break permits a mid-edge U-turn with no verified junction.
+        if (through && i != 0 && i + 1 < waypoints.size()) {
+            req_json.pop_back();
+            req_json += ",\"type\":\"break_through\"}";
+        }
     }
 
     double use_roads = 0.05;
@@ -822,11 +828,12 @@ std::string build_valhalla_route_request_v3_json(
     const std::vector<tv_route_coord_t>& waypoints,
     const tv_route_options_v3_t& opts,
     double cutoff_m,
-    double steps_factor
+    double steps_factor,
+    bool through
 ) {
     tv_route_options_v2_t v2_no_alts = opts.base;
     v2_no_alts.max_alternates = 0u;
-    std::string req_json = build_valhalla_route_request_v2_json(waypoints, v2_no_alts, cutoff_m, steps_factor);
+    std::string req_json = build_valhalla_route_request_v2_json(waypoints, v2_no_alts, cutoff_m, steps_factor, through);
     const char* lang_tag =
         (opts.language == static_cast<uint32_t>(TV_ROUTE_LANG_EN)) ? "en-US" : "ru-RU";
     if (!req_json.empty() && req_json.back() == '}') {

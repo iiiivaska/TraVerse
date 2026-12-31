@@ -336,6 +336,27 @@ public struct NativeOdinManeuver: Sendable, Equatable, CustomStringConvertible, 
     public var debugDescription: String { "NativeOdinManeuver(<redacted>)" }
 }
 
+public struct NativeCheckedBicycleRoute: Sendable, CustomStringConvertible {
+    public let route: NativeRouteResult
+    public let version: Int32
+    public let verdict: Int32
+    public let reason: Int32
+    public let edgeCount: Int32
+    public let actorRevision: Int
+
+    public init(route: NativeRouteResult, version: Int32 = 0, verdict: Int32 = 0, reason: Int32 = 0, edgeCount: Int32 = 0,
+                actorRevision: Int = -1) {
+        self.route = route
+        self.version = version
+        self.verdict = verdict
+        self.reason = reason
+        self.edgeCount = edgeCount
+        self.actorRevision = actorRevision
+    }
+
+    public var description: String { "NativeCheckedBicycleRoute(<redacted>)" }
+}
+
 public struct NativeRouteResult: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
     public let points: [RedactedGeoPoint]
     public let maneuvers: [NativeOdinManeuver]
@@ -1553,6 +1574,72 @@ internal struct RoutingActorCacheKey: Equatable, Hashable, Sendable {
     }
 }
 
+public enum IndexedRouteState: Sendable, Equatable {
+    case current, busy, changed
+}
+
+// Mirrors AccessFile::matches and archive_current for the lifetime of one locked actor.
+private struct IndexedFileIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let changeSeconds, changeNanos, modifiedSeconds, modifiedNanos: Int64
+
+    init?(_ path: String) {
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        size = info.st_size
+        #if canImport(Darwin)
+        let change = info.st_ctimespec, modified = info.st_mtimespec
+        #else
+        let change = info.st_ctim, modified = info.st_mtim
+        #endif
+        changeSeconds = Int64(change.tv_sec)
+        changeNanos = Int64(change.tv_nsec)
+        modifiedSeconds = Int64(modified.tv_sec)
+        modifiedNanos = Int64(modified.tv_nsec)
+    }
+}
+
+internal final class CachedRoutingActor {
+    let handle: OpaquePointer
+    private let combinedPath: String
+    private var pinned: [IndexedFileIdentity]?
+    private var validated = false
+
+    init(handle: OpaquePointer, combinedPath: String) {
+        self.handle = handle
+        self.combinedPath = combinedPath
+    }
+
+    // Only the indexed solve can replace the native index without reopening the actor.
+    func invalidateIndex() { validated = false }
+
+    func check(key: RoutingActorCacheKey, full: Bool, validate: () -> Bool) -> IndexedRouteState {
+        func identities() -> [IndexedFileIdentity]? {
+            guard let tar = IndexedFileIdentity(key.routingTarPath),
+                  let sidecar = IndexedFileIdentity(key.routingTarPath + ".tvba"),
+                  let assembled = IndexedFileIdentity(combinedPath),
+                  let manifest = IndexedFileIdentity(key.packDirectoryPath + "/manifest.json") else { return nil }
+            return [tar, sidecar, assembled, manifest]
+        }
+        guard !Task.isCancelled else { return .busy }
+        guard let before = identities(), pinned == nil || pinned == before else { return .changed }
+        if Thread.isMainThread {
+            return !full && validated ? .current : .busy
+        }
+        validated = false
+        // A lightweight worker check may renew a full proof, never establish one.
+        guard full || pinned != nil, validate(), identities() == before else { return .changed }
+        guard !Task.isCancelled else { return .busy }
+        pinned = before
+        validated = true
+        return .current
+    }
+}
+
 internal final class RoutingActorCache<Handle>: @unchecked Sendable {
     private let lock = NSLock()
     private var cachedKey: RoutingActorCacheKey?
@@ -1572,17 +1659,47 @@ internal final class RoutingActorCache<Handle>: @unchecked Sendable {
         return (openCount, reuseCount, closeCount)
     }
 
+    func checkCurrentActor(
+        key: RoutingActorCacheKey, revision: Int, waitForActor: Bool, body: (Handle) -> Bool
+    ) -> IndexedRouteState {
+        inspectCurrentActor(key: key, revision: revision, waitForActor: waitForActor) {
+            body($0) ? .current : .changed
+        }
+    }
+
+    func inspectCurrentActor(
+        key: RoutingActorCacheKey, revision: Int, waitForActor: Bool, body: (Handle) -> IndexedRouteState
+    ) -> IndexedRouteState {
+        if waitForActor && !Thread.isMainThread {
+            lock.lock()
+        } else if !lock.try() {
+            return .busy
+        }
+        defer { lock.unlock() }
+        guard openCount == revision, cachedKey == key, let handle = cachedHandle else { return .changed }
+        return body(handle)
+    }
+
     func withActor<T>(
         key: RoutingActorCacheKey,
         open: () throws -> Handle,
         close: @escaping (Handle) -> Void,
         body: (Handle) throws -> T
     ) throws -> T {
+        try withActorRevision(key: key, open: open, close: close) { handle, _ in try body(handle) }
+    }
+
+    func withActorRevision<T>(
+        key: RoutingActorCacheKey,
+        open: () throws -> Handle,
+        close: @escaping (Handle) -> Void,
+        body: (Handle, Int) throws -> T
+    ) throws -> T {
         lock.lock()
         defer { lock.unlock() }
         if cachedKey == key, let existing = cachedHandle {
             reuseCount += 1
-            return try body(existing)
+            return try body(existing, openCount)
         }
         closeLocked()
         let opened = try open()
@@ -1590,7 +1707,7 @@ internal final class RoutingActorCache<Handle>: @unchecked Sendable {
         cachedHandle = opened
         cachedCloser = close
         openCount += 1
-        return try body(opened)
+        return try body(opened, openCount)
     }
 
     func invalidate() {
@@ -1833,7 +1950,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     private let rwLock: UnsafeMutablePointer<pthread_rwlock_t>
     private var handle: UnsafeMutableRawPointer?
     // INVARIANT: Lock ordering is strictly rwLock -> routeActorCache.lock / FogUnionHandleBox.lock -> activeFogBoxesLock; close() destroys handles before dlclose().
-    private let routeActorCache = RoutingActorCache<OpaquePointer>()
+    private let routeActorCache = RoutingActorCache<CachedRoutingActor>()
     private let activeFogBoxesLock = NSLock()
     private var nextFogBoxId: UInt64 = 1
     private var activeFogBoxes: [UInt64: FogUnionHandleBox] = [:]
@@ -2285,16 +2402,16 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                         }
                     }
                     var opened: OpaquePointer?
-                    try withUnsafeBytes(of: &output.combined_tar_path) {
-                        try self.check(Int32(openActor($0.bindMemory(to: CChar.self).baseAddress!, &opened).rawValue))
+                    return try withUnsafeBytes(of: &output.combined_tar_path) {
+                        let path = $0.bindMemory(to: CChar.self).baseAddress!
+                        try self.check(Int32(openActor(path, &opened).rawValue))
+                        guard let opened else { throw NativeCoreBridgeError.unavailable }
+                        return CachedRoutingActor(handle: opened, combinedPath: String(cString: path))
                     }
-                    guard let opened else { throw NativeCoreBridgeError.unavailable }
-                    return opened
                 },
-                close: { actor in
-                    closeActor(actor)
-                },
-                body: { actor in
+                close: { closeActor($0.handle) },
+                body: { session in
+                    let actor = session.handle
                     let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
                     if allowRouteV2Symbol, let rawV2 = dlsym(lib, "tv_route_actor_route_v2") {
                         let routeV2 = unsafeBitCast(rawV2, to: RouteV2.self)
@@ -2387,6 +2504,58 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         preferences: NativeRoutingPreferences,
         language: NativeRouteLanguage = .ru
     ) throws -> NativeRouteResult {
+        try solveBicycleRoute(packDirectory: packDirectory, waypoints: waypoints, preferences: preferences,
+                              language: language, checkAccess: false).route
+    }
+
+    public func validateIndexedRoute(pack: URL, epoch: String, revision: Int, verifyContents: Bool) -> Bool {
+        indexedRouteState(pack: pack, epoch: epoch, revision: revision, verifyContents: verifyContents) == .current
+    }
+
+    public func indexedRouteState(
+        pack: URL, epoch: String, revision: Int, verifyContents: Bool = false, waitForActor: Bool = false
+    ) -> IndexedRouteState {
+        let wait = waitForActor && !Thread.isMainThread
+        let status = wait ? pthread_rwlock_rdlock(rwLock) : pthread_rwlock_tryrdlock(rwLock)
+        guard status == 0 else { return status == EBUSY ? .busy : .changed }
+        defer { pthread_rwlock_unlock(rwLock) }
+        guard let lib = handle,
+              let key = try? RoutingActorCacheKey.make(packDirectory: pack, graphEpochId: epoch) else { return .changed }
+        return routeActorCache.inspectCurrentActor(key: key, revision: revision, waitForActor: wait) { session in
+            session.check(key: key, full: verifyContents) {
+                guard let symbol = dlsym(lib, "tv_route_actor_validate_indexed_v1") else { return false }
+                typealias Check = @convention(c) (OpaquePointer, UnsafePointer<tv_route_pack_input_t>?, UInt32) -> tv_route_status_t
+                let check = unsafeBitCast(symbol, to: Check.self)
+                return key.routingTarPath.withCString { path in
+                    epoch.withCString { value in
+                        var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: value)
+                        return check(session.handle, &source, verifyContents ? 1 : 0).rawValue == 0
+                    }
+                }
+            }
+        }
+    }
+
+    public func checkedBicycleRoute(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage = .ru
+    ) throws -> NativeCheckedBicycleRoute {
+        try Task.checkCancellation()
+        let result = try solveBicycleRoute(packDirectory: packDirectory, waypoints: waypoints, preferences: preferences,
+                                           language: language, checkAccess: true)
+        try Task.checkCancellation()
+        return result
+    }
+
+    private func solveBicycleRoute(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences,
+        language: NativeRouteLanguage,
+        checkAccess: Bool
+    ) throws -> NativeCheckedBicycleRoute {
         struct Metadata: Decodable { let graph_epoch_id: String }
         let metadata = try JSONDecoder().decode(
             Metadata.self,
@@ -2399,7 +2568,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         let destination = packDirectory.appendingPathComponent("routing")
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        let v3Result: NativeRouteResult? = try withLibrary { lib in
+        let v3Result: NativeCheckedBicycleRoute? = try withLibrary { lib in
             guard allowRouteV3Symbol,
                   let rawV3 = dlsym(lib, "tv_route_actor_route_v3"),
                   let rawFreeV3 = dlsym(lib, "tv_route_response_v3_free") else {
@@ -2415,6 +2584,15 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                 OpaquePointer, UnsafePointer<tv_route_request_t>?, UnsafePointer<tv_route_options_v3_t>?,
                 UnsafeMutablePointer<tv_route_response_v3_t>?
             ) -> tv_route_status_t
+            typealias IndexedV1 = @convention(c) (
+                OpaquePointer, UnsafePointer<tv_route_request_t>?, UnsafePointer<tv_route_options_v3_t>?,
+                UnsafePointer<tv_route_pack_input_t>?, UnsafeMutablePointer<tv_route_response_v3_t>?,
+                UnsafeMutablePointer<tv_route_access_v1_t>?
+            ) -> tv_route_status_t
+            typealias CheckedV1 = @convention(c) (
+                OpaquePointer, UnsafePointer<tv_route_request_t>?, UnsafePointer<tv_route_options_v3_t>?,
+                UnsafeMutablePointer<tv_route_response_v3_t>?, UnsafeMutablePointer<tv_route_access_v1_t>?
+            ) -> tv_route_status_t
             typealias FreeV3 = @convention(c) (UnsafeMutablePointer<tv_route_response_v3_t>?) -> Void
 
             let assemble = try symbol(lib, "tv_route_assemble_packs", as: Assemble.self)
@@ -2423,7 +2601,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             let routeV3 = unsafeBitCast(rawV3, to: RouteV3.self)
             let freeV3 = unsafeBitCast(rawFreeV3, to: FreeV3.self)
 
-            return try routeActorCache.withActor(
+            return try routeActorCache.withActorRevision(
                 key: cacheKey,
                 open: {
                     var output = tv_route_assembly_result_t()
@@ -2434,18 +2612,19 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                         }
                     }
                     var opened: OpaquePointer?
-                    try withUnsafeBytes(of: &output.combined_tar_path) {
-                        try self.check(Int32(openActor($0.bindMemory(to: CChar.self).baseAddress!, &opened).rawValue))
+                    return try withUnsafeBytes(of: &output.combined_tar_path) {
+                        let path = $0.bindMemory(to: CChar.self).baseAddress!
+                        try self.check(Int32(openActor(path, &opened).rawValue))
+                        guard let opened else { throw NativeCoreBridgeError.unavailable }
+                        return CachedRoutingActor(handle: opened, combinedPath: String(cString: path))
                     }
-                    guard let opened else { throw NativeCoreBridgeError.unavailable }
-                    return opened
                 },
-                close: { actor in
-                    closeActor(actor)
-                },
-                body: { actor in
+                close: { closeActor($0.handle) },
+                body: { session, actorRevision in
+                    let actor = session.handle
                     let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
                     var outResp = tv_route_response_v3_t()
+                    var evidence = tv_route_access_v1_t()
                     defer { freeV3(&outResp) }
 
                     var optsV3 = tv_route_options_v3_t(
@@ -2471,7 +2650,27 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                             search_cutoff_m: 500,
                             steps_factor: 50
                         )
-                        try self.check(Int32(routeV3(actor, &req, &optsV3, &outResp).rawValue))
+                        if checkAccess { try Task.checkCancellation() }
+                        if checkAccess, let symbol = dlsym(lib, "tv_route_actor_route_indexed_v1") {
+                            session.invalidateIndex()
+                            let solve = unsafeBitCast(symbol, to: IndexedV1.self)
+                            try cacheKey.routingTarPath.withCString { path in
+                                try metadata.graph_epoch_id.withCString { epoch in
+                                    var source = tv_route_pack_input_t(tar_path: path, graph_epoch_id: epoch)
+                                    try self.check(Int32(solve(actor, &req, &optsV3, &source, &outResp, &evidence).rawValue))
+                                }
+                            }
+                        } else if checkAccess, let symbol = dlsym(lib, "tv_route_actor_route_checked_v1") {
+                            let solve = unsafeBitCast(symbol, to: CheckedV1.self)
+                            try self.check(Int32(solve(actor, &req, &optsV3, &outResp, &evidence).rawValue))
+                        } else {
+                            try self.check(Int32(routeV3(actor, &req, &optsV3, &outResp).rawValue))
+                        }
+                        if checkAccess {
+                            try Task.checkCancellation()
+                            guard try RoutingActorCacheKey.make(packDirectory: packDirectory, graphEpochId: metadata.graph_epoch_id) == cacheKey
+                            else { throw NativeCoreBridgeError.unavailable }
+                        }
                     }
 
                     let points: [RedactedGeoPoint]
@@ -2508,11 +2707,12 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
                         }
                     }
 
-                    return NativeRouteResult(
-                        points: points,
-                        maneuvers: maneuvers,
-                        distanceMeters: outResp.base.distance_m,
-                        durationSeconds: outResp.base.duration_s
+                    return NativeCheckedBicycleRoute(
+                        route: NativeRouteResult(points: points, maneuvers: maneuvers,
+                                                 distanceMeters: outResp.base.distance_m, durationSeconds: outResp.base.duration_s),
+                        version: Int32(clamping: evidence.version), verdict: Int32(clamping: evidence.verdict),
+                        reason: Int32(clamping: evidence.reason), edgeCount: Int32(clamping: evidence.edge_count),
+                        actorRevision: actorRevision
                     )
                 }
             )
@@ -2531,7 +2731,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         guard let primary = fallbackCandidates.first else {
             throw NativeCoreBridgeError.unavailable
         }
-        return NativeRouteResult(points: primary, maneuvers: [])
+        return NativeCheckedBicycleRoute(route: NativeRouteResult(points: primary, maneuvers: []))
     }
 
     public func buildGazetteerFromPMTiles(pmtilesPath: String, outputBinPath: String) throws -> NativeGazetteerBuildStats {

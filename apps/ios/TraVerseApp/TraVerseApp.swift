@@ -285,6 +285,7 @@ private final class TraVerseAppController: ObservableObject {
         let locationAdapter = LiveCoreLocationAdapter(
             filter: LiveLocationFixFilter(allowSimulatedLocations: allowSimulatedLocations),
             walRecorder: walRecorder,
+            bikeIdForNewRide: { [weak bridge] in bridge?.selectedBikeIdSnapshot() },
             onAcceptedFix: { [weak bridge] point in
                 bridge?.recordLiveFix(point)
             },
@@ -702,7 +703,7 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.refreshRideHistory()
 
         if let recovered = try? await walRecorder.recoverPendingRides(into: bridge).last {
-            uiStore.applyRecoveredWalRide(recovered)
+            bridge.applyRecoveredRideSummary(recovered, to: uiStore)
             await refreshDatabaseSummary(for: uiStore)
         }
 

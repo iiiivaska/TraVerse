@@ -52,6 +52,8 @@ private struct Issue179StubCore: NativeCoreBridging {
         NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
     }
     func close() {}
+    func openWal(path: String) throws -> UInt64 { 1 }
+    func closeWal(handle: UInt64) throws {}
 }
 
 private struct Issue179StubHk: HealthKitPort { func purgeAllHealthKitData() {} }
@@ -699,9 +701,14 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
     @MainActor
     func testPassiveGpsNeverEnablesBackgroundUpdatesStopsInBackgroundAndResumesAfterRide() throws {
         let manager = Issue179SpyLocationManager(status: .authorizedAlways)
+        let walDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: walDirectory) }
+        let recorder = LiveWalRideRecorder(walDirectoryURL: walDirectory, nativeCore: Issue179StubCore())
+        defer { recorder.closeActiveSession() }
         let adapter = LiveCoreLocationAdapter(
             manager: manager,
-            bundle: Issue179StubBundle(modes: ["location"])
+            bundle: Issue179StubBundle(modes: ["location"]),
+            walRecorder: recorder
         )
         let graph = try makeGraph(locationSession: adapter)
         defer { graph.close() }
@@ -753,7 +760,10 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         XCTAssertEqual(manager.stopCalls, stopsBeforeBg, "Backgrounding during active ride must keep recording alive")
 
         // Finishing the ride stops background session, turns background updates OFF, and resets _isMonitoringForegroundLocation.
-        store.notifyCompletedRideAvailable(rideId: TraVerseUuidV7Generator.generate())
+        let rideId = try XCTUnwrap(recorder.currentRideId)
+        store.finishActiveRide()
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
+        store.notifyCompletedRideAvailable(rideId: rideId)
         XCTAssertFalse(adapter.isUpdatingLocation)
         XCTAssertFalse(adapter.isBackgroundLocationEnabled)
         XCTAssertFalse(adapter.isMonitoringForegroundLocation, "stopBackgroundSession must reset foreground monitoring flag")

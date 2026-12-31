@@ -10,20 +10,26 @@ import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.di.TraVerseNativeBridges
 import com.traverse.app.di.TraVerseStorageHandle
 import com.traverse.app.di.TraVerseStoragePaths
+import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.storage.JvmStorageFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.math.cos
 import kotlin.random.Random
@@ -595,6 +601,184 @@ class AndroidLiveGpsWalCrashRecoveryTest {
             assertEquals(2, stopCalls)
             assertEquals(RideRecordingPhase.PAUSED, graph.activeRideHudViewModel.uiState.value.phase)
             assertEquals(2, graph.activeRideHudViewModel.uiState.value.gapRecoveryCount)
+        } finally {
+            graph.close()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedInsertRestoresSelectedBikeAcrossGraphRestart() = verifyBikeRecovery(legacy = false)
+
+    @Test
+    fun legacyWalDoesNotGuessThePrimaryBike() = verifyBikeRecovery(legacy = true)
+
+    @Test
+    fun gpsWarningReturnAfterFailedInsertCanOnlyRetrySaving() = verifyBikeRecovery(legacy = false, retry = true)
+
+    @Test
+    fun recoveryExceptionAfterNativeCloseKeepsOriginalTrackForSaveRetry() {
+        var closes = 0
+        var recoveries = 0
+        verifyBikeRecovery(legacy = false, retry = true) { native ->
+            object : NativeRecordingBridge by native {
+                override fun closeWal(walHandle: Long): TvRecStatus =
+                    native.closeWal(walHandle).also {
+                        assertEquals(TvRecStatus.OK, it)
+                        closes++
+                    }
+
+                override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery {
+                    assertEquals(1, closes)
+                    if (++recoveries == 1) throw IOException("After close")
+                    return native.recoverWal(path, gapBreakMs)
+                }
+            }
+        }
+        assertEquals(1, closes)
+        assertEquals(2, recoveries)
+    }
+
+    private fun verifyBikeRecovery(
+        legacy: Boolean,
+        retry: Boolean = false,
+        decorate: (NativeRecordingBridge) -> NativeRecordingBridge = { it },
+    ) = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-bike-recovery").toFile()
+        val jni = JvmJniNativeBridge.loadFromAbsolutePath(
+            checkNotNull(System.getProperty("traverse.jni.lib.path")),
+        )
+        val recording = decorate(jni.recording)
+        val clock = Clock { 1_770_000_000_000L }
+        val idGen = UuidV7Generator(clock, Random(133))
+        val riderId = idGen.next()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val paths = storagePaths(tempRoot)
+
+        fun openGraph(): TraVerseAppGraph {
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            return TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(recording, jni.routing, jni.fogPrep),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+        }
+
+        fun execute(sql: String) {
+            java.sql.DriverManager.getConnection("jdbc:sqlite:${paths.mainDbFile.absolutePath}").use { db ->
+                db.createStatement().use { it.execute(sql) }
+            }
+        }
+
+        var graph = openGraph()
+        try {
+            val primary = idGen.next()
+            val selected = idGen.next()
+            graph.storage.saveBike(Bike(primary, "Primary", isPrimary = true, cumulativeDistanceMeters = 0.0, createdAtMs = clock.nowEpochMs()))
+            graph.storage.saveBike(Bike(selected, "Selected", isPrimary = false, cumulativeDistanceMeters = 0.0, createdAtMs = clock.nowEpochMs()))
+            val points = List(4) { i ->
+                TrackPoint(47.0, 8.0 + i * 0.00012, timestampMs = clock.nowEpochMs() + 2_000L * i, speedMps = 4.5, horizontalAccuracyMeters = 4.0)
+            }
+            val id = if (legacy) {
+                val legacyId = idGen.next()
+                assertTrue(graph.recordingAdapter.startRide(legacyId))
+                points.forEach { assertTrue(graph.recordingAdapter.appendFix(legacyId, it)) }
+                legacyId
+            } else {
+                val hud = graph.activeRideHudViewModel
+                execute("CREATE TRIGGER reject_insert BEFORE INSERT ON rides BEGIN SELECT RAISE(ABORT, 'test'); END")
+                hud.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, bikeId = selected))
+                advanceUntilIdle()
+                if (retry) {
+                    hud.onIntent(ActiveRideHudIntent.PauseRide)
+                    assertTrue(TraVerseUiProjector.projectRideHud(hud.uiState.value).canResumeRide)
+                    hud.onIntent(ActiveRideHudIntent.ResumeRide)
+                    assertEquals(RideRecordingPhase.RECORDING, hud.uiState.value.phase)
+                    assertTrue(hud.uiState.value.gpsListeningRequired)
+                }
+                points.forEach { hud.onIntent(ActiveRideHudIntent.RecordFix(it)) }
+                if (retry) {
+                    advanceUntilIdle()
+                    assertTrue(TraVerseUiProjector.projectRideHud(hud.uiState.value, gpsSignalLostDurationMs = 6_000L).isGpsWeakOrLost)
+                }
+                hud.onIntent(ActiveRideHudIntent.FinishRide)
+                advanceUntilIdle()
+                assertEquals(RideRecordingPhase.PAUSED, hud.uiState.value.phase)
+                assertTrue(graph.storage.getMainRidesOnly().isEmpty())
+                if (retry) {
+                    val paused = hud.uiState.value
+                    assertTrue(paused.isSavePending)
+                    assertFalse(paused.gpsListeningRequired)
+                    hud.onIntent(ActiveRideHudIntent.ResumeRide)
+                    hud.onIntent(ActiveRideHudIntent.RecordFix(points.last().copy(timestampMs = clock.nowEpochMs() + 8_000L)))
+                    advanceUntilIdle()
+                    assertEquals(paused, hud.uiState.value)
+                    hud.onIntent(ActiveRideHudIntent.FinishRide)
+                    advanceUntilIdle()
+                    assertTrue(hud.uiState.value.isSavePending)
+                    assertTrue(graph.storage.getMainRidesOnly().isEmpty())
+                }
+                execute("DROP TRIGGER reject_insert")
+                assertNotNull(hud.uiState.value.activeRideId)
+            }
+            val wal = AndroidWalCrashRecovery.walFileFor(paths.walDirectory, id)
+            assertTrue(wal.isFile)
+            val restored = if (retry) {
+                val hud = graph.activeRideHudViewModel
+                val paused = hud.uiState.value
+                val display = TraVerseUiProjector.projectRideHud(paused, gpsSignalLostDurationMs = 6_000L)
+                assertTrue(display.isPaused && display.isSavePending && display.canFinishRide)
+                assertFalse(display.canResumeRide || display.isGpsWeakOrLost)
+                assertNotNull(display.errorMessage)
+                val original = wal.readBytes()
+                hud.onIntent(ActiveRideHudIntent.ResumeRide)
+                points.forEach { hud.onIntent(ActiveRideHudIntent.RecordFix(it.copy(timestampMs = it.timestampMs + 10_000L))) }
+                advanceUntilIdle()
+                assertEquals(paused, hud.uiState.value)
+                assertFalse(hud.uiState.value.gpsListeningRequired)
+                assertTrue(original.contentEquals(wal.readBytes()))
+                val effects = mutableListOf<ActiveRideHudEffect>()
+                val collector = launch { graph.activeRideHudEffects.collect { effects.add(it) } }
+                advanceUntilIdle()
+                assertEquals(listOf<ActiveRideHudEffect>(ActiveRideHudEffect.RideStarted(id)), effects)
+                hud.onIntent(ActiveRideHudIntent.FinishRide)
+                hud.onIntent(ActiveRideHudIntent.FinishRide)
+                advanceUntilIdle()
+                collector.cancelAndJoin()
+                assertEquals(RideRecordingPhase.SUMMARY, hud.uiState.value.phase)
+                val ride = assertNotNull(hud.uiState.value.completedRide)
+                assertEquals(listOf(ActiveRideHudEffect.RideStarted(id), ActiveRideHudEffect.RideFinalized(ride)), effects)
+                ride
+            } else {
+                graph.close()
+                graph = openGraph()
+                AndroidWalCrashRecovery.recoverPendingRides(graph).single()
+            }
+            assertEquals(id, restored.id)
+            assertEquals(if (legacy) null else selected, restored.bikeId)
+            val stored = assertNotNull(graph.storage.getRideById(id))
+            assertEquals(restored.bikeId, stored.bikeId)
+            assertEquals(points.map { it.timestampMs }, stored.track?.allPoints?.map { it.timestampMs })
+            assertEquals(points.map { it.timestampMs }, restored.track?.allPoints?.map { it.timestampMs })
+            assertTrue(restored.distanceMeters > 0.0)
+            assertEquals(0.0, assertNotNull(graph.storage.getBikeById(primary)).cumulativeDistanceMeters)
+            val mileage = if (legacy) 0.0 else restored.distanceMeters
+            assertEquals(mileage, assertNotNull(graph.storage.getBikeById(selected)).cumulativeDistanceMeters, 0.001)
+            assertTrue(paths.walDirectory.listFiles().orEmpty().isEmpty())
+            graph.close()
+            graph = openGraph()
+            assertTrue(AndroidWalCrashRecovery.recoverPendingRides(graph).isEmpty())
+            assertEquals(id, graph.storage.getMainRidesOnly().single().id)
+            assertEquals(mileage, assertNotNull(graph.storage.getBikeById(selected)).cumulativeDistanceMeters, 0.001)
         } finally {
             graph.close()
             tempRoot.deleteRecursively()

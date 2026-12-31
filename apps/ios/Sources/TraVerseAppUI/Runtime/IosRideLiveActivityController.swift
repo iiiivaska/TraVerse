@@ -13,7 +13,6 @@ public protocol RideLiveActivityClientPort: Sendable {
     var areActivitiesEnabled: Bool { get }
     func activeActivityIds() -> [String]
     func startActivity(
-        rideSessionTag: String,
         initialState: RideLiveActivityState,
         staleDate: Date
     ) throws -> String
@@ -37,7 +36,6 @@ public struct NoOpRideLiveActivityClient: RideLiveActivityClientPort {
     public func activeActivityIds() -> [String] { [] }
 
     public func startActivity(
-        rideSessionTag: String,
         initialState: RideLiveActivityState,
         staleDate: Date
     ) throws -> String {
@@ -70,11 +68,10 @@ public struct SystemRideLiveActivityClient: RideLiveActivityClientPort {
     }
 
     public func startActivity(
-        rideSessionTag: String,
         initialState: RideLiveActivityState,
         staleDate: Date
     ) throws -> String {
-        let attributes = RideLiveActivityAttributes(rideSessionTag: rideSessionTag)
+        let attributes = RideLiveActivityAttributes()
         let content = ActivityContent(state: initialState, staleDate: staleDate)
         // INVARIANT: pushType: nil uses local XPC only — zero aps-environment / App Groups entitlements for local USB DevPro signing.
         let activity = try Activity<RideLiveActivityAttributes>.request(
@@ -105,7 +102,7 @@ public struct SystemRideLiveActivityClient: RideLiveActivityClientPort {
         guard let activity = Activity<RideLiveActivityAttributes>.activities.first(where: { $0.id == id }) else {
             return
         }
-        let resolvedState = finalState ?? activity.content.state
+        let resolvedState = (finalState ?? activity.content.state).withoutGuidance()
         let content = ActivityContent(state: resolvedState, staleDate: nil)
         let policy: ActivityUIDismissalPolicy
         switch dismissal {
@@ -122,7 +119,6 @@ public struct SystemRideLiveActivityClient: RideLiveActivityClientPort {
     public func activeActivityIds() -> [String] { [] }
 
     public func startActivity(
-        rideSessionTag: String,
         initialState: RideLiveActivityState,
         staleDate: Date
     ) throws -> String {
@@ -143,11 +139,21 @@ public struct SystemRideLiveActivityClient: RideLiveActivityClientPort {
     #endif
 }
 
+struct VerifiedRideActivityGuidance: Equatable {
+    let generation: Int64
+    let policy: Int64
+    let symbol: RideLiveActivityManeuverSymbol
+    let meters: Double
+
+    func hasSameAuthority(as other: Self?) -> Bool {
+        generation == other?.generation && policy == other?.policy
+    }
+}
+
 @MainActor
 public final class IosRideLiveActivityController {
     nonisolated public static let defaultStaleIntervalSeconds: TimeInterval = 60.0
     nonisolated public static let defaultSummaryDismissalSeconds: TimeInterval = 4.0
-    private static let sharpTurnThresholdDeg: Double = 115.0
 
     private let client: any RideLiveActivityClientPort
     private let clockEpochMs: @Sendable () -> Int64
@@ -159,6 +165,12 @@ public final class IosRideLiveActivityController {
     private var lastPushedDistanceMeters: Double = 0.0
     private var lastPushEpochMs: Int64?
     private var lastOperationTask: Task<Void, Never>?
+    private var sequence: UInt64 = 0
+    private var session: UInt64?
+    private var lastGuidance: VerifiedRideActivityGuidance?
+    private var guidanceFence: UInt64 = 0
+    var canDeliverGuidance: @MainActor () -> Bool = { true }
+    private var startDenied = false
 
     public init(
         client: any RideLiveActivityClientPort = SystemRideLiveActivityClient(),
@@ -179,10 +191,8 @@ public final class IosRideLiveActivityController {
     public func reconcileOnLaunch(isRideActive: Bool) {
         let existingIds = client.activeActivityIds()
         if !isRideActive {
-            activeActivityId = nil
-            lastPushedState = nil
-            lastPushEpochMs = nil
-            lastPushedDistanceMeters = 0.0
+            session = nil
+            resetProjection()
             guard !existingIds.isEmpty else { return }
             let client = self.client
             enqueueOperation {
@@ -195,76 +205,94 @@ public final class IosRideLiveActivityController {
         }
     }
 
-    public func startOrUpdate(
+    func begin() -> UInt64 {
+        if session != nil { end() }
+        sequence &+= 1
+        session = sequence
+        startDenied = false
+        return sequence
+    }
+
+    func startOrUpdate(
+        session: UInt64,
         phase: RideLiveActivityPhase,
         elapsedActiveMs: Int64,
         distanceMeters: Double,
         speedKmh: Double,
         newHexCount: Int,
-        nextManeuver: RouteManeuver? = nil,
-        distanceToNextManeuverMeters: Double? = nil,
-        bikeProfileTag: String = "ВЕЛОСИПЕД"
+        guidance: VerifiedRideActivityGuidance? = nil
     ) {
-        let nowMs = max(0, clockEpochMs())
-        let nowDate = Date(timeIntervalSince1970: Double(nowMs) / 1_000.0)
-        let staleDate = nowDate.addingTimeInterval(staleIntervalSeconds)
-        let safeDistanceMeters = (distanceMeters.isFinite && distanceMeters >= 0.0) ? distanceMeters : 0.0
-        let maneuverSymbol = Self.mapManeuverSymbol(nextManeuver)
+        guard self.session == session else { return }
+        guard client.areActivitiesEnabled else {
+            if let id = activeActivityId {
+                resetProjection()
+                let client = self.client
+                enqueueOperation {
+                    await client.endActivity(id: id, finalState: nil, dismissal: .immediate)
+                }
+            }
+            return
+        }
+        let verified = phase == .recording ? guidance : nil
+        let revoked = lastGuidance.map { !$0.hasSameAuthority(as: verified) } ?? false
+        if revoked { guidanceFence &+= 1 }
+        lastGuidance = verified
 
+        let nowMs = max(0, clockEpochMs())
+        let staleDate = Date(timeIntervalSince1970: Double(nowMs) / 1_000.0).addingTimeInterval(staleIntervalSeconds)
+        let safeDistanceMeters = (distanceMeters.isFinite && distanceMeters >= 0.0) ? distanceMeters : 0.0
         let nextState = RideLiveActivityTelemetryFormatter.makeState(
-            phase: phase,
-            elapsedActiveMs: elapsedActiveMs,
-            nowEpochMs: nowMs,
-            distanceMeters: safeDistanceMeters,
-            speedKmh: speedKmh,
-            newHexCount: newHexCount,
-            maneuverSymbol: maneuverSymbol,
-            distanceToNextManeuverMeters: distanceToNextManeuverMeters
+            phase: phase, elapsedActiveMs: elapsedActiveMs, nowEpochMs: nowMs, distanceMeters: safeDistanceMeters,
+            speedKmh: speedKmh, newHexCount: newHexCount,
+            maneuverSymbol: verified?.symbol ?? .freeRide, distanceToNextManeuverMeters: verified?.meters
         )
 
-        if activeActivityId == nil {
-            guard client.areActivitiesEnabled else { return }
-            let sanitizedTag = bikeProfileTag
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .uppercased()
-            let sessionTag = sanitizedTag.isEmpty ? "ОФЛАЙН" : "\(sanitizedTag) · ОФЛАЙН"
+        guard let id = activeActivityId else {
+            guard !startDenied else { return }
             do {
-                let startedId = try client.startActivity(
-                    rideSessionTag: sessionTag,
-                    initialState: nextState,
-                    staleDate: staleDate
-                )
+                let startedId = try client.startActivity(initialState: nextState, staleDate: staleDate)
                 guard !startedId.isEmpty else { return }
                 activeActivityId = startedId
                 lastPushedState = nextState
                 lastPushedDistanceMeters = safeDistanceMeters
                 lastPushEpochMs = nowMs
             } catch {
-                return
+                startDenied = true
             }
             return
         }
 
-        guard let currentId = activeActivityId else { return }
-        let elapsedSinceLastPushMs = nowMs - (lastPushEpochMs ?? 0)
-        guard RideLiveActivityUpdatePolicy.shouldPushUpdate(
-            previous: lastPushedState,
-            next: nextState,
-            previousDistanceMeters: lastPushedDistanceMeters,
-            nextDistanceMeters: safeDistanceMeters,
-            elapsedSinceLastPushMs: elapsedSinceLastPushMs
-        ) else {
-            return
-        }
+        guard revoked || RideLiveActivityUpdatePolicy.shouldPushUpdate(
+            previous: lastPushedState, next: nextState, previousDistanceMeters: lastPushedDistanceMeters,
+            nextDistanceMeters: safeDistanceMeters, elapsedSinceLastPushMs: nowMs - (lastPushEpochMs ?? 0)
+        ) else { return }
 
         lastPushedState = nextState
         lastPushedDistanceMeters = safeDistanceMeters
         lastPushEpochMs = nowMs
-
-        let client = self.client
-        enqueueOperation {
-            await client.updateActivity(id: currentId, state: nextState, staleDate: staleDate)
+        if revoked && verified != nil {
+            enqueueUpdate(id: id, session: session, state: nextState.withoutGuidance(), staleDate: staleDate)
         }
+        enqueueUpdate(id: id, session: session, state: nextState, staleDate: staleDate)
+    }
+
+    private func enqueueUpdate(id: String, session: UInt64, state: RideLiveActivityState, staleDate: Date) {
+        let fence = guidanceFence
+        enqueueOperation { [weak self] in
+            guard let self, self.session == session, self.activeActivityId == id,
+                  state.maneuverSymbol == .freeRide || self.guidanceFence == fence else { return }
+            let safe = state.maneuverSymbol == .freeRide || self.canDeliverGuidance()
+            await self.client.updateActivity(id: id, state: safe ? state : state.withoutGuidance(), staleDate: staleDate)
+        }
+    }
+
+    private func resetProjection() {
+        activeActivityId = nil
+        lastPushedState = nil
+        lastPushEpochMs = nil
+        lastPushedDistanceMeters = 0
+        lastGuidance = nil
+        guidanceFence &+= 1
     }
 
     public func end(
@@ -278,10 +306,8 @@ public final class IosRideLiveActivityController {
             targetIds = client.activeActivityIds()
         }
 
-        activeActivityId = nil
-        lastPushedState = nil
-        lastPushEpochMs = nil
-        lastPushedDistanceMeters = 0.0
+        session = nil
+        resetProjection()
 
         guard !targetIds.isEmpty else { return }
         let dismissal: RideLiveActivityDismissalMode = showSummaryFlash
@@ -290,7 +316,7 @@ public final class IosRideLiveActivityController {
         let client = self.client
         enqueueOperation {
             for id in targetIds {
-                await client.endActivity(id: id, finalState: finalState, dismissal: dismissal)
+                await client.endActivity(id: id, finalState: finalState?.withoutGuidance(), dismissal: dismissal)
             }
         }
     }
@@ -299,26 +325,7 @@ public final class IosRideLiveActivityController {
         await lastOperationTask?.value
     }
 
-    public static func mapManeuverSymbol(_ maneuver: RouteManeuver?) -> RideLiveActivityManeuverSymbol {
-        guard let maneuver else { return .freeRide }
-        let absAngle = maneuver.turnAngleDeg.isFinite ? abs(maneuver.turnAngleDeg) : 0.0
-        switch maneuver.type {
-        case .keepLeft:
-            return .slightLeft
-        case .keepRight:
-            return .slightRight
-        case .turnLeft:
-            return absAngle >= sharpTurnThresholdDeg ? .sharpLeft : .turnLeft
-        case .turnRight:
-            return absAngle >= sharpTurnThresholdDeg ? .sharpRight : .turnRight
-        case .uTurn:
-            return .uTurn
-        case .arriveGoal:
-            return .arrive
-        }
-    }
-
-    private func enqueueOperation(_ operation: @escaping @Sendable () async -> Void) {
+    private func enqueueOperation(_ operation: @escaping @MainActor () async -> Void) {
         let previous = lastOperationTask
         lastOperationTask = Task {
             await previous?.value

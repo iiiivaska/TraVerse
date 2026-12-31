@@ -60,7 +60,7 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
 
 public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, RecoveredWalRidePersisting, @unchecked Sendable {
     private enum PostRideOverrideTarget: Sendable {
-        case recordedRide(RecoveredWalRide, title: String?, questId: String?)
+        case recordedRide(RecoveredWalRide, title: String?, questId: String?, bikeId: String?)
         case importedActivity(ImportedActivity, rideId: String, startedAtMs: Int64, endedAtMs: Int64)
     }
 
@@ -90,6 +90,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var activeElevationGainMeters: Double = 0
     private var lastValidAltitudeMeters: Double?
     private var isRideSessionActive = false
+    private var phoneOwnsGuidance = false
     private var navigationSessionGeneration: UInt64 = 0
     private var activeAutoRerouteTask: Task<Void, Never>?
     private var activeCells = Set<UInt64>()
@@ -97,8 +98,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var liveSessionTrackPoints: [RedactedGeoPoint] = []
     private var lastPublishedLiveCellCount: Int = 0
     private var rideBaselineCells = Set<UInt64>()
-    private var unlockedCells = Set<UInt64>()
-    private var persistedPrivacyZones: [PersistedPrivacyZone] = []
+    private var atlasRouteRevision: Int64 = 0
+    private var unlockedCells = Set<UInt64>() {
+        didSet { if oldValue != unlockedCells { atlasRouteRevision &+= 1 } }
+    }
+    private var persistedPrivacyZones: [PersistedPrivacyZone] = [] {
+        didSet { if oldValue != persistedPrivacyZones { atlasRouteRevision &+= 1 } }
+    }
     private var cachedBikes: [PersistedBikeWithMileage] = []
     private var garageRevision: UInt64 = 0
     private var activeOverrideTarget: PostRideOverrideTarget?
@@ -191,11 +197,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 cachedGazetteerEngine = nil
             }
             installedPackDirectory = directory
+            atlasRouteRevision &+= 1
             return changed
         }
         if packChanged {
             // INVARIANT: Evict cached 16 MiB Valhalla actor immediately on pack switch so RAM never holds >1 actor.
             nativeCore.evictCachedRouteActor()
+            let storeRef = lock.withLock { store }
+            Task { @MainActor in storeRef?.revokePhoneGuidance() }
         }
     }
 
@@ -746,7 +755,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
-    internal func selectedBikeIdSnapshot() -> String? {
+    public func selectedBikeIdSnapshot() -> String? {
         lock.withLock { selectedBikeId }
     }
 
@@ -1055,6 +1064,36 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     @MainActor
     public func attach(store: TraVerseUiStore) {
         lock.withLock { self.store = store }
+        store.onPhoneGuidanceOwnershipChanged = { [weak self] owns in
+            guard let self else { return }
+            self.lock.withLock {
+                self.phoneOwnsGuidance = owns
+                self.invalidateActiveAutoRerouteLocked()
+            }
+        }
+        store.onPreviewAtlasRoute = { [weak self] input in
+            guard let self else { return .unavailable("Планировщик закрыт.") }
+            let (pack, revision) = self.lock.withLock { (self.installedPackDirectory, self.atlasRouteRevision) }
+            guard let policy = try? self.persistence.activePrivacyZonesSync() else {
+                return .unavailable("Настройки приватности недоступны.")
+            }
+            return AtlasOfflineRouteBridge.plan(
+                input, pack: pack, core: nativeCore, routingLock: routingLock, dem: elevationProvider,
+                provider: demProvider, revision: revision,
+                permitted: {
+                    guard try self.persistence.activePrivacyZonesSync() == policy else { throw NativeCoreBridgeError.unavailable }
+                    return try self.persistence.shareableUnlockedCellIDsSync()
+                },
+                current: { self.lock.withLock { self.atlasRouteRevision == revision && !self.isRideSessionActive } },
+                rideCurrent: { [weak self] in
+                    guard let self else { return false }
+                    return self.lock.withLock {
+                        self.installedPackDirectory == pack && self.persistedPrivacyZones == policy
+                    }
+                }
+            )
+        }
+        store.onClearAtlasRoute = { [weak self] in self?.clearPlannedRoute() }
         if store.onLoadSmartGarageHealthKitInputs == nil {
             store.onLoadSmartGarageHealthKitInputs = { [weak self] bikeId in
                 self?.loadSmartGarageHealthKitInputs(forBikeId: bikeId) ?? ([], [])
@@ -1131,8 +1170,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         try persistence.hasPersistedRideSync(rideId: rideId)
     }
 
+    private enum RecoveryError: Error { case recordedBikeUnavailable }
+
     public func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
         try persistRecoveredRideSync(ride, title: nil, questId: nil)
+    }
+
+    @MainActor
+    public func applyRecoveredRideSummary(_ recovered: RecoveredWalRide, to store: TraVerseUiStore) {
+        let savedRide = try? rideDetail(rideId: recovered.rideId)
+        let recordedBikeId = savedRide == nil ? recovered.bikeId : savedRide?.bikeId
+        store.applyRecoveredWalRide(recovered, recordedBikeId: recordedBikeId)
     }
 
     @discardableResult
@@ -1151,10 +1199,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         } else {
             effectiveClassification = nil
         }
+        let resolvedBikeId = activeBikeIdForRide(preferredBikeId: ride.bikeId ?? bikeId)
+        if let recorded = ride.bikeId, resolvedBikeId != recorded {
+            throw RecoveryError.recordedBikeUnavailable
+        }
         let record = AtlasMainRideRecord(
             rideId: ride.rideId,
             riderId: riderID,
-            bikeId: activeBikeIdForRide(preferredBikeId: bikeId),
+            bikeId: resolvedBikeId,
             questId: questId,
             title: title,
             startedAtMs: ride.startedAtMs,
@@ -1175,7 +1227,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let (storeRef, writeBackPort) = lock.withLock { () -> (TraVerseUiStore?, (any TraVerseHealthKitWriteBackPort)?) in
             unlockedCells.formUnion(record.unlockedHexIds)
             cachedBikes = refreshedBikes
-            activeOverrideTarget = .recordedRide(ride, title: title, questId: questId)
+            activeOverrideTarget = .recordedRide(ride, title: title, questId: questId, bikeId: record.bikeId)
             return (store, healthKitWriteBackPort)
         }
         if let writeBackPort {
@@ -1285,6 +1337,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func recordLiveFix(_ point: NativeTrackPoint) {
         let shouldIgnore = lock.withLock { isPaused }
         guard !shouldIgnore else { return }
+        let guidanceRideId = walRecorder.currentRideId
+        let guidanceSampleMs = IosPhoneGuidanceOwner.sampleTime(
+            timestampMs: point.timestampMs,
+            receivedWallMs: Int64(Date().timeIntervalSince1970 * 1_000),
+            receivedUptimeMs: Int64(ProcessInfo.processInfo.systemUptime * 1_000)
+        )
 
         let cell = try? nativeCore.latLngToCell(lat: point.lat, lon: point.lon, resolution: 10)
         let cellCenter: (lat: Double, lon: Double)? = cell.flatMap { try? nativeCore.cellToLatLng($0) }
@@ -1385,7 +1443,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
             // 2. Pocket-safe Off-Route Auto-Reroute evaluation directly in 1 Hz callback.
             var rerouteRequest: (waypoints: [RedactedGeoPoint], optimization: TraVerseRouteOptimization, packDir: URL)?
-            if !autoPaused,
+            if !autoPaused, !phoneOwnsGuidance,
                currentPlannedRouteCoords.count >= 2,
                let packDir = installedPackDirectory,
                let progress = RouteManeuverExtractor.computeProgress(
@@ -1444,8 +1502,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 isAutoPaused: dispatch.isAutoPaused,
                 elevationGainMeters: dispatch.elevationGainMeters,
                 liveSessionCells: dispatch.liveSessionCells,
-                liveTrackPoints: dispatch.liveTrack
+                liveTrackPoints: dispatch.liveTrack,
+                sourceRideId: guidanceRideId
             )
+            if let guidanceRideId, let guidanceSampleMs {
+                storeRef.acceptPhoneGuidanceFix(
+                    rideId: guidanceRideId, point: currentLocation, sampleMs: guidanceSampleMs,
+                    accuracy: accuracyM ?? .nan, speed: speedMps ?? .nan
+                )
+            }
         }
     }
 
@@ -1682,7 +1747,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
                 storeRef?.notifyRideFinalizationFailed(
-                    message: "Не удалось прочитать WAL-файл заезда — данные сохранены на диске для восстановления."
+                    message: "Не удалось прочитать WAL-файл заезда — данные сохранены на диске для восстановления.",
+                    rideId: activeRideId
                 )
             }
             return nil
@@ -1693,17 +1759,19 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             if let activeRideId {
                 walRecorder.removeWalFile(rideId: activeRideId)
             }
-            Task { @MainActor in storeRef?.notifyRideDiscardedEmpty() }
+            Task { @MainActor in storeRef?.notifyRideDiscardedEmpty(rideId: activeRideId) }
             return nil
         }
 
+        let savedRide: AtlasMainRideRecord
         do {
-            _ = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId, bikeId: rideBikeId)
+            savedRide = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId, bikeId: rideBikeId)
         } catch {
             pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
                 storeRef?.notifyRideFinalizationFailed(
-                    message: "Не удалось сохранить заезд в main.sqlite — WAL сохранён на диске для восстановления."
+                    message: "Не удалось сохранить заезд в main.sqlite — WAL сохранён на диске для восстановления.",
+                    rideId: activeRideId
                 )
             }
             return nil
@@ -1722,6 +1790,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             )
             storeRef?.applyRecoveredWalRide(
                 recovered,
+                recordedBikeId: savedRide.bikeId,
                 sessionNewHexCount: sessionNewHexCount,
                 activeDurationMs: sessionActiveElapsedMs > 0 ? sessionActiveElapsedMs : nil
             )
@@ -1840,7 +1909,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         guard let target else { return }
 
         switch target {
-        case let .recordedRide(finalized, title, questId):
+        case let .recordedRide(finalized, title, questId, bikeId):
             guard finalized.integrityFlag == .trimmedMotorized else { return }
             do {
                 let classification = try nativeCore.classifyTrack(finalized.fixes, elevationProvider: elevationProvider)
@@ -1857,6 +1926,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 )
                 let updated = RecoveredWalRide(
                     rideId: finalized.rideId,
+                    bikeId: bikeId,
                     fixes: finalized.fixes,
                     unlockedCells: restoredCells,
                     startH3Res8: finalized.startH3Res8,
@@ -1871,7 +1941,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     classification: classification
                 )
                 // INVARIANT: Commit override to main.sqlite BEFORE mutating unlockedCells or disabling retry UI.
-                _ = try persistRecoveredRideSync(updated, title: title, questId: questId)
+                let savedRide = try persistRecoveredRideSync(updated, title: title, questId: questId)
                 let (sessionNewCount, capturedElapsedMs) = lock.withLock { () -> (Int, Int64?) in
                     _lastDescentOverrideError = nil
                     let newCount = Set(updated.unlockedCells).subtracting(rideBaselineCells).count
@@ -1881,6 +1951,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 Task { @MainActor in
                     storeRef?.applyRecoveredWalRide(
                         updated,
+                        recordedBikeId: savedRide.bikeId,
                         sessionNewHexCount: sessionNewCount,
                         activeDurationMs: capturedElapsedMs
                     )

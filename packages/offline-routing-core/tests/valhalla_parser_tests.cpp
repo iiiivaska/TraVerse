@@ -1,4 +1,8 @@
 #include "route_internal.hpp"
+#include "bicycle_index.hpp"
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
 
 #include <cmath>
 #include <cstdio>
@@ -463,6 +467,12 @@ void test_build_valhalla_route_request_v3_directions_options() {
     REQUIRE(q_ru.find("\"directions_options\":{\"units\":\"kilometers\",\"language\":\"ru-RU\"}") !=
             std::string::npos);
     REQUIRE(q_ru.find("\"alternates\"") == std::string::npos);
+    const std::vector<tv_route_coord_t> loop = {wps[0], wps[1], wps[0]};
+    REQUIRE(build_valhalla_route_request_v3_json(loop, opts, 500, 50).find("break_through") == std::string::npos);
+    const auto indexed = build_valhalla_route_request_v3_json(loop, opts, 500, 50, true);
+    const auto via = indexed.find("break_through");
+    REQUIRE(via != std::string::npos && indexed.find("break_through", via + 1) == std::string::npos);
+    REQUIRE(build_valhalla_route_request_v3_json(wps, opts, 500, 50, true) == q_ru);
     REQUIRE(parse_valhalla_trace_json(q_ru, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
 
     opts.language = static_cast<uint32_t>(TV_ROUTE_LANG_EN);
@@ -633,10 +643,94 @@ void test_odin_maneuver_type_range_0_to_43_and_out_of_range_to_none() {
     tv_route_response_v3_free(&resp);
 }
 
+void test_local_bicycle_index_binding() {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("access-fixture-" + std::to_string(::getpid()));
+    REQUIRE(fs::create_directory(dir));
+    const auto path = (dir / "routing.tar").string();
+    auto sha = [](const std::string& data) {
+        Sha256 hash;
+        hash.update(data);
+        return hash.finalize();
+    };
+    auto write = [&](const std::string& bytes) {
+        std::ofstream(path + ".tvba", std::ios::binary) << bytes;
+        return "tvba1-" + Sha256::to_hex(sha(bytes));
+    };
+    std::ofstream(path) << "archive";
+    const auto graph = sha("tiles");
+    std::string bytes(160 + 32 + 48, 0);
+    bytes.replace(0, 8, "TVBA0001");
+    auto* buf = reinterpret_cast<uint8_t*>(bytes.data());
+    encode_le_u32(30903, buf + 8);
+    encode_le_u32(1, buf + 12);
+    encode_le_u32(1, buf + 16);
+    encode_le_u32(2, buf + 20);
+    encode_le_u32(30, buf + 28);
+    const auto lua = "78e9a0ba023c6e1a036ee587fce0a5958f1cff929995b5346582c3e85283f437";
+    for (size_t i = 0; i < 32; ++i) {
+        buf[32+i] = static_cast<uint8_t>(std::stoul(std::string(lua + 2*i, 2), nullptr, 16));
+    }
+    std::memcpy(buf + 64, sha("source").data(), 32);
+    std::memcpy(buf + 96, sha("archive").data(), 32);
+    std::memcpy(buf + 128, graph.data(), 32);
+    encode_le_u64(42, buf + 160);
+    encode_le_u64(1, buf + 168);
+    encode_le_u64(2, buf + 176);
+    encode_le_u32(9, buf + 184);
+    encode_le_u32(4, buf + 188);
+    for (size_t i = 0; i < 2; ++i) {
+        auto* n = buf + 192 + i * 24;
+        encode_le_u64(i + 1, n);
+        encode_le_u32(static_cast<uint32_t>(i * 10000000), n + 8);
+        encode_le_u32(9, n + 16);
+        encode_le_u32(9, n + 20);
+    }
+    const auto epoch = write(bytes);
+    BicycleIndex proof;
+    REQUIRE(proof.load(path, epoch, graph));
+    REQUIRE(proof.verify_contents(path, epoch, graph));
+    REQUIRE(!proof.verify_contents(path, epoch, sha("other graph")));
+    REQUIRE(!proof.verify_contents(path, "another epoch", graph));
+    REQUIRE(proof.traversal(42, true, 0, 0, 1, 0).edge == TV_ROUTE_ACCESS_VERIFIED);
+    REQUIRE(proof.traversal(42, false, 1, 0, 0, 0).edge == TV_ROUTE_ACCESS_DIRECTION);
+    REQUIRE(proof.traversal(43, true, 0, 0, 1, 0).edge == TV_ROUTE_ACCESS_INCOMPLETE);
+    REQUIRE(proof.traversal(42, true, 0, 0, 0, 1).edge == TV_ROUTE_ACCESS_INCOMPLETE);
+    REQUIRE(!BicycleIndex{}.load(path, epoch, sha("other tiles")));
+    REQUIRE(!BicycleIndex{}.load(path, "tvba1-" + Sha256::to_hex(sha("new")), graph));
+    const auto stamp = fs::last_write_time(path + ".tvba");
+    auto wet = bytes;
+    wet[184] = TV_ROUTE_ACCESS_CONDITIONAL;
+    std::ofstream(path + ".next", std::ios::binary) << wet;
+    fs::last_write_time(path + ".next", stamp);
+    fs::rename(path + ".next", path + ".tvba");
+    REQUIRE(fs::file_size(path + ".tvba") == bytes.size());
+    REQUIRE(fs::last_write_time(path + ".tvba") == stamp);
+    REQUIRE(!proof.verify_contents(path, epoch, graph));
+    REQUIRE(!BicycleIndex{}.load(path, epoch, graph));
+    REQUIRE(proof.load(path, write(bytes), graph));
+    const auto raw_stamp = fs::last_write_time(path);
+    std::ofstream(path) << "changed";
+    fs::last_write_time(path, raw_stamp);
+    REQUIRE(!proof.verify_contents(path, epoch, graph));
+    REQUIRE(!proof.current(path, epoch));
+    REQUIRE(!BicycleIndex{}.load(path, epoch, graph));
+    std::ofstream(path) << "archive";
+    REQUIRE(!BicycleIndex{}.load(path, write(""), graph));
+    REQUIRE(!BicycleIndex{}.load(path, write(bytes.substr(0, 192)), graph));
+    encode_le_u32(2, buf + 12);
+    REQUIRE(!BicycleIndex{}.load(path, write(bytes), graph));
+    fs::remove(path + ".tvba");
+    REQUIRE(!BicycleIndex{}.load(path, epoch, graph));
+    fs::remove(path);
+    fs::remove(dir);
+}
+
 } // namespace
 
 int main() {
     try {
+        test_local_bicycle_index_binding();
         test_polyline6_roundtrip();
         test_parse_valhalla_route_preserves_detour_distance_and_duration();
         test_parse_valhalla_locate_and_171_empty_edges();

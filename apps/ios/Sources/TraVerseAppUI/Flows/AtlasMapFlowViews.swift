@@ -258,11 +258,11 @@ private struct AtlasPeekSheetContent: View {
 
                 Button {
                     TvHaptics.trigger(.heavyImpact)
-                    store.startQuestRide(questTitle: store.atlasMap.questTitleLight)
+                    store.startUnplannedRide()
                 } label: {
                     HStack(spacing: theme.metrics.spacingSm) {
                         TvIconView(.play, size: theme.metrics.spacingLg, color: theme.colors.inkOnAccent, weight: .semibold)
-                        Text("Поехали")
+                        Text("Запись")
                             .tvTextStyle(theme.typography.buttonLabel)
                             .foregroundStyle(theme.colors.inkOnAccent)
                             .lineLimit(1)
@@ -271,7 +271,7 @@ private struct AtlasPeekSheetContent: View {
                     .background(theme.colors.accentPrimary, in: buttonShape)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Начать поездку")
+                .accessibilityLabel("Начать запись без маршрута")
             }
         }
     }
@@ -717,6 +717,8 @@ private struct AtlasExpandedLoopSheetContent: View {
     let isFull: Bool
     let onImportGpxTap: () -> Void
     let onCollapseToPeek: () -> Void
+    @Binding var draft: AtlasPlannerDraft
+    @State private var otherQuests = false
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -724,6 +726,7 @@ private struct AtlasExpandedLoopSheetContent: View {
         let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let title = store.atlasMap.smartLoopSectorTitle ?? store.atlasMap.questTitleLight
 
+        ScrollViewReader { reader in
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
                 HStack(spacing: theme.metrics.spacingXs) {
@@ -748,6 +751,7 @@ private struct AtlasExpandedLoopSheetContent: View {
                 }
                 .padding(theme.metrics.spacingXs)
                 .background(theme.colors.surfaceElevated, in: pillShape)
+                .id("atlas-planner-top")
 
                 if store.atlasMap.activeSheetTab == .savedRoutes {
                     SavedRoutesListView(
@@ -755,7 +759,13 @@ private struct AtlasExpandedLoopSheetContent: View {
                         onImportGpxTap: onImportGpxTap,
                         onNavigateRoute: onCollapseToPeek
                     )
+                } else if !otherQuests {
+                    AtlasOfflineRoutePanel(store: store, draft: $draft)
+                    Button("Другие квесты") { otherQuests = true }
+                        .frame(minHeight: theme.metrics.touchMin)
                 } else {
+                    Button("Петля или из A в B") { otherQuests = false }
+                        .frame(minHeight: theme.metrics.touchMin)
                     HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
                         Text(title)
                             .tvTextStyle(theme.typography.titleScreen)
@@ -897,6 +907,10 @@ private struct AtlasExpandedLoopSheetContent: View {
                     .disabled(store.atlasMap.isRoutingInProgress)
                 }
             }
+        }
+        .onChange(of: store.atlasPreviewSelection) { _ in
+            reader.scrollTo("atlas-planner-top", anchor: .top)
+        }
         }
     }
 }
@@ -1593,6 +1607,7 @@ private struct AtlasHomeShellView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: TraVerseUiStore
     @State private var sheetDetent: TvSheetDetent = .peek
+    @State private var plannerDraft = AtlasPlannerDraft()
     @State private var isLayersSheetPresented = false
     @State private var isOfflineSearchPresented = false
     @State private var isGpxImporterPresented = false
@@ -1612,7 +1627,7 @@ private struct AtlasHomeShellView: View {
                 ? sizing.floatingTabBarHeight + theme.metrics.spacingMd
                 : 0
             let effectiveSheetContainerHeight = max(
-                proxy.size.height - tabBarBottomOffset,
+                (proxy.size.height - tabBarBottomOffset) * (store.hasAtlasPreview ? 0.69 : 1),
                 theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary
             )
             let sheetHeight = TvMapDetentMetrics.height(
@@ -1734,6 +1749,7 @@ private struct AtlasHomeShellView: View {
                         surfacePreference: store.surfaceGlassPreference,
                         overrideReduceTransparency: store.overrideReduceTransparency,
                         onMapBottomPaddingChange: { pad in
+                            guard !store.hasAtlasPreview else { return }
                             let safeBottom = proxy.safeAreaInsets.bottom
                             store.updateMapSheetBottomPadding(Double(pad + tabBarBottomOffset + safeBottom + theme.metrics.spacingXl))
                         }
@@ -1750,6 +1766,7 @@ private struct AtlasHomeShellView: View {
                                 onExpandToHalf: {
                                     TvHaptics.trigger(.lightImpact)
                                     withAnimation(TvMotion.resolved(TvMotion.sheetDetent, reduceMotion: reduceMotion)) {
+                                        store.selectActiveSheetTab(.fogQuests)
                                         sheetDetent = .half
                                     }
                                 }
@@ -1765,9 +1782,22 @@ private struct AtlasHomeShellView: View {
                                     withAnimation(TvMotion.resolved(TvMotion.sheetDetent, reduceMotion: reduceMotion)) {
                                         sheetDetent = .peek
                                     }
-                                }
+                                },
+                                draft: $plannerDraft
                             )
                         }
+                    }
+                    .onChange(of: sheetHeight) { height in
+                        guard store.hasAtlasPreview else { return }
+                        store.updateMapSheetBottomPadding(height + Double(tabBarBottomOffset + proxy.safeAreaInsets.bottom + theme.metrics.spacingXl))
+                    }
+                    .onChange(of: store.hasAtlasPreview) { active in
+                        guard !active else { return }
+                        let pad = TvMapDetentMetrics.bottomMapPadding(
+                            for: sheetDetent, containerHeight: Double(proxy.size.height - tabBarBottomOffset),
+                            peekMinHeight: Double(theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary)
+                        )
+                        store.updateMapSheetBottomPadding(pad + Double(tabBarBottomOffset + proxy.safeAreaInsets.bottom + theme.metrics.spacingXl))
                     }
                     .clipShape(floatingPeekShape)
                     .overlay {

@@ -21,6 +21,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -84,6 +86,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -140,6 +143,7 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.presentation.ride.RideRecordingPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -161,7 +165,8 @@ internal object ActiveRideHudPolicy {
     const val RAIN_LOCK_UNLOCK_HOLD_MS: Int = 1_000
     const val FINISH_HOLD_MS: Int = 1_500
     const val FINISH_UNDO_WINDOW_SECONDS: Int = 5
-    const val FINISH_BUTTON_LABEL_RU: String = "Финиш · 1,5с"
+    const val FINISH_BUTTON_LABEL_RU: String = "Финиш"
+    const val FINISH_HOLD_HINT_RU: String = "Удерживайте 1,5 с"
     const val HERO_SPEED_SCALE_MULTIPLIER: Float = 1.25f
 
     fun resolvePauseButtonColors(theme: TvTheme): Pair<Color, Color> =
@@ -196,6 +201,7 @@ internal object ActiveRideHudPolicy {
  * - Contextual Climb card (ONLY when grade >= 3%)
  * - Glove-sized 64dp Pause/Resume + 1.5s Hold-to-Finish with 5s Undo + Rain Lock (1s hold-to-unlock)
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RideHudActiveSunlightScreen(
     hud: RideHudDisplayProjection,
@@ -337,7 +343,6 @@ fun RideHudActiveSunlightScreen(
                                 text = hud.hudManeuverCleanDistanceText,
                                 style = theme.typography.hudManeuverDistance.resolvedForFontScale(fontScale),
                                 color = theme.colors.hudManeuverInk,
-                                maxLines = 1,
                             )
                             Text(
                                 text = hud.hudManeuverCleanInstructionText,
@@ -436,6 +441,7 @@ fun RideHudActiveSunlightScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f, fill = false),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -451,15 +457,27 @@ fun RideHudActiveSunlightScreen(
                                     },
                                 ),
                         )
-                        Text(
-                            text = when {
-                                hud.isAutoPaused -> "Автопауза"
-                                hud.isPaused -> "Пауза"
-                                else -> "Запись идёт"
-                            },
-                            style = theme.typography.bodySecondary.textStyle,
-                            color = theme.colors.inkPrimary,
-                        )
+                        Column {
+                            Text(
+                                text = when {
+                                    hud.phase == RideRecordingPhase.FINALIZING -> "Сохранение"
+                                    hud.isAutoPaused -> "Автопауза"
+                                    hud.isPaused -> "Пауза"
+                                    else -> hud.hudManeuverCleanDistanceText
+                                },
+                                style = theme.typography.bodySecondary.textStyle,
+                                color = theme.colors.inkPrimary,
+                            )
+                            if (!hud.isPaused && !hud.isAutoPaused) {
+                                hud.recordingGuidanceNote?.let { note ->
+                                    Text(
+                                        text = note,
+                                        style = theme.typography.bodyCaption.textStyle,
+                                        color = theme.colors.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
                     }
                     HudMapToggleButton(
                         isMapVisible = showMapOverlay,
@@ -649,7 +667,7 @@ fun RideHudActiveSunlightScreen(
                 }
 
                 // Compact 3-up Sunlight Telemetry Row (Дистанция · Время · Набор)
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = !rainLocked) {
@@ -660,7 +678,9 @@ fun RideHudActiveSunlightScreen(
                             role = Role.Button
                             contentDescription = "Метрики заезда"
                         },
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    maxItemsInEachRow = 3,
                 ) {
                     val (firstLabel, firstVal) = when (leftMetricCycleIdx % 2) {
                         1 -> "Средняя" to hud.averageSpeedKmhText
@@ -670,19 +690,16 @@ fun RideHudActiveSunlightScreen(
                         value = firstVal,
                         label = firstLabel,
                         fontScale = fontScale,
-                        modifier = Modifier.weight(1f),
                     )
                     HudCompactMetricColumn(
                         value = hud.hudElapsedCleanText,
                         label = "Время",
                         fontScale = fontScale,
-                        modifier = Modifier.weight(1f),
                     )
                     HudCompactMetricColumn(
                         value = hud.elevationGainMetersText,
                         label = "Набор",
                         fontScale = fontScale,
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -784,6 +801,12 @@ fun RideHudActiveSunlightScreen(
                 holdDurationMillis = ActiveRideHudPolicy.RAIN_LOCK_UNLOCK_HOLD_MS,
                 onConfirm = { rainLocked = false },
             )
+        } else if (hud.isSavePending) {
+            TvPrimaryButton(
+                title = "Повторить сохранение",
+                onClick = onFinishRide,
+                modifier = Modifier.fillMaxWidth(),
+            )
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -827,6 +850,7 @@ fun RideHudActiveSunlightScreen(
                 if (hud.canFinishRide) {
                     HudDangerHoldFinishButton(
                         title = ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU,
+                        hint = ActiveRideHudPolicy.FINISH_HOLD_HINT_RU,
                         holdingTitle = "Завершаем…",
                         holdDurationMillis = ActiveRideHudPolicy.FINISH_HOLD_MS,
                         enabled = finishUndoRemainingSec == 0,
@@ -846,25 +870,20 @@ private fun HudCompactMetricColumn(
     value: String,
     label: String,
     fontScale: Float,
-    modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
     Column(
-        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(theme.hairlineBorder),
     ) {
         Text(
             text = value,
             style = theme.typography.metricInline.resolvedForFontScale(fontScale).copy(fontWeight = FontWeight.Bold),
             color = theme.colors.inkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = label,
             style = theme.typography.captionMetric.textStyle,
             color = theme.colors.inkSecondary,
-            maxLines = 1,
         )
     }
 }
@@ -1021,6 +1040,7 @@ private fun HudPauseResumeButton(
 @Composable
 private fun HudDangerHoldFinishButton(
     title: String,
+    hint: String,
     holdingTitle: String,
     holdDurationMillis: Int,
     enabled: Boolean,
@@ -1042,22 +1062,13 @@ private fun HudDangerHoldFinishButton(
     }
     val dangerInk = theme.colors.statusDanger
     val borderWidth = if (theme.isOpaqueSurfaceRequired) theme.strongBorder else theme.hairlineBorder
-    val scale by animateFloatAsState(
-        targetValue = if (isHolding) 0.97f else 1f,
-        animationSpec = TvMotion.hudPauseToggle.toSpringSpec(),
-        label = "hudDangerHoldScale",
-    )
 
     Surface(
         modifier = modifier
             .heightIn(min = theme.metrics.touchHudPrimary)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .semantics {
                 role = Role.Button
-                contentDescription = title
+                contentDescription = "$title. $hint"
                 if (isHolding) {
                     stateDescription = "${(progress.value * 100f).toInt()}%"
                 }
@@ -1107,31 +1118,58 @@ private fun HudDangerHoldFinishButton(
             contentAlignment = Alignment.Center,
         ) {
             if (progress.value > 0f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxWidth(progress.value.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(dangerInk.copy(alpha = 0.22f)),
-                )
+                Box(modifier = Modifier.matchParentSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(dangerInk.copy(alpha = 0.22f)),
+                    )
+                }
             }
-            Row(
-                modifier = Modifier.padding(horizontal = theme.metrics.spacingMd),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = theme.metrics.spacingSm,
+                    vertical = theme.metrics.spacingXs,
+                ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             ) {
-                TvIconView(
-                    icon = TvIcon.FinishFlag,
-                    size = theme.metrics.spacing2xl,
-                    tint = dangerInk,
-                )
-                Text(
-                    text = if (isHolding) holdingTitle else title,
-                    style = theme.typography.buttonLabel.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                    color = dangerInk,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.FinishFlag,
+                        size = theme.metrics.spacingLg,
+                        tint = dangerInk,
+                    )
+                    Text(
+                        text = title,
+                        style = theme.typography.buttonLabel.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                        color = dangerInk,
+                    )
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = hint.replace("1,5 с", "1,5\u00A0с"),
+                        modifier = Modifier
+                            .graphicsLayer { alpha = if (isHolding) 0f else 1f }
+                            .clearAndSetSemantics { },
+                        style = theme.typography.captionMetric.textStyle,
+                        color = dangerInk,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = holdingTitle,
+                        modifier = Modifier
+                            .graphicsLayer { alpha = if (isHolding) 1f else 0f }
+                            .clearAndSetSemantics { },
+                        style = theme.typography.captionMetric.textStyle,
+                        color = dangerInk,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
@@ -1174,12 +1212,16 @@ fun RideHudGpsLostTunnelScreen(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
                     Text(
-                        text = "Слабый сигнал GPS",
+                        text = if (hud.isSavePending) "Пауза" else "Слабый сигнал GPS",
                         style = theme.typography.sectionTitle.textStyle,
                         color = theme.colors.inkPrimary,
                     )
                     Text(
-                        text = "Поездка не прерывается — трек автоматически продолжится на выезде из тоннеля.",
+                        text = if (hud.isSavePending) {
+                            hud.errorMessage ?: "Не удалось сохранить заезд."
+                        } else {
+                            "Поездка не прерывается — трек автоматически продолжится на выезде из тоннеля."
+                        },
                         style = theme.typography.bodySecondary.textStyle,
                         color = theme.colors.inkSecondary,
                     )
@@ -1206,7 +1248,7 @@ fun RideHudGpsLostTunnelScreen(
                 modifier = Modifier.weight(1f),
             )
             TvPrimaryButton(
-                title = "Завершить",
+                title = if (hud.isSavePending) "Сохранить" else "Завершить",
                 onClick = onFinishRide,
                 modifier = Modifier.weight(1f),
             )

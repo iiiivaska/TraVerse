@@ -555,8 +555,9 @@ class TraVerse20MapRoutingHudTest {
         assertFalse(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.COLD_START_FOG))
         assertTrue(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.STANDARD_QUEST))
 
-        // HUD 1-line Finish label, 80sp hero speed multiplier, and calm dark-graphite Pause button in Obsidian night.
-        assertEquals("Финиш · 1,5с", ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU)
+        // HUD Finish title and hold instruction, 80sp hero speed multiplier, and calm dark-graphite Pause button in Obsidian night.
+        assertEquals("Финиш", ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU)
+        assertEquals("Удерживайте 1,5 с", ActiveRideHudPolicy.FINISH_HOLD_HINT_RU)
         assertEquals(1.25f, ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER)
         val sunlightHud = TvTheme.resolve(TvVisualPreset.ALABASTER, TvThemeMode.SunlightHud)
         val obsidianNight = TvTheme.resolve(TvVisualPreset.OBSIDIAN, TvThemeMode.AtlasDark)

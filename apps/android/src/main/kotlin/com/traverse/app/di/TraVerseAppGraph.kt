@@ -59,6 +59,7 @@ import com.traverse.app.observability.AndroidInstallSourceDetector
 import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
 import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.AndroidOfflineVoiceAnnouncer
+import com.traverse.app.ui.io.AndroidPhoneGuidanceEffects
 import com.traverse.app.ui.io.AndroidTimeLapseMp4Exporter
 import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.NoOpRideVoiceAnnouncer
@@ -72,14 +73,20 @@ import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.Track
+import com.traverse.domain.model.Route
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.ComputedRouteCandidates
 import com.traverse.domain.ports.RecordingPort
+import com.traverse.domain.ports.RecordingSessionStatusPort
+import com.traverse.domain.ports.RoutingEnginePort
+import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.search.PackGazetteerSource
+import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.presentation.atlas.AtlasGazetteerPort
 import com.traverse.presentation.atlas.AtlasMapIntent
@@ -104,6 +111,7 @@ import com.traverse.presentation.paywall.PaywallViewModel
 import com.traverse.presentation.privacy.PrivacyZoneViewModel
 import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudViewModel
+import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.ride.StartCellResolverPort
 import com.traverse.presentation.summary.PostRideSummaryViewModel
 import com.traverse.presentation.summary.TrackHexResolverPort
@@ -262,6 +270,7 @@ class TraVerseAppGraph private constructor(
     val regionPackInstallCoordinator: RegionPackInstallCoordinator,
     val maintenanceStore: MaintenanceWearController?,
     val voiceGuidanceController: RideVoiceGuidanceController,
+    internal val phoneGuidance: AndroidPhoneGuidanceOwner?,
     private val _lastLiveCoordinate: MutableStateFlow<GeoCoordinate?>,
     private val _lastLocationSignal: MutableStateFlow<AndroidLocationSignalSample?>,
     private val activityTracker: CurrentActivityTracker?,
@@ -435,6 +444,7 @@ class TraVerseAppGraph private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        phoneGuidance?.close()
         voiceGuidanceController.shutdown()
         activityTracker?.close()
         uncaughtExceptionBridge.uninstall()
@@ -822,11 +832,6 @@ class TraVerseAppGraph private constructor(
                 elevationProvider = resolvedDemProvider,
                 onDiagnostic = diagnosticHook,
             )
-            // INVARIANT: ADR-006 §4.3 — bind Ride start/finish/discard transitions to ObservabilityHub remote deferral.
-            val lifecycleRecordingPort = ObservabilityLifecycleRecordingPort(
-                delegate = recordingAdapter,
-                observabilityHub = resolvedObsHub,
-            )
             val circleClipperAdapter = NativeCircleClipperAdapter(
                 bridge = observedRecordingBridge,
                 hexCenterResolver = hexCenterResolver ?: h3::center,
@@ -1052,10 +1057,35 @@ class TraVerseAppGraph private constructor(
                 },
             )
             installCoordinatorRef.set(regionPackInstallCoordinator)
+            val phoneVoiceOwnership = AndroidRideVoiceOwnership(voiceAnnouncer)
+            val legacyHudRouting = object : RoutingEnginePort by regionPackRouting {
+                override suspend fun computeRouteWithPreferences(
+                    waypoints: List<GeoCoordinate>,
+                    profile: BikeValhallaProfile,
+                    preferences: RoutingPreferences,
+                    maxAlternates: Int,
+                ): ComputedRouteCandidates? {
+                    if (phoneVoiceOwnership.phoneOwnsVoice) return null
+                    return regionPackRouting.computeRouteWithPreferences(waypoints, profile, preferences, maxAlternates)
+                        ?.takeUnless { phoneVoiceOwnership.phoneOwnsVoice }
+                }
+            }
             val voiceGuidanceController = RideVoiceGuidanceController(
-                announcer = voiceAnnouncer,
+                announcer = phoneVoiceOwnership,
                 localPreferences = localPreferences,
                 clock = clock,
+            )
+            val lifecycleRecordingPort = AndroidRideRecordingPort(
+                delegate = recordingAdapter,
+                observabilityHub = resolvedObsHub,
+                beforeFirstFix = { rideId ->
+                    val hud = graphRef.get()?.activeRideHudViewModel?.uiState?.value
+                    if (hud != null && hud.activeRideId == rideId) {
+                        hud.selectedBikeId?.let { bikeId ->
+                            AndroidWalCrashRecovery.saveBikeSelection(storageHandle.paths.walDirectory, rideId, bikeId)
+                        }
+                    }
+                },
             )
             val activeRideHudViewModel = ActiveRideHudViewModel(
                 recordingPort = lifecycleRecordingPort,
@@ -1066,7 +1096,7 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
                 startCellResolver = resolvedStart,
-                routingEngine = regionPackRouting,
+                routingEngine = legacyHudRouting,
                 voiceLocale = defaultVoiceLocale(),
                 autoPauseEnabledByDefault = localPreferences.isAutoPauseEnabled,
                 elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
@@ -1075,6 +1105,7 @@ class TraVerseAppGraph private constructor(
             )
             // INVARIANT: ADR-006 §4.3 — mirror canonical HUD active-ride phase (RECORDING/PAUSED/FINALIZING -> IDLE/SUMMARY) so failed finalize/resume never unblocks non-fatal network I/O during an active Ride.
             var wasRideActive = false
+            var lastVoiceRoute: Route? = null
             vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 activeRideHudViewModel.uiState.collect { hudState ->
                     val isNowActive = hudState.isRideActive
@@ -1085,7 +1116,14 @@ class TraVerseAppGraph private constructor(
                         wasRideActive = false
                         resolvedObsHub.onRideFinished()
                     }
-                    voiceGuidanceController.setViewModelOwnsRouteVoiceCues(hudState.activeRoute != null)
+                    val voiceRoute = hudState.activeRoute.takeIf { isNowActive }
+                    if (lastVoiceRoute != voiceRoute) {
+                        lastVoiceRoute = voiceRoute
+                        voiceGuidanceController.updatePlannedRoute(voiceRoute?.let {
+                            QuestRouteMetricsCalculator.decodePolyline(it.encodedPolyline, it.polylinePrecision)
+                        }.orEmpty())
+                    }
+                    voiceGuidanceController.setViewModelOwnsRouteVoiceCues(voiceRoute != null)
                     voiceGuidanceController.onHudStateChanged(
                         state = hudState,
                         latestCoordinate = lastLiveCoordFlow.value,
@@ -1098,15 +1136,11 @@ class TraVerseAppGraph private constructor(
                 activeRideHudViewModel.effects.collect { effect ->
                     when (effect) {
                         is ActiveRideHudEffect.VoiceCue -> {
-                            voiceGuidanceController.speakExternalUtterance(effect.utterance)
+                            if (activeRideHudViewModel.uiState.value.phase == RideRecordingPhase.RECORDING) {
+                                voiceGuidanceController.speakExternalUtterance(effect.utterance)
+                            }
                         }
-                        is ActiveRideHudEffect.RouteRecalculated -> {
-                            val points = QuestRouteMetricsCalculator.decodePolyline(
-                                encoded = effect.route.encodedPolyline,
-                                precision = effect.route.polylinePrecision,
-                            )
-                            voiceGuidanceController.updatePlannedRoute(points)
-                        }
+                        is ActiveRideHudEffect.RouteRecalculated -> Unit
                         is ActiveRideHudEffect.WalAppendRejected -> Unit
                         is ActiveRideHudEffect.RideFinalized -> {
                             // WHY: runs on vmScope's background dispatcher (Dispatchers.Default in prod, StandardTestDispatcher in tests) — off Main thread and race-free without hopping to Dispatchers.IO.
@@ -1120,25 +1154,6 @@ class TraVerseAppGraph private constructor(
                         else -> {
                             activeRideHudUiEffectsChannel.trySend(effect)
                         }
-                    }
-                }
-            }
-            var lastVoiceRouteKey: Pair<UuidV7, String>? = null
-            vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                atlasMapViewModel.uiState.collect { atlasState ->
-                    val route = atlasState.plannedRoute
-                    val routeKey = route?.let { it.id to it.encodedPolyline }
-                    if (routeKey != lastVoiceRouteKey) {
-                        lastVoiceRouteKey = routeKey
-                        val points = if (route != null) {
-                            QuestRouteMetricsCalculator.decodePolyline(
-                                encoded = route.encodedPolyline,
-                                precision = route.polylinePrecision,
-                            )
-                        } else {
-                            emptyList()
-                        }
-                        voiceGuidanceController.updatePlannedRoute(points)
                     }
                 }
             }
@@ -1172,6 +1187,23 @@ class TraVerseAppGraph private constructor(
                 random = random,
                 diagnosticSink = onDiagnostic,
             )
+            val phoneGuidance = androidContext?.let { context ->
+                AndroidPhoneGuidanceOwner(
+                    activeRideHudViewModel.uiState,
+                    privacyZoneViewModel.uiState,
+                    android.os.SystemClock::elapsedRealtime,
+                    phoneVoiceOwnership,
+                ).apply {
+                    start(CoroutineScope(vmScope.coroutineContext + Dispatchers.Main.immediate)) { output ->
+                        val effects = AndroidPhoneGuidanceEffects.create(
+                            context = context, lifecycle = null, output = output,
+                            hapticView = { activityTracker?.current()?.window?.decorView },
+                            voiceEnabled = { voiceGuidanceController.isVoiceEnabled.value },
+                        )
+                        AndroidPhoneGuidanceEffectsBinding(effects, effects, effects::close)
+                    }
+                }
+            }
             val bikeGarageViewModel = BikeGarageViewModel(
                 storagePort = storageHandle.repository,
                 scheduleStore = scheduleStore,
@@ -1476,6 +1508,7 @@ class TraVerseAppGraph private constructor(
                 regionPackInstallCoordinator = regionPackInstallCoordinator,
                 maintenanceStore = scheduleStore as? MaintenanceWearController,
                 voiceGuidanceController = voiceGuidanceController,
+                phoneGuidance = phoneGuidance,
                 _lastLiveCoordinate = lastLiveCoordFlow,
                 _lastLocationSignal = lastLocationSignalFlow,
                 activityTracker = activityTracker,
@@ -1502,10 +1535,16 @@ class TraVerseAppGraph private constructor(
     }
 }
 
-private class ObservabilityLifecycleRecordingPort(
+private class AndroidRideRecordingPort(
     private val delegate: RecordingPort,
     private val observabilityHub: ObservabilityHub,
-) : RecordingPort {
+    private val beforeFirstFix: (UuidV7) -> Unit,
+) : RecordingPort, RecordingSessionStatusPort {
+    override suspend fun isSessionOpen(rideId: UuidV7): Boolean =
+        (delegate as? RecordingSessionStatusPort)?.isSessionOpen(rideId) == true
+
+    private var preparedRideId: UuidV7? = null
+
     override suspend fun startRide(rideId: UuidV7): Boolean {
         val started = delegate.startRide(rideId)
         if (started) {
@@ -1515,6 +1554,14 @@ private class ObservabilityLifecycleRecordingPort(
     }
 
     override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean {
+        if (preparedRideId != rideId) {
+            try {
+                beforeFirstFix(rideId)
+                preparedRideId = rideId
+            } catch (_: java.io.IOException) {
+                // Preserve GPS recording even on metadata I/O failure and retry on the next append.
+            }
+        }
         val ok = delegate.appendFix(rideId, point)
         if (!ok) {
             observabilityHub.notifyNativeDrainAvailable()

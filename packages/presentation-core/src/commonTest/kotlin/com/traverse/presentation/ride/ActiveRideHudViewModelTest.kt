@@ -8,6 +8,7 @@ import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.Route
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
@@ -43,6 +44,60 @@ class ActiveRideHudViewModelTest {
     private val startRes8 = HexId(0x8828308281fffffL)
     private val hexA = HexId(0x8a2830828107fffL)
     private val hexB = HexId(0x8a283082810ffffL)
+
+    @Test
+    fun indexedStartRejectsClosedProofAndChangesDuringWalThenAcceptsUnchangedRetry() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val gate = CompletableDeferred<Boolean>()
+        val recording = FakeRecordingPort().apply { onStartRide = { gate.await() } }
+        val vm = ActiveRideHudViewModel(
+            recordingPort = recording, storagePort = FakeStoragePort(), entitlementEngine = EntitlementEngine(clock),
+            clock = clock, idGenerator = UuidV7Generator(clock, Random(42)), redactor = FakeRedactorPort(), scope = backgroundScope,
+        )
+        val intent = ActiveRideHudIntent.StartRide(
+            riderId = riderId,
+            navigationRoute = Route(id = riderId, name = "Synthetic", encodedPolyline = "????", distanceMeters = 100.0, createdAtMs = 0),
+        )
+        var current = false
+        assertFalse(vm.startIndexedRide(intent) { current })
+        assertEquals(0, recording.startRideCalls)
+        current = true
+        val attempt = async { vm.startIndexedRide(intent) { current } }
+        testScheduler.runCurrent()
+        assertEquals(1, recording.startRideCalls)
+        current = false
+        gate.complete(true)
+        assertFalse(attempt.await())
+        assertEquals(1, recording.finalizeRideCalls)
+        assertEquals(RideRecordingPhase.IDLE, vm.uiState.value.phase)
+        current = true
+        assertTrue(vm.startIndexedRide(intent) { current })
+        assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
+    }
+
+    @Test
+    fun indexedStartCancellationDuringWalCannotAttachGuidance() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val gate = CompletableDeferred<Boolean>()
+        val recording = FakeRecordingPort().apply { onStartRide = { gate.await() } }
+        val vm = ActiveRideHudViewModel(
+            recordingPort = recording, storagePort = FakeStoragePort(), entitlementEngine = EntitlementEngine(clock),
+            clock = clock, idGenerator = UuidV7Generator(clock, Random(42)), redactor = FakeRedactorPort(), scope = backgroundScope,
+        )
+        val intent = ActiveRideHudIntent.StartRide(
+            riderId = riderId,
+            navigationRoute = Route(id = riderId, name = "Synthetic", encodedPolyline = "????", distanceMeters = 100.0, createdAtMs = 0),
+        )
+        val attempt = async { vm.startIndexedRide(intent) { true } }
+        testScheduler.runCurrent()
+        assertEquals(1, recording.startRideCalls)
+        attempt.cancel()
+        attempt.join()
+        gate.complete(true)
+        testScheduler.runCurrent()
+        assertEquals(1, recording.finalizeRideCalls)
+        assertEquals(RideRecordingPhase.IDLE, vm.uiState.value.phase)
+    }
 
     @Test
     fun fullLifecycleRecordsFixesHandlesPauseGapAndPersistsRide() = runTest {

@@ -29,6 +29,7 @@ import com.traverse.domain.navigation.UpcomingManeuver
 import com.traverse.domain.navigation.VoiceLocale
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RecordingPort
+import com.traverse.domain.ports.RecordingSessionStatusPort
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.ports.StoragePort
@@ -40,13 +41,16 @@ import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.core.GeoMath
-import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
 import com.traverse.presentation.garage.resolveDefaultSmartGaragePort
 import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.presentation.summary.PostRideSummarySessionCache
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -96,6 +100,7 @@ public data class ActiveRideHudUiState(
     val averageSpeedKmh: Double = 0.0,
     val elevationGainMeters: Double = 0.0,
     val postRideSummary: PostRideSummaryModel? = null,
+    val isSavePending: Boolean = false,
 ) {
     public val isRideActive: Boolean
         get() = phase == RideRecordingPhase.RECORDING ||
@@ -236,7 +241,34 @@ public class ActiveRideHudViewModel(
         regionPackHexIndex = regionPackHexIndex,
         smartGaragePort = resolveDefaultSmartGaragePort(storagePort),
     )
-    private val transitionGate = InFlightGate()
+
+    private sealed interface Transition {
+        data object Idle : Transition
+        class Starting(val fixes: FixQueue = FixQueue()) : Transition
+        class Active(val rideId: UuidV7, val fixes: FixQueue) : Transition
+        data object Finishing : Transition
+    }
+
+    private class FixQueue {
+        val opened = CompletableDeferred<UuidV7?>()
+        private val tail = MutableStateFlow<Job?>(opened)
+
+        // Reserve the FIFO position before dispatch. A null tail closes admission for this session.
+        fun enqueue(scope: CoroutineScope, append: suspend (UuidV7) -> Unit) {
+            val done = CompletableDeferred<Unit>()
+            val previous = tail.getAndUpdate { if (it == null) null else done } ?: return
+            scope.launch {
+                previous.join()
+                val rideId = opened.await() ?: return@launch
+                append(rideId)
+            }.invokeOnCompletion { done.complete(Unit) }
+        }
+
+        fun close(): Job = checkNotNull(tail.getAndUpdate { null })
+    }
+
+    private val transition = MutableStateFlow<Transition>(Transition.Idle)
+    private val finalizeRequested: Boolean get() = transition.value == Transition.Finishing
     private val fixMutex = Mutex()
     private val rerouteEngine = OffRouteAutoRerouteEngine()
     private val voiceCueEngine = RideVoiceCueEngine(locale = voiceLocale)
@@ -253,8 +285,6 @@ public class ActiveRideHudViewModel(
     private var lastAltitudeMeters: Double? = null
     private var lastLiveCoordinate: GeoCoordinate? = null
     private var capturedStartH3Res8: HexId? = null
-    private var startRequested: Boolean = false
-    private var finalizeRequested: Boolean = false
     private var dispatchSegmentEpoch: Long = 0L
     private var lastConfirmedSegmentEpoch: Long? = null
     private val gapBoundaryTimestampsMs: MutableList<Long> = mutableListOf()
@@ -421,16 +451,34 @@ public class ActiveRideHudViewModel(
         }
     }
 
-    private fun startRide(intent: ActiveRideHudIntent.StartRide) {
-        if (currentState.phase != RideRecordingPhase.IDLE && currentState.phase != RideRecordingPhase.SUMMARY) {
-            return
+    public suspend fun startIndexedRide(
+        intent: ActiveRideHudIntent.StartRide,
+        isCurrent: () -> Boolean,
+    ): Boolean {
+        if (intent.navigationRoute == null) return false
+        val accepted = CompletableDeferred<Boolean>(currentCoroutineContext()[Job])
+        return try {
+            startRide(intent, { accepted.isActive && isCurrent() }, accepted) && accepted.await()
+        } finally {
+            accepted.cancel()
         }
-        if (!transitionGate.tryAcquire()) return
+    }
 
-        startRequested = true
+    private fun startRide(
+        intent: ActiveRideHudIntent.StartRide,
+        isCurrent: (() -> Boolean)? = null,
+        accepted: CompletableDeferred<Boolean>? = null,
+    ): Boolean {
+        if (currentState.phase != RideRecordingPhase.IDLE && currentState.phase != RideRecordingPhase.SUMMARY) {
+            return false
+        }
+        val starting = Transition.Starting()
+        if (!transition.compareAndSet(Transition.Idle, starting)) return false
+
         viewModelScope.launch {
             try {
                 fixMutex.withLock {
+                    if (isCurrent?.invoke() == false) return@withLock
                     val result = runCancellableCatching {
                         val rideId = idGenerator.next()
                         val startedAtMs = clock.nowEpochMs().coerceAtLeast(0L)
@@ -452,6 +500,11 @@ public class ActiveRideHudViewModel(
                     }
                     result.fold(
                         onSuccess = { ctx ->
+                            if (isCurrent?.invoke() == false) {
+                                // No fixes can enter the new WAL while fixMutex is held.
+                                recordingPort.finalizeRide(ctx.rideId)
+                                return@withLock
+                            }
                             val rideId = ctx.rideId
                             val startedAtMs = ctx.startedAtMs
                             invalidateInFlightEntitlement()
@@ -464,7 +517,6 @@ public class ActiveRideHudViewModel(
                             lastAltitudeMeters = null
                             lastLiveCoordinate = null
                             capturedStartH3Res8 = null
-                            finalizeRequested = false
                             dispatchSegmentEpoch = 0L
                             lastConfirmedSegmentEpoch = null
                             gapBoundaryTimestampsMs.clear()
@@ -474,6 +526,9 @@ public class ActiveRideHudViewModel(
                             val keepAutoPause = currentState.autoPauseEnabled
                             autoPauseDetector.setEnabled(keepAutoPause)
                             val preserveRoute = intent.navigationRoute ?: activeNavRoute
+                            // Arm FinishRide before notifying observers. fixMutex still orders RideStarted before finalization.
+                            transition.value = Transition.Active(rideId, starting.fixes)
+                            starting.fixes.opened.complete(rideId)
                             updateState {
                                 ActiveRideHudUiState(
                                     phase = RideRecordingPhase.RECORDING,
@@ -508,6 +563,7 @@ public class ActiveRideHudViewModel(
                             }
                             // INVARIANT: never suspend on UI effect delivery while holding fixMutex (background GPS recording has no active UI collector).
                             tryEmitEffect(ActiveRideHudEffect.RideStarted(rideId))
+                            accepted?.complete(true)
                         },
                         onFailure = { error ->
                             updateState {
@@ -517,22 +573,28 @@ public class ActiveRideHudViewModel(
                     )
                 }
             } finally {
-                startRequested = false
-                transitionGate.release()
+                if (transition.compareAndSet(starting, Transition.Idle)) starting.fixes.opened.complete(null)
             }
-        }
+        }.invokeOnCompletion { accepted?.complete(false) }
+        return true
     }
 
     private fun recordFix(intent: ActiveRideHudIntent.RecordFix) {
-        if (finalizeRequested) return
-        if (currentState.phase != RideRecordingPhase.RECORDING && !startRequested) return
+        val fixes = when (val session = transition.value) {
+            is Transition.Starting -> session.fixes
+            is Transition.Active -> {
+                if (currentState.phase == RideRecordingPhase.PAUSED) return
+                session.fixes
+            }
+            else -> return
+        }
 
         // INVARIANT: bind fix to its dispatch segment epoch so Pause/Resume during an in-flight WAL append cannot shift the gap boundary (ADR-003 §2.3).
         val fixSegmentEpoch = dispatchSegmentEpoch
-        viewModelScope.launch {
+        fixes.enqueue(viewModelScope) { rideId ->
             fixMutex.withLock {
                 val state = currentState
-                val rideId = state.activeRideId ?: return@withLock
+                if (state.activeRideId != rideId) return@withLock
                 if (state.phase != RideRecordingPhase.RECORDING && state.phase != RideRecordingPhase.PAUSED) {
                     return@withLock
                 }
@@ -756,8 +818,8 @@ public class ActiveRideHudViewModel(
     }
 
     private fun resumeRide() {
-        if (currentState.phase != RideRecordingPhase.PAUSED) return
         updateState {
+            if (it.phase != RideRecordingPhase.PAUSED || it.isSavePending || finalizeRequested) return@updateState it
             it.copy(
                 phase = RideRecordingPhase.RECORDING,
                 isAutoPaused = false,
@@ -785,23 +847,25 @@ public class ActiveRideHudViewModel(
     }
 
     private fun finishRide() {
-        val currentPhase = currentState.phase
-        if (currentPhase != RideRecordingPhase.RECORDING && currentPhase != RideRecordingPhase.PAUSED) {
-            return
-        }
-        if (!transitionGate.tryAcquire()) return
+        val state = currentState
+        if (state.phase != RideRecordingPhase.RECORDING && state.phase != RideRecordingPhase.PAUSED) return
+        val active = transition.value as? Transition.Active ?: return
+        if (state.activeRideId != active.rideId || !transition.compareAndSet(active, Transition.Finishing)) return
+        val lastFix = active.fixes.close()
 
         // Cancel any in-flight off-route reroute immediately so stale reroute results cannot mutate FINALIZING/SUMMARY state.
         cancelInFlightReroute()
-        // WHY: defer FINALIZING phase transition until fixMutex is acquired so already-queued RecordFix coroutines flush first.
-        finalizeRequested = true
         viewModelScope.launch {
             var finalized = false
+            var saveOnly = true
             try {
+                lastFix.join()
                 fixMutex.withLock {
                     updateState {
                         it.copy(
                             phase = RideRecordingPhase.FINALIZING,
+                            gpsListeningRequired = false,
+                            isAutoPaused = false,
                             currentSpeedMps = 0.0,
                             isRerouting = false,
                             errorMessage = null,
@@ -813,7 +877,13 @@ public class ActiveRideHudViewModel(
                     val startedAtMs = snapshot.startedAtMs ?: clock.nowEpochMs().coerceAtLeast(0L)
 
                     val result = runCancellableCatching {
-                        val rawTrack = recordingPort.finalizeRide(rideId)
+                        val rawTrack = try {
+                            recordingPort.finalizeRide(rideId)
+                        } catch (error: Exception) {
+                            // A failed call can already have closed the WAL. Keep admission frozen during the probe.
+                            saveOnly = state.isSavePending || !isSessionConfirmedOpen(rideId)
+                            throw error
+                        }
                         // INVARIANT: null Track with confirmed WAL fixes is a finalization error — keep PAUSED for recovery (ADR-003 §2.3).
                         if (snapshot.confirmedFixCount > 0 && rawTrack == null) {
                             error("Recording WAL finalization returned no Track")
@@ -938,6 +1008,7 @@ public class ActiveRideHudViewModel(
                                     updateState { current ->
                                         current.copy(
                                             phase = RideRecordingPhase.SUMMARY,
+                                            isSavePending = false,
                                             distanceMeters = ride.distanceMeters,
                                             completedRide = ride,
                                             postRideSummary = outcome.summaryModel,
@@ -971,25 +1042,37 @@ public class ActiveRideHudViewModel(
                             }
                         },
                         onFailure = { error ->
-                            // INVARIANT: keep active Ride paused on finalization error and advance segment epoch so post-resume fixes split cleanly without bridging movement during pause (ADR-003 §2.3).
-                            dispatchSegmentEpoch++
-                            updateState {
-                                it.copy(
-                                    phase = RideRecordingPhase.PAUSED,
-                                    errorMessage = scrubError(redactor, error, "Failed to finalize Ride"),
-                                )
-                            }
+                            pauseAfterFinishFailure(saveOnly, error)
                         },
                     )
                 }
             } finally {
-                finalizeRequested = false
                 if (!finalized && currentState.phase == RideRecordingPhase.FINALIZING) {
-                    dispatchSegmentEpoch++
-                    updateState { it.copy(phase = RideRecordingPhase.PAUSED) }
+                    pauseAfterFinishFailure(saveOnly, null)
                 }
-                transitionGate.release()
+                transition.value = if (finalized) {
+                    Transition.Idle
+                } else {
+                    Transition.Active(active.rideId, FixQueue().apply { opened.complete(active.rideId) })
+                }
             }
+        }
+    }
+
+    private suspend fun isSessionConfirmedOpen(rideId: UuidV7): Boolean =
+        runCancellableCatching {
+            (recordingPort as? RecordingSessionStatusPort)?.isSessionOpen(rideId) == true
+        }.getOrDefault(false)
+
+    private fun pauseAfterFinishFailure(saveOnly: Boolean, error: Throwable?) {
+        dispatchSegmentEpoch++
+        val message = if (saveOnly) {
+            "Запись остановлена. Не удалось сохранить заезд."
+        } else {
+            error?.let { scrubError(redactor, it, "Failed to finalize Ride") }
+        }
+        updateState {
+            it.copy(phase = RideRecordingPhase.PAUSED, isSavePending = saveOnly, errorMessage = message)
         }
     }
 
@@ -1108,8 +1191,6 @@ public class ActiveRideHudViewModel(
         lastAltitudeMeters = null
         lastLiveCoordinate = null
         capturedStartH3Res8 = null
-        startRequested = false
-        finalizeRequested = false
         dispatchSegmentEpoch = 0L
         lastConfirmedSegmentEpoch = null
         gapBoundaryTimestampsMs.clear()
