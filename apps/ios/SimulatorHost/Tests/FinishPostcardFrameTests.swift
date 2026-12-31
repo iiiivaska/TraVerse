@@ -13,6 +13,10 @@ final class FinishPostcardFrameTests: XCTestCase {
     func testFinishPostcardWaitsForMovedMaskAndRecoversAfterRemoval() async throws {
         let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
         provider.debugInitialZoomLevel = 7
+        provider.updateRoute([
+            .init(latDeg: 55.60, lonDeg: 37.62),
+            .init(latDeg: 55.90, lonDeg: 37.62)
+        ])
         let store = TraVerseUiStore(
             initialRoute: .postRideShareCard, mapViewportProvider: provider, atlasMap: .liveEmpty, postRide: .liveEmpty
         )
@@ -98,7 +102,7 @@ final class FinishPostcardFrameTests: XCTestCase {
         XCTAssertNil(provider.currentPostcardFrame)
         provider.updateMaskedPrivacyZones(stored.map { $0.toNativeCircle() })
         XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store))
-        let moved = try await waitForFrame()
+        var moved = try await waitForFrame()
         XCTAssertTrue(moved.masked && moved.fogVisible)
         XCTAssertFalse(store.atlasMap.isFogOverlayVisible)
         for (lhs, rhs) in zip(before, try projection()) {
@@ -112,6 +116,28 @@ final class FinishPostcardFrameTests: XCTestCase {
         XCTAssertEqual(provider.currentPostcardFrame, moved)
         try checkExport(moved)
         store.setFogOverlayVisible(false)
+
+        let map = try XCTUnwrap(provider.latestPostcardMapView)
+        for zoom in [10.0, 7.0] {
+            let previousFrame = moved
+            map.zoomLevel = zoom
+            XCTAssertNil(PostRideShareCardView.renderPostcardPng(store: store, expectedFrame: previousFrame))
+            moved = try await waitForFrame()
+            XCTAssertEqual(try XCTUnwrap(moved.routeZoom), zoom, accuracy: 1e-6)
+            XCTAssertNotEqual(moved, previousFrame)
+            let style = try XCTUnwrap(map.style)
+            let source = try XCTUnwrap(style.source(withIdentifier: "planned-route") as? MLNShapeSource)
+            let pieces = try XCTUnwrap(source.shape as? MLNMultiPolyline)
+            XCTAssertEqual(pieces.polylines.count, 2)
+            let center = map.convert(CLLocationCoordinate2D(latitude: 55.751, longitude: 37.62), toPointTo: map)
+            let radius = (500 + provider.privacyTrimMeters) * 512 * exp2(zoom) / (40_030_174 * cos(55.751 * .pi / 180))
+            for piece in pieces.polylines {
+                for i in 0..<Int(piece.pointCount) {
+                    let p = map.convert(piece.coordinates[i], toPointTo: map)
+                    XCTAssertGreaterThan(Double(hypot(p.x - center.x, p.y - center.y)), radius + 7.5 / 2 + 1.9)
+                }
+            }
+        }
 
         // A write can commit after the capture check but before the URL is handed off.
         provider.onReadPostcardPrivacyZones = {

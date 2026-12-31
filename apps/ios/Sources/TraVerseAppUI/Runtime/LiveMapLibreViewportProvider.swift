@@ -382,6 +382,50 @@ public enum FogLayerZOrderPolicy {
     }
 }
 
+enum PostcardRouteMask {
+    static let strokeWidth = 4.5
+    static let casingWidth = 7.5
+
+    static func segments(
+        _ points: [RedactedGeoPoint], zones: [NativeCircle], trim: Double, zoom: Double
+    ) -> [[RedactedGeoPoint]]? {
+        guard !zones.isEmpty else { return points.count >= 2 ? [points] : [] }
+        guard (0...22).contains(zoom),
+              (LiveMapLibreViewportProvider.minPerExportTrimMeters...LiveMapLibreViewportProvider.maxPerExportTrimMeters).contains(trim),
+              points.allSatisfy({ abs($0.latDeg) <= 85.051129 && abs($0.lonDeg) <= 180 }) else { return nil }
+
+        // A round cap extends beyond the clipped centreline. Reserve two more points for tile rounding and image filtering.
+        let padding = (max(strokeWidth, casingWidth) / 2 + 2) * 2 * Double.pi / (512 * exp2(zoom))
+        func mercator(_ lat: Double) -> Double { asinh(tan(lat * .pi / 180)) }
+        func wrapped(_ angle: Double) -> Double { angle.remainder(dividingBy: 2 * .pi) }
+        var masks: [(x: Double, y: Double, radius: Double)] = []
+        for zone in zones {
+            let angle = (zone.radiusMeters + trim) / 6_371_000
+            let poleward = abs(zone.lat) * .pi / 180 + angle
+            guard abs(zone.lon) <= 180, zone.radiusMeters > 0, poleward < .pi / 2 else { return nil }
+            // Bound the Mercator scale over the entire protected disk, including its poleward edge.
+            masks.append((zone.lon * .pi / 180, mercator(zone.lat), angle / cos(poleward) + padding))
+        }
+        let projected = points.map { (x: $0.lonDeg * .pi / 180, y: mercator($0.latDeg)) }
+        return LiveMapLibreViewportProvider.splitRoute(points, masks: masks) { i, mask in
+            let a = projected[i], b = projected[i + 1]
+            let dx = wrapped(b.x - a.x)
+            let x = wrapped(a.x + dx / 2 - mask.x) - dx / 2
+            let scale = 6_371_000.0
+            return LiveMapLibreViewportProvider.clippedParameterRange(
+                ax: x * scale, ay: (a.y - mask.y) * scale,
+                bx: (x + dx) * scale, by: (b.y - mask.y) * scale, radius: mask.radius * scale
+            )
+        } interpolate: { i, t in
+            let a = projected[i], b = projected[i + 1]
+            return RedactedGeoPoint(
+                latDeg: atan(sinh(a.y + t * (b.y - a.y))) * 180 / .pi,
+                lonDeg: wrapped(a.x + t * wrapped(b.x - a.x)) * 180 / .pi
+            )
+        }
+    }
+}
+
 public enum RouteLineLayerPolicy {
     public static let routeCasingLayerId = "route-casing"
     public static let routeLayerId = "route"
@@ -557,6 +601,38 @@ public struct FogUnionGeometry: Sendable, Equatable {
         self.gridStepMeters = gridStepMeters
     }
 
+    fileprivate func protectingFrontier(against zones: [NativeCircle], zoom: Double) -> Self {
+        guard !zones.isEmpty, !frontierRings.isEmpty else { return self }
+        // MapLibre draws the outer rim beyond the polygon, in screen points.
+        let t = min(1, max(0, (zoom - 10) / 5))
+        let reach = (1 + t) * (VectorFogLayerPolicy.frontierMistOuterOffsetMinPt
+            + VectorFogLayerPolicy.frontierMistOuterWidthMinPt / 2 + VectorFogLayerPolicy.frontierMistOuterBlurMinPt)
+        let expanded = zones.map { zone in
+            let metersPerPoint = 40_075_017 * cos(zone.lat * .pi / 180) / (512 * exp2(zoom))
+            return NativeCircle(lat: zone.lat, lon: zone.lon, radiusMeters: zone.radiusMeters + reach * metersPerPoint)
+        }
+        let protectedRings = frontierRings.flatMap { ring -> [[RedactedGeoPoint]] in
+            guard FogUnionContourBuilder.mayOverlap(ring, zones: expanded) else { return [ring] }
+            var parts: [[RedactedGeoPoint]] = []
+            var part: [RedactedGeoPoint] = []
+            for (a, b) in zip(ring, ring.dropFirst()) {
+                if FogUnionContourBuilder.mayOverlap([a, b], zones: expanded) {
+                    if part.count >= 2 { parts.append(part) }
+                    part = []
+                } else {
+                    if part.isEmpty { part.append(a) }
+                    part.append(b)
+                }
+            }
+            if part.count >= 2 { parts.append(part) }
+            return parts
+        }
+        return Self(
+            revealedHoles: revealedHoles, enclosedFogIslands: enclosedFogIslands,
+            frontierRings: protectedRings, internalFacetSegments: internalFacetSegments, gridStepMeters: gridStepMeters
+        )
+    }
+
     public static let empty = FogUnionGeometry(revealedHoles: [], enclosedFogIslands: [], frontierRings: [], internalFacetSegments: [])
 }
 
@@ -577,8 +653,36 @@ public enum FogUnionContourBuilder {
     private static let lonBinCount: Int = 180_000_000
     private static let maxInternalFacetEdges: Int = 2_400
 
+    // A parent centroid or a snapped LOD stamp can cover a zone even when every input center is outside.
+    fileprivate static func mayOverlap(_ ring: [RedactedGeoPoint], zones: [NativeCircle]) -> Bool {
+        guard !zones.isEmpty, let first = ring.first else { return false }
+        var south = first.latDeg, north = first.latDeg
+        var west = first.lonDeg, east = first.lonDeg
+        var lon = west
+        for point in ring.dropFirst() {
+            lon += wrapDeltaLon(point.lonDeg - lon)
+            west = min(west, lon)
+            east = max(east, lon)
+            south = min(south, point.latDeg)
+            north = max(north, point.latDeg)
+        }
+        let angularScale = Double.pi / 360
+        let minCos = cos(max(abs(south), abs(north)) * 2 * angularScale)
+        return zones.contains { zone in
+            let dLat = max(0, south - zone.lat, zone.lat - north)
+            let midLon = (west + east) / 2
+            let dLon = max(0, abs(wrapDeltaLon(zone.lon - midLon)) - (east - west) / 2)
+            // Lower bound on the haversine distance to the entire Mercator polygon, including edges.
+            let y = sin(dLat * angularScale)
+            let x = sin(dLon * angularScale)
+            let limit = sin(min(.pi / 2, (zone.radiusMeters + 1) / (2 * 6_371_000)))
+            return y * y + x * x * minCos * cos(zone.lat * 2 * angularScale) <= limit * limit
+        }
+    }
+
     public static func build(
         cells: [FogCellInput],
+        excluding zones: [NativeCircle] = [],
         revealRadiusMeters: Double = VectorFogLayerPolicy.revealUnionRadiusMeters,
         gridStepMeters: Double = VectorFogLayerPolicy.sparseGridStepMeters,
         simplifyToleranceMeters: Double = VectorFogLayerPolicy.simplifyToleranceMeters
@@ -648,6 +752,7 @@ public enum FogUnionContourBuilder {
 
         for cellId in orderedCells {
             guard var ring = H3CellGeometry.cellToBoundary(cellId), ring.count >= 3 else { continue }
+            guard !mayOverlap(ring, zones: zones) else { continue }
             if unwrappedSignedAreaTwice(ring) < 0.0 {
                 ring.reverse()
             }
@@ -1095,12 +1200,18 @@ struct PostcardFrame: Equatable {
     let masked: Bool
     let fogVisible: Bool
     private var complete = false
+    let routeZoom: Double?
 
-    init(map: AnyObject, revision: UInt64, masked: Bool, fogVisible: Bool) {
+    init(map: AnyObject, revision: UInt64, masked: Bool, fogVisible: Bool, routeZoom: Double? = nil) {
         mapID = ObjectIdentifier(map)
         self.revision = revision
         self.masked = masked
         self.fogVisible = fogVisible
+        self.routeZoom = routeZoom
+    }
+
+    func matchesProjection(zoom: Double, pitch: Double) -> Bool {
+        routeZoom == nil || (routeZoom == zoom && pitch == 0)
     }
 
     mutating func didRender(on map: AnyObject, fullyRendered: Bool) {
@@ -1167,6 +1278,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
     public var onPrivacyZoneCameraCenterChanged: (@MainActor (_ coordinate: RedactedGeoPoint) -> Void)?
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
+    private(set) var privacyTrimMeters = 0.0
     var onReadPostcardPrivacyZones: (() throws -> [PersistedPrivacyZone])?
     private var reloadID: UInt64 = 0
     private var cellsRevision: UInt64 = 0
@@ -1737,6 +1849,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     }
 
     public func updateMaskedPrivacyZones(_ zones: [NativeCircle]) {
+        updateMaskedPrivacyZones(zones, extraTrimMeters: nil)
+    }
+
+    func updateMaskedPrivacyZones(_ zones: [NativeCircle], extraTrimMeters: Double?) {
         let changed = !matchesPrivacyZones(zones)
         #if canImport(MapLibre) && canImport(UIKit)
         if changed || waitingForPostcardMask {
@@ -1747,6 +1863,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         #endif
         guard changed else { return }
         maskedPrivacyZones = zones
+        let trim = zones.isEmpty ? 0 : Self.resolvePerExportTrimMeters(extraTrimMeters)
+        privacyTrimMeters = trim
         privacyZonesRevision &+= 1
         cachedMaskedFogUnion = nil
         let targetCellsRevision = cellsRevision
@@ -1757,7 +1875,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         if !currentCells.isEmpty && !zonesSnapshot.isEmpty {
             maskedPrecomputeTask = Task { @MainActor [weak self] in
                 let built = await Task.detached(priority: .utility) {
-                    let filtered = LiveMapLibreViewportProvider.filterCells(currentCells, excluding: zonesSnapshot)
+                    let filtered = LiveMapLibreViewportProvider.filterCells(currentCells, excluding: zonesSnapshot, extraTrimMeters: trim)
                     return FogUnionContourBuilder.build(cells: filtered)
                 }.value
                 guard !Task.isCancelled,
@@ -1789,7 +1907,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
                cached.privacyRevision == privacyZonesRevision {
                 return cached.geometry
             }
-            let filtered = Self.filterCells(cells, excluding: maskedPrivacyZones)
+            let filtered = Self.filterCells(cells, excluding: maskedPrivacyZones, extraTrimMeters: privacyTrimMeters)
             let built = FogUnionContourBuilder.build(cells: filtered)
             cachedMaskedFogUnion = (cellsRevision, privacyZonesRevision, built)
             return built
@@ -1889,6 +2007,27 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         guard points.count >= 2 else { return [] }
 
         let trimMeters = resolvePerExportTrimMeters(extraTrimMeters)
+        return splitRoute(points, masks: activeZones) { i, zone in
+            let latScale = 111_320.0
+            let lonScale = latScale * max(1e-6, cos(zone.lat * .pi / 180))
+            let a = points[i], b = points[i + 1]
+            return clippedParameterRange(
+                ax: (a.lonDeg - zone.lon) * lonScale, ay: (a.latDeg - zone.lat) * latScale,
+                bx: (b.lonDeg - zone.lon) * lonScale, by: (b.latDeg - zone.lat) * latScale,
+                radius: zone.radiusMeters + trimMeters
+            )
+        } interpolate: { i, t in
+            interpolateCoordinate(points[i], points[i + 1], t: t)
+        }
+    }
+
+    fileprivate nonisolated static func splitRoute<Mask>(
+        _ points: [RedactedGeoPoint],
+        masks: [Mask],
+        clip: (Int, Mask) -> (lower: Double, upper: Double)?,
+        interpolate: (Int, Double) -> RedactedGeoPoint
+    ) -> [[RedactedGeoPoint]] {
+        guard points.count >= 2 else { return [] }
         var segments: [[RedactedGeoPoint]] = []
         var current: [RedactedGeoPoint] = []
         let epsilon = 1e-9
@@ -1898,17 +2037,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             let end = points[idx + 1]
             var allowed: [(Double, Double)] = [(0.0, 1.0)]
 
-            for zone in activeZones {
-                let effectiveRadius = zone.radiusMeters + trimMeters
-                guard let clipped = clippedParameterRange(
-                    start: start,
-                    end: end,
-                    centerLat: zone.lat,
-                    centerLon: zone.lon,
-                    radiusMeters: effectiveRadius
-                ) else {
-                    continue
-                }
+            for mask in masks {
+                guard let clipped = clip(idx, mask) else { continue }
                 var nextAllowed: [(Double, Double)] = []
                 for (lo, hi) in allowed {
                     if clipped.upper <= lo || clipped.lower >= hi {
@@ -1936,8 +2066,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
             for (lo, hi) in allowed {
                 guard hi - lo > epsilon else { continue }
-                let segStart = lo <= epsilon ? start : interpolateCoordinate(start, end, t: lo)
-                let segEnd = hi >= 1.0 - epsilon ? end : interpolateCoordinate(start, end, t: hi)
+                let segStart = lo <= epsilon ? start : interpolate(idx, lo)
+                let segEnd = hi >= 1.0 - epsilon ? end : interpolate(idx, hi)
 
                 if lo <= epsilon && !current.isEmpty {
                     current.append(segEnd)
@@ -1963,26 +2093,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         return segments
     }
 
-    private static func clippedParameterRange(
-        start: RedactedGeoPoint,
-        end: RedactedGeoPoint,
-        centerLat: Double,
-        centerLon: Double,
-        radiusMeters: Double
+    fileprivate nonisolated static func clippedParameterRange(
+        ax: Double, ay: Double, bx: Double, by: Double, radius: Double
     ) -> (lower: Double, upper: Double)? {
-        let metersPerDegLat = 111_320.0
-        let cosLat = max(1e-6, cos(centerLat * .pi / 180.0))
-        let metersPerDegLon = metersPerDegLat * cosLat
-
-        let ax = (start.lonDeg - centerLon) * metersPerDegLon
-        let ay = (start.latDeg - centerLat) * metersPerDegLat
-        let bx = (end.lonDeg - centerLon) * metersPerDegLon
-        let by = (end.latDeg - centerLat) * metersPerDegLat
-
         let dx = bx - ax
         let dy = by - ay
         let a = dx * dx + dy * dy
-        let c = ax * ax + ay * ay - radiusMeters * radiusMeters
+        let c = ax * ax + ay * ay - radius * radius
 
         if a <= 1e-12 {
             return c <= 0.0 ? (0.0, 1.0) : nil
@@ -2041,6 +2158,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         reloadID &+= 1
         let request = reloadID
         let zonesSnapshot = maskedPrivacyZones
+        let trim = privacyTrimMeters
         let targetPrivacyRev = privacyZonesRevision
         let existingCache = resolvedCellsById
         let runner = nativeFogUnionRunner
@@ -2145,7 +2263,6 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             if zonesSnapshot.isEmpty {
                 maskedUnion = nil
             } else {
-                let trim = LiveMapLibreViewportProvider.resolvePerExportTrimMeters()
                 let nativeCircles = zonesSnapshot.map {
                     NativeFogPrivacyCircle(
                         effectiveLatDeg: $0.lat,
@@ -2272,12 +2389,11 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             )
             let circles: [NativeFogPrivacyCircle]
             if maskPrivacyZones && !maskedPrivacyZones.isEmpty {
-                let trim = Self.resolvePerExportTrimMeters()
                 circles = maskedPrivacyZones.map {
                     NativeFogPrivacyCircle(
                         effectiveLatDeg: $0.lat,
                         effectiveLonDeg: $0.lon,
-                        effectiveRadiusMeters: $0.radiusMeters + trim
+                        effectiveRadiusMeters: $0.radiusMeters + privacyTrimMeters
                     )
                 }
             } else {
@@ -2304,6 +2420,32 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             maskPrivacyZones: maskPrivacyZones,
             includeLiveSessionCells: includeLiveSessionCells
         )
+    }
+
+    func postcardFog(_ geometry: FogUnionGeometry, viewport: NativeFogViewportBBox?, zoom: Double) -> FogUnionGeometry {
+        guard !maskedPrivacyZones.isEmpty else { return geometry }
+        let zones = maskedPrivacyZones.map {
+            NativeCircle(lat: $0.lat, lon: $0.lon, radiusMeters: $0.radiusMeters + privacyTrimMeters)
+        }
+        let bounds = SharpHexNativeFogUnionRunner.expandedViewportWithGuardBand(rawViewport: viewport)
+        let visible = cells.filter { cell in
+            (bounds.minLat...bounds.maxLat).contains(cell.centerLat) && FogViewportCoveragePolicy.containsLongitude(
+                cell.centerLon, minLon: bounds.minLon, maxLon: bounds.maxLon
+            )
+        }
+        // A rejected LOD parent can lose an eligible child even when other parents survive.
+        let vertices = geometry.revealedHoles.reduce(0) { $0 + $1.count }
+            + geometry.enclosedFogIslands.reduce(0) { $0 + $1.count }
+        var budget = 250_000
+        let needsExact = geometry.revealedHoles.contains { FogUnionContourBuilder.mayOverlap($0, zones: zones) }
+            || visible.contains { cell in
+                let center = RedactedGeoPoint(latDeg: cell.centerLat, lonDeg: cell.centerLon)
+                guard !Self.isCoordinate(center, insideAny: zones) else { return false }
+                budget -= vertices
+                return budget < 0 || !FogUnionContourBuilder.contains(center, in: geometry)
+            }
+        let safe = needsExact ? FogUnionContourBuilder.build(cells: visible, excluding: zones) : geometry
+        return safe.protectingFrontier(against: zones, zoom: zoom)
     }
 
     func makeController(excludesPrivacyZones: Bool = false) throws -> MapFogEngineController {
@@ -2334,13 +2476,15 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     fileprivate func acceptPostcard(_ frame: PostcardFrame, on map: MLNMapView, cover: UIView) {
         guard map === latestPostcardMapView, cover.superview === map,
               frame.acceptsIdle(on: map, revision: revision),
+              frame.matchesProjection(zoom: map.zoomLevel, pitch: Double(map.camera.pitch)),
               !map.isHidden, map.bounds.width > 1, map.bounds.height > 1,
               maskedPrivacyZones.isEmpty || (frame.masked && frame.fogVisible) else { return }
         guard postcardMaskIsCurrent() else {
             waitingForPostcardMask = true
             return
         }
-        guard map === latestPostcardMapView, !map.isHidden, frame.revision == revision else { return }
+        guard map === latestPostcardMapView, !map.isHidden, frame.revision == revision,
+              frame.matchesProjection(zoom: map.zoomLevel, pitch: Double(map.camera.pitch)) else { return }
         waitingForPostcardMask = false
         cover.removeFromSuperview()
         readyPostcard.send(frame)
@@ -2349,6 +2493,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     var currentPostcardFrame: PostcardFrame? {
         guard let frame = readyPostcard.value, let map = latestPostcardMapView,
               map.window != nil, !map.isHidden, map.bounds.width > 1, map.bounds.height > 1,
+              frame.matchesProjection(zoom: map.zoomLevel, pitch: Double(map.camera.pitch)),
               frame.acceptsIdle(on: map, revision: revision) else { return nil }
         return frame
     }
@@ -2413,10 +2558,14 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             style: .sharePostcard,
             privacyZoneMasked: privacyZoneMasked
         )
-        let fogGeo = cachedOrBuildFogUnionGeometry(maskPrivacyZones: shouldMask, includeLiveSessionCells: false)
-        let routeSegments: [[RedactedGeoPoint]] = shouldMask
-            ? Self.filterRouteSegments(route, excluding: maskedPrivacyZones)
-            : (route.count >= 2 ? [route] : [])
+        let cached = cachedOrBuildFogUnionGeometry(maskPrivacyZones: shouldMask, includeLiveSessionCells: false)
+        let fogGeo = shouldMask ? postcardFog(cached, viewport: nil, zoom: zoom) : cached
+        guard let routeSegments = PostcardRouteMask.segments(
+            route, zones: shouldMask ? maskedPrivacyZones : [], trim: privacyTrimMeters, zoom: zoom
+        ) else {
+            try? FileManager.default.removeItem(at: tempStyleURL)
+            return nil
+        }
 
         let delegate = Cartography35SnapshotterDelegate(
             theme: theme,
@@ -3072,7 +3221,7 @@ enum Cartography35FogStyleApplier {
             return MLNPolyline(coordinates: coords, count: UInt(coords.count))
         }
         let shape: MLNShape = polylines.count == 1 ? polylines[0] : MLNMultiPolyline(polylines: polylines)
-        let source = MLNShapeSource(identifier: "planned-route", shape: shape, options: nil)
+        let source = MLNShapeSource(identifier: "planned-route", shape: shape, options: [.simplificationTolerance: 0])
         style.addSource(source)
 
         let casingColor: UIColor = .init(theme.colors.mapRouteCasing)
@@ -3083,13 +3232,13 @@ enum Cartography35FogStyleApplier {
         // Pass 1 (grounded strictly below buildings-3d): solid cased route
         let casingLayer = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeCasingLayerId, source: source)
         casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
-        casingLayer.lineWidth = NSExpression(forConstantValue: 7.5)
+        casingLayer.lineWidth = NSExpression(forConstantValue: PostcardRouteMask.casingWidth)
         casingLayer.lineCap = NSExpression(forConstantValue: "round")
         casingLayer.lineJoin = NSExpression(forConstantValue: "round")
 
         let lineLayer = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeLayerId, source: source)
         lineLayer.lineColor = NSExpression(forConstantValue: strokeColor)
-        lineLayer.lineWidth = NSExpression(forConstantValue: 4.5)
+        lineLayer.lineWidth = NSExpression(forConstantValue: PostcardRouteMask.strokeWidth)
         lineLayer.lineCap = NSExpression(forConstantValue: "round")
         lineLayer.lineJoin = NSExpression(forConstantValue: "round")
 
@@ -3108,13 +3257,13 @@ enum Cartography35FogStyleApplier {
         let hudTopCasing = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeCasingHudTopLayerId, source: source)
         hudTopCasing.isVisible = showsHudTopCasing
         hudTopCasing.lineColor = NSExpression(forConstantValue: casingColor)
-        hudTopCasing.lineWidth = NSExpression(forConstantValue: 7.5)
+        hudTopCasing.lineWidth = NSExpression(forConstantValue: PostcardRouteMask.casingWidth)
         hudTopCasing.lineCap = NSExpression(forConstantValue: "round")
         hudTopCasing.lineJoin = NSExpression(forConstantValue: "round")
 
         let xrayLayer = MLNLineStyleLayer(identifier: RouteLineLayerPolicy.routeXrayLayerId, source: source)
         xrayLayer.lineColor = NSExpression(forConstantValue: strokeColor)
-        xrayLayer.lineWidth = NSExpression(forConstantValue: 4.5)
+        xrayLayer.lineWidth = NSExpression(forConstantValue: PostcardRouteMask.strokeWidth)
         xrayLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: xrayOpacity))
         xrayLayer.lineCap = NSExpression(forConstantValue: "round")
         xrayLayer.lineJoin = NSExpression(forConstantValue: "round")
@@ -3520,9 +3669,9 @@ private struct AtlasMapView: UIViewRepresentable {
             let camera = map.camera
             camera.centerCoordinate = CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg)
             camera.heading = settings.cameraBearingDeg
-            let clampedPitch = Cartography35HorizonPolicy.clampedPitch(settings.cameraPitchDeg)
+            let clampedPitch = delegate.protectsPostcardRoute ? 0 : Cartography35HorizonPolicy.clampedPitch(settings.cameraPitchDeg)
             camera.pitch = CGFloat(clampedPitch)
-            provider.updateLiveCameraPitch(clampedPitch)
+            if !delegate.protectsPostcardRoute { provider.updateLiveCameraPitch(clampedPitch) }
             map.setCamera(camera, withDuration: settings.animateCamera ? 0.30 : 0.0, animationTimingFunction: nil)
         } else if cameraTrackingRequested && !isPostcard && settings.style != .privacyZoneEditor {
             let camera = map.camera
@@ -3715,7 +3864,19 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         }
 
+        var protectsPostcardRoute: Bool {
+            view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
+                && !view.provider.maskedPrivacyZones.isEmpty && view.provider.route.count >= 2
+        }
+
+        func mapView(_ map: MLNMapView, regionWillChangeAnimated animated: Bool) {
+            guard postcardFrame?.routeZoom != nil else { return }
+            changingPostcardProjection = true
+            coverPostcard(map)
+        }
+
         func mapViewRegionIsChanging(_ map: MLNMapView) {
+            guard !protectsPostcardRoute else { return }
             let currentPitch = Double(map.camera.pitch)
             if currentPitch > Cartography35HorizonPolicy.maxCameraPitchDeg + 0.5 {
                 let clampedCam = map.camera
@@ -3728,7 +3889,16 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
-            view.provider.updateLiveCameraPitch(Double(map.camera.pitch))
+            if !protectsPostcardRoute { view.provider.updateLiveCameraPitch(Double(map.camera.pitch)) }
+            let routeScaleChanged = postcardFrame?.routeZoom.map { $0 != map.zoomLevel } ?? false
+            if let frame = postcardFrame, frame.routeZoom != nil, map === view.provider.latestPostcardMapView,
+               frame.revision == view.provider.revision,
+               changingPostcardProjection || !frame.matchesProjection(zoom: map.zoomLevel, pitch: Double(map.camera.pitch)),
+               let style = map.style {
+                coverPostcard(map)
+                changingPostcardProjection = false
+                syncRouteOverlay(on: style, map: map)
+            }
             if view.settings.style == .atlasCorridor, CLLocationCoordinate2DIsValid(map.centerCoordinate) {
                 view.provider.plannerCenter = RedactedGeoPoint(latDeg: map.centerCoordinate.latitude, lonDeg: map.centerCoordinate.longitude)
             }
@@ -3747,7 +3917,7 @@ private struct AtlasMapView: UIViewRepresentable {
                let style = map.style {
                 let rawViewport = visibleNativeViewport(of: map)
                 let zoom = map.zoomLevel
-                if FogViewportCoveragePolicy.shouldSubmitDuringGesture(
+                if routeScaleChanged || FogViewportCoveragePolicy.shouldSubmitDuringGesture(
                     visible: rawViewport,
                     zoom: zoom,
                     coveredBounds: coveredFogBounds,
@@ -3786,6 +3956,7 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         var postcardFrame: PostcardFrame?
+        private var changingPostcardProjection = false
         private weak var postcardCover: UIView?
 
         func coverPostcard(_ map: MLNMapView) {
@@ -3799,13 +3970,13 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapViewDidFinishRenderingFrame(_ map: MLNMapView, fullyRendered: Bool) {
-            guard postcardFrame != nil else { return }
+            guard postcardFrame != nil, !changingPostcardProjection else { return }
             postcardFrame?.didRender(on: map, fullyRendered: fullyRendered)
             if !fullyRendered { coverPostcard(map) }
         }
 
         func mapViewDidBecomeIdle(_ map: MLNMapView) {
-            guard let postcardFrame, let cover = postcardCover else { return }
+            guard !changingPostcardProjection, let postcardFrame, let cover = postcardCover else { return }
             view.provider.acceptPostcard(postcardFrame, on: map, cover: cover)
         }
 
@@ -3823,17 +3994,11 @@ private struct AtlasMapView: UIViewRepresentable {
             #else
             resolvedPitch = Cartography35HorizonPolicy.clampedPitch(view.settings.cameraPitchDeg)
             #endif
-            camera.pitch = CGFloat(resolvedPitch)
+            camera.pitch = protectsPostcardRoute ? 0 : CGFloat(resolvedPitch)
             map.camera = camera
-            view.provider.updateLiveCameraPitch(resolvedPitch)
+            if !protectsPostcardRoute { view.provider.updateLiveCameraPitch(resolvedPitch) }
+            changingPostcardProjection = false
             syncDynamicOverlays(on: map, style: style)
-            if view.settings.style == .sharePostcard {
-                coverPostcard(map)
-                postcardFrame = PostcardFrame(
-                    map: map, revision: view.revision,
-                    masked: view.settings.privacyZoneMasked, fogVisible: view.settings.isFogOverlayVisible
-                )
-            }
             if view.settings.isRouteBuilderActive {
                 fitCameraToRouteAndWaypoints(on: map, animated: false)
             }
@@ -3906,7 +4071,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 syncManualHexOverlays(on: style)
             }
             if plan.syncRoute {
-                syncRouteOverlay(on: style)
+                syncRouteOverlay(on: style, map: map)
             }
             if plan.syncLiveRideOverlay {
                 syncLiveRideTrackOverlay(on: style)
@@ -4610,9 +4775,10 @@ private struct AtlasMapView: UIViewRepresentable {
                 maxLon: rawViewport.maxLon
             )
             lastFogZoom = zoom
+            let protectPostcard = shouldMaskPrivacy && view.settings.style == .sharePostcard
             Cartography35FogStyleApplier.applyFogLayers(
                 on: style,
-                fogGeo: fogGeo,
+                fogGeo: protectPostcard ? view.provider.postcardFog(fogGeo, viewport: rawViewport, zoom: zoom) : fogGeo,
                 theme: view.theme
             )
         }
@@ -4725,7 +4891,7 @@ private struct AtlasMapView: UIViewRepresentable {
             style.insertLayer(hudTopCasing, below: xrayLine)
         }
 
-        private func syncRouteOverlay(on style: MLNStyle) {
+        private func syncRouteOverlay(on style: MLNStyle, map: MLNMapView) {
             let routeLayerIds = [
                 Self.routeXrayLayerId,
                 Self.routeCasingHudTopLayerId,
@@ -4748,11 +4914,29 @@ private struct AtlasMapView: UIViewRepresentable {
                 privacyZoneMasked: view.settings.privacyZoneMasked
             )
             let line = view.settings.style == .atlasCorridor ? view.provider.atlasLine : view.provider.route
-            let routeSegments: [[RedactedGeoPoint]] = shouldMaskPrivacy
-                ? LiveMapLibreViewportProvider.filterRouteSegments(line, excluding: view.provider.maskedPrivacyZones)
-                : (line.count >= 2 ? [line] : [])
+            let isPostcardTrack = view.settings.style == .sharePostcard
+            let protectedTrack = protectsPostcardRoute
+            let routeSegments: [[RedactedGeoPoint]]?
+            if protectedTrack {
+                routeSegments = PostcardRouteMask.segments(
+                    line, zones: view.provider.maskedPrivacyZones, trim: view.provider.privacyTrimMeters, zoom: map.zoomLevel
+                )
+            } else {
+                routeSegments = shouldMaskPrivacy
+                    ? LiveMapLibreViewportProvider.filterRouteSegments(line, excluding: view.provider.maskedPrivacyZones)
+                    : (line.count >= 2 ? [line] : [])
+            }
+            if isPostcardTrack {
+                coverPostcard(map)
+                postcardFrame = routeSegments.map { _ in
+                    PostcardFrame(
+                        map: map, revision: view.revision, masked: view.settings.privacyZoneMasked,
+                        fogVisible: view.settings.isFogOverlayVisible, routeZoom: protectedTrack ? map.zoomLevel : nil
+                    )
+                }
+            }
 
-            guard !routeSegments.isEmpty else {
+            guard let routeSegments, !routeSegments.isEmpty else {
                 for layerId in routeLayerIds {
                     if let existingLayer = style.layer(withIdentifier: layerId) {
                         style.removeLayer(existingLayer)
@@ -4769,7 +4953,6 @@ private struct AtlasMapView: UIViewRepresentable {
                 return MLNPolyline(coordinates: coords, count: UInt(coords.count))
             }
             let shape: MLNShape = polylines.count == 1 ? polylines[0] : MLNMultiPolyline(polylines: polylines)
-            let isPostcardTrack = view.settings.style == .sharePostcard
             let stroke: UIColor = .init(view.theme.colors.accentRoutePrimary)
             let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
             let selectedLightPreview = view.isPreview && !view.settings.isRouteBuilderActive &&
@@ -4777,7 +4960,7 @@ private struct AtlasMapView: UIViewRepresentable {
             let xrayOpacity = selectedLightPreview ? 1.0 : RouteLineLayerPolicy.xrayOpacity(for: view.theme)
             let showsHudTopCasing = RouteLineLayerPolicy.showsHudTopCasing(for: view.theme)
             let lineWidthExpr: NSExpression = isPostcardTrack
-                ? NSExpression(forConstantValue: 4.5)
+                ? NSExpression(forConstantValue: PostcardRouteMask.strokeWidth)
                 : NSExpression(
                     forMLNInterpolating: .zoomLevelVariable,
                     curveType: .linear,
@@ -4788,7 +4971,7 @@ private struct AtlasMapView: UIViewRepresentable {
                     ])
                 )
             let casingWidthExpr: NSExpression = isPostcardTrack
-                ? NSExpression(forConstantValue: 7.5)
+                ? NSExpression(forConstantValue: PostcardRouteMask.casingWidth)
                 : NSExpression(
                     forMLNInterpolating: .zoomLevelVariable,
                     curveType: .linear,
@@ -4826,7 +5009,9 @@ private struct AtlasMapView: UIViewRepresentable {
                 return
             }
 
-            let source = MLNShapeSource(identifier: Self.routeSourceId, shape: shape, options: nil)
+            let source = MLNShapeSource(
+                identifier: Self.routeSourceId, shape: shape, options: protectedTrack ? [.simplificationTolerance: 0] : nil
+            )
             style.addSource(source)
 
             // INVARIANT: Pass 1 grounded below buildings-3d — 100% solid 2-layer cased route (0 dashes).
