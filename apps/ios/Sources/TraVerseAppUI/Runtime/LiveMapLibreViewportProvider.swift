@@ -1804,6 +1804,26 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
     }
 
+    func isUsableInstalledPack(_ packId: String) -> Bool {
+        guard RegionPackPathValidator.isValidPackID(packId) else { return false }
+        let directory = regionPacksRoot.appendingPathComponent(packId, isDirectory: true)
+        let manifest = directory.appendingPathComponent("manifest.json")
+        guard directory.resolvingSymlinksInPath().path == directory.path,
+              manifest.resolvingSymlinksInPath().path == manifest.path,
+              (try? manifest.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let basemap = try? Self.validatedBasemapURL(installedPack: directory, regionPacksRoot: regionPacksRoot),
+              basemap.path == directory.appendingPathComponent("basemap.pmtiles").path,
+              FileManager.default.isReadableFile(atPath: basemap.path),
+              let size = try? basemap.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0,
+              let bbox = Self.manifestBBox(at: directory) else { return false }
+        do {
+            try bbox.validate()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     public static func firstInstalledPackDirectory(in regionPacksRoot: URL) -> URL? {
         bestInstalledPackDirectory(in: regionPacksRoot, for: nil)
     }

@@ -233,6 +233,9 @@ public final class TraVerseUiStore: ObservableObject {
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
     private let userDefaults: UserDefaults?
     private let quotaStore: IosKeychainQuotaStore?
+    private var regionQuotaRestored = false
+    private var attemptedInitialHome = false
+    private static let regionQuotaError = "Не удалось подтвердить домашний регион. Попробуйте ещё раз."
 
     private var activeQuestRoutePoints: [RedactedGeoPoint] = []
     private var activeQuestTotalDistanceMeters: Double = 0.0
@@ -4262,9 +4265,16 @@ public final class TraVerseUiStore: ObservableObject {
 
         let resolvedActiveId = activePackId.flatMap { installedPackIds.contains($0) ? $0 : nil }
             ?? installedPackIds.sorted().first
-        if regionPackManager.homePackId == nil, let resolvedActiveId {
-            regionPackManager.homePackId = resolvedActiveId
-            persistRegionPackQuota()
+        // An activation also refreshes this catalog. Never retry a failed initial assignment on “Select”.
+        if !attemptedInitialHome, let resolvedActiveId, regionPackManager.downloadingPackId == nil {
+            attemptedInitialHome = true
+            if regionPackManager.homePackId == nil, regionQuotaRestored, quotaStore != nil,
+               let map = mapViewportProvider as? LiveMapLibreViewportProvider,
+               map.isUsableInstalledPack(resolvedActiveId) {
+                persistRegionPackQuota(homeId: resolvedActiveId,
+                                       switchMs: regionPackManager.lastHomePackSwitchEpochMs,
+                                       maxClock: regionPackManager.maxSeenWallClockMs)
+            }
         }
         let homeId = regionPackManager.homePackId
         let downloadingId = regionPackManager.downloadingPackId
@@ -4309,8 +4319,9 @@ public final class TraVerseUiStore: ObservableObject {
         }
 
         let effectiveNow = max(max(0, nowEpochMs), regionPackManager.maxSeenWallClockMs)
-        regionPackManager.maxSeenWallClockMs = effectiveNow
-        persistRegionPackQuota()
+        guard persistRegionPackQuota(homeId: regionPackManager.homePackId,
+                                     switchMs: regionPackManager.lastHomePackSwitchEpochMs,
+                                     maxClock: effectiveNow) else { return }
 
         let hasPro = effectiveHasProAccess
         if !hasPro && regionPackManager.downloadedPackCount >= RegionPackManagerSnapshot.freeMaxDownloadedPacks {
@@ -4382,9 +4393,9 @@ public final class TraVerseUiStore: ObservableObject {
 
                 guard !Task.isCancelled else { return }
                 if completed {
-                    self.regionPackManager.homePackId = pendingHomeId
-                    self.regionPackManager.lastHomePackSwitchEpochMs = pendingSwitchEpochMs
-                    self.persistRegionPackQuota()
+                    self.persistRegionPackQuota(homeId: pendingHomeId,
+                                                switchMs: pendingSwitchEpochMs,
+                                                maxClock: effectiveNow)
                     self.regionPackManager.activePackId = packId
                     self.regionPackManager.packs = self.regionPackManager.packs.map { item in
                         var copy = item
@@ -4393,7 +4404,7 @@ public final class TraVerseUiStore: ObservableObject {
                             copy.downloadFraction = 1.0
                         }
                         copy.isActive = copy.isDownloaded && copy.packId == packId
-                        copy.isHomePack = copy.packId == pendingHomeId
+                        copy.isHomePack = copy.packId == self.regionPackManager.homePackId
                         return copy
                     }
                     if let installedItem = self.regionPackManager.packs.first(where: { $0.packId == packId }) {
@@ -4422,6 +4433,45 @@ public final class TraVerseUiStore: ObservableObject {
         updateManagedPackItem(packId: packId) { item in
             item.isDownloading = false
             item.downloadFraction = 0.0
+        }
+    }
+
+    public func setManagedHomeRegionPack(packId: String) {
+        regionPackManager.errorMessage = nil
+        guard regionPackManager.downloadingPackId == nil,
+              regionPackManager.packs.contains(where: { $0.packId == packId && $0.isDownloaded && !$0.isDownloading }),
+              let map = mapViewportProvider as? LiveMapLibreViewportProvider,
+              map.isUsableInstalledPack(packId) else {
+            regionPackManager.errorMessage = "Выберите доступный скачанный регион."
+            return
+        }
+        if !regionQuotaRestored { restoreRegionPackQuotaWithKeychainMigration() }
+        guard regionQuotaRestored, let quotaStore else {
+            regionPackManager.errorMessage = Self.regionQuotaError
+            return
+        }
+        do {
+            let outcome = try quotaStore.switchHomeRegionPack(
+                accessState: effectiveHasProAccess ? .proActive : .free,
+                newPackId: packId,
+                expectedCurrentPackId: regionPackManager.homePackId
+            )
+            switch outcome {
+            case .switched(let state):
+                regionPackManager.homePackId = state.homeRegionPackId
+                regionPackManager.lastHomePackSwitchEpochMs = state.lastHomePackSwitchEpochMs
+                regionPackManager.maxSeenWallClockMs = state.maxSeenWallClockMs
+                regionPackManager.packs = regionPackManager.packs.map { item in
+                    var copy = item
+                    copy.isHomePack = copy.packId == state.homeRegionPackId
+                    return copy
+                }
+                refreshRegionPackQuotaBanner(nowEpochMs: state.maxSeenWallClockMs)
+            case .cooldownActive:
+                regionPackManager.errorMessage = "На Free домашний регион можно менять раз в 30 дней."
+            }
+        } catch {
+            regionPackManager.errorMessage = Self.regionQuotaError
         }
     }
 
@@ -4546,66 +4596,65 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     private func restoreRegionPackQuotaWithKeychainMigration() {
-        let kcState = quotaStore?.loadQuotaState()
-        let legacyHomeId = userDefaults?.string(forKey: Self.homePackQuotaIdDefaultsKey)
-        let legacySwitchMs = (userDefaults?.object(forKey: Self.homePackSwitchEpochDefaultsKey) as? NSNumber)?.int64Value
-        let legacyMaxClock = (userDefaults?.object(forKey: Self.homePackMaxWallClockDefaultsKey) as? NSNumber)?.int64Value ?? 0
-
-        let mergedHomeId = kcState?.homeRegionPackId ?? legacyHomeId
-        let mergedSwitchMs = kcState?.lastHomePackSwitchEpochMs ?? legacySwitchMs
-        let mergedMaxClock = max(kcState?.maxSeenWallClockMs ?? 0, legacyMaxClock)
-
-        regionPackManager.homePackId = mergedHomeId
-        regionPackManager.lastHomePackSwitchEpochMs = mergedSwitchMs
-        regionPackManager.maxSeenWallClockMs = mergedMaxClock
-
-        // INVARIANT: ADR-004 §2.3 — Migrate legacy UserDefaults quota into device-only Keychain so reinstall cannot bypass 30d cooldown.
-        if let quotaStore,
-           (legacyHomeId != nil || legacySwitchMs != nil || legacyMaxClock > 0) {
-            var updated = kcState ?? KeychainQuotaState()
-            var changed = false
-            if updated.homeRegionPackId == nil, let mergedHomeId {
-                updated.homeRegionPackId = mergedHomeId
-                changed = true
+        do {
+            let legacyHomeId = userDefaults?.string(forKey: Self.homePackQuotaIdDefaultsKey)
+            let legacySwitch = (userDefaults?.object(forKey: Self.homePackSwitchEpochDefaultsKey) as? NSNumber)?.int64Value
+            let legacyClock = (userDefaults?.object(forKey: Self.homePackMaxWallClockDefaultsKey) as? NSNumber)?.int64Value ?? 0
+            var state = KeychainQuotaState(homeRegionPackId: legacyHomeId, lastHomePackSwitchEpochMs: legacySwitch,
+                                           maxSeenWallClockMs: legacyClock)
+            if let quotaStore {
+                if legacyHomeId != nil || legacySwitch != nil || legacyClock > 0 {
+                    state = try quotaStore.updateQuotaState { current in
+                        current.homeRegionPackId = current.homeRegionPackId ?? legacyHomeId
+                        current.lastHomePackSwitchEpochMs = current.lastHomePackSwitchEpochMs ?? legacySwitch
+                        current.maxSeenWallClockMs = max(current.maxSeenWallClockMs, legacyClock)
+                    }
+                    userDefaults?.removeObject(forKey: Self.homePackQuotaIdDefaultsKey)
+                    userDefaults?.removeObject(forKey: Self.homePackSwitchEpochDefaultsKey)
+                    userDefaults?.removeObject(forKey: Self.homePackMaxWallClockDefaultsKey)
+                } else {
+                    state = try quotaStore.readQuotaState() ?? KeychainQuotaState()
+                }
             }
-            if updated.lastHomePackSwitchEpochMs == nil, let mergedSwitchMs {
-                updated.lastHomePackSwitchEpochMs = mergedSwitchMs
-                changed = true
-            }
-            if mergedMaxClock > updated.maxSeenWallClockMs {
-                updated.maxSeenWallClockMs = mergedMaxClock
-                changed = true
-            }
-            if changed {
-                try? quotaStore.saveQuotaState(updated)
-            }
-            userDefaults?.removeObject(forKey: Self.homePackQuotaIdDefaultsKey)
-            userDefaults?.removeObject(forKey: Self.homePackSwitchEpochDefaultsKey)
-            userDefaults?.removeObject(forKey: Self.homePackMaxWallClockDefaultsKey)
+            regionPackManager.homePackId = state.homeRegionPackId
+            regionPackManager.lastHomePackSwitchEpochMs = state.lastHomePackSwitchEpochMs
+            regionPackManager.maxSeenWallClockMs = state.maxSeenWallClockMs
+            regionQuotaRestored = true
+        } catch {
+            regionPackManager.errorMessage = Self.regionQuotaError
         }
     }
 
-    private func persistRegionPackQuota() {
+    @discardableResult
+    private func persistRegionPackQuota(homeId: String?, switchMs: Int64?, maxClock: Int64) -> Bool {
+        guard regionQuotaRestored else {
+            regionPackManager.errorMessage = Self.regionQuotaError
+            return false
+        }
+        var highWater = maxClock
         if let quotaStore {
-            var state = quotaStore.loadQuotaState()
-            if let homeId = regionPackManager.homePackId {
-                state.homeRegionPackId = homeId
+            do {
+                let expectedHome = regionPackManager.homePackId
+                let saved = try quotaStore.updateQuotaState { state in
+                    guard state.homeRegionPackId == expectedHome else { throw KeychainBackingError.staleHome }
+                    state.homeRegionPackId = homeId
+                    state.lastHomePackSwitchEpochMs = switchMs
+                    state.maxSeenWallClockMs = maxClock
+                }
+                highWater = saved.maxSeenWallClockMs
+            } catch {
+                regionPackManager.errorMessage = Self.regionQuotaError
+                return false
             }
-            if let switchMs = regionPackManager.lastHomePackSwitchEpochMs {
-                state.lastHomePackSwitchEpochMs = switchMs
-            }
-            state.maxSeenWallClockMs = max(state.maxSeenWallClockMs, regionPackManager.maxSeenWallClockMs)
-            try? quotaStore.saveQuotaState(state)
-            return
+        } else if let defaults = userDefaults {
+            if let homeId { defaults.set(homeId, forKey: Self.homePackQuotaIdDefaultsKey) }
+            if let switchMs { defaults.set(NSNumber(value: switchMs), forKey: Self.homePackSwitchEpochDefaultsKey) }
+            defaults.set(NSNumber(value: highWater), forKey: Self.homePackMaxWallClockDefaultsKey)
         }
-        guard let defaults = userDefaults else { return }
-        if let homeId = regionPackManager.homePackId {
-            defaults.set(homeId, forKey: Self.homePackQuotaIdDefaultsKey)
-        }
-        if let switchMs = regionPackManager.lastHomePackSwitchEpochMs {
-            defaults.set(NSNumber(value: switchMs), forKey: Self.homePackSwitchEpochDefaultsKey)
-        }
-        defaults.set(NSNumber(value: regionPackManager.maxSeenWallClockMs), forKey: Self.homePackMaxWallClockDefaultsKey)
+        regionPackManager.homePackId = homeId
+        regionPackManager.lastHomePackSwitchEpochMs = switchMs
+        regionPackManager.maxSeenWallClockMs = highWater
+        return true
     }
 
     public func selectGarageTab(_ selection: TvPillSelection) {
