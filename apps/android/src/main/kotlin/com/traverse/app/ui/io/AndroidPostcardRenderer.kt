@@ -580,20 +580,6 @@ object AndroidPostcardRenderer {
             canvas.drawLine(mapRect.left + 16f, y, mapRect.right - 16f, y, strokePaint)
         }
 
-        // Subtle Privacy Zone masked circles (strictly when real active zones project inside the crop)
-        if (spec.showPrivacyZoneChip && spec.constellation.privacyZoneMarkers.isNotEmpty()) {
-            val zoneRadius = 82f
-            for (center in spec.constellation.privacyZoneMarkers) {
-                fillPaint.color = palette.privacyFillArgb
-                canvas.drawCircle(center.x, center.y, zoneRadius, fillPaint)
-                strokePaint.color = palette.privacyStrokeArgb
-                strokePaint.strokeWidth = 4f
-                strokePaint.pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
-                canvas.drawCircle(center.x, center.y, zoneRadius, strokePaint)
-            }
-            strokePaint.pathEffect = null
-        }
-
         // Draw masked shareable hex constellation (non-island first, then largest Territory Island + amber frontier)
         val dots = spec.constellation.dots
         val hexRadius = when {
@@ -730,7 +716,6 @@ data class MilestoneHexDot(
 
 data class MilestoneProjectedConstellation(
     val dots: List<MilestoneHexDot>,
-    val privacyZoneMarkers: List<PostcardCanvasPoint>,
     val maskedOutHexCount: Int,
 ) {
     override fun toString(): String = "MilestoneProjectedConstellation(<redacted>)"
@@ -807,7 +792,6 @@ object MilestonePostcardLayout {
         if (surviving.isEmpty() || width <= 0f || height <= 0f) {
             return MilestoneProjectedConstellation(
                 dots = emptyList(),
-                privacyZoneMarkers = emptyList(),
                 maskedOutHexCount = maskedOutCount,
             )
         }
@@ -852,20 +836,8 @@ object MilestonePostcardLayout {
             MilestoneHexDot(x = x, y = y, isLargestIsland = isIsland, isFrontier = isFrontier)
         }
 
-        val activeZones = activePrivacyZones.filter { it.active }
-        val zoneMarkers = activeZones.mapNotNull { zone ->
-            val x = offsetX + ((zone.effectiveCenterLonDeg - minLon) * lonScale * scale).toFloat()
-            val y = offsetY + ((maxLat - zone.effectiveCenterLatDeg) * scale).toFloat()
-            if (x in left..(left + width) && y in top..(top + height)) {
-                PostcardCanvasPoint(x = x, y = y)
-            } else {
-                null
-            }
-        }
-
         return MilestoneProjectedConstellation(
             dots = dots,
-            privacyZoneMarkers = zoneMarkers,
             maskedOutHexCount = maskedOutCount,
         )
     }

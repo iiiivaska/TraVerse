@@ -55,7 +55,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -2444,8 +2443,6 @@ fun DataMilestoneShareCardScreen(
                         val corridorColor = theme.mapFog.plannedRoute
                         val amberColor = theme.colors.accentSecondary
                         val haloColor = theme.colors.inkInverse
-                        val privacyFill = theme.mapFog.privacyZone
-                        val privacyStroke = theme.colors.accentPrimary
 
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val w = size.width
@@ -2463,25 +2460,6 @@ fun DataMilestoneShareCardScreen(
 
                             val scaleX = w / (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 128f)
                             val scaleY = h / 1144f
-
-                            if (effectiveHideHome && spec.showPrivacyZoneChip) {
-                                val markers = spec.constellation.privacyZoneMarkers
-                                for (marker in markers) {
-                                    val cx = (marker.x - 64f) * scaleX
-                                    val cy = (marker.y - 176f) * scaleY
-                                    val radius = w * 0.08f
-                                    drawCircle(color = privacyFill, radius = radius, center = Offset(cx, cy))
-                                    drawCircle(
-                                        color = privacyStroke,
-                                        radius = radius,
-                                        center = Offset(cx, cy),
-                                        style = Stroke(
-                                            width = 2.5f,
-                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
-                                        ),
-                                    )
-                                }
-                            }
 
                             val dotRadius = when {
                                 spec.constellation.dots.size <= 30 -> w * 0.028f
