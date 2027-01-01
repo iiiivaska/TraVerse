@@ -4,12 +4,20 @@ import TraVerseAppCore
 
 public protocol KeychainBackingStore: Sendable {
     func read(service: String, account: String) -> Data?
+    func readChecked(service: String, account: String) throws -> Data?
     func write(_ data: Data, service: String, account: String) throws
     func delete(service: String, account: String) throws
 }
 
+public extension KeychainBackingStore {
+    func readChecked(service: String, account: String) throws -> Data? {
+        read(service: service, account: account)
+    }
+}
+
 public enum KeychainBackingError: Error, Equatable, Sendable {
     case unhandledStatus(Int32)
+    case staleHome
 }
 
 // INVARIANT: ADR-004 §2.3 — Persist Free quota high-water clock and counters in device-only iOS Keychain so they survive app reinstall without syncing to iCloud.
@@ -17,6 +25,10 @@ public final class SecurityKeychainBackingStore: KeychainBackingStore, Sendable 
     public init() {}
 
     public func read(service: String, account: String) -> Data? {
+        try? readChecked(service: service, account: account)
+    }
+
+    public func readChecked(service: String, account: String) throws -> Data? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -26,8 +38,10 @@ public final class SecurityKeychainBackingStore: KeychainBackingStore, Sendable 
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainBackingError.unhandledStatus(status) }
+        guard let data = result as? Data else { throw KeychainBackingError.unhandledStatus(errSecDecode) }
+        return data
     }
 
     public func write(_ data: Data, service: String, account: String) throws {
@@ -119,8 +133,24 @@ public final class IosKeychainQuotaStore: @unchecked Sendable {
         lock.withLock { loadLocked() }
     }
 
+    func readQuotaState() throws -> KeychainQuotaState? {
+        try lock.withLock { try readLocked() }
+    }
+
     public func saveQuotaState(_ state: KeychainQuotaState) throws {
-        try lock.withLock { try saveLocked(state) }
+        try updateQuotaState { $0 = state }
+    }
+
+    @discardableResult
+    func updateQuotaState(_ mutate: (inout KeychainQuotaState) throws -> Void) throws -> KeychainQuotaState {
+        try lock.withLock {
+            let previous = try readLocked()
+            var state = previous ?? KeychainQuotaState()
+            try mutate(&state)
+            state.maxSeenWallClockMs = max(state.maxSeenWallClockMs, previous?.maxSeenWallClockMs ?? 0)
+            if state != previous { try saveLocked(state) }
+            return state
+        }
     }
 
     // INVARIANT: ADR-004 §2.3 — High-water-mark wall clock ratchets monotonically so clock rollback never refunds quotas.
@@ -170,7 +200,7 @@ public final class IosKeychainQuotaStore: @unchecked Sendable {
         succeeded: Bool
     ) throws -> KeychainQuotaState {
         try lock.withLock {
-            var state = loadLocked()
+            var state = try readLocked() ?? KeychainQuotaState()
             let now = max(max(0, clock()), state.maxSeenWallClockMs)
             state.maxSeenWallClockMs = now
 
@@ -190,40 +220,30 @@ public final class IosKeychainQuotaStore: @unchecked Sendable {
     @discardableResult
     public func switchHomeRegionPack(
         accessState: BillingAccessState,
-        newPackId: String
+        newPackId: String,
+        expectedCurrentPackId: String? = nil
     ) throws -> QuotaHomePackSwitchOutcome {
         let trimmed = newPackId.trimmingCharacters(in: .whitespacesAndNewlines)
         precondition(!trimmed.isEmpty, "newPackId must not be blank")
 
         return try lock.withLock {
-            var state = loadLocked()
+            var state = try readLocked() ?? KeychainQuotaState()
+            if let expectedCurrentPackId, state.homeRegionPackId != expectedCurrentPackId {
+                throw KeychainBackingError.staleHome
+            }
+            if state.homeRegionPackId == trimmed { return .switched(state) }
             let now = max(max(0, clock()), state.maxSeenWallClockMs)
-            state.maxSeenWallClockMs = now
-
-            if state.homeRegionPackId == trimmed {
-                try saveLocked(state)
-                return .switched(state)
-            }
-            if state.homeRegionPackId == nil || accessState.hasProAccess {
-                let hadPreviousHome = state.homeRegionPackId != nil
-                state.homeRegionPackId = trimmed
-                if hadPreviousHome {
-                    state.lastHomePackSwitchEpochMs = now
+            if state.homeRegionPackId != nil {
+                if !accessState.hasProAccess, let lastSwitch = state.lastHomePackSwitchEpochMs {
+                    let elapsed = now - lastSwitch
+                    if elapsed < Self.homePackSwitchCooldownMs {
+                        return .cooldownActive(state: state, remainingMs: Self.homePackSwitchCooldownMs - elapsed)
+                    }
                 }
-                try saveLocked(state)
-                return .switched(state)
+                state.lastHomePackSwitchEpochMs = now
             }
-
-            if let lastSwitch = state.lastHomePackSwitchEpochMs {
-                let elapsed = now - lastSwitch
-                if elapsed < Self.homePackSwitchCooldownMs {
-                    try saveLocked(state)
-                    return .cooldownActive(state: state, remainingMs: Self.homePackSwitchCooldownMs - elapsed)
-                }
-            }
-
             state.homeRegionPackId = trimmed
-            state.lastHomePackSwitchEpochMs = now
+            state.maxSeenWallClockMs = now
             try saveLocked(state)
             return .switched(state)
         }
@@ -252,17 +272,16 @@ public final class IosKeychainQuotaStore: @unchecked Sendable {
     }
 
     private func loadLocked() -> KeychainQuotaState {
-        guard let raw = backing.read(service: service, account: Self.quotaAccount),
-              let decoded = try? decoder.decode(KeychainQuotaState.self, from: raw) else {
-            return KeychainQuotaState()
-        }
-        return decoded
+        (try? readLocked()) ?? KeychainQuotaState()
+    }
+
+    private func readLocked() throws -> KeychainQuotaState? {
+        guard let raw = try backing.readChecked(service: service, account: Self.quotaAccount) else { return nil }
+        return try decoder.decode(KeychainQuotaState.self, from: raw)
     }
 
     private func saveLocked(_ state: KeychainQuotaState) throws {
-        var ratcheted = state
-        ratcheted.maxSeenWallClockMs = max(ratcheted.maxSeenWallClockMs, loadLocked().maxSeenWallClockMs)
-        let data = try encoder.encode(ratcheted)
+        let data = try encoder.encode(state)
         try backing.write(data, service: service, account: Self.quotaAccount)
     }
 

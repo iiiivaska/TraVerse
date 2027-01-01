@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import com.traverse.adapters.nativebridge.IndexedGraphState
 import com.traverse.adapters.nativebridge.NativeLoaderConfig
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.domain.model.GeoCoordinate
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class InstalledRoutingPackCandidate(
     val packId: String,
@@ -44,6 +46,14 @@ internal class NativeRoutingActor(
     override suspend fun isOpen() = adapter.isOpen()
 }
 
+internal fun interface RouteQuotaCommit {
+    suspend fun commitQuotaIfCurrent(
+        expected: RegionPackRouting.Revision,
+        probe: () -> IndexedGraphState,
+        commit: suspend () -> Unit,
+    ): Boolean
+}
+
 internal class RegionPackRouting(
     private val packDirectoryProvider: () -> File,
     private val cache: File,
@@ -53,10 +63,68 @@ internal class RegionPackRouting(
     private val multiAssembler: ((archivePaths: List<String>, epochs: List<String>, outputDir: String) -> String?)? = null,
     private val catalogProvider: () -> RegionPackCatalog? = { null },
     private val preferredRevision: () -> Long = { 0L },
-) : RoutingEnginePort {
+) : RoutingEnginePort, RouteQuotaCommit {
     private val mutex = Mutex()
     private var preparedSelectionKey: String? = null
     private var preparedPath: String? = null
+    private val filesRevision = AtomicLong()
+    private val quotaCommit = Mutex()
+
+    internal data class Revision(val preferred: Long, val files: Long)
+
+    internal fun currentRevision(): Revision? {
+        val files = filesRevision.get()
+        if (files % 2L != 0L) return null
+        val preferred = preferredRevision()
+        return if (filesRevision.get() == files) Revision(preferred, files) else null
+    }
+
+    override suspend fun commitQuotaIfCurrent(
+        expected: Revision,
+        probe: () -> IndexedGraphState,
+        commit: suspend () -> Unit,
+    ): Boolean {
+        while (true) {
+            quotaCommit.withLock {
+                currentCoroutineContext().ensureActive()
+                if (currentRevision() != expected) return false
+                when (probe()) {
+                    IndexedGraphState.CHANGED -> return false
+                    IndexedGraphState.CURRENT -> {
+                        currentCoroutineContext().ensureActive()
+                        commit()
+                        return true
+                    }
+                    IndexedGraphState.BUSY -> Unit
+                }
+            }
+            // Never delay revocation while waiting for the actor. Only a fresh probe admits the write.
+            if (!adapter.isOpen()) return false
+        }
+    }
+
+    // installMutex → routing mutex → actor. Odd revisions revoke readers before waiting for a solve.
+    internal suspend fun <T> changeInstalledFiles(change: () -> T): T {
+        val before = filesRevision.get()
+        val after = Math.addExact(before, 2L)
+        // Serialize revocation with the quota write, never with the download or an in-flight solve.
+        quotaCommit.withLock {
+            check(before % 2L == 0L && filesRevision.compareAndSet(before, before + 1L))
+        }
+        try {
+            return mutex.withLock {
+                currentCoroutineContext().ensureActive()
+                if (adapter.isOpen()) adapter.close()
+                preparedSelectionKey = null
+                preparedPath = null
+                currentCoroutineContext().ensureActive()
+                change()
+            }
+        } finally {
+            // Even a restored directory cannot make an earlier route current again.
+            filesRevision.set(after)
+        }
+    }
 
     private external fun assemble(path: String, epoch: String, directory: String): String?
 
@@ -86,13 +154,14 @@ internal class RegionPackRouting(
     }
 
     private suspend fun <T> withGraph(waypoints: List<GeoCoordinate>, compute: suspend () -> T?): T? {
-        val revision = preferredRevision()
+        currentCoroutineContext().ensureActive()
+        val revision = currentRevision() ?: return null
         return mutex.withLock {
             currentCoroutineContext().ensureActive()
-            if (preferredRevision() != revision || !mountLocked(waypoints, revision)) return@withLock null
+            if (currentRevision() != revision || !mountLocked(waypoints, revision)) return@withLock null
             currentCoroutineContext().ensureActive()
-            val result = if (preferredRevision() == revision) compute() else null
-            if (preferredRevision() == revision) return@withLock result
+            val result = if (currentRevision() == revision) compute() else null
+            if (currentRevision() == revision) return@withLock result
             adapter.close()
             preparedSelectionKey = null
             preparedPath = null
@@ -103,7 +172,7 @@ internal class RegionPackRouting(
     suspend fun openForWaypoints(waypoints: List<GeoCoordinate>): Boolean =
         withGraph(waypoints) { true } == true
 
-    private suspend fun mountLocked(waypoints: List<GeoCoordinate>, revision: Long): Boolean {
+    private suspend fun mountLocked(waypoints: List<GeoCoordinate>, revision: Revision): Boolean {
         val candidates = discoverInstalledCandidates()
         // Tests can supply a pre-opened actor without any disk-backed graph.
         if (candidates.isEmpty() && preparedSelectionKey == null) return adapter.isOpen()
@@ -123,7 +192,7 @@ internal class RegionPackRouting(
             return false
         }
 
-        val selectionKey = selected.joinToString(separator = "|", prefix = "$revision|") { item ->
+        val selectionKey = selected.joinToString(separator = "|", prefix = "${revision.preferred}:${revision.files}|") { item ->
             "${item.packId}:${item.canonicalTarFile.path}:${item.manifestText.hashCode()}:${item.canonicalTarFile.length()}"
         }
         if (preparedSelectionKey == selectionKey && adapter.isOpen()) {
@@ -175,7 +244,7 @@ internal class RegionPackRouting(
             }
         } ?: return false
 
-        if (preferredRevision() != revision || !adapter.open(combined)) return false
+        if (currentRevision() != revision || !adapter.open(combined)) return false
         preparedSelectionKey = selectionKey
         preparedPath = combined
         return true

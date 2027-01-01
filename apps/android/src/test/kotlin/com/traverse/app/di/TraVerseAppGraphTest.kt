@@ -5,6 +5,9 @@ import com.traverse.adapters.healthkit.HealthKitFetchResult
 import com.traverse.adapters.healthkit.HealthKitImportOutcome
 import com.traverse.adapters.healthkit.HealthKitSourceClient
 import com.traverse.adapters.healthkit.HealthKitWorkoutRecord
+import com.traverse.adapters.nativebridge.BicycleArchive
+import com.traverse.adapters.nativebridge.CheckedRouteResponse
+import com.traverse.adapters.nativebridge.IndexedGraphState
 import com.traverse.adapters.nativebridge.NativeClipCircle
 import com.traverse.adapters.nativebridge.NativeClipResult
 import com.traverse.adapters.nativebridge.NativeFogCellInput
@@ -15,6 +18,8 @@ import com.traverse.adapters.nativebridge.NativeFogViewport
 import com.traverse.adapters.nativebridge.NativeGpsFix
 import com.traverse.adapters.nativebridge.NativeLoaderConfig
 import com.traverse.adapters.nativebridge.NativeRecordingBridge
+import com.traverse.adapters.nativebridge.NativeRouteManeuver
+import com.traverse.adapters.nativebridge.NativeRouteOptionsV3
 import com.traverse.adapters.nativebridge.NativeRouteResponse
 import com.traverse.adapters.nativebridge.NativeRoutingBridge
 import com.traverse.adapters.nativebridge.NativeWalRecovery
@@ -37,6 +42,11 @@ import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.quest.BicycleAccessReason
+import com.traverse.domain.quest.BicycleEvidence
+import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.OfflineRouteRequest
+import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.imports.BulkImportIntent
@@ -50,14 +60,23 @@ import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryIntent
 import com.traverse.storage.JvmStorageFactory
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Properties
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.CRC32
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1251,6 +1270,123 @@ class TraVerseAppGraphTest {
             overrideGraph.close()
         } finally {
             tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun revokeAfterRevalidationDoesNotChargeOrDeliver() = checkRouteQuota(revoke = true)
+
+    @Test
+    fun busyActorRetainsCurrentRouteAndChargesOnce() = checkRouteQuota(revoke = false)
+
+    private fun checkRouteQuota(revoke: Boolean) = runTest {
+        val root = Files.createTempDirectory("atlas-quota").toFile()
+        val paths = testStoragePaths(root)
+        val bundle = JvmStorageFactory.create(
+            mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+            hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+            cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+        )
+        val clock = Clock { 1_770_000_000_000L }
+        val ids = UuidV7Generator(clock, Random(374))
+        val a = GeoCoordinate(0.0, 0.0)
+        val b = GeoCoordinate(0.0, 0.01)
+        val cell = 0x8a11aa688007fffL
+        val recording = object : NativeRecordingBridge by InMemoryRecordingBridge() {
+            override fun latLngToCell(lat: Double, lon: Double, resolution: Int) = cell
+            override fun cellToLatLng(cell: Long) = a
+        }
+        val armed = AtomicBoolean()
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val routing = object : NativeRoutingBridge by InMemoryRoutingBridge() {
+            override fun routeIndexed(
+                actorHandle: Long, waypoints: List<GeoCoordinate>, options: NativeRouteOptionsV3, archive: BicycleArchive,
+            ) = CheckedRouteResponse(
+                NativeRouteResponse(
+                    TvRouteStatus.OK, distanceMeters = 1112.0, durationSeconds = 250.0,
+                    tilesTraversed = 1, polyline6 = QuestRouteMetricsCalculator.encodePolyline(listOf(a, b)),
+                    maneuvers = listOf(NativeRouteManeuver(1, 0, 1), NativeRouteManeuver(4, 1, 1)),
+                ),
+                BicycleEvidence.fromNative(1, 2, BicycleAccessReason.VERIFIED.ordinal, 1),
+            )
+
+            override fun validateIndexed(actorHandle: Long, archive: BicycleArchive, verifyContents: Boolean): Boolean {
+                if (verifyContents && armed.compareAndSet(true, false)) {
+                    entered.complete(Unit)
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                return actorHandle > 0 && File(archive.path).isFile && archive.epoch == "test-epoch"
+            }
+        }
+        val graph = TraVerseAppGraph.create(
+            riderId = ids.next(), storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() },
+            nativeBridges = TraVerseNativeBridges(recording, routing, InMemoryFogPrepBridge()),
+            clock = clock, idGenerator = ids, random = Random(7),
+            parentScope = CoroutineScope(StandardTestDispatcher(testScheduler)), ownsScope = false,
+            regionPackCdnBaseUrl = null, hexCenterResolver = { a },
+        )
+        try {
+            advanceUntilIdle()
+            val dir = graph.regionPackDirectory
+            check(dir.mkdirs() || dir.isDirectory)
+            File(dir, "manifest.json").writeText(
+                """{"pack_id":"${dir.name}","pack_version":"test","graph_epoch_id":"test-epoch","bbox":{"min_lat":-1,"max_lat":1,"min_lon":-1,"max_lon":1}}"""
+            )
+            File(dir, "basemap.pmtiles").writeText("fixture")
+            // A pre-opened actor and an empty tar bypass the device-only assembler on JVM.
+            val tar = File(dir, "routing.tar").apply { createNewFile() }
+            check(graph.routingAdapter.open(tar.path))
+            val body = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .putLong(cell).putShort(100).put(1).put(1).array()
+            val header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+                .put("TVHX".toByteArray()).putShort(1).put(10).put(0).putInt(1)
+                .putShort(100).putShort(100).putInt(10000).putInt(CRC32().apply { update(body) }.value.toInt())
+            File(dir, "hex_index.bin.zst").writeBytes(header.array() + body)
+            val initial = requireNotNull(graph.regionPackRouting.currentRevision())
+            val before = graph.storage.getQuotaState()
+            assertTrue(before.smartQuestUsageEpochMs.isEmpty())
+            var calls = 0
+            val probes = mutableListOf<IndexedGraphState>()
+            val owner = RouteQuotaCommit { revision, probe, commit ->
+                assertEquals(initial, revision)
+                calls++
+                if (revoke) {
+                    assertTrue(graph.regionPackDownloader.deletePackFiles(dir.name))
+                } else {
+                    armed.set(true)
+                    val archive = BicycleArchive(tar.path, "test-epoch")
+                    async(Dispatchers.IO) {
+                        check(graph.routingAdapter.revalidateIndexed(archive, graph.routingAdapter.graphRevision))
+                    }
+                    entered.await()
+                }
+                graph.regionPackRouting.commitQuotaIfCurrent(revision, {
+                    probe().also {
+                        probes += it
+                        release.countDown()
+                    }
+                }, commit)
+            }
+            val plan = AtlasOfflineRoutes(graph, owner).plan(OfflineRouteRequest(a, b, 1112.0, BikeValhallaProfile.ROAD))
+            val after = graph.storage.getQuotaState()
+            assertEquals(1, calls, plan.notice)
+            if (revoke) {
+                assertEquals(initial.files + 2, graph.regionPackRouting.currentRevision()?.files)
+                assertFalse(plan.ready)
+                assertTrue(plan.options.isEmpty())
+                assertEquals("Данные изменились. Постройте маршрут заново.", plan.notice)
+                assertEquals(before, after)
+            } else {
+                assertEquals(listOf(IndexedGraphState.BUSY, IndexedGraphState.CURRENT), probes)
+                assertEquals(initial, graph.regionPackRouting.currentRevision())
+                assertTrue(plan.ready && plan.options.isNotEmpty() && plan.stillCurrent())
+                assertEquals(listOf(clock.nowEpochMs()), after.smartQuestUsageEpochMs)
+            }
+        } finally {
+            release.countDown()
+            graph.close()
+            root.deleteRecursively()
         }
     }
 

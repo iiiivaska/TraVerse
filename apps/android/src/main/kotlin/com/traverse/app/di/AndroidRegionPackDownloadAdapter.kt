@@ -278,6 +278,17 @@ class AndroidRegionPackDownloadAdapter(
     private val inFlightJobs = HashMap<String, CompletableDeferred<RegionPackDownloadResult>>()
     // INVARIANT (ADR-002 §2.3): serialize pack installs so concurrent downloads never double-budget the 150 MiB GPS WAL reserve.
     private val installMutex = Mutex()
+    private var routingOwner: RegionPackRouting? = null
+
+    internal fun bindRouting(owner: RegionPackRouting) {
+        check(routingOwner == null)
+        routingOwner = owner
+    }
+
+    private suspend fun <T> changeInstalledFiles(change: () -> T): T {
+        val owner = routingOwner ?: return change()
+        return owner.changeInstalledFiles(change)
+    }
 
     suspend fun resumeDownload(packName: String): RegionPackDownloadResult {
         if (!RegionPackPathValidator.isValidPackId(packName)) {
@@ -347,7 +358,7 @@ class AndroidRegionPackDownloadAdapter(
         )
     }
 
-    private fun install(
+    private suspend fun install(
         source: ResolvedSource,
         isCancelled: () -> Boolean = { false },
     ): RegionPackDownloadResult {
@@ -558,7 +569,9 @@ class AndroidRegionPackDownloadAdapter(
             ) throw CorruptRegionPackException("Staged bicycle index does not match the catalog pack")
         }
         if (isCancelled()) throw CancellationException("Region Pack download cancelled")
-        swapStagingIntoDestination(canonicalRoot, staging, destination, packId)
+        changeInstalledFiles {
+            swapStagingIntoDestination(canonicalRoot, staging, destination, packId)
+        }
         reportBytes(totalPackBytes, final = true)
         val installedMetadata = RegionPackManifestParser.parseFromManifestObject(
             manifestObj = manifestObj,
@@ -713,7 +726,7 @@ class AndroidRegionPackDownloadAdapter(
             if (target.parentFile != canonicalRoot) {
                 return@withLock false
             }
-            val removed = !target.exists() || target.deleteRecursively()
+            val removed = changeInstalledFiles { !target.exists() || target.deleteRecursively() }
             val hasActiveDownloads = jobsMutex.withLock { inFlightJobs.isNotEmpty() }
             canonicalRoot.listFiles()
                 ?.forEach { entry ->

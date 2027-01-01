@@ -20,10 +20,31 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 
 // MARK: - Modular Anti-Slop Map Subviews (Compact Stack Frames for iOS 1 MB Debug Stack Safety)
 
+extension AtlasMapUiSnapshot {
+    var atlasStatusHint: String? {
+        if isUserOutsideInstalledPackBounds { return "Вне загруженной карты города" }
+        if locationAuthorization == .denied || locationAuthorization == .restricted {
+            return "Доступ к GPS отключён"
+        }
+        return gpsSignalQuality.isDegraded ? gpsSignalQuality.badgeLabelRu : nil
+    }
+}
+
+private struct AtlasViewportStatusKey: EnvironmentKey {
+    static let defaultValue: AtlasViewportStatus? = nil
+}
+
+extension EnvironmentValues {
+    var atlasViewportStatus: AtlasViewportStatus? {
+        get { self[AtlasViewportStatusKey.self] }
+        set { self[AtlasViewportStatusKey.self] = newValue }
+    }
+}
+
 private struct AtlasTopStatusCapsule: View {
     @Environment(\.tvTheme) private var theme
-    let cityTitle: String
-    let unlockedPercentText: String
+    @Environment(\.atlasViewportStatus) private var viewedRegion
+    let fallbackTitle: String
     let isDegraded: Bool
     let degradedHint: String?
     let surfacePreference: TvSurfaceGlassPreference
@@ -32,6 +53,7 @@ private struct AtlasTopStatusCapsule: View {
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let status = viewedRegion ?? AtlasViewportStatus(title: fallbackTitle, fraction: nil)
         let dotColor = isDegraded ? theme.colors.statusWarn : theme.colors.accentSecondary
         let searchCircleSize = theme.metrics.spacing2xl + theme.metrics.spacingSm
 
@@ -42,23 +64,25 @@ private struct AtlasTopStatusCapsule: View {
                     .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
                     .accessibilityHidden(true)
 
-                Text(cityTitle)
+                Text(status.title)
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .fontWeight(.semibold)
                     .foregroundStyle(theme.colors.inkPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 Text("·")
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .foregroundStyle(theme.colors.inkTertiary)
                     .accessibilityHidden(true)
 
-                Text(unlockedPercentText)
+                Text(status.progress)
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .fontWeight(.semibold)
                     .monospacedDigit()
                     .foregroundStyle(theme.colors.accentPrimary)
                     .lineLimit(1)
+                    .layoutPriority(1)
 
                 Spacer(minLength: theme.metrics.spacingSm)
 
@@ -84,10 +108,8 @@ private struct AtlasTopStatusCapsule: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, theme.metrics.safeAreaSide)
-        .accessibilityLabel(
-            degradedHint.map { "\(cityTitle), открыто \(unlockedPercentText). \($0). Офлайн-поиск" }
-                ?? "\(cityTitle), открыто \(unlockedPercentText). Офлайн-поиск"
-        )
+        .accessibilityLabel(Text(status.label(hint: degradedHint)))
+        .accessibilityValue(Text(status.accessibilityValue))
     }
 }
 
@@ -1615,10 +1637,7 @@ private struct AtlasHomeShellView: View {
 
     var body: some View {
         let isRouteBuilder = store.atlasMap.isManualRouteBuilderActive
-        let isGpsDegraded = store.atlasMap.gpsSignalQuality.isDegraded
-            || store.atlasMap.locationAuthorization == .denied
-            || store.atlasMap.locationAuthorization == .restricted
-        let isOutsidePack = store.atlasMap.isUserOutsideInstalledPackBounds
+        let statusHint = store.atlasMap.atlasStatusHint
         let is3DActive = store.atlasMap.cameraPitchDeg >= 20.0
 
         GeometryReader { proxy in
@@ -1666,12 +1685,9 @@ private struct AtlasHomeShellView: View {
                             )
                         } else {
                             AtlasTopStatusCapsule(
-                                cityTitle: store.atlasMap.locationTitle,
-                                unlockedPercentText: store.atlasMap.formattedUnlockedPercentRu,
-                                isDegraded: isGpsDegraded || isOutsidePack,
-                                degradedHint: isOutsidePack
-                                    ? "Вне загруженной карты города"
-                                    : (isGpsDegraded ? store.atlasMap.gpsSignalQuality.badgeLabelRu : nil),
+                                fallbackTitle: store.atlasMap.locationTitle,
+                                isDegraded: statusHint != nil,
+                                degradedHint: statusHint,
                                 surfacePreference: store.surfaceGlassPreference,
                                 overrideReduceTransparency: store.overrideReduceTransparency
                             ) {
@@ -1965,6 +1981,11 @@ public struct MapHomeOfflineView: View {
                             Text(pack.isActive ? "\(pack.sizeLabel) · Активная карта" : pack.sizeLabel)
                                 .tvTextStyle(theme.typography.bodySecondary)
                                 .foregroundStyle(theme.colors.inkSecondary)
+                            if pack.isHomePack {
+                                Text("Домашний регион")
+                                    .tvTextStyle(theme.typography.bodySecondary)
+                                    .foregroundStyle(theme.colors.inkPrimary)
+                            }
                         }
                         Spacer(minLength: theme.metrics.spacingXs)
                         if pack.isActive {
@@ -1995,6 +2016,20 @@ public struct MapHomeOfflineView: View {
                             }
                             TvSecondaryButton(title: "Удалить") {
                                 pendingDeletePack = pack
+                            }
+                        }
+                        if !pack.isHomePack {
+                            TvSecondaryButton(
+                                title: "Сделать домашним регионом",
+                                state: manager.downloadingPackId == nil ? .default : .disabled
+                            ) {
+                                store.setManagedHomeRegionPack(packId: pack.packId)
+                            }
+                            .accessibilityLabel("Сделать домашним регионом: \(pack.displayName)")
+                            if !hasPro {
+                                Text("На Free домашний регион можно менять раз в 30 дней.")
+                                    .tvTextStyle(theme.typography.bodySecondary)
+                                    .foregroundStyle(theme.colors.inkSecondary)
                             }
                         }
                     } else {

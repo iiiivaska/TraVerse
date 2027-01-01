@@ -85,7 +85,10 @@ internal class AtlasGuidanceGraph(
     }
 }
 
-internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
+internal class AtlasOfflineRoutes(
+    private val graph: TraVerseAppGraph,
+    private val quotaOwner: RouteQuotaCommit = graph.regionPackRouting,
+) {
     private val sequence = AtomicLong()
 
     private data class Revision(
@@ -134,9 +137,9 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
 
     suspend fun plan(input: OfflineRouteRequest): AtlasPlan = withContext(Dispatchers.IO) {
         val ticket = sequence.incrementAndGet()
-        val preferredRevision = graph.localPreferences.activeRegionPackRevision
-        val dir = graph.regionPackDirectory
         val stale = AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")
+        val selection = graph.regionPackRouting.currentRevision() ?: return@withContext stale
+        val dir = graph.regionPackDirectory
         if (graph.isClosed || !File(dir, "basemap.pmtiles").isFile) {
             return@withContext AtlasPlan(notice = "Нет установленной карты.")
         }
@@ -146,7 +149,7 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
             }
             val actorRevision = graph.routingAdapter.graphRevision
             fun sameRevisions() = !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
-                graph.localPreferences.activeRegionPackRevision == preferredRevision
+                graph.regionPackRouting.currentRevision() == selection
             if (!sameRevisions()) return@withContext stale
             val before = readRevision(dir)
             val engine = graph.entitlementEngine
@@ -186,8 +189,12 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                 graph.demElevationProvider::elevationMeters, graph::cachedHexCenter,
             )
             val result = generator.generate(input)
-            fun stillCurrent() = current() && dir == graph.regionPackDirectory &&
-                graph.routingAdapter.indexedStillCurrent(archive, actorRevision) && current()
+            fun graphState(): IndexedGraphState {
+                if (!current() || dir != graph.regionPackDirectory) return IndexedGraphState.CHANGED
+                val state = graph.routingAdapter.indexedGraphState(archive, actorRevision)
+                return if (current()) state else IndexedGraphState.CHANGED
+            }
+            fun stillCurrent() = graphState() == IndexedGraphState.CURRENT
             suspend fun revalidate(): Boolean = withContext(Dispatchers.IO) {
                 try {
                     current() && dir == graph.regionPackDirectory && graph.routingAdapter.isOpen() &&
@@ -205,7 +212,10 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                 is OfflineRouteResult.Incomplete -> AtlasPlan(result.candidates)
                 is OfflineRouteResult.Ready -> {
                     if (decision.consumesMonthlyQuota) {
-                        graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
+                        val committed = quotaOwner.commitQuotaIfCurrent(selection, ::graphState) {
+                            graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
+                        }
+                        if (!committed) return@withContext stale
                     }
                     if (!stillCurrent()) return@withContext stale
                     val binding = PhoneRoutingBinding(
