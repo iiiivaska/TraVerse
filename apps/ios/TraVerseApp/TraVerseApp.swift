@@ -494,6 +494,12 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onUserLocationUpdated = { [weak self] location in
             self?.handleUserLocationUpdate(location)
         }
+        uiStore.onManagedReleaseInstalled = { [weak self] entry in
+            guard let self, self.activePackDirectory?.lastPathComponent == entry.packId else { return }
+            self.catalogEntries.removeAll { $0.packId == entry.packId }
+            self.catalogEntries.append(entry)
+            await self.handleRegionPackInstalled(packKey: entry.packId)
+        }
         uiStore.onDownloadManagedRegionPack = { [weak self] packId, onProgress in
             try await self?.downloadManagedRegionPack(packId: packId, onProgress: onProgress) ?? false
         }

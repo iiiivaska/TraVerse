@@ -1932,6 +1932,7 @@ public struct MapHomeOfflineView: View {
     @State private var savingPersonalRoute = false
     @State private var choosingGpxPurpose = false
     @State private var pendingDeletePack: RegionPackManagerItemSnapshot?
+    @State private var pendingRelease: RegionPackUpdateOffer?
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
 
@@ -2008,6 +2009,11 @@ public struct MapHomeOfflineView: View {
                             .foregroundStyle(theme.colors.accentTimerRed)
                         }
                     } else if pack.isDownloaded {
+                        if pack.isActive, let offer = store.releaseOffer, offer.target.entry.packId == pack.packId {
+                            TvSecondaryButton(title: offer.title, state: manager.downloadingPackId == nil ? .default : .disabled) {
+                                pendingRelease = offer
+                            }
+                        }
                         HStack(spacing: theme.metrics.spacingSm) {
                             if !pack.isActive {
                                 TvPrimaryButton(title: "Выбрать") {
@@ -2067,6 +2073,24 @@ public struct MapHomeOfflineView: View {
                         Task { await store.exportQuestGpx(forSharing: true) }
                     }
                 }
+        }
+        .task(id: manager.activePackId) { await store.refreshManagedRelease() }
+        .alert(
+            pendingRelease?.isRollback == true ? "Вернуть предыдущую карту?" : "Обновить карту?",
+            isPresented: Binding(get: { pendingRelease != nil }, set: { if !$0 { pendingRelease = nil } }),
+            presenting: pendingRelease
+        ) { offer in
+            Button(offer.title) {
+                Task {
+                    await store.confirmManagedRelease(offer)
+                    await store.refreshManagedRelease()
+                }
+            }
+            Button("Отмена", role: .cancel) { pendingRelease = nil }
+        } message: { offer in
+            Text(offer.isRollback
+                 ? "Для региона «\(offer.target.entry.displayName)» будут восстановлены предыдущие данные карты."
+                 : "Скачать новые данные для региона «\(offer.target.entry.displayName)»?")
         }
         .alert(
             "Удалить карту «\(pendingDeletePack?.displayName ?? "")»?",

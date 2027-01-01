@@ -171,7 +171,7 @@ final class RegionPackDistributionTests: XCTestCase {
             doc["artifacts"] = files
             return try JSONSerialization.data(withJSONObject: doc, options: .sortedKeys)
         }
-        func install(_ doc: Data, _ data: Data?, pin: Data? = nil, direct: Bool = false) async throws {
+        func install(_ doc: Data, _ data: Data?, in root: URL, pin: Data? = nil, direct: Bool = false) async throws {
             let session = makeMockSession()
             let catalog = try makeCatalogData(manifestBytes: pin ?? doc, totalBytes: 1024)
             MockRegionPackURLProtocol.setHandler { request in
@@ -200,28 +200,41 @@ final class RegionPackDistributionTests: XCTestCase {
         }
         let clean = body(1), wet = body(2)
         let first = try manifest(clean), next = try manifest(wet)
-        try await install(first, clean)
+        try await install(first, clean, in: root)
+        for direct in [false, true] {
+            do {
+                try await install(next, wet, in: root, direct: direct)
+                XCTFail("Unordered replacement committed")
+            } catch let error as CocoaError {
+                XCTAssertEqual(error.code, .fileReadNoPermission)
+                XCTAssertEqual(try Data(contentsOf: index), clean)
+            }
+        }
+        let fresh = root.appendingPathComponent("fresh")
         let failures: [(Data, Data?, Data?)] = [
             (next, wet, first), (next, clean, nil), (try manifest(wet, source: 1), wet, nil), (next, nil, nil)
         ]
         for (doc, data, pin) in failures {
             do {
-                try await install(doc, data, pin: pin)
-                XCTFail("Unverified replacement committed")
+                try await install(doc, data, in: fresh, pin: pin)
+                XCTFail("Unverified index committed")
             } catch {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: fresh.appendingPathComponent(id).path))
                 XCTAssertEqual(try Data(contentsOf: index), clean)
                 XCTAssertEqual(try Data(contentsOf: index.deletingLastPathComponent().appendingPathComponent("manifest.json")), first)
             }
         }
-        try await install(next, wet)
-        XCTAssertEqual(try Data(contentsOf: index), wet)
-        try await install(legacy, nil)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: index.path))
-        let partial = root.appendingPathComponent(".partial-" + AtlasBackupPreconditionValidator.sha256Hex(of: first))
+        try await install(next, wet, in: fresh)
+        XCTAssertEqual(try Data(contentsOf: fresh.appendingPathComponent(id + "/routing.tar.tvba")), wet)
+        let plain = root.appendingPathComponent("plain")
+        try await install(legacy, nil, in: plain)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plain.appendingPathComponent(id + "/routing.tar.tvba").path))
+        let direct = root.appendingPathComponent("direct")
+        let partial = direct.appendingPathComponent(".partial-" + AtlasBackupPreconditionValidator.sha256Hex(of: first))
         try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
         try clean.write(to: partial.appendingPathComponent("routing.tar.tvba"))
-        try await install(first, nil, direct: true)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: index.path))
+        try await install(first, nil, in: direct, direct: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: direct.appendingPathComponent(id + "/routing.tar.tvba").path))
     }
 
     func testCatalogClientCachesValidCatalogFallsBackOfflineAndValidatesConfig() async throws {

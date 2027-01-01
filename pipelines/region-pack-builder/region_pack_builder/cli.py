@@ -17,6 +17,7 @@ from region_pack_builder.catalog import (
     build_catalog_from_packs_dir,
     parse_display_name_args,
     validate_catalog_file,
+    validate_release_seq,
 )
 from region_pack_builder.epoch import (
     BBox,
@@ -28,6 +29,7 @@ from region_pack_builder.epoch import (
 )
 from region_pack_builder.hex_index import HexIndexError
 from region_pack_builder.manifest import ManifestError, validate_region_pack, verify_epoch_packs
+from region_pack_builder.local_release import initialize_local_publisher, publish_local_release, remove_local_release
 from region_pack_builder.pipeline import build_region_pack, build_synthetic_region_pack
 from region_pack_builder.pre2014_borders import (
     DEFAULT_FORBIDDEN_GEOJSON_PATH,
@@ -41,6 +43,10 @@ from region_pack_builder.publish_r2 import (
     publish_region_packs_to_r2,
 )
 from region_pack_builder.routing_tar import RoutingTarError
+
+
+def _release_number(raw: str) -> int:
+    return validate_release_seq(json.loads(raw))
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -125,6 +131,25 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional remote catalog.json URL whose non-overlapping packs are validated and preserved",
     )
     p_cat.add_argument("--validate-only", default=None, help="Validate an existing catalog.json file")
+
+    local = sub.add_parser("local-release", help="Single-writer offline catalog prototype")
+    local.add_argument("--state-dir", required=True, type=Path)
+    local.add_argument("--origin", required=True)
+    local.add_argument("--channel", required=True)
+    actions = local.add_subparsers(dest="action", required=True)
+    actions.add_parser("init", help="Create a new private authority directory once")
+    publish = actions.add_parser("publish")
+    publish.add_argument("--pack-dir", required=True, type=Path)
+    publish.add_argument("--output", required=True, type=Path)
+    publish.add_argument("--release-seq", required=True, type=_release_number)
+    publish.add_argument("--generated-at")
+    intent = publish.add_mutually_exclusive_group()
+    intent.add_argument("--initial-sha256", help="Explicitly bind a new ID to its known manifest digest")
+    intent.add_argument("--rollback-from-seq", type=_release_number)
+    remove = actions.add_parser("remove")
+    remove.add_argument("--pack-id", required=True)
+    remove.add_argument("--expected-seq", required=True, type=_release_number)
+    remove.add_argument("--output", required=True, type=Path)
 
     p_pub = sub.add_parser("publish-r2", help="Publish validated Region Packs and catalog.json to Cloudflare R2")
     p_pub.add_argument("--packs-dir", required=True, help="Directory containing one or more Region Pack folders")
@@ -257,6 +282,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 out_path.write_text(rendered, encoding="utf-8")
             else:
                 sys.stdout.write(rendered)
+            return 0
+
+        if args.command == "local-release":
+            scope = dict(state_path=args.state_dir, origin=args.origin, channel=args.channel)
+            if args.action == "init":
+                initialize_local_publisher(**scope)
+                return 0
+            if args.action == "remove":
+                catalog = remove_local_release(args.pack_id, output_path=args.output, expected_seq=args.expected_seq, **scope)
+            else:
+                catalog = publish_local_release(
+                    args.pack_dir, output_path=args.output, release_seq=args.release_seq,
+                    initial_sha256=args.initial_sha256, rollback_from_seq=args.rollback_from_seq,
+                    generated_at=args.generated_at, **scope,
+                )
+            sys.stdout.write(json.dumps(catalog, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
             return 0
 
         if args.command == "catalog":
