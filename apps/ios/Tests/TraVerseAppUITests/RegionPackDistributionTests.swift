@@ -1,3 +1,5 @@
+import TraVerseAppCore
+import TraVerseDesignSystem
 import CryptoKit
 import Foundation
 import XCTest
@@ -1118,5 +1120,168 @@ private final class LocalLoopbackHttpServer: @unchecked Sendable {
                 written += res
             }
         }
+    }
+}
+
+extension RegionPackDistributionTests {
+    // One uncompressed PMTiles v3 tile at z11/1238/640 with a named city point.
+    private func cityTile(_ city: String) -> Data {
+        func field(_ n: UInt8, _ body: [UInt8]) -> [UInt8] { [n * 8 + 2, UInt8(body.count)] + body }
+        var layer = field(1, Array("place".utf8))
+        layer += field(2, [18, 4, 0, 0, 1, 1, 24, 1, 34, 5, 9, 128, 32, 128, 32])
+        for key in ["class", "name"] { layer += field(3, Array(key.utf8)) }
+        for value in ["city", city] { layer += field(4, field(1, Array(value.utf8))) }
+        let tile = field(3, layer + [40, 128, 32, 120, 2])
+        let directory: [UInt8] = [1, 235, 221, 173, 2, 1, UInt8(tile.count), 1]
+        var file = Data("PMTiles".utf8)
+        file.append(3)
+        for value in [127, directory.count, 0, 0, 127 + directory.count, 0, 127 + directory.count, tile.count, 1, 1, 1] {
+            withUnsafeBytes(of: UInt64(value).littleEndian) { file.append(contentsOf: $0) }
+        }
+        file.append(contentsOf: [1, 1, 1, 1, 11, 11])
+        file.append(Data(repeating: 0, count: 127 - file.count))
+        file.append(contentsOf: directory)
+        file.append(contentsOf: tile)
+        return file
+    }
+
+    @MainActor
+    func testSameDirectoryReleaseReloadsTilesAndNativeSearchOnlyAfterCommit() async throws {
+        guard let library = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"] else {
+            throw XCTSkip("Set TRAVERSE_NATIVE_CORE_DYLIB to run native integration tests")
+        }
+        final class Frame: AtlasTitleRenderSource {
+            let isAtlasMapVisible = true
+            var atlasBasemapURL: URL?
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "ru-mow-moscow-center"
+        let dir = root.appendingPathComponent(id)
+        let session = makeMockSession()
+        let catalog = RegionPackCatalogClient(baseURL: URL(string: "https://qa.invalid/"),
+                                               cacheFileURL: root.appendingPathComponent(".catalog"), session: session)
+        let loader = LiveRegionPackDownloadAdapter(root: root, catalogClient: catalog, session: session)
+        let native = try DlopenNativeCoreBridge(libraryPath: library)
+        defer { native.close() }
+        let db = try SqliteAtlasMainStore(mainSqliteURL: root.appendingPathComponent("main.sqlite"))
+        defer { db.close() }
+        let bridge = TraVerseLiveRuntimeBridge(persistence: db, riderID: "test", nativeCore: native,
+            walRecorder: LiveWalRideRecorder(walDirectoryURL: root.appendingPathComponent("wal"), nativeCore: native))
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: root)
+        let quota = IosKeychainQuotaStore(backing: InMemoryKeychainBackingStore(), clock: { 1_800_000_000_000 })
+        try quota.switchHomeRegionPack(accessState: .free, newPackId: "ru-mos-region")
+        try quota.switchHomeRegionPack(accessState: .free, newPackId: id)
+        let store = TraVerseUiStore(initialRoute: .mapHomeOffline, userDefaults: nil, quotaStore: quota,
+                                    regionPackDownloadPort: loader, activeRide: .liveEmpty)
+        let frame = Frame()
+        _ = provider.beginAtlasPitch(on: frame, settings: store.makeMapViewportContext(for: .atlasCorridor))
+        let aux = Data([1, 2, 3])
+        func serve(_ name: String, _ sequence: Int, rollback: Int? = nil) throws -> RegionPackCatalogEntry {
+            let tiles = cityTile(name)
+            let raw = try makeManifestData(packId: id, basemap: tiles, routing: aux, hexIndex: aux)
+            var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+            doc["pack_version"] = name
+            doc["graph_epoch_id"] = "moscow-2026-12"
+            doc["min_compatible_abi_version"] = 1
+            doc["valhalla_graph_schema_version"] = "3.9"
+            let manifest = try JSONSerialization.data(withJSONObject: doc, options: .sortedKeys)
+            let initial = try makeCatalogData(packId: id, manifestPath: "packs/\(id)/\(name)/manifest.json",
+                                               manifestBytes: manifest, totalBytes: manifest.count + tiles.count + 6)
+            var body = try XCTUnwrap(JSONSerialization.jsonObject(with: initial) as? [String: Any])
+            var packs = try XCTUnwrap(body["packs"] as? [[String: Any]])
+            packs[0]["release_seq"] = sequence
+            packs[0]["rollback_from_seq"] = rollback
+            body["packs"] = packs
+            let data = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
+            let files = ["catalog.json": data, "manifest.json": manifest, "basemap.pmtiles": tiles,
+                         "routing.tar": aux, "hex_index.bin.zst": aux]
+            MockRegionPackURLProtocol.setHandler { request in
+                let url = try XCTUnwrap(request.url)
+                let bytes = try XCTUnwrap(files[url.lastPathComponent])
+                return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Length": String(bytes.count)])), bytes, nil)
+            }
+            return try RegionPackCatalog.decodeAndValidate(from: data).packs[0]
+        }
+        let a = try serve("Alpha", 10)
+        store.configureRegionPackCatalog(entries: [a], installedPackIds: [], activePackId: nil)
+        await store.downloadManagedRegionPack(packId: id)
+        let home = try XCTUnwrap(quota.readQuotaState())
+        XCTAssertEqual(home.homeRegionPackId, id)
+        XCTAssertNotNil(home.lastHomePackSwitchEpochMs)
+        var committed: [Int] = []
+        func mount(_ item: RegionPackCatalogEntry) throws {
+            bridge.updateInstalledPackDirectory(dir)
+            try provider.mountInstalledPack(dir, packBBox: item.bbox)
+        }
+        try mount(a)
+        store.onManagedReleaseInstalled = { item in
+            do { try mount(item); committed.append(try XCTUnwrap(item.releaseSequence)) }
+            catch { XCTFail("Remount failed: \(error)") }
+        }
+        func rendered(_ name: String, previous: URL?) async throws -> URL {
+            let url = try XCTUnwrap(provider.basemap)
+            let style = try OfflineAtlasStyle.json(basemap: url, packBBox: provider.packBBox,
+                                                    theme: .resolve(.atlasLight), relief: false)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(style.utf8)) as? [String: Any])
+            let sources = try XCTUnwrap(json["sources"] as? [String: Any])
+            let source = try XCTUnwrap(sources["basemap"] as? [String: Any])
+            let actual = try XCTUnwrap(source["url"] as? String)
+            XCTAssertEqual(actual, "pmtiles://" + url.absoluteString)
+            XCTAssertEqual(try Data(contentsOf: url), cityTile(name))
+            let plan = MapOverlaySyncPlan.compute(themeModeChanged: false, reliefModeChanged: false,
+                providerChanged: false, basemapChanged: previous != url, fogVisibilityChanged: false,
+                revisionChanged: true, styleChanged: false, privacyZoneMaskedChanged: false,
+                privacyPreviewChanged: false, privacyRadiusChanged: false, userLocationChanged: false,
+                locationAuthorizedChanged: false)
+            XCTAssertTrue(plan.reloadStyle)
+            let engine = bridge.ensureGazetteerEngine()
+            XCTAssertEqual(engine.macroPlaceEntries().map(\.nameRu), [name])
+            XCTAssertEqual(engine.search(query: name).count, 1)
+            var titles: [String] = []
+            provider.presentAtlasTitle(name) { titles.append($0) }
+            XCTAssertEqual(titles, ["Офлайн-карта"])
+            XCTAssertNil(provider.confirmAtlasSource(on: frame))
+            frame.atlasBasemapURL = URL(string: actual)
+            await provider.confirmAtlasSource(on: frame)?.value
+            XCTAssertEqual(titles.last, name)
+            XCTAssertEqual(try quota.readQuotaState(), home)
+            return url
+        }
+        let original = try await rendered("Alpha", previous: nil)
+        let originalEngine = bridge.ensureGazetteerEngine()
+        let b = try serve("Bravo", 11)
+        XCTAssertEqual(a.bbox, b.bbox)
+        await store.refreshManagedRelease()
+        let rejected = try XCTUnwrap(store.releaseOffer)
+        _ = try serve("Alpha", 11)
+        await store.confirmManagedRelease(rejected)
+        XCTAssertTrue(committed.isEmpty)
+        XCTAssertEqual(try InstalledPackRelease.read(dir).release.entry, a)
+        try mount(a)
+        XCTAssertEqual(provider.basemap, original)
+        XCTAssertTrue(bridge.ensureGazetteerEngine() === originalEngine)
+        var unchanged = ""
+        provider.presentAtlasTitle("Alpha") { unchanged = $0 }
+        XCTAssertEqual(unchanged, "Alpha")
+        XCTAssertEqual(try quota.readQuotaState(), home)
+        _ = try serve("Bravo", 11)
+        await store.refreshManagedRelease()
+        let update = try XCTUnwrap(store.releaseOffer)
+        await store.confirmManagedRelease(update)
+        XCTAssertEqual(committed, [11])
+        XCTAssertEqual(try InstalledPackRelease.read(dir).release.entry, b)
+        let second = try await rendered("Bravo", previous: original)
+        let restored = try serve("Alpha", 12, rollback: 11)
+        await store.refreshManagedRelease()
+        let rollback = try XCTUnwrap(store.releaseOffer)
+        XCTAssertTrue(rollback.isRollback)
+        await store.confirmManagedRelease(rollback)
+        XCTAssertEqual(committed, [11, 12])
+        XCTAssertEqual(try InstalledPackRelease.read(dir).release.entry, restored)
+        let third = try await rendered("Alpha", previous: second)
+        XCTAssertNotEqual(third, original)
     }
 }

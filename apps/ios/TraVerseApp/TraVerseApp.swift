@@ -2344,8 +2344,7 @@ private final class TraVerseAppController: ObservableObject {
     }
 
     private func isMounted(_ directory: URL) -> Bool {
-        let file = directory.standardizedFileURL.appendingPathComponent("basemap.pmtiles")
-        return mapProvider?.basemap?.standardizedFileURL.path == file.path
+        mapProvider?.isMounted(directory) == true
     }
 
     private func publishMountedTitle(to store: TraVerseUiStore) {

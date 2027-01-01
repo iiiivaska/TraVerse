@@ -29,9 +29,11 @@ private final class ReleaseTransport: URLProtocol {
 }
 
 private final class Releases: @unchecked Sendable {
+    private let root = FileManager.default.temporaryDirectory.standardizedFileURL
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
     let source: URL
     let shared: URL
-    let install = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let install: URL
     let id = "ru-mow-moscow"
     let base = URL(string: "https://qa.invalid/")!
     private let lock = NSLock()
@@ -42,12 +44,16 @@ private final class Releases: @unchecked Sendable {
     var paths: [String] { lock.withLock { requests } }
 
     init() throws {
-        guard let path = ProcessInfo.processInfo.environment["TRAVERSE_381_FIXTURE"] else {
-            throw XCTSkip("Requires the verified publisher fixture")
+        source = root.appendingPathComponent("catalogs", isDirectory: true)
+        shared = root.appendingPathComponent("transport", isDirectory: true)
+        install = root.appendingPathComponent("installed", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: install, withIntermediateDirectories: true)
+            try Issue381ReleaseFixtures.write(packID: id, catalogs: source, transport: shared)
+        } catch {
+            try? FileManager.default.removeItem(at: root)
+            throw error
         }
-        shared = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["TRAVERSE_381_SHARED"]), isDirectory: true)
-        source = URL(fileURLWithPath: path, isDirectory: true)
-        try FileManager.default.createDirectory(at: install, withIntermediateDirectories: true)
         ReleaseTransport.lock.withLock {
             ReleaseTransport.serve = { [weak self] request in
                 guard let self, let url = request.url, request.httpMethod == "GET",
@@ -71,7 +77,7 @@ private final class Releases: @unchecked Sendable {
 
     func close() throws {
         ReleaseTransport.lock.withLock { ReleaseTransport.serve = nil }
-        try FileManager.default.removeItem(at: install)
+        try FileManager.default.removeItem(at: root)
     }
 
     func select(_ release: String) {
@@ -421,5 +427,68 @@ extension Issue381ReleaseTests {
             XCTAssertEqual(error.code, .fileReadNoPermission)
         }
         XCTAssertEqual(try snapshot(f), winner)
+    }
+}
+
+extension Issue381ReleaseTests {
+    @MainActor
+    func testManagerCancellationStopsAtPinnedMapGETAndAllowsFreshConsent() async throws {
+        let f = try Releases()
+        defer { try? f.close() }
+        let store = TraVerseUiStore(initialRoute: .mapHomeOffline, userDefaults: nil,
+                                    regionPackDownloadPort: f.loader(), activeRide: .liveEmpty)
+        let a = try f.catalog("A10").packs[0]
+        store.configureRegionPackCatalog(entries: [a], installedPackIds: [], activePackId: nil)
+        await store.downloadManagedRegionPack(packId: f.id)
+        let directory = f.install.appendingPathComponent(f.id)
+        let installed = try InstalledPackRelease.read(directory)
+        XCTAssertEqual(installed.release.entry, a)
+        f.select("B11")
+        let b = try f.catalog("B11").packs[0]
+        store.configureRegionPackCatalog(entries: [b], installedPackIds: [f.id], activePackId: f.id)
+        let mapPath = (b.manifestPath as NSString).deletingLastPathComponent + "/basemap.pmtiles"
+        let stage = f.install.appendingPathComponent(".partial-" + b.manifestSha256)
+        var completions: [String] = []
+        store.onManagedReleaseInstalled = { completions.append($0.manifestSha256) }
+        await store.refreshManagedRelease()
+        let old = try XCTUnwrap(store.releaseOffer)
+        XCTAssertEqual(old.target.entry, b)
+        f.select("B11")
+        let entered = expectation(description: "B11 map GET for \(old.id)")
+        let proceed = DispatchSemaphore(value: 0)
+        f.interceptNext { path in
+            if path == mapPath {
+                entered.fulfill()
+                guard proceed.wait(timeout: .now() + 15) == .success else { throw URLError(.timedOut) }
+            }
+            return nil
+        }
+        let first = Task { await store.confirmManagedRelease(old) }
+        await fulfillment(of: [entered], timeout: 20)
+        XCTAssertEqual(store.regionPackManager.downloadingPackId, f.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stage.path))
+        store.cancelManagedRegionPackDownload(packId: f.id)
+        proceed.signal()
+        await first.value
+        XCTAssertEqual(f.paths, ["catalog.json", b.manifestPath, mapPath])
+        XCTAssertNil(store.regionPackManager.downloadingPackId)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+        XCTAssertEqual(try InstalledPackRelease.read(directory), installed)
+        XCTAssertTrue(completions.isEmpty)
+
+        await store.refreshManagedRelease()
+        let retry = try XCTUnwrap(store.releaseOffer)
+        XCTAssertNotEqual(retry.id, old.id)
+        XCTAssertEqual(retry.target.entry, b)
+        f.select("B11")
+        await store.confirmManagedRelease(old)
+        XCTAssertTrue(f.paths.isEmpty)
+        XCTAssertEqual(store.releaseOffer, retry)
+        await store.confirmManagedRelease(retry)
+        let final = try InstalledPackRelease.read(directory)
+        XCTAssertEqual(final.generation, retry.id)
+        XCTAssertEqual(final.release.entry, b)
+        XCTAssertEqual(completions, [b.manifestSha256])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
     }
 }

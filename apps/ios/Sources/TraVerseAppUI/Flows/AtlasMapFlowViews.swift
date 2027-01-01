@@ -1928,11 +1928,18 @@ private struct PersonalRouteDocument: FileDocument {
 }
 
 public struct MapHomeOfflineView: View {
+    // Keep the exact offer selected at tap time without storing two catalog entries inline in the View.
+    private final class PendingRelease: Sendable {
+        let offer: RegionPackUpdateOffer
+
+        init(_ offer: RegionPackUpdateOffer) { self.offer = offer }
+    }
+
     @State private var document: PersonalRouteDocument?
     @State private var savingPersonalRoute = false
     @State private var choosingGpxPurpose = false
     @State private var pendingDeletePack: RegionPackManagerItemSnapshot?
-    @State private var pendingRelease: RegionPackUpdateOffer?
+    @State private var pendingRelease: PendingRelease?
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
 
@@ -2011,7 +2018,7 @@ public struct MapHomeOfflineView: View {
                     } else if pack.isDownloaded {
                         if pack.isActive, let offer = store.releaseOffer, offer.target.entry.packId == pack.packId {
                             TvSecondaryButton(title: offer.title, state: manager.downloadingPackId == nil ? .default : .disabled) {
-                                pendingRelease = offer
+                                pendingRelease = PendingRelease(offer)
                             }
                         }
                         HStack(spacing: theme.metrics.spacingSm) {
@@ -2076,9 +2083,9 @@ public struct MapHomeOfflineView: View {
         }
         .task(id: manager.activePackId) { await store.refreshManagedRelease() }
         .alert(
-            pendingRelease?.isRollback == true ? "Вернуть предыдущую карту?" : "Обновить карту?",
+            pendingRelease?.offer.isRollback == true ? "Вернуть предыдущую карту?" : "Обновить карту?",
             isPresented: Binding(get: { pendingRelease != nil }, set: { if !$0 { pendingRelease = nil } }),
-            presenting: pendingRelease
+            presenting: pendingRelease?.offer
         ) { offer in
             Button(offer.title) {
                 Task {

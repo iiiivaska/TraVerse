@@ -102,10 +102,28 @@ final class PackUpdatePermit: @unchecked Sendable {
     let offer: RegionPackUpdateOffer
     private let lock = NSLock()
     private var cancelled = false
+    private var transfer: Task<RegionPackDownloadResult, Error>?
 
     init(_ offer: RegionPackUpdateOffer) { self.offer = offer }
 
-    func cancel() { lock.withLock { cancelled = true } }
+    func bind(_ job: Task<RegionPackDownloadResult, Error>) {
+        let revoked = lock.withLock {
+            transfer = job
+            return cancelled
+        }
+        if revoked { job.cancel() }
+    }
+
+    func unbind() { lock.withLock { transfer = nil } }
+
+    func cancel() {
+        let job = lock.withLock {
+            cancelled = true
+            return transfer
+        }
+        // Cancellation handlers may run synchronously. Never call them under the swap lock.
+        job?.cancel()
+    }
 
     func whileValid<T>(_ body: () throws -> T) throws -> T {
         try lock.withLock {

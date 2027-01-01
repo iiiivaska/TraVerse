@@ -216,14 +216,20 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             }
         }
         let active = ActiveJob(id: jobID, task: job, permit: permit)
+        permit?.bind(job)
         jobs[packName] = active
         lastInstall = active
         defer {
+            permit?.unbind()
             if jobs[packName]?.id == jobID { jobs[packName] = nil }
             if lastInstall?.id == jobID { lastInstall = nil }
             defaultProgressEnabledJobs.remove(jobID)
         }
-        return try await job.value
+        do {
+            return try await job.value
+        } catch where permit != nil && job.isCancelled {
+            throw CancellationError()
+        }
     }
 
     public func cancelDownload(packName: String, cleanupPartial: Bool = true) async {
