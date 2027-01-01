@@ -74,11 +74,21 @@ public struct InstalledRegionPackDescriptor: Equatable, Sendable {
     public let packId: String
     public let totalRideableHexCount: Int
     public let bbox: RegionPackCatalogBBox?
+    public let displayName: String?
+    public let installedBBox: RegionPackCatalogBBox?
 
-    public init(packId: String, totalRideableHexCount: Int, bbox: RegionPackCatalogBBox? = nil) {
+    public init(
+        packId: String,
+        totalRideableHexCount: Int,
+        bbox: RegionPackCatalogBBox? = nil,
+        displayName: String? = nil,
+        installedBBox: RegionPackCatalogBBox? = nil
+    ) {
         self.packId = packId
         self.totalRideableHexCount = max(0, totalRideableHexCount)
         self.bbox = bbox
+        self.displayName = displayName
+        self.installedBBox = installedBBox
     }
 }
 

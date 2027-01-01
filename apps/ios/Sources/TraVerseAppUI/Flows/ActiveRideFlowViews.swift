@@ -1123,14 +1123,18 @@ private struct PostRideCelebrationView: View {
 
                 VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
                     VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                        Text(store.postRide.rideTitle.isEmpty ? "Заезд · \(store.atlasMap.locationTitle)" : store.postRide.rideTitle)
+                        Text(store.postRide.rideTitle.isEmpty
+                             ? (store.postRidePresentationRegionTitle.map { "Заезд · \($0)" } ?? "Заезд")
+                             : store.postRide.rideTitle)
                             .tvTextStyle(theme.typography.titleScreen)
                             .foregroundStyle(theme.colors.inkPrimary)
                             .lineLimit(2)
-                        Text(store.atlasMap.locationTitle)
-                            .tvTextStyle(theme.typography.bodySecondary)
-                            .monospacedDigit()
-                            .foregroundStyle(theme.colors.inkSecondary)
+                        if let regionTitle = store.postRidePresentationRegionTitle {
+                            Text(regionTitle)
+                                .tvTextStyle(theme.typography.bodySecondary)
+                                .monospacedDigit()
+                                .foregroundStyle(theme.colors.inkSecondary)
+                        }
                     }
 
                     Text("\(localizedDist) км")

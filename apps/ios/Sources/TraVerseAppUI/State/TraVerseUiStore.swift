@@ -74,6 +74,10 @@ public final class TraVerseUiStore: ObservableObject {
         return expected.confirmedExportNewHexCount
     }
 
+    public var postRidePresentationRegionTitle: String? {
+        postRide.activePrivacyZoneCount == 0 ? postRide.regionTitle : nil
+    }
+
     var confirmedPostRideProgress: ConfirmedRideProgressSummary? {
         guard let rideId = postRide.completedRideId,
               activeRide.completedRideId == rideId else { return nil }
@@ -3533,6 +3537,25 @@ public final class TraVerseUiStore: ObservableObject {
         rideAccumulatedActiveMs = 0
     }
 
+    private func regionTitle(for ride: RecoveredWalRide) -> String? {
+        guard postRide.activePrivacyZoneCount == 0 else { return nil }
+        let cellIDs = Set(ride.unlockedCells)
+        guard !ride.fixes.isEmpty, !cellIDs.isEmpty else { return nil }
+        let packs = onInstalledRegionPacks?() ?? []
+        let titles = Set(packs.compactMap { pack -> String? in
+            guard let bbox = pack.installedBBox, (try? bbox.validate()) != nil,
+                  onCountHexesInPack?(pack.packId, cellIDs) == cellIDs.count,
+                  ride.fixes.allSatisfy({ fix in
+                      RegionPackCatalogSelector.contains(
+                          point: RedactedGeoPoint(latDeg: fix.lat, lonDeg: fix.lon), bbox: bbox
+                      )
+                  }) else { return nil }
+            let title = pack.displayName ?? RegionPackDisplayNameResolver.localizedName(packId: pack.packId)
+            return title == pack.packId || title == "Офлайн-карта" ? nil : title
+        })
+        return titles.count == 1 ? titles.first : nil
+    }
+
     public func applyRecoveredWalRide(
         _ recovered: RecoveredWalRide,
         recordedBikeId: String? = nil,
@@ -3541,6 +3564,7 @@ public final class TraVerseUiStore: ObservableObject {
     ) {
         activeRide.completedRideId = recovered.rideId
         postRide.completedRideId = recovered.rideId
+        postRide.regionTitle = regionTitle(for: recovered)
         postRide.errorMessage = nil
         postRide.acceptedDistanceKm = String(format: "%.1f", max(0.0, recovered.distanceMeters) / 1000.0)
         let hasLiveSessionNewCount = (sessionNewHexCount != nil || lastCompletedRideSessionNewHexCount != nil)

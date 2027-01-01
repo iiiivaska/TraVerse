@@ -2577,7 +2577,9 @@ private final class TraVerseAppController: ObservableObject {
             return InstalledRegionPackDescriptor(
                 packId: packId,
                 totalRideableHexCount: totalHexes,
-                bbox: resolvedBBox
+                bbox: resolvedBBox,
+                displayName: RegionPackDisplayNameResolver.installedTitle(in: dir, entry: catalogEntry),
+                installedBBox: RegionPackDisplayNameResolver.installedBBox(in: dir)
             )
         }
     }
