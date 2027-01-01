@@ -24,6 +24,7 @@ from region_pack_builder.catalog import (
     _ValidatedRedirectHandler,
     build_catalog_from_packs_dir,
     default_display_name,
+    download_bytes,
     fetch_remote_catalog,
     validate_catalog_dict,
     validate_catalog_file,
@@ -124,6 +125,21 @@ class _RecordingS3Transport:
 
 
 class TestCatalogAndPublishR2(unittest.TestCase):
+    def test_total_bytes_tracks_only_installed_artifacts_in_the_effective_manifest(self) -> None:
+        legacy = {
+            "basemap_pmtiles": {"bytes": 11},
+            "routing_tar": {"bytes": 23},
+            "hex_index_bin_zst": {"bytes": 37},
+            "routing_tar_zst": {"bytes": 17},
+        }
+        indexed = dict(legacy, routing_tvba={"bytes": 216})
+        self.assertEqual(download_bytes(legacy, 1000), 1071)
+        self.assertEqual(download_bytes(indexed, 1250), 1537)
+        del indexed["routing_tar_zst"]
+        self.assertEqual(download_bytes(indexed, 1100), 1387)
+        del indexed["routing_tvba"]
+        self.assertEqual(download_bytes(indexed, 900), 971)
+
     def _build_two_packs(self, root: Path) -> tuple[Path, Path]:
         cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
         pack_a = root / "ru-mow-moscow-center"

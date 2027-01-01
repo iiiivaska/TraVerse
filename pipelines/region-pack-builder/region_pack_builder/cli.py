@@ -58,6 +58,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--epoch-config", default=str(DEFAULT_EPOCH_CONFIG_PATH), help="Path to epoch_config.json")
     p_build.add_argument("--graph-lua", default=str(DEFAULT_GRAPH_LUA_PATH), help="Path to canonical cycling graph.lua")
     p_build.add_argument("--tiles-dir", default=None, help="Directory of unified Valhalla .gph tiles")
+    p_build.add_argument("--bicycle-source-pbf", type=Path, help="Full pre-filter PBF pinned by epoch_config.osm_snapshot_sha256")
     p_build.add_argument("--owned-l2-tiles", default=None, help="Optional comma-separated explicit owned Level 2 tile IDs")
     p_build.add_argument("--basemap-pmtiles", default=None, help="Pre-extracted basemap.pmtiles file")
     p_build.add_argument("--planet-pmtiles", default=None, help="Source planet.pmtiles for pmtiles extract")
@@ -171,6 +172,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_dir = Path(args.output_dir)
 
             if args.synthetic_fixture:
+                if args.bicycle_source_pbf is not None:
+                    raise ValueError("--bicycle-source-pbf requires a real tile source")
                 res = build_synthetic_region_pack(
                     pack_id=args.pack_id,
                     pack_version=args.pack_version,
@@ -198,6 +201,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     output_dir=out_dir,
                     epoch_config=epoch_cfg,
                     tiles_dir=Path(args.tiles_dir),
+                    bicycle_source_pbf=args.bicycle_source_pbf,
                     graph_lua_path=graph_lua,
                     owned_l2_tile_ids=owned_l2,
                     basemap_pmtiles_path=Path(args.basemap_pmtiles) if args.basemap_pmtiles else None,

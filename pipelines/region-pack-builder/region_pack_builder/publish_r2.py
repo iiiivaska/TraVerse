@@ -14,6 +14,7 @@ from region_pack_builder.catalog import (
     CatalogError,
     _MAX_REMOTE_CATALOG_BYTES,
     build_catalog_entries_with_dirs,
+    download_bytes,
     fetch_remote_catalog,
     merge_catalog_packs,
     validate_catalog_dict,
@@ -408,12 +409,7 @@ def publish_region_packs_to_r2(
                 manifest_sha = sha256_file(manifest_file)
                 manifest_size = manifest_file.stat().st_size
                 effective_entry["manifest_sha256"] = manifest_sha
-                effective_entry["total_bytes"] = (
-                    int(sanitized_artifacts["basemap_pmtiles"]["bytes"])
-                    + int(sanitized_artifacts["routing_tar"]["bytes"])
-                    + int(sanitized_artifacts["hex_index_bin_zst"]["bytes"])
-                    + manifest_size
-                )
+                effective_entry["total_bytes"] = download_bytes(sanitized_artifacts, manifest_size)
             else:
                 manifest_file = pack_dir / "manifest.json"
                 manifest_sha = entry["manifest_sha256"]

@@ -12,6 +12,7 @@ from region_pack_builder.basemap import (
     validate_pmtiles_v3,
     write_synthetic_pmtiles_v3,
 )
+from region_pack_builder.bicycle_index import LUA_SHA, pack_index
 from region_pack_builder.codec import compress_file
 from region_pack_builder.epoch import (
     BBox,
@@ -55,6 +56,7 @@ def build_region_pack(
     compression_level: int = 15,
     codec_prefer: str = "auto",
     valhalla_config_out: Path | None = None,
+    bicycle_source_pbf: Path | None = None,
     require_covering_ancestors: bool = False,
 ) -> dict[str, Any]:
     graph_epoch_id, epoch_fp, graph_lua_sha = compute_graph_epoch_id(epoch_config, graph_lua_path)
@@ -130,6 +132,17 @@ def build_region_pack(
         codec_prefer=codec_prefer,
     )
 
+    tvba_sha = None
+    if bicycle_source_pbf is not None:
+        if graph_lua_sha != LUA_SHA or epoch_config.valhalla_version != "3.9.3":
+            raise ValueError("Unsupported bicycle graph version or rules")
+        body = pack_index(bicycle_source_pbf, epoch_config.osm_snapshot_sha256, routing_summary)
+        tvba_sha = hashlib.sha256(body).hexdigest()
+        with tempfile.TemporaryDirectory(dir=output_dir) as tmp:
+            staged = Path(tmp) / "routing.tar.tvba"
+            staged.write_bytes(body)
+            staged.replace(output_dir / staged.name)
+
     manifest = build_manifest_dict(
         pack_id=pack_id,
         pack_version=pack_version,
@@ -142,6 +155,7 @@ def build_region_pack(
         basemap_info=basemap_info,
         hex_summary=hex_summary,
         routing_zst_meta=routing_zst_meta,
+        routing_tvba_sha256=tvba_sha,
     )
     manifest_path = write_manifest_json(manifest, output_dir / "manifest.json")
 

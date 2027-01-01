@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from region_pack_builder.basemap import PMTilesError, PMTilesInfo, validate_pmtiles_v3
+from region_pack_builder.bicycle_index import HEADER, LUA_SHA, MAX_BYTES, NODE, TURN, WAY
 from region_pack_builder.codec import CodecError, decompress_bytes
 from region_pack_builder.epoch import BBox, EpochConfig, EpochConfigError, sha256_file
 from region_pack_builder.hex_index import HexIndexError, HexIndexSummary, validate_hex_index
@@ -47,6 +48,30 @@ def _validate_int(raw: Any, field_name: str, *, minimum: int = 0) -> int:
     return raw
 
 
+def _tvba_artifact(summary: RoutingTarSummary, source: str, lua: str, version: str, expected: str) -> dict[str, Any]:
+    path = summary.tar_path.with_name("routing.tar.tvba")
+    if version != "3.9.3" or lua != LUA_SHA or summary.tar_path.name != "routing.tar":
+        raise ManifestError("Unsupported routing_tvba graph")
+    source = _validate_hex64(source, "routing_tvba.osm_snapshot_sha256")
+    if source == "0" * 64 or path.is_symlink() or not path.is_file() or not 160 <= path.stat().st_size <= MAX_BYTES:
+        raise ManifestError("Missing or invalid routing_tvba source or file")
+    with path.open("rb") as stream:
+        body = stream.read(MAX_BYTES + 1)
+    actual = hashlib.sha256(body).hexdigest()
+    if actual != _validate_hex64(expected, "routing_tvba.sha256"):
+        raise ManifestError("routing_tvba digest mismatch")
+    if not 160 <= len(body) <= MAX_BYTES:
+        raise ManifestError("Invalid routing_tvba size")
+    header = body[:160]
+    magic, builder, rules, ways, nodes, turns, profiles = HEADER.unpack_from(header)
+    size = 160 + ways * WAY.size + nodes * NODE.size + turns * TURN.size
+    if ((magic, builder, rules, profiles) != (b"TVBA0001", 30903, 1, 0x1E) or not ways or not nodes
+            or len(body) != size
+            or header[32:].hex() != lua + source + summary.tar_sha256 + summary.tile_catalog_sha256):
+        raise ManifestError("routing_tvba does not match the source, rules or routing graph")
+    return {"filename": path.name, "bytes": size, "sha256": actual, "osm_snapshot_sha256": source}
+
+
 def build_manifest_dict(
     *,
     pack_id: str,
@@ -60,6 +85,7 @@ def build_manifest_dict(
     basemap_info: PMTilesInfo,
     hex_summary: HexIndexSummary,
     routing_zst_meta: Mapping[str, Any] | None = None,
+    routing_tvba_sha256: str | None = None,
     overview_zooms: tuple[int, int] = (0, 6),
 ) -> dict[str, Any]:
     if not _SAFE_PACK_ID_RE.match(pack_id):
@@ -98,6 +124,12 @@ def build_manifest_dict(
             "payload_crc32": hex_summary.payload_crc32,
         },
     }
+    if routing_tvba_sha256 is not None:
+        artifacts["routing_tvba"] = _tvba_artifact(
+            routing_summary, epoch_config.osm_snapshot_sha256, graph_lua_sha256,
+            epoch_config.valhalla_version, routing_tvba_sha256,
+        )
+        artifacts["routing_tvba"]["epoch_fingerprint_sha256"] = epoch_fingerprint_sha256
     if routing_zst_meta is not None:
         artifacts["routing_tar_zst"] = dict(routing_zst_meta)
 
@@ -210,6 +242,18 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
         raise ManifestError("manifest ancestor_sha256 does not match actual routing.tar L0/L1 tile bytes")
     if manifest.get("tiles_by_level") != rt_summary.tiles_by_level:
         raise ManifestError("manifest tiles_by_level does not match routing.tar contents")
+
+    if "routing_tvba" in artifacts:
+        meta = artifacts["routing_tvba"]
+        if not isinstance(meta, Mapping) or meta.get("filename") != "routing.tar.tvba":
+            raise ManifestError("Invalid routing_tvba artifact")
+        if meta.get("epoch_fingerprint_sha256") != epoch_fp:
+            raise ManifestError("routing_tvba epoch mismatch")
+        verified = _tvba_artifact(
+            rt_summary, meta.get("osm_snapshot_sha256"), graph_lua_sha, manifest["valhalla_version"], meta.get("sha256"),
+        )
+        if _validate_int(meta.get("bytes"), "routing_tvba.bytes", minimum=160) != verified["bytes"]:
+            raise ManifestError("routing_tvba size mismatch")
 
     if "routing_tar_zst" in artifacts:
         rtz_meta = artifacts["routing_tar_zst"]
