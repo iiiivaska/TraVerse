@@ -30,10 +30,21 @@ extension AtlasMapUiSnapshot {
     }
 }
 
+private struct AtlasViewportStatusKey: EnvironmentKey {
+    static let defaultValue: AtlasViewportStatus? = nil
+}
+
+extension EnvironmentValues {
+    var atlasViewportStatus: AtlasViewportStatus? {
+        get { self[AtlasViewportStatusKey.self] }
+        set { self[AtlasViewportStatusKey.self] = newValue }
+    }
+}
+
 private struct AtlasTopStatusCapsule: View {
     @Environment(\.tvTheme) private var theme
-    let cityTitle: String
-    let unlockedPercentText: String
+    @Environment(\.atlasViewportStatus) private var viewedRegion
+    let fallbackTitle: String
     let isDegraded: Bool
     let degradedHint: String?
     let surfacePreference: TvSurfaceGlassPreference
@@ -42,6 +53,7 @@ private struct AtlasTopStatusCapsule: View {
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let status = viewedRegion ?? AtlasViewportStatus(title: fallbackTitle, fraction: nil)
         let dotColor = isDegraded ? theme.colors.statusWarn : theme.colors.accentSecondary
         let searchCircleSize = theme.metrics.spacing2xl + theme.metrics.spacingSm
 
@@ -52,23 +64,25 @@ private struct AtlasTopStatusCapsule: View {
                     .frame(width: theme.metrics.spacingSm, height: theme.metrics.spacingSm)
                     .accessibilityHidden(true)
 
-                Text(cityTitle)
+                Text(status.title)
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .fontWeight(.semibold)
                     .foregroundStyle(theme.colors.inkPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 Text("·")
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .foregroundStyle(theme.colors.inkTertiary)
                     .accessibilityHidden(true)
 
-                Text(unlockedPercentText)
+                Text(status.progress)
                     .tvTextStyle(theme.typography.bodyPrimary)
                     .fontWeight(.semibold)
                     .monospacedDigit()
                     .foregroundStyle(theme.colors.accentPrimary)
                     .lineLimit(1)
+                    .layoutPriority(1)
 
                 Spacer(minLength: theme.metrics.spacingSm)
 
@@ -94,10 +108,8 @@ private struct AtlasTopStatusCapsule: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, theme.metrics.safeAreaSide)
-        .accessibilityLabel(
-            degradedHint.map { "\(cityTitle), открыто \(unlockedPercentText). \($0). Офлайн-поиск" }
-                ?? "\(cityTitle), открыто \(unlockedPercentText). Офлайн-поиск"
-        )
+        .accessibilityLabel(Text(status.label(hint: degradedHint)))
+        .accessibilityValue(Text(status.accessibilityValue))
     }
 }
 
@@ -1673,8 +1685,7 @@ private struct AtlasHomeShellView: View {
                             )
                         } else {
                             AtlasTopStatusCapsule(
-                                cityTitle: store.atlasMap.locationTitle,
-                                unlockedPercentText: store.atlasMap.formattedUnlockedPercentRu,
+                                fallbackTitle: store.atlasMap.locationTitle,
                                 isDegraded: statusHint != nil,
                                 degradedHint: statusHint,
                                 surfacePreference: store.surfaceGlassPreference,
