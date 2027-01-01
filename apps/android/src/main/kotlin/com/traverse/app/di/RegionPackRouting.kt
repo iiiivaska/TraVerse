@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import com.traverse.adapters.nativebridge.IndexedGraphState
 import com.traverse.adapters.nativebridge.NativeLoaderConfig
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.domain.model.GeoCoordinate
@@ -45,6 +46,14 @@ internal class NativeRoutingActor(
     override suspend fun isOpen() = adapter.isOpen()
 }
 
+internal fun interface RouteQuotaCommit {
+    suspend fun commitQuotaIfCurrent(
+        expected: RegionPackRouting.Revision,
+        probe: () -> IndexedGraphState,
+        commit: suspend () -> Unit,
+    ): Boolean
+}
+
 internal class RegionPackRouting(
     private val packDirectoryProvider: () -> File,
     private val cache: File,
@@ -54,11 +63,12 @@ internal class RegionPackRouting(
     private val multiAssembler: ((archivePaths: List<String>, epochs: List<String>, outputDir: String) -> String?)? = null,
     private val catalogProvider: () -> RegionPackCatalog? = { null },
     private val preferredRevision: () -> Long = { 0L },
-) : RoutingEnginePort {
+) : RoutingEnginePort, RouteQuotaCommit {
     private val mutex = Mutex()
     private var preparedSelectionKey: String? = null
     private var preparedPath: String? = null
     private val filesRevision = AtomicLong()
+    private val quotaCommit = Mutex()
 
     internal data class Revision(val preferred: Long, val files: Long)
 
@@ -69,11 +79,38 @@ internal class RegionPackRouting(
         return if (filesRevision.get() == files) Revision(preferred, files) else null
     }
 
+    override suspend fun commitQuotaIfCurrent(
+        expected: Revision,
+        probe: () -> IndexedGraphState,
+        commit: suspend () -> Unit,
+    ): Boolean {
+        while (true) {
+            quotaCommit.withLock {
+                currentCoroutineContext().ensureActive()
+                if (currentRevision() != expected) return false
+                when (probe()) {
+                    IndexedGraphState.CHANGED -> return false
+                    IndexedGraphState.CURRENT -> {
+                        currentCoroutineContext().ensureActive()
+                        commit()
+                        return true
+                    }
+                    IndexedGraphState.BUSY -> Unit
+                }
+            }
+            // Never delay revocation while waiting for the actor. Only a fresh probe admits the write.
+            if (!adapter.isOpen()) return false
+        }
+    }
+
     // installMutex → routing mutex → actor. Odd revisions revoke readers before waiting for a solve.
     internal suspend fun <T> changeInstalledFiles(change: () -> T): T {
         val before = filesRevision.get()
         val after = Math.addExact(before, 2L)
-        check(before % 2L == 0L && filesRevision.compareAndSet(before, before + 1L))
+        // Serialize revocation with the quota write, never with the download or an in-flight solve.
+        quotaCommit.withLock {
+            check(before % 2L == 0L && filesRevision.compareAndSet(before, before + 1L))
+        }
         try {
             return mutex.withLock {
                 currentCoroutineContext().ensureActive()
