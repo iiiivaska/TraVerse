@@ -207,6 +207,10 @@ class AndroidLocalPreferences(
             store.putBoolean(KEY_ONBOARDING_COMPLETED, value)
         }
 
+    @get:Synchronized
+    internal var activeRegionPackRevision: Long = 0L
+        private set
+
     var activeRegionPackId: String
         @Synchronized
         get() {
@@ -221,6 +225,10 @@ class AndroidLocalPreferences(
         set(value) {
             val trimmed = value.trim()
             if (RegionPackPathValidator.isValidPackId(trimmed)) {
+                // Revoke readers before the write, including a return to the same pack after an intervening choice.
+                if (trimmed != activeRegionPackId) {
+                    activeRegionPackRevision = Math.incrementExact(activeRegionPackRevision)
+                }
                 store.putString(KEY_ACTIVE_REGION_PACK_ID, trimmed)
             }
         }

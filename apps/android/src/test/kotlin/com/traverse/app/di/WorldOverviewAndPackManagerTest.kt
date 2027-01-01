@@ -5,16 +5,21 @@ import com.traverse.designsystem.generated.TvTheme
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.QuotaState
 import com.traverse.domain.model.Bike
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
+import com.traverse.domain.model.Route
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.dedup.DeduplicationDecision
 import com.traverse.domain.dedup.MultiSourceDeduplicator
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -255,6 +260,139 @@ class WorldOverviewAndPackManagerTest {
             // Subsequent progress updates after cancel MUST still flow immediately.
             coordinator.onByteProgress(downloadedBytes = 60L, totalBytes = 100L)
             assertEquals(0.60, coordinator.secondaryDownloadFraction.value)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private class SelectionActor : RoutingActor {
+        val opened = mutableListOf<String>()
+        var active = false
+        var opening: CompletableDeferred<Unit>? = null
+        var solving: CompletableDeferred<Unit>? = null
+        val route = Route(
+            UuidV7("018f1234-5678-7abc-8def-0123456789ab"), "single", "polyline",
+            distanceMeters = 42.0, createdAtMs = 1L,
+        )
+
+        override suspend fun isOpen() = active
+        override suspend fun close() { active = false }
+        override suspend fun open(path: String): Boolean {
+            opened += path
+            active = true
+            opening?.await()
+            return true
+        }
+
+        override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route {
+            check(active)
+            solving?.await()
+            return route
+        }
+    }
+
+    private fun installRoutingPack(root: File, id: String, lon: Int) {
+        val dir = File(root, id).apply { mkdirs() }
+        for (name in listOf("basemap.pmtiles", "routing.tar", "hex_index.bin.zst")) File(dir, name).writeText(id)
+        File(dir, "manifest.json").writeText(
+            """{"pack_id":"$id","graph_epoch_id":"v1","bbox":{"min_lon":$lon,"max_lon":${lon + 1},"min_lat":0,"max_lat":1}}""",
+        )
+    }
+
+    private fun routing(root: File, prefs: AndroidLocalPreferences, actor: SelectionActor) = RegionPackRouting(
+        packDirectoryProvider = { File(root, prefs.activeRegionPackId) },
+        preferredRevision = { prefs.activeRegionPackRevision },
+        cache = File(root, "cache"),
+        adapter = actor,
+        regionPacksRootProvider = { root },
+        multiAssembler = { paths, _, _ -> paths.joinToString("+") { File(it).parentFile!!.name } },
+    )
+
+    @Test
+    fun preferredAbaRevokesOpeningAndInFlightRouteEvenWithIdenticalSelection() = runTest {
+        val root = Files.createTempDirectory("preferred-aba").toFile()
+        try {
+            installRoutingPack(root, "west", 0)
+            installRoutingPack(root, "east", 1)
+            val backing = InMemoryLocalPreferencesStore()
+            val revocations = mutableListOf<Long>()
+            lateinit var prefs: AndroidLocalPreferences
+            prefs = AndroidLocalPreferences(object : LocalPreferencesBackingStore by backing {
+                override fun putString(key: String, value: String) {
+                    if (key == AndroidLocalPreferences.KEY_ACTIVE_REGION_PACK_ID) {
+                        revocations += prefs.activeRegionPackRevision
+                    }
+                    backing.putString(key, value)
+                }
+            })
+            val coordinator = RegionPackInstallCoordinator(
+                regionPacksRoot = root, defaultPackId = "west",
+                catalogClient = RegionPackCatalogClient(baseUrl = null, cacheFile = File(root, ".catalog-cache.json")),
+                downloadPack = { error("Offline") }, storage = InMemoryRegionPackStorage(),
+                clock = Clock { 1L }, scope = backgroundScope, onAtlasReload = {},
+                redactor = object : RedactorPort {
+                    override fun redactMessage(raw: String) = raw
+                    override fun redactAttributes(attributes: Map<String, String>) = attributes
+                },
+                onActivePackIdChanged = { prefs.activeRegionPackId = it },
+                activePackIdProvider = { prefs.activeRegionPackId },
+            )
+            suspend fun activate(id: String) {
+                assertTrue(coordinator.activateInstalledPack(id))
+                assertEquals(id, prefs.activeRegionPackId)
+            }
+            activate("west")
+            val actor = SelectionActor()
+            val routing = routing(root, prefs, actor)
+            val points = listOf(GeoCoordinate(0.5, 0.2), GeoCoordinate(0.5, 1.8))
+            val opening = CompletableDeferred<Unit>().also { actor.opening = it }
+            val pending = async(start = CoroutineStart.UNDISPATCHED) { routing.openForWaypoints(points) }
+            val queued = async(start = CoroutineStart.UNDISPATCHED) { routing.openForWaypoints(points) }
+            assertEquals(listOf("east+west"), actor.opened)
+            activate("east")
+            activate("west")
+            opening.complete(Unit)
+            assertFalse(pending.await())
+            assertFalse(queued.await())
+            assertFalse(actor.active)
+
+            assertTrue(routing.openForWaypoints(points))
+            val solving = CompletableDeferred<Unit>().also { actor.solving = it }
+            val result = async(start = CoroutineStart.UNDISPATCHED) { routing.computeRoute(points) }
+            assertFalse(result.isCompleted)
+            activate("east")
+            activate("west")
+            solving.complete(Unit)
+            assertNull(result.await())
+            assertFalse(actor.active)
+            assertTrue(routing.openForWaypoints(points))
+            activate("east")
+            activate("west")
+            assertTrue(routing.openForWaypoints(points))
+            assertEquals(List(4) { "east+west" }, actor.opened)
+            assertEquals((1L..7L).toList(), revocations)
+            routing.close()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unchangedPreferredSinglePackReusesOpenActorAndDeliversRoute() = runTest {
+        val root = Files.createTempDirectory("preferred-single").toFile()
+        try {
+            installRoutingPack(root, "west", 0)
+            val prefs = AndroidLocalPreferences.inMemory().apply { activeRegionPackId = "west" }
+            val actor = SelectionActor()
+            val routing = routing(root, prefs, actor)
+            assertTrue(routing.open())
+            prefs.activeRegionPackId = " west "
+            prefs.activeRegionPackId = "../east"
+            val points = listOf(GeoCoordinate(0.5, 0.2), GeoCoordinate(0.5, 0.8))
+            assertEquals(actor.route, routing.computeRoute(points))
+            assertEquals(listOf("west"), actor.opened)
+            routing.close()
+            assertFalse(actor.active)
         } finally {
             root.deleteRecursively()
         }

@@ -52,6 +52,7 @@ internal class RegionPackRouting(
     private val regionPacksRootProvider: (() -> File?)? = null,
     private val multiAssembler: ((archivePaths: List<String>, epochs: List<String>, outputDir: String) -> String?)? = null,
     private val catalogProvider: () -> RegionPackCatalog? = { null },
+    private val preferredRevision: () -> Long = { 0L },
 ) : RoutingEnginePort {
     private val mutex = Mutex()
     private var preparedSelectionKey: String? = null
@@ -84,18 +85,25 @@ internal class RegionPackRouting(
         adapter.computeRouteWithPreferences(waypoints, profile, preferences, maxAlternates)
     }
 
-    private suspend fun <T> withGraph(waypoints: List<GeoCoordinate>, compute: suspend () -> T?): T? =
-        mutex.withLock {
+    private suspend fun <T> withGraph(waypoints: List<GeoCoordinate>, compute: suspend () -> T?): T? {
+        val revision = preferredRevision()
+        return mutex.withLock {
             currentCoroutineContext().ensureActive()
-            if (!mountLocked(waypoints)) return@withLock null
+            if (preferredRevision() != revision || !mountLocked(waypoints, revision)) return@withLock null
             currentCoroutineContext().ensureActive()
-            compute()
+            val result = if (preferredRevision() == revision) compute() else null
+            if (preferredRevision() == revision) return@withLock result
+            adapter.close()
+            preparedSelectionKey = null
+            preparedPath = null
+            null
         }
+    }
 
     suspend fun openForWaypoints(waypoints: List<GeoCoordinate>): Boolean =
-        mutex.withLock { mountLocked(waypoints) }
+        withGraph(waypoints) { true } == true
 
-    private suspend fun mountLocked(waypoints: List<GeoCoordinate>): Boolean {
+    private suspend fun mountLocked(waypoints: List<GeoCoordinate>, revision: Long): Boolean {
         val candidates = discoverInstalledCandidates()
         // Tests can supply a pre-opened actor without any disk-backed graph.
         if (candidates.isEmpty() && preparedSelectionKey == null) return adapter.isOpen()
@@ -115,7 +123,7 @@ internal class RegionPackRouting(
             return false
         }
 
-        val selectionKey = selected.joinToString(separator = "|") { item ->
+        val selectionKey = selected.joinToString(separator = "|", prefix = "$revision|") { item ->
             "${item.packId}:${item.canonicalTarFile.path}:${item.manifestText.hashCode()}:${item.canonicalTarFile.length()}"
         }
         if (preparedSelectionKey == selectionKey && adapter.isOpen()) {
@@ -167,7 +175,7 @@ internal class RegionPackRouting(
             }
         } ?: return false
 
-        if (!adapter.open(combined)) return false
+        if (preferredRevision() != revision || !adapter.open(combined)) return false
         preparedSelectionKey = selectionKey
         preparedPath = combined
         return true
