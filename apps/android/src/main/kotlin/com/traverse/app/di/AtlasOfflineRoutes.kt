@@ -205,7 +205,12 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                 is OfflineRouteResult.Incomplete -> AtlasPlan(result.candidates)
                 is OfflineRouteResult.Ready -> {
                     if (decision.consumesMonthlyQuota) {
-                        graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
+                        val committed = graph.regionPackRouting.commitQuotaIfCurrent(selection) {
+                            if (!stillCurrent()) return@commitQuotaIfCurrent false
+                            graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
+                            true
+                        }
+                        if (!committed) return@withContext stale
                     }
                     if (!stillCurrent()) return@withContext stale
                     val binding = PhoneRoutingBinding(

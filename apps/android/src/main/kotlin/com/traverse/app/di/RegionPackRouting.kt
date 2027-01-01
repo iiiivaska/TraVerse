@@ -59,6 +59,7 @@ internal class RegionPackRouting(
     private var preparedSelectionKey: String? = null
     private var preparedPath: String? = null
     private val filesRevision = AtomicLong()
+    private val quotaCommit = Mutex()
 
     internal data class Revision(val preferred: Long, val files: Long)
 
@@ -69,11 +70,20 @@ internal class RegionPackRouting(
         return if (filesRevision.get() == files) Revision(preferred, files) else null
     }
 
+    internal suspend fun commitQuotaIfCurrent(expected: Revision, commit: suspend () -> Boolean): Boolean =
+        quotaCommit.withLock {
+            currentCoroutineContext().ensureActive()
+            currentRevision() == expected && commit()
+        }
+
     // installMutex → routing mutex → actor. Odd revisions revoke readers before waiting for a solve.
     internal suspend fun <T> changeInstalledFiles(change: () -> T): T {
         val before = filesRevision.get()
         val after = Math.addExact(before, 2L)
-        check(before % 2L == 0L && filesRevision.compareAndSet(before, before + 1L))
+        // Serialize revocation with the quota write, never with the download or an in-flight solve.
+        quotaCommit.withLock {
+            check(before % 2L == 0L && filesRevision.compareAndSet(before, before + 1L))
+        }
         try {
             return mutex.withLock {
                 currentCoroutineContext().ensureActive()
