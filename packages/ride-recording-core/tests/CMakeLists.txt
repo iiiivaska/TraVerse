@@ -24,11 +24,11 @@ add_test(
 
 add_executable(test_wal_checked_snapshot
     test_wal_checked_snapshot.cpp
-    ../src/wal.cpp
-    ../src/rec_core.cpp
-    ../src/rec_log.cpp
+    "${PROJECT_SOURCE_DIR}/src/wal.cpp"
+    "${PROJECT_SOURCE_DIR}/src/rec_core.cpp"
+    "${PROJECT_SOURCE_DIR}/src/rec_log.cpp"
 )
-target_include_directories(test_wal_checked_snapshot PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
+target_include_directories(test_wal_checked_snapshot PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(test_wal_checked_snapshot PRIVATE cxx_std_20)
 target_compile_definitions(test_wal_checked_snapshot PRIVATE TV_REC_TEST_WAL_CLOSE_FAULTS=1)
 target_link_libraries(test_wal_checked_snapshot PRIVATE Threads::Threads)
