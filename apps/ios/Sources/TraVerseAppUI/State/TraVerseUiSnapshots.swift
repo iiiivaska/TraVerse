@@ -170,15 +170,17 @@ public enum RegionPackDisplayNameResolver {
         "by-hm-minsk": "Минск",
     ]
 
-    public static func installedTitle(in directory: URL, entry: RegionPackCatalogEntry?) -> String {
-        struct Identity: Decodable {
-            let schema_version: Int
-            let pack_id: String
-            let pack_version: String
-            let graph_epoch_id: String
-        }
+    private struct InstalledManifestIdentity: Decodable {
+        let schema_version: Int
+        let pack_id: String
+        let pack_version: String
+        let graph_epoch_id: String
+    }
+
+    private static func verifiedInstalledManifest(
+        in directory: URL
+    ) -> (data: Data, identity: InstalledManifestIdentity)? {
         let id = directory.lastPathComponent
-        let fallback = "Офлайн-карта"
         let file = directory.appendingPathComponent("manifest.json")
         guard directory.isFileURL, RegionPackPathValidator.isValidPackID(id),
               (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
@@ -186,8 +188,25 @@ public enum RegionPackDisplayNameResolver {
               info.isRegularFile == true, info.isSymbolicLink == false, let size = info.fileSize,
               size > 0, size <= RegionPackCatalogClient.maxCatalogBytes,
               let data = try? Data(contentsOf: file), data.count == size,
-              let identity = try? JSONDecoder().decode(Identity.self, from: data),
-              identity.schema_version == 1, identity.pack_id == id else { return fallback }
+              let identity = try? JSONDecoder().decode(InstalledManifestIdentity.self, from: data),
+              identity.schema_version == 1, identity.pack_id == id else { return nil }
+        return (data, identity)
+    }
+
+    public static func installedBBox(in directory: URL) -> RegionPackCatalogBBox? {
+        struct ManifestBounds: Decodable {
+            let bbox: RegionPackCatalogBBox
+        }
+        guard let manifest = verifiedInstalledManifest(in: directory),
+              let bounds = try? JSONDecoder().decode(ManifestBounds.self, from: manifest.data),
+              (try? bounds.bbox.validate()) != nil else { return nil }
+        return bounds.bbox
+    }
+
+    public static func installedTitle(in directory: URL, entry: RegionPackCatalogEntry?) -> String {
+        let fallback = "Офлайн-карта"
+        guard let (data, identity) = verifiedInstalledManifest(in: directory) else { return fallback }
+        let id = identity.pack_id
         if let mapped = localizedNames[id] { return mapped }
         guard let entry, entry.packId == id, entry.epoch == identity.graph_epoch_id,
               entry.manifestPath.split(separator: "/").suffix(3).map(String.init) == [id, identity.pack_version, "manifest.json"],
@@ -879,6 +898,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     public var errorMessage: String?
     public var completedRideId: String?
     public var rideTitle: String
+    public var regionTitle: String? = nil
     public var selectedBikeId: String?
     public var durationFormatted: String
     public var elevationGainMeters: Double
