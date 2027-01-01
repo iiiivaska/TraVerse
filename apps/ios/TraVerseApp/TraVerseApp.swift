@@ -80,6 +80,13 @@ private final class TraVerseAppController: ObservableObject {
     private var routeCancellable: AnyCancellable?
     private var activePackTotalBytes: Int64?
     private var activePackTotalHexCount: Int?
+    private struct PackMount {
+        let directory: URL
+        let center: RedactedGeoPoint
+        let bbox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
+        let title: String
+    }
+    private var pendingMount: PackMount?
     private var activePackDirectory: URL?
     private var manuallySelectedPackId: String?
     private var activePackBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
@@ -700,8 +707,8 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.atlasMap.activePackName = initialLocalizedPackName
         if installedPack == nil {
             uiStore.atlasMap.activePackSizeLabel = "—"
+            uiStore.atlasMap.locationTitle = initialLocalizedPackName
         }
-        uiStore.atlasMap.locationTitle = initialLocalizedPackName
 
         uiStore.onOnboardingRidingStyleChanged = { [weak bridge] profile in
             bridge?.updateFallbackRidingStyle(profile)
@@ -712,7 +719,9 @@ private final class TraVerseAppController: ObservableObject {
         await refreshDatabaseSummary(for: uiStore)
 
         if let installedPack {
-            await applyInstalledPack(at: installedPack, to: uiStore, catalogEntry: nil)
+            let cached = try? await catalog.loadCachedCatalog()
+            let entry = cached?.packs.first { $0.packId == installedPack.lastPathComponent }
+            await applyInstalledPack(at: installedPack, to: uiStore, catalogEntry: nil, cachedTitleEntry: entry)
         }
         uiStore.refreshTerritoryDashboard()
         uiStore.refreshRideHistory()
@@ -2027,6 +2036,8 @@ private final class TraVerseAppController: ObservableObject {
         }
         guard let catalog = fetched, !catalog.packs.isEmpty else { return }
         catalogEntries = catalog.packs
+        // A metadata-only quest must not supersede a mount still awaiting its route.
+        guard pendingMount == nil else { return }
         syncRegionPackManagerState(for: store)
         guard let primary = RegionPackCatalogSelector.selectPreferredPack(
             from: catalog.packs,
@@ -2052,20 +2063,22 @@ private final class TraVerseAppController: ObservableObject {
             activePackDirectory: activePackDirectory,
             installedDirectories: installedDirs,
             fallbackFirst: LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: packsRoot)
-        ), let match = catalog.packs.first(where: { $0.packId == activeDir.lastPathComponent }) {
+        ), activeDir.standardizedFileURL.path == activePackDirectory?.standardizedFileURL.path,
+           isMounted(activeDir),
+           let match = catalog.packs.first(where: { $0.packId == activeDir.lastPathComponent }) {
             let localizedName = RegionPackDisplayNameResolver.localizedName(
                 packId: match.packId,
                 fallback: match.displayName
             )
             activePackTotalBytes = match.totalBytes
             activePackTotalHexCount = match.hexCount
-            activePackDisplayName = localizedName
+            activePackDisplayName = RegionPackDisplayNameResolver.installedTitle(in: activeDir, entry: match)
             store.activePackTotalBytes = match.totalBytes
             store.activeRegionPackTotalHexCount = match.hexCount
             store.atlasMap.activePackName = localizedName
             store.atlasMap.activePackSizeLabel = Self.formatMegabytes(match.totalBytes)
             store.atlasMap.activePackVersion = match.epoch
-            store.atlasMap.locationTitle = localizedName
+            publishMountedTitle(to: store)
             await recalculateTerritoryStats()
             if !store.activeRide.isRideActive
                 && !store.atlasMap.isManualRouteBuilderActive
@@ -2264,19 +2277,34 @@ private final class TraVerseAppController: ObservableObject {
         }.value
     }
 
+    private func isMounted(_ directory: URL) -> Bool {
+        let file = directory.standardizedFileURL.appendingPathComponent("basemap.pmtiles")
+        return mapProvider?.basemap?.standardizedFileURL.path == file.path
+    }
+
+    private func publishMountedTitle(to store: TraVerseUiStore) {
+        guard let directory = activePackDirectory, isMounted(directory) else { return }
+        mapProvider?.presentAtlasTitle(activePackDisplayName) { [weak store] title in
+            store?.atlasMap.locationTitle = title
+        }
+    }
+
+    @discardableResult
     private func computeAndApplyQuest(
         for store: TraVerseUiStore,
         variantIndex: Int,
         updatePackMount: Bool
-    ) async {
-        guard let packDirectory = activePackDirectory,
-              let packCenter = activePackCenter,
+    ) async -> Bool {
+        guard updatePackMount == (pendingMount != nil) else { return false }
+        let mount = pendingMount
+        guard let packDirectory = mount?.directory ?? activePackDirectory,
+              let packCenter = mount?.center ?? activePackCenter,
               let bridge = runtimeBridge else {
             store.atlasMap.isRoutingInProgress = false
-            return
+            return false
         }
-        let bbox = activePackBBox
-        let regionName = activePackDisplayName
+        let bbox = mount == nil ? activePackBBox : mount?.bbox
+        let regionName = mount?.title ?? activePackDisplayName
         let originResolution = QuestRouteMetricsCalculator.resolveQuestOrigin(
             userLocation: store.latestUserLocation,
             packBBox: bbox,
@@ -2322,7 +2350,7 @@ private final class TraVerseAppController: ObservableObject {
             hasExactWaypoints: !store.atlasMap.exactWaypoints.isEmpty,
             hasSmartFogLoop: store.atlasMap.smartLoopSectorTitle != nil
         ) else {
-            return
+            return false
         }
 
         if let (routedCoords, metrics) = result {
@@ -2330,12 +2358,15 @@ private final class TraVerseAppController: ObservableObject {
                 let catalogBBox = bbox.map {
                     RegionPackCatalogBBox(minLon: $0.minLon, minLat: $0.minLat, maxLon: $0.maxLon, maxLat: $0.maxLat)
                 }
-                try? mapProvider?.mountInstalledPack(
-                    packDirectory,
-                    center: packCenter,
-                    route: routedCoords,
-                    packBBox: catalogBBox
-                )
+                guard let mapProvider else { return false }
+                do {
+                    try mapProvider.mountInstalledPack(
+                        packDirectory, center: packCenter, route: routedCoords, packBBox: catalogBBox
+                    )
+                } catch {
+                    return false
+                }
+                guard isMounted(packDirectory) else { return false }
             } else {
                 mapProvider?.updateRoute(routedCoords)
             }
@@ -2350,8 +2381,10 @@ private final class TraVerseAppController: ObservableObject {
                 isUsingUserLocation: originResolution.isUsingUserLocation,
                 isOutsideInstalledPackBounds: isOutsidePack
             )
+            return true
         } else {
             store.atlasMap.isRoutingInProgress = false
+            return false
         }
     }
 
@@ -2367,11 +2400,14 @@ private final class TraVerseAppController: ObservableObject {
         await applyInstalledPack(at: installedDir, to: store, catalogEntry: matchedEntry)
     }
 
+    @discardableResult
     private func applyInstalledPack(
         at packDirectory: URL,
         to store: TraVerseUiStore,
-        catalogEntry: RegionPackCatalogEntry?
-    ) async {
+        catalogEntry: RegionPackCatalogEntry?,
+        cachedTitleEntry: RegionPackCatalogEntry? = nil
+    ) async -> Bool {
+        guard pendingMount == nil else { return false }
         demProvider?.invalidateSnapshot()
         let resolvedBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
         if let bbox = catalogEntry?.bbox {
@@ -2393,20 +2429,11 @@ private final class TraVerseAppController: ObservableObject {
             packId: packDirectory.lastPathComponent,
             fallback: catalogEntry?.displayName
         )
-        activePackDirectory = packDirectory
-        activePackBBox = resolvedBBox
-        activePackCenter = center
-        activePackDisplayName = packName
-
+        let title = RegionPackDisplayNameResolver.installedTitle(
+            in: packDirectory, entry: catalogEntry ?? cachedTitleEntry
+        )
+        pendingMount = PackMount(directory: packDirectory, center: center, bbox: resolvedBBox, title: title)
         runtimeBridge?.updateInstalledPackDirectory(packDirectory)
-        // Lazily build/load <packDir>/gazetteer_v1.bin off main thread (isExcludedFromBackup = true).
-        let bridgeForGazetteer = runtimeBridge
-        Task.detached(priority: .utility) { [weak store] in
-            let count = bridgeForGazetteer?.ensureGazetteerEngine(for: packDirectory).entryCount ?? 0
-            await MainActor.run {
-                store?.atlasMap.isGazetteerReady = count > 0
-            }
-        }
         if store.atlasMap.isManualRouteBuilderActive
             || !store.atlasMap.manualSelectedHexes.isEmpty
             || !store.atlasMap.exactWaypoints.isEmpty
@@ -2415,10 +2442,29 @@ private final class TraVerseAppController: ObservableObject {
             store.clearManualRoute(restoreAutoQuest: false)
             store.atlasMap.isManualRouteBuilderActive = false
         }
-        await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: true)
-
+        let applied = await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: true)
+        pendingMount = nil
+        guard applied, isMounted(packDirectory) else {
+            runtimeBridge?.updateInstalledPackDirectory(activePackDirectory)
+            return false
+        }
+        activePackDirectory = packDirectory
+        activePackBBox = resolvedBBox
+        activePackCenter = center
+        let latest = catalogEntries.first { $0.packId == packDirectory.lastPathComponent }
+        activePackDisplayName = latest.map {
+            RegionPackDisplayNameResolver.installedTitle(in: packDirectory, entry: $0)
+        } ?? title
+        // Lazily build/load <packDir>/gazetteer_v1.bin off main thread (isExcludedFromBackup = true).
+        let bridgeForGazetteer = runtimeBridge
+        Task.detached(priority: .utility) { [weak store] in
+            let count = bridgeForGazetteer?.ensureGazetteerEngine(for: packDirectory).entryCount ?? 0
+            await MainActor.run {
+                store?.atlasMap.isGazetteerReady = count > 0
+            }
+        }
+        publishMountedTitle(to: store)
         store.atlasMap.activePackName = packName
-        store.atlasMap.locationTitle = packName
         store.atlasMap.activeDownloadProgress = 1.0
         store.atlasMap.hasOfflineDownloadInterruption = false
         if let entry = catalogEntry {
@@ -2437,6 +2483,7 @@ private final class TraVerseAppController: ObservableObject {
         await refreshDatabaseSummary(for: store)
         store.reloadTerritoryCells()
         store.refreshTerritoryDashboard()
+        return isMounted(packDirectory) && activePackDirectory == packDirectory
     }
 
     private func installedRegionPackDescriptorsSnapshot() -> [InstalledRegionPackDescriptor] {
@@ -2518,9 +2565,9 @@ private final class TraVerseAppController: ObservableObject {
         guard FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) else {
             return false
         }
-        setManuallySelectedPackId(packId)
         let entry = catalogEntries.first(where: { $0.packId == packId })
-        await applyInstalledPack(at: targetDir, to: store, catalogEntry: entry)
+        guard await applyInstalledPack(at: targetDir, to: store, catalogEntry: entry) else { return false }
+        setManuallySelectedPackId(packId)
         return true
     }
 

@@ -4482,7 +4482,8 @@ public final class TraVerseUiStore: ObservableObject {
             regionPackManager.errorMessage = "Регион ещё не скачан на устройство."
             return
         }
-        if let handler = onActivateManagedRegionPack {
+        let handler = onActivateManagedRegionPack
+        if let handler {
             let ok = await handler(packId)
             guard ok else {
                 regionPackManager.errorMessage = "Не удалось переключить активный регион."
@@ -4497,7 +4498,8 @@ public final class TraVerseUiStore: ObservableObject {
         }
         atlasMap.activePackName = target.displayName
         atlasMap.activePackSizeLabel = target.sizeLabel
-        atlasMap.locationTitle = target.displayName
+        // The live handler validates the title against the mounted manifest, unlike the catalog row.
+        if handler == nil { atlasMap.locationTitle = target.displayName }
         atlasMap.activeDownloadProgress = 1.0
     }
 
@@ -4550,6 +4552,7 @@ public final class TraVerseUiStore: ObservableObject {
             } else {
                 regionPackManager.activePackId = nil
                 atlasMap.activePackName = "Глобальная карта z0–z6"
+                atlasMap.locationTitle = "Атлас"
                 atlasMap.activePackSizeLabel = "2.2 МБ"
                 atlasMap.activeDownloadProgress = 0.0
                 (mapViewportProvider as? LiveMapLibreViewportProvider)?.unmountInstalledPack()

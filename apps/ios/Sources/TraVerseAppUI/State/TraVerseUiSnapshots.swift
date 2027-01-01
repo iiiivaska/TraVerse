@@ -170,6 +170,33 @@ public enum RegionPackDisplayNameResolver {
         "by-hm-minsk": "Минск",
     ]
 
+    public static func installedTitle(in directory: URL, entry: RegionPackCatalogEntry?) -> String {
+        struct Identity: Decodable {
+            let schema_version: Int
+            let pack_id: String
+            let pack_version: String
+            let graph_epoch_id: String
+        }
+        let id = directory.lastPathComponent
+        let fallback = "Офлайн-карта"
+        let file = directory.appendingPathComponent("manifest.json")
+        guard directory.isFileURL, RegionPackPathValidator.isValidPackID(id),
+              (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink == false, let size = info.fileSize,
+              size > 0, size <= RegionPackCatalogClient.maxCatalogBytes,
+              let data = try? Data(contentsOf: file), data.count == size,
+              let identity = try? JSONDecoder().decode(Identity.self, from: data),
+              identity.schema_version == 1, identity.pack_id == id else { return fallback }
+        if let mapped = localizedNames[id] { return mapped }
+        guard let entry, entry.packId == id, entry.epoch == identity.graph_epoch_id,
+              entry.manifestPath.split(separator: "/").suffix(3).map(String.init) == [id, identity.pack_version, "manifest.json"],
+              AtlasBackupPreconditionValidator.sha256Hex(of: data) == entry.manifestSha256 else { return fallback }
+        let title = entry.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != id, title.rangeOfCharacter(from: .controlCharacters) == nil else { return fallback }
+        return title
+    }
+
     public static func localizedName(packId: String, fallback: String? = nil) -> String {
         if let mapped = localizedNames[packId] {
             return mapped
