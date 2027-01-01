@@ -920,6 +920,61 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testCheckedLiveWalCloseUsesOptionalHostDylibBeforeTransferringClaim() throws {
+        guard let expectation = ProcessInfo.processInfo.environment["TRAVERSE_WAL_CHECKED_EXPECTATION"],
+              expectation == "old" || expectation == "new"
+        else { throw XCTSkip("Set TRAVERSE_WAL_CHECKED_EXPECTATION to old or new") }
+        let core = try nativeBridge()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tv-wal-checked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = LiveWalRideRecorder(walDirectoryURL: directory, nativeCore: core)
+        recorder.enableCheckedSnapshotsForVerification()
+        let adapter = LiveCoreLocationAdapter(manager: SpyLocationManager(), walRecorder: recorder)
+        let id = TraVerseUuidV7Generator.generate()
+        try adapter.startBackgroundSession(rideId: id)
+        defer { adapter.stopBackgroundSession() }
+        let points = [
+            NativeTrackPoint(timestampMs: 1_000, lat: 55.75, lon: 37.60, accuracy: 5),
+            NativeTrackPoint(timestampMs: 2_000, lat: 55.75, lon: 37.6001, accuracy: 5),
+        ]
+        for point in points { try recorder.appendFix(point) }
+        guard case .active(let session) = adapter.claimWalFinalization() else {
+            return XCTFail("Expected one active cutoff")
+        }
+        let foreign = LiveCoreLocationAdapter.RecordingSession(rideId: id)
+        guard case .stale = try adapter.closeCheckedFinalizingWalForVerification(foreign) else {
+            return XCTFail("An unrelated generation must not take the writer")
+        }
+        XCTAssertEqual(recorder.currentRideId, id)
+
+        switch try adapter.closeCheckedFinalizingWalForVerification(session) {
+        case .legacy(let ordinary) where expectation == "old":
+            XCTAssertEqual(ordinary?.rideId, id)
+            XCTAssertEqual(ordinary?.fixes.map(\.timestampMs), points.map(\.timestampMs))
+        case .checked(let snapshot) where expectation == "new":
+            XCTAssertEqual(snapshot.fixes.map(\.timestampMs), points.map(\.timestampMs))
+        default:
+            XCTFail("Unexpected result for the selected dylib")
+        }
+        XCTAssertNil(recorder.currentRideId)
+        guard case .stale = try adapter.closeCheckedFinalizingWalForVerification(session) else {
+            return XCTFail("The scoped close consumed the writer")
+        }
+        adapter.completeWalFinalization(session, removeWal: false)
+        XCTAssertEqual(recorder.discoverPendingWalRideIDs(), [id])
+
+        let next = TraVerseUuidV7Generator.generate()
+        try adapter.startBackgroundSession(rideId: next)
+        try recorder.appendFix(points[0])
+        adapter.handleAuthorizationChange(status: .denied, accuracy: .fullAccuracy)
+        guard case .stoppedForPermission(let stopped) = adapter.claimWalFinalization(),
+              case .stale = try adapter.closeCheckedFinalizingWalForVerification(stopped) else {
+            return XCTFail("Permission stop must not reuse live close evidence")
+        }
+        XCTAssertEqual(Set(recorder.discoverPendingWalRideIDs()), Set([id, next]))
+    }
+
+    @MainActor
     func testRecordingGenerationRejectsLateCallbackAndDrainsAdmittedBatch() throws {
         final class TelemetryHook: @unchecked Sendable {
             var run: (() -> Void)?

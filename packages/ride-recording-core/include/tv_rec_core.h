@@ -107,6 +107,19 @@ TV_REC_API void tv_rec_wal_recovery_free(tv_rec_wal_recovery_t* recovery);
 /* Flushes and closes a WAL handle. Safe to call with NULL. */
 TV_REC_API tv_rec_status_t tv_rec_wal_close(tv_rec_wal_t* wal);
 
+/* Consumes *wal and sets it to NULL even when the check or close fails.
+ * The caller owns the handle exclusively and passes a zeroed recovery output.
+ * Only a fresh WAL matching the entire expected sequence can produce fixes.
+ * Limits the sequence to 65536 frames. Release a successful output with
+ * tv_rec_wal_recovery_free. Does not read or unlink the pathname. */
+TV_REC_API tv_rec_status_t tv_rec_wal_close_checked_snapshot_v1(
+    tv_rec_wal_t** wal,
+    uint64_t gap_break_ms,
+    const tv_rec_gps_fix_t* expected_fixes,
+    size_t expected_fix_count,
+    tv_rec_wal_recovery_t* out_recovery
+);
+
 /* -------------------------------------------------------------------------- */
 /* Segment Anti-Cheat State Machine (ADR-003 §2.4)                            */
 /* -------------------------------------------------------------------------- */

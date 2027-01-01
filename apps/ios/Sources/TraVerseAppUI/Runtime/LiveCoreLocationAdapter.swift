@@ -236,6 +236,13 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var activeRideId: String?
     private var activeWalHandle: UInt64 = 0
+    private var checkedSnapshotsForVerification = false
+    private struct CheckedWalInput {
+        let generation: UUID
+        var frames: [NativeTrackPoint]?
+    }
+
+    private var checkedWalInput: CheckedWalInput?
 
     public init(
         walDirectoryURL: URL,
@@ -298,6 +305,17 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
     }
 
     public func openSession(rideId: String, bikeId: String? = nil) throws {
+        try openSession(rideId: rideId, bikeId: bikeId, generation: nil)
+    }
+
+    func enableCheckedSnapshotsForVerification() {
+        lock.withLock {
+            precondition(activeWalHandle == 0)
+            checkedSnapshotsForVerification = true
+        }
+    }
+
+    func openSession(rideId: String, bikeId: String?, generation: UUID?) throws {
         try FileManager.default.createDirectory(at: walDirectoryURL, withIntermediateDirectories: true)
         // INVARIANT: ADR-003 §2.1 — CompleteUntilFirstUserAuthentication keeps 1Hz WAL writes working while iPhone is locked.
         try? FileManager.default.setAttributes(
@@ -307,6 +325,9 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         let path = walFileURL(for: rideId).path
         try lock.withLock {
             if activeRideId == rideId && activeWalHandle != 0 {
+                if checkedSnapshotsForVerification, checkedWalInput?.generation != generation {
+                    checkedWalInput = generation.map { CheckedWalInput(generation: $0, frames: nil) }
+                }
                 return
             }
             if activeWalHandle != 0 {
@@ -314,6 +335,8 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
                 activeWalHandle = 0
                 activeRideId = nil
             }
+            checkedWalInput = nil
+            let pathWasAbsent = checkedSnapshotsForVerification && !FileManager.default.fileExists(atPath: path)
             let handle = try nativeCore.openWal(path: path)
             do {
                 // Commit the selection before accepting a fix without changing the native WAL format.
@@ -331,6 +354,9 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             }
             activeWalHandle = handle
             activeRideId = rideId
+            if checkedSnapshotsForVerification, let generation {
+                checkedWalInput = CheckedWalInput(generation: generation, frames: pathWasAbsent ? [] : nil)
+            }
         }
     }
 
@@ -339,7 +365,19 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             guard activeWalHandle != 0 else {
                 throw LiveCoreLocationError.walOpenFailed
             }
-            try nativeCore.appendWalFix(handle: activeWalHandle, point: point)
+            do {
+                try nativeCore.appendWalFix(handle: activeWalHandle, point: point)
+                if let count = checkedWalInput?.frames?.count {
+                    if count < DlopenNativeCoreBridge.checkedWalSnapshotMaxFixes {
+                        checkedWalInput?.frames?.append(point)
+                    } else {
+                        checkedWalInput?.frames = nil
+                    }
+                }
+            } catch {
+                checkedWalInput?.frames = nil
+                throw error
+            }
         }
     }
 
@@ -348,11 +386,43 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             let h = activeWalHandle
             activeWalHandle = 0
             activeRideId = nil
+            checkedWalInput = nil
             return h
         }
         if handleToClose != 0 {
             try? nativeCore.closeWal(handle: handleToClose)
         }
+    }
+
+    enum CheckedWalFinalization {
+        case stale
+        case legacy(RecoveredWalRide?)
+        case checked(NativeWalRecoveryResult)
+    }
+
+    func closeCheckedLiveWalForVerification(rideId: String, generation: UUID) throws -> CheckedWalFinalization {
+        let scoped: CheckedWalFinalization = try lock.withLock {
+            guard activeRideId == rideId, activeWalHandle != 0,
+                  let input = checkedWalInput, input.generation == generation else { return .stale }
+            checkedWalInput = nil
+            var handle = activeWalHandle
+            defer {
+                activeWalHandle = handle
+                if handle == 0 { activeRideId = nil }
+            }
+            if let frames = input.frames, !frames.isEmpty, let bridge = nativeCore as? DlopenNativeCoreBridge,
+               let snapshot = try bridge.closeWalCheckedSnapshot(handle: &handle, expectedFixes: frames) {
+                return .checked(snapshot)
+            }
+            let legacyHandle = handle
+            handle = 0
+            try nativeCore.closeWal(handle: legacyHandle)
+            return .legacy(nil)
+        }
+        if case .legacy = scoped {
+            return .legacy(try recoverRide(rideId: rideId))
+        }
+        return scoped
     }
 
     public func discoverPendingWalRideIDs() -> [String] {
@@ -888,7 +958,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         let bikeId = walRecorder == nil ? nil : bikeIdForNewRide()
         do {
             try walQueue.sync {
-                try walRecorder?.openSession(rideId: session.rideId, bikeId: bikeId)
+                try walRecorder?.openSession(rideId: session.rideId, bikeId: bikeId, generation: session.generation)
                 filter.reset()
                 lock.withLock {
                     _recordingSession = session
@@ -964,6 +1034,19 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
                   let walRecorder, walRecorder.currentRideId == session.rideId
             else { throw WalFinalizationError.superseded }
             return try walRecorder.finalizeActiveRide()
+        }
+    }
+
+    func closeCheckedFinalizingWalForVerification(
+        _ session: RecordingSession
+    ) throws -> LiveWalRideRecorder.CheckedWalFinalization {
+        guard DispatchQueue.getSpecific(key: walQueueKey) == nil else { return .stale }
+        return try walQueue.sync {
+            guard lock.withLock({ _recordingSession == session && _finalizingSession == session }),
+                  let walRecorder else { return .stale }
+            return try walRecorder.closeCheckedLiveWalForVerification(
+                rideId: session.rideId, generation: session.generation
+            )
         }
     }
 
