@@ -1,0 +1,39 @@
+import java.security.MessageDigest
+import org.gradle.api.tasks.testing.Test
+
+String safeLabel(String value) {
+    if (!value) {
+        return '-'
+    }
+    if (value ==~ /[A-Za-z0-9_.$-]{1,160}/) {
+        return value
+    }
+    byte[] digest = MessageDigest.getInstance('SHA-256').digest(value.getBytes('UTF-8'))
+    return 'id-' + digest.encodeHex().toString().take(16)
+}
+
+gradle.allprojects { project ->
+    if (project.path == ':apps:android') {
+        project.tasks.withType(Test).configureEach { task ->
+            if (task.name == 'testDebugUnitTest') {
+                task.testLogging.showStandardStreams = false
+                task.beforeSuite { descriptor ->
+                    println("GATE9_OBSERVE suite-start ${safeLabel(descriptor.className)} ${safeLabel(descriptor.name)}")
+                    System.out.flush()
+                }
+                task.afterSuite { descriptor, result ->
+                    println("GATE9_OBSERVE suite-end ${safeLabel(descriptor.className)} ${safeLabel(descriptor.name)} ${result.resultType}")
+                    System.out.flush()
+                }
+                task.beforeTest { descriptor ->
+                    println("GATE9_OBSERVE test-start ${safeLabel(descriptor.className)} ${safeLabel(descriptor.name)}")
+                    System.out.flush()
+                }
+                task.afterTest { descriptor, result ->
+                    println("GATE9_OBSERVE test-end ${safeLabel(descriptor.className)} ${safeLabel(descriptor.name)} ${result.resultType}")
+                    System.out.flush()
+                }
+            }
+        }
+    }
+}
