@@ -36,6 +36,7 @@ _tv_rec_track_to_cells_with_elevation
 _tv_rec_track_words_to_cells
 _tv_rec_wal_append_fix
 _tv_rec_wal_close
+_tv_rec_wal_close_checked_snapshot_v1
 _tv_rec_wal_open
 _tv_rec_wal_recover
 _tv_rec_wal_recovery_free

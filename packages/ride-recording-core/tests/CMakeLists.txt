@@ -22,6 +22,20 @@ add_test(
     COMMAND test_wal "${CMAKE_SOURCE_DIR}/fixtures/wal_v1_golden.bin"
 )
 
+add_executable(test_wal_checked_snapshot
+    test_wal_checked_snapshot.cpp
+    "${PROJECT_SOURCE_DIR}/src/wal.cpp"
+    "${PROJECT_SOURCE_DIR}/src/rec_core.cpp"
+    "${PROJECT_SOURCE_DIR}/src/rec_log.cpp"
+)
+target_include_directories(test_wal_checked_snapshot PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_compile_features(test_wal_checked_snapshot PRIVATE cxx_std_20)
+target_compile_definitions(test_wal_checked_snapshot PRIVATE TV_REC_TEST_WAL_CLOSE_FAULTS=1)
+target_link_libraries(test_wal_checked_snapshot PRIVATE Threads::Threads)
+foreach(scenario unchanged replaced_path fsync_failed close_failed ineligible)
+    add_test(NAME test_wal_checked_snapshot_${scenario} COMMAND test_wal_checked_snapshot ${scenario})
+endforeach()
+
 tv_rec_add_unit_test(test_anticheat test_anticheat.cpp)
 add_test(NAME test_anticheat COMMAND test_anticheat)
 

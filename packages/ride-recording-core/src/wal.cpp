@@ -22,6 +22,8 @@ struct tv_rec_wal_t {
     uint8_t format_version;
     dev_t dev;
     ino_t ino;
+    bool fresh;
+    bool append_failed;
 };
 
 namespace traverse::rec::detail {
@@ -63,6 +65,7 @@ constexpr size_t kWalV1FrameBytes = 56u;
 constexpr uint8_t kWalRecordTypeFix = 1u;
 constexpr uint16_t kWalV1PayloadLen = 48u;
 constexpr uint64_t kDefaultGapBreakMs = 30000ull;
+constexpr size_t kCheckedSnapshotMaxFixes = 65536u;
 
 void encode_wal_v1_header(uint8_t out[kWalHeaderBytes]) noexcept {
     out[0] = static_cast<uint8_t>(TV_REC_WAL_FORMAT_VERSION_V1);
@@ -292,6 +295,20 @@ tv_rec_status_t decode_wal_v1_stream(
 
 } // namespace traverse::rec::detail
 
+#if defined(TV_REC_TEST_WAL_CLOSE_FAULTS)
+namespace {
+thread_local int test_close_fault_fd = -1;
+thread_local bool test_close_fault_fsync = false;
+}
+
+namespace traverse::rec::test {
+void fail_next_close(const tv_rec_wal_t& wal, bool fsync) noexcept {
+    test_close_fault_fd = wal.fd;
+    test_close_fault_fsync = fsync;
+}
+}
+#endif
+
 extern "C" {
 
 TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_wal) {
@@ -304,7 +321,11 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
 #ifdef O_CLOEXEC
     flags |= O_CLOEXEC;
 #endif
-    const int fd = ::open(path, flags, static_cast<mode_t>(0600));
+    int fd = ::open(path, flags | O_EXCL, static_cast<mode_t>(0600));
+    const bool created = fd >= 0;
+    if (fd < 0 && errno == EEXIST) {
+        fd = ::open(path, flags, static_cast<mode_t>(0600));
+    }
     if (fd < 0) {
         return TV_REC_ERR_IO;
     }
@@ -388,6 +409,7 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
     handle->format_version = format_version;
     handle->dev = st.st_dev;
     handle->ino = st.st_ino;
+    handle->fresh = created && st.st_size == 0;
     traverse::rec::detail::log_mark_handle_created();
     TV_REC_LOG_EMIT(
         TV_REC_LOG_CH_WAL,
@@ -404,13 +426,15 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
 }
 
 TV_REC_API tv_rec_status_t tv_rec_wal_append_fix(tv_rec_wal_t* wal, const tv_rec_gps_fix_t* fix) {
-    if (wal == nullptr || wal->fd < 0 || fix == nullptr) {
+    if (wal == nullptr || wal->fd < 0) {
         return TV_REC_ERR_INVALID_ARG;
     }
-    if (!traverse::rec::detail::is_valid_lat_lon(fix->lat_deg, fix->lon_deg)) {
+    if (fix == nullptr || !traverse::rec::detail::is_valid_lat_lon(fix->lat_deg, fix->lon_deg)) {
+        wal->append_failed = true;
         return TV_REC_ERR_INVALID_ARG;
     }
     if (std::isfinite(fix->horizontal_accuracy_m) && fix->horizontal_accuracy_m < 0.0f) {
+        wal->append_failed = true;
         return TV_REC_ERR_INVALID_ARG;
     }
 
@@ -423,6 +447,7 @@ TV_REC_API tv_rec_status_t tv_rec_wal_append_fix(tv_rec_wal_t* wal, const tv_rec
         : 0ull;
     if (!traverse::rec::detail::pwrite_all(wal->fd, frame, sizeof(frame), prev_offset) ||
         !traverse::rec::detail::fsync_retry(wal->fd)) {
+        wal->append_failed = true;
         if (::ftruncate(wal->fd, prev_offset) != 0) {
             // Best-effort rollback on I/O failure; caller receives TV_REC_ERR_IO
         }
@@ -561,12 +586,21 @@ TV_REC_API tv_rec_status_t tv_rec_wal_close(tv_rec_wal_t* wal) {
     }
     tv_rec_status_t status = TV_REC_OK;
     if (wal->fd >= 0) {
-        if (!traverse::rec::detail::fsync_retry(wal->fd)) {
+        bool fail_fsync = false;
+        bool fail_close = false;
+#if defined(TV_REC_TEST_WAL_CLOSE_FAULTS)
+        if (wal->fd == test_close_fault_fd) {
+            fail_fsync = test_close_fault_fsync;
+            fail_close = !fail_fsync;
+            test_close_fault_fd = -1;
+        }
+#endif
+        if (fail_fsync || !traverse::rec::detail::fsync_retry(wal->fd)) {
             status = TV_REC_ERR_IO;
         }
         (void)::flock(wal->fd, LOCK_UN);
         traverse::rec::detail::release_wal_inode(wal->dev, wal->ino);
-        if (::close(wal->fd) != 0) {
+        if (::close(wal->fd) != 0 || fail_close) {
             status = TV_REC_ERR_IO;
         }
         wal->fd = -1;
@@ -579,6 +613,86 @@ TV_REC_API tv_rec_status_t tv_rec_wal_close(tv_rec_wal_t* wal) {
         traverse::rec::detail::kv_u64(TV_REC_KEY_FORMAT_VER, wal->format_version));
     std::free(wal);
     return status;
+}
+
+TV_REC_API tv_rec_status_t tv_rec_wal_close_checked_snapshot_v1(
+    tv_rec_wal_t** handle,
+    uint64_t gap_break_ms,
+    const tv_rec_gps_fix_t* expected_fixes,
+    size_t expected_fix_count,
+    tv_rec_wal_recovery_t* out_recovery
+) {
+    using namespace traverse::rec::detail;
+
+    if (out_recovery != nullptr) {
+        *out_recovery = {};
+    }
+    if (handle == nullptr || *handle == nullptr) {
+        return TV_REC_ERR_INVALID_ARG;
+    }
+    auto* const wal = std::exchange(*handle, nullptr);
+    std::vector<tv_rec_gps_fix_t> fixes;
+    tv_rec_wal_recovery_t checked{};
+    const auto read_status = [&]() noexcept -> tv_rec_status_t {
+        if (out_recovery == nullptr || expected_fixes == nullptr ||
+            expected_fix_count == 0u || expected_fix_count > kCheckedSnapshotMaxFixes) {
+            return TV_REC_ERR_INVALID_ARG;
+        }
+        if (!wal->fresh || wal->append_failed) {
+            return TV_REC_ERR_CORRUPT_DATA;
+        }
+        const size_t expected_size = kWalHeaderBytes + expected_fix_count * kWalV1FrameBytes;
+        if (!std::cmp_equal(wal->write_offset, expected_size)) {
+            return TV_REC_ERR_CORRUPT_DATA;
+        }
+
+        std::vector<uint8_t> raw;
+        const auto status = read_all_pread(wal->fd, expected_size, raw);
+        if (status != TV_REC_OK) {
+            return status;
+        }
+        if (raw.size() != expected_size) {
+            return TV_REC_ERR_CORRUPT_DATA;
+        }
+        const auto header_status = validate_wal_header(raw.data(), raw.size(), checked.format_version);
+        if (header_status != TV_REC_OK) {
+            return header_status;
+        }
+        if (checked.format_version != TV_REC_WAL_FORMAT_VERSION_V1 || checked.format_version != wal->format_version) {
+            return TV_REC_ERR_UNSUPPORTED_VERSION;
+        }
+        for (size_t i = 0u; i < expected_fix_count; ++i) {
+            uint8_t expected[kWalV1FrameBytes];
+            encode_wal_v1_frame(expected_fixes[i], expected);
+            if (std::memcmp(raw.data() + kWalHeaderBytes + i * kWalV1FrameBytes, expected, sizeof(expected)) != 0) {
+                return TV_REC_ERR_CORRUPT_DATA;
+            }
+        }
+        size_t valid_end = 0u;
+        const auto decode_status = decode_wal_v1_stream(
+            raw, gap_break_ms, fixes, valid_end, checked.dropped_corrupt_tail,
+            checked.truncated_tail_bytes, checked.segment_count, checked.gap_break_count);
+        if (decode_status != TV_REC_OK) {
+            return decode_status;
+        }
+        return checked.dropped_corrupt_tail == 0u && valid_end == expected_size &&
+            fixes.size() == expected_fix_count ? TV_REC_OK : TV_REC_ERR_CORRUPT_DATA;
+    }();
+    const auto close_status = tv_rec_wal_close(wal);
+    if (close_status != TV_REC_OK) {
+        return close_status;
+    }
+    if (read_status != TV_REC_OK) {
+        return read_status;
+    }
+    checked.fixes = static_cast<tv_rec_gps_fix_t*>(std::calloc(fixes.size(), sizeof(tv_rec_gps_fix_t)));
+    if (checked.fixes == nullptr) {
+        return TV_REC_ERR_OUT_OF_MEMORY;
+    }
+    checked.fix_count = fixes.size();
+    std::memcpy(checked.fixes, fixes.data(), checked.fix_count * sizeof(tv_rec_gps_fix_t));
+    *out_recovery = checked;
+    return TV_REC_OK;
 }
 
 } // extern "C"

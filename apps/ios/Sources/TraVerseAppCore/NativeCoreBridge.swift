@@ -2838,32 +2838,32 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             try path.withCString { cPath in
                 try check(Int32(recover(cPath, gapBreakMs, &out).rawValue))
             }
-            let fixes: [NativeTrackPoint]
-            if let ptr = out.fixes, out.fix_count > 0 {
-                fixes = UnsafeBufferPointer(start: ptr, count: out.fix_count).map {
-                    NativeTrackPoint(
-                        timestampMs: $0.timestamp_ms,
-                        lat: $0.lat_deg,
-                        lon: $0.lon_deg,
-                        altitude: $0.altitude_m,
-                        accuracy: $0.horizontal_accuracy_m,
-                        speed: $0.speed_mps,
-                        segment: $0.segment_index,
-                        flags: $0.flags
-                    )
-                }
-            } else {
-                fixes = []
-            }
-            return NativeWalRecoveryResult(
-                fixes: fixes,
-                formatVersion: out.format_version,
-                droppedCorruptTail: out.dropped_corrupt_tail != 0,
-                segmentCount: out.segment_count,
-                gapBreakCount: out.gap_break_count,
-                truncatedTailBytes: out.truncated_tail_bytes
-            )
+            return unpackWalRecovery(out)
         }
+    }
+
+    private func unpackWalRecovery(_ out: tv_rec_wal_recovery_t) -> NativeWalRecoveryResult {
+        let fixes: [NativeTrackPoint]
+        if let ptr = out.fixes, out.fix_count > 0 {
+            fixes = UnsafeBufferPointer(start: ptr, count: out.fix_count).map {
+                NativeTrackPoint(
+                    timestampMs: $0.timestamp_ms,
+                    lat: $0.lat_deg,
+                    lon: $0.lon_deg,
+                    altitude: $0.altitude_m,
+                    accuracy: $0.horizontal_accuracy_m,
+                    speed: $0.speed_mps,
+                    segment: $0.segment_index,
+                    flags: $0.flags
+                )
+            }
+        } else {
+            fixes = []
+        }
+        return NativeWalRecoveryResult(
+            fixes: fixes, formatVersion: out.format_version, droppedCorruptTail: out.dropped_corrupt_tail != 0,
+            segmentCount: out.segment_count, gapBreakCount: out.gap_break_count, truncatedTailBytes: out.truncated_tail_bytes
+        )
     }
 
     public func closeWal(handle: UInt64) throws {
@@ -2875,6 +2875,47 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         }
     }
     #endif
+
+    public static let checkedWalSnapshotMaxFixes = 65_536
+
+    public func closeWalCheckedSnapshot(
+        handle: inout UInt64,
+        expectedFixes: [NativeTrackPoint]
+    ) throws -> NativeWalRecoveryResult? {
+        #if canImport(RecABI)
+        typealias Close = @convention(c) (
+            UnsafeMutablePointer<OpaquePointer?>?, UInt64, UnsafePointer<tv_rec_gps_fix_t>?, Int,
+            UnsafeMutablePointer<tv_rec_wal_recovery_t>?
+        ) -> tv_rec_status_t
+        typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_wal_recovery_t>?) -> Void
+        guard handle != 0, let wal = OpaquePointer(bitPattern: UInt(truncatingIfNeeded: handle)),
+              !expectedFixes.isEmpty, expectedFixes.count <= Self.checkedWalSnapshotMaxFixes
+        else { throw NativeCoreBridgeError.nativeStatus(1) }
+        return try withLibrary { lib in
+            guard let address = dlsym(lib, "tv_rec_wal_close_checked_snapshot_v1") else { return nil }
+            let close = unsafeBitCast(address, to: Close.self)
+            let freeSnapshot = try symbol(lib, "tv_rec_wal_recovery_free", as: Free.self)
+            let count = expectedFixes.count
+            guard let storage = malloc(count * MemoryLayout<tv_rec_gps_fix_t>.stride) else { return nil }
+            defer { free(storage) }
+            let expected = storage.bindMemory(to: tv_rec_gps_fix_t.self, capacity: count)
+            for (index, point) in expectedFixes.enumerated() {
+                expected.advanced(by: index).initialize(to: point.gpsFix)
+            }
+            var transferred: OpaquePointer? = wal
+            var out = tv_rec_wal_recovery_t()
+            defer { freeSnapshot(&out) }
+            handle = 0
+            try check(Int32(close(&transferred, 30_000, expected, count, &out).rawValue))
+            guard transferred == nil, out.fixes != nil, out.fix_count == count,
+                  out.format_version == 1, out.dropped_corrupt_tail == 0
+            else { throw NativeCoreBridgeError.nativeStatus(4) }
+            return unpackWalRecovery(out)
+        }
+        #else
+        return nil
+        #endif
+    }
 
     public func batchResolveFogCells(_ cellIds: [UInt64]) throws -> [FogCellResolved] {
         if cellIds.isEmpty { return [] }

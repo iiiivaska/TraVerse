@@ -39,6 +39,7 @@ TRAVERSE_NATIVE_CORE_1 {
     tv_rec_track_words_to_cells;
     tv_rec_wal_append_fix;
     tv_rec_wal_close;
+    tv_rec_wal_close_checked_snapshot_v1;
     tv_rec_wal_open;
     tv_rec_wal_recover;
     tv_rec_wal_recovery_free;
