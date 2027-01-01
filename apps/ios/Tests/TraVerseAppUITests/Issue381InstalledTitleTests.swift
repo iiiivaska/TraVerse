@@ -75,6 +75,57 @@ final class Issue381InstalledTitleTests: XCTestCase {
     }
 
     @MainActor
+    func testAtlasTitleWaitsForCurrentSourceAndIgnoresLateFrames() async throws {
+        final class Frame: AtlasTitleRenderSource {
+            let isAtlasMapVisible = true
+            var atlasBasemapURL: URL?
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("qa-a")
+        let b = root.appendingPathComponent("qa-b")
+        for pack in [a, b] {
+            try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+            try Data([1]).write(to: pack.appendingPathComponent("basemap.pmtiles"))
+        }
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: root)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+        let frame = Frame()
+        _ = provider.beginAtlasPitch(on: frame, settings: store.makeMapViewportContext(for: .atlasCorridor))
+        var titles: [String] = []
+        let pending = "Офлайн-карта"
+
+        try provider.mountInstalledPack(a)
+        let sourceA = try XCTUnwrap(provider.basemap)
+        frame.atlasBasemapURL = try XCTUnwrap(URL(string: "pmtiles://" + sourceA.absoluteString))
+        provider.presentAtlasTitle("A") { titles.append($0) }
+        XCTAssertEqual(titles, [pending])
+        let first = try XCTUnwrap(provider.confirmAtlasSource(on: frame))
+        await first.value
+        XCTAssertEqual(titles, [pending, "A"])
+
+        try provider.mountInstalledPack(b)
+        let sourceB = try XCTUnwrap(provider.basemap)
+        provider.presentAtlasTitle("B") { titles.append($0) }
+        XCTAssertNil(provider.confirmAtlasSource(on: frame))
+        XCTAssertEqual(titles, [pending, "A", pending])
+        frame.atlasBasemapURL = try XCTUnwrap(URL(string: "pmtiles://" + sourceB.absoluteString))
+        let second = try XCTUnwrap(provider.confirmAtlasSource(on: frame))
+        await second.value
+        XCTAssertEqual(titles, [pending, "A", pending, "B"])
+
+        try provider.mountInstalledPack(a)
+        provider.presentAtlasTitle("A") { titles.append($0) }
+        frame.atlasBasemapURL = URL(string: "pmtiles://" + sourceA.absoluteString)
+        let queued = try XCTUnwrap(provider.confirmAtlasSource(on: frame))
+        provider.unmountInstalledPack()
+        await queued.value
+        XCTAssertNil(provider.confirmAtlasSource(on: frame))
+        XCTAssertEqual(titles, [pending, "A", pending, "B", pending])
+    }
+
+    @MainActor
     func testLiveSelectionDoesNotRestoreUnverifiedRowTitleOrChangeTheLookupKey() async throws {
         let store = TraVerseUiStore(initialRoute: .mapHomeOffline, userDefaults: nil)
         let item = entry(try manifest(id), label: "Previous catalog label")

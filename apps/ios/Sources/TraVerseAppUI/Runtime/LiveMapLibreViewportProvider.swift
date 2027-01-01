@@ -1227,6 +1227,12 @@ struct PostcardFrame: Equatable {
 }
 
 @MainActor
+protocol AtlasTitleRenderSource: AnyObject {
+    var isAtlasMapVisible: Bool { get }
+    var atlasBasemapURL: URL? { get }
+}
+
+@MainActor
 public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
     public nonisolated static let defaultOverviewCenter = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
 
@@ -1269,25 +1275,22 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     public func presentAtlasTitle(_ title: String, show: @escaping @MainActor (String) -> Void) {
         waitingAtlasTitle = nil
-        #if canImport(MapLibre) && canImport(UIKit)
-        if let map = atlasPitchMap as? MLNMapView, map.window != nil,
+        if let map = atlasPitchMap as? any AtlasTitleRenderSource, map.isAtlasMapVisible,
            let basemap, renderedAtlasSource != basemap {
             show("Офлайн-карта")
             waitingAtlasTitle = (basemap, { show(title) })
             return
         }
-        #endif
         show(title)
     }
 
-    #if canImport(MapLibre) && canImport(UIKit)
-    fileprivate func confirmAtlasSource(on map: MLNMapView) {
-        guard atlasPitchMap === map, map.window != nil, let basemap, renderedAtlasSource != basemap,
-              let vector = map.style?.source(withIdentifier: "basemap") as? MLNVectorTileSource,
-              vector.configurationURL?.absoluteString == "pmtiles://" + basemap.absoluteString else { return }
+    @discardableResult
+    func confirmAtlasSource(on map: any AtlasTitleRenderSource) -> Task<Void, Never>? {
+        guard atlasPitchMap === map, map.isAtlasMapVisible, let basemap, renderedAtlasSource != basemap,
+              map.atlasBasemapURL?.absoluteString == "pmtiles://" + basemap.absoluteString else { return nil }
         renderedAtlasSource = basemap
-        guard waitingAtlasTitle?.source == basemap else { return }
-        Task { @MainActor [weak self, weak map] in
+        guard waitingAtlasTitle?.source == basemap else { return nil }
+        return Task { @MainActor [weak self, weak map] in
             guard let self, let map, self.atlasPitchMap === map,
                   let waiting = self.waitingAtlasTitle, self.basemap == waiting.source,
                   self.renderedAtlasSource == waiting.source else { return }
@@ -1295,7 +1298,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             waiting.show()
         }
     }
-    #endif
+
     private var pendingAtlasPitch: (generation: UUID, mode: MapCameraTrackingMode, pitch: Double)?
     private var demProvider: RegionPackDemProvider?
     private var nativeCore: (any NativeCoreBridging)?
@@ -2744,6 +2747,14 @@ private struct OffscreenAtlasMask: View {
 
 #if canImport(MapLibre) && canImport(UIKit)
 import MapLibre
+
+extension MLNMapView: AtlasTitleRenderSource {
+    var isAtlasMapVisible: Bool { window != nil }
+
+    var atlasBasemapURL: URL? {
+        (style?.source(withIdentifier: "basemap") as? MLNVectorTileSource)?.configurationURL
+    }
+}
 
 #if DEBUG
 private enum DebugMapCameraOverride {
