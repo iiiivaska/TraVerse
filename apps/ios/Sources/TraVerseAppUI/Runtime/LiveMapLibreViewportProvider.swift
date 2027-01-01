@@ -1263,7 +1263,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var demReliefRevision: UInt64 = 0
     @Published public private(set) var liveCameraPitchDeg: Double = 0.0
     @Published public private(set) var hasObservedLiveCameraPitch: Bool = false
-    private var pendingAtlasPitch: (generation: UUID, map: ObjectIdentifier, pitch: Double)?
+    private weak var atlasPitchMap: AnyObject?
+    private var pendingAtlasPitch: (generation: UUID, mode: MapCameraTrackingMode, pitch: Double)?
     private var demProvider: RegionPackDemProvider?
     private var nativeCore: (any NativeCoreBridging)?
     private let nativeFogUnionRunner = SharpHexNativeFogUnionRunner()
@@ -1569,17 +1570,21 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     func beginAtlasPitch(on map: AnyObject, settings: TraVerseMapViewportContext) -> UUID? {
         guard settings.style == .atlasCorridor else { return nil }
+        let isNewMap = atlasPitchMap !== map
+        atlasPitchMap = map
         pendingAtlasPitch = nil
-        guard settings.cameraTrackingMode == .followHeadingUp, !settings.isRouteBuilderActive,
+        // Free pan defaults to 0°; a positive override survives gestures but must not replay on the same map.
+        let mode = settings.cameraTrackingMode
+        guard mode == .followHeadingUp || (mode == .freePan && isNewMap), !settings.isRouteBuilderActive,
               plannerPreview?.isEmpty != false, settings.cameraPitchDeg.isFinite,
               settings.cameraPitchDeg > 0 else { return nil }
         let generation = UUID()
-        pendingAtlasPitch = (generation, ObjectIdentifier(map), settings.cameraPitchDeg)
+        pendingAtlasPitch = (generation, mode, settings.cameraPitchDeg)
         return generation
     }
 
     fileprivate func awaitsAtlasPitch(on map: AnyObject, generation: UUID) -> Bool {
-        pendingAtlasPitch?.generation == generation && pendingAtlasPitch?.map == ObjectIdentifier(map)
+        pendingAtlasPitch?.generation == generation && atlasPitchMap === map
     }
 
     func cancelAtlasPitch(_ generation: UUID?) {
@@ -1590,7 +1595,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     func takeAtlasPitch(on map: AnyObject, generation: UUID, settings: TraVerseMapViewportContext,
                         size: CGSize, actual: Double) -> Double? {
         guard let pending = pendingAtlasPitch, awaitsAtlasPitch(on: map, generation: generation) else { return nil }
-        guard settings.style == .atlasCorridor, settings.cameraTrackingMode == .followHeadingUp,
+        guard settings.style == .atlasCorridor, settings.cameraTrackingMode == pending.mode,
               !settings.isRouteBuilderActive, plannerPreview?.isEmpty != false,
               settings.cameraPitchDeg == pending.pitch else {
             pendingAtlasPitch = nil

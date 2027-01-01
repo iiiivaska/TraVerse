@@ -637,6 +637,73 @@ final class Cartography20IosTests: XCTestCase {
     }
 
     @MainActor
+    func testFreePanReentryRestoresSelected3DOnlyOnTheNewMap() throws {
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, mapViewportProvider: provider, atlasMap: .liveEmpty)
+        store.handleUserMapCameraGesture(bearingDeg: 45)
+        let flat = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(flat.cameraTrackingMode, .freePan)
+        XCTAssertEqual(flat.cameraPitchDeg, 0)
+        let original = NSObject()
+        XCTAssertNil(provider.beginAtlasPitch(on: original, settings: flat))
+
+        store.toggleMap3DPitch()
+        let revision = provider.cameraTrackingRevision
+        store.selectTab(.data)
+        store.selectTab(.atlas)
+        store.updateReduceMotion(false)
+        let selected = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(selected.cameraTrackingMode, .freePan)
+        XCTAssertEqual(selected.cameraPitchDeg, 50)
+        XCTAssertEqual(provider.cameraTrackingRevision, revision)
+        XCTAssertNil(provider.beginAtlasPitch(on: original, settings: selected))
+
+        let map = NSObject()
+        let id = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: selected))
+        let size = CGSize(width: 402, height: 874)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: id, settings: selected, size: .zero, actual: 0))
+        XCTAssertNil(provider.takeAtlasPitch(on: original, generation: id, settings: selected, size: size, actual: 0))
+        XCTAssertEqual(provider.takeAtlasPitch(on: map, generation: id, settings: selected, size: size, actual: 0), 50)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: id, settings: selected, size: size, actual: 0))
+        XCTAssertNil(provider.beginAtlasPitch(on: map, settings: selected))
+    }
+
+    @MainActor
+    func testFreePanReentryRejectsStaleAndInterruptedRestores() throws {
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, mapViewportProvider: provider, atlasMap: .liveEmpty)
+        store.handleUserMapCameraGesture(bearingDeg: 45)
+        store.toggleMap3DPitch()
+        let selected = store.makeMapViewportContext(for: .atlasCorridor)
+        let old = NSObject(), map = NSObject()
+        let size = CGSize(width: 402, height: 874)
+        let stale = try XCTUnwrap(provider.beginAtlasPitch(on: old, settings: selected))
+        let current = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: selected))
+        provider.cancelAtlasPitch(stale)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: stale, settings: selected, size: size, actual: 0))
+        XCTAssertEqual(provider.takeAtlasPitch(on: map, generation: current, settings: selected, size: size, actual: 0), 50)
+
+        let tilted = NSObject()
+        let tiltedID = try XCTUnwrap(provider.beginAtlasPitch(on: tilted, settings: selected))
+        XCTAssertNil(provider.takeAtlasPitch(on: tilted, generation: tiltedID, settings: selected, size: size, actual: 18))
+        XCTAssertNil(provider.takeAtlasPitch(on: tilted, generation: tiltedID, settings: selected, size: size, actual: 0))
+
+        let next = NSObject()
+        let pending = try XCTUnwrap(provider.beginAtlasPitch(on: next, settings: selected))
+        provider.cancelAtlasPitch(pending)
+        provider.onUserCameraGesture?(90)
+        let manual = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(manual.cameraBearingDeg, 90)
+        XCTAssertEqual(manual.cameraPitchDeg, 50)
+        XCTAssertNil(provider.takeAtlasPitch(on: next, generation: pending, settings: manual, size: size, actual: 0))
+        XCTAssertNil(provider.beginAtlasPitch(on: next, settings: manual))
+        store.toggleMap3DPitch()
+        let flat = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(flat.cameraPitchDeg, 0)
+        XCTAssertNil(provider.beginAtlasPitch(on: NSObject(), settings: flat))
+    }
+
+    @MainActor
     func testHeadingUpReentryRestoresPitchOnceAfterLayout() throws {
         let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
         let store = TraVerseUiStore(initialRoute: .mapHomeDefault, mapViewportProvider: provider, atlasMap: .liveEmpty)
