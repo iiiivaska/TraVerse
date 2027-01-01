@@ -134,9 +134,9 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
 
     suspend fun plan(input: OfflineRouteRequest): AtlasPlan = withContext(Dispatchers.IO) {
         val ticket = sequence.incrementAndGet()
-        val preferredRevision = graph.localPreferences.activeRegionPackRevision
-        val dir = graph.regionPackDirectory
         val stale = AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")
+        val selection = graph.regionPackRouting.currentRevision() ?: return@withContext stale
+        val dir = graph.regionPackDirectory
         if (graph.isClosed || !File(dir, "basemap.pmtiles").isFile) {
             return@withContext AtlasPlan(notice = "Нет установленной карты.")
         }
@@ -146,7 +146,7 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
             }
             val actorRevision = graph.routingAdapter.graphRevision
             fun sameRevisions() = !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
-                graph.localPreferences.activeRegionPackRevision == preferredRevision
+                graph.regionPackRouting.currentRevision() == selection
             if (!sameRevisions()) return@withContext stale
             val before = readRevision(dir)
             val engine = graph.entitlementEngine

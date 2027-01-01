@@ -20,6 +20,7 @@ import com.traverse.domain.dedup.MultiSourceDeduplicator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -32,6 +33,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -392,6 +395,101 @@ class WorldOverviewAndPackManagerTest {
             assertEquals(actor.route, routing.computeRoute(points))
             assertEquals(listOf("west"), actor.opened)
             routing.close()
+            assertFalse(actor.active)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun replacementRollbackAndDeleteRevokeInFlightRoutesBeforeChangingFiles() = runTest {
+        val root = Files.createTempDirectory("routing-mutation").toFile().canonicalFile
+        try {
+            val prefs = AndroidLocalPreferences.inMemory().apply { activeRegionPackId = "west" }
+            val actor = SelectionActor()
+            val routing = routing(root, prefs, actor)
+            val live = File(root, "west/routing.tar")
+            val points = listOf(GeoCoordinate(0.5, 0.2), GeoCoordinate(0.5, 0.8))
+            var payload = byteArrayOf(1)
+            var commits = 0
+            val transport = RegionPackHttpTransport { url, _ ->
+                assertNotNull(routing.currentRevision())
+                val hash = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+                fun artifact(name: String) = """{"filename":"$name","bytes":1,"sha256":"$hash"}"""
+                val content = if (url.endsWith("/manifest.json")) {
+                    """{"schema_version":1,"pack_id":"west","graph_epoch_id":"v1","artifacts":{
+                        "basemap_pmtiles":${artifact("basemap.pmtiles")},
+                        "routing_tar":${artifact("routing.tar")},
+                        "hex_index_bin_zst":${artifact("hex_index.bin.zst")}}}""".toByteArray()
+                } else payload
+                RegionPackHttpResponse(200, url, emptyMap(), ByteArrayInputStream(content))
+            }
+            val downloader = AndroidRegionPackDownloadAdapter(
+                root, sources = mapOf("west" to "https://cdn.traverse.test/west"),
+                transport = transport, ioDispatcher = StandardTestDispatcher(testScheduler),
+                availableCapacity = { Long.MAX_VALUE },
+                onPackInstalled = {
+                    assertTrue(routing.open())
+                    commits++
+                },
+            )
+            downloader.bindRouting(routing)
+            suspend fun install() = downloader.resumeDownload("west").isComplete
+            assertTrue(install())
+            assertEquals(1, commits)
+            val preferred = prefs.activeRegionPackRevision
+
+            suspend fun mutateDuringSolve(
+                removeStaging: Boolean = false,
+                change: suspend () -> Boolean,
+            ): Result<Boolean> {
+                val before = assertNotNull(routing.currentRevision())
+                val old = live.readBytes()
+                val gate = CompletableDeferred<Unit>().also { actor.solving = it }
+                val route = async(start = CoroutineStart.UNDISPATCHED) { routing.computeRoute(points) }
+                assertFalse(route.isCompleted)
+                val queued = async(start = CoroutineStart.UNDISPATCHED) { routing.open() }
+                assertFalse(queued.isCompleted)
+                val writer = async { runCatching { change() } }
+                testScheduler.runCurrent()
+                assertFalse(writer.isCompleted)
+                assertNull(routing.currentRevision())
+                assertTrue(actor.active)
+                assertTrue(live.readBytes().contentEquals(old))
+                val late = async(start = CoroutineStart.UNDISPATCHED) { routing.computeRoute(points) }
+                assertTrue(late.isCompleted)
+                assertNull(late.await())
+                if (removeStaging) {
+                    // The installer already verified staging. Losing it here fails promotion after the backup move.
+                    val staging = checkNotNull(root.listFiles()).single { it.name.startsWith(".partial-") }
+                    assertTrue(File(staging, "manifest.json").isFile)
+                    assertTrue(staging.deleteRecursively())
+                }
+                gate.complete(Unit)
+                assertNull(route.await())
+                assertFalse(queued.await())
+                val result = writer.await()
+                assertTrue(assertNotNull(routing.currentRevision()).files > before.files)
+                assertEquals(preferred, prefs.activeRegionPackRevision)
+                return result
+            }
+
+            payload = byteArrayOf(2)
+            assertTrue(mutateDuringSolve { install() }.getOrThrow())
+            assertTrue(live.readBytes().contentEquals(payload))
+            assertEquals(2, commits)
+            val installed = checkNotNull(live.parentFile!!.listFiles()).associateWith { it.readBytes() }
+            payload = byteArrayOf(3)
+            val rollback = mutateDuringSolve(removeStaging = true) { install() }
+            assertTrue(rollback.exceptionOrNull() is NoSuchFileException)
+            assertEquals(4, installed.size)
+            for ((file, bytes) in installed) assertTrue(file.readBytes().contentEquals(bytes))
+            assertTrue(checkNotNull(root.listFiles()).none { it.name.startsWith(".old-") })
+            assertEquals(2, commits)
+            assertEquals(actor.route, routing.computeRoute(points))
+            assertTrue(mutateDuringSolve { downloader.deletePackFiles("west") }.getOrThrow())
+            assertFalse(live.exists())
+            assertFalse(routing.open())
             assertFalse(actor.active)
         } finally {
             root.deleteRecursively()
