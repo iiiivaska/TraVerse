@@ -1269,6 +1269,31 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var demReliefRevision: UInt64 = 0
     @Published public private(set) var liveCameraPitchDeg: Double = 0.0
     @Published public private(set) var hasObservedLiveCameraPitch: Bool = false
+    struct AtlasViewport {
+        let center: RedactedGeoPoint
+        let zoom: Double
+        let isCurrent: @MainActor () -> Bool
+    }
+
+    var onAtlasViewport: ((AtlasViewport?) -> Void)?
+    private(set) var needsAtlasViewportFrame = true
+
+    func resetAtlasViewport() {
+        needsAtlasViewportFrame = true
+        onAtlasViewport?(nil)
+    }
+
+    func submitAtlasViewport(_ sample: AtlasViewport, on map: any AtlasTitleRenderSource) {
+        guard sample.isCurrent(), atlasPitchMap === map, map.isAtlasMapVisible else { return }
+        if let basemap, renderedAtlasSource != basemap || map.atlasBasemapURL?.absoluteString != "pmtiles://" + basemap.absoluteString {
+            needsAtlasViewportFrame = true
+            return
+        }
+        needsAtlasViewportFrame = false
+        onAtlasViewport?(sample)
+    }
+
+    fileprivate weak var currentAtlasMap: AnyObject?
     private weak var atlasPitchMap: AnyObject?
     private var waitingAtlasTitle: (source: URL, show: @MainActor () -> Void)?
     private var renderedAtlasSource: URL?
@@ -3527,6 +3552,10 @@ private struct AtlasMapView: UIViewRepresentable {
         MapLibreLogClamp.configure(profile: .release)
         let map = MLNMapView(frame: .zero, styleJSON: context.coordinator.style(self))
         context.coordinator.atlasPitchGeneration = provider.beginAtlasPitch(on: map, settings: settings)
+        if settings.style == .atlasCorridor, !isPreview, !settings.isRouteBuilderActive {
+            provider.currentAtlasMap = map
+            provider.resetAtlasViewport()
+        }
         map.delegate = context.coordinator
         map.automaticallyAdjustsContentInset = false
         map.contentInset.bottom = viewDockInset
@@ -3640,12 +3669,23 @@ private struct AtlasMapView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ map: MLNMapView, coordinator: Coordinator) {
-        coordinator.view.provider.cancelAtlasPitch(coordinator.atlasPitchGeneration)
+        let provider = coordinator.view.provider
+        provider.cancelAtlasPitch(coordinator.atlasPitchGeneration)
+        if provider.currentAtlasMap === map {
+            provider.currentAtlasMap = nil
+            provider.resetAtlasViewport()
+        }
     }
 
     func updateUIView(_ map: MLNMapView, context: Context) {
         let delegate = context.coordinator
         let previous = delegate.view
+        if provider.currentAtlasMap === map,
+           settings.style != .atlasCorridor || isPreview || settings.isRouteBuilderActive || previous.revision != revision {
+            provider.resetAtlasViewport()
+        } else if provider.currentAtlasMap == nil, settings.style == .atlasCorridor, !isPreview, !settings.isRouteBuilderActive {
+            provider.currentAtlasMap = map
+        }
         let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
         let layersChanged = MapOverlaySyncPlan.layersVisibilityChanged(previous: previous.settings, current: settings)
         let contoursChanged = MapOverlaySyncPlan.contoursVisibilityChanged(previous: previous.settings, current: settings)
@@ -4023,6 +4063,22 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         }
 
+        private func publishAtlasViewport(on map: MLNMapView) {
+            guard view.settings.style == .atlasCorridor, CLLocationCoordinate2DIsValid(map.centerCoordinate) else { return }
+            let center = RedactedGeoPoint(latDeg: map.centerCoordinate.latitude, lonDeg: map.centerCoordinate.longitude)
+            let zoom = map.zoomLevel
+            let revision = view.revision
+            let sample = LiveMapLibreViewportProvider.AtlasViewport(center: center, zoom: zoom) { [weak self, weak map] in
+                guard let self, let map else { return false }
+                return view.provider.currentAtlasMap === map && view.provider.revision == revision
+                    && view.settings.style == .atlasCorridor && !view.isPreview && !view.settings.isRouteBuilderActive
+                    && map.window != nil && !map.isHidden && !map.bounds.isEmpty && zoom.isFinite
+                    && map.centerCoordinate.latitude == center.latDeg && map.centerCoordinate.longitude == center.lonDeg
+                    && map.zoomLevel == zoom
+            }
+            view.provider.submitAtlasViewport(sample, on: map)
+        }
+
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
             if !protectsPostcardRoute { view.provider.updateLiveCameraPitch(Double(map.camera.pitch)) }
             let routeScaleChanged = postcardFrame?.routeZoom.map { $0 != map.zoomLevel } ?? false
@@ -4035,7 +4091,9 @@ private struct AtlasMapView: UIViewRepresentable {
                 syncRouteOverlay(on: style, map: map)
             }
             if view.settings.style == .atlasCorridor, CLLocationCoordinate2DIsValid(map.centerCoordinate) {
-                view.provider.plannerCenter = RedactedGeoPoint(latDeg: map.centerCoordinate.latitude, lonDeg: map.centerCoordinate.longitude)
+                let center = RedactedGeoPoint(latDeg: map.centerCoordinate.latitude, lonDeg: map.centerCoordinate.longitude)
+                view.provider.plannerCenter = center
+                publishAtlasViewport(on: map)
             }
             if view.settings.style == .privacyZoneEditor,
                !view.settings.isPrivacyZoneCenterLocked,
@@ -4125,6 +4183,8 @@ private struct AtlasMapView: UIViewRepresentable {
         func mapViewDidFinishRenderingFrame(_ map: MLNMapView, fullyRendered: Bool) {
             if fullyRendered && view.settings.style == .atlasCorridor {
                 view.provider.confirmAtlasSource(on: map)
+                // A revision can invalidate the last camera callback while the new style loads.
+                if view.provider.needsAtlasViewportFrame { publishAtlasViewport(on: map) }
             }
             restoreAtlasPitchIfNeeded(on: map)
             guard postcardFrame != nil, !changingPostcardProjection else { return }

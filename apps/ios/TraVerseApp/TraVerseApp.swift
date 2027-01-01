@@ -8,6 +8,7 @@ import MapFogEngine
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
+import TraVerseStorage
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -34,6 +35,7 @@ private struct TraVerseAppShellView: View {
         Group {
             if let store = controller.store {
                 TraVerseRootView(store: store, handlesOpenURL: false)
+                    .modifier(AtlasViewportStatusModifier(camera: controller.atlasCamera))
             } else if let errorMessage = controller.startupError {
                 VStack(spacing: fallbackTheme.metrics.spacingMd) {
                     Text("TraVerse")
@@ -59,6 +61,54 @@ private struct TraVerseAppShellView: View {
         .onOpenURL { url in
             controller.handleIncomingURL(url)
         }
+    }
+}
+
+private struct AtlasViewportStatusModifier: ViewModifier {
+    @ObservedObject var camera: AtlasCameraProjection
+
+    func body(content: Content) -> some View {
+        let status = camera.viewContext.map {
+            AtlasViewportStatus(title: $0.displayName ?? "Обзор мира", fraction: $0.fraction?.doubleValue)
+        }
+        content.environment(\.atlasViewportStatus, status)
+    }
+}
+
+@MainActor
+private final class AtlasCameraProjection: ObservableObject {
+    @Published private(set) var viewContext: IosAtlasViewContext?
+    private var resolver = IosAtlasCamera()
+    private var viewport: LiveMapLibreViewportProvider.AtlasViewport?
+    private var packs: [IosAtlasPack] = []
+    private var globalUnlocked: KotlinInt?
+
+    func move(to sample: LiveMapLibreViewportProvider.AtlasViewport?) {
+        viewport = sample
+        guard sample != nil else {
+            resolver = IosAtlasCamera()
+            if viewContext != nil { viewContext = nil }
+            return
+        }
+        project()
+    }
+
+    func replaceInputs(_ packs: [IosAtlasPack], global: Int?) {
+        self.packs = packs
+        globalUnlocked = global.flatMap { Int32(exactly: $0) }.map { KotlinInt(int: $0) }
+        project()
+    }
+
+    private func project() {
+        guard let viewport else { return }
+        guard viewport.isCurrent() else {
+            move(to: nil)
+            return
+        }
+        viewContext = resolver.resolve(
+            latitude: viewport.center.latDeg, longitude: viewport.center.lonDeg, zoom: viewport.zoom,
+            packs: packs, globalUnlocked: globalUnlocked
+        )
     }
 }
 
@@ -97,6 +147,9 @@ private final class TraVerseAppController: ObservableObject {
     private var questGeneration: UInt64 = 0
     private var appGraph: TraVerseAppGraph?
     private var runtimeBridge: TraVerseLiveRuntimeBridge?
+    let atlasCamera = AtlasCameraProjection()
+    private var cameraStatsGeneration: UInt64 = 0
+    private var cameraUnlocked: Set<UInt64>?
     private var mapProvider: LiveMapLibreViewportProvider?
     private var catalogClient: RegionPackCatalogClient?
     private var regionPackDownloadAdapter: LiveRegionPackDownloadAdapter?
@@ -252,6 +305,7 @@ private final class TraVerseAppController: ObservableObject {
             guard let storage else { throw CocoaError(.fileReadUnknown) }
             return try storage.activePrivacyZonesSync()
         }
+        provider.onAtlasViewport = { [weak atlasCamera] in atlasCamera?.move(to: $0) }
         provider.attachDemProvider(demProvider)
         provider.attachNativeCore(nativeCore)
 
@@ -2158,8 +2212,14 @@ private final class TraVerseAppController: ObservableObject {
 
     private func recalculateTerritoryStats(for targetStore: TraVerseUiStore? = nil) async {
         guard let store = targetStore ?? self.store else { return }
-        let storedIds = (try? await atlasStorage?.unlockedCellIDs()) ?? []
-        let unlockedSet = Set(storedIds).union(runtimeBridge?.allUnlockedCellIDs() ?? [])
+        cameraStatsGeneration &+= 1
+        let generation = cameraStatsGeneration
+        let storedIds = try? await atlasStorage?.unlockedCellIDs()
+        let unlockedSet = Set(storedIds ?? []).union(runtimeBridge?.allUnlockedCellIDs() ?? [])
+        if generation == cameraStatsGeneration {
+            cameraUnlocked = storedIds.map { Set($0) }
+            refreshAtlasCameraInputs(for: store)
+        }
         store.updateUnlockedTerritoryStats(
             unlockedHexCount: unlockedSet.count,
             totalHexCount: activePackTotalHexCount
@@ -2517,6 +2577,53 @@ private final class TraVerseAppController: ObservableObject {
         }
     }
 
+    private func refreshAtlasCameraInputs(for store: TraVerseUiStore) {
+        guard let root = storagePaths?.regionPacksDirectoryURL else { return }
+        let installed = installedRegionPackDescriptorsSnapshot()
+        let installedIDs = Set(installed.map(\.packId))
+        var packs: [IosAtlasPack] = []
+        for pack in installed {
+            let directory = root.appendingPathComponent(pack.packId)
+            guard mapProvider?.isUsableInstalledPack(pack.packId) == true,
+                  let bbox = Self.packBBox(at: directory) else { continue }
+            let entry = catalogEntries.first { $0.packId == pack.packId }
+            let verified = entry.flatMap { item -> String? in
+                let file = directory.appendingPathComponent("manifest.json")
+                guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      size > 0, size <= RegionPackCatalogClient.maxCatalogBytes,
+                      let data = try? Data(contentsOf: file), data.count == size,
+                      AtlasBackupPreconditionValidator.sha256Hex(of: data) == item.manifestSha256 else { return nil }
+                return item.displayName
+            }
+            let usable = pack.totalRideableHexCount > 0
+                && Self.manifestHexCount(at: directory) == pack.totalRideableHexCount
+                && demProvider?.totalRideableHexCount(packId: pack.packId) == pack.totalRideableHexCount
+            let opened = usable ? cameraUnlocked.flatMap {
+                demProvider?.countUnlockedHexesInPack(packId: pack.packId, unlockedHexIds: $0)
+            } : nil
+            packs.append(IosAtlasPack(
+                packId: pack.packId,
+                displayName: RegionPackDisplayNameResolver.localizedName(packId: pack.packId, fallback: verified ?? "Офлайн-карта"),
+                minLat: bbox.minLat, maxLat: bbox.maxLat, minLon: bbox.minLon, maxLon: bbox.maxLon,
+                sizeBytes: 0, installed: true, total: usable ? Int64(pack.totalRideableHexCount) : 0,
+                unlocked: opened.flatMap { Int32(exactly: $0) }.map { KotlinInt(int: $0) }, downloadProgress: nil
+            ))
+        }
+        for entry in catalogEntries where !installedIDs.contains(entry.packId) {
+            let bbox = entry.bbox
+            guard (try? bbox.validate()) != nil else { continue }
+            let download = store.regionPackManager.packs.first { $0.packId == entry.packId && $0.isDownloading }
+            packs.append(IosAtlasPack(
+                packId: entry.packId,
+                displayName: RegionPackDisplayNameResolver.localizedName(packId: entry.packId, fallback: entry.displayName),
+                minLat: bbox.minLat, maxLat: bbox.maxLat, minLon: bbox.minLon, maxLon: bbox.maxLon,
+                sizeBytes: entry.totalBytes, installed: false, total: Int64(entry.hexCount), unlocked: nil,
+                downloadProgress: download.map { KotlinDouble(double: $0.downloadFraction) }
+            ))
+        }
+        atlasCamera.replaceInputs(packs, global: cameraUnlocked?.count)
+    }
+
     private func syncRegionPackManagerState(for targetStore: TraVerseUiStore? = nil) {
         guard let store = targetStore ?? self.store,
               let packsRoot = storagePaths?.regionPacksDirectoryURL else { return }
@@ -2527,6 +2634,7 @@ private final class TraVerseAppController: ObservableObject {
             installedPackIds: installedIds,
             activePackId: activePackDirectory?.lastPathComponent
         )
+        refreshAtlasCameraInputs(for: store)
     }
 
     private func setManuallySelectedPackId(_ packId: String?) {
