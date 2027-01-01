@@ -637,6 +637,85 @@ final class Cartography20IosTests: XCTestCase {
     }
 
     @MainActor
+    func testHeadingUpReentryRestoresPitchOnceAfterLayout() throws {
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, mapViewportProvider: provider, atlasMap: .liveEmpty)
+        let first = NSObject()
+        XCTAssertNil(provider.beginAtlasPitch(on: first, settings: store.makeMapViewportContext(for: .atlasCorridor)))
+
+        store.cycleMapCameraTrackingMode()
+        store.selectTab(.data)
+        store.selectTab(.atlas)
+        let settings = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(settings.cameraTrackingMode, .followHeadingUp)
+        XCTAssertEqual(settings.cameraPitchDeg, 50)
+        let map = NSObject()
+        let id = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: settings))
+        let size = CGSize(width: 402, height: 874)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: id, settings: settings, size: .zero, actual: 0))
+        provider.setDynamicBottomInset(242)
+        XCTAssertEqual(provider.takeAtlasPitch(on: map, generation: id, settings: settings, size: size, actual: 0), 50)
+        XCTAssertEqual(provider.dynamicBottomInset, 242)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: id, settings: settings, size: size, actual: 0))
+    }
+
+    @MainActor
+    func testHeadingUpReentryRejectsStaleMapAndSupersedingCameraCommands() throws {
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, mapViewportProvider: provider, atlasMap: .liveEmpty)
+        store.cycleMapCameraTrackingMode()
+        let settings = store.makeMapViewportContext(for: .atlasCorridor)
+        let old = NSObject(), map = NSObject()
+        let size = CGSize(width: 402, height: 874)
+        let stale = try XCTUnwrap(provider.beginAtlasPitch(on: old, settings: settings))
+        let current = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: settings))
+        provider.cancelAtlasPitch(stale)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: stale, settings: settings, size: size, actual: 0))
+        XCTAssertNil(provider.takeAtlasPitch(on: old, generation: current, settings: settings, size: size, actual: 0))
+        XCTAssertEqual(provider.takeAtlasPitch(on: map, generation: current, settings: settings, size: size, actual: 0), 50)
+
+        let superseded = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: settings))
+        provider.requestFlyTo(coordinate: .init(latDeg: 55.71, lonDeg: 37.54), zoom: 13)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: superseded, settings: settings, size: size, actual: 0))
+        XCTAssertEqual(provider.flyToTarget?.zoom, 13)
+    }
+
+    @MainActor
+    func testHeadingUpReentryRespectsManualCameraAndChangedIntent() throws {
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: FileManager.default.temporaryDirectory)
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, mapViewportProvider: provider, atlasMap: .liveEmpty)
+        store.cycleMapCameraTrackingMode()
+        let settings = store.makeMapViewportContext(for: .atlasCorridor)
+        let map = NSObject()
+        let size = CGSize(width: 402, height: 874)
+        XCTAssertNil(provider.beginAtlasPitch(on: map, settings: store.makeMapViewportContext(for: .sharePostcard)))
+        XCTAssertNil(provider.beginAtlasPitch(on: map, settings: store.makeMapViewportContext(for: .privacyZoneEditor)))
+        let interrupted = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: settings))
+        provider.cancelAtlasPitch(interrupted)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: interrupted, settings: settings, size: size, actual: 0))
+
+        for pitch in [18.0, 50.0] {
+            let id = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: settings))
+            XCTAssertNil(provider.takeAtlasPitch(on: map, generation: id, settings: settings, size: size, actual: pitch))
+            XCTAssertNil(provider.takeAtlasPitch(on: map, generation: id, settings: settings, size: size, actual: 0))
+        }
+        let pending = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: settings))
+        store.toggleMap3DPitch()
+        let flat = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(flat.cameraTrackingMode, .followHeadingUp)
+        XCTAssertEqual(flat.cameraPitchDeg, 0)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: pending, settings: settings, size: size, actual: 0))
+        XCTAssertNil(provider.beginAtlasPitch(on: map, settings: flat))
+        store.toggleMap3DPitch()
+        let manualID = try XCTUnwrap(provider.beginAtlasPitch(on: map, settings: settings))
+        store.handleUserMapCameraGesture(bearingDeg: 45)
+        let manual = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(manual.cameraTrackingMode, .freePan)
+        XCTAssertNil(provider.takeAtlasPitch(on: map, generation: manualID, settings: manual, size: size, actual: 0))
+        XCTAssertNil(provider.beginAtlasPitch(on: map, settings: manual))
+    }
+
+    @MainActor
     func testToggleMap3DPitchPersistsAcrossSubsequentCameraTrackingUpdates() {
         let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
         XCTAssertEqual(store.atlasMap.cameraPitchDeg, 0.0, accuracy: 0.1)

@@ -1263,6 +1263,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var demReliefRevision: UInt64 = 0
     @Published public private(set) var liveCameraPitchDeg: Double = 0.0
     @Published public private(set) var hasObservedLiveCameraPitch: Bool = false
+    private var pendingAtlasPitch: (generation: UUID, map: ObjectIdentifier, pitch: Double)?
     private var demProvider: RegionPackDemProvider?
     private var nativeCore: (any NativeCoreBridging)?
     private let nativeFogUnionRunner = SharpHexNativeFogUnionRunner()
@@ -1566,6 +1567,42 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
     }
 
+    func beginAtlasPitch(on map: AnyObject, settings: TraVerseMapViewportContext) -> UUID? {
+        guard settings.style == .atlasCorridor else { return nil }
+        pendingAtlasPitch = nil
+        guard settings.cameraTrackingMode == .followHeadingUp, !settings.isRouteBuilderActive,
+              plannerPreview?.isEmpty != false, settings.cameraPitchDeg.isFinite,
+              settings.cameraPitchDeg > 0 else { return nil }
+        let generation = UUID()
+        pendingAtlasPitch = (generation, ObjectIdentifier(map), settings.cameraPitchDeg)
+        return generation
+    }
+
+    fileprivate func awaitsAtlasPitch(on map: AnyObject, generation: UUID) -> Bool {
+        pendingAtlasPitch?.generation == generation && pendingAtlasPitch?.map == ObjectIdentifier(map)
+    }
+
+    func cancelAtlasPitch(_ generation: UUID?) {
+        guard let generation, pendingAtlasPitch?.generation == generation else { return }
+        pendingAtlasPitch = nil
+    }
+
+    func takeAtlasPitch(on map: AnyObject, generation: UUID, settings: TraVerseMapViewportContext,
+                        size: CGSize, actual: Double) -> Double? {
+        guard let pending = pendingAtlasPitch, awaitsAtlasPitch(on: map, generation: generation) else { return nil }
+        guard settings.style == .atlasCorridor, settings.cameraTrackingMode == .followHeadingUp,
+              !settings.isRouteBuilderActive, plannerPreview?.isEmpty != false,
+              settings.cameraPitchDeg == pending.pitch else {
+            pendingAtlasPitch = nil
+            return nil
+        }
+        guard size.width > 1, size.height > 1 else { return nil }
+        // Consume before setCamera can synchronously re-enter the delegate.
+        pendingAtlasPitch = nil
+        guard actual.isFinite, abs(actual) < 0.5 else { return nil }
+        return Cartography35HorizonPolicy.clampedPitch(pending.pitch)
+    }
+
     public func updateLiveCameraPitch(_ pitchDeg: Double) {
         let clamped = Cartography35HorizonPolicy.clampedPitch(pitchDeg)
         let snappedZero = clamped < 0.5 && liveCameraPitchDeg != 0.0
@@ -1716,6 +1753,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     public func requestFlyTo(coordinate: RedactedGeoPoint, zoom: Double = 15.2) {
         guard Self.isValidCoordinate(coordinate) else { return }
+        pendingAtlasPitch = nil
         flyToTarget = (coordinate, min(max(zoom, 4.0), 18.0))
         flyToRevision &+= 1
     }
@@ -1738,6 +1776,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     }
 
     public func requestCameraTrackingSync() {
+        pendingAtlasPitch = nil
         cameraTrackingRevision &+= 1
     }
 
@@ -1838,6 +1877,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     }
 
     public func requestRecenter() {
+        pendingAtlasPitch = nil
         recenterRevision &+= 1
     }
 
@@ -3411,6 +3451,7 @@ private struct AtlasMapView: UIViewRepresentable {
         }
         MapLibreLogClamp.configure(profile: .release)
         let map = MLNMapView(frame: .zero, styleJSON: context.coordinator.style(self))
+        context.coordinator.atlasPitchGeneration = provider.beginAtlasPitch(on: map, settings: settings)
         map.delegate = context.coordinator
         map.automaticallyAdjustsContentInset = false
         map.contentInset.bottom = viewDockInset
@@ -3523,6 +3564,10 @@ private struct AtlasMapView: UIViewRepresentable {
         return map
     }
 
+    static func dismantleUIView(_ map: MLNMapView, coordinator: Coordinator) {
+        coordinator.view.provider.cancelAtlasPitch(coordinator.atlasPitchGeneration)
+    }
+
     func updateUIView(_ map: MLNMapView, context: Context) {
         let delegate = context.coordinator
         let previous = delegate.view
@@ -3561,6 +3606,11 @@ private struct AtlasMapView: UIViewRepresentable {
             || abs(previous.settings.cameraBearingDeg - settings.cameraBearingDeg) >= 1.5
             || abs(previous.settings.cameraPitchDeg - settings.cameraPitchDeg) >= 1.5
 
+        if cameraTrackingRequested || recenterRequested || flyToRequested || basemapChanged
+            || previous.provider !== provider || previous.settings.style != settings.style
+            || settings.isRouteBuilderActive || isPreview || reduceMotion {
+            previous.provider.cancelAtlasPitch(delegate.atlasPitchGeneration)
+        }
         delegate.view = self
 
         let isPostcard = settings.style == .sharePostcard
@@ -3750,6 +3800,7 @@ private struct AtlasMapView: UIViewRepresentable {
         private static let privacyCenterLayerId = "privacy-zone-center"
 
         var view: AtlasMapView
+        var atlasPitchGeneration: UUID?
         var hasAutoCenteredOnUserLocation = false
         var draggingWaypointId: String?
         var isProgrammaticPrivacyCentering = false
@@ -3795,6 +3846,7 @@ private struct AtlasMapView: UIViewRepresentable {
             guard gesture.state == .began,
                   let map = gesture.view as? MLNMapView,
                   draggingWaypointId == nil else { return }
+            view.provider.cancelAtlasPitch(atlasPitchGeneration)
             view.provider.onUserCameraGesture?(map.camera.heading)
         }
 
@@ -3872,6 +3924,12 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MLNMapView, regionWillChangeAnimated animated: Bool) {
+            if let generation = atlasPitchGeneration, view.provider.awaitsAtlasPitch(on: map, generation: generation),
+               map.gestureRecognizers?.contains(where: {
+                   $0.state == .began || $0.state == .changed || $0.state == .ended
+               }) == true {
+                view.provider.cancelAtlasPitch(generation)
+            }
             guard postcardFrame?.routeZoom != nil else { return }
             changingPostcardProjection = true
             coverPostcard(map)
@@ -3972,13 +4030,32 @@ private struct AtlasMapView: UIViewRepresentable {
             postcardCover = cover
         }
 
+        private func restoreAtlasPitchIfNeeded(on map: MLNMapView) {
+            guard let generation = atlasPitchGeneration, view.provider.awaitsAtlasPitch(on: map, generation: generation),
+                  map.delegate === self, map.window != nil, map.style != nil, !view.reduceMotion,
+                  let pitch = view.provider.takeAtlasPitch(
+                    on: map, generation: generation, settings: view.settings,
+                    size: map.bounds.size, actual: Double(map.camera.pitch)
+                  ) else { return }
+            // Holding altitude fixed while tilting would change the current zoom.
+            let camera = map.camera
+            camera.pitch = CGFloat(pitch)
+            camera.altitude = MLNAltitudeForZoomLevel(
+                map.zoomLevel, camera.pitch, camera.centerCoordinate.latitude, map.bounds.size
+            )
+            map.setCamera(camera, animated: false)
+            view.provider.updateLiveCameraPitch(Double(map.camera.pitch))
+        }
+
         func mapViewDidFinishRenderingFrame(_ map: MLNMapView, fullyRendered: Bool) {
+            restoreAtlasPitchIfNeeded(on: map)
             guard postcardFrame != nil, !changingPostcardProjection else { return }
             postcardFrame?.didRender(on: map, fullyRendered: fullyRendered)
             if !fullyRendered { coverPostcard(map) }
         }
 
         func mapViewDidBecomeIdle(_ map: MLNMapView) {
+            restoreAtlasPitchIfNeeded(on: map)
             guard !changingPostcardProjection, let postcardFrame, let cover = postcardCover else { return }
             view.provider.acceptPostcard(postcardFrame, on: map, cover: cover)
         }
@@ -3986,6 +4063,19 @@ private struct AtlasMapView: UIViewRepresentable {
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
             // INVARIANT: Register Cartography 3.5 procedural cloud/stipple patterns synchronously in didFinishLoadingStyle.
             Cartography35PatternAtlas.registerImages(on: style, theme: view.theme)
+            // Style loading can precede layout and must not replay a consumed or cancelled pitch.
+            if view.settings.style != .atlasCorridor
+                || (atlasPitchGeneration == nil && view.settings.cameraTrackingMode != .freePan) {
+                applyStylePitch(on: map)
+            }
+            changingPostcardProjection = false
+            syncDynamicOverlays(on: map, style: style)
+            if view.settings.isRouteBuilderActive {
+                fitCameraToRouteAndWaypoints(on: map, animated: false)
+            }
+        }
+
+        private func applyStylePitch(on map: MLNMapView) {
             let camera = map.camera
             let resolvedPitch: Double
             #if DEBUG
@@ -4000,11 +4090,6 @@ private struct AtlasMapView: UIViewRepresentable {
             camera.pitch = protectsPostcardRoute ? 0 : CGFloat(resolvedPitch)
             map.camera = camera
             if !protectsPostcardRoute { view.provider.updateLiveCameraPitch(resolvedPitch) }
-            changingPostcardProjection = false
-            syncDynamicOverlays(on: map, style: style)
-            if view.settings.isRouteBuilderActive {
-                fitCameraToRouteAndWaypoints(on: map, animated: false)
-            }
         }
 
         func fitCameraToRouteAndWaypoints(on map: MLNMapView, animated: Bool) {
