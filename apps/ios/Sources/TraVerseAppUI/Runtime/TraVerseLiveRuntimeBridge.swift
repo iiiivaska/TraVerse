@@ -118,7 +118,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var currentRoutingPreferences: TraVerseRoutingPreferences = .default
     private let autoPauseDetector = RideAutoPauseDetector(enabled: true)
     private let offRouteEngine = OffRouteAutoRerouteEngine()
-    private var cachedGazetteerPackPath: String?
+    private var cachedGazetteerIndexURL: URL?
     private var cachedGazetteerEngine: OfflineGazetteerSearchEngine?
     private var _lastDescentOverrideError: String?
 
@@ -197,7 +197,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 currentExtractedManeuvers = []
                 currentRouteAlongMeters = nil
                 offRouteEngine.reset()
-                cachedGazetteerPackPath = nil
+                cachedGazetteerIndexURL = nil
                 cachedGazetteerEngine = nil
             }
             installedPackDirectory = directory
@@ -225,11 +225,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func ensureGazetteerEngine(for packDirectory: URL? = nil) -> OfflineGazetteerSearchEngine {
         let resolvedDir = packDirectory ?? lock.withLock { installedPackDirectory }
         guard let resolvedDir else { return OfflineGazetteerSearchEngine() }
-        let stdPath = resolvedDir.standardizedFileURL.path
-        if let existing = lock.withLock({ cachedGazetteerPackPath == stdPath ? cachedGazetteerEngine : nil }) {
+        // An older builder can finish after the directory swap. Never share its output across generations.
+        let generation = try? InstalledPackRelease.read(resolvedDir).generation
+        let name = generation.map { "gazetteer_v1-\($0.uuidString).bin" } ?? "gazetteer_v1.bin"
+        let binURL = resolvedDir.standardizedFileURL.appendingPathComponent(name)
+        if let existing = lock.withLock({ cachedGazetteerIndexURL == binURL ? cachedGazetteerEngine : nil }) {
             return existing
         }
-        let binURL = resolvedDir.appendingPathComponent("gazetteer_v1.bin")
         let fm = FileManager.default
         if !fm.fileExists(atPath: binURL.path) {
             let pmtilesURL = resolvedDir.appendingPathComponent("basemap.pmtiles")
@@ -252,8 +254,11 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         } else {
             engine = OfflineGazetteerSearchEngine()
         }
+        guard (try? InstalledPackRelease.read(resolvedDir).generation) == generation else {
+            return OfflineGazetteerSearchEngine()
+        }
         lock.withLock {
-            cachedGazetteerPackPath = stdPath
+            cachedGazetteerIndexURL = binURL
             cachedGazetteerEngine = engine
         }
         return engine

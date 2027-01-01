@@ -34,6 +34,13 @@ class CatalogError(ValueError):
     pass
 
 
+def validate_release_seq(value: Any, field: str = "release_seq") -> int:
+    seq = _validate_int(value, field, minimum=1)
+    if seq > 2**31 - 1:
+        raise CatalogError(f"{field} exceeds the signed 32-bit limit")
+    return seq
+
+
 def validate_strict_pack_id(raw: Any, field_name: str = "pack_id") -> str:
     if not isinstance(raw, str) or not _STRICT_PACK_ID_RE.match(raw):
         raise CatalogError(f"Invalid {field_name}: {raw!r} (must match ^[a-z0-9][a-z0-9_-]*$)")
@@ -119,6 +126,14 @@ def validate_catalog_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
         )
         manifest_sha256 = _validate_hex64(item.get("manifest_sha256"), f"packs[{idx}].manifest_sha256")
         epoch = _validate_non_empty_str(item.get("epoch"), f"packs[{idx}].epoch")
+        order = {}
+        if "release_seq" in item:
+            order["release_seq"] = validate_release_seq(item["release_seq"])
+        if "rollback_from_seq" in item:
+            source = validate_release_seq(item["rollback_from_seq"], "rollback_from_seq")
+            if source >= order.get("release_seq", 0):
+                raise CatalogError("rollback_from_seq requires a higher release_seq")
+            order["rollback_from_seq"] = source
 
         validated_packs.append(
             {
@@ -130,6 +145,7 @@ def validate_catalog_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
                 "manifest_path": manifest_path,
                 "manifest_sha256": manifest_sha256,
                 "epoch": epoch,
+                **order,
             }
         )
 
@@ -140,11 +156,18 @@ def validate_catalog_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _catalog_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise CatalogError("Duplicate field in catalog.json")
+    return fields
+
+
 def validate_catalog_file(catalog_path: Path) -> dict[str, Any]:
     if not catalog_path.is_file() or catalog_path.is_symlink():
         raise CatalogError(f"Missing catalog.json at {catalog_path}")
     try:
-        raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+        raw = json.loads(catalog_path.read_text(encoding="utf-8"), object_pairs_hook=_catalog_object)
     except (OSError, json.JSONDecodeError) as exc:
         raise CatalogError(f"Corrupt catalog.json at {catalog_path}: {exc}") from exc
     validated = validate_catalog_dict(raw)
@@ -337,8 +360,15 @@ def merge_catalog_packs(
         entry["pack_id"]: dict(entry) for entry in validated_remote["packs"]
     }
     local_ids: set[str] = set()
-    for entry in local_packs:
-        pack_id = validate_strict_pack_id(entry.get("pack_id"))
+    validated_local = validate_catalog_dict({**validated_remote, "packs": list(local_packs)})
+    for entry in validated_local["packs"]:
+        pack_id = entry["pack_id"]
+        prior = merged.get(pack_id)
+        if prior and "release_seq" in prior:
+            # A stateless merge cannot authorize a different release or silently drop a verified sequence.
+            binding = ("release_seq", "manifest_path", "manifest_sha256", "rollback_from_seq")
+            if any(entry.get(key) != prior.get(key) for key in binding):
+                raise CatalogError(f"Ordered replacement of {pack_id!r} requires the publisher ledger")
         local_ids.add(pack_id)
         merged[pack_id] = dict(entry)
 

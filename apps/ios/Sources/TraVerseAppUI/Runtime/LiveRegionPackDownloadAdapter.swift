@@ -24,6 +24,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         let expectedPackId: String?
         let expectedManifestSha256: String?
         let expectedEpoch: String?
+        let release: PackRelease?
     }
 
     private static let walReserveBytes: Int64 = 150 * 1024 * 1024
@@ -34,6 +35,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     private struct ActiveJob {
         let id: UUID
         let task: Task<RegionPackDownloadResult, Error>
+        let permit: PackUpdatePermit?
     }
 
     private let availableCapacity: @Sendable (URL) throws -> Int64
@@ -85,6 +87,41 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         onProgress: (@Sendable (Double) -> Void)?,
         reportDefaultProgress: Bool = false
     ) async throws -> RegionPackDownloadResult {
+        try await runDownload(packName, onProgress: onProgress, reportDefaultProgress: reportDefaultProgress, permit: nil)
+    }
+
+    func updateOffer(for id: String) async throws -> RegionPackUpdateOffer? {
+        guard RegionPackPathValidator.isValidPackID(id), let catalogClient else { return nil }
+        let directory = root.appendingPathComponent(id)
+        guard let installed = try? InstalledPackRelease.read(directory) else { return nil }
+        let head = try await catalogClient.authoritativeRelease(for: id)
+        try Task.checkCancellation()
+        guard head.scope == installed.release.scope, head.sequence > installed.release.sequence else { return nil }
+        try PackReleaseLedger(root: root).observe(head)
+        guard head.entry.rollbackFromSequence.map({ $0 == installed.release.sequence }) ?? true,
+              head.entry.manifestSha256 != installed.release.entry.manifestSha256,
+              head.entry.epoch == installed.release.entry.epoch else { return nil }
+        let url = try await catalogClient.manifestURL(for: head.entry)
+        let bytes = try await readManifest(url, pinned: true)
+        try head.verify(bytes)
+        guard try InstalledPackRelease.read(directory) == installed else { return nil }
+        try PackReleaseLedger(root: root).observe(head)
+        return RegionPackUpdateOffer(id: UUID(), installed: installed, target: head)
+    }
+
+    func replace(_ permit: PackUpdatePermit, onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        let offer = permit.offer
+        guard offer.target.sequence > offer.installed.release.sequence,
+              offer.target.scope == offer.installed.release.scope,
+              offer.target.entry.epoch == offer.installed.release.entry.epoch,
+              offer.target.entry.rollbackFromSequence.map({ $0 == offer.installed.release.sequence }) ?? true
+        else { throw CocoaError(.fileReadCorruptFile) }
+        _ = try await runDownload(offer.target.entry.packId, onProgress: onProgress,
+                                  reportDefaultProgress: false, permit: permit)
+    }
+
+    private func runDownload(_ packName: String, onProgress: (@Sendable (Double) -> Void)?,
+                             reportDefaultProgress: Bool, permit: PackUpdatePermit?) async throws -> RegionPackDownloadResult {
         guard RegionPackPathValidator.isSafeLookupKey(packName) else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -102,6 +139,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         }
 
         if let existing = jobs[packName] {
+            guard existing.permit == nil, permit == nil else { throw CancellationError() }
             if reportDefaultProgress {
                 defaultProgressEnabledJobs.insert(existing.id)
             }
@@ -109,7 +147,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         }
 
         // INVARIANT (ADR-002 §2.3): register Task synchronously before any await so actor reentrancy cannot bypass deduplication or WAL-budget serialization.
-        let jobID = UUID()
+        let jobID = permit?.offer.id ?? UUID()
         if reportDefaultProgress {
             defaultProgressEnabledJobs.insert(jobID)
         }
@@ -120,17 +158,47 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             _ = await previous?.result
             try Task.checkCancellation()
             let resolved: ResolvedSource
-            if let direct = directSource {
-                resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil, expectedEpoch: nil)
+            if let direct = directSource, permit == nil {
+                resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil, expectedEpoch: nil, release: nil)
             } else if let catalog {
-                let entry = try await catalog.entry(for: packName)
+                let entry: RegionPackCatalogEntry
+                let release: PackRelease?
+                if let permit {
+                    let head = try await confirm(permit.offer.target, catalog: catalog)
+                    try permit.whileValid {
+                        guard try InstalledPackRelease.read(root.appendingPathComponent(packName)) == permit.offer.installed
+                        else { throw CancellationError() }
+                    }
+                    entry = permit.offer.target.entry
+                    release = head
+                } else {
+                    entry = try await catalog.entry(for: packName)
+                    let directory = root.appendingPathComponent(entry.packId)
+                    guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(".installed-release.json").path)
+                    else { throw CocoaError(.fileReadNoPermission) }
+                    if entry.releaseSequence != nil {
+                        guard entry.rollbackFromSequence == nil, !FileManager.default.fileExists(atPath: directory.path)
+                        else { throw CocoaError(.fileReadNoPermission) }
+                        let head = try await catalog.authoritativeRelease(for: entry.packId)
+                        guard head.entry == entry else { throw CancellationError() }
+                        try PackReleaseLedger(root: root).observe(head)
+                        release = head
+                    } else {
+                        if FileManager.default.fileExists(atPath: directory.path) {
+                            guard let bytes = Self.installedManifest(in: directory),
+                                  AtlasBackupPreconditionValidator.sha256Hex(of: bytes) == entry.manifestSha256
+                            else { throw CocoaError(.fileReadNoPermission) }
+                        }
+                        release = nil
+                    }
+                }
                 try Task.checkCancellation()
                 let baseURL = try await catalog.packSourceBaseURL(for: entry)
                 resolved = ResolvedSource(
                     baseURL: baseURL,
                     expectedPackId: entry.packId,
                     expectedManifestSha256: entry.manifestSha256,
-                    expectedEpoch: entry.epoch
+                    expectedEpoch: entry.epoch, release: release
                 )
             } else {
                 throw CocoaError(.fileReadNoSuchFile)
@@ -143,24 +211,31 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                     source: url,
                     expectedPackId: resolved.expectedPackId,
                     expectedManifestSha256: resolved.expectedManifestSha256,
-                    expectedEpoch: resolved.expectedEpoch
+                    expectedEpoch: resolved.expectedEpoch, release: resolved.release, permit: permit
                 )
             }
         }
-        let active = ActiveJob(id: jobID, task: job)
+        let active = ActiveJob(id: jobID, task: job, permit: permit)
+        permit?.bind(job)
         jobs[packName] = active
         lastInstall = active
         defer {
+            permit?.unbind()
             if jobs[packName]?.id == jobID { jobs[packName] = nil }
             if lastInstall?.id == jobID { lastInstall = nil }
             defaultProgressEnabledJobs.remove(jobID)
         }
-        return try await job.value
+        do {
+            return try await job.value
+        } catch where permit != nil && job.isCancelled {
+            throw CancellationError()
+        }
     }
 
     public func cancelDownload(packName: String, cleanupPartial: Bool = true) async {
         guard RegionPackPathValidator.isSafeLookupKey(packName) else { return }
         if let active = jobs[packName] {
+            active.permit?.cancel()
             active.task.cancel()
             // INVARIANT: await cancelled task exit before returning so caller delete never races with atomic swap.
             _ = await active.task.result
@@ -188,22 +263,22 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         }
     }
 
-    private func install(
-        packKey: String,
-        jobID: UUID,
-        source: URL,
-        expectedPackId: String?,
-        expectedManifestSha256: String?,
-        expectedEpoch: String?
-    ) async throws -> RegionPackDownloadResult {
+    private func confirm(_ chosen: PackRelease, catalog: RegionPackCatalogClient) async throws -> PackRelease {
+        let head = try await catalog.authoritativeRelease(for: chosen.entry.packId)
         try Task.checkCancellation()
-        let manifestURL = source.appendingPathComponent("manifest.json")
+        guard head.scope == chosen.scope else { throw CancellationError() }
+        try PackReleaseLedger(root: root).observe(head)
+        guard head.sameBinding(as: chosen), head.entry.epoch == chosen.entry.epoch else { throw CancellationError() }
+        return chosen
+    }
+
+    private func readManifest(_ manifestURL: URL, pinned: Bool) async throws -> Data {
         let bytes: Data
-        if source.isFileURL {
+        if manifestURL.isFileURL {
             bytes = try Data(contentsOf: manifestURL)
         } else {
             guard RegionPackPathValidator.isAllowedRemoteURL(
-                source,
+                manifestURL,
                 allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
             ) else {
                 throw URLError(.unsupportedURL)
@@ -230,9 +305,32 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             }
             try Self.validate(response, allowedStatusCodes: [200], allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting)
             guard data.count <= Self.maxManifestBytes else { throw CocoaError(.fileReadTooLarge) }
+            if pinned && response.url != manifestURL { throw URLError(.badServerResponse) }
             bytes = data
         }
 
+        return bytes
+    }
+
+    private static func installedManifest(in directory: URL) -> Data? {
+        let file = directory.appendingPathComponent("manifest.json")
+        guard (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+              (1...Int64(maxManifestBytes)).contains(existingRegularFileSize(at: file)) else { return nil }
+        return try? Data(contentsOf: file)
+    }
+
+    private func install(
+        packKey: String,
+        jobID: UUID,
+        source: URL,
+        expectedPackId: String?,
+        expectedManifestSha256: String?,
+        expectedEpoch: String?, release: PackRelease?, permit: PackUpdatePermit?
+    ) async throws -> RegionPackDownloadResult {
+        try Task.checkCancellation()
+        let manifestURL = source.appendingPathComponent("manifest.json")
+        let bytes = try await readManifest(manifestURL, pinned: release != nil)
+        try release?.verify(bytes)
         let digest = AtlasBackupPreconditionValidator.sha256Hex(of: bytes)
         if let expectedManifestSha256, digest != expectedManifestSha256 {
             throw CocoaError(.fileReadCorruptFile)
@@ -288,6 +386,23 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             throw CocoaError(.fileReadCorruptFile)
         }
 
+        let totalPackBytes: Int64 = artifacts.reduce(0) { $0 + Int64($1.bytes) }
+        if permit == nil, fm.fileExists(atPath: destination.path) {
+            guard release == nil, Self.installedManifest(in: destination) == bytes,
+                  !fm.fileExists(atPath: destination.appendingPathComponent(".installed-release.json").path),
+                  fm.fileExists(atPath: destination.appendingPathComponent(tvbaName).path) == (tvba != nil)
+            else { throw CocoaError(.fileReadNoPermission) }
+            for artifact in artifacts {
+                try Task.checkCancellation()
+                guard try matches(destination.appendingPathComponent(artifact.filename), artifact) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+            try Task.checkCancellation()
+            emitProgress(packKey: packKey, jobID: jobID, fraction: 1, downloadedBytes: totalPackBytes, totalBytes: totalPackBytes)
+            return RegionPackDownloadResult(progressFraction: 1, isComplete: true)
+        }
+
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         var attributes = URLResourceValues()
         attributes.isExcludedFromBackup = true
@@ -322,8 +437,13 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         try Task.checkCancellation()
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         activeStagingURLs[packKey] = staging
+        defer {
+            if release != nil {
+                try? fm.removeItem(at: staging)
+                activeStagingURLs.removeValue(forKey: packKey)
+            }
+        }
 
-        let totalPackBytes: Int64 = artifacts.reduce(0) { $0 + Int64($1.bytes) }
         let missingFilenames = Set(missing.map(\.filename))
         var completedBytes: Int64 = artifacts.reduce(0) { sum, artifact in
             missingFilenames.contains(artifact.filename) ? sum : (sum + Int64(artifact.bytes))
@@ -361,7 +481,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                     guard rename(temporary.path, target.path) == 0 else { throw POSIXError(.EIO) }
                 } else {
                     try await downloadRemoteArtifact(
-                        from: input,
+                        from: input, pinned: release != nil,
                         artifact: artifact,
                         staging: staging,
                         target: target,
@@ -395,22 +515,50 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                   try Data(contentsOf: stagedManifest) == bytes
             else { throw CocoaError(.fileReadCorruptFile) }
         }
-        try Task.checkCancellation()
-        if fm.fileExists(atPath: destination.path) {
-            guard renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_SWAP)) == 0 else {
-                throw POSIXError(.EIO)
+        let receipt = staging.appendingPathComponent(".installed-release.json")
+        if let release, let catalogClient {
+            _ = try await confirm(release, catalog: catalogClient)
+            guard jobs[packKey]?.id == jobID, try Data(contentsOf: stagedManifest) == bytes else {
+                throw CancellationError()
             }
-            try? fm.removeItem(at: staging)
-        } else {
-            try fm.moveItem(at: staging, to: destination)
+            for artifact in artifacts {
+                guard try matches(staging.appendingPathComponent(artifact.filename), artifact) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+            try JSONEncoder().encode(InstalledPackRelease(release: release, generation: jobID))
+                .write(to: receipt, options: .atomic)
+        } else if fm.fileExists(atPath: receipt.path) {
+            try fm.removeItem(at: receipt)
         }
+        func commit() throws {
+            try Task.checkCancellation()
+            if let permit {
+                guard try InstalledPackRelease.read(destination) == permit.offer.installed else { throw CancellationError() }
+                guard renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+                    throw POSIXError(.EIO)
+                }
+                try? fm.removeItem(at: staging)
+            } else {
+                // A different installer may have won the destination during transfer.
+                guard renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                    if errno == EEXIST || errno == ENOTEMPTY {
+                        try? fm.removeItem(at: staging)
+                        activeStagingURLs.removeValue(forKey: packKey)
+                        throw CocoaError(.fileReadNoPermission)
+                    }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        }
+        if let permit { try permit.whileValid(commit) } else { try commit() }
         activeStagingURLs.removeValue(forKey: packKey)
         reportProgress(downloadedBytes: totalPackBytes, final: true)
         return RegionPackDownloadResult(progressFraction: 1, isComplete: true)
     }
 
     private func downloadRemoteArtifact(
-        from input: URL,
+        from input: URL, pinned: Bool,
         artifact: Artifact,
         staging: URL,
         target: URL,
@@ -468,6 +616,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                 throw URLError(.badServerResponse)
             }
 
+            if pinned && responseURL != input { throw URLError(.badServerResponse) }
             if http.statusCode == 416 && existingOffset > 0 && attempt == 1 {
                 try? fm.removeItem(at: partURL)
                 continue
