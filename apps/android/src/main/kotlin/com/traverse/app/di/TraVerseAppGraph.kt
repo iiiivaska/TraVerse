@@ -982,6 +982,7 @@ class TraVerseAppGraph private constructor(
             val cacheFile = storageHandle.paths.cacheDbFile.absoluteFile
             val regionPackRouting = RegionPackRouting(
                 packDirectoryProvider = { File(regionPacksRoot, localPreferences.activeRegionPackId) },
+                preferredRevision = { localPreferences.activeRegionPackRevision },
                 cache = cacheFile.parentFile?.let { it.parentFile ?: it } ?: cacheFile,
                 adapter = NativeRoutingActor(routingAdapter),
                 regionPacksRootProvider = { regionPacksRoot },

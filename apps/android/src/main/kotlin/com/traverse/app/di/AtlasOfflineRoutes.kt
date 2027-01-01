@@ -134,6 +134,7 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
 
     suspend fun plan(input: OfflineRouteRequest): AtlasPlan = withContext(Dispatchers.IO) {
         val ticket = sequence.incrementAndGet()
+        val preferredRevision = graph.localPreferences.activeRegionPackRevision
         val dir = graph.regionPackDirectory
         val stale = AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")
         if (graph.isClosed || !File(dir, "basemap.pmtiles").isFile) {
@@ -144,6 +145,9 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                 return@withContext AtlasPlan(notice = "Карта есть, но велограф недоступен.")
             }
             val actorRevision = graph.routingAdapter.graphRevision
+            fun sameRevisions() = !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
+                graph.localPreferences.activeRegionPackRevision == preferredRevision
+            if (!sameRevisions()) return@withContext stale
             val before = readRevision(dir)
             val engine = graph.entitlementEngine
             val quota = graph.storage.getQuotaState()
@@ -160,8 +164,7 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
             )
             val atlas = graph.atlasMapViewModel.uiState.value
             val privacy = graph.privacyZoneViewModel.uiState.value
-            fun current() = !graph.isClosed && ticket == sequence.get() &&
-                graph.routingAdapter.graphRevision == actorRevision &&
+            fun current() = sameRevisions() && ticket == sequence.get() &&
                 atlas.territory === graph.atlasMapViewModel.uiState.value.territory &&
                 atlas.activeRegionPack == graph.atlasMapViewModel.uiState.value.activeRegionPack &&
                 privacy === graph.privacyZoneViewModel.uiState.value
@@ -234,8 +237,8 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                     val phoneGraph = AtlasGuidanceGraph(
                         binding, archive,
                         mounted = {
-                            !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
-                                graph.regionPackDirectory == dir && graphFiles(dir) == before.files
+                            sameRevisions() && graph.regionPackDirectory == dir && graphFiles(dir) == before.files &&
+                                sameRevisions()
                         },
                         probe = graph.routingAdapter::indexedGraphState,
                         awaitOpen = graph.routingAdapter::isOpen,
