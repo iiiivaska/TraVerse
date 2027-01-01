@@ -78,6 +78,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private weak var store: TraVerseUiStore?
 
     private var installedPackDirectory: URL?
+    // Unlocks change atlasRouteRevision without changing the graph selected for a ride.
+    private var packSelectionGeneration: UInt64 = 0
     private var activeRideTitle: String?
     private var activeRideQuestId: String?
     private var selectedBikeId: String?
@@ -187,6 +189,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let packChanged: Bool = lock.withLock {
             let changed = installedPackDirectory?.standardizedFileURL != directory?.standardizedFileURL
             if changed {
+                packSelectionGeneration += 1
                 invalidateActiveAutoRerouteLocked()
                 currentPlannedRoute = []
                 currentPlannedManeuvers = []
@@ -380,12 +383,30 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         lock.withLock { currentPlannedManeuvers }
     }
 
+    private func routingSelection(_ requested: URL?) throws -> (URL, UInt64) {
+        try lock.withLock {
+            guard let pack = requested ?? installedPackDirectory else { throw NativeCoreBridgeError.unavailable }
+            if let installedPackDirectory, pack.standardizedFileURL != installedPackDirectory.standardizedFileURL {
+                throw NativeCoreBridgeError.unavailable
+            }
+            return (pack, packSelectionGeneration)
+        }
+    }
+
     public func applyExternalPlannedRoute(
         points: [RedactedGeoPoint],
         waypoints: [RedactedGeoPoint] = [],
         odinManeuvers: [NativeOdinManeuver] = [],
         preferences: TraVerseRoutingPreferences = .default
     ) {
+        _ = publishPlannedRoute(points: points, waypoints: waypoints, odinManeuvers: odinManeuvers,
+                                preferences: preferences, expectedSelection: nil)
+    }
+
+    private func publishPlannedRoute(
+        points: [RedactedGeoPoint], waypoints: [RedactedGeoPoint], odinManeuvers: [NativeOdinManeuver],
+        preferences: TraVerseRoutingPreferences, expectedSelection: UInt64?
+    ) -> [NativeTrackPoint]? {
         let planned = points.enumerated().map { idx, coord in
             NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
         }
@@ -396,7 +417,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let effectiveWaypoints = waypoints.count >= 2
             ? waypoints
             : (points.count >= 2 ? [points[0], points[points.count - 1]] : [])
-        lock.withLock {
+        return lock.withLock {
+            if let expectedSelection, expectedSelection != packSelectionGeneration { return nil }
             invalidateActiveAutoRerouteLocked()
             currentPlannedRoute = planned
             currentPlannedRouteCoords = points
@@ -409,6 +431,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 routePoints: points,
                 preferredOptimization: preferences.optimization
             )
+            return planned
         }
     }
 
@@ -433,8 +456,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         profile: BikeValhallaProfile? = nil,
         preferences: TraVerseRoutingPreferences
     ) throws -> [NativeTrackPoint] {
-        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
-        guard let resolvedPackDirectory, waypoints.count >= 2 else {
+        let (resolvedPackDirectory, selection) = try routingSelection(packDirectory)
+        guard waypoints.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
         }
         let resolvedProfile = profile ?? activeBikeProfile()
@@ -447,16 +470,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 language: VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
             )
         }
-        guard routedResult.points.count >= 2 else {
-            throw NativeCoreBridgeError.unavailable
-        }
-        applyExternalPlannedRoute(
+        guard routedResult.points.count >= 2, let planned = publishPlannedRoute(
             points: routedResult.points,
             waypoints: waypoints,
             odinManeuvers: routedResult.maneuvers,
-            preferences: preferences
-        )
-        return lock.withLock { currentPlannedRoute }
+            preferences: preferences,
+            expectedSelection: selection
+        ) else { throw NativeCoreBridgeError.unavailable }
+        return planned
     }
 
     public func computeQuestRouteCandidates(
@@ -469,10 +490,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         guard waypoints.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
         }
-        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
-        guard let resolvedPackDirectory else {
-            throw NativeCoreBridgeError.unavailable
-        }
+        let (resolvedPackDirectory, selection) = try routingSelection(packDirectory)
         let resolvedProfile = profile ?? activeBikeProfile()
         let nativePrefs = preferences.toNative(profile: resolvedProfile, maxAlternates: maxAlternates)
         // INVARIANT: Serialize native Valhalla pack assembly/routing so rapid pin drags never race on <pack>/routing/.
@@ -483,7 +501,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 preferences: nativePrefs
             )
         }
-        guard let primary = candidates.first, primary.count >= 2 else {
+        guard let primary = candidates.first, primary.count >= 2,
+              lock.withLock({ packSelectionGeneration == selection }) else {
             throw NativeCoreBridgeError.unavailable
         }
         return candidates
@@ -540,8 +559,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             viewportOrigin: viewportOrigin
         )
         guard valhallaWaypoints.count >= 2 else { return nil }
-        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
-        guard let resolvedPackDirectory else { throw NativeCoreBridgeError.unavailable }
+        let (resolvedPackDirectory, selection) = try routingSelection(packDirectory)
         let resolvedProfile = profile ?? activeBikeProfile()
         let routeLanguage: NativeRouteLanguage = VoiceLocale.currentSystemDefault() == .ru ? .ru : .en
         let maxAlts: Int = (preferences.optimization == .fastest || valhallaWaypoints.count != 2) ? 0 : 2
@@ -645,12 +663,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             matchedManeuvers = []
         }
 
-        applyExternalPlannedRoute(
+        guard publishPlannedRoute(
             points: best.routePoints,
             waypoints: valhallaWaypoints,
             odinManeuvers: matchedManeuvers,
-            preferences: preferences
-        )
+            preferences: preferences,
+            expectedSelection: selection
+        ) != nil else { return nil }
         return best
     }
 
@@ -666,8 +685,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         regionName: String = "Атлас",
         variantIndex: Int = 0
     ) throws -> SmartFogLoopResult? {
-        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
-        guard let resolvedPackDirectory else { throw NativeCoreBridgeError.unavailable }
+        let (resolvedPackDirectory, selection) = try routingSelection(packDirectory)
         let resolvedProfile = profile ?? activeBikeProfile()
         let effectivePackId = packId ?? resolvedPackDirectory.lastPathComponent
         let snapshot = demProvider?.rideableHexSnapshot(packId: effectivePackId) ?? .empty
@@ -713,12 +731,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             let matchedManeuvers: [NativeOdinManeuver] = routedResultsByWaypoints
                 .first(where: { Self.geometriesMatch($0.points, result.routePoints) })
                 .map { Self.validatedOdinManeuvers($0.maneuvers, for: result.routePoints) } ?? []
-            applyExternalPlannedRoute(
+            guard publishPlannedRoute(
                 points: result.routePoints,
                 waypoints: result.candidate.waypoints,
                 odinManeuvers: matchedManeuvers,
-                preferences: preferences
-            )
+                preferences: preferences,
+                expectedSelection: selection
+            ) != nil else { return nil }
         }
         return result
     }
@@ -1079,11 +1098,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
         store.onPreviewAtlasRoute = { [weak self] input in
             guard let self else { return .unavailable("Планировщик закрыт.") }
-            let (pack, revision) = self.lock.withLock { (self.installedPackDirectory, self.atlasRouteRevision) }
+            let (pack, revision, selection) = self.lock.withLock {
+                (self.installedPackDirectory, self.atlasRouteRevision, self.packSelectionGeneration)
+            }
             guard let policy = try? self.persistence.activePrivacyZonesSync() else {
                 return .unavailable("Настройки приватности недоступны.")
             }
-            return AtlasOfflineRouteBridge.plan(
+            let result = AtlasOfflineRouteBridge.plan(
                 input, pack: pack, core: nativeCore, routingLock: routingLock, dem: elevationProvider,
                 provider: demProvider, revision: revision,
                 permitted: {
@@ -1094,10 +1115,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 rideCurrent: { [weak self] in
                     guard let self else { return false }
                     return self.lock.withLock {
-                        self.installedPackDirectory == pack && self.persistedPrivacyZones == policy
+                        self.packSelectionGeneration == selection && self.installedPackDirectory == pack &&
+                            self.persistedPrivacyZones == policy
                     }
                 }
             )
+            if case .preview = result, !self.lock.withLock({ self.packSelectionGeneration == selection }) {
+                return .unavailable("Данные изменились. Постройте маршрут заново.")
+            }
+            return result
         }
         store.onClearAtlasRoute = { [weak self] in self?.clearPlannedRoute() }
         store.onReadConfirmedRideProgress = { [weak self] rideId in

@@ -1,7 +1,7 @@
 import Foundation
 import MapFogEngine
 import SwiftUI
-import TraVerseAppCore
+@testable import TraVerseAppCore
 import TraVerseDesignSystem
 import TraVerseLiveActivityContract
 import XCTest
@@ -88,6 +88,84 @@ private final class SpyLiveActivityClientV21: RideLiveActivityClientPort, @unche
 final class TraVerse21Pr5bFieldNavigatorTests: XCTestCase {
 
     // MARK: - 1. Actor Eviction, B10 & Live HUD Fog Clearing
+
+    private struct SelectionCore: NativeCoreBridging {
+        let cache = RoutingActorCache<Int>()
+        let afterSolve: @Sendable () throws -> Void
+
+        func abiSnapshot() throws -> NativeCoreABISnapshot { throw NativeCoreBridgeError.unavailable }
+        func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
+        func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { throw NativeCoreBridgeError.unavailable }
+        func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
+        func evictCachedRouteActor() { cache.invalidate() }
+        func close() { cache.invalidate() }
+
+        func bicycleRouteWithManeuvers(
+            packDirectory: URL, waypoints: [RedactedGeoPoint],
+            preferences: NativeRoutingPreferences, language: NativeRouteLanguage
+        ) throws -> NativeRouteResult {
+            let key = try RoutingActorCacheKey.make(packDirectory: packDirectory, graphEpochId: "fixture")
+            let route = try cache.withActorRevision(key: key, open: { 7 }, close: { _ in }) { _, revision in
+                XCTAssertEqual(revision, 1)
+                return NativeRouteResult(points: waypoints, distanceMeters: 500)
+            }
+            // Eviction also takes the cache lock. Pause after the solve has released it.
+            try afterSolve()
+            return route
+        }
+    }
+
+    func testInstalledPackABADiscardsRouteAfterCacheReturn() async throws {
+        try await checkPackSelection(change: true)
+    }
+
+    func testUnchangedInstalledPackPublishesSingleRoute() async throws {
+        try await checkPackSelection(change: false)
+    }
+
+    private func checkPackSelection(change: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let a = root.appendingPathComponent("a")
+        let b = root.appendingPathComponent("b")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for dir in [a, b] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data([1]).write(to: dir.appendingPathComponent("routing.tar"))
+        }
+        let solved = expectation(description: "cached actor returned its route")
+        let release = DispatchSemaphore(value: 0)
+        let core = SelectionCore {
+            solved.fulfill()
+            guard release.wait(timeout: .now() + 5) == .success else {
+                XCTFail("Selection change did not finish")
+                throw NativeCoreBridgeError.unavailable
+            }
+        }
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: try SqliteAtlasMainStore(mainSqliteURL: root.appendingPathComponent("main.sqlite")),
+            riderID: "selection", nativeCore: core,
+            walRecorder: LiveWalRideRecorder(walDirectoryURL: root.appendingPathComponent("wal"), nativeCore: core),
+            installedPackDirectory: a
+        )
+        let pins = [RedactedGeoPoint(latDeg: 1, lonDeg: 1), RedactedGeoPoint(latDeg: 1, lonDeg: 1.005)]
+        let work = Task.detached { try bridge.computeQuestPlannedRoute(waypoints: pins, packDirectory: a) }
+        await fulfillment(of: [solved], timeout: 3)
+        if change { bridge.updateInstalledPackDirectory(b) }
+        bridge.updateInstalledPackDirectory(a)
+        release.signal()
+        let outcome = await work.result
+        XCTAssertEqual(core.cache.stats.opens, 1)
+        XCTAssertEqual(core.cache.stats.closes, change ? 1 : 0)
+        if change {
+            XCTAssertThrowsError(try outcome.get()) { error in
+                XCTAssertEqual(error as? NativeCoreBridgeError, .unavailable)
+            }
+            XCTAssertTrue(bridge.plannedRoutePoints().isEmpty)
+        } else {
+            XCTAssertEqual(try outcome.get().map(\.lon), pins.map(\.lonDeg))
+            XCTAssertEqual(bridge.plannedRoutePoints().map(\.lon), pins.map(\.lonDeg))
+        }
+    }
 
     func testSinglePackValhallaActorEvictionOnPackSwitch() throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
