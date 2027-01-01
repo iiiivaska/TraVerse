@@ -1264,6 +1264,38 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var liveCameraPitchDeg: Double = 0.0
     @Published public private(set) var hasObservedLiveCameraPitch: Bool = false
     private weak var atlasPitchMap: AnyObject?
+    private var waitingAtlasTitle: (source: URL, show: @MainActor () -> Void)?
+    private var renderedAtlasSource: URL?
+
+    public func presentAtlasTitle(_ title: String, show: @escaping @MainActor (String) -> Void) {
+        waitingAtlasTitle = nil
+        #if canImport(MapLibre) && canImport(UIKit)
+        if let map = atlasPitchMap as? MLNMapView, map.window != nil,
+           let basemap, renderedAtlasSource != basemap {
+            show("Офлайн-карта")
+            waitingAtlasTitle = (basemap, { show(title) })
+            return
+        }
+        #endif
+        show(title)
+    }
+
+    #if canImport(MapLibre) && canImport(UIKit)
+    fileprivate func confirmAtlasSource(on map: MLNMapView) {
+        guard atlasPitchMap === map, map.window != nil, let basemap, renderedAtlasSource != basemap,
+              let vector = map.style?.source(withIdentifier: "basemap") as? MLNVectorTileSource,
+              vector.configurationURL?.absoluteString == "pmtiles://" + basemap.absoluteString else { return }
+        renderedAtlasSource = basemap
+        guard waitingAtlasTitle?.source == basemap else { return }
+        Task { @MainActor [weak self, weak map] in
+            guard let self, let map, self.atlasPitchMap === map,
+                  let waiting = self.waitingAtlasTitle, self.basemap == waiting.source,
+                  self.renderedAtlasSource == waiting.source else { return }
+            self.waitingAtlasTitle = nil
+            waiting.show()
+        }
+    }
+    #endif
     private var pendingAtlasPitch: (generation: UUID, mode: MapCameraTrackingMode, pitch: Double)?
     private var demProvider: RegionPackDemProvider?
     private var nativeCore: (any NativeCoreBridging)?
@@ -1572,6 +1604,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         guard settings.style == .atlasCorridor else { return nil }
         let isNewMap = atlasPitchMap !== map
         atlasPitchMap = map
+        if isNewMap { renderedAtlasSource = nil }
         pendingAtlasPitch = nil
         // Free pan defaults to 0°; a positive override survives gestures but must not replay on the same map.
         let mode = settings.cameraTrackingMode
@@ -1632,6 +1665,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         let validated = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: regionPacksRoot)
         plannerPreview = nil
         plannerCenter = nil
+        if basemap != validated {
+            renderedAtlasSource = nil
+            waitingAtlasTitle = nil
+        }
         self.basemap = validated
         self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
         self.demReliefBuildTask?.cancel()
@@ -1644,6 +1681,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     }
 
     public func unmountInstalledPack() {
+        waitingAtlasTitle = nil
+        renderedAtlasSource = nil
         guard basemap != nil || packBBox != nil else { return }
         plannerPreview = nil
         plannerCenter = nil
@@ -4073,6 +4112,9 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapViewDidFinishRenderingFrame(_ map: MLNMapView, fullyRendered: Bool) {
+            if fullyRendered && view.settings.style == .atlasCorridor {
+                view.provider.confirmAtlasSource(on: map)
+            }
             restoreAtlasPitchIfNeeded(on: map)
             guard postcardFrame != nil, !changingPostcardProjection else { return }
             postcardFrame?.didRender(on: map, fullyRendered: fullyRendered)
