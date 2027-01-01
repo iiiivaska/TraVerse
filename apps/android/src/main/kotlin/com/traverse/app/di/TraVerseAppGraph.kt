@@ -988,6 +988,7 @@ class TraVerseAppGraph private constructor(
                 regionPacksRootProvider = { regionPacksRoot },
                 catalogProvider = { installCoordinatorRef.get()?.catalog?.value },
             )
+            regionPackDownloader.bindRouting(regionPackRouting)
             val neighborResolver = HexNeighborResolver { cell ->
                 runCatching { h3.gridDiskK1(cell) }.getOrDefault(emptyList())
             }
@@ -1371,7 +1372,6 @@ class TraVerseAppGraph private constructor(
                 }
 
                 override suspend fun deletePackFiles(packId: String): Boolean {
-                    regionPackRouting.close()
                     gazetteerSourceCache.remove(packId)
                     val deleted = regionPackDownloader.deletePackFiles(packId)
                     if (deleted) {
