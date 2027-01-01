@@ -85,7 +85,10 @@ internal class AtlasGuidanceGraph(
     }
 }
 
-internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
+internal class AtlasOfflineRoutes(
+    private val graph: TraVerseAppGraph,
+    private val quotaOwner: RouteQuotaCommit = graph.regionPackRouting,
+) {
     private val sequence = AtomicLong()
 
     private data class Revision(
@@ -186,8 +189,12 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                 graph.demElevationProvider::elevationMeters, graph::cachedHexCenter,
             )
             val result = generator.generate(input)
-            fun stillCurrent() = current() && dir == graph.regionPackDirectory &&
-                graph.routingAdapter.indexedStillCurrent(archive, actorRevision) && current()
+            fun graphState(): IndexedGraphState {
+                if (!current() || dir != graph.regionPackDirectory) return IndexedGraphState.CHANGED
+                val state = graph.routingAdapter.indexedGraphState(archive, actorRevision)
+                return if (current()) state else IndexedGraphState.CHANGED
+            }
+            fun stillCurrent() = graphState() == IndexedGraphState.CURRENT
             suspend fun revalidate(): Boolean = withContext(Dispatchers.IO) {
                 try {
                     current() && dir == graph.regionPackDirectory && graph.routingAdapter.isOpen() &&
@@ -205,10 +212,8 @@ internal class AtlasOfflineRoutes(private val graph: TraVerseAppGraph) {
                 is OfflineRouteResult.Incomplete -> AtlasPlan(result.candidates)
                 is OfflineRouteResult.Ready -> {
                     if (decision.consumesMonthlyQuota) {
-                        val committed = graph.regionPackRouting.commitQuotaIfCurrent(selection) {
-                            if (!stillCurrent()) return@commitQuotaIfCurrent false
+                        val committed = quotaOwner.commitQuotaIfCurrent(selection, ::graphState) {
                             graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
-                            true
                         }
                         if (!committed) return@withContext stale
                     }
