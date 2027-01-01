@@ -4306,6 +4306,8 @@ public final class TraVerseUiStore: ObservableObject {
         packId: String,
         nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
     ) async {
+        // A delayed download tap must not override a subsequent explicit selection.
+        guard !regionPackManager.packs.contains(where: { $0.packId == packId && $0.isDownloaded }) else { return }
         regionPackManager.errorMessage = nil
         guard regionPackManager.downloadingPackId == nil else {
             if regionPackManager.downloadingPackId != packId {
@@ -4313,11 +4315,6 @@ public final class TraVerseUiStore: ObservableObject {
             }
             return
         }
-        if let existing = regionPackManager.packs.first(where: { $0.packId == packId }), existing.isDownloaded {
-            await activateManagedRegionPack(packId: packId)
-            return
-        }
-
         if quotaStore != nil {
             restoreRegionPackQuotaWithKeychainMigration(recordClock: nowEpochMs)
             guard regionQuotaRestored else { return }
