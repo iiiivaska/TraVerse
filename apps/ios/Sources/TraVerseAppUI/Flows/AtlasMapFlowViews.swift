@@ -1965,6 +1965,11 @@ public struct MapHomeOfflineView: View {
                             Text(pack.isActive ? "\(pack.sizeLabel) · Активная карта" : pack.sizeLabel)
                                 .tvTextStyle(theme.typography.bodySecondary)
                                 .foregroundStyle(theme.colors.inkSecondary)
+                            if pack.isHomePack {
+                                Text("Домашний регион")
+                                    .tvTextStyle(theme.typography.bodySecondary)
+                                    .foregroundStyle(theme.colors.inkPrimary)
+                            }
                         }
                         Spacer(minLength: theme.metrics.spacingXs)
                         if pack.isActive {
@@ -1995,6 +2000,20 @@ public struct MapHomeOfflineView: View {
                             }
                             TvSecondaryButton(title: "Удалить") {
                                 pendingDeletePack = pack
+                            }
+                        }
+                        if !pack.isHomePack {
+                            TvSecondaryButton(
+                                title: "Сделать домашним регионом",
+                                state: manager.downloadingPackId == nil ? .default : .disabled
+                            ) {
+                                store.setManagedHomeRegionPack(packId: pack.packId)
+                            }
+                            .accessibilityLabel("Сделать домашним регионом: \(pack.displayName)")
+                            if !hasPro {
+                                Text("На Free домашний регион можно менять раз в 30 дней.")
+                                    .tvTextStyle(theme.typography.bodySecondary)
+                                    .foregroundStyle(theme.colors.inkSecondary)
                             }
                         }
                     } else {
