@@ -407,6 +407,8 @@ public struct RegionPackCatalogEntry: Codable, Equatable, Sendable {
     public let hexCount: Int
     public let manifestPath: String
     public let manifestSha256: String
+    public let releaseSequence: Int?
+    public let rollbackFromSequence: Int?
     public let epoch: String
 
     enum CodingKeys: String, CodingKey {
@@ -417,6 +419,8 @@ public struct RegionPackCatalogEntry: Codable, Equatable, Sendable {
         case hexCount = "hex_count"
         case manifestPath = "manifest_path"
         case manifestSha256 = "manifest_sha256"
+        case releaseSequence = "release_seq"
+        case rollbackFromSequence = "rollback_from_seq"
         case epoch
     }
 
@@ -437,6 +441,8 @@ public struct RegionPackCatalogEntry: Codable, Equatable, Sendable {
         self.hexCount = hexCount
         self.manifestPath = manifestPath
         self.manifestSha256 = manifestSha256
+        self.releaseSequence = nil
+        self.rollbackFromSequence = nil
         self.epoch = epoch
     }
 
@@ -459,6 +465,14 @@ public struct RegionPackCatalogEntry: Codable, Equatable, Sendable {
         }
         guard RegionPackPathValidator.isValidHex64(manifestSha256) else {
             throw RegionPackCatalogError.invalidCatalog("Invalid manifest_sha256 for \(packId)")
+        }
+        if let sequence = releaseSequence {
+            guard (1...Int(Int32.max)).contains(sequence),
+                  rollbackFromSequence.map({ $0 > 0 && $0 < sequence }) ?? true else {
+                throw RegionPackCatalogError.invalidCatalog("Invalid release order")
+            }
+        } else if rollbackFromSequence != nil {
+            throw RegionPackCatalogError.invalidCatalog("Rollback without release sequence")
         }
         guard !epoch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw RegionPackCatalogError.invalidCatalog("Empty epoch for \(packId)")
@@ -504,6 +518,20 @@ public struct RegionPackCatalog: Codable, Equatable, Sendable {
     public static func decodeAndValidate(from data: Data) throws -> RegionPackCatalog {
         let decoded: RegionPackCatalog
         do {
+            // JSONDecoder also accepts integral decimal and exponent tokens as Int.
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            guard let entries = object?["packs"] as? [[String: Any]] else {
+                throw RegionPackCatalogError.invalidCatalog("Invalid entries")
+            }
+            for entry in entries {
+                for key in ["release_seq", "rollback_from_seq"] where entry[key] != nil {
+                    guard let number = entry[key] as? NSNumber,
+                          ["i", "s", "q", "l"].contains(String(cString: number.objCType)),
+                          (1...Int64(Int32.max)).contains(number.int64Value) else {
+                        throw RegionPackCatalogError.invalidCatalog("Invalid release sequence")
+                    }
+                }
+            }
             decoded = try JSONDecoder().decode(RegionPackCatalog.self, from: data)
         } catch {
             throw RegionPackCatalogError.invalidCatalog("Failed to decode catalog.json: \(error)")
@@ -519,6 +547,7 @@ public actor RegionPackCatalogClient {
 
     private let baseURL: URL?
     private let cacheFileURL: URL
+    private let releaseChannel: String
     private let session: URLSession
     private let allowInsecureLoopbackForTesting: Bool
 
@@ -526,10 +555,12 @@ public actor RegionPackCatalogClient {
         baseURL: URL? = RegionPackCatalogClient.resolveConfiguredBaseURL(),
         cacheFileURL: URL,
         session: URLSession = .shared,
+        releaseChannel: String = "default",
         allowInsecureLoopbackForTesting: Bool = false
     ) {
         self.baseURL = baseURL
         self.cacheFileURL = cacheFileURL
+        self.releaseChannel = releaseChannel
         self.session = session
         self.allowInsecureLoopbackForTesting = allowInsecureLoopbackForTesting
     }
@@ -549,9 +580,23 @@ public actor RegionPackCatalogClient {
         return url
     }
 
+    func authoritativeRelease(for id: String) async throws -> PackRelease {
+        guard let baseURL, baseURL.scheme?.lowercased() == "https",
+              baseURL.user == nil, baseURL.password == nil, baseURL.query == nil, baseURL.fragment == nil,
+              let entry = try await fetchCatalog(requireFresh: true).packs.first(where: { $0.packId == id }) else {
+            throw RegionPackCatalogError.packNotFound(id)
+        }
+        return try PackRelease(source: normalizedDirectoryURL(baseURL).absoluteString,
+                               channel: releaseChannel, entry: entry)
+    }
+
     public func fetchCatalog() async throws -> RegionPackCatalog {
+        try await fetchCatalog(requireFresh: false)
+    }
+
+    private func fetchCatalog(requireFresh: Bool) async throws -> RegionPackCatalog {
         guard let baseURL else {
-            if let cached = try loadCachedCatalog() { return cached }
+            if !requireFresh, let cached = try loadCachedCatalog() { return cached }
             throw RegionPackCatalogError.unconfiguredBaseURL
         }
         guard RegionPackPathValidator.isAllowedRemoteURL(
@@ -564,6 +609,7 @@ public actor RegionPackCatalogClient {
         let catalogURL = normalizedDirectoryURL(baseURL).appendingPathComponent("catalog.json")
         var request = URLRequest(url: catalogURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        if requireFresh { request.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
         let redirectGuard = RegionPackRedirectGuardDelegate(
             allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
         )
@@ -588,7 +634,7 @@ public actor RegionPackCatalogClient {
             if redirectGuard.didRejectTooManyRedirects {
                 throw RegionPackCatalogError.tooManyRedirects
             }
-            if let cached = try loadCachedCatalog() { return cached }
+            if !requireFresh, let cached = try loadCachedCatalog() { return cached }
             throw error
         }
 
@@ -600,7 +646,7 @@ public actor RegionPackCatalogClient {
         }
 
         guard let http = response as? HTTPURLResponse else {
-            if let cached = try loadCachedCatalog() { return cached }
+            if !requireFresh, let cached = try loadCachedCatalog() { return cached }
             throw URLError(.badServerResponse)
         }
         guard let responseURL = http.url,
@@ -611,8 +657,11 @@ public actor RegionPackCatalogClient {
             throw RegionPackCatalogError.insecureURLScheme
         }
         if http.statusCode >= 500 {
-            if let cached = try loadCachedCatalog() { return cached }
+            if !requireFresh, let cached = try loadCachedCatalog() { return cached }
             throw RegionPackCatalogError.httpStatus(http.statusCode)
+        }
+        if requireFresh, responseURL != catalogURL || (http.value(forHTTPHeaderField: "Age") ?? "0") != "0" {
+            throw URLError(.badServerResponse)
         }
         guard http.statusCode == 200 else {
             throw RegionPackCatalogError.httpStatus(http.statusCode)
@@ -622,7 +671,7 @@ public actor RegionPackCatalogClient {
         }
 
         let catalog = try RegionPackCatalog.decodeAndValidate(from: data)
-        try persistCachedCatalog(data)
+        if !requireFresh { try persistCachedCatalog(data) }
         return catalog
     }
 

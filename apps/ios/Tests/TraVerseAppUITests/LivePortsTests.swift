@@ -169,7 +169,7 @@ final class LivePortsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: base) }
         let source = base.appendingPathComponent("source")
         let root = base.appendingPathComponent("region_packs")
-        let active = root.appendingPathComponent("moscow")
+        let active = root.appendingPathComponent("other-pack")
         try FileManager.default.createDirectory(at: active, withIntermediateDirectories: true)
         let marker = active.appendingPathComponent("previous")
         try Data([1]).write(to: marker)
@@ -202,7 +202,8 @@ final class LivePortsTests: XCTestCase {
             availableCapacity: { _ in required - Int64(data.count) })
         let result = try await resumed.resumeDownload(packName: "moscow")
         XCTAssertTrue(result.isComplete)
-        XCTAssertEqual(try Data(contentsOf: active.appendingPathComponent("routing.tar")), data)
+        XCTAssertEqual(try Data(contentsOf: marker), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("moscow/routing.tar")), data)
     }
 
     func testRegionPackRejectsDamagedArtifactThenResumes() async throws {

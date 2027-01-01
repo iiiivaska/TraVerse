@@ -1543,7 +1543,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     ) throws {
         let root = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
         self.regionPacksRoot = root
-        self.basemap = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: root)
+        self.basemap = try Self.renderSource(installedPack, root: root)
         self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
         self.overviewBasemap = overviewBasemap ?? OfflineAtlasStyle.bundledOverviewURL()
         self.route = route
@@ -1690,7 +1690,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         route: [RedactedGeoPoint]? = nil,
         packBBox: RegionPackCatalogBBox? = nil
     ) throws {
-        let validated = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: regionPacksRoot)
+        let validated = try Self.renderSource(installedPack, root: regionPacksRoot)
         plannerPreview = nil
         plannerCenter = nil
         if basemap != validated {
@@ -1957,6 +1957,31 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private static func manifestBBoxArea(at packDirectory: URL) -> Double {
         guard let bbox = manifestBBox(at: packDirectory) else { return 0.0 }
         return RegionPackCatalogSelector.bboxArea(of: bbox)
+    }
+
+    func isMounted(_ directory: URL) -> Bool {
+        guard let basemap, let current = try? Self.renderSource(directory, root: regionPacksRoot, create: false) else {
+            return false
+        }
+        return basemap == current
+    }
+
+    private static func renderSource(_ directory: URL, root: URL, create: Bool = true) throws -> URL {
+        let file = try validatedBasemapURL(installedPack: directory, regionPacksRoot: root)
+        guard let release = try? InstalledPackRelease.read(file.deletingLastPathComponent()) else { return file }
+        // MapLibre keys its PMTiles cache by URL. A generation-scoped hard link keeps the archive bytes shared.
+        let source = file.deletingLastPathComponent()
+            .appendingPathComponent(".basemap-\(release.generation.uuidString).pmtiles")
+        let fm = FileManager.default
+        if create && !fm.fileExists(atPath: source.path) {
+            try fm.linkItem(at: file, to: source)
+        }
+        let attrs = try fm.attributesOfItem(atPath: source.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              try fm.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber == inode
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return source
     }
 
     private static func validatedBasemapURL(installedPack: URL, regionPacksRoot: URL) throws -> URL {

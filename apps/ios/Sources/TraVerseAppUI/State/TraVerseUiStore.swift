@@ -97,7 +97,9 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public private(set) var latestUserLocation: RedactedGeoPoint?
 
     @Published public var atlasMap: AtlasMapUiSnapshot
-    @Published public var activeRide: ActiveRideHudUiSnapshot
+    @Published public var activeRide: ActiveRideHudUiSnapshot {
+        didSet { if activeRide.isRideActive && !oldValue.isRideActive { invalidateRelease() } }
+    }
     @Published public var postRide: PostRideSummaryUiSnapshot
     @Published public var bulkImport: BulkImportUiSnapshot
     @Published public var privacyZone: PrivacyZoneUiSnapshot
@@ -106,7 +108,13 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var paywall: PaywallUiSnapshot
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
     @Published public var healthKitWriteBack: HealthKitWriteBackUiSnapshot
-    @Published public var regionPackManager: RegionPackManagerSnapshot = .defaultCatalog
+    @Published public var regionPackManager: RegionPackManagerSnapshot = .defaultCatalog {
+        didSet { if regionPackManager.activePackId != oldValue.activePackId { invalidateRelease() } }
+    }
+    @Published private(set) var releaseOffer: RegionPackUpdateOffer?
+    private var releaseRefresh = UUID()
+    private var releasePermit: PackUpdatePermit?
+    var onManagedReleaseInstalled: (@MainActor (RegionPackCatalogEntry) async -> Void)?
     @Published public var territoryDashboard: TerritoryDashboardSnapshot = .empty
     @Published public var rideHistory: RideHistoryUiSnapshot = .previewDefault
     @Published public var rideDetail: RideDetailUiSnapshot = .empty
@@ -2959,7 +2967,10 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func retryRegionPackDownload() async {
-        guard !isRegionPackDownloading else { return }
+        guard !isRegionPackDownloading,
+              !regionPackManager.packs.contains(where: {
+                  $0.isDownloaded && ($0.packId == atlasMap.activePackName || $0.displayName == atlasMap.activePackName)
+              }) else { return }
         isRegionPackDownloading = true
         defer { isRegionPackDownloading = false }
 
@@ -4302,6 +4313,60 @@ public final class TraVerseUiStore: ObservableObject {
         refreshRegionPackQuotaBanner(nowEpochMs: nowEpochMs)
     }
 
+    private func invalidateRelease() {
+        releaseRefresh = UUID()
+        releaseOffer = nil
+        releasePermit?.cancel()
+    }
+
+    func refreshManagedRelease() async {
+        guard releasePermit == nil else { return }
+        invalidateRelease()
+        let request = releaseRefresh
+        guard !activeRide.isRideActive, let id = regionPackManager.activePackId,
+              regionPackManager.downloadingPackId == nil,
+              let loader = regionPackDownloadPort as? LiveRegionPackDownloadAdapter else { return }
+        let offer = try? await loader.updateOffer(for: id)
+        guard !Task.isCancelled, request == releaseRefresh, regionPackManager.activePackId == id,
+              regionPackManager.downloadingPackId == nil, !activeRide.isRideActive else { return }
+        releaseOffer = offer
+    }
+
+    func confirmManagedRelease(_ offer: RegionPackUpdateOffer) async {
+        let id = offer.target.entry.packId
+        guard releaseOffer == offer, releasePermit == nil, regionPackManager.downloadingPackId == nil,
+              !activeRide.isRideActive, regionPackManager.activePackId == id,
+              let loader = regionPackDownloadPort as? LiveRegionPackDownloadAdapter else { return }
+        let permit = PackUpdatePermit(offer)
+        releaseOffer = nil
+        releasePermit = permit
+        regionPackManager.errorMessage = nil
+        regionPackManager.downloadingPackId = id
+        updateManagedPackItem(packId: id) { $0.isDownloading = true; $0.downloadFraction = 0 }
+        defer {
+            releasePermit = nil
+            regionPackManager.downloadingPackId = nil
+            updateManagedPackItem(packId: id) { $0.isDownloading = false; $0.downloadFraction = 1 }
+        }
+        do {
+            try await withTaskCancellationHandler {
+                try await loader.replace(permit) { [weak self] value in
+                    Task { @MainActor in
+                        guard let self, self.releasePermit === permit else { return }
+                        self.updateManagedPackItem(packId: id) { $0.downloadFraction = value }
+                    }
+                }
+            } onCancel: { permit.cancel() }
+            if regionPackManager.activePackId == id {
+                await onManagedReleaseInstalled?(offer.target.entry)
+            }
+        } catch {
+            if !(error is CancellationError) {
+                regionPackManager.errorMessage = "Не удалось обновить карту. Проверьте доступную версию."
+            }
+        }
+    }
+
     public func downloadManagedRegionPack(
         packId: String,
         nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
@@ -4430,6 +4495,10 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func cancelManagedRegionPackDownload(packId: String) {
         guard regionPackManager.downloadingPackId == packId else { return }
+        if let releasePermit {
+            releasePermit.cancel()
+            return
+        }
         onCancelManagedRegionPackDownload?(packId)
         managedPackDownloadTask?.cancel()
         managedPackDownloadTask = nil
