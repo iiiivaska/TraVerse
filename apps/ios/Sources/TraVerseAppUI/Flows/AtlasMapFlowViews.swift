@@ -20,6 +20,16 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 
 // MARK: - Modular Anti-Slop Map Subviews (Compact Stack Frames for iOS 1 MB Debug Stack Safety)
 
+extension AtlasMapUiSnapshot {
+    var atlasStatusHint: String? {
+        if isUserOutsideInstalledPackBounds { return "Вне загруженной карты города" }
+        if locationAuthorization == .denied || locationAuthorization == .restricted {
+            return "Доступ к GPS отключён"
+        }
+        return gpsSignalQuality.isDegraded ? gpsSignalQuality.badgeLabelRu : nil
+    }
+}
+
 private struct AtlasTopStatusCapsule: View {
     @Environment(\.tvTheme) private var theme
     let cityTitle: String
@@ -1615,10 +1625,7 @@ private struct AtlasHomeShellView: View {
 
     var body: some View {
         let isRouteBuilder = store.atlasMap.isManualRouteBuilderActive
-        let isGpsDegraded = store.atlasMap.gpsSignalQuality.isDegraded
-            || store.atlasMap.locationAuthorization == .denied
-            || store.atlasMap.locationAuthorization == .restricted
-        let isOutsidePack = store.atlasMap.isUserOutsideInstalledPackBounds
+        let statusHint = store.atlasMap.atlasStatusHint
         let is3DActive = store.atlasMap.cameraPitchDeg >= 20.0
 
         GeometryReader { proxy in
@@ -1668,10 +1675,8 @@ private struct AtlasHomeShellView: View {
                             AtlasTopStatusCapsule(
                                 cityTitle: store.atlasMap.locationTitle,
                                 unlockedPercentText: store.atlasMap.formattedUnlockedPercentRu,
-                                isDegraded: isGpsDegraded || isOutsidePack,
-                                degradedHint: isOutsidePack
-                                    ? "Вне загруженной карты города"
-                                    : (isGpsDegraded ? store.atlasMap.gpsSignalQuality.badgeLabelRu : nil),
+                                isDegraded: statusHint != nil,
+                                degradedHint: statusHint,
                                 surfacePreference: store.surfaceGlassPreference,
                                 overrideReduceTransparency: store.overrideReduceTransparency
                             ) {
