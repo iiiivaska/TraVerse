@@ -643,10 +643,12 @@ public struct SettingsHubView: View {
         let privacyValue: String = store.privacyZone.activeZoneCount > 0
             ? "\(store.privacyZone.zoneName) · \(store.privacyZone.formattedRadiusLower)"
             : "Не настроена"
-        let activeCityName = RegionPackDisplayNameResolver.localizedName(
-            packId: store.atlasMap.activePackName,
-            fallback: store.atlasMap.activePackName
-        )
+        let activeCityName = store.regionPackManager.activePackId == nil
+            ? RegionPackDisplayNameResolver.localizedName(
+                packId: store.atlasMap.activePackName,
+                fallback: store.atlasMap.activePackName
+            )
+            : store.atlasMap.locationTitle
         let packValue: String = store.atlasMap.activePackSizeLabel == "—"
             ? activeCityName
             : "\(activeCityName) · \(store.atlasMap.activePackSizeLabel)"
