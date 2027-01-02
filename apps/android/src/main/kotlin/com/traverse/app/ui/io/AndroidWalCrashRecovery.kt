@@ -130,7 +130,7 @@ object AndroidWalCrashRecovery {
                     integrityFlag = if (hasMotorized) IntegrityFlag.TRIMMED_MOTORIZED else IntegrityFlag.CLEAN,
                 ),
             )
-            appGraph.storage.ingestRideWithDeduplication(ride, appGraph.deduplicator)
+            appGraph.storage.ingestRideWithDeduplication(ride, appGraph.deduplicator, measureOpeningDelta = false)
             if (removeWalAfterPersist) {
                 deleteWalFile(appGraph.storagePaths.walDirectory, rideId)
             }

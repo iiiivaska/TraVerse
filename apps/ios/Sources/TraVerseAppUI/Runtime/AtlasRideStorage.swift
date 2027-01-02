@@ -917,6 +917,7 @@ protocol CheckedWalMainRideWriting: Sendable {
 public protocol AtlasRidePersistencePort: Sendable {
     func hasPersistedRideSync(rideId: String) throws -> Bool
     func saveMainRideSync(record: AtlasMainRideRecord) throws
+    func saveMainRideSync(record: AtlasMainRideRecord, measureOpeningDelta: Bool) throws
     func requestConfirmedRideProgressRefresh(riderId: String)
     func confirmedRideProgressSync(riderId: String) throws -> ConfirmedRideProgressSummary?
     func confirmedRideProgressSync(riderId: String, rideId: String?) throws -> ConfirmedRideProgressSummary?
@@ -979,6 +980,9 @@ public protocol AtlasRidePersistencePort: Sendable {
 }
 
 public extension AtlasRidePersistencePort {
+    func saveMainRideSync(record: AtlasMainRideRecord, measureOpeningDelta: Bool) throws {
+        try saveMainRideSync(record: record)
+    }
     func requestConfirmedRideProgressRefresh(riderId: String) {}
     func confirmedRideProgressSync(riderId: String) throws -> ConfirmedRideProgressSummary? { nil }
     func confirmedRideProgressSync(riderId: String, rideId: String?) throws -> ConfirmedRideProgressSummary? {
@@ -4824,9 +4828,13 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     }
 
     public func saveMainRideSync(record: AtlasMainRideRecord) throws {
+        try saveMainRideSync(record: record, measureOpeningDelta: true)
+    }
+
+    public func saveMainRideSync(record: AtlasMainRideRecord, measureOpeningDelta: Bool) throws {
         let json = try record.encodeRideJSON()
         try lock.withLock {
-            try openLocked().saveMainRide(json: json)
+            try openLocked().saveMainRide(json: json, measureOpeningDelta: measureOpeningDelta)
             _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
                 try SqliteAtlasMainStore.recalculateAndPersistBikeMileage(in: db)
             }

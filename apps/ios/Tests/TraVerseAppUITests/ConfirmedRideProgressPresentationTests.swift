@@ -353,6 +353,76 @@ final class ConfirmedRideProgressPresentationTests: XCTestCase {
         XCTAssertTrue(hidden.details.isEmpty)
     }
 
+    @MainActor
+    func testOpeningDeltaDisplaysPlusNZeroHidesOnActivePrivacyZoneAndCancelsOnRevisionChange() {
+        let store = TraVerseUiStore(atlasMap: .liveEmpty, postRide: .liveEmpty)
+        store.activeRide.completedRideId = "ride-delta"
+        store.postRide.completedRideId = "ride-delta"
+        store.postRide.activePrivacyZoneCount = 0
+
+        var current: ConfirmedRideProgressSummary? = ConfirmedRideProgressSummary(
+            observationVersion: 10,
+            confirmedRideCount: 3,
+            longestStreakDays: 2,
+            ruleVersion: 1,
+            repeatThresholds: [1, 2],
+            streakThresholds: [1, 2],
+            rideId: "ride-delta",
+            rideRepeatLevel: 3,
+            confirmedNewHexCount: 4,
+            confirmedExportNewHexCount: 4
+        )
+        store.onReadConfirmedRideProgress = { _ in current }
+
+        // +N shown in Summary card and allowed for export when activePrivacyZoneCount == 0
+        let plusN = ConfirmedRideProgressContent(progress: store.confirmedPostRideProgress)
+        XCTAssertTrue(plusN.details.contains("Новые гексы: +4"))
+        XCTAssertTrue(plusN.details.contains("Нет данных по району"))
+        let expectedPlusN = store.confirmedPostRideProgress
+        XCTAssertEqual(
+            PostRideShareCardView.confirmedOpeningLabel(
+                store.confirmedPostcardOpenings(rideId: "ride-delta", expected: expectedPlusN)
+            ),
+            "+4 гекса"
+        )
+
+        // Proven 0 shown explicitly in Summary card and export label
+        current?.confirmedNewHexCount = 0
+        current?.confirmedExportNewHexCount = 0
+        let expectedZero = store.confirmedPostRideProgress
+        let zeroCard = ConfirmedRideProgressContent(progress: expectedZero)
+        XCTAssertTrue(zeroCard.details.contains("Новые гексы: 0"))
+        XCTAssertEqual(
+            PostRideShareCardView.confirmedOpeningLabel(
+                store.confirmedPostcardOpenings(rideId: "ride-delta", expected: expectedZero)
+            ),
+            "0 гексов"
+        )
+
+        // Revision change mid-export revokes export confirmation immediately
+        current = ConfirmedRideProgressSummary(
+            observationVersion: 11,
+            confirmedRideCount: 3,
+            longestStreakDays: 2,
+            ruleVersion: 1,
+            repeatThresholds: [1, 2],
+            streakThresholds: [1, 2],
+            rideId: "ride-delta",
+            rideRepeatLevel: 3,
+            confirmedNewHexCount: 0,
+            confirmedExportNewHexCount: nil
+        )
+        XCTAssertNil(store.confirmedPostcardOpenings(rideId: "ride-delta", expected: expectedZero))
+
+        // Active privacy zone (> 0) hides confirmed progress fail-closed
+        store.postRide.activePrivacyZoneCount = 1
+        current = nil
+        let hidden = ConfirmedRideProgressContent(progress: store.confirmedPostRideProgress)
+        XCTAssertEqual(hidden.title, "Прогресс недоступен")
+        XCTAssertTrue(hidden.details.isEmpty)
+        XCTAssertNil(store.confirmedPostcardOpenings(rideId: "ride-delta", expected: expectedPlusN))
+    }
+
     private func makeProgress(rideId: String?, observationVersion: Int64 = 4) -> ConfirmedRideProgressSummary {
         ConfirmedRideProgressSummary(
             observationVersion: observationVersion, confirmedRideCount: 5, longestStreakDays: 2, ruleVersion: 1,

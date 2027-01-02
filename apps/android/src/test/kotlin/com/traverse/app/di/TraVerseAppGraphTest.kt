@@ -1777,6 +1777,200 @@ class TraVerseAppGraphTest {
         planner.detach()
     }
 
+    @Test
+    fun finishToRideProgressReaderToShareExportGatewayHonorsOpeningDeltasAndFailClosedPrivacy() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-opening-delta-e2e").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var nowMs = 1_770_100_000_000L
+            val clock = Clock { nowMs }
+            val idGen = UuidV7Generator(clock, Random(373))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val hexA = HexId(0x8a1f1d488007fffL)
+            val hexB = HexId(0x8a1f1d48800ffffL)
+            val hexC = HexId(0x8a1f1d488017fffL)
+
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(
+                    InMemoryRecordingBridge(),
+                    InMemoryRoutingBridge(),
+                    InMemoryFogPrepBridge(),
+                ),
+                clock = clock,
+                idGenerator = idGen,
+                random = Random(373),
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                startCellResolver = { startRes8 },
+                hexCenterResolver = { hex ->
+                    when (hex) {
+                        hexA -> GeoCoordinate(55.7512, 37.6184)
+                        hexB -> GeoCoordinate(55.7530, 37.6210)
+                        hexC -> GeoCoordinate(55.7700, 37.6440)
+                        else -> null
+                    }
+                },
+            )
+
+            // 1. Finish Ride 1 with activeZones == 0 -> confirmed +2 in RideProgressReader & ShareExportGateway
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, title = "Утренний круг"))
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(55.7512, 37.6184, nowMs + 1_000L, 140.0, 5.0, 6.0),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(55.7530, 37.6210, nowMs + 61_000L, 145.0, 5.0, 4.5),
+                    discoveredHexId = hexB,
+                ),
+            )
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val ride1 = assertNotNull(graph.activeRideHudViewModel.uiState.value.completedRide)
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(ride1.id))
+            advanceUntilIdle()
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 11L))
+            advanceUntilIdle()
+
+            val rev1 = assertNotNull(graph.rideProgressReader.currentRevision())
+            assertEquals(2, graph.rideProgressReader.forRide(ride1.id)?.confirmedNewHexCount)
+            val exportDelta1 = graph.rideProgressReader.confirmedNewHexCountForExport(ride1.id, rev1)
+            assertEquals(2, exportDelta1)
+            val preview1 = assertNotNull(graph.postRideSummaryViewModel.uiState.value.exportPreview)
+            val summaryText1 = com.traverse.app.ui.io.AndroidShareExportGateway.buildShareSummaryText(
+                rideTitle = "Утренний круг",
+                distanceKmText = "1.0",
+                snapshot = preview1,
+                activePrivacyZoneCount = 0,
+                confirmedNewHexCount = exportDelta1,
+            )
+            assertTrue("+2 гекса" in summaryText1, "Expected +2 гекса in share summary: $summaryText1")
+
+            // 2. Finish Ride 2 on the same hexes (repeat) -> proven 0 for Ride 2, Ride 1 export revoked
+            nowMs += 3_600_000L
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, title = "Повторный круг"))
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(55.7512, 37.6184, nowMs + 1_000L, 140.0, 5.0, 6.0),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(55.7530, 37.6210, nowMs + 61_000L, 145.0, 5.0, 4.5),
+                    discoveredHexId = hexB,
+                ),
+            )
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val ride2 = assertNotNull(graph.activeRideHudViewModel.uiState.value.completedRide)
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(ride2.id))
+            advanceUntilIdle()
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 22L))
+            advanceUntilIdle()
+
+            val rev2 = assertNotNull(graph.rideProgressReader.currentRevision())
+            assertEquals(2, graph.rideProgressReader.forRide(ride1.id)?.confirmedNewHexCount)
+            assertNull(graph.rideProgressReader.confirmedNewHexCountForExport(ride1.id, rev2))
+            assertEquals(0, graph.rideProgressReader.forRide(ride2.id)?.confirmedNewHexCount)
+            val exportDelta2 = graph.rideProgressReader.confirmedNewHexCountForExport(ride2.id, rev2)
+            assertEquals(0, exportDelta2)
+            val preview2 = assertNotNull(graph.postRideSummaryViewModel.uiState.value.exportPreview)
+            val summaryText2 = com.traverse.app.ui.io.AndroidShareExportGateway.buildShareSummaryText(
+                rideTitle = "Повторный круг",
+                distanceKmText = "1.0",
+                snapshot = preview2,
+                activePrivacyZoneCount = 0,
+                confirmedNewHexCount = exportDelta2,
+            )
+            assertTrue("0 гексов" in summaryText2, "Expected 0 гексов in repeat share summary: $summaryText2")
+
+            // 3. Active Privacy Zone (> 0) -> fail-closed UNOBSERVABLE & ShareExportGateway hides hex metric
+            graph.privacyZoneViewModel.onIntent(
+                PrivacyZoneIntent.CreateZone(
+                    name = "Дом",
+                    kind = PrivacyZoneKind.HOME,
+                    centerLatDeg = 55.7512,
+                    centerLonDeg = 37.6184,
+                    radiusMeters = 500.0,
+                ),
+            )
+            advanceUntilIdle()
+
+            nowMs += 3_600_000L
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, title = "Приватный круг"))
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(55.7620, 37.6320, nowMs + 1_000L, 140.0, 5.0, 6.0),
+                    discoveredHexId = hexC,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(55.7660, 37.6380, nowMs + 121_000L, 145.0, 5.0, 5.0),
+                    discoveredHexId = hexC,
+                ),
+            )
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(55.7700, 37.6440, nowMs + 241_000L, 150.0, 5.0, 5.0),
+                    discoveredHexId = hexC,
+                ),
+            )
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val ride3 = assertNotNull(graph.activeRideHudViewModel.uiState.value.completedRide)
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(ride3.id))
+            advanceUntilIdle()
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 33L))
+            advanceUntilIdle()
+
+            val rev3 = assertNotNull(graph.rideProgressReader.currentRevision())
+            assertNull(rev3.policyVersion)
+            assertNull(graph.rideProgressReader.forRide(ride3.id)?.confirmedNewHexCount)
+            val exportDelta3 = graph.rideProgressReader.confirmedNewHexCountForExport(ride3.id, rev3)
+            assertNull(exportDelta3)
+            val preview3 = assertNotNull(graph.postRideSummaryViewModel.uiState.value.exportPreview)
+            val summaryText3 = com.traverse.app.ui.io.AndroidShareExportGateway.buildShareSummaryText(
+                rideTitle = "Приватный круг",
+                distanceKmText = "1.0",
+                snapshot = preview3,
+                activePrivacyZoneCount = 1,
+                confirmedNewHexCount = exportDelta3,
+            )
+            assertFalse("гекс" in summaryText3, "Privacy zone share summary must omit hex count: $summaryText3")
+            assertTrue("Privacy Zone: скрыто 1 зон" in summaryText3)
+
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private fun testStoragePaths(root: File): TraVerseStoragePaths {
         val mainDir = File(root, "storage").apply { mkdirs() }
         val hkDir = File(root, "healthkit").apply { mkdirs() }

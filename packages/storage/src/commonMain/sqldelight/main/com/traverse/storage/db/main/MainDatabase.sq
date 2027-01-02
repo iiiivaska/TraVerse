@@ -170,6 +170,31 @@ CREATE INDEX idx_maintenance_history_bike_serviced
 CREATE INDEX idx_maintenance_history_schedule
     ON maintenance_history(schedule_id, serviced_at_ms DESC);
 
+CREATE TABLE progress_revision_state (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    history_version INTEGER NOT NULL DEFAULT 0 CHECK (history_version >= 0),
+    policy_version INTEGER NOT NULL DEFAULT 0 CHECK (policy_version >= 0)
+);
+
+INSERT OR IGNORE INTO progress_revision_state(id, history_version, policy_version)
+VALUES (1, 0, 0);
+
+CREATE TABLE ride_opening_deltas (
+    ride_id TEXT NOT NULL PRIMARY KEY,
+    rider_id TEXT NOT NULL,
+    history_version INTEGER NOT NULL CHECK (history_version > 0),
+    policy_version INTEGER NOT NULL CHECK (policy_version >= 0),
+    h3_resolution INTEGER NOT NULL CHECK (h3_resolution = 10),
+    credited_hex_count INTEGER NOT NULL CHECK (credited_hex_count >= 0),
+    credited_h3_blob BLOB NOT NULL CHECK (
+        length(credited_h3_blob) = credited_hex_count * 8
+    ),
+    FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_ride_opening_deltas_rider_policy
+    ON ride_opening_deltas(rider_id, policy_version, history_version);
+
 -- Ride queries
 upsertRide:
 INSERT OR REPLACE INTO rides(
@@ -336,6 +361,9 @@ INSERT OR REPLACE INTO privacy_zones(
 selectAllPrivacyZones:
 SELECT * FROM privacy_zones ORDER BY created_at_ms ASC, id ASC;
 
+selectPrivacyZoneById:
+SELECT * FROM privacy_zones WHERE id = ?;
+
 countActiveProgressPrivacyZones:
 SELECT COUNT(*) FROM privacy_zones WHERE active != 0;
 
@@ -478,3 +506,50 @@ UPDATE maintenance_history SET notes = ? WHERE id = ?;
 
 deleteMaintenanceHistoryEntryById:
 DELETE FROM maintenance_history WHERE id = ?;
+
+-- Progress revision state & opening delta queries
+ensureProgressRevisionState:
+INSERT OR IGNORE INTO progress_revision_state(id, history_version, policy_version)
+VALUES (1, 0, 0);
+
+selectProgressRevisionState:
+SELECT history_version, policy_version FROM progress_revision_state WHERE id = 1;
+
+updateProgressHistoryVersion:
+UPDATE progress_revision_state SET history_version = ? WHERE id = 1;
+
+updateProgressPolicyVersion:
+UPDATE progress_revision_state SET policy_version = ? WHERE id = 1;
+
+selectExistingEligibleHexIdsForRider:
+SELECT DISTINCT w.h3_res10
+FROM ride_hex_witness w JOIN rides r ON r.id = w.ride_id
+WHERE r.rider_id = ? AND r.social_visibility_eligible = 1 AND w.h3_res10 IN ?;
+
+upsertRideOpeningDelta:
+INSERT OR REPLACE INTO ride_opening_deltas(
+    ride_id, rider_id, history_version, policy_version,
+    h3_resolution, credited_hex_count, credited_h3_blob
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectRideOpeningDeltasByRider:
+SELECT ride_id, rider_id, history_version, policy_version, h3_resolution, credited_hex_count, credited_h3_blob
+FROM ride_opening_deltas
+WHERE rider_id = ?
+ORDER BY history_version ASC, ride_id ASC;
+
+selectRideOpeningDeltaByRideId:
+SELECT ride_id, rider_id, history_version, policy_version, h3_resolution, credited_hex_count, credited_h3_blob
+FROM ride_opening_deltas
+WHERE ride_id = ?;
+
+selectAllRideOpeningDeltas:
+SELECT ride_id, rider_id, history_version, policy_version, h3_resolution, credited_hex_count, credited_h3_blob
+FROM ride_opening_deltas
+ORDER BY history_version ASC, ride_id ASC;
+
+deleteRideOpeningDeltaByRideId:
+DELETE FROM ride_opening_deltas WHERE ride_id = ?;
+
+deleteRideOpeningDeltasNotMatchingPolicyVersion:
+DELETE FROM ride_opening_deltas WHERE policy_version != ?;

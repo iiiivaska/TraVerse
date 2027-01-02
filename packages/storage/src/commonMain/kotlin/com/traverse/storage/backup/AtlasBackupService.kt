@@ -612,7 +612,12 @@ class AtlasBackupService(
             var restoredRideCount = 0
             for (ride in rides) {
                 if (ride.id in preserveRideIds) continue
-                when (val decision = storage.ingestRideWithDeduplication(ride, deduplicator)) {
+                val decision = if (storage is StorageRepository) {
+                    storage.ingestRideWithDeduplication(ride, deduplicator, measureOpeningDelta = false)
+                } else {
+                    storage.ingestRideWithDeduplication(ride, deduplicator)
+                }
+                when (decision) {
                     is DeduplicationDecision.SkipSelfWrite -> Unit
                     is DeduplicationDecision.IdempotentUpdate,
                     is DeduplicationDecision.KeepAsDistinct,

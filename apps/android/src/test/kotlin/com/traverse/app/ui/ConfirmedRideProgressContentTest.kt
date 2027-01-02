@@ -85,6 +85,39 @@ class ConfirmedRideProgressContentTest {
         assertTrue("Уровни: 1" in ConfirmedRideProgressContent.read(reader, deleted, history).details)
     }
 
+    @Test
+    fun policyBumpAndActivePrivacyZoneHideProgressAndKeepDistrictPlaceholderHonest() {
+        val opening = requireNotNull(
+            ConfirmedRideOpeningDelta.afterDistinctCommit(
+                firstId, before, emptySet(), after, setOf(cell),
+            ),
+        )
+        var current = snapshot(after, listOf(first), listOf(opening))
+        val reader = RideProgressReader { current }
+        val target = ConfirmedRideProgressTarget.Ride(firstId, firstId)
+
+        val ready = ConfirmedRideProgressContent.read(reader, after, target)
+        assertEquals(
+            listOf("Поездок в журнале: 1", "Уровень в истории: 1", "Новые гексы: +1", "Нет данных по району"),
+            ready.details,
+        )
+
+        // Active privacy zone -> policyVersion = null -> fail-closed unavailable
+        val activeZoneRevision = after.copy(policyVersion = null, observationVersion = 2)
+        current = snapshot(activeZoneRevision, listOf(first), listOf(opening))
+        assertUnavailable(ConfirmedRideProgressContent.read(reader, activeZoneRevision, target))
+        assertUnavailable(ConfirmedRideProgressContent.read(reader, after, target))
+
+        // Return to activeZones == 0 with incremented policyVersion -> ride count returns without stale +1
+        val afterFence = after.copy(policyVersion = 2, observationVersion = 3)
+        current = snapshot(afterFence, listOf(first), listOf(opening))
+        val partialAfterFence = ConfirmedRideProgressContent.read(reader, afterFence, target)
+        assertEquals(
+            listOf("Поездок в журнале: 1", "Уровень в истории: 1", "Нет данных по району"),
+            partialAfterFence.details,
+        )
+    }
+
     private fun snapshot(
         revision: ConfirmedProgressRevision,
         rides: List<ConfirmedRide>,
