@@ -910,6 +910,10 @@ public struct ConfirmedRideProgressSummary: Sendable, Equatable {
     public var confirmedExportNewHexCount: Int? = nil
 }
 
+protocol CheckedWalMainRideWriting: Sendable {
+    func insertCheckedWalMainRide(_ record: AtlasMainRideRecord) throws -> Bool
+}
+
 public protocol AtlasRidePersistencePort: Sendable {
     func hasPersistedRideSync(rideId: String) throws -> Bool
     func saveMainRideSync(record: AtlasMainRideRecord) throws
@@ -4638,7 +4642,7 @@ private final class ConfirmedRideProgressObserver: NSObject, IosConfirmedRidePro
     func progressDidChange() { onChange() }
 }
 
-public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistencePort, @unchecked Sendable {
+public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistencePort, CheckedWalMainRideWriting, @unchecked Sendable {
     private let paths: TraVerseStoragePaths
     private let lock = NSLock()
     private let silhouetteCache = SqliteAtlasMainStore.RideSilhouetteCache()
@@ -4826,6 +4830,13 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
             _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
                 try SqliteAtlasMainStore.recalculateAndPersistBikeMileage(in: db)
             }
+        }
+    }
+
+    func insertCheckedWalMainRide(_ record: AtlasMainRideRecord) throws -> Bool {
+        let json = try record.encodeRideJSON()
+        return try lock.withLock {
+            try openLocked().insertCheckedWalMainRide(json: json)
         }
     }
 

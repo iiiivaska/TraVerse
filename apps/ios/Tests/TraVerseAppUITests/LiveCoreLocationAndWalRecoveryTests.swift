@@ -1,5 +1,6 @@
 import Compression
 import CoreLocation
+import Darwin
 import Foundation
 import SQLite3
 import TraVerseAppCore
@@ -918,6 +919,759 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
         XCTAssertEqual(recorder.discoverPendingWalRideIDs(), [rideId])
         XCTAssertEqual(probe.events, [.append(first), .append(last), .close])
     }
+
+    #if DEBUG && canImport(TraVerseStorage)
+    private final class CheckedWalTestPersistenceDecorator: AtlasRidePersistencePort, CheckedWalMainRideWriting, @unchecked Sendable {
+        private let base: LiveAtlasRideStorage
+        private let lock = NSLock()
+        private var afterCommitHook: (@Sendable () throws -> Void)?
+
+        init(base: LiveAtlasRideStorage) {
+            self.base = base
+        }
+
+        func setAfterCommit(_ hook: (@Sendable () throws -> Void)?) {
+            lock.withLock { afterCommitHook = hook }
+        }
+
+        func insertCheckedWalMainRide(_ record: AtlasMainRideRecord) throws -> Bool {
+            let committed = try base.insertCheckedWalMainRide(record)
+            if committed, let hook = lock.withLock({ afterCommitHook }) {
+                try hook()
+            }
+            return committed
+        }
+
+        func hasPersistedRideSync(rideId: String) throws -> Bool { try base.hasPersistedRideSync(rideId: rideId) }
+        func saveMainRideSync(record: AtlasMainRideRecord) throws { try base.saveMainRideSync(record: record) }
+        func requestConfirmedRideProgressRefresh(riderId: String) { base.requestConfirmedRideProgressRefresh(riderId: riderId) }
+        func confirmedRideProgressSync(riderId: String) throws -> ConfirmedRideProgressSummary? {
+            try base.confirmedRideProgressSync(riderId: riderId)
+        }
+        func confirmedRideProgressSync(riderId: String, rideId: String?) throws -> ConfirmedRideProgressSummary? {
+            try base.confirmedRideProgressSync(riderId: riderId, rideId: rideId)
+        }
+        func observeConfirmedRideProgress(_ onChange: @escaping @Sendable () -> Void) { base.observeConfirmedRideProgress(onChange) }
+        @discardableResult
+        func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String { try base.ingestMainRideSync(record: record) }
+        func allRideSummariesSync() throws -> [PersistedRideSummary] { try base.allRideSummariesSync() }
+        func rideByIdSync(rideId: String) throws -> PersistedRideDetail? { try base.rideByIdSync(rideId: rideId) }
+        @discardableResult
+        func updateRideMetadataSync(rideId: String, title: String?, bikeId: String?) throws -> Bool {
+            try base.updateRideMetadataSync(rideId: rideId, title: title, bikeId: bikeId)
+        }
+        @discardableResult
+        func deleteRideSync(rideId: String) throws -> Bool { try base.deleteRideSync(rideId: rideId) }
+        func unlockedCellIDsSync() throws -> [UInt64] { try base.unlockedCellIDsSync() }
+        func shareableUnlockedCellIDsSync() throws -> [UInt64] { try base.shareableUnlockedCellIDsSync() }
+        func shareSafeHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] { try base.shareSafeHexUnlockTimelineSync() }
+        func personalHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] { try base.personalHexUnlockTimelineSync() }
+        func completedQuestsCountSync() throws -> Int { try base.completedQuestsCountSync() }
+        func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws { try base.savePrivacyZoneSync(zone) }
+        func activePrivacyZonesSync() throws -> [PersistedPrivacyZone] { try base.activePrivacyZonesSync() }
+        func deletePrivacyZoneSync(zoneId: String) throws -> Bool { try base.deletePrivacyZoneSync(zoneId: zoneId) }
+        func listBikesSync() throws -> [PersistedBike] { try base.listBikesSync() }
+        func saveBikeSync(_ bike: PersistedBike) throws { try base.saveBikeSync(bike) }
+        func saveBikeSync(_ bike: PersistedBike, initialChainKm: Double?, initialPadsKm: Double?) throws {
+            try base.saveBikeSync(bike, initialChainKm: initialChainKm, initialPadsKm: initialPadsKm)
+        }
+        @discardableResult
+        func deleteBikeSync(bikeId: String) throws -> Bool { try base.deleteBikeSync(bikeId: bikeId) }
+        func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage] { try base.listBikesWithMileageSync() }
+        func listMaintenanceSchedulesSync(bikeId: String?) throws -> [PersistedMaintenanceSchedule] {
+            try base.listMaintenanceSchedulesSync(bikeId: bikeId)
+        }
+        func saveMaintenanceScheduleSync(_ schedule: PersistedMaintenanceSchedule) throws {
+            try base.saveMaintenanceScheduleSync(schedule)
+        }
+        @discardableResult
+        func deleteMaintenanceScheduleSync(scheduleId: String) throws -> Bool {
+            try base.deleteMaintenanceScheduleSync(scheduleId: scheduleId)
+        }
+        func upsertMaintenanceScheduleMetaSync(_ meta: PersistedMaintenanceScheduleMeta) throws {
+            try base.upsertMaintenanceScheduleMetaSync(meta)
+        }
+        func listMaintenanceScheduleMetaSync(bikeId: String?) throws -> [PersistedMaintenanceScheduleMeta] {
+            try base.listMaintenanceScheduleMetaSync(bikeId: bikeId)
+        }
+        func stampMaintenanceAlertCycleTokensSync(_ tokensByScheduleId: [String: String]) throws {
+            try base.stampMaintenanceAlertCycleTokensSync(tokensByScheduleId)
+        }
+        @discardableResult
+        func recordMaintenanceServiceAndHistorySync(
+            entry: PersistedMaintenanceHistoryEntry,
+            newAlertCycleToken: String?
+        ) throws -> PersistedMaintenanceHistoryEntry {
+            try base.recordMaintenanceServiceAndHistorySync(entry: entry, newAlertCycleToken: newAlertCycleToken)
+        }
+        @discardableResult
+        func undoMaintenanceServiceSync(_ undoState: MaintenanceServiceUndoState) throws -> Bool {
+            try base.undoMaintenanceServiceSync(undoState)
+        }
+        func listMaintenanceHistorySync(bikeId: String?) throws -> [PersistedMaintenanceHistoryEntry] {
+            try base.listMaintenanceHistorySync(bikeId: bikeId)
+        }
+        @discardableResult
+        func updateMaintenanceHistoryNoteSync(entryId: String, notes: String?) throws -> Bool {
+            try base.updateMaintenanceHistoryNoteSync(entryId: entryId, notes: notes)
+        }
+        @discardableResult
+        func deleteMaintenanceHistoryEntrySync(entryId: String) throws -> Bool {
+            try base.deleteMaintenanceHistoryEntrySync(entryId: entryId)
+        }
+        func saveSavedRouteSync(_ record: SavedRouteRecord, originSource: String) throws {
+            try base.saveSavedRouteSync(record, originSource: originSource)
+        }
+        func listSavedRoutesSync(regionPackId: String?) throws -> [SavedRouteRecord] {
+            try base.listSavedRoutesSync(regionPackId: regionPackId)
+        }
+        func getSavedRouteSync(id: String) throws -> SavedRouteRecord? { try base.getSavedRouteSync(id: id) }
+        @discardableResult
+        func setSavedRouteFavoriteSync(id: String, isFavorite: Bool) throws -> Bool {
+            try base.setSavedRouteFavoriteSync(id: id, isFavorite: isFavorite)
+        }
+        @discardableResult
+        func touchSavedRouteUsedSync(id: String, usedAtMs: Int64) throws -> Bool {
+            try base.touchSavedRouteUsedSync(id: id, usedAtMs: usedAtMs)
+        }
+        @discardableResult
+        func renameSavedRouteSync(id: String, title: String) throws -> Bool {
+            try base.renameSavedRouteSync(id: id, title: title)
+        }
+        @discardableResult
+        func deleteSavedRouteSync(id: String) throws -> Bool { try base.deleteSavedRouteSync(id: id) }
+        func loadRideSilhouettesSync() throws -> [String: [NormalizedSilhouettePoint]] { try base.loadRideSilhouettesSync() }
+        func databaseSummarySync() throws -> AtlasDatabaseSummary { try base.databaseSummarySync() }
+        func smartGarageHealthKitMileageInputsSync(
+            bikeId: String
+        ) throws -> (hkRides: [PersistedRideSummary], supersededMainRides: [PersistedRideSummary]) {
+            try base.smartGarageHealthKitMileageInputsSync(bikeId: bikeId)
+        }
+    }
+
+    private final class CheckedWalBulkOverflowProxy: NativeCoreBridging, @unchecked Sendable {
+        private let base: DlopenNativeCoreBridge
+        private let realPrefixCount: Int
+        private let lock = NSLock()
+        private var activePath: String?
+        private var realAppends = 0
+        private var deferredRepeatCount = 0
+
+        init(base: DlopenNativeCoreBridge, realPrefixCount: Int) {
+            self.base = base
+            self.realPrefixCount = realPrefixCount
+        }
+
+        func abiSnapshot() throws -> NativeCoreABISnapshot { try base.abiSnapshot() }
+
+        func openWal(path: String) throws -> UInt64 {
+            let handle = try base.openWal(path: path)
+            lock.withLock {
+                activePath = path
+                realAppends = 0
+                deferredRepeatCount = 0
+            }
+            return handle
+        }
+
+        func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws {
+            let forward = lock.withLock { () -> Bool in
+                if realAppends < realPrefixCount {
+                    realAppends += 1
+                    return true
+                }
+                deferredRepeatCount += 1
+                return false
+            }
+            if forward {
+                try base.appendWalFix(handle: handle, point: point)
+            }
+        }
+
+        func closeWal(handle: UInt64) throws {
+            try base.closeWal(handle: handle)
+            let (path, repeats) = lock.withLock { () -> (String?, Int) in
+                let capturedPath = activePath
+                let capturedRepeats = deferredRepeatCount
+                activePath = nil
+                deferredRepeatCount = 0
+                return (capturedPath, capturedRepeats)
+            }
+            if let path, repeats > 0 {
+                let url = URL(fileURLWithPath: path)
+                let existing = try Data(contentsOf: url)
+                guard existing.count >= 64 else { throw NativeCoreBridgeError.nativeStatus(4) }
+                let lastFrame = existing.suffix(56)
+                var tail = Data(capacity: repeats * 56)
+                for _ in 0..<repeats {
+                    tail.append(lastFrame)
+                }
+                let updater = try FileHandle(forWritingTo: url)
+                defer { try? updater.close() }
+                _ = try updater.seekToEnd()
+                try updater.write(contentsOf: tail)
+            }
+        }
+
+        func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult {
+            try base.recoverWal(path: path, gapBreakMs: gapBreakMs)
+        }
+
+        func classifyTrack(
+            _ points: [NativeTrackPoint],
+            elevationProvider: NativeElevationProvider?
+        ) throws -> NativeTrackClassification {
+            try base.classifyTrack(points, elevationProvider: elevationProvider)
+        }
+
+        func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
+            try base.trackToCells(points, resolution: resolution)
+        }
+
+        func trackToCells(
+            _ points: [NativeTrackPoint],
+            resolution: Int32,
+            confirmedDescent: Bool,
+            elevationProvider: NativeElevationProvider?
+        ) throws -> [UInt64] {
+            try base.trackToCells(
+                points,
+                resolution: resolution,
+                confirmedDescent: confirmedDescent,
+                elevationProvider: elevationProvider
+            )
+        }
+
+        func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+            try base.latLngToCell(lat: lat, lon: lon, resolution: resolution)
+        }
+
+        func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 {
+            try base.cellToParent(cell, resolution: resolution)
+        }
+
+        func close() {}
+    }
+
+    @MainActor
+    func testDurableCheckedWalAtTheLiveFinishBoundary() async throws {
+        struct TestHealthKit: HealthKitPort { func purgeAllHealthKitData() {} }
+        struct TestEntitlements: RevenueCatEntitlementPort {
+            func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
+        }
+        struct TestRedactor: RedactorPort { func redactMessage(_ raw: String) -> String { "" } }
+        struct Fix: Decodable {
+            let lat: Double
+            let lon: Double
+            let timestamp_ms: Int64
+            let altitude_m: Double
+            let horizontal_accuracy_m: Double
+            let speed_mps: Double
+
+            var location: CLLocation {
+                CLLocation(
+                    coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                    altitude: altitude_m, horizontalAccuracy: horizontal_accuracy_m,
+                    verticalAccuracy: 5, course: 0, speed: speed_mps,
+                    timestamp: Date(timeIntervalSince1970: Double(timestamp_ms) / 1_000)
+                )
+            }
+
+            var nativePoint: NativeTrackPoint {
+                NativeTrackPoint(
+                    timestampMs: timestamp_ms,
+                    lat: lat,
+                    lon: lon,
+                    altitude: Float(altitude_m),
+                    accuracy: Float(horizontal_accuracy_m),
+                    speed: Float(speed_mps)
+                )
+            }
+        }
+        struct Fixture: Decodable { let accepted_fix_input: [Fix] }
+        enum Case: String, CaseIterable {
+            case legacy
+            case emptyDiscard
+            case emptyAfterAppendFailure
+            case appendFailureRecovery
+            case committed
+            case rollback
+            case lostReply
+            case replacement
+            case missingMetadata
+            case malformedMetadata
+            case liveFinishMissingMetadata
+            case liveFinishMalformedMetadata
+        }
+
+        let env = ProcessInfo.processInfo.environment
+        guard env["TRAVERSE_373_DURABLE_LIVE"] == "1" else {
+            throw XCTSkip("Select the external checked live WAL fixture explicitly")
+        }
+        let fixture = URL(fileURLWithPath: try XCTUnwrap(env["TRAVERSE_373_FINISH_FIXTURE"]))
+        let fixes = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: fixture)).accepted_fix_input
+        XCTAssertEqual(fixes.count, 21)
+        let nativeLibraryPath = try XCTUnwrap(env["TRAVERSE_NATIVE_CORE_DYLIB"])
+        let native = try DlopenNativeCoreBridge(libraryPath: nativeLibraryPath)
+        defer { native.close() }
+        let manager = CLLocationManager()
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let initialBikeMeters = 1_250.5
+        let invalidFix = NativeTrackPoint(timestampMs: fixes[0].timestamp_ms, lat: 95.0, lon: 0.0, altitude: 0, accuracy: 5, speed: 5)
+
+        for scenario in Case.allCases {
+            if scenario == .emptyDiscard {
+                // INVARIANT: TraVerseAppGraph.close() closes its nativeCore; give emptyDiscard an isolated bridge so shared `native` stays open for subsequent scenarios.
+                let emptyNative = try DlopenNativeCoreBridge(libraryPath: nativeLibraryPath)
+                defer { emptyNative.close() }
+                let (paths, decorator, graph, store, working, anchor, metadata) = try XCTContext.runActivity(
+                    named: "scenario: emptyDiscard / startAndFinish"
+                ) { _ in
+                    try MainActor.assumeIsolated {
+                        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: root.appendingPathComponent(scenario.rawValue))
+                        let storage = LiveAtlasRideStorage(paths: paths)
+                        let decorator = CheckedWalTestPersistenceDecorator(base: storage)
+                        let rider = TraVerseUuidV7Generator.generate()
+                        let recorder = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: emptyNative)
+                        try recorder.enableDurableCheckedWalForTesting(riderID: rider)
+                        let checkedRoot = URL(
+                            fileURLWithPath: paths.walDirectoryURL.deletingLastPathComponent().appendingPathComponent("checked-wal-v1").path,
+                            isDirectory: true
+                        )
+                        let resourceValues = try checkedRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
+                        XCTAssertEqual(resourceValues.isExcludedFromBackup, true, scenario.rawValue)
+
+                        let adapter = LiveCoreLocationAdapter(
+                            manager: SpyLocationManager(),
+                            bundle: StubBundleWithBackgroundModes(modes: nil),
+                            walRecorder: recorder,
+                            bikeIdForNewRide: { nil }
+                        )
+                        let bridge = TraVerseLiveRuntimeBridge(
+                            persistence: decorator, riderID: rider, nativeCore: emptyNative, walRecorder: recorder, pauseController: adapter
+                        )
+                        try bridge.loadPersistedState()
+                        try checkedWalTestSQL(paths.mainSqliteURL, """
+                            CREATE TABLE test_wal_writes (id TEXT);
+                            CREATE TRIGGER test_wal_insert AFTER INSERT ON rides
+                            BEGIN INSERT INTO test_wal_writes VALUES (NEW.id); END;
+                            """)
+                        let graph = try TraVerseAppGraph(
+                            storagePaths: paths, nativeCore: emptyNative, locationSession: adapter,
+                            healthKit: TestHealthKit(), entitlements: TestEntitlements(), redactor: TestRedactor(),
+                            screens: bridge.makeScreenBundle()
+                        )
+                        let store = TraVerseUiStore(appGraph: graph, initialRoute: .mapHomeDefault, intentForwarder: bridge)
+                        bridge.attach(store: store)
+                        store.startQuestRide(questTitle: "EmptyChecked")
+                        XCTAssertEqual(store.activeRide.phase, .recording)
+                        _ = try XCTUnwrap(recorder.currentRideId)
+                        let operations = try fm.contentsOfDirectory(
+                            at: checkedRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+                        )
+                        XCTAssertEqual(operations.count, 1)
+                        let operation = try XCTUnwrap(operations.first)
+                        let working = operation.appendingPathComponent("recording.wal")
+                        let anchor = operation.appendingPathComponent("original.wal")
+                        let metadata = operation.appendingPathComponent("reservation.json")
+                        XCTAssertEqual(try Data(contentsOf: working).count, 8)
+                        XCTAssertEqual(try Data(contentsOf: anchor).count, 8)
+
+                        store.finishActiveRide()
+                        return (paths, decorator, graph, store, working, anchor, metadata)
+                    }
+                }
+                defer { graph.close() }
+                for _ in 0..<200 where store.activeRide.phase == .finalizing { await Task.yield() }
+                try XCTContext.runActivity(named: "scenario: emptyDiscard / verify") { _ in
+                    try MainActor.assumeIsolated {
+                        XCTAssertEqual(store.activeRide.phase, .idle)
+                        XCTAssertNil(store.activeRide.errorMessage)
+                        XCTAssertNil(store.activeRide.completedRideId)
+                        XCTAssertFalse(fm.fileExists(atPath: working.path))
+                        XCTAssertFalse(fm.fileExists(atPath: anchor.path))
+                        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any])
+                        XCTAssertEqual(record["phase"] as? String, "complete")
+                        XCTAssertEqual(try checkedWalTestWrites(paths.mainSqliteURL), 0)
+                        XCTAssertEqual(try decorator.allRideSummariesSync().count, 0)
+                    }
+                }
+                continue
+            }
+
+            if scenario == .legacy {
+                let (paths, decorator, checkedRoot, coldLegacyRide, coldLegacyRecorder, coldLegacyBridge) = try XCTContext.runActivity(
+                    named: "scenario: legacy / liveFinish"
+                ) { _ in
+                    let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: root.appendingPathComponent(scenario.rawValue))
+                    let storage = LiveAtlasRideStorage(paths: paths)
+                    let decorator = CheckedWalTestPersistenceDecorator(base: storage)
+                    let rider = TraVerseUuidV7Generator.generate()
+                    let ride = TraVerseUuidV7Generator.generate()
+                    let recorder = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: native)
+                    let checkedRoot = URL(
+                        fileURLWithPath: paths.walDirectoryURL.deletingLastPathComponent().appendingPathComponent("checked-wal-v1").path,
+                        isDirectory: true
+                    )
+                    let adapter = LiveCoreLocationAdapter(
+                        manager: SpyLocationManager(),
+                        bundle: StubBundleWithBackgroundModes(modes: nil),
+                        walRecorder: recorder,
+                        bikeIdForNewRide: { nil }
+                    )
+                    let bridge = TraVerseLiveRuntimeBridge(
+                        persistence: decorator, riderID: rider, nativeCore: native, walRecorder: recorder, pauseController: adapter
+                    )
+                    try bridge.loadPersistedState()
+                    try checkedWalTestSQL(paths.mainSqliteURL, """
+                        CREATE TABLE test_wal_writes (id TEXT);
+                        CREATE TRIGGER test_wal_insert AFTER INSERT ON rides
+                        BEGIN INSERT INTO test_wal_writes VALUES (NEW.id); END;
+                        """)
+
+                    XCTAssertTrue(bridge.startRide(title: nil))
+                    try adapter.startBackgroundSession(rideId: ride)
+                    adapter.locationManager(manager, didUpdateLocations: fixes.map { $0.location })
+                    adapter.flushWalQueue()
+
+                    let legacyWalBytes = try Data(contentsOf: recorder.walFileURL(for: ride))
+                    XCTAssertEqual(legacyWalBytes.count, 1184)
+                    bridge.makeScreenBundle().activeRideHud.finishRide()
+                    XCTAssertTrue(recorder.discoverPendingWalRideIDs().isEmpty)
+                    XCTAssertFalse(fm.fileExists(atPath: checkedRoot.path))
+                    XCTAssertEqual(try checkedWalTestWrites(paths.mainSqliteURL), 1)
+                    let stored = try XCTUnwrap(decorator.rideByIdSync(rideId: ride))
+                    XCTAssertEqual(stored.unlockedHexIds, [0x8a11aa7a84cffff])
+                    XCTAssertEqual(stored.track?.segments.flatMap { $0.points.map { $0.timestampMs } }, fixes.map { $0.timestamp_ms })
+
+                    // Default legacy cold replay: deduplicates already-saved ride and recovers a new pending legacy WAL once.
+                    let coldLegacyRide = TraVerseUuidV7Generator.generate()
+                    try legacyWalBytes.write(to: recorder.walFileURL(for: ride), options: .atomic)
+                    try legacyWalBytes.write(to: recorder.walFileURL(for: coldLegacyRide), options: .atomic)
+                    let coldLegacyRecorder = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: native)
+                    let coldLegacyBridge = TraVerseLiveRuntimeBridge(
+                        persistence: decorator, riderID: rider, nativeCore: native, walRecorder: coldLegacyRecorder
+                    )
+                    return (paths, decorator, checkedRoot, coldLegacyRide, coldLegacyRecorder, coldLegacyBridge)
+                }
+                let replayed = try await coldLegacyRecorder.recoverPendingRides(into: coldLegacyBridge)
+                try XCTContext.runActivity(named: "scenario: legacy / coldReplayVerify") { _ in
+                    XCTAssertEqual(replayed.map { $0.rideId }, [coldLegacyRide])
+                    XCTAssertTrue(coldLegacyRecorder.discoverPendingWalRideIDs().isEmpty)
+                    XCTAssertFalse(fm.fileExists(atPath: checkedRoot.path))
+                    XCTAssertEqual(try checkedWalTestWrites(paths.mainSqliteURL), 2)
+                    XCTAssertEqual(try decorator.allRideSummariesSync().count, 2)
+                }
+                continue
+            }
+
+            let (paths, decorator, rider, ride, selectedBikeId, working, anchor, metadata, bytes, committedRecovered, coldRecorder, cold) =
+                try XCTContext.runActivity(named: "scenario: \(scenario.rawValue) / liveFinish") { _ in
+                    let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: root.appendingPathComponent(scenario.rawValue))
+                    let storage = LiveAtlasRideStorage(paths: paths)
+                    let decorator = CheckedWalTestPersistenceDecorator(base: storage)
+                    let rider = TraVerseUuidV7Generator.generate()
+                    let ride = TraVerseUuidV7Generator.generate()
+                    let recorder = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: native)
+                    try recorder.enableDurableCheckedWalForTesting(riderID: rider)
+                    let checkedRoot = URL(
+                        fileURLWithPath: paths.walDirectoryURL.deletingLastPathComponent().appendingPathComponent("checked-wal-v1").path,
+                        isDirectory: true
+                    )
+                    let resourceValues = try checkedRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
+                    XCTAssertEqual(resourceValues.isExcludedFromBackup, true, scenario.rawValue)
+
+                    let selectedBikeId: String?
+                    if scenario == .committed || scenario == .rollback {
+                        let bike = PersistedBike(name: "CheckedGravel", valhallaProfile: .lightGravel, isDefault: true)
+                        try decorator.saveBikeSync(bike)
+                        selectedBikeId = bike.id
+                    } else {
+                        selectedBikeId = nil
+                    }
+                    let adapter = LiveCoreLocationAdapter(
+                        manager: SpyLocationManager(),
+                        bundle: StubBundleWithBackgroundModes(modes: nil),
+                        walRecorder: recorder,
+                        bikeIdForNewRide: { selectedBikeId }
+                    )
+                    let bridge = TraVerseLiveRuntimeBridge(
+                        persistence: decorator, riderID: rider, nativeCore: native, walRecorder: recorder, pauseController: adapter
+                    )
+                    try bridge.loadPersistedState()
+                    if let selectedBikeId {
+                        try checkedWalTestSQL(
+                            paths.mainSqliteURL,
+                            "UPDATE bikes SET cumulative_distance_meters = \(initialBikeMeters) WHERE id = '\(selectedBikeId)';"
+                        )
+                        bridge.setSelectedBikeId(selectedBikeId)
+                    }
+                    try checkedWalTestSQL(paths.mainSqliteURL, """
+                        CREATE TABLE test_wal_writes (id TEXT);
+                        CREATE TRIGGER test_wal_insert AFTER INSERT ON rides
+                        BEGIN INSERT INTO test_wal_writes VALUES (NEW.id); END;
+                        """)
+                    if scenario == .rollback {
+                        try checkedWalTestSQL(paths.mainSqliteURL, """
+                            CREATE TRIGGER test_abort_wal_witness BEFORE INSERT ON ride_hex_witness
+                            BEGIN SELECT RAISE(ABORT, 'fixture witness failure'); END;
+                            """)
+                    }
+
+                    XCTAssertTrue(bridge.startRide(title: nil))
+                    try adapter.startBackgroundSession(rideId: ride)
+                    if scenario == .emptyAfterAppendFailure {
+                        XCTAssertThrowsError(try recorder.appendFix(invalidFix))
+                    } else if scenario == .appendFailureRecovery {
+                        adapter.locationManager(manager, didUpdateLocations: Array(fixes.prefix(10)).map { $0.location })
+                        adapter.flushWalQueue()
+                        XCTAssertThrowsError(try recorder.appendFix(invalidFix))
+                        adapter.locationManager(manager, didUpdateLocations: Array(fixes.dropFirst(10)).map { $0.location })
+                        adapter.flushWalQueue()
+                    } else {
+                        adapter.locationManager(manager, didUpdateLocations: fixes.map { $0.location })
+                        adapter.flushWalQueue()
+                    }
+
+                    XCTAssertFalse(fm.fileExists(atPath: recorder.walFileURL(for: ride).path))
+                    let operations = try fm.contentsOfDirectory(
+                        at: checkedRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+                    )
+                    XCTAssertEqual(operations.count, 1)
+                    let operation = try XCTUnwrap(operations.first)
+                    let working = operation.appendingPathComponent("recording.wal")
+                    let anchor = operation.appendingPathComponent("original.wal")
+                    let metadata = operation.appendingPathComponent("reservation.json")
+                    let bytes = try Data(contentsOf: working)
+                    let expectedByteCount = scenario == .emptyAfterAppendFailure ? 8 : 1184
+                    XCTAssertEqual(bytes.count, expectedByteCount, scenario.rawValue)
+                    XCTAssertEqual(try Data(contentsOf: anchor), bytes, scenario.rawValue)
+
+                    if scenario == .committed || scenario == .replacement {
+                        // DEF-03: pre-existing orphaned reservation-*.tmp and literal reservation-(UUID().uuidString).tmp must never block retirement or hold.
+                        try Data("orphan".utf8).write(
+                            to: operation.appendingPathComponent("reservation-\(UUID().uuidString).tmp"), options: .atomic
+                        )
+                        try Data("literal-orphan".utf8).write(
+                            to: operation.appendingPathComponent("reservation-(UUID().uuidString).tmp"), options: .atomic
+                        )
+                    }
+
+                    if scenario == .lostReply {
+                        decorator.setAfterCommit { throw CocoaError(.fileWriteUnknown) }
+                    } else if scenario == .replacement {
+                        decorator.setAfterCommit { try bytes.write(to: working, options: .atomic) }
+                    }
+
+                    var committedRecovered: RecoveredWalRide?
+                    if scenario == .missingMetadata || scenario == .malformedMetadata {
+                        adapter.stopBackgroundSession()
+                        if scenario == .missingMetadata { try fm.removeItem(at: metadata) }
+                        else { try Data("invalid metadata".utf8).write(to: metadata, options: .atomic) }
+                    } else {
+                        if scenario == .liveFinishMissingMetadata {
+                            try fm.removeItem(at: metadata)
+                        } else if scenario == .liveFinishMalformedMetadata {
+                            try Data("invalid metadata".utf8).write(to: metadata, options: .atomic)
+                        }
+                        let recovered = bridge.finalizeActiveRideFromWal()
+                        committedRecovered = recovered
+                        if scenario == .committed || scenario == .replacement || scenario == .appendFailureRecovery {
+                            XCTAssertEqual(recovered?.fixes.map { $0.timestampMs }, fixes.map { $0.timestamp_ms }, scenario.rawValue)
+                        } else {
+                            XCTAssertNil(recovered, scenario.rawValue)
+                        }
+                    }
+
+                    let coldRecorder = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: native)
+                    try coldRecorder.enableDurableCheckedWalForTesting(riderID: rider)
+                    let cold = TraVerseLiveRuntimeBridge(persistence: decorator, riderID: rider, nativeCore: native, walRecorder: coldRecorder)
+                    return (paths, decorator, rider, ride, selectedBikeId, working, anchor, metadata, bytes, committedRecovered, coldRecorder, cold)
+                }
+
+            let pending = try await coldRecorder.recoverPendingRides(into: cold)
+            try XCTContext.runActivity(named: "scenario: \(scenario.rawValue) / coldReplayVerify") { _ in
+                XCTAssertTrue(pending.isEmpty, scenario.rawValue)
+                let expectedRows = (scenario == .committed || scenario == .lostReply || scenario == .replacement || scenario == .appendFailureRecovery) ? 1 : 0
+                XCTAssertEqual(try checkedWalTestWrites(paths.mainSqliteURL), expectedRows, scenario.rawValue)
+                XCTAssertEqual(try decorator.allRideSummariesSync().count, expectedRows, scenario.rawValue)
+                if expectedRows == 1 {
+                    let stored = try XCTUnwrap(decorator.rideByIdSync(rideId: ride))
+                    XCTAssertEqual(stored.unlockedHexIds, [0x8a11aa7a84cffff], scenario.rawValue)
+                    XCTAssertEqual(
+                        stored.track?.segments.flatMap { $0.points.map { $0.timestampMs } },
+                        fixes.map { $0.timestamp_ms },
+                        scenario.rawValue
+                    )
+                    if scenario == .committed, let selectedBikeId {
+                        XCTAssertEqual(stored.bikeId, selectedBikeId)
+                        XCTAssertGreaterThan(stored.distanceMeters, 0)
+                        let expectedOdometer = initialBikeMeters + stored.distanceMeters
+                        XCTAssertEqual(
+                            try checkedWalTestBikeDistance(paths.mainSqliteURL, bikeId: selectedBikeId),
+                            expectedOdometer,
+                            accuracy: 1e-6
+                        )
+                        let recoveredRide = try XCTUnwrap(committedRecovered)
+                        let duplicateRecord = AtlasMainRideRecord(
+                            rideId: ride,
+                            riderId: rider,
+                            bikeId: selectedBikeId,
+                            startedAtMs: recoveredRide.startedAtMs,
+                            endedAtMs: recoveredRide.endedAtMs,
+                            distanceMeters: recoveredRide.distanceMeters,
+                            startH3Res8: recoveredRide.startH3Res8,
+                            unlockedHexIds: recoveredRide.unlockedCells,
+                            res7FilterHexIds: [],
+                            fixes: recoveredRide.fixes
+                        )
+                        XCTAssertFalse(try decorator.insertCheckedWalMainRide(duplicateRecord))
+                        XCTAssertEqual(
+                            try checkedWalTestBikeDistance(paths.mainSqliteURL, bikeId: selectedBikeId),
+                            expectedOdometer,
+                            accuracy: 1e-9
+                        )
+                        XCTAssertEqual(try checkedWalTestWrites(paths.mainSqliteURL), 1)
+                    }
+                }
+                if scenario == .rollback, let selectedBikeId {
+                    XCTAssertEqual(
+                        try checkedWalTestBikeDistance(paths.mainSqliteURL, bikeId: selectedBikeId),
+                        initialBikeMeters,
+                        accuracy: 1e-9
+                    )
+                }
+                let expectsRemovedWalPair = (scenario == .committed || scenario == .appendFailureRecovery || scenario == .emptyAfterAppendFailure)
+                if expectsRemovedWalPair {
+                    XCTAssertFalse(fm.fileExists(atPath: working.path), scenario.rawValue)
+                    XCTAssertFalse(fm.fileExists(atPath: anchor.path), scenario.rawValue)
+                } else {
+                    XCTAssertEqual(try Data(contentsOf: working), bytes, scenario.rawValue)
+                    XCTAssertEqual(try Data(contentsOf: anchor), bytes, scenario.rawValue)
+                }
+                if scenario == .rollback || scenario == .lostReply || scenario == .replacement
+                    || scenario == .committed || scenario == .appendFailureRecovery || scenario == .emptyAfterAppendFailure {
+                    let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any])
+                    let expectedPhase: String
+                    if expectsRemovedWalPair {
+                        expectedPhase = "complete"
+                    } else if scenario == .replacement {
+                        expectedPhase = "held"
+                    } else {
+                        expectedPhase = "submitted"
+                    }
+                    XCTAssertEqual(record["phase"] as? String, expectedPhase, scenario.rawValue)
+                }
+            }
+        }
+
+        // DEF-03: interrupted/failed renameat in CheckedWalOwner.write unlinks the scratch .tmp file and never blocks retries.
+        try XCTContext.runActivity(named: "scenario: writeFailureCleanup") { _ in
+            let cleanupPaths = try TraVerseStoragePaths.defaultContainer(
+                baseDirectory: root.appendingPathComponent("writeFailureCleanup")
+            )
+            let owner = try CheckedWalOwner(legacyDirectory: cleanupPaths.walDirectoryURL)
+            let cleanupRoot = URL(
+                fileURLWithPath: cleanupPaths.walDirectoryURL.deletingLastPathComponent().appendingPathComponent("checked-wal-v1").path,
+                isDirectory: true
+            )
+            XCTAssertEqual(try cleanupRoot.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+            let claim = CheckedWalOwner.Claim(
+                operation: UUID(),
+                rideID: TraVerseUuidV7Generator.generate(),
+                riderID: TraVerseUuidV7Generator.generate()
+            )
+            let handle = try owner.open(claim: claim, native: native)
+            try native.closeWal(handle: handle)
+            let opDir = cleanupRoot.appendingPathComponent(claim.operation.uuidString, isDirectory: true)
+            let meta = opDir.appendingPathComponent("reservation.json")
+            XCTAssertEqual(Darwin.chflags(meta.path, UInt32(UF_IMMUTABLE)), 0)
+            defer { _ = Darwin.chflags(meta.path, 0) }
+            XCTAssertThrowsError(try owner.startClosing(claim))
+            let lingeringTmp = try fm.contentsOfDirectory(atPath: opDir.path).filter { $0.hasSuffix(".tmp") }
+            XCTAssertTrue(lingeringTmp.isEmpty)
+            XCTAssertEqual(Darwin.chflags(meta.path, 0), 0)
+            XCTAssertNoThrow(try owner.startClosing(claim))
+        }
+
+        // DEF-01b: >65,536 fixes (>18h 12m at 1 Hz) overflows checkedWalSnapshotMaxFixes cleanly into verified-owner recovery without hanging in .closing.
+        try XCTContext.runActivity(named: "scenario: longRide65537") { _ in
+            let overflowPaths = try TraVerseStoragePaths.defaultContainer(
+                baseDirectory: root.appendingPathComponent("longRide65537")
+            )
+            let overflowProxy = CheckedWalBulkOverflowProxy(base: native, realPrefixCount: fixes.count)
+            let overflowRecorder = LiveWalRideRecorder(walDirectoryURL: overflowPaths.walDirectoryURL, nativeCore: overflowProxy)
+            let overflowRider = TraVerseUuidV7Generator.generate()
+            let overflowRide = TraVerseUuidV7Generator.generate()
+            let overflowGeneration = UUID()
+            try overflowRecorder.enableDurableCheckedWalForTesting(riderID: overflowRider)
+            try overflowRecorder.openSession(rideId: overflowRide, bikeId: nil, generation: overflowGeneration)
+            for fix in fixes {
+                try overflowRecorder.appendFix(fix.nativePoint)
+            }
+            let repeatedTail = fixes[fixes.count - 1].nativePoint
+            let targetCount = DlopenNativeCoreBridge.checkedWalSnapshotMaxFixes + 1
+            for _ in fixes.count..<targetCount {
+                try overflowRecorder.appendFix(repeatedTail)
+            }
+            let outcome = try overflowRecorder.finalizeClaimedRide(rideID: overflowRide, generation: overflowGeneration)
+            guard case .durable(let finish) = outcome else {
+                XCTFail("Expected durable recovery for >65,536 fixes")
+                return
+            }
+            XCTAssertEqual(finish.ride.fixes.count, targetCount)
+            XCTAssertEqual(finish.ride.unlockedCells, [0x8a11aa7a84cffff])
+            try finish.owner.submit(finish.claim)
+            try finish.owner.retireAfterCommit(finish.claim)
+            try finish.owner.removeRetired(finish.claim.operation)
+            let overflowRoot = overflowPaths.walDirectoryURL.deletingLastPathComponent().appendingPathComponent("checked-wal-v1")
+            let opDir = overflowRoot.appendingPathComponent(overflowGeneration.uuidString, isDirectory: true)
+            XCTAssertFalse(fm.fileExists(atPath: opDir.appendingPathComponent("recording.wal").path))
+            XCTAssertFalse(fm.fileExists(atPath: opDir.appendingPathComponent("original.wal").path))
+            let record = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: opDir.appendingPathComponent("reservation.json"))) as? [String: Any]
+            )
+            XCTAssertEqual(record["phase"] as? String, "complete")
+        }
+    }
+
+    private func checkedWalTestSQL(_ url: URL, _ sql: String) throws {
+        var handle: OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    private func checkedWalTestWrites(_ url: URL) throws -> Int {
+        var handle: OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+        else { throw CocoaError(.fileReadUnknown) }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(handle, "SELECT COUNT(*) FROM test_wal_writes", -1, &statement, nil) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    private func checkedWalTestBikeDistance(_ url: URL, bikeId: String) throws -> Double {
+        var handle: OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+        else { throw CocoaError(.fileReadUnknown) }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        guard sqlite3_prepare_v2(handle, "SELECT cumulative_distance_meters FROM bikes WHERE id = ?", -1, &statement, nil) == SQLITE_OK,
+              sqlite3_bind_text(statement, 1, bikeId, -1, transient) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
+        return sqlite3_column_double(statement, 0)
+    }
+    #endif
 
     @MainActor
     func testCheckedLiveWalCloseUsesOptionalHostDylibBeforeTransferringClaim() throws {

@@ -243,6 +243,9 @@ DELETE FROM ride_hex_witness WHERE ride_id = ?;
 selectHexIdsByRideId:
 SELECT h3_res10 FROM ride_hex_witness WHERE ride_id = ? ORDER BY h3_res10 ASC;
 
+selectCheckedWalWitnesses:
+SELECT h3_res10, provenance_bit FROM ride_hex_witness WHERE ride_id = ?;
+
 selectWitnessesByHexId:
 SELECT provenance_bit, unlocked_at_ms FROM ride_hex_witness WHERE h3_res10 = ?;
 

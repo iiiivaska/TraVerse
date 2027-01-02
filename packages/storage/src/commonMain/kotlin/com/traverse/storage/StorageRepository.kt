@@ -113,6 +113,47 @@ class StorageRepository(
         saveRide(ride)
     }
 
+    internal fun insertCheckedWalMainRideBlocking(ride: Ride): Boolean {
+        require(ride.provenance.sourceProvider == SourceProvider.NATIVE_GPS && ride.track != null)
+        var committed = false
+        var expectedBikeDistance: Double? = null
+        mainDb.transactionWithResult(noEnclosing = true) {
+            val inserted = storageTransaction {
+                if (getRideById(ride.id) != null) return@storageTransaction false
+                expectedBikeDistance = ride.bikeId?.let { bikeId ->
+                    mainDb.mainDatabaseQueries.selectBikeById(bikeId.value).executeAsOneOrNull()?.let { row ->
+                        if (ride.distanceMeters == 0.0) {
+                            row.cumulative_distance_meters
+                        } else {
+                            (row.cumulative_distance_meters + ride.distanceMeters).coerceAtLeast(0.0)
+                        }
+                    }
+                }
+                saveRide(ride)
+                adjustMainBikeDistanceInCurrentTransaction(ride.bikeId, ride.distanceMeters)
+                check(matchesCheckedWalMainRide(ride, expectedBikeDistance))
+                true
+            }
+            afterCommit { committed = inserted }
+        }
+        return committed && mainDb.transactionWithResult { matchesCheckedWalMainRide(ride, expectedBikeDistance) }
+    }
+
+    private fun matchesCheckedWalMainRide(ride: Ride, expectedBikeDistance: Double? = null): Boolean {
+        val queries = mainDb.mainDatabaseQueries
+        val row = queries.selectRideById(ride.id.value).executeAsOneOrNull() ?: return false
+        if (mapMainRide(row) != ride) return false
+        if (expectedBikeDistance != null) {
+            val bikeId = ride.bikeId ?: return false
+            val bikeRow = queries.selectBikeById(bikeId.value).executeAsOneOrNull() ?: return false
+            if (bikeRow.cumulative_distance_meters != expectedBikeDistance) return false
+        }
+        val witnesses = queries.selectCheckedWalWitnesses(ride.id.value).executeAsList()
+        return witnesses.size == ride.unlockedHexIds.size &&
+            witnesses.all { HexId(it.h3_res10) in ride.unlockedHexIds &&
+                it.provenance_bit == SourceProvider.NATIVE_GPS.provenanceBit.toLong() }
+    }
+
     internal fun ingestMainRideBlocking(ride: Ride): String = storageTransaction {
         require(!ride.provenance.sourceProvider.isHealthKit) {
             "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
