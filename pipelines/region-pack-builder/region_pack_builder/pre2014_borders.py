@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -439,7 +440,15 @@ def validate_pack_config(config: Mapping[str, Any]) -> None:
         if not isinstance(pf, str) or not pf.strip():
             raise Pre2014BorderError(f"Pack {pack_id!r} has invalid 'poly_file': {pf!r}")
     if config.get("subject_iso_code") is not None:
-        validate_subject_iso_code(config["subject_iso_code"], pack_id=pack_id)
+        own_iso = validate_subject_iso_code(config["subject_iso_code"], pack_id=pack_id)
+    else:
+        own_iso = None
+    if config.get("include_subject_iso_codes_outside_bboxes") is not None:
+        validate_include_subjects_outside_bboxes(
+            config["include_subject_iso_codes_outside_bboxes"],
+            own_subject_iso_code=own_iso,
+            pack_id=pack_id,
+        )
     for opt_path_field in ("subject_poly_file", "subject_boundaries_geojson", "subject_poly_dir"):
         if config.get(opt_path_field) is not None:
             raw_p = config[opt_path_field]
@@ -479,15 +488,12 @@ def _ring_bbox(ring: Sequence[tuple[float, float]]) -> tuple[float, float, float
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def _point_in_ring(lon: float, lat: float, ring: Sequence[tuple[float, float]]) -> bool:
-    """Ray-casting point-in-ring test (returns True if strictly inside or on edge)."""
+def _point_on_ring_boundary(lon: float, lat: float, ring: Sequence[tuple[float, float]]) -> bool:
     n = len(ring)
     if n < 3:
         return False
-    inside = False
     x1, y1 = ring[-1]
     for x2, y2 in ring:
-        # Exact vertex/segment check avoids boundary ambiguity.
         if (
             min(x1, x2) - 1e-12 <= lon <= max(x1, x2) + 1e-12
             and min(y1, y2) - 1e-12 <= lat <= max(y1, y2) + 1e-12
@@ -497,6 +503,20 @@ def _point_in_ring(lon: float, lat: float, ring: Sequence[tuple[float, float]]) 
             cross = (lon - x1) * dy - (lat - y1) * dx
             if abs(cross) <= 1e-12 * max(1.0, abs(dx) + abs(dy)):
                 return True
+        x1, y1 = x2, y2
+    return False
+
+
+def _point_in_ring(lon: float, lat: float, ring: Sequence[tuple[float, float]]) -> bool:
+    """Ray-casting point-in-ring test (returns True if strictly inside or on edge)."""
+    n = len(ring)
+    if n < 3:
+        return False
+    if _point_on_ring_boundary(lon, lat, ring):
+        return True
+    inside = False
+    x1, y1 = ring[-1]
+    for x2, y2 in ring:
         if (y1 > lat) != (y2 > lat):
             x_intersect = (x2 - x1) * (lat - y1) / (y2 - y1) + x1
             if lon < x_intersect:
@@ -506,11 +526,12 @@ def _point_in_ring(lon: float, lat: float, ring: Sequence[tuple[float, float]]) 
 
 
 def _point_in_polygon_rings(lon: float, lat: float, poly: PolygonRings) -> bool:
+    """Parity with Shapely Polygon.covers(): points on exterior or hole edges are covered."""
     exterior, holes = poly
     if not _point_in_ring(lon, lat, exterior):
         return False
     for hole in holes:
-        if _point_in_ring(lon, lat, hole):
+        if _point_in_ring(lon, lat, hole) and not _point_on_ring_boundary(lon, lat, hole):
             return False
     return True
 
@@ -776,6 +797,32 @@ def validate_subject_iso_code(raw: Any, *, pack_id: str | None = None) -> str:
     return normalized
 
 
+def validate_include_subjects_outside_bboxes(
+    raw: Any,
+    *,
+    own_subject_iso_code: str | None = None,
+    pack_id: str | None = None,
+) -> dict[str, BBox]:
+    ctx = f" for pack {pack_id!r}" if pack_id else ""
+    if not isinstance(raw, Mapping) or not raw:
+        raise Pre2014BorderError(
+            f"include_subject_iso_codes_outside_bboxes{ctx} must be a non-empty mapping of ISO -> bbox"
+        )
+    parsed: dict[str, BBox] = {}
+    for raw_iso, raw_bbox in raw.items():
+        iso = validate_subject_iso_code(raw_iso, pack_id=pack_id)
+        if own_subject_iso_code is not None and iso == own_subject_iso_code:
+            raise Pre2014BorderError(
+                f"include_subject_iso_codes_outside_bboxes{ctx} must not reference own subject {iso!r}"
+            )
+        if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) != 4:
+            raise Pre2014BorderError(
+                f"include_subject_iso_codes_outside_bboxes[{iso!r}]{ctx} must be a 4-element bbox"
+            )
+        parsed[iso] = BBox.from_values(*raw_bbox)
+    return parsed
+
+
 def _geojson_geometry_to_rings(geom: Mapping[str, Any]) -> list[PolygonRings]:
     gtype = geom.get("type")
     coords = geom.get("coordinates")
@@ -885,14 +932,25 @@ class SubjectBoundaryPartition:
                     return entry.iso_code
         return None
 
-    def clipper_for(self, subject_iso_code: str) -> "SubjectBoundaryClipper":
+    def clipper_for(
+        self,
+        subject_iso_code: str,
+        *,
+        include_subjects_outside_bboxes: Mapping[str, BBox] | None = None,
+        pack_bbox: BBox | None = None,
+    ) -> "SubjectBoundaryClipper":
         iso = validate_subject_iso_code(subject_iso_code)
         if iso not in self._entries:
             raise Pre2014BorderError(
                 f"Subject polygon {iso!r} not found in subject boundary partition "
                 f"(available: {sorted(self._entries)})"
             )
-        return SubjectBoundaryClipper(self, iso)
+        return SubjectBoundaryClipper(
+            self,
+            iso,
+            include_subjects_outside_bboxes=include_subjects_outside_bboxes,
+            pack_bbox=pack_bbox,
+        )
 
     @classmethod
     def from_geojson_dict(cls, raw: Mapping[str, Any]) -> "SubjectBoundaryPartition":
@@ -946,17 +1004,54 @@ class SubjectBoundaryPartition:
 class SubjectBoundaryClipper:
     """Subject-scoped H3 ownership gate backed by a `SubjectBoundaryPartition`."""
 
-    def __init__(self, partition: SubjectBoundaryPartition, subject_iso_code: str) -> None:
+    def __init__(
+        self,
+        partition: SubjectBoundaryPartition,
+        subject_iso_code: str,
+        *,
+        include_subjects_outside_bboxes: Mapping[str, BBox] | None = None,
+        pack_bbox: BBox | None = None,
+    ) -> None:
         iso = validate_subject_iso_code(subject_iso_code)
         if iso not in partition.subject_codes:
             raise Pre2014BorderError(
                 f"Subject polygon {iso!r} not found in subject boundary partition"
             )
+        extra: dict[str, BBox] = {}
+        if include_subjects_outside_bboxes:
+            for raw_other, other_bbox in include_subjects_outside_bboxes.items():
+                other_iso = validate_subject_iso_code(raw_other)
+                if other_iso == iso:
+                    raise Pre2014BorderError(
+                        f"include_subjects_outside_bboxes must not reference own subject {iso!r}"
+                    )
+                if other_iso not in partition.subject_codes:
+                    raise Pre2014BorderError(
+                        f"Absorbed subject polygon {other_iso!r} not found in subject boundary partition"
+                    )
+                extra[other_iso] = other_bbox
         self.partition = partition
         self.subject_iso_code = iso
+        self._include_subjects_outside_bboxes: dict[str, BBox] = extra
+        self._pack_bbox: BBox | None = pack_bbox
 
     def owns_lon_lat(self, lon: float, lat: float) -> bool:
-        return self.partition.owner_subject_for_lon_lat(lon, lat) == self.subject_iso_code
+        if self._pack_bbox is not None:
+            if not (
+                self._pack_bbox.min_lon < lon < self._pack_bbox.max_lon
+                and self._pack_bbox.min_lat < lat < self._pack_bbox.max_lat
+            ):
+                return False
+        owner = self.partition.owner_subject_for_lon_lat(lon, lat)
+        if owner == self.subject_iso_code:
+            return True
+        if owner is not None and owner in self._include_subjects_outside_bboxes:
+            excl = self._include_subjects_outside_bboxes[owner]
+            # Mirror graph_cells(strict_bbox=True): strictly inside `excl` belongs to `owner`'s city pack;
+            # on or outside `excl` (e.g. TiNAO/Zelenograd outside MKAD) is absorbed with zero overlap/gap.
+            if not (excl.min_lon < lon < excl.max_lon and excl.min_lat < lat < excl.max_lat):
+                return True
+        return False
 
     def filter_h3_indices(
         self,
@@ -1010,28 +1105,59 @@ def resolve_subject_boundary_clipper(
         return None
     pack_id = str(config.get("pack_id", ""))
     iso = validate_subject_iso_code(raw_iso, pack_id=pack_id)
+    pack_bbox = BBox.from_values(*config["bbox"]) if config.get("bbox") is not None else None
+    include_outside: dict[str, BBox] | None = None
+    if config.get("include_subject_iso_codes_outside_bboxes") is not None:
+        include_outside = validate_include_subjects_outside_bboxes(
+            config["include_subject_iso_codes_outside_bboxes"],
+            own_subject_iso_code=iso,
+            pack_id=pack_id,
+        )
 
     if subject_partition is not None:
-        return subject_partition.clipper_for(iso)
+        return subject_partition.clipper_for(
+            iso,
+            include_subjects_outside_bboxes=include_outside,
+            pack_bbox=pack_bbox,
+        )
 
     geojson_arg = subject_boundaries_geojson or config.get("subject_boundaries_geojson")
     if geojson_arg is not None:
         gpath = _resolve_relative_config_path(geojson_arg, config_base_dir)
-        return SubjectBoundaryPartition.from_geojson_file(gpath).clipper_for(iso)
+        return SubjectBoundaryPartition.from_geojson_file(gpath).clipper_for(
+            iso,
+            include_subjects_outside_bboxes=include_outside,
+            pack_bbox=pack_bbox,
+        )
 
     poly_dir_arg = subject_poly_dir or config.get("subject_poly_dir")
     if poly_dir_arg is not None:
         dpath = _resolve_relative_config_path(poly_dir_arg, config_base_dir)
-        return SubjectBoundaryPartition.from_poly_dir(dpath).clipper_for(iso)
+        return SubjectBoundaryPartition.from_poly_dir(dpath).clipper_for(
+            iso,
+            include_subjects_outside_bboxes=include_outside,
+            pack_bbox=pack_bbox,
+        )
 
     if config.get("subject_poly_file"):
+        if include_outside:
+            raise Pre2014BorderError(
+                f"Pack {pack_id!r} uses include_subject_iso_codes_outside_bboxes and requires a "
+                "multi-subject partition (osm_source_pbf, subject_poly_dir, or subject_boundaries_geojson)"
+            )
         spath = _resolve_relative_config_path(config["subject_poly_file"], config_base_dir)
         if not spath.is_file():
             raise Pre2014BorderError(
                 f"Configured subject_poly_file for {pack_id!r} does not exist: {config['subject_poly_file']!r}"
             )
+        warnings.warn(
+            f"Pack {pack_id!r} uses single-subject subject_poly_file ({spath.name}) without neighboring "
+            "subject polygons; cross-border edge tie-breaking requires a multi-subject PBF or subject_poly_dir.",
+            UserWarning,
+            stacklevel=2,
+        )
         polygons = parse_osmosis_poly(spath.read_text(encoding="utf-8"))
-        return SubjectBoundaryPartition({iso: polygons}).clipper_for(iso)
+        return SubjectBoundaryPartition({iso: polygons}).clipper_for(iso, pack_bbox=pack_bbox)
 
     if osm_source_pbf is not None:
         if admin4_extractor is None:
@@ -1040,7 +1166,11 @@ def resolve_subject_boundary_clipper(
                 "but no admin_level=4 extractor was supplied"
             )
         partition = admin4_extractor(osm_source_pbf)
-        return partition.clipper_for(iso)
+        return partition.clipper_for(
+            iso,
+            include_subjects_outside_bboxes=include_outside,
+            pack_bbox=pack_bbox,
+        )
 
     raise Pre2014BorderError(
         f"Pack {pack_id!r} defines subject_iso_code={iso!r}, but no subject boundary source "

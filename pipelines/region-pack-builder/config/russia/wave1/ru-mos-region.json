@@ -7,6 +7,14 @@
   "priority_rank": 2,
   "federal_district": "central-fed-district",
   "subject_iso_code": "RU-MOS",
+  "include_subject_iso_codes_outside_bboxes": {
+    "RU-MOW": [
+      37.32,
+      55.57,
+      37.88,
+      55.92
+    ]
+  },
   "description_ru": "Московская область полностью (включая Можайск, Волоколамск, Шаховскую, Талдом, Дубну, Шатуру, Серебряные Пруды и периметр ТиНАО)",
   "bbox": [
     35.0,

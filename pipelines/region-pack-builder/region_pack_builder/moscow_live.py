@@ -923,7 +923,12 @@ def build_graph(pbf, work):
 
 
 def extract_admin4_subject_polygons_from_pbf(pbf_path: Path) -> SubjectBoundaryPartition:
-    """Extract admin_level=4 ISO3166-2 federal subject polygons from an OSM PBF extract."""
+    """Extract all complete admin_level=4 ISO3166-2 subject polygons from an OSM PBF extract.
+
+    Incomplete neighbor relations clipped at an extract edge (e.g. outer RU-MOS in BBBike
+    Moscow.osm.pbf) are skipped cleanly; missing target subjects still fail closed in
+    `SubjectBoundaryPartition.clipper_for()`.
+    """
     from shapely import from_wkb
 
     wkb_factory = osmium.geom.WKBFactory()
@@ -941,7 +946,7 @@ def extract_admin4_subject_polygons_from_pbf(pbf_path: Path) -> SubjectBoundaryP
             iso = validate_subject_iso_code(raw_iso)
             wkb_hex = wkb_factory.create_multipolygon(obj)
             geom = from_wkb(bytes.fromhex(wkb_hex))
-        except (Pre2014BorderError, RuntimeError, ValueError):
+        except (Pre2014BorderError, RuntimeError, ValueError, Exception):
             continue
         if geom.is_empty:
             continue

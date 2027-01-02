@@ -5,6 +5,7 @@ import math
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ from region_pack_builder.pre2014_borders import (
     ForbiddenTerritoryIndex,
     Pre2014BorderError,
     SubjectBoundaryPartition,
+    _point_in_polygon_rings,
     config_requires_planetiler,
     resolve_subject_boundary_clipper,
     validate_pack_config,
@@ -527,19 +529,40 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
 
     @staticmethod
     def _build_synthetic_cfo_admin4_partition() -> SubjectBoundaryPartition:
-        # Synthetic admin_level=4 polygons modeling the real Kaluga/Moscow Oblast/Moscow boundary:
+        # Realistic admin_level=4 polygons modeling Kaluga, Moscow Oblast (with 3 holes), and Moscow
+        # (MKAD + TiNAO/Troitsk + Zelenograd enclave):
         # - RU-KLU covers Kaluga Oblast up to lat=55.25 (including Obninsk at 55.0944, 36.6122).
-        # - RU-MOS covers Moscow Oblast north of lat=55.25 on the west and east of lon=37.25 on the south,
-        #   with an inner hole for RU-MOW (Moscow MKAD [37.32, 55.57, 37.88, 55.92]).
-        # - RU-MOW covers Moscow MKAD strictly inside the RU-MOS hole.
-        # Exact shared edge between RU-KLU and RU-MOS runs along lat=55.25 (lon 35.0..37.25)
-        # and lon=37.25 (lat 54.25..55.25).
+        # - RU-MOW has 3 parts: MKAD [37.32, 55.57, 37.88, 55.92], TiNAO [36.80, 55.14, 37.65, 55.57]
+        #   (containing Troitsk 55.4847, 37.3074), and Zelenograd [37.12, 55.95, 37.28, 56.03]
+        #   (containing Zelenograd 55.9919, 37.2144).
+        # - RU-MOS covers Moscow Oblast with holes for MKAD, TiNAO (north of 55.25), and Zelenograd.
         klu_ring = [
             (33.25, 53.25),
             (37.25, 53.25),
             (37.25, 55.25),
             (33.25, 55.25),
             (33.25, 53.25),
+        ]
+        mow_mkad = [
+            (37.32, 55.57),
+            (37.88, 55.57),
+            (37.88, 55.92),
+            (37.32, 55.92),
+            (37.32, 55.57),
+        ]
+        mow_tinao = [
+            (37.10, 55.30),
+            (37.60, 55.30),
+            (37.60, 55.56),
+            (37.10, 55.56),
+            (37.10, 55.30),
+        ]
+        mow_zelenograd = [
+            (37.12, 55.95),
+            (37.28, 55.95),
+            (37.28, 56.03),
+            (37.12, 56.03),
+            (37.12, 55.95),
         ]
         mos_outer = [
             (35.00, 55.25),
@@ -550,18 +573,11 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
             (35.00, 57.00),
             (35.00, 55.25),
         ]
-        mow_ring = [
-            (37.32, 55.57),
-            (37.88, 55.57),
-            (37.88, 55.92),
-            (37.32, 55.92),
-            (37.32, 55.57),
-        ]
         return SubjectBoundaryPartition(
             {
                 "RU-KLU": [(klu_ring, [])],
-                "RU-MOS": [(mos_outer, [mow_ring])],
-                "RU-MOW": [(mow_ring, [])],
+                "RU-MOS": [(mos_outer, [mow_mkad, mow_tinao, mow_zelenograd])],
+                "RU-MOW": [(mow_mkad, []), (mow_tinao, []), (mow_zelenograd, [])],
             }
         )
 
@@ -588,7 +604,15 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
         mos_cfg = cfo["ru-mos-region"]
         mow_cfg = cfo["ru-mow-moscow"]
 
+        # SSOT lock: ru-mos-region absorbs RU-MOW outside exact ru-mow-moscow MKAD bbox (QA-R2-01).
+        self.assertEqual(
+            mos_cfg["include_subject_iso_codes_outside_bboxes"]["RU-MOW"],
+            mow_cfg["bbox"],
+        )
+
         obninsk = (55.0944, 36.6122)
+        troitsk_tinao = (55.4847, 37.3074)
+        zelenograd = (55.9919, 37.2144)
         # Confirm Obninsk lies inside BOTH rectangular envelopes (the exact PR #424 P1 scenario).
         for cfg in (klu_cfg, mos_cfg):
             b = BBox.from_values(*cfg["bbox"])
@@ -600,13 +624,15 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
         mow_clipper = resolve_subject_boundary_clipper(mow_cfg, subject_partition=partition)
         assert klu_clipper is not None and mos_clipper is not None and mow_clipper is not None
 
-        # Candidate H3 cells across Kaluga, Obninsk, exact shared edge, Moscow Oblast, and Moscow MKAD.
+        # Candidate H3 cells across Kaluga, Obninsk, exact shared edge, Moscow Oblast, TiNAO, Zelenograd, and MKAD.
         points: dict[str, tuple[float, float]] = {
             "kaluga": (54.5138, 36.2612),
             "obninsk": obninsk,
             "shared_edge_klu_mos": (55.2500, 36.5000),  # tie-break -> min("RU-KLU", "RU-MOS") == "RU-KLU"
             "naro_fominsk": (55.3872, 36.7333),
             "serpukhov": (54.9158, 37.4111),
+            "troitsk_tinao": troitsk_tinao,
+            "zelenograd": zelenograd,
             "kremlin_mow": (55.7517, 37.6177),
         }
         cell_by_name = {
@@ -691,11 +717,20 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
             self.assertNotIn(cell_by_name["obninsk"], mos_hexes)
             self.assertNotIn(cell_by_name["shared_edge_klu_mos"], mos_hexes)
 
-            # Moscow Oblast owns Naro-Fominsk and Serpukhov, excluding Moscow MKAD.
-            self.assertEqual(mos_hexes, {cell_by_name["naro_fominsk"], cell_by_name["serpukhov"]})
+            # Moscow Oblast owns Naro-Fominsk, Serpukhov, AND absorbs TiNAO (Troitsk) + Zelenograd outside MKAD.
+            self.assertEqual(
+                mos_hexes,
+                {
+                    cell_by_name["naro_fominsk"],
+                    cell_by_name["serpukhov"],
+                    cell_by_name["troitsk_tinao"],
+                    cell_by_name["zelenograd"],
+                },
+            )
             self.assertEqual(mow_hexes, {cell_by_name["kremlin_mow"]})
 
-            # Strict pairwise disjointness across all three packs.
+            # Union covers 100% of all 8 points (zero TiNAO/Zelenograd hole) with strict pairwise disjointness.
+            self.assertEqual(klu_hexes | mos_hexes | mow_hexes, set(cell_by_name.values()))
             self.assertFalse(klu_hexes & mos_hexes)
             self.assertFalse(klu_hexes & mow_hexes)
             self.assertFalse(mos_hexes & mow_hexes)
@@ -736,6 +771,119 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
         }
         self.assertIsNone(resolve_subject_boundary_clipper(legacy_cfg))
 
+        # Single-subject subject_poly_file emits a UserWarning about missing neighbor tie-breaking.
+        with tempfile.TemporaryDirectory(prefix="cfo-single-poly-") as tmp:
+            poly_path = Path(tmp) / "RU-KLU.poly"
+            poly_path.write_text(
+                "RU-KLU\n1\n  33.25 53.25\n  37.25 53.25\n  37.25 55.25\n  33.25 55.25\n  33.25 53.25\nEND\nEND\n",
+                encoding="utf-8",
+            )
+            single_cfg = {**klu_cfg, "subject_poly_file": str(poly_path)}
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                clip = resolve_subject_boundary_clipper(single_cfg)
+                self.assertIsNotNone(clip)
+                self.assertTrue(
+                    any("single-subject subject_poly_file" in str(w.message) for w in caught),
+                    "Expected UserWarning when using single-subject subject_poly_file",
+                )
+
+    def test_pure_python_and_shapely_hole_edge_parity(self) -> None:
+        """QA-R2-02 regression: pure-Python _point_in_polygon_rings matches Shapely Polygon.covers on hole edges."""
+        partition = self._build_synthetic_cfo_admin4_partition()
+        mos_poly = partition._entries["RU-MOS"].polygons[0]
+        hole_edge_pts = [
+            (37.32, 55.75),  # West MKAD hole edge
+            (37.88, 55.75),  # East MKAD hole edge
+            (37.50, 55.57),  # South MKAD hole edge
+            (37.32, 55.57),  # SW MKAD hole corner
+        ]
+        hole_interior_pt = (37.60, 55.75)
+
+        for lon, lat in hole_edge_pts:
+            self.assertTrue(
+                _point_in_polygon_rings(lon, lat, mos_poly),
+                f"Pure-Python must cover hole edge point ({lon}, {lat}) like Shapely Polygon.covers",
+            )
+            # Both RU-MOS and RU-MOW cover the MKAD hole edge -> tie-break min("RU-MOS", "RU-MOW") == "RU-MOS".
+            self.assertEqual(partition.owner_subject_for_lon_lat(lon, lat), "RU-MOS")
+
+        self.assertFalse(_point_in_polygon_rings(hole_interior_pt[0], hole_interior_pt[1], mos_poly))
+        self.assertEqual(partition.owner_subject_for_lon_lat(hole_interior_pt[0], hole_interior_pt[1]), "RU-MOW")
+
+        try:
+            from shapely.geometry import Point, Polygon
+        except ModuleNotFoundError:
+            return
+
+        ext, holes = mos_poly
+        shapely_mos = Polygon(ext, holes)
+        for lon, lat in (*hole_edge_pts, hole_interior_pt, (36.50, 56.00)):
+            self.assertEqual(
+                _point_in_polygon_rings(lon, lat, mos_poly),
+                bool(shapely_mos.covers(Point(lon, lat))),
+                f"Shapely vs pure-Python parity mismatch at ({lon}, {lat})",
+            )
+
+    def test_extract_admin4_pbf_tolerates_incomplete_neighbor_relation_live_deps(self) -> None:
+        """QA-R2-03 regression: incomplete neighbor relation (like clipped RU-MOS in BBBike Moscow) does not break target RU-MOW."""
+        try:
+            import osmium
+            from region_pack_builder.moscow_live import extract_admin4_subject_polygons_from_pbf
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Live OSM dependencies unavailable ({exc.name})")
+
+        cfo = _load_cfo_configs()
+        with tempfile.TemporaryDirectory(prefix="cfo-incomplete-pbf-") as tmp:
+            pbf_path = Path(tmp) / "moscow-clipped.osm.pbf"
+            nodes = [
+                (1, 37.32, 55.57),
+                (2, 37.88, 55.57),
+                (3, 37.88, 55.92),
+                (4, 37.32, 55.92),
+                # Open unclosed neighbor way simulating clipped RU-MOS at extract edge:
+                (10, 35.00, 54.25),
+                (11, 40.25, 54.25),
+                (12, 40.25, 57.00),
+            ]
+            with osmium.SimpleWriter(str(pbf_path)) as writer:
+                for nid, lon, lat in nodes:
+                    writer.add_node(osmium.osm.mutable.Node(id=nid, location=(lon, lat)))
+                writer.add_way(osmium.osm.mutable.Way(id=20, nodes=[1, 2, 3, 4, 1]))
+                writer.add_way(osmium.osm.mutable.Way(id=21, nodes=[10, 11, 12]))  # unclosed!
+                writer.add_relation(
+                    osmium.osm.mutable.Relation(
+                        id=200,
+                        members=[("w", 20, "outer")],
+                        tags={"type": "boundary", "boundary": "administrative", "admin_level": "4", "ISO3166-2": "RU-MOW"},
+                    )
+                )
+                writer.add_relation(
+                    osmium.osm.mutable.Relation(
+                        id=201,
+                        members=[("w", 21, "outer")],
+                        tags={"type": "boundary", "boundary": "administrative", "admin_level": "4", "ISO3166-2": "RU-MOS"},
+                    )
+                )
+
+            # Target RU-MOW succeeds cleanly even though neighbor RU-MOS is unclosed/clipped.
+            mow_clip = resolve_subject_boundary_clipper(
+                cfo["ru-mow-moscow"],
+                osm_source_pbf=pbf_path,
+                admin4_extractor=extract_admin4_subject_polygons_from_pbf,
+            )
+            assert mow_clip is not None
+            self.assertTrue(mow_clip.owns_lon_lat(37.6177, 55.7517))  # Kremlin
+            self.assertFalse(mow_clip.owns_lon_lat(37.3074, 55.4847))  # Troitsk outside MKAD bbox
+
+            # Target RU-MOS fails closed because its own polygon is missing/incomplete.
+            with self.assertRaises(Pre2014BorderError):
+                resolve_subject_boundary_clipper(
+                    cfo["ru-mos-region"],
+                    osm_source_pbf=pbf_path,
+                    admin4_extractor=extract_admin4_subject_polygons_from_pbf,
+                )
+
     def test_extract_admin4_subject_polygons_from_osm_pbf_live_deps(self) -> None:
         try:
             import h3
@@ -747,21 +895,35 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
         cfo = _load_cfo_configs()
         with tempfile.TemporaryDirectory(prefix="cfo-admin4-pbf-") as tmp:
             pbf_path = Path(tmp) / "cfo-admin4.osm.pbf"
-            # Build minimal real OSM PBF with two adjacent admin_level=4 multipolygon relations:
-            # RU-KLU (south of lat=55.25, containing Obninsk) and RU-MOS (north of lat=55.25).
+            # Build minimal real OSM PBF with three admin_level=4 multipolygon relations:
+            # RU-KLU (south of lat=55.25, containing Obninsk), RU-MOS (north of lat=55.25 with hole),
+            # and RU-MOW (MKAD + TiNAO, so ru-mos-region absorbs Troitsk outside MKAD).
             nodes = [
                 (1, 33.25, 53.25),
                 (2, 37.25, 53.25),
                 (3, 37.25, 55.25),
                 (4, 33.25, 55.25),
-                (5, 37.25, 57.00),
+                (5, 38.50, 57.00),
                 (6, 33.25, 57.00),
+                (7, 38.50, 55.25),
+                # RU-MOW MKAD ring
+                (20, 37.32, 55.57),
+                (21, 37.88, 55.57),
+                (22, 37.88, 55.92),
+                (23, 37.32, 55.92),
+                # RU-MOW TiNAO ring (Troitsk 55.4847, 37.3074)
+                (30, 37.10, 55.30),
+                (31, 37.60, 55.30),
+                (32, 37.60, 55.56),
+                (33, 37.10, 55.56),
             ]
             with osmium.SimpleWriter(str(pbf_path)) as writer:
                 for nid, lon, lat in nodes:
                     writer.add_node(osmium.osm.mutable.Node(id=nid, location=(lon, lat)))
                 writer.add_way(osmium.osm.mutable.Way(id=10, nodes=[1, 2, 3, 4, 1]))
-                writer.add_way(osmium.osm.mutable.Way(id=11, nodes=[4, 3, 5, 6, 4]))
+                writer.add_way(osmium.osm.mutable.Way(id=11, nodes=[4, 3, 7, 5, 6, 4]))
+                writer.add_way(osmium.osm.mutable.Way(id=12, nodes=[20, 21, 22, 23, 20]))
+                writer.add_way(osmium.osm.mutable.Way(id=13, nodes=[30, 31, 32, 33, 30]))
                 writer.add_relation(
                     osmium.osm.mutable.Relation(
                         id=100,
@@ -772,8 +934,15 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
                 writer.add_relation(
                     osmium.osm.mutable.Relation(
                         id=101,
-                        members=[("w", 11, "outer")],
+                        members=[("w", 11, "outer"), ("w", 12, "inner"), ("w", 13, "inner")],
                         tags={"type": "boundary", "boundary": "administrative", "admin_level": "4", "ISO3166-2": "RU-MOS"},
+                    )
+                )
+                writer.add_relation(
+                    osmium.osm.mutable.Relation(
+                        id=102,
+                        members=[("w", 12, "outer"), ("w", 13, "outer")],
+                        tags={"type": "boundary", "boundary": "administrative", "admin_level": "4", "ISO3166-2": "RU-MOW"},
                     )
                 )
 
@@ -787,12 +956,21 @@ class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
                 osm_source_pbf=pbf_path,
                 admin4_extractor=extract_admin4_subject_polygons_from_pbf,
             )
-            assert klu_clip is not None and mos_clip is not None
+            mow_clip = resolve_subject_boundary_clipper(
+                cfo["ru-mow-moscow"],
+                osm_source_pbf=pbf_path,
+                admin4_extractor=extract_admin4_subject_polygons_from_pbf,
+            )
+            assert klu_clip is not None and mos_clip is not None and mow_clip is not None
 
             obninsk_cell = int(h3.latlng_to_cell(55.0944, 36.6122, 10), 16)
             naro_cell = int(h3.latlng_to_cell(55.3872, 36.7333, 10), 16)
-            self.assertEqual(klu_clip.filter_h3_indices([obninsk_cell, naro_cell]), [obninsk_cell])
-            self.assertEqual(mos_clip.filter_h3_indices([obninsk_cell, naro_cell]), [naro_cell])
+            troitsk_cell = int(h3.latlng_to_cell(55.4847, 37.3074, 10), 16)
+            kremlin_cell = int(h3.latlng_to_cell(55.7517, 37.6177, 10), 16)
+            all_cells = [obninsk_cell, naro_cell, troitsk_cell, kremlin_cell]
+            self.assertEqual(klu_clip.filter_h3_indices(all_cells), [obninsk_cell])
+            self.assertEqual(mos_clip.filter_h3_indices(all_cells), [naro_cell, troitsk_cell])
+            self.assertEqual(mow_clip.filter_h3_indices(all_cells), [kremlin_cell])
 
 
 if __name__ == "__main__":
