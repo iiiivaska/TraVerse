@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import struct
 import sys
 import tarfile
 import tempfile
@@ -15,6 +16,15 @@ if _PIPELINE_ROOT not in sys.path:
 
 from region_pack_builder.epoch import BBox
 from region_pack_builder.routing_tar import (
+    VALHALLA_COUNTS_WORD_OFFSET,
+    VALHALLA_DIRECTED_EDGE_SIZE,
+    VALHALLA_HEADER_SIZE,
+    VALHALLA_INVALID_GRAPH_ID,
+    VALHALLA_NODE_INFO_SIZE,
+    VALHALLA_NODE_TRANSITION_SIZE,
+    VALHALLA_TILE_SIZE_OFFSET,
+    VALHALLA_TRANSITION_WORD_OFFSET,
+    VALHALLA_VERSION_OFFSET,
     CanonicalTile,
     RoutingTarError,
     build_routing_tar,
@@ -24,6 +34,53 @@ from region_pack_builder.routing_tar import (
     tile_for_lat_lon,
     validate_routing_tar,
 )
+
+
+def _pack_graph_id(ct: CanonicalTile, node_index: int = 0) -> int:
+    return ct.packed_graph_id | ((node_index & 0x1FFFFF) << 25)
+
+
+def _make_valhalla_graph_tile(
+    ct: CanonicalTile,
+    *,
+    transitions: list[tuple[CanonicalTile, int, bool]] | None = None,
+    nodecount: int | None = None,
+    directededgecount: int = 0,
+    version: bytes = b"3.9.3",
+    header_graph_id: int | None = None,
+    tile_size_override: int | None = None,
+    raw_transitions: list[int] | None = None,
+) -> bytes:
+    tr_words: list[int] = []
+    if transitions:
+        for target_ct, target_node_id, up in transitions:
+            endnode = _pack_graph_id(target_ct, target_node_id)
+            tr_words.append(endnode | ((1 if up else 0) << 46))
+    if raw_transitions:
+        tr_words.extend(raw_transitions)
+
+    tc = len(tr_words)
+    nc = max(1, tc) if nodecount is None else nodecount
+    body_size = (
+        nc * VALHALLA_NODE_INFO_SIZE
+        + tc * VALHALLA_NODE_TRANSITION_SIZE
+        + directededgecount * VALHALLA_DIRECTED_EDGE_SIZE
+    )
+    total_size = VALHALLA_HEADER_SIZE + body_size
+    buf = bytearray(total_size)
+
+    gid = ct.packed_graph_id if header_graph_id is None else header_graph_id
+    struct.pack_into("<Q", buf, 0, gid)
+    buf[VALHALLA_VERSION_OFFSET : VALHALLA_VERSION_OFFSET + len(version)] = version
+    counts_word = (nc & 0x1FFFFF) | ((directededgecount & 0x1FFFFF) << 21)
+    struct.pack_into("<Q", buf, VALHALLA_COUNTS_WORD_OFFSET, counts_word)
+    struct.pack_into("<I", buf, VALHALLA_TRANSITION_WORD_OFFSET, tc & 0x3FFFFF)
+    struct.pack_into("<I", buf, VALHALLA_TILE_SIZE_OFFSET, total_size if tile_size_override is None else tile_size_override)
+
+    tr_offset = VALHALLA_HEADER_SIZE + nc * VALHALLA_NODE_INFO_SIZE
+    for idx, word in enumerate(tr_words):
+        struct.pack_into("<Q", buf, tr_offset + idx * VALHALLA_NODE_TRANSITION_SIZE, word)
+    return bytes(buf)
 
 
 def _create_tile_tree(root: Path, tiles: dict[CanonicalTile, bytes], *, mtime: int | None = None) -> None:
@@ -357,6 +414,183 @@ class TestRoutingTarBuilderAndValidator(unittest.TestCase):
             # When ALL requested tiles are empty/absent, select_tiles_for_bbox still fails cleanly
             with self.assertRaises(RoutingTarError):
                 select_tiles_for_bbox(src, bbox, owned_l2_tile_ids=[l2_empty.tile_id], skip_empty_tiles=True)
+
+
+class TestValhallaGraphTileUpTransitionIntegrity(unittest.TestCase):
+    def test_yaroslavl_sparse_l0_passes_when_no_up_transition_targets_missing_l0(self) -> None:
+        yar_bbox = BBox.from_values(38.0, 56.75, 40.25, 58.5)
+        l2_sliver = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        l2_north = CanonicalTile.from_rel_path("2/000/854/800.gph")
+        l2_outside = CanonicalTile.from_rel_path("2/000/853/361.gph")
+        l1_ne = l2_sliver.ancestor(1)
+        self.assertEqual(l1_ne.rel_path, "1/053/500.gph")
+        self.assertEqual(l2_sliver.ancestor(0).rel_path, "0/003/385.gph")
+
+        tiles = {
+            l2_sliver: _make_valhalla_graph_tile(
+                l2_sliver,
+                transitions=[(l1_ne, 0, True), (l1_ne, 1, True)],
+                directededgecount=2,
+            ),
+            l2_north: _make_valhalla_graph_tile(
+                l2_north,
+                transitions=[(l1_ne, 2, True)],
+                directededgecount=1,
+            ),
+            # L1 has only downward (up=0) transitions, including to an out-of-bbox L2, and zero up=1 to absent L0.
+            l1_ne: _make_valhalla_graph_tile(
+                l1_ne,
+                transitions=[(l2_sliver, 0, False), (l2_north, 0, False), (l2_outside, 0, False)],
+                directededgecount=2,
+            ),
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "tiles"
+            _create_tile_tree(src, tiles)
+            tar_path = Path(tmp) / "yar_routing.tar"
+
+            selected = select_tiles_for_bbox(
+                src,
+                yar_bbox,
+                owned_l2_tile_ids=[l2_sliver.tile_id, l2_north.tile_id],
+                require_covering_ancestors=True,
+            )
+            self.assertEqual(selected, sorted(tiles.keys()))
+
+            built = build_routing_tar(src, tar_path, tiles=selected, require_covering_ancestors=True)
+            self.assertEqual(built.tiles_by_level, {"0": 0, "1": 1, "2": 2})
+
+            validated_strict = validate_routing_tar(tar_path, require_covering_ancestors=True)
+            self.assertEqual(validated_strict.tar_sha256, built.tar_sha256)
+            validated_default = validate_routing_tar(tar_path, require_covering_ancestors=False)
+            self.assertEqual(validated_default.tar_sha256, built.tar_sha256)
+
+    def test_missing_up_transition_target_l0_or_l1_raises_routing_tar_error(self) -> None:
+        yar_bbox = BBox.from_values(38.0, 56.75, 40.25, 58.5)
+        l2_sliver = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        l1_ne = l2_sliver.ancestor(1)
+        l0_missing = l2_sliver.ancestor(0)
+
+        def _write_raw_tar(path: Path, members: dict[CanonicalTile, bytes]) -> None:
+            with open(path, "wb") as f:
+                for ct in sorted(members):
+                    data = members[ct]
+                    pad = (512 - (len(data) % 512)) % 512
+                    f.write(build_ustar_header(ct.rel_path, len(data)))
+                    f.write(data)
+                    if pad:
+                        f.write(b"\x00" * pad)
+                f.write(b"\x00" * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Case 1: L1 has up=1 pointing to missing L0 0/003/385.gph
+            tiles_missing_l0 = {
+                l2_sliver: _make_valhalla_graph_tile(l2_sliver, transitions=[(l1_ne, 0, True)]),
+                l1_ne: _make_valhalla_graph_tile(l1_ne, transitions=[(l0_missing, 0, True)]),
+            }
+            src_l0 = Path(tmp) / "missing_l0"
+            _create_tile_tree(src_l0, tiles_missing_l0)
+            tar_l0 = Path(tmp) / "missing_l0.tar"
+            _write_raw_tar(tar_l0, tiles_missing_l0)
+
+            for strict in (False, True):
+                with self.assertRaises(RoutingTarError) as ctx_sel:
+                    select_tiles_for_bbox(
+                        src_l0,
+                        yar_bbox,
+                        owned_l2_tile_ids=[l2_sliver.tile_id],
+                        require_covering_ancestors=strict,
+                    )
+                self.assertIn("0/003/385.gph", str(ctx_sel.exception))
+                self.assertIn("1/053/500.gph", str(ctx_sel.exception))
+
+                with self.assertRaises(RoutingTarError) as ctx_build:
+                    build_routing_tar(src_l0, Path(tmp) / f"out_l0_{strict}.tar", require_covering_ancestors=strict)
+                self.assertIn("0/003/385.gph", str(ctx_build.exception))
+
+                with self.assertRaises(RoutingTarError) as ctx_val:
+                    validate_routing_tar(tar_l0, require_covering_ancestors=strict)
+                self.assertIn("0/003/385.gph", str(ctx_val.exception))
+
+            # Case 2: L2 has up=1 pointing to missing L1 1/053/500.gph
+            tiles_missing_l1 = {
+                l2_sliver: _make_valhalla_graph_tile(l2_sliver, transitions=[(l1_ne, 0, True)]),
+            }
+            src_l1 = Path(tmp) / "missing_l1"
+            _create_tile_tree(src_l1, tiles_missing_l1)
+            tar_l1 = Path(tmp) / "missing_l1.tar"
+            _write_raw_tar(tar_l1, tiles_missing_l1)
+
+            for strict in (False, True):
+                with self.assertRaises(RoutingTarError) as ctx_build_l1:
+                    build_routing_tar(src_l1, Path(tmp) / f"out_l1_{strict}.tar", require_covering_ancestors=strict)
+                self.assertIn("1/053/500.gph", str(ctx_build_l1.exception))
+                self.assertIn("2/000/853/360.gph", str(ctx_build_l1.exception))
+
+                with self.assertRaises(RoutingTarError) as ctx_val_l1:
+                    validate_routing_tar(tar_l1, require_covering_ancestors=strict)
+                self.assertIn("1/053/500.gph", str(ctx_val_l1.exception))
+
+    def test_corrupted_or_truncated_valhalla_graph_tile_rejected(self) -> None:
+        l2 = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        l1 = l2.ancestor(1)
+        valid_l1 = _make_valhalla_graph_tile(l1)
+        valid_l2 = _make_valhalla_graph_tile(l2, transitions=[(l1, 0, True)], directededgecount=1)
+
+        def _assert_rejected(tiles: dict[CanonicalTile, bytes], expected_substr: str) -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "src"
+                _create_tile_tree(src, tiles)
+                with self.assertRaises(RoutingTarError) as ctx_build:
+                    build_routing_tar(src, Path(tmp) / "out.tar", require_covering_ancestors=True)
+                self.assertIn(expected_substr, str(ctx_build.exception))
+
+                raw_tar = Path(tmp) / "raw.tar"
+                with open(raw_tar, "wb") as f:
+                    for ct in sorted(tiles):
+                        data = tiles[ct]
+                        pad = (512 - (len(data) % 512)) % 512
+                        f.write(build_ustar_header(ct.rel_path, len(data)))
+                        f.write(data)
+                        if pad:
+                            f.write(b"\x00" * pad)
+                    f.write(b"\x00" * 1024)
+                with self.assertRaises(RoutingTarError) as ctx_val:
+                    validate_routing_tar(raw_tar, require_covering_ancestors=True)
+                self.assertIn(expected_substr, str(ctx_val.exception))
+
+        # 1. Truncated below 272-byte header
+        _assert_rejected({l2: valid_l2[:120], l1: valid_l1}, "Truncated Valhalla GraphTile")
+
+        # 2. Truncated body (tile_size_ != payload length)
+        _assert_rejected({l2: valid_l2[:-8], l1: valid_l1}, "tile_size_")
+
+        # 3. transitioncount overflows tile_size_
+        bad_tc = bytearray(valid_l2)
+        struct.pack_into("<I", bad_tc, VALHALLA_TRANSITION_WORD_OFFSET, 9999)
+        _assert_rejected({l2: bytes(bad_tc), l1: valid_l1}, "transitions table")
+
+        # 4. nodecount overflows tile_size_
+        bad_nc = bytearray(valid_l2)
+        struct.pack_into("<Q", bad_nc, VALHALLA_COUNTS_WORD_OFFSET, 9999)
+        _assert_rejected({l2: bytes(bad_nc), l1: valid_l1}, "nodes table")
+
+        # 5. directededgecount overflows tile_size_
+        bad_dec = bytearray(valid_l2)
+        struct.pack_into("<Q", bad_dec, VALHALLA_COUNTS_WORD_OFFSET, 1 | (9999 << 21))
+        _assert_rejected({l2: bytes(bad_dec), l1: valid_l1}, "directededges table")
+
+        # 6. Mismatched header graphid_
+        bad_gid = _make_valhalla_graph_tile(l2, header_graph_id=l1.packed_graph_id)
+        _assert_rejected({l2: bad_gid, l1: valid_l1}, "header graphid")
+
+        # 7. Invalid GraphId in up=1 NodeTransition
+        bad_tr = _make_valhalla_graph_tile(l2, raw_transitions=[VALHALLA_INVALID_GRAPH_ID | (1 << 46)])
+        _assert_rejected({l2: bad_tr, l1: valid_l1}, "invalid GraphId")
+
+        # 8. Corrupted non-Valhalla garbage tile mixed into a Valhalla archive
+        _assert_rejected({l2: valid_l2, l1: b"CORRUPTED"}, "Truncated Valhalla GraphTile")
 
 
 if __name__ == "__main__":
