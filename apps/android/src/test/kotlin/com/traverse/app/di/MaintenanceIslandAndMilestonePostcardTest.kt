@@ -6,7 +6,6 @@ import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -471,6 +470,7 @@ class MaintenanceIslandAndMilestonePostcardTest {
             Unit
         } as ComposeCanvas
 
+        val previewTheme = TvTheme.AtlasLight
         CanvasDrawScope().draw(
             density = Density(1f),
             layoutDirection = LayoutDirection.Ltr,
@@ -479,10 +479,10 @@ class MaintenanceIslandAndMilestonePostcardTest {
         ) {
             drawMilestonePreviewCanvas(
                 spec = spec,
-                gridColor = Color.Gray,
-                corridorColor = Color.Blue,
-                amberColor = Color.Yellow,
-                haloColor = Color.White,
+                gridColor = previewTheme.colors.borderSeparator,
+                corridorColor = previewTheme.mapFog.plannedRoute,
+                amberColor = previewTheme.colors.accentSecondary,
+                haloColor = previewTheme.colors.inkInverse,
             )
         }
         assertEquals(12, composeLines, "Protected Compose preview must render the 6x8 topo grid")
