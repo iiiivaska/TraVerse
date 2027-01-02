@@ -218,16 +218,6 @@ public struct MilestoneHexDot: Equatable, Sendable {
     }
 }
 
-public struct MilestoneNormalizedPoint: Equatable, Sendable {
-    public let x: Double
-    public let y: Double
-
-    public init(x: Double, y: Double) {
-        self.x = x
-        self.y = y
-    }
-}
-
 public struct MilestonePostcardSpec: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public let regionName: String
     public let headlineText: String
@@ -241,7 +231,6 @@ public struct MilestonePostcardSpec: Equatable, Sendable, CustomStringConvertibl
     public let showPrivacyZoneChip: Bool
     public let attributionText: String
     public let dots: [MilestoneHexDot]
-    public let privacyZoneMarkers: [MilestoneNormalizedPoint]
     public let maskedOutHexCount: Int
 
     public var privacyStatusLabelRu: String {
@@ -270,7 +259,6 @@ public struct MilestonePostcardSpec: Equatable, Sendable, CustomStringConvertibl
         showPrivacyZoneChip: Bool,
         attributionText: String = "© OpenStreetMap contributors",
         dots: [MilestoneHexDot] = [],
-        privacyZoneMarkers: [MilestoneNormalizedPoint] = [],
         maskedOutHexCount: Int = 0
     ) {
         self.regionName = regionName
@@ -285,7 +273,6 @@ public struct MilestonePostcardSpec: Equatable, Sendable, CustomStringConvertibl
         self.showPrivacyZoneChip = showPrivacyZoneChip
         self.attributionText = attributionText
         self.dots = dots
-        self.privacyZoneMarkers = privacyZoneMarkers
         self.maskedOutHexCount = max(0, maskedOutHexCount)
     }
 }
@@ -568,7 +555,6 @@ public enum TerritoryMilestoneEvaluator {
         }
 
         var dots: [MilestoneHexDot] = []
-        var zoneMarkers: [MilestoneNormalizedPoint] = []
         if !capped.isEmpty {
             let minLat = capped.map(\.1.latDeg).min() ?? 0
             let maxLat = capped.map(\.1.latDeg).max() ?? 0
@@ -602,13 +588,6 @@ public enum TerritoryMilestoneEvaluator {
                     isLargestIsland: isIsland,
                     isFrontier: isFrontier
                 )
-            }
-
-            zoneMarkers = activeZones.compactMap { zone in
-                let nx = offsetX + (zone.effectiveCenterLonDeg - minLon) * lonScale * scale
-                let ny = offsetY + (maxLat - zone.effectiveCenterLatDeg) * scale
-                guard (0.0...1.0).contains(nx), (0.0...1.0).contains(ny) else { return nil }
-                return MilestoneNormalizedPoint(x: nx, y: ny)
             }
         }
 
@@ -657,7 +636,6 @@ public enum TerritoryMilestoneEvaluator {
             showPrivacyZoneChip: hasPrivacyZone,
             attributionText: osmAttributionText,
             dots: dots,
-            privacyZoneMarkers: zoneMarkers,
             maskedOutHexCount: maskedOutCount
         )
     }

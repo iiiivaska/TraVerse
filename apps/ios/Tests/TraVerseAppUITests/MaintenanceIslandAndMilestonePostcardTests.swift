@@ -1,5 +1,8 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import SQLite3
+import SwiftUI
 import TraVerseAppCore
 import TraVerseAppUI
 import TraVerseDesignSystem
@@ -353,7 +356,6 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
                 MilestoneHexDot(normalizedX: 0.45, normalizedY: 0.45, isLargestIsland: true, isFrontier: false),
                 MilestoneHexDot(normalizedX: 0.55, normalizedY: 0.50, isLargestIsland: true, isFrontier: true),
             ],
-            privacyZoneMarkers: [MilestoneNormalizedPoint(x: 0.28, y: 0.70)],
             maskedOutHexCount: 2
         )
 
@@ -389,6 +391,232 @@ final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
         XCTAssertTrue(secondURL.lastPathComponent.hasPrefix("traverse-milestone-9x16-"))
         XCTAssertTrue(secondURL.lastPathComponent.hasSuffix(".png"))
         _ = dash
+    }
+
+    @MainActor
+    func testMilestonePostcardPreviewAndPngOmitPrivacyZoneMarkerWhenCenterInsideFrame() throws {
+        let hexInsideRadius: UInt64 = 0x8a1f1d481707fff
+        let hexInsideBuffer: UInt64 = 0x8a1f1d481717fff
+        let hexNorth: UInt64 = 0x8a1f1d481727fff
+        let hexSouth: UInt64 = 0x8a1f1d481737fff
+        let hexWest: UInt64 = 0x8a1f1d481747fff
+        let hexEast: UInt64 = 0x8a1f1d481757fff
+
+        // Active HOME Privacy Zone with jittered effectiveCenter = (55.7505, 37.6105), radius 500m (+100m buffer = 600m).
+        let homeZone = PersistedPrivacyZone(
+            id: "0193a5b0-0000-7000-8000-000000000107",
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: 55.7500,
+            centerLonDeg: 37.6100,
+            radiusMeters: 500.0,
+            jitterLatDeg: 0.0005,
+            jitterLonDeg: 0.0005,
+            createdAtMs: 1_000,
+            active: true
+        )
+
+        // Four allowed hexes surround effectiveCenter on N/S/W/E (~2 km away) so the zone center lies strictly inside the frame bbox.
+        let coords: [UInt64: RedactedGeoPoint] = [
+            hexInsideRadius: RedactedGeoPoint(latDeg: 55.7505, lonDeg: 37.6105), // 0 m from effectiveCenter (masked)
+            hexInsideBuffer: RedactedGeoPoint(latDeg: 55.7554, lonDeg: 37.6105), // ~545 m from effectiveCenter (masked by +100m buffer)
+            hexNorth: RedactedGeoPoint(latDeg: 55.7685, lonDeg: 37.6105),        // ~2.0 km N (allowed)
+            hexSouth: RedactedGeoPoint(latDeg: 55.7325, lonDeg: 37.6105),        // ~2.0 km S (allowed)
+            hexWest: RedactedGeoPoint(latDeg: 55.7505, lonDeg: 37.5785),         // ~2.0 km W (allowed)
+            hexEast: RedactedGeoPoint(latDeg: 55.7505, lonDeg: 37.6425),         // ~2.0 km E (allowed)
+        ]
+        let allowedCoords = [hexNorth, hexSouth, hexWest, hexEast].compactMap { coords[$0] }
+        XCTAssertTrue(
+            homeZone.effectiveCenterLatDeg > (allowedCoords.map(\.latDeg).min() ?? .greatestFiniteMagnitude) &&
+                homeZone.effectiveCenterLatDeg < (allowedCoords.map(\.latDeg).max() ?? -.greatestFiniteMagnitude) &&
+                homeZone.effectiveCenterLonDeg > (allowedCoords.map(\.lonDeg).min() ?? .greatestFiniteMagnitude) &&
+                homeZone.effectiveCenterLonDeg < (allowedCoords.map(\.lonDeg).max() ?? -.greatestFiniteMagnitude),
+            "Fixture invariant: active privacy zone effectiveCenter must lie strictly inside the allowed hexes bbox"
+        )
+
+        let adjacency: [UInt64: [UInt64]] = [
+            hexInsideRadius: [hexInsideRadius],
+            hexInsideBuffer: [hexInsideBuffer],
+            hexNorth: [hexNorth, hexEast],
+            hexEast: [hexEast, hexNorth],
+            hexSouth: [hexSouth],
+            hexWest: [hexWest],
+        ]
+        let neighborsOf: (UInt64) -> [UInt64] = { adjacency[$0] ?? [] }
+        let unlockedHexes = Set(coords.keys)
+
+        let dashboard = TerritoryMilestoneEvaluator.evaluateDashboard(
+            shareableHexIds: unlockedHexes,
+            regionName: "Москва",
+            activePackTotalRideableHexCount: 24,
+            exploredPackCount: 1,
+            completedQuestsCount: 1,
+            neighborsOf: neighborsOf
+        )
+
+        let spec = TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
+            dashboard: dashboard,
+            shareableHexIds: unlockedHexes,
+            activePrivacyZones: [homeZone],
+            hexCenterResolver: { coords[$0] },
+            neighborsOf: neighborsOf
+        )
+
+        // 1) Projection & filtering: both protected hexes excluded, all 4 surrounding allowed hexes kept,
+        //    and no projected dot lands near the projected zone center (0.50, 0.45).
+        XCTAssertTrue(spec.showPrivacyZoneChip)
+        XCTAssertEqual(spec.headerBadgeText, "ДОМ СКРЫТ")
+        XCTAssertEqual(spec.maskedOutHexCount, 2)
+        XCTAssertEqual(spec.dots.count, 4)
+        for dot in spec.dots {
+            let distFromCenter = hypot(dot.normalizedX - 0.50, dot.normalizedY - 0.45)
+            XCTAssertGreaterThan(
+                distFromCenter,
+                0.15,
+                "All surviving allowed hexes must remain outside the central masked zone area"
+            )
+        }
+
+        // 2) Model contract: MilestonePostcardSpec must not carry privacyZoneMarkers coordinates.
+        let leakedMarkerField = Mirror(reflecting: spec).children.first { $0.label == "privacyZoneMarkers" }
+        XCTAssertNil(
+            leakedMarkerField,
+            "MilestonePostcardSpec must not expose privacyZoneMarkers coordinates"
+        )
+
+        // 3) Real rendered 1080x1920 PNG pixel verification (shared MilestoneHexConstellationCanvas used by both
+        //    SwiftUI preview and PNG export): central map area around projected zone center (0.50, 0.45) must have
+        //    0 marker pixels compared to an identical constellation without showPrivacyZoneChip, while all 4 allowed
+        //    hexes visibly render.
+        let controlSpec = MilestonePostcardSpec(
+            regionName: spec.regionName,
+            headlineText: spec.headlineText,
+            islandStatText: spec.islandStatText,
+            unlockedHexesText: spec.unlockedHexesText,
+            achievementBadgeText: spec.achievementBadgeText,
+            headerBadgeText: spec.headerBadgeText,
+            privacyBadgeText: spec.privacyBadgeText,
+            privacySummaryText: spec.privacySummaryText,
+            privacyRadiusMeters: spec.privacyRadiusMeters,
+            showPrivacyZoneChip: false,
+            attributionText: spec.attributionText,
+            dots: spec.dots,
+            maskedOutHexCount: spec.maskedOutHexCount
+        )
+        let emptyDotsSpec = MilestonePostcardSpec(
+            regionName: spec.regionName,
+            headlineText: spec.headlineText,
+            islandStatText: spec.islandStatText,
+            unlockedHexesText: spec.unlockedHexesText,
+            achievementBadgeText: spec.achievementBadgeText,
+            headerBadgeText: spec.headerBadgeText,
+            privacyBadgeText: spec.privacyBadgeText,
+            privacySummaryText: spec.privacySummaryText,
+            privacyRadiusMeters: spec.privacyRadiusMeters,
+            showPrivacyZoneChip: false,
+            attributionText: spec.attributionText,
+            dots: [],
+            maskedOutHexCount: spec.maskedOutHexCount
+        )
+
+        for mode in [TvThemeMode.atlasLight, TvThemeMode.atlasDark] {
+            let theme = TvTheme.resolve(mode)
+            let zoneURL = try XCTUnwrap(DataMilestoneShareCardView.renderMilestonePostcardPng(spec: spec, theme: theme))
+            let controlURL = try XCTUnwrap(DataMilestoneShareCardView.renderMilestonePostcardPng(spec: controlSpec, theme: theme))
+            let emptyURL = try XCTUnwrap(DataMilestoneShareCardView.renderMilestonePostcardPng(spec: emptyDotsSpec, theme: theme))
+            defer {
+                TraVerseShareTempStorage.cleanupExportedFile(at: zoneURL)
+                TraVerseShareTempStorage.cleanupExportedFile(at: controlURL)
+                TraVerseShareTempStorage.cleanupExportedFile(at: emptyURL)
+            }
+
+            let zonePixels = try decodeRgba8(pngURL: zoneURL)
+            let controlPixels = try decodeRgba8(pngURL: controlURL)
+            let emptyPixels = try decodeRgba8(pngURL: emptyURL)
+            XCTAssertEqual(zonePixels.width, 1080)
+            XCTAssertEqual(zonePixels.height, 1920)
+            XCTAssertEqual(controlPixels.width, 1080)
+            XCTAssertEqual(controlPixels.height, 1920)
+
+            // Central region around projected zone center (nx=0.50, ny=0.45 in ~1350px map canvas -> ~(540, 635))
+            let centerDiffPixels = countDiffPixels(
+                lhs: zonePixels,
+                rhs: controlPixels,
+                xRange: 360..<720,
+                yRange: 440..<840
+            )
+            XCTAssertEqual(
+                centerDiffPixels,
+                0,
+                "Privacy zone marker leaked \(centerDiffPixels) pixels into central map area of \(mode) 1080x1920 PNG"
+            )
+
+            // Confirm all 4 surrounding allowed hexes visibly rendered on the map canvas
+            let renderedHexPixels = countDiffPixels(
+                lhs: zonePixels,
+                rhs: emptyPixels,
+                xRange: 64..<1016,
+                yRange: 100..<1150
+            )
+            XCTAssertGreaterThan(
+                renderedHexPixels,
+                1_000,
+                "Allowed surrounding hexes must remain visibly rendered in \(mode) 1080x1920 PNG"
+            )
+        }
+    }
+
+    private struct DecodedRgbaImage {
+        let width: Int
+        let height: Int
+        let bytes: [UInt8]
+    }
+
+    private func decodeRgba8(pngURL: URL) throws -> DecodedRgbaImage {
+        let data = try Data(contentsOf: pngURL)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let cgImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let width = cgImage.width
+        let height = cgImage.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let ctx = try XCTUnwrap(
+            CGContext(
+                data: &bytes,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            )
+        )
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return DecodedRgbaImage(width: width, height: height, bytes: bytes)
+    }
+
+    private func countDiffPixels(
+        lhs: DecodedRgbaImage,
+        rhs: DecodedRgbaImage,
+        xRange: Range<Int>,
+        yRange: Range<Int>,
+        channelTolerance: Int = 2
+    ) -> Int {
+        var diffs = 0
+        for y in yRange {
+            let rowOffset = y * lhs.width * 4
+            for x in xRange {
+                let idx = rowOffset + x * 4
+                let dr = abs(Int(lhs.bytes[idx]) - Int(rhs.bytes[idx]))
+                let dg = abs(Int(lhs.bytes[idx + 1]) - Int(rhs.bytes[idx + 1]))
+                let db = abs(Int(lhs.bytes[idx + 2]) - Int(rhs.bytes[idx + 2]))
+                if dr > channelTolerance || dg > channelTolerance || db > channelTolerance {
+                    diffs += 1
+                }
+            }
+        }
+        return diffs
     }
 
     @MainActor
