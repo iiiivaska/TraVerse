@@ -1,6 +1,7 @@
 #include "route_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -945,6 +946,49 @@ namespace {
 constexpr uint32_t kMaxValhallaManeuverType = 43u;
 constexpr uint32_t kMaxRoundaboutExitCount = 1000u;
 
+bool normalize_ru_start_cardinal_preposition(
+    uint32_t maneuver_type,
+    std::string_view instr,
+    std::string& out
+) {
+    if (maneuver_type < 1u || maneuver_type > 3u) {
+        return false;
+    }
+    // INVARIANT (Valhalla 3.9.3 Odin ru-RU.json start phrases 16-18): cycling starts emit "Двигайтесь по <cardinal>" instead of "на".
+    static constexpr std::string_view kBadPrefix =
+        "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE ";
+    static constexpr std::string_view kGoodPrefix =
+        "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBD\xD0\xB0 ";
+    static constexpr std::array<std::string_view, 8> kRuCardinals = {{
+        "\xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80",
+        "\xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBE-\xD0\xB2\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xBA",
+        "\xD0\xB2\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xBA",
+        "\xD1\x8E\xD0\xB3\xD0\xBE-\xD0\xB2\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xBA",
+        "\xD1\x8E\xD0\xB3",
+        "\xD1\x8E\xD0\xB3\xD0\xBE-\xD0\xB7\xD0\xB0\xD0\xBF\xD0\xB0\xD0\xB4",
+        "\xD0\xB7\xD0\xB0\xD0\xBF\xD0\xB0\xD0\xB4",
+        "\xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBE-\xD0\xB7\xD0\xB0\xD0\xBF\xD0\xB0\xD0\xB4",
+    }};
+
+    if (instr.size() <= kBadPrefix.size() || !instr.starts_with(kBadPrefix)) {
+        return false;
+    }
+    const std::string_view rest = instr.substr(kBadPrefix.size());
+    for (const std::string_view dir : kRuCardinals) {
+        if (!rest.starts_with(dir)) {
+            continue;
+        }
+        if (rest.size() == dir.size() || rest[dir.size()] == ' ' || rest[dir.size()] == '.') {
+            out.clear();
+            out.reserve(kGoodPrefix.size() + rest.size());
+            out.append(kGoodPrefix);
+            out.append(rest);
+            return true;
+        }
+    }
+    return false;
+}
+
 tv_route_status_t parse_valhalla_trip_object(
     const JsonValue* trip,
     const std::vector<tv_route_coord_t>& req_waypoints,
@@ -1112,7 +1156,12 @@ tv_route_status_t parse_valhalla_trip_object(
                         }
                     }
                     if (instr != nullptr) {
-                        copy_utf8_truncated(*instr, m.instruction, sizeof(m.instruction));
+                        std::string normalized;
+                        const std::string_view final_instr =
+                            normalize_ru_start_cardinal_preposition(m.type, *instr, normalized)
+                                ? std::string_view(normalized)
+                                : std::string_view(*instr);
+                        copy_utf8_truncated(final_instr, m.instruction, sizeof(m.instruction));
                     }
 
                     out_maneuvers->push_back(m);
