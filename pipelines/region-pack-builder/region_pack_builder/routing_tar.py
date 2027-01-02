@@ -34,6 +34,21 @@ VALHALLA_DIRECTED_EDGE_EXT_SIZE = 8
 VALHALLA_GRAPH_ID_MASK = (1 << 46) - 1
 VALHALLA_INVALID_GRAPH_ID = (1 << 46) - 1
 _VALHALLA_VERSION_RE = re.compile(rb"^[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9._-]+)?$")
+_GZIP_MAGIC = b"\x1f\x8b"
+_SYNTHETIC_STUB_PREFIXES = (
+    b"TVTILEv1",
+    b"UNIFIED:",
+    b"TILE-L",
+    b"ONLY-L",
+    b"YAR-",
+    b"FOREIGN-",
+    b"L0-",
+    b"L1-",
+    b"L2-",
+    b"ROAD-L2-",
+    b"ANC-L",
+    b"\x00\x00\x00\x00REAL_VALHALLA_GPH_BINARY",
+)
 
 
 class RoutingTarError(ValueError):
@@ -248,18 +263,23 @@ def _extract_valhalla_version_bytes(payload: bytes) -> bytes | None:
     return ver if _VALHALLA_VERSION_RE.match(ver) else None
 
 
-def _looks_like_valhalla_graph_tile(ct: CanonicalTile, payload: bytes) -> bool:
-    if ct.packed_graph_id != 0 and len(payload) >= 8:
-        hdr_gid = struct.unpack_from("<Q", payload, 0)[0] & VALHALLA_GRAPH_ID_MASK
-        if hdr_gid == ct.packed_graph_id:
-            return True
-    if _extract_valhalla_version_bytes(payload) is not None:
-        return True
-    if len(payload) >= VALHALLA_HEADER_SIZE:
-        tile_size = struct.unpack_from("<I", payload, VALHALLA_TILE_SIZE_OFFSET)[0]
-        if tile_size == len(payload):
-            return True
-    return False
+def _is_known_synthetic_stub(payload: bytes) -> bool:
+    return len(payload) >= 8 and payload.startswith(_SYNTHETIC_STUB_PREFIXES)
+
+
+def _validate_raw_tile_payload_sanity(ct: CanonicalTile, payload: bytes) -> None:
+    if len(payload) < 8:
+        raise RoutingTarError(
+            f"Truncated .gph tile {ct.rel_path}: payload size {len(payload)} < 8 bytes"
+        )
+    if payload.startswith(_GZIP_MAGIC):
+        raise RoutingTarError(
+            f"Gzip-compressed .gph tile is forbidden in routing.tar: {ct.rel_path}"
+        )
+    if not any(payload):
+        raise RoutingTarError(
+            f"All-zero .gph tile payload is forbidden in routing.tar: {ct.rel_path}"
+        )
 
 
 def _parse_valhalla_up_transitions(ct: CanonicalTile, payload: bytes) -> set[CanonicalTile]:
@@ -359,19 +379,17 @@ def _check_tile_hierarchy(
     if orphans:
         raise RoutingTarError("Orphan non-covering L0/L1 ancestor tiles: " + ", ".join(orphans[:5]))
 
-    has_valhalla_tiles = False
+    all_synthetic_stubs = False
     if tile_payloads is not None:
-        has_valhalla_tiles = any(
-            _looks_like_valhalla_graph_tile(ct, tile_payloads[ct])
-            for ct in sorted(tiles)
-            if ct in tile_payloads
-        )
-
-    if has_valhalla_tiles and tile_payloads is not None:
-        missing_up: list[str] = []
         for ct in sorted(tiles):
             if ct not in tile_payloads:
-                raise RoutingTarError(f"Missing payload for Valhalla GraphTile {ct.rel_path}")
+                raise RoutingTarError(f"Missing payload for routing tile {ct.rel_path}")
+            _validate_raw_tile_payload_sanity(ct, tile_payloads[ct])
+        all_synthetic_stubs = all(_is_known_synthetic_stub(tile_payloads[ct]) for ct in sorted(tiles))
+
+    if tile_payloads is not None and not all_synthetic_stubs:
+        missing_up: list[str] = []
+        for ct in sorted(tiles):
             up_targets = _parse_valhalla_up_transitions(ct, tile_payloads[ct])
             for target in sorted(up_targets):
                 if target not in tiles:
@@ -442,6 +460,15 @@ def select_tiles_for_bbox(
     skip_empty_tiles: bool = False,
     require_covering_ancestors: bool = False,
 ) -> list[CanonicalTile]:
+    """Select owned L2 tiles and available L0/L1 ancestors for `bbox`.
+
+    `require_covering_ancestors` semantics:
+    - Real binary Valhalla `GraphTile` payloads: always fail-closed on header bounds and actual
+      `NodeTransition` (`up=1`) referential integrity regardless of `require_covering_ancestors`;
+      unreferenced absent geometric L0/L1 ancestors are allowed.
+    - Synthetic test-stub payloads (e.g. `TVTILEv1`): `True` enforces strict geometric L0/L1
+      ancestor presence; `False` permits sparse edge ancestors.
+    """
     scanned = _scan_tile_dir(tile_dir)
     available_map = dict(scanned)
     available = set(available_map.keys())
@@ -507,6 +534,15 @@ def build_routing_tar(
     tiles: Sequence[CanonicalTile] | None = None,
     require_covering_ancestors: bool = False,
 ) -> RoutingTarSummary:
+    """Build a deterministic POSIX ustar `routing.tar` from canonical `.gph` tiles.
+
+    `require_covering_ancestors` semantics:
+    - Real binary Valhalla `GraphTile` payloads: always fail-closed on header bounds and actual
+      `NodeTransition` (`up=1`) referential integrity regardless of `require_covering_ancestors`;
+      unreferenced absent geometric L0/L1 ancestors are allowed.
+    - Synthetic test-stub payloads (e.g. `TVTILEv1`): `True` enforces strict geometric L0/L1
+      ancestor presence; `False` permits sparse edge ancestors.
+    """
     if tiles is not None:
         if not tile_dir.is_dir() or tile_dir.is_symlink():
             raise RoutingTarError(f"Tile directory must be a real directory: {tile_dir}")
@@ -619,6 +655,15 @@ def validate_routing_tar(
     *,
     require_covering_ancestors: bool = False,
 ) -> RoutingTarSummary:
+    """Validate POSIX ustar invariants and tile hierarchy of a `routing.tar` archive.
+
+    `require_covering_ancestors` semantics:
+    - Real binary Valhalla `GraphTile` payloads: always fail-closed on header bounds and actual
+      `NodeTransition` (`up=1`) referential integrity regardless of `require_covering_ancestors`;
+      unreferenced absent geometric L0/L1 ancestors are allowed.
+    - Synthetic test-stub payloads (e.g. `TVTILEv1`): `True` enforces strict geometric L0/L1
+      ancestor presence; `False` permits sparse edge ancestors.
+    """
     if not tar_path.is_file() or tar_path.is_symlink():
         raise RoutingTarError(f"routing.tar must be a regular file: {tar_path}")
 

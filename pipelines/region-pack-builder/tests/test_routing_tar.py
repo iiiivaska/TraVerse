@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import os
@@ -591,6 +592,68 @@ class TestValhallaGraphTileUpTransitionIntegrity(unittest.TestCase):
 
         # 8. Corrupted non-Valhalla garbage tile mixed into a Valhalla archive
         _assert_rejected({l2: valid_l2, l1: b"CORRUPTED"}, "Truncated Valhalla GraphTile")
+
+    def _assert_archive_rejected_in_both_modes(
+        self,
+        tiles: dict[CanonicalTile, bytes],
+        expected_substr: str,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            _create_tile_tree(src, tiles)
+            raw_tar = Path(tmp) / "raw.tar"
+            with open(raw_tar, "wb") as f:
+                for ct in sorted(tiles):
+                    data = tiles[ct]
+                    pad = (512 - (len(data) % 512)) % 512
+                    f.write(build_ustar_header(ct.rel_path, len(data)))
+                    f.write(data)
+                    if pad:
+                        f.write(b"\x00" * pad)
+                f.write(b"\x00" * 1024)
+
+            for strict in (False, True):
+                with self.assertRaises(RoutingTarError) as ctx_build:
+                    build_routing_tar(
+                        src,
+                        Path(tmp) / f"out_{strict}.tar",
+                        require_covering_ancestors=strict,
+                    )
+                self.assertIn(expected_substr, str(ctx_build.exception))
+
+                with self.assertRaises(RoutingTarError) as ctx_val:
+                    validate_routing_tar(raw_tar, require_covering_ancestors=strict)
+                self.assertIn(expected_substr, str(ctx_val.exception))
+
+    def test_all_gzip_compressed_tiles_rejected_fail_closed(self) -> None:
+        l2 = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        l1 = l2.ancestor(1)
+        l0 = l2.ancestor(0)
+        gz_tiles = {
+            l2: gzip.compress(_make_valhalla_graph_tile(l2, transitions=[(l1, 0, True)])),
+            l1: gzip.compress(_make_valhalla_graph_tile(l1)),
+            l0: gzip.compress(_make_valhalla_graph_tile(l0)),
+        }
+        self._assert_archive_rejected_in_both_modes(gz_tiles, "Gzip-compressed")
+
+    def test_all_zero_tiles_rejected_fail_closed(self) -> None:
+        l2 = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        l1 = l2.ancestor(1)
+        zero_tiles = {
+            l2: b"\x00" * 512,
+            l1: b"\x00" * 512,
+        }
+        self._assert_archive_rejected_in_both_modes(zero_tiles, "All-zero")
+
+    def test_single_short_truncated_l2_tile_rejected_fail_closed(self) -> None:
+        l2 = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        valid_l2 = _make_valhalla_graph_tile(l2)
+        self._assert_archive_rejected_in_both_modes({l2: b"\x00\x01\x02"}, "Truncated .gph tile")
+        self._assert_archive_rejected_in_both_modes({l2: valid_l2[:4]}, "Truncated .gph tile")
+
+    def test_unknown_binary_garbage_tiles_rejected_fail_closed(self) -> None:
+        l2 = CanonicalTile.from_rel_path("2/000/853/360.gph")
+        self._assert_archive_rejected_in_both_modes({l2: b"\xde\xad\xbe\xef" * 128}, "header graphid")
 
 
 if __name__ == "__main__":
