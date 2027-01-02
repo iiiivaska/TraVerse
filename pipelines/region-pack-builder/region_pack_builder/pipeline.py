@@ -5,12 +5,13 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from region_pack_builder.areas_index import (
     AREAS_INDEX_FILENAME,
     AreaRecord,
     AreasIndexSummary,
+    filter_area_records_by_subject,
     load_area_records_from_json,
     pack_areas_index,
 )
@@ -31,6 +32,7 @@ from region_pack_builder.epoch import (
 )
 from region_pack_builder.hex_index import (
     HexRecord,
+    filter_hex_records_by_subject,
     load_hex_records_from_json,
     make_synthetic_h3_res10_index,
     pack_hex_index,
@@ -94,6 +96,8 @@ def build_region_pack(
     valhalla_config_out: Path | None = None,
     bicycle_source_pbf: Path | None = None,
     require_covering_ancestors: bool = False,
+    subject_clipper: Any | None = None,
+    cell_to_latlng: Callable[[int], tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     graph_epoch_id, epoch_fp, graph_lua_sha = compute_graph_epoch_id(epoch_config, graph_lua_path)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -160,6 +164,13 @@ def build_region_pack(
     else:
         records = list(hex_records)
 
+    if subject_clipper is not None:
+        records = filter_hex_records_by_subject(
+            records,
+            subject_clipper,
+            cell_to_latlng=cell_to_latlng,
+        )
+
     hex_out_path = output_dir / "hex_index.bin.zst"
     hex_summary = pack_hex_index(
         records,
@@ -173,6 +184,12 @@ def build_region_pack(
         raise ValueError("Provide either area_records or areas_input_json, not both")
     if area_records is not None or areas_input_json is not None:
         resolved_areas = list(area_records) if area_records is not None else load_area_records_from_json(areas_input_json)  # type: ignore[arg-type]
+        if subject_clipper is not None:
+            resolved_areas = filter_area_records_by_subject(
+                resolved_areas,
+                subject_clipper,
+                cell_to_latlng=cell_to_latlng,
+            )
         areas_summary = pack_areas_index(
             resolved_areas,
             output_dir / AREAS_INDEX_FILENAME,

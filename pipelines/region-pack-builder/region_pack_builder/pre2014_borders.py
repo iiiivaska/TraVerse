@@ -438,6 +438,15 @@ def validate_pack_config(config: Mapping[str, Any]) -> None:
         pf = config["poly_file"]
         if not isinstance(pf, str) or not pf.strip():
             raise Pre2014BorderError(f"Pack {pack_id!r} has invalid 'poly_file': {pf!r}")
+    if config.get("subject_iso_code") is not None:
+        validate_subject_iso_code(config["subject_iso_code"], pack_id=pack_id)
+    for opt_path_field in ("subject_poly_file", "subject_boundaries_geojson", "subject_poly_dir"):
+        if config.get(opt_path_field) is not None:
+            raw_p = config[opt_path_field]
+            if not isinstance(raw_p, str) or not raw_p.strip():
+                raise Pre2014BorderError(
+                    f"Pack {pack_id!r} has invalid '{opt_path_field}': {raw_p!r}"
+                )
 
 
 def config_requires_planetiler(
@@ -749,6 +758,295 @@ class PolyClipper:
             [self.bbox.min_lon, self.bbox.min_lat, self.bbox.max_lon, self.bbox.max_lat]
         )
         return write_osmosis_poly(name, rings, out_path)
+
+
+_SUBJECT_ISO_CODE_RE = re.compile(r"\A[A-Z]{2}-[A-Z0-9]{2,3}\Z")
+
+
+def validate_subject_iso_code(raw: Any, *, pack_id: str | None = None) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        ctx = f" for pack {pack_id!r}" if pack_id else ""
+        raise Pre2014BorderError(f"Invalid subject_iso_code{ctx}: {raw!r}")
+    normalized = raw.strip().upper()
+    if not _SUBJECT_ISO_CODE_RE.match(normalized):
+        ctx = f" for pack {pack_id!r}" if pack_id else ""
+        raise Pre2014BorderError(
+            f"Invalid subject_iso_code{ctx}: {raw!r} (expected ISO 3166-2 like 'RU-KLU')"
+        )
+    return normalized
+
+
+def _geojson_geometry_to_rings(geom: Mapping[str, Any]) -> list[PolygonRings]:
+    gtype = geom.get("type")
+    coords = geom.get("coordinates")
+    if gtype == "Polygon" and isinstance(coords, list) and coords:
+        ext = [(float(pt[0]), float(pt[1])) for pt in coords[0]]
+        holes = [[(float(pt[0]), float(pt[1])) for pt in ring] for ring in coords[1:]]
+        return [(ext, holes)]
+    if gtype == "MultiPolygon" and isinstance(coords, list) and coords:
+        out: list[PolygonRings] = []
+        for poly in coords:
+            if isinstance(poly, list) and poly:
+                ext = [(float(pt[0]), float(pt[1])) for pt in poly[0]]
+                holes = [[(float(pt[0]), float(pt[1])) for pt in ring] for ring in poly[1:]]
+                out.append((ext, holes))
+        return out
+    return []
+
+
+@dataclass(frozen=True)
+class _SubjectEntry:
+    iso_code: str
+    bbox: tuple[float, float, float, float]
+    polygons: tuple[PolygonRings, ...]
+    shapely_prepared: Any = None
+
+
+class SubjectBoundaryPartition:
+    """Disjoint H3 ownership partition over admin_level=4 federal subject polygons.
+
+    INVARIANT (ADR-002 §2.3 & ADR-0008 §3): every coordinate belongs to at most one
+    subject pack; points falling on an exact shared boundary edge resolve deterministically
+    to the lexicographically smallest `subject_iso_code`.
+    """
+
+    def __init__(self, subject_polygons: Mapping[str, Sequence[PolygonRings]]) -> None:
+        if not isinstance(subject_polygons, Mapping) or not subject_polygons:
+            raise Pre2014BorderError("SubjectBoundaryPartition requires at least one subject polygon")
+
+        shapely_point_cls: Any = None
+        shapely_polygon_cls: Any = None
+        shapely_union: Any = None
+        shapely_prep: Any = None
+        try:
+            from shapely.geometry import Point, Polygon
+            from shapely.ops import unary_union
+            from shapely.prepared import prep
+
+            shapely_point_cls = Point
+            shapely_polygon_cls = Polygon
+            shapely_union = unary_union
+            shapely_prep = prep
+        except ModuleNotFoundError:
+            pass
+
+        self._shapely_point_cls = shapely_point_cls
+        entries: dict[str, _SubjectEntry] = {}
+        for raw_iso, polys in sorted(subject_polygons.items()):
+            iso = validate_subject_iso_code(raw_iso)
+            poly_list = list(polys)
+            if not poly_list:
+                raise Pre2014BorderError(f"Subject polygon list for {iso!r} is empty")
+            ring_boxes = [_ring_bbox(ext) for ext, _holes in poly_list]
+            overall_bbox = (
+                min(b[0] for b in ring_boxes),
+                min(b[1] for b in ring_boxes),
+                max(b[2] for b in ring_boxes),
+                max(b[3] for b in ring_boxes),
+            )
+            prepared = None
+            if shapely_polygon_cls is not None:
+                built = []
+                for ext, holes in poly_list:
+                    poly = shapely_polygon_cls(ext, holes)
+                    if not poly.is_valid:
+                        poly = poly.buffer(0)
+                    if not poly.is_empty:
+                        built.append(poly)
+                if not built:
+                    raise Pre2014BorderError(f"Subject polygon for {iso!r} is empty after validation")
+                prepared = shapely_prep(shapely_union(built))
+            entries[iso] = _SubjectEntry(
+                iso_code=iso,
+                bbox=overall_bbox,
+                polygons=tuple(poly_list),
+                shapely_prepared=prepared,
+            )
+
+        self._entries: dict[str, _SubjectEntry] = entries
+        self._ordered_entries: tuple[_SubjectEntry, ...] = tuple(entries[k] for k in sorted(entries))
+
+    @property
+    def subject_codes(self) -> frozenset[str]:
+        return frozenset(self._entries.keys())
+
+    def owner_subject_for_lon_lat(self, lon: float, lat: float) -> str | None:
+        # Ordered lexicographically by iso_code: the first covering subject is deterministically min(matches).
+        pt = self._shapely_point_cls(lon, lat) if self._shapely_point_cls is not None else None
+        for entry in self._ordered_entries:
+            min_x, min_y, max_x, max_y = entry.bbox
+            if not (min_x <= lon <= max_x and min_y <= lat <= max_y):
+                continue
+            if entry.shapely_prepared is not None and pt is not None:
+                if entry.shapely_prepared.covers(pt):
+                    return entry.iso_code
+            else:
+                if any(_point_in_polygon_rings(lon, lat, poly) for poly in entry.polygons):
+                    return entry.iso_code
+        return None
+
+    def clipper_for(self, subject_iso_code: str) -> "SubjectBoundaryClipper":
+        iso = validate_subject_iso_code(subject_iso_code)
+        if iso not in self._entries:
+            raise Pre2014BorderError(
+                f"Subject polygon {iso!r} not found in subject boundary partition "
+                f"(available: {sorted(self._entries)})"
+            )
+        return SubjectBoundaryClipper(self, iso)
+
+    @classmethod
+    def from_geojson_dict(cls, raw: Mapping[str, Any]) -> "SubjectBoundaryPartition":
+        if not isinstance(raw, Mapping) or raw.get("type") != "FeatureCollection":
+            raise Pre2014BorderError("Subject boundaries GeoJSON must be a FeatureCollection")
+        features = raw.get("features")
+        if not isinstance(features, list) or not features:
+            raise Pre2014BorderError("Subject boundaries GeoJSON contains no features")
+        by_iso: dict[str, list[PolygonRings]] = {}
+        for feat in features:
+            if not isinstance(feat, Mapping):
+                continue
+            props = feat.get("properties") or {}
+            geom = feat.get("geometry") or {}
+            raw_iso = props.get("ISO3166-2") or props.get("subject_iso_code") or props.get("iso_code")
+            if not raw_iso:
+                continue
+            iso = validate_subject_iso_code(raw_iso)
+            rings = _geojson_geometry_to_rings(geom)
+            if rings:
+                by_iso.setdefault(iso, []).extend(rings)
+        if not by_iso:
+            raise Pre2014BorderError(
+                "Subject boundaries GeoJSON contains no valid ISO3166-2 / subject_iso_code polygons"
+            )
+        return cls(by_iso)
+
+    @classmethod
+    def from_geojson_file(cls, path: Path) -> "SubjectBoundaryPartition":
+        if not path.is_file():
+            raise Pre2014BorderError(f"Missing subject boundaries GeoJSON: {path}")
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise Pre2014BorderError(f"Invalid subject boundaries GeoJSON at {path}: {exc}") from exc
+        return cls.from_geojson_dict(raw)
+
+    @classmethod
+    def from_poly_dir(cls, poly_dir: Path) -> "SubjectBoundaryPartition":
+        if not poly_dir.is_dir():
+            raise Pre2014BorderError(f"Missing subject boundary .poly directory: {poly_dir}")
+        by_iso: dict[str, list[PolygonRings]] = {}
+        for fp in sorted(poly_dir.glob("*.poly")):
+            iso = validate_subject_iso_code(fp.stem)
+            by_iso[iso] = parse_osmosis_poly(fp.read_text(encoding="utf-8"))
+        if not by_iso:
+            raise Pre2014BorderError(f"No .poly files found in subject boundary directory: {poly_dir}")
+        return cls(by_iso)
+
+
+class SubjectBoundaryClipper:
+    """Subject-scoped H3 ownership gate backed by a `SubjectBoundaryPartition`."""
+
+    def __init__(self, partition: SubjectBoundaryPartition, subject_iso_code: str) -> None:
+        iso = validate_subject_iso_code(subject_iso_code)
+        if iso not in partition.subject_codes:
+            raise Pre2014BorderError(
+                f"Subject polygon {iso!r} not found in subject boundary partition"
+            )
+        self.partition = partition
+        self.subject_iso_code = iso
+
+    def owns_lon_lat(self, lon: float, lat: float) -> bool:
+        return self.partition.owner_subject_for_lon_lat(lon, lat) == self.subject_iso_code
+
+    def filter_h3_indices(
+        self,
+        h3_indices: Iterable[int],
+        *,
+        cell_to_latlng: Callable[[int], tuple[float, float]] | None = None,
+    ) -> list[int]:
+        if cell_to_latlng is None:
+            try:
+                import h3 as _h3  # type: ignore[import-not-found]
+            except ModuleNotFoundError as exc:
+                raise Pre2014BorderError(
+                    "Filtering H3 indices by subject boundary requires 'h3' or an explicit cell_to_latlng resolver"
+                ) from exc
+            resolver: Callable[[int], tuple[float, float]] = lambda c: _h3.cell_to_latlng(
+                _h3.int_to_str(c) if isinstance(c, int) else c
+            )
+        else:
+            resolver = cell_to_latlng
+        kept: list[int] = []
+        for cell in h3_indices:
+            lat, lon = resolver(cell)
+            if self.owns_lon_lat(lon, lat):
+                kept.append(cell)
+        return kept
+
+
+def _resolve_relative_config_path(raw_path: str | Path, config_base_dir: Path | None) -> Path:
+    p = Path(str(raw_path))
+    if p.is_absolute():
+        return p.resolve()
+    candidate = (config_base_dir / p) if config_base_dir is not None else p
+    if not candidate.is_file() and not candidate.is_dir():
+        candidate = Path(__file__).resolve().parents[1] / p
+    return candidate.resolve()
+
+
+def resolve_subject_boundary_clipper(
+    config: Mapping[str, Any],
+    *,
+    subject_partition: SubjectBoundaryPartition | None = None,
+    subject_boundaries_geojson: Path | None = None,
+    subject_poly_dir: Path | None = None,
+    osm_source_pbf: Path | None = None,
+    admin4_extractor: Callable[[Path], SubjectBoundaryPartition] | None = None,
+    config_base_dir: Path | None = None,
+) -> SubjectBoundaryClipper | None:
+    """Resolve fail-closed subject H3 ownership clipper when `subject_iso_code` is configured."""
+    raw_iso = config.get("subject_iso_code")
+    if raw_iso is None:
+        return None
+    pack_id = str(config.get("pack_id", ""))
+    iso = validate_subject_iso_code(raw_iso, pack_id=pack_id)
+
+    if subject_partition is not None:
+        return subject_partition.clipper_for(iso)
+
+    geojson_arg = subject_boundaries_geojson or config.get("subject_boundaries_geojson")
+    if geojson_arg is not None:
+        gpath = _resolve_relative_config_path(geojson_arg, config_base_dir)
+        return SubjectBoundaryPartition.from_geojson_file(gpath).clipper_for(iso)
+
+    poly_dir_arg = subject_poly_dir or config.get("subject_poly_dir")
+    if poly_dir_arg is not None:
+        dpath = _resolve_relative_config_path(poly_dir_arg, config_base_dir)
+        return SubjectBoundaryPartition.from_poly_dir(dpath).clipper_for(iso)
+
+    if config.get("subject_poly_file"):
+        spath = _resolve_relative_config_path(config["subject_poly_file"], config_base_dir)
+        if not spath.is_file():
+            raise Pre2014BorderError(
+                f"Configured subject_poly_file for {pack_id!r} does not exist: {config['subject_poly_file']!r}"
+            )
+        polygons = parse_osmosis_poly(spath.read_text(encoding="utf-8"))
+        return SubjectBoundaryPartition({iso: polygons}).clipper_for(iso)
+
+    if osm_source_pbf is not None:
+        if admin4_extractor is None:
+            raise Pre2014BorderError(
+                f"Pack {pack_id!r} defines subject_iso_code={iso!r} with osm_source_pbf, "
+                "but no admin_level=4 extractor was supplied"
+            )
+        partition = admin4_extractor(osm_source_pbf)
+        return partition.clipper_for(iso)
+
+    raise Pre2014BorderError(
+        f"Pack {pack_id!r} defines subject_iso_code={iso!r}, but no subject boundary source "
+        "(subject_partition, subject_boundaries_geojson, subject_poly_dir, subject_poly_file, "
+        "or osm_source_pbf) was provided; refusing to silently skip subject H3 filtering"
+    )
 
 
 def resolve_poly_clipper(

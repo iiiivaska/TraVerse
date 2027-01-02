@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,11 @@ _PIPELINE_ROOT = Path(__file__).resolve().parents[1]
 if str(_PIPELINE_ROOT) not in sys.path:
     sys.path.insert(0, str(_PIPELINE_ROOT))
 
+from region_pack_builder.areas_index import (
+    AREAS_INDEX_FILENAME,
+    AreaRecord,
+    validate_areas_index,
+)
 from region_pack_builder.catalog import (
     CFO_LEGACY_PACK_MIGRATION,
     CatalogError,
@@ -19,16 +25,25 @@ from region_pack_builder.catalog import (
     validate_strict_pack_id,
 )
 from region_pack_builder.dem import resolve_dem_sources
-from region_pack_builder.epoch import BBox
+from region_pack_builder.epoch import BBox, DEFAULT_EPOCH_CONFIG_PATH, EpochConfig
+from region_pack_builder.hex_index import (
+    HexRecord,
+    make_synthetic_h3_res10_index,
+    read_hex_index_cells,
+)
+from region_pack_builder.pipeline import build_region_pack
 from region_pack_builder.pre2014_borders import (
     ALLOWED_RUSSIA_OSM_SOURCES,
     ALLOWED_RUSSIA_POLY_URLS,
     DEFAULT_FORBIDDEN_GEOJSON_PATH,
     ForbiddenTerritoryIndex,
+    Pre2014BorderError,
+    SubjectBoundaryPartition,
     config_requires_planetiler,
+    resolve_subject_boundary_clipper,
     validate_pack_config,
 )
-from region_pack_builder.routing_tar import owned_l2_tiles_for_bbox
+from region_pack_builder.routing_tar import CanonicalTile, owned_l2_tiles_for_bbox
 
 CFO_EXPECTED_SUBJECTS: dict[str, dict[str, Any]] = {
     "ru-mow-moscow": {"iso": "RU-MOW", "wave": 1, "border": False},
@@ -505,6 +520,279 @@ class TestCfoCoverageCompleteness(unittest.TestCase):
                     "packs": [{**base_pack, "deprecated": True, "superseded_by": ["ru-klu-tula-ryazan"]}],
                 }
             )
+
+
+class TestCfoSubjectBoundaryH3Disjointness(unittest.TestCase):
+    """P1 regression (PR #424 / ADR-002 §2.3): disjoint H3 denominators on overlapping CFO bboxes."""
+
+    @staticmethod
+    def _build_synthetic_cfo_admin4_partition() -> SubjectBoundaryPartition:
+        # Synthetic admin_level=4 polygons modeling the real Kaluga/Moscow Oblast/Moscow boundary:
+        # - RU-KLU covers Kaluga Oblast up to lat=55.25 (including Obninsk at 55.0944, 36.6122).
+        # - RU-MOS covers Moscow Oblast north of lat=55.25 on the west and east of lon=37.25 on the south,
+        #   with an inner hole for RU-MOW (Moscow MKAD [37.32, 55.57, 37.88, 55.92]).
+        # - RU-MOW covers Moscow MKAD strictly inside the RU-MOS hole.
+        # Exact shared edge between RU-KLU and RU-MOS runs along lat=55.25 (lon 35.0..37.25)
+        # and lon=37.25 (lat 54.25..55.25).
+        klu_ring = [
+            (33.25, 53.25),
+            (37.25, 53.25),
+            (37.25, 55.25),
+            (33.25, 55.25),
+            (33.25, 53.25),
+        ]
+        mos_outer = [
+            (35.00, 55.25),
+            (37.25, 55.25),
+            (37.25, 54.25),
+            (40.25, 54.25),
+            (40.25, 57.00),
+            (35.00, 57.00),
+            (35.00, 55.25),
+        ]
+        mow_ring = [
+            (37.32, 55.57),
+            (37.88, 55.57),
+            (37.88, 55.92),
+            (37.32, 55.92),
+            (37.32, 55.57),
+        ]
+        return SubjectBoundaryPartition(
+            {
+                "RU-KLU": [(klu_ring, [])],
+                "RU-MOS": [(mos_outer, [mow_ring])],
+                "RU-MOW": [(mow_ring, [])],
+            }
+        )
+
+    @staticmethod
+    def _write_minimal_tiles_dir(tiles_dir: Path, bboxes: list[list[float]]) -> None:
+        all_l2: set[int] = set()
+        for b in bboxes:
+            all_l2.update(owned_l2_tiles_for_bbox(b))
+        for l2_id in sorted(all_l2):
+            t2 = CanonicalTile(2, l2_id)
+            p2 = tiles_dir / t2.rel_path
+            p2.parent.mkdir(parents=True, exist_ok=True)
+            p2.write_bytes(f"TILE-L2-{l2_id}".encode("ascii"))
+            for level in (0, 1):
+                anc = t2.ancestor(level)
+                pa = tiles_dir / anc.rel_path
+                if not pa.exists():
+                    pa.parent.mkdir(parents=True, exist_ok=True)
+                    pa.write_bytes(f"ANC-L{level}-{anc.tile_id}".encode("ascii"))
+
+    def test_obninsk_in_kaluga_strictly_excluded_from_moscow_oblast_and_zero_duplicates(self) -> None:
+        cfo = _load_cfo_configs()
+        klu_cfg = cfo["ru-klu-kaluga"]
+        mos_cfg = cfo["ru-mos-region"]
+        mow_cfg = cfo["ru-mow-moscow"]
+
+        obninsk = (55.0944, 36.6122)
+        # Confirm Obninsk lies inside BOTH rectangular envelopes (the exact PR #424 P1 scenario).
+        for cfg in (klu_cfg, mos_cfg):
+            b = BBox.from_values(*cfg["bbox"])
+            self.assertTrue(b.min_lon < obninsk[1] < b.max_lon and b.min_lat < obninsk[0] < b.max_lat)
+
+        partition = self._build_synthetic_cfo_admin4_partition()
+        klu_clipper = resolve_subject_boundary_clipper(klu_cfg, subject_partition=partition)
+        mos_clipper = resolve_subject_boundary_clipper(mos_cfg, subject_partition=partition)
+        mow_clipper = resolve_subject_boundary_clipper(mow_cfg, subject_partition=partition)
+        assert klu_clipper is not None and mos_clipper is not None and mow_clipper is not None
+
+        # Candidate H3 cells across Kaluga, Obninsk, exact shared edge, Moscow Oblast, and Moscow MKAD.
+        points: dict[str, tuple[float, float]] = {
+            "kaluga": (54.5138, 36.2612),
+            "obninsk": obninsk,
+            "shared_edge_klu_mos": (55.2500, 36.5000),  # tie-break -> min("RU-KLU", "RU-MOS") == "RU-KLU"
+            "naro_fominsk": (55.3872, 36.7333),
+            "serpukhov": (54.9158, 37.4111),
+            "kremlin_mow": (55.7517, 37.6177),
+        }
+        cell_by_name = {
+            name: make_synthetic_h3_res10_index(12, idx + 1)
+            for idx, name in enumerate(points)
+        }
+        latlng_by_cell = {cell_by_name[name]: coord for name, coord in points.items()}
+        candidate_records = [
+            HexRecord(h3_index=cell_by_name[name], elevation_m=150) for name in points
+        ]
+        candidate_areas = [
+            AreaRecord(
+                area_id="ru:klu:obninsk-district",
+                kind="DISTRICT",
+                name_ru="Обнинск",
+                name_en="Obninsk",
+                geometry_version=20270102,
+                coverage="COMPLETE",
+                h3_indices=(cell_by_name["obninsk"],),
+            ),
+            AreaRecord(
+                area_id="ru:border:protrva-corridor",
+                kind="PARK",
+                name_ru="Пограничный парк",
+                name_en="Border Park",
+                geometry_version=20270102,
+                coverage="COMPLETE",
+                h3_indices=tuple(sorted([cell_by_name["obninsk"], cell_by_name["naro_fominsk"]])),
+            ),
+            AreaRecord(
+                area_id="ru:mow:central",
+                kind="DISTRICT",
+                name_ru="ЦАО",
+                name_en="Central Moscow",
+                geometry_version=20270102,
+                coverage="COMPLETE",
+                h3_indices=(cell_by_name["kremlin_mow"],),
+            ),
+        ]
+
+        epoch_cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+        with tempfile.TemporaryDirectory(prefix="cfo-h3-disjoint-") as tmp:
+            root = Path(tmp)
+            tiles_dir = root / "tiles"
+            self._write_minimal_tiles_dir(
+                tiles_dir,
+                [klu_cfg["bbox"], mos_cfg["bbox"], mow_cfg["bbox"]],
+            )
+            pack_hex_sets: dict[str, set[int]] = {}
+            pack_dirs: dict[str, Path] = {}
+            for cfg, sclip in (
+                (klu_cfg, klu_clipper),
+                (mos_cfg, mos_clipper),
+                (mow_cfg, mow_clipper),
+            ):
+                pdir = root / cfg["pack_id"]
+                build_region_pack(
+                    pack_id=cfg["pack_id"],
+                    pack_version="2027.01.02",
+                    bbox=BBox.from_values(*cfg["bbox"]),
+                    output_dir=pdir,
+                    epoch_config=epoch_cfg,
+                    tiles_dir=tiles_dir,
+                    hex_records=candidate_records,
+                    area_records=candidate_areas,
+                    synthetic_basemap=True,
+                    codec_prefer="zlib-fallback",
+                    subject_clipper=sclip,
+                    cell_to_latlng=latlng_by_cell.__getitem__,
+                )
+                pack_dirs[cfg["pack_id"]] = pdir
+                pack_hex_sets[cfg["pack_id"]] = read_hex_index_cells(pdir / "hex_index.bin.zst")
+
+            klu_hexes = pack_hex_sets["ru-klu-kaluga"]
+            mos_hexes = pack_hex_sets["ru-mos-region"]
+            mow_hexes = pack_hex_sets["ru-mow-moscow"]
+
+            # Obninsk and exact KLU/MOS shared edge belong strictly to ru-klu-kaluga.
+            self.assertIn(cell_by_name["obninsk"], klu_hexes)
+            self.assertIn(cell_by_name["shared_edge_klu_mos"], klu_hexes)
+            self.assertIn(cell_by_name["kaluga"], klu_hexes)
+            self.assertNotIn(cell_by_name["obninsk"], mos_hexes)
+            self.assertNotIn(cell_by_name["shared_edge_klu_mos"], mos_hexes)
+
+            # Moscow Oblast owns Naro-Fominsk and Serpukhov, excluding Moscow MKAD.
+            self.assertEqual(mos_hexes, {cell_by_name["naro_fominsk"], cell_by_name["serpukhov"]})
+            self.assertEqual(mow_hexes, {cell_by_name["kremlin_mow"]})
+
+            # Strict pairwise disjointness across all three packs.
+            self.assertFalse(klu_hexes & mos_hexes)
+            self.assertFalse(klu_hexes & mow_hexes)
+            self.assertFalse(mos_hexes & mow_hexes)
+
+            # Validate areas_index.json.zst on both sides: cross-border area clipped to PARTIAL with 0 overlap.
+            klu_areas = validate_areas_index(
+                pack_dirs["ru-klu-kaluga"] / AREAS_INDEX_FILENAME,
+                expected_pack_id="ru-klu-kaluga",
+                eligible_hex_ids=klu_hexes,
+            )
+            mos_areas = validate_areas_index(
+                pack_dirs["ru-mos-region"] / AREAS_INDEX_FILENAME,
+                expected_pack_id="ru-mos-region",
+                eligible_hex_ids=mos_hexes,
+            )
+            self.assertEqual(klu_areas.area_count, 2)  # obninsk-district + border park (PARTIAL)
+            self.assertEqual(mos_areas.area_count, 1)  # border park (PARTIAL) only
+
+    def test_resolve_subject_boundary_clipper_is_fail_closed_and_legacy_compatible(self) -> None:
+        cfo = _load_cfo_configs()
+        klu_cfg = cfo["ru-klu-kaluga"]
+
+        # Fail-closed when subject_iso_code is set but no boundary source is provided.
+        with self.assertRaises(Pre2014BorderError):
+            resolve_subject_boundary_clipper(klu_cfg)
+
+        # Fail-closed when partition lacks the configured subject_iso_code.
+        only_mow = SubjectBoundaryPartition(
+            {"RU-MOW": [([(37.32, 55.57), (37.88, 55.57), (37.88, 55.92), (37.32, 55.92), (37.32, 55.57)], [])]}
+        )
+        with self.assertRaises(Pre2014BorderError):
+            resolve_subject_boundary_clipper(klu_cfg, subject_partition=only_mow)
+
+        # Legacy config without subject_iso_code returns None cleanly.
+        legacy_cfg = {
+            "pack_id": "eu-de-berlin-south",
+            "bbox": [13.0, 52.25, 13.75, 52.5],
+        }
+        self.assertIsNone(resolve_subject_boundary_clipper(legacy_cfg))
+
+    def test_extract_admin4_subject_polygons_from_osm_pbf_live_deps(self) -> None:
+        try:
+            import h3
+            import osmium
+            from region_pack_builder.moscow_live import extract_admin4_subject_polygons_from_pbf
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Live OSM/H3 dependencies unavailable ({exc.name})")
+
+        cfo = _load_cfo_configs()
+        with tempfile.TemporaryDirectory(prefix="cfo-admin4-pbf-") as tmp:
+            pbf_path = Path(tmp) / "cfo-admin4.osm.pbf"
+            # Build minimal real OSM PBF with two adjacent admin_level=4 multipolygon relations:
+            # RU-KLU (south of lat=55.25, containing Obninsk) and RU-MOS (north of lat=55.25).
+            nodes = [
+                (1, 33.25, 53.25),
+                (2, 37.25, 53.25),
+                (3, 37.25, 55.25),
+                (4, 33.25, 55.25),
+                (5, 37.25, 57.00),
+                (6, 33.25, 57.00),
+            ]
+            with osmium.SimpleWriter(str(pbf_path)) as writer:
+                for nid, lon, lat in nodes:
+                    writer.add_node(osmium.osm.mutable.Node(id=nid, location=(lon, lat)))
+                writer.add_way(osmium.osm.mutable.Way(id=10, nodes=[1, 2, 3, 4, 1]))
+                writer.add_way(osmium.osm.mutable.Way(id=11, nodes=[4, 3, 5, 6, 4]))
+                writer.add_relation(
+                    osmium.osm.mutable.Relation(
+                        id=100,
+                        members=[("w", 10, "outer")],
+                        tags={"type": "boundary", "boundary": "administrative", "admin_level": "4", "ISO3166-2": "RU-KLU"},
+                    )
+                )
+                writer.add_relation(
+                    osmium.osm.mutable.Relation(
+                        id=101,
+                        members=[("w", 11, "outer")],
+                        tags={"type": "boundary", "boundary": "administrative", "admin_level": "4", "ISO3166-2": "RU-MOS"},
+                    )
+                )
+
+            klu_clip = resolve_subject_boundary_clipper(
+                cfo["ru-klu-kaluga"],
+                osm_source_pbf=pbf_path,
+                admin4_extractor=extract_admin4_subject_polygons_from_pbf,
+            )
+            mos_clip = resolve_subject_boundary_clipper(
+                cfo["ru-mos-region"],
+                osm_source_pbf=pbf_path,
+                admin4_extractor=extract_admin4_subject_polygons_from_pbf,
+            )
+            assert klu_clip is not None and mos_clip is not None
+
+            obninsk_cell = int(h3.latlng_to_cell(55.0944, 36.6122, 10), 16)
+            naro_cell = int(h3.latlng_to_cell(55.3872, 36.7333, 10), 16)
+            self.assertEqual(klu_clip.filter_h3_indices([obninsk_cell, naro_cell]), [obninsk_cell])
+            self.assertEqual(mos_clip.filter_h3_indices([obninsk_cell, naro_cell]), [naro_cell])
 
 
 if __name__ == "__main__":
