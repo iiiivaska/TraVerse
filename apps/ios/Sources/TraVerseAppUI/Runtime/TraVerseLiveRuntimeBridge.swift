@@ -1,6 +1,11 @@
 import Foundation
 import MapFogEngine
 import TraVerseAppCore
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScreenPort, PostRideSummaryScreenPort,
     BulkImportScreenPort, PrivacyZoneScreenPort, BikeGarageScreenPort, PaywallScreenPort, @unchecked Sendable {
@@ -129,10 +134,21 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var currentExtractedManeuvers: [RouteManeuver] = []
     private var currentRouteAlongMeters: Double?
     private var currentRoutingPreferences: TraVerseRoutingPreferences = .default
+    private struct CachedMergedGazetteerSearchEngine: Sendable {
+        let packSetSignature: String
+        let localPackIds: [String]
+        let engine: OfflineGazetteerSearchEngine
+    }
+
     private let autoPauseDetector = RideAutoPauseDetector(enabled: true)
     private let offRouteEngine = OffRouteAutoRerouteEngine()
     private var cachedPackGazetteers: [String: CachedIosPackGazetteer] = [:]
     private var cachedMergedGazetteerEngine: (signature: String, engine: OfflineGazetteerSearchEngine)?
+    private var cachedMergedSearchEngine: CachedMergedGazetteerSearchEngine?
+    private var gazetteerIndexDirty = true
+    private var gazetteerWarmupInFlight = false
+    private var gazetteerDiskScanCount = 0
+    private var gazetteerEngineMergeCount = 0
     private var _lastDescentOverrideError: String?
 
     public init(
@@ -213,6 +229,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 currentRouteAlongMeters = nil
                 offRouteEngine.reset()
                 cachedMergedGazetteerEngine = nil
+                cachedMergedSearchEngine = nil
+                gazetteerIndexDirty = true
             }
             installedPackDirectory = directory
             atlasRouteRevision &+= 1
@@ -243,6 +261,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 regionPacksRoot = normalized
                 cachedPackGazetteers.removeAll()
                 cachedMergedGazetteerEngine = nil
+                cachedMergedSearchEngine = nil
+                gazetteerIndexDirty = true
             }
         }
     }
@@ -255,11 +275,48 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 map[entry.packId] = entry
             }
             gazetteerCatalogEntriesById = map
+            gazetteerIndexDirty = true
+        }
+    }
+
+    public func invalidateMultiPackGazetteerIndex() {
+        lock.withLock {
+            cachedMergedGazetteerEngine = nil
+            cachedMergedSearchEngine = nil
+            gazetteerIndexDirty = true
+        }
+    }
+
+    public var isMultiPackGazetteerDirty: Bool {
+        lock.withLock { gazetteerIndexDirty }
+    }
+
+    public func scheduleBackgroundGazetteerRefreshIfNeeded() {
+        let shouldLaunch: Bool = lock.withLock {
+            guard gazetteerIndexDirty, !gazetteerWarmupInFlight else { return false }
+            gazetteerWarmupInFlight = true
+            return true
+        }
+        guard shouldLaunch else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer {
+                self.lock.withLock {
+                    self.gazetteerWarmupInFlight = false
+                }
+            }
+            _ = self.ensureMultiPackGazetteerSources()
         }
     }
 
     public func cachedPackGazetteerIdsSnapshot() -> Set<String> {
         lock.withLock { Set(cachedPackGazetteers.keys) }
+    }
+
+    public func gazetteerCacheDiagnosticsForTesting() -> (diskScans: Int, engineMerges: Int, cachedPackCount: Int) {
+        lock.withLock {
+            (gazetteerDiskScanCount, gazetteerEngineMergeCount, cachedPackGazetteers.count)
+        }
     }
 
     @discardableResult
@@ -270,7 +327,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 if !removed.isEmpty {
                     cachedPackGazetteers.removeAll()
                     cachedMergedGazetteerEngine = nil
+                    cachedMergedSearchEngine = nil
                 }
+                gazetteerIndexDirty = true
                 return removed
             }
         }
@@ -284,6 +343,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     cachedPackGazetteers.removeValue(forKey: id)
                 }
                 cachedMergedGazetteerEngine = nil
+                cachedMergedSearchEngine = nil
             }
             return staleIds
         }
@@ -294,6 +354,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         catalogEntries: [RegionPackCatalogEntry]? = nil
     ) -> [PackGazetteerSource] {
         guard let root = resolvedRegionPacksRoot(override: rootOverride) else { return [] }
+        lock.withLock { gazetteerDiskScanCount &+= 1 }
         let catalogById: [String: RegionPackCatalogEntry] = {
             if let catalogEntries {
                 var map: [String: RegionPackCatalogEntry] = [:]
@@ -316,11 +377,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     cachedPackGazetteers.removeValue(forKey: staleId)
                 }
                 cachedMergedGazetteerEngine = nil
+                cachedMergedSearchEngine = nil
             }
         }
 
         var sources: [PackGazetteerSource] = []
         sources.reserveCapacity(validDirs.count)
+        var allLoadedCleanly = true
         for dir in validDirs {
             let packId = dir.lastPathComponent
             if let cached = loadOrReusePackGazetteer(
@@ -329,6 +392,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 catalogEntry: catalogById[packId]
             ) {
                 sources.append(cached.source)
+            } else {
+                allLoadedCleanly = false
+            }
+        }
+        if rootOverride == nil && catalogEntries == nil {
+            lock.withLock {
+                // Keep dirty if any pack failed transiently so a later refresh can recover.
+                gazetteerIndexDirty = !allLoadedCleanly
             }
         }
         return sources
@@ -338,7 +409,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         in rootOverride: URL? = nil,
         catalogEntries: [RegionPackCatalogEntry]? = nil
     ) -> [GazetteerEntry] {
-        let sources = ensureMultiPackGazetteerSources(in: rootOverride, catalogEntries: catalogEntries)
+        let sources: [PackGazetteerSource]
+        if rootOverride == nil && catalogEntries == nil {
+            let (dirty, cached) = lock.withLock {
+                (gazetteerIndexDirty, cachedPackGazetteers.values.sorted { $0.source.packId < $1.source.packId }.map(\.source))
+            }
+            sources = (!dirty && !cached.isEmpty) ? cached : ensureMultiPackGazetteerSources()
+        } else {
+            sources = ensureMultiPackGazetteerSources(in: rootOverride, catalogEntries: catalogEntries)
+        }
         if !sources.isEmpty {
             return IosMultiPackGazetteer.macroPlaceEntries(packs: sources)
         }
@@ -352,16 +431,83 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         maxLocalPacks: Int = IosMultiPackGazetteer.maxLocalPacks,
         in rootOverride: URL? = nil,
         catalogEntries: [RegionPackCatalogEntry]? = nil,
+        refreshFromDisk: Bool = false,
+        allowSynchronousWarmup: Bool = true,
         exploredResolver: ((RedactedGeoPoint) -> Bool?)? = nil
     ) -> [GazetteerSearchResult] {
+        guard !OfflineGazetteerSearchEngine.normalize(query).isEmpty else { return [] }
+
+        let useCachedFastPath = (rootOverride == nil && catalogEntries == nil && !refreshFromDisk)
+        if useCachedFastPath {
+            let isDirty = lock.withLock { gazetteerIndexDirty }
+            if isDirty && allowSynchronousWarmup {
+                _ = ensureMultiPackGazetteerSources()
+            }
+            let snapshot: (sources: [PackGazetteerSource], signature: String) = lock.withLock {
+                let sorted = cachedPackGazetteers.values.sorted { $0.source.packId < $1.source.packId }
+                let sources = sorted.map(\.source)
+                let sig = sorted.map {
+                    "\($0.source.packId)|\($0.binURL.path)|\($0.activeBasemapPath)|\($0.pmtilesSize)|\($0.pmtilesMtimeSeconds).\($0.pmtilesMtimeNanoseconds)|\($0.releaseGeneration?.uuidString ?? "legacy")"
+                }.joined(separator: ";")
+                return (sources, sig)
+            }
+            if !snapshot.sources.isEmpty {
+                let localPackIds = IosMultiPackGazetteer.selectNearestPackIds(
+                    snapshot.sources,
+                    cameraCenter: cameraCenter,
+                    maxLocalPacks: maxLocalPacks
+                )
+                let engine: OfflineGazetteerSearchEngine
+                if let cached = lock.withLock({ cachedMergedSearchEngine }),
+                   cached.packSetSignature == snapshot.signature,
+                   cached.localPackIds == localPackIds {
+                    engine = cached.engine
+                } else {
+                    let built: OfflineGazetteerSearchEngine
+                    if snapshot.sources.count == 1,
+                       let onlyId = snapshot.sources.first?.packId,
+                       maxLocalPacks >= 1,
+                       let single = lock.withLock({ cachedPackGazetteers[onlyId]?.singlePackEngine }) {
+                        built = single
+                    } else {
+                        built = IosMultiPackGazetteer.buildEngine(
+                            packs: snapshot.sources,
+                            cameraCenter: cameraCenter,
+                            maxLocalPacks: maxLocalPacks
+                        )
+                    }
+                    lock.withLock {
+                        cachedMergedSearchEngine = CachedMergedGazetteerSearchEngine(
+                            packSetSignature: snapshot.signature,
+                            localPackIds: localPackIds,
+                            engine: built
+                        )
+                        gazetteerEngineMergeCount &+= 1
+                    }
+                    engine = built
+                }
+                return engine.search(
+                    query: query,
+                    cameraCenter: cameraCenter,
+                    limit: limit,
+                    exploredResolver: exploredResolver
+                )
+            }
+            guard allowSynchronousWarmup else { return [] }
+        }
+
         let sources = ensureMultiPackGazetteerSources(in: rootOverride, catalogEntries: catalogEntries)
         if !sources.isEmpty {
-            return IosMultiPackGazetteer.search(
-                query: query,
+            let built = IosMultiPackGazetteer.buildEngine(
                 packs: sources,
                 cameraCenter: cameraCenter,
+                maxLocalPacks: maxLocalPacks
+            )
+            lock.withLock { gazetteerEngineMergeCount &+= 1 }
+            return built.search(
+                query: query,
+                cameraCenter: cameraCenter,
                 limit: limit,
-                maxLocalPacks: maxLocalPacks,
                 exploredResolver: exploredResolver
             )
         }
@@ -429,6 +575,31 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
+    private static func isSafeRegularFileOrAbsent(at url: URL, parentDirectory: URL) -> Bool {
+        var st = stat()
+        if lstat(url.path, &st) != 0 {
+            return errno == ENOENT
+        }
+        guard (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            return false
+        }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        return resolved.deletingLastPathComponent().path == parentDirectory.path
+            && resolved.lastPathComponent == url.lastPathComponent
+    }
+
+    private static func isSafeExistingRegularFile(at url: URL, parentDirectory: URL) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0,
+              (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              st.st_size > 0 else {
+            return false
+        }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        return resolved.deletingLastPathComponent().path == parentDirectory.path
+            && resolved.lastPathComponent == url.lastPathComponent
+    }
+
     private func loadOrReusePackGazetteer(
         packDirectory: URL,
         regionPacksRoot: URL,
@@ -446,6 +617,16 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let binName = info.releaseGeneration.map { "gazetteer_v1-\($0.uuidString).bin" } ?? "gazetteer_v1.bin"
         let binURL = info.canonicalPackDirectory.appendingPathComponent(binName)
 
+        // INVARIANT: Reject symlinked or escaping gazetteer .bin files before any read or write.
+        guard Self.isSafeRegularFileOrAbsent(at: binURL, parentDirectory: info.canonicalPackDirectory) else {
+            lock.withLock {
+                cachedPackGazetteers.removeValue(forKey: packId)
+                cachedMergedGazetteerEngine = nil
+                cachedMergedSearchEngine = nil
+            }
+            return nil
+        }
+
         if let existing = lock.withLock({ cachedPackGazetteers[packId] }),
            existing.binURL == binURL,
            existing.activeBasemapPath == info.activePmtilesURL.path,
@@ -456,19 +637,29 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return existing
         }
 
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: binURL.path) {
-            _ = try? nativeCore.buildGazetteerFromPMTiles(
-                pmtilesPath: info.activePmtilesURL.path,
-                outputBinPath: binURL.path
-            )
+        if !Self.isSafeExistingRegularFile(at: binURL, parentDirectory: info.canonicalPackDirectory) {
+            // If a non-regular file appeared concurrently, fail closed without building.
+            guard Self.isSafeRegularFileOrAbsent(at: binURL, parentDirectory: info.canonicalPackDirectory) else {
+                return nil
+            }
+            do {
+                _ = try nativeCore.buildGazetteerFromPMTiles(
+                    pmtilesPath: info.activePmtilesURL.path,
+                    outputBinPath: binURL.path
+                )
+            } catch {
+                // Never poison cachedPackGazetteers on transient build errors.
+                return nil
+            }
         }
-        if fm.fileExists(atPath: binURL.path) {
-            var mutableURL = binURL
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? mutableURL.setResourceValues(values)
+
+        guard Self.isSafeExistingRegularFile(at: binURL, parentDirectory: info.canonicalPackDirectory) else {
+            return nil
         }
+        var mutableURL = binURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutableURL.setResourceValues(values)
 
         let verifiedTitle = RegionPackDisplayNameResolver.installedTitle(
             in: info.canonicalPackDirectory,
@@ -482,11 +673,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             ?? catalogEntry?.bbox
             ?? RegionPackCatalogBBox(minLon: -180.0, minLat: -90.0, maxLon: 180.0, maxLat: 90.0)
 
-        let entries: [GazetteerEntry]
-        if let data = try? Data(contentsOf: binURL), !data.isEmpty {
-            entries = (try? OfflineGazetteerParser.parse(data, packId: packId, regionLabel: regionLabel)) ?? []
-        } else {
-            entries = []
+        guard let data = try? Data(contentsOf: binURL), !data.isEmpty,
+              let entries = try? OfflineGazetteerParser.parse(data, packId: packId, regionLabel: regionLabel) else {
+            // Never cache corrupt or unreadable .bin files so a later recovery can succeed.
+            return nil
         }
 
         // An older builder can finish after a pack swap. Verify release generation post-read before caching.
@@ -514,17 +704,21 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         lock.withLock {
             cachedPackGazetteers[packId] = cached
             cachedMergedGazetteerEngine = nil
+            cachedMergedSearchEngine = nil
         }
         return cached
     }
 
     private func loadUnindexedSinglePackGazetteerFallback(for packDirectory: URL) -> OfflineGazetteerSearchEngine {
-        let resolvedDir = packDirectory.standardizedFileURL
+        let resolvedDir = packDirectory.resolvingSymlinksInPath().standardizedFileURL
         let generation = try? InstalledPackRelease.read(resolvedDir).generation
         let name = generation.map { "gazetteer_v1-\($0.uuidString).bin" } ?? "gazetteer_v1.bin"
         let binURL = resolvedDir.appendingPathComponent(name)
+        guard Self.isSafeRegularFileOrAbsent(at: binURL, parentDirectory: resolvedDir) else {
+            return OfflineGazetteerSearchEngine()
+        }
         let fm = FileManager.default
-        if !fm.fileExists(atPath: binURL.path) {
+        if !Self.isSafeExistingRegularFile(at: binURL, parentDirectory: resolvedDir) {
             let pmtilesURL = resolvedDir.appendingPathComponent("basemap.pmtiles")
             if fm.fileExists(atPath: pmtilesURL.path) {
                 _ = try? nativeCore.buildGazetteerFromPMTiles(
@@ -533,12 +727,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 )
             }
         }
-        if fm.fileExists(atPath: binURL.path) {
-            var mutableURL = binURL
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? mutableURL.setResourceValues(values)
+        guard Self.isSafeExistingRegularFile(at: binURL, parentDirectory: resolvedDir) else {
+            return OfflineGazetteerSearchEngine()
         }
+        var mutableURL = binURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutableURL.setResourceValues(values)
         guard let data = try? Data(contentsOf: binURL), !data.isEmpty,
               (try? InstalledPackRelease.read(resolvedDir).generation) == generation else {
             return OfflineGazetteerSearchEngine()

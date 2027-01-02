@@ -1242,7 +1242,14 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public private(set) var packBBox: RegionPackCatalogBBox?
     public let overviewBasemap: URL?
     public private(set) var worldTileRouterCoordinator: IosWorldTileRouterCoordinator?
-    public var enableWorldTileRouter: Bool = true
+    public var enableWorldTileRouter: Bool = true {
+        didSet {
+            guard oldValue != enableWorldTileRouter else { return }
+            renderedAtlasSource = nil
+            waitingAtlasTitle = nil
+            revision &+= 1
+        }
+    }
     @Published public private(set) var worldGeneration: UInt64 = 0
     @Published public private(set) var mountedPackBBoxes: [RegionPackCatalogBBox] = []
     public var debugInitialZoomLevel: Double?
@@ -1757,7 +1764,9 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         _ installedPack: URL,
         center: RedactedGeoPoint? = nil,
         route: [RedactedGeoPoint]? = nil,
-        packBBox: RegionPackCatalogBBox? = nil
+        packBBox: RegionPackCatalogBBox? = nil,
+        refreshWorldRouter: Bool = false,
+        catalogEntries: [RegionPackCatalogEntry]? = nil
     ) throws {
         let validated = try Self.renderSource(installedPack, root: regionPacksRoot)
         plannerPreview = nil
@@ -1765,6 +1774,11 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         let previousExpected = expectedAtlasSourceURL
         self.basemap = validated
         self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
+        if refreshWorldRouter, let coordinator = worldTileRouterCoordinator {
+            let snapshot = coordinator.refreshFromDisk(catalogEntries: catalogEntries)
+            worldGeneration = snapshot.mountedPacks.isEmpty ? 0 : snapshot.generation
+            mountedPackBBoxes = snapshot.bboxes
+        }
         if expectedAtlasSourceURL != previousExpected {
             renderedAtlasSource = nil
             waitingAtlasTitle = nil

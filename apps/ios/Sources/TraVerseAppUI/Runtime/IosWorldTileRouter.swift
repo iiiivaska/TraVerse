@@ -589,8 +589,14 @@ public final class TraVerseWorldTileURLProtocol: URLProtocol, @unchecked Sendabl
     private static let registry = Registry()
 
     private let stateLock = NSLock()
+    // Serializes URLProtocolClient delivery against stopLoading() without blocking tile read/gunzip; recursive for re-entrant stopLoading().
+    private let deliveryLock = NSRecursiveLock()
     private var isStopped = false
     private var pendingOperation: Operation?
+
+    internal var hasPendingOperationForTesting: Bool {
+        stateLock.withLock { pendingOperation != nil }
+    }
 
     public static var interceptedRequestCount: Int64 {
         registry.interceptedRequests
@@ -704,19 +710,26 @@ public final class TraVerseWorldTileURLProtocol: URLProtocol, @unchecked Sendabl
 
         let operation = BlockOperation { [weak self] in
             guard let self else { return }
+            defer {
+                self.stateLock.withLock {
+                    self.pendingOperation = nil
+                }
+            }
             let stoppedBefore = self.stateLock.withLock { self.isStopped }
             guard !stoppedBefore else { return }
 
             let result = Self.buildResponse(for: capturedRequest, coordinator: coordinator)
 
-            let stoppedAfter = self.stateLock.withLock { self.isStopped }
-            guard !stoppedAfter else { return }
-
-            self.client?.urlProtocol(self, didReceive: result.response, cacheStoragePolicy: .notAllowed)
-            if !result.body.isEmpty {
-                self.client?.urlProtocol(self, didLoad: result.body)
+            // INVARIANT: Hold deliveryLock across final isStopped check + all URLProtocolClient callbacks so stopLoading() never returns while callbacks are in flight.
+            self.deliveryLock.withLock {
+                let stoppedNow = self.stateLock.withLock { self.isStopped }
+                guard !stoppedNow else { return }
+                self.client?.urlProtocol(self, didReceive: result.response, cacheStoragePolicy: .notAllowed)
+                if !result.body.isEmpty {
+                    self.client?.urlProtocol(self, didLoad: result.body)
+                }
+                self.client?.urlProtocolDidFinishLoading(self)
             }
-            self.client?.urlProtocolDidFinishLoading(self)
         }
 
         let alreadyStopped: Bool = stateLock.withLock {
@@ -729,11 +742,13 @@ public final class TraVerseWorldTileURLProtocol: URLProtocol, @unchecked Sendabl
     }
 
     public override func stopLoading() {
-        let op: Operation? = stateLock.withLock {
-            isStopped = true
-            let current = pendingOperation
-            pendingOperation = nil
-            return current
+        let op: Operation? = deliveryLock.withLock {
+            stateLock.withLock {
+                isStopped = true
+                let current = pendingOperation
+                pendingOperation = nil
+                return current
+            }
         }
         op?.cancel()
     }
@@ -751,11 +766,47 @@ public final class TraVerseWorldTileURLProtocol: URLProtocol, @unchecked Sendabl
             && url.password == nil
     }
 
+    private static func parseStrictAsciiUInt64(_ raw: Substring) -> UInt64? {
+        let bytes = raw.utf8
+        guard !bytes.isEmpty else { return nil }
+        if bytes.count > 1 && bytes.first == UInt8(ascii: "0") {
+            return nil
+        }
+        var value: UInt64 = 0
+        for byte in bytes {
+            guard byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") else {
+                return nil
+            }
+            let digit = UInt64(byte - UInt8(ascii: "0"))
+            let (mul, overflow1) = value.multipliedReportingOverflow(by: 10)
+            if overflow1 { return nil }
+            let (sum, overflow2) = mul.addingReportingOverflow(digit)
+            if overflow2 { return nil }
+            value = sum
+        }
+        return value
+    }
+
     private static func parseRoute(_ url: URL) -> ParsedRoute? {
-        let segments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        // Reject any query (?...), fragment (#...), percent-encoding (%...), double slashes (//), or trailing slash (/).
+        guard components.percentEncodedQuery == nil,
+              components.percentEncodedFragment == nil else {
+            return nil
+        }
+        let rawPath = components.percentEncodedPath
+        guard rawPath.hasPrefix("/"),
+              !rawPath.hasSuffix("/"),
+              !rawPath.contains("//"),
+              !rawPath.contains("%") else {
+            return nil
+        }
+        let segments = rawPath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
         guard let first = segments.first,
               first.hasPrefix("v"),
-              let generation = UInt64(first.dropFirst()),
+              let generation = parseStrictAsciiUInt64(first.dropFirst()),
               generation >= 1 else {
             return nil
         }
@@ -767,19 +818,17 @@ public final class TraVerseWorldTileURLProtocol: URLProtocol, @unchecked Sendabl
         if segments.count == 5 && segments[1] == "tiles" {
             let yRaw = segments[4]
             guard yRaw.hasSuffix(".pbf"),
-                  let z = Int(segments[2]),
-                  let x = Int(segments[3]),
-                  let y = Int(yRaw.dropLast(4)),
-                  (0...maxZoom).contains(z),
-                  x >= 0,
-                  y >= 0 else {
+                  let z64 = parseStrictAsciiUInt64(segments[2]),
+                  let x64 = parseStrictAsciiUInt64(segments[3]),
+                  let y64 = parseStrictAsciiUInt64(yRaw.dropLast(4)),
+                  z64 <= UInt64(maxZoom) else {
                 return nil
             }
-            let maxCoord = UInt64(1) << UInt64(z)
-            guard UInt64(x) < maxCoord, UInt64(y) < maxCoord else {
+            let maxCoord = UInt64(1) << z64
+            guard x64 < maxCoord, y64 < maxCoord else {
                 return nil
             }
-            return .vectorTile(generation: generation, z: UInt8(z), x: UInt32(x), y: UInt32(y))
+            return .vectorTile(generation: generation, z: UInt8(z64), x: UInt32(x64), y: UInt32(y64))
         }
 
         return nil

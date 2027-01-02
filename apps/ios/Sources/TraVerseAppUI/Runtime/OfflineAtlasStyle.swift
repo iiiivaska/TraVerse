@@ -226,6 +226,7 @@ enum OfflineAtlasStyle {
             "type": "geojson",
             "data": [
                 "type": "Feature",
+                "properties": [:] as [String: Any],
                 "geometry": [
                     "type": "MultiPolygon",
                     "coordinates": polygons,

@@ -317,11 +317,13 @@ final class Issue383WorldTileRouterAndGazetteerTests: XCTestCase {
         let basemapSrc = try XCTUnwrap(sources["basemap"] as? [String: Any])
         let maskSrc = try XCTUnwrap(sources["regional-mask"] as? [String: Any])
         let maskData = try XCTUnwrap(maskSrc["data"] as? [String: Any])
+        let maskProperties = try XCTUnwrap(maskData["properties"] as? [String: Any])
         let maskGeom = try XCTUnwrap(maskData["geometry"] as? [String: Any])
         let maskCoords = try XCTUnwrap(maskGeom["coordinates"] as? [[[[Double]]]])
 
         XCTAssertEqual(overviewSrc["url"] as? String, "pmtiles://" + overview.absoluteString)
         XCTAssertEqual(basemapSrc["url"] as? String, "tv-world://127.0.0.1/v1/tilejson.json")
+        XCTAssertTrue(maskProperties.isEmpty)
         XCTAssertEqual(maskGeom["type"] as? String, "MultiPolygon")
         XCTAssertEqual(maskCoords.count, 2)
 
@@ -610,6 +612,7 @@ final class Issue383WorldTileRouterAndGazetteerTests: XCTestCase {
         let baseB = packBDir.appendingPathComponent("basemap.pmtiles")
         let genB2File = packBDir.appendingPathComponent(".basemap-\(genB2.uuidString).pmtiles")
         try FileManager.default.linkItem(at: baseB, to: genB2File)
+        bridge.invalidateMultiPackGazetteerIndex()
 
         let updatedHits = bridge.searchMultiPackGazetteer(
             query: "Елагин",
@@ -621,6 +624,8 @@ final class Issue383WorldTileRouterAndGazetteerTests: XCTestCase {
 
         // 5. Delete pack B from disk -> immediately evicted from cache & search results!
         try FileManager.default.removeItem(at: packBDir)
+        let evicted = bridge.evictDeletedPackGazetteers()
+        XCTAssertEqual(evicted, Set(["ru-spe-saint-petersburg"]))
         let afterDeleteSpb = bridge.searchMultiPackGazetteer(
             query: "Санкт-Петербург",
             cameraCenter: RedactedGeoPoint(latDeg: 59.93, lonDeg: 30.33)
@@ -629,6 +634,399 @@ final class Issue383WorldTileRouterAndGazetteerTests: XCTestCase {
         XCTAssertEqual(bridge.cachedPackGazetteerIdsSnapshot(), Set(["ru-mow-moscow"]))
         XCTAssertEqual(bridge.searchMultiPackGazetteer(query: "Тверская").count, 1)
         XCTAssertEqual(spyCore.buildCount, 3)
+    }
+
+    // MARK: - 3. R2 QA Regression Tests (DEF-1 .. DEF-7)
+
+    func testDef1ConcurrentStartLoadingAndStopLoadingDeliversZeroPostStopCallbacksAndClearsPendingOp() throws {
+        let root = try makeTempDir(prefix: "tv-pr60a-def1")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let box = Self.tileToLonLatBBox(z: 10, x: 618, y: 320)
+        _ = try writeSyntheticPack(
+            in: root,
+            packId: "ru-mow-moscow",
+            displayName: "Москва",
+            bbox: box,
+            tiles: [(Self.zxyToTileId(z: 10, x: 618, y: 320), Data("TILE-DEF1".utf8))],
+            gzipStored: false,
+            releaseGeneration: nil
+        )
+
+        let delayedSession = DelayedTileWorldRouterSession(
+            payload: Data("TILE-DEF1-BODY".utf8),
+            delayMicros: 400
+        )
+        let coordinator = IosWorldTileRouterCoordinator(
+            regionPacksRoot: root,
+            session: delayedSession,
+            bindGlobalProtocol: true
+        )
+        defer { coordinator.close() }
+
+        let tileURL = try XCTUnwrap(URL(string: "tv-world://127.0.0.1/v1/tiles/10/618/320.pbf"))
+
+        // 1. Concurrent startLoading + stopLoading race across 80 iterations: 0 callbacks after stopLoading() returns.
+        for iter in 0..<80 {
+            let client = SpyURLProtocolClient()
+            let proto = TraVerseWorldTileURLProtocol(
+                request: URLRequest(url: tileURL),
+                cachedResponse: nil,
+                client: client
+            )
+            proto.startLoading()
+            usleep(UInt32((iter % 8) * 120))
+            proto.stopLoading()
+            client.markStopLoadingReturned()
+            // Allow worker queue to finish any in-flight work before checking post-stop invariant.
+            usleep(1_000)
+            XCTAssertEqual(client.callbacksAfterStopCount, 0, "Iteration \(iter) delivered callback after stopLoading() returned")
+            XCTAssertFalse(proto.hasPendingOperationForTesting, "Iteration \(iter) leaked pendingOperation")
+        }
+
+        // 2. Normal completion with re-entrant stopLoading() inside didFinishLoading: no deadlock and pendingOperation cleared.
+        let finishExpectation = expectation(description: "re-entrant stopLoading completes")
+        let reentrantClient = SpyURLProtocolClient(callStopOnFinish: true) {
+            finishExpectation.fulfill()
+        }
+        let normalProto = TraVerseWorldTileURLProtocol(
+            request: URLRequest(url: tileURL),
+            cachedResponse: nil,
+            client: reentrantClient
+        )
+        normalProto.startLoading()
+        wait(for: [finishExpectation], timeout: 5.0)
+        // Wait briefly for BlockOperation defer cleanup after didFinishLoading.
+        let deadline = Date().addingTimeInterval(2.0)
+        while normalProto.hasPendingOperationForTesting && Date() < deadline {
+            usleep(500)
+        }
+        XCTAssertFalse(normalProto.hasPendingOperationForTesting)
+        XCTAssertEqual(reentrantClient.callbacksAfterStopCount, 0)
+    }
+
+    func testDef2RepeatedKeystrokeSearchReusesCachedEngineWithoutDiskIoOrReNormalization() throws {
+        let root = try makeTempDir(prefix: "tv-pr60a-def2")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let packsRoot = root.appendingPathComponent("region_packs", isDirectory: true)
+        try FileManager.default.createDirectory(at: packsRoot, withIntermediateDirectories: true)
+
+        let boxA = RegionPackCatalogBBox(minLon: 37.30, minLat: 55.55, maxLon: 37.90, maxLat: 55.95)
+        let boxB = RegionPackCatalogBBox(minLon: 29.62, minLat: 59.78, maxLon: 30.63, maxLat: 60.13)
+        let packADir = try writeSyntheticPack(
+            in: packsRoot,
+            packId: "ru-mow-moscow",
+            displayName: "Москва",
+            bbox: boxA,
+            tiles: [(Self.zxyToTileId(z: 10, x: 618, y: 320), Data("A".utf8))],
+            gzipStored: false,
+            releaseGeneration: UUID()
+        )
+        _ = try writeSyntheticPack(
+            in: packsRoot,
+            packId: "ru-spe-saint-petersburg",
+            displayName: "Санкт-Петербург",
+            bbox: boxB,
+            tiles: [(Self.zxyToTileId(z: 10, x: 598, y: 298), Data("B".utf8))],
+            gzipStored: false,
+            releaseGeneration: UUID()
+        )
+
+        let spyCore = MultiPackGazetteerSpyCore { path in
+            if path.contains("ru-mow-moscow") {
+                return [
+                    GazetteerEntry(kind: .placeCity, coordinate: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173), nameRu: "Москва"),
+                    GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7652, lonDeg: 37.6048), nameRu: "Тверская улица"),
+                ]
+            }
+            return [
+                GazetteerEntry(kind: .placeCity, coordinate: RedactedGeoPoint(latDeg: 59.9343, lonDeg: 30.3351), nameRu: "Санкт-Петербург"),
+                GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 59.9350, lonDeg: 30.3250), nameRu: "Невский проспект"),
+            ]
+        }
+
+        let mainStore = try SqliteAtlasMainStore(mainSqliteURL: root.appendingPathComponent("main.sqlite"))
+        let wal = LiveWalRideRecorder(walDirectoryURL: root.appendingPathComponent("wal"), nativeCore: spyCore)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: mainStore,
+            riderID: "rider-def2",
+            nativeCore: spyCore,
+            walRecorder: wal,
+            installedPackDirectory: packADir,
+            regionPacksRoot: packsRoot
+        )
+
+        let moscowCam = RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62)
+        // Warm once, then simulate sequential keystrokes ("Т", "Тв", "Тве", "Твер", "Тверс").
+        _ = bridge.ensureMultiPackGazetteerSources()
+        for prefix in ["Т", "Тв", "Тве", "Твер", "Тверс"] {
+            let hits = bridge.searchMultiPackGazetteer(
+                query: prefix,
+                cameraCenter: moscowCam,
+                allowSynchronousWarmup: false
+            )
+            XCTAssertFalse(hits.isEmpty, "Expected hit for prefix \(prefix)")
+        }
+
+        let diag = bridge.gazetteerCacheDiagnosticsForTesting()
+        XCTAssertEqual(spyCore.buildCount, 2, "Per-pack .bin must be built only once per pack")
+        XCTAssertEqual(diag.diskScans, 1, "Repeated keystrokes must NOT re-scan regionPacksRoot on disk")
+        XCTAssertEqual(diag.engineMerges, 1, "Repeated keystrokes at same camera must reuse pre-normalized merged engine")
+    }
+
+    func testDef3NonFiniteCoordinatesNeverTrapOrViolateStrictWeakOrdering() {
+        let nanPt = RedactedGeoPoint(latDeg: .nan, lonDeg: .nan)
+        let posInfPt = RedactedGeoPoint(latDeg: .infinity, lonDeg: 37.6)
+        let negInfPt = RedactedGeoPoint(latDeg: 55.7, lonDeg: -.infinity)
+
+        // 1. GazetteerEntry.init and dedupKey never trap on NaN / +/-inf.
+        let nanEntry = GazetteerEntry(kind: .street, coordinate: nanPt, nameRu: "Тестовая улица")
+        let infEntry = GazetteerEntry(kind: .placeCity, coordinate: posInfPt, nameRu: "Бесконечность")
+        let negInfEntry = GazetteerEntry(kind: .park, coordinate: negInfPt, nameRu: "Парк")
+        XCTAssertTrue(nanEntry.id.contains("invalid"))
+        XCTAssertTrue(IosMultiPackGazetteer.dedupKey(for: nanEntry).contains("invalid"))
+        XCTAssertTrue(IosMultiPackGazetteer.dedupKey(for: infEntry).contains("invalid"))
+        XCTAssertTrue(IosMultiPackGazetteer.dedupKey(for: negInfEntry).contains("invalid"))
+
+        // 2. OfflineGazetteerParser.encode filters non-finite entries without trapping.
+        let validEntry = GazetteerEntry(
+            kind: .placeCity,
+            coordinate: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173),
+            nameRu: "Москва"
+        )
+        let encoded = OfflineGazetteerParser.encode([nanEntry, validEntry, infEntry])
+        XCTAssertEqual((try? OfflineGazetteerParser.parse(encoded))?.map(\.nameRu), ["Москва"])
+
+        // 3. orderPacks and search handle NaN / +/-inf cameraCenter and bboxes deterministically without violating strict weak ordering.
+        let validPack = PackGazetteerSource(
+            packId: "ru-mow-moscow",
+            regionLabel: "Москва",
+            bbox: RegionPackCatalogBBox(minLon: 37.30, minLat: 55.55, maxLon: 37.90, maxLat: 55.95),
+            entries: [validEntry, nanEntry]
+        )
+        let nanBBoxPack = PackGazetteerSource(
+            packId: "zz-nan-pack",
+            regionLabel: "NaN",
+            bbox: RegionPackCatalogBBox(minLon: .nan, minLat: 55.0, maxLon: 38.0, maxLat: 56.0),
+            entries: [infEntry]
+        )
+        let infBBoxPack = PackGazetteerSource(
+            packId: "aa-inf-pack",
+            regionLabel: "Inf",
+            bbox: RegionPackCatalogBBox(minLon: -.infinity, minLat: 55.0, maxLon: .infinity, maxLat: 56.0),
+            entries: [negInfEntry]
+        )
+        let mixedPacks = [nanBBoxPack, infBBoxPack, validPack]
+
+        for badCam in [nanPt, posInfPt, negInfPt] {
+            let ordered = IosMultiPackGazetteer.orderPacks(mixedPacks, relativeTo: badCam)
+            XCTAssertEqual(ordered.map(\.packId), ["ru-mow-moscow", "aa-inf-pack", "zz-nan-pack"])
+            let hits = IosMultiPackGazetteer.search(query: "Москва", packs: mixedPacks, cameraCenter: badCam)
+            XCTAssertEqual(hits.count, 1)
+            XCTAssertEqual(hits.first?.entry.nameRu, "Москва")
+            XCTAssertNil(hits.first?.distanceFromCameraMeters)
+            XCTAssertTrue(hits.first?.score.isFinite == true)
+        }
+
+        // Valid camera + NaN entry coordinate also scores finitely with nil distance.
+        let goodCam = RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62)
+        let nanEntryHits = IosMultiPackGazetteer.search(query: "Тестовая", packs: [validPack], cameraCenter: goodCam)
+        XCTAssertEqual(nanEntryHits.count, 1)
+        XCTAssertNil(nanEntryHits.first?.distanceFromCameraMeters)
+        XCTAssertTrue(nanEntryHits.first?.score.isFinite == true)
+    }
+
+    func testDef4TransientGazetteerBuildFailureRecoversAndSymlinkBinURLIsRejected() throws {
+        let root = try makeTempDir(prefix: "tv-pr60a-def4")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let packsRoot = root.appendingPathComponent("region_packs", isDirectory: true)
+        try FileManager.default.createDirectory(at: packsRoot, withIntermediateDirectories: true)
+
+        let boxA = RegionPackCatalogBBox(minLon: 37.30, minLat: 55.55, maxLon: 37.90, maxLat: 55.95)
+        let packADir = try writeSyntheticPack(
+            in: packsRoot,
+            packId: "ru-mow-moscow",
+            displayName: "Москва",
+            bbox: boxA,
+            tiles: [(Self.zxyToTileId(z: 10, x: 618, y: 320), Data("A".utf8))],
+            gzipStored: false,
+            releaseGeneration: nil
+        )
+
+        // 1. Transient failure on first build MUST NOT poison cachedPackGazetteers with empty entries.
+        let flakyCore = FlakyGazetteerSpyCore(
+            failCount: 1,
+            entries: [
+                GazetteerEntry(kind: .placeCity, coordinate: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173), nameRu: "Москва"),
+            ]
+        )
+        let mainStore = try SqliteAtlasMainStore(mainSqliteURL: root.appendingPathComponent("main.sqlite"))
+        let wal = LiveWalRideRecorder(walDirectoryURL: root.appendingPathComponent("wal"), nativeCore: flakyCore)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: mainStore,
+            riderID: "rider-def4",
+            nativeCore: flakyCore,
+            walRecorder: wal,
+            installedPackDirectory: packADir,
+            regionPacksRoot: packsRoot
+        )
+
+        let firstTry = bridge.ensureMultiPackGazetteerSources()
+        XCTAssertTrue(firstTry.isEmpty)
+        XCTAssertTrue(bridge.cachedPackGazetteerIdsSnapshot().isEmpty)
+        XCTAssertTrue(bridge.isMultiPackGazetteerDirty)
+
+        // Second attempt recovers cleanly and populates cache!
+        let secondTry = bridge.ensureMultiPackGazetteerSources()
+        XCTAssertEqual(secondTry.count, 1)
+        XCTAssertEqual(secondTry.first?.entries.map(\.nameRu), ["Москва"])
+        XCTAssertEqual(bridge.cachedPackGazetteerIdsSnapshot(), Set(["ru-mow-moscow"]))
+        XCTAssertFalse(bridge.isMultiPackGazetteerDirty)
+
+        // 2. Symlinked gazetteer_v1.bin MUST be rejected without reading external target!
+        let externalBin = root.appendingPathComponent("secret-external-gazetteer.bin")
+        let fakeData = OfflineGazetteerParser.encode([
+            GazetteerEntry(kind: .placeCity, coordinate: RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62), nameRu: "Секрет"),
+        ])
+        try fakeData.write(to: externalBin, options: .atomic)
+        let binURL = packADir.appendingPathComponent("gazetteer_v1.bin")
+        try? FileManager.default.removeItem(at: binURL)
+        try FileManager.default.createSymbolicLink(at: binURL, withDestinationURL: externalBin)
+
+        bridge.invalidateMultiPackGazetteerIndex()
+        let symlinkSources = bridge.ensureMultiPackGazetteerSources()
+        XCTAssertTrue(symlinkSources.isEmpty)
+        XCTAssertTrue(bridge.cachedPackGazetteerIdsSnapshot().isEmpty)
+    }
+
+    func testDef5StrictCanonicalURLParsingRejectsNonCanonicalPathsWith400() throws {
+        let root = try makeTempDir(prefix: "tv-pr60a-def5")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let box = Self.tileToLonLatBBox(z: 10, x: 618, y: 320)
+        _ = try writeSyntheticPack(
+            in: root,
+            packId: "ru-mow-moscow",
+            displayName: "Москва",
+            bbox: box,
+            tiles: [(Self.zxyToTileId(z: 10, x: 618, y: 320), Data("MVT".utf8))],
+            gzipStored: false,
+            releaseGeneration: nil
+        )
+        let coordinator = IosWorldTileRouterCoordinator(
+            regionPacksRoot: root,
+            session: SyntheticPmTilesWorldRouterSession(),
+            bindGlobalProtocol: false
+        )
+        defer { coordinator.close() }
+
+        let nonCanonicalURLs = [
+            "tv-world://127.0.0.1/v1/tilejson.json/",
+            "tv-world://127.0.0.1/v1//tiles/10/618/320.pbf",
+            "tv-world://127.0.0.1/v1/%74ilejson.json",
+            "tv-world://127.0.0.1/v+1/tiles/+10/+618/+320.pbf",
+            "tv-world://127.0.0.1/v1/tiles/+10/618/320.pbf",
+            "tv-world://127.0.0.1/v1/tilejson.json?x=1#f",
+            "tv-world://127.0.0.1/v1/tilejson.json?",
+            "tv-world://127.0.0.1/v1/tilejson.json#",
+            "tv-world://127.0.0.1/v01/tilejson.json",
+            "tv-world://127.0.0.1/v1/tiles/010/618/320.pbf",
+            "tv-world://127.0.0.1/v1/tiles/10/618/320.pbf?foo=1",
+            "tv-world://127.0.0.1/v1/tiles/10/618/320.pbf#frag",
+        ]
+        for raw in nonCanonicalURLs {
+            let url = try XCTUnwrap(URL(string: raw))
+            let (resp, body) = TraVerseWorldTileURLProtocol.buildResponse(for: URLRequest(url: url), coordinator: coordinator)
+            XCTAssertEqual(resp.statusCode, 400, "Expected HTTP 400 for non-canonical URL \(raw)")
+            XCTAssertEqual(resp.value(forHTTPHeaderField: "Cache-Control"), "no-store, max-age=0")
+            XCTAssertTrue(body.isEmpty)
+        }
+
+        // Valid canonical z=0, x=0, y=0 tile still parses cleanly (not 400).
+        let z0URL = try XCTUnwrap(URL(string: "tv-world://127.0.0.1/v1/tiles/0/0/0.pbf"))
+        let (z0Resp, _) = TraVerseWorldTileURLProtocol.buildResponse(for: URLRequest(url: z0URL), coordinator: coordinator)
+        XCTAssertEqual(z0Resp.statusCode, 204)
+    }
+
+    @MainActor
+    func testDef6EnableWorldTileRouterToggleAndSingleRevisionIncrement() throws {
+        final class MockFrame: AtlasTitleRenderSource {
+            let isAtlasMapVisible = true
+            var atlasBasemapURL: URL?
+        }
+
+        let root = try makeTempDir(prefix: "tv-pr60a-def6")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let boxA = RegionPackCatalogBBox(minLon: 37.30, minLat: 55.55, maxLon: 37.90, maxLat: 55.95)
+        let boxB = RegionPackCatalogBBox(minLon: 29.62, minLat: 59.78, maxLon: 30.63, maxLat: 60.13)
+        let packADir = try writeSyntheticPack(
+            in: root,
+            packId: "ru-mow-moscow",
+            displayName: "Москва",
+            bbox: boxA,
+            tiles: [(Self.zxyToTileId(z: 10, x: 618, y: 320), Data("A".utf8))],
+            gzipStored: false,
+            releaseGeneration: UUID()
+        )
+
+        let coordinator = IosWorldTileRouterCoordinator(
+            regionPacksRoot: root,
+            session: SyntheticPmTilesWorldRouterSession(),
+            bindGlobalProtocol: false
+        )
+        defer { coordinator.close() }
+
+        let provider = try LiveMapLibreViewportProvider(
+            installedPack: packADir,
+            regionPacksRoot: root,
+            route: [],
+            cells: [],
+            center: RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62),
+            packBBox: boxA
+        )
+        provider.attachWorldTileRouter(coordinator)
+
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+        let frame = MockFrame()
+        _ = provider.beginAtlasPitch(on: frame, settings: store.makeMapViewportContext(for: .atlasCorridor))
+        frame.atlasBasemapURL = URL(string: "tv-world://127.0.0.1/v1/tilejson.json")
+        _ = provider.confirmAtlasSource(on: frame)
+
+        // 1. Runtime toggle enableWorldTileRouter = false bumps revision and resets renderedAtlasSource!
+        let revBeforeDisable = provider.revision
+        provider.enableWorldTileRouter = false
+        XCTAssertEqual(provider.revision, revBeforeDisable + 1)
+        XCTAssertFalse(provider.isWorldTileRouterActive)
+        // Old composite URL no longer confirms single-pack source; new pmtiles:// URL must confirm.
+        XCTAssertNil(provider.confirmAtlasSource(on: frame))
+        var fallbackTitles: [String] = []
+        provider.presentAtlasTitle("Москва") { fallbackTitles.append($0) }
+        XCTAssertEqual(fallbackTitles, ["Офлайн-карта"])
+
+        // Re-enabling bumps revision again cleanly.
+        let revBeforeEnable = provider.revision
+        provider.enableWorldTileRouter = true
+        XCTAssertEqual(provider.revision, revBeforeEnable + 1)
+        XCTAssertTrue(provider.isWorldTileRouterActive)
+
+        // 2. Installing pack B + mountInstalledPack(..., refreshWorldRouter: true) updates both basemap & world router in EXACTLY ONE revision bump.
+        let packBDir = try writeSyntheticPack(
+            in: root,
+            packId: "ru-spe-saint-petersburg",
+            displayName: "Санкт-Петербург",
+            bbox: boxB,
+            tiles: [(Self.zxyToTileId(z: 10, x: 598, y: 298), Data("B".utf8))],
+            gzipStored: false,
+            releaseGeneration: UUID()
+        )
+        let revBeforeMount = provider.revision
+        try provider.mountInstalledPack(
+            packBDir,
+            center: RedactedGeoPoint(latDeg: 59.93, lonDeg: 30.33),
+            packBBox: boxB,
+            refreshWorldRouter: true
+        )
+        XCTAssertEqual(provider.revision, revBeforeMount + 1, "Combined mount + world router refresh must increment revision exactly once")
+        XCTAssertEqual(provider.worldGeneration, 2)
+        XCTAssertEqual(provider.mountedPackBBoxes.count, 2)
     }
 
     // MARK: - Synthetic PMTiles v3 & Fixture Helpers
@@ -1083,6 +1481,151 @@ private final class MultiPackGazetteerSpyCore: NativeCoreBridging, @unchecked Se
         let data = OfflineGazetteerParser.encode(entries)
         try data.write(to: URL(fileURLWithPath: outputBinPath), options: .atomic)
         return NativeGazetteerBuildStats(tilesScanned: 2, entriesWritten: UInt32(entries.count), elapsedMs: 1)
+    }
+
+    func close() {}
+}
+
+private final class DelayedTileWorldRouterSession: WorldTileRouterSessionPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+    private var gen: UInt64 = 0
+    private let payload: Data
+    private let delayMicros: UInt32
+
+    init(payload: Data, delayMicros: UInt32) {
+        self.payload = payload
+        self.delayMicros = delayMicros
+    }
+
+    var isClosed: Bool { lock.withLock { closed } }
+
+    func setPacks(_ packs: [NativeWorldPackEntry]) throws -> UInt64 {
+        lock.withLock {
+            gen &+= 1
+            return gen
+        }
+    }
+
+    func getTile(z: UInt8, x: UInt32, y: UInt32) throws -> NativeWorldTileResult {
+        if delayMicros > 0 {
+            usleep(delayMicros)
+        }
+        let g = lock.withLock { gen }
+        return NativeWorldTileResult(status: .ok, data: payload, generation: g, isGzipped: false, wasMerged: false, sourcePackCount: 1)
+    }
+
+    func generation() throws -> UInt64 { lock.withLock { gen } }
+
+    func close() { lock.withLock { closed = true } }
+}
+
+private final class SpyURLProtocolClient: NSObject, URLProtocolClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopReturned = false
+    private var _callbacksAfterStopCount = 0
+    private let callStopOnFinish: Bool
+    private let onFinish: (@Sendable () -> Void)?
+
+    init(callStopOnFinish: Bool = false, onFinish: (@Sendable () -> Void)? = nil) {
+        self.callStopOnFinish = callStopOnFinish
+        self.onFinish = onFinish
+    }
+
+    var callbacksAfterStopCount: Int {
+        lock.withLock { _callbacksAfterStopCount }
+    }
+
+    func markStopLoadingReturned() {
+        lock.withLock { stopReturned = true }
+    }
+
+    private func recordCallback() {
+        lock.withLock {
+            if stopReturned {
+                _callbacksAfterStopCount += 1
+            }
+        }
+    }
+
+    func urlProtocol(_ protocol: URLProtocol, wasRedirectedTo request: URLRequest, redirectResponse: URLResponse) {
+        recordCallback()
+    }
+
+    func urlProtocol(_ protocol: URLProtocol, cachedResponseIsValid cachedResponse: CachedURLResponse) {
+        recordCallback()
+    }
+
+    func urlProtocol(_ protocol: URLProtocol, didReceive response: URLResponse, cacheStoragePolicy policy: URLCache.StoragePolicy) {
+        recordCallback()
+    }
+
+    func urlProtocol(_ protocol: URLProtocol, didLoad data: Data) {
+        recordCallback()
+    }
+
+    func urlProtocolDidFinishLoading(_ protocol: URLProtocol) {
+        recordCallback()
+        if callStopOnFinish {
+            `protocol`.stopLoading()
+            markStopLoadingReturned()
+        }
+        onFinish?()
+    }
+
+    func urlProtocol(_ protocol: URLProtocol, didFailWithError error: any Error) {
+        recordCallback()
+    }
+
+    func urlProtocol(_ protocol: URLProtocol, didReceive challenge: URLAuthenticationChallenge) {
+        recordCallback()
+    }
+
+    func urlProtocol(_ protocol: URLProtocol, didCancel challenge: URLAuthenticationChallenge) {
+        recordCallback()
+    }
+}
+
+private final class FlakyGazetteerSpyCore: NativeCoreBridging, @unchecked Sendable {
+    private let lock = NSLock()
+    private var remainingFailures: Int
+    private let entries: [GazetteerEntry]
+
+    init(failCount: Int, entries: [GazetteerEntry]) {
+        self.remainingFailures = failCount
+        self.entries = entries
+    }
+
+    func abiSnapshot() throws -> NativeCoreABISnapshot {
+        throw NativeCoreBridgeError.unavailable
+    }
+
+    func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+        0x8a11aa780007fff
+    }
+
+    func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) {
+        (55.75, 37.62)
+    }
+
+    func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 {
+        0x8711aa780ffffff
+    }
+
+    func buildGazetteerFromPMTiles(pmtilesPath: String, outputBinPath: String) throws -> NativeGazetteerBuildStats {
+        let shouldFail: Bool = lock.withLock {
+            if remainingFailures > 0 {
+                remainingFailures -= 1
+                return true
+            }
+            return false
+        }
+        if shouldFail {
+            throw NativeCoreBridgeError.unavailable
+        }
+        let data = OfflineGazetteerParser.encode(entries)
+        try data.write(to: URL(fileURLWithPath: outputBinPath), options: .atomic)
+        return NativeGazetteerBuildStats(tilesScanned: 1, entriesWritten: UInt32(entries.count), elapsedMs: 1)
     }
 
     func close() {}

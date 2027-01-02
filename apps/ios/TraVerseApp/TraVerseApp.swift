@@ -662,10 +662,12 @@ private final class TraVerseAppController: ObservableObject {
         }
         uiStore.onSearchOfflineGazetteer = { [weak bridge, weak nativeCore] query, cameraCenter in
             guard let bridge else { return [] }
+            bridge.scheduleBackgroundGazetteerRefreshIfNeeded()
             let unlocked = Set(bridge.allUnlockedCellIDs())
             return bridge.searchMultiPackGazetteer(
                 query: query,
                 cameraCenter: cameraCenter,
+                allowSynchronousWarmup: false,
                 exploredResolver: { coord in
                     guard let cell = try? nativeCore?.latLngToCell(lat: coord.latDeg, lon: coord.lonDeg, resolution: 10) else {
                         return nil
@@ -2442,7 +2444,12 @@ private final class TraVerseAppController: ObservableObject {
                 guard let mapProvider else { return false }
                 do {
                     try mapProvider.mountInstalledPack(
-                        packDirectory, center: packCenter, route: routedCoords, packBBox: catalogBBox
+                        packDirectory,
+                        center: packCenter,
+                        route: routedCoords,
+                        packBBox: catalogBBox,
+                        refreshWorldRouter: true,
+                        catalogEntries: catalogEntries
                     )
                 } catch {
                     return false
@@ -2478,7 +2485,12 @@ private final class TraVerseAppController: ObservableObject {
             ? candidate
             : LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: paths.regionPacksDirectoryURL)
         guard let installedDir else { return }
-        await applyInstalledPack(at: installedDir, to: store, catalogEntry: matchedEntry)
+        let applied = await applyInstalledPack(at: installedDir, to: store, catalogEntry: matchedEntry)
+        if !applied {
+            // Ensure newly installed pack is visible to composite world router & gazetteer even if mount/quest deferred.
+            mapProvider?.refreshWorldTileRouter(catalogEntries: catalogEntries)
+            runtimeBridge?.invalidateMultiPackGazetteerIndex()
+        }
     }
 
     @discardableResult
@@ -2488,7 +2500,11 @@ private final class TraVerseAppController: ObservableObject {
         catalogEntry: RegionPackCatalogEntry?,
         cachedTitleEntry: RegionPackCatalogEntry? = nil
     ) async -> Bool {
-        guard pendingMount == nil else { return false }
+        guard pendingMount == nil else {
+            mapProvider?.refreshWorldTileRouter(catalogEntries: catalogEntries)
+            runtimeBridge?.invalidateMultiPackGazetteerIndex()
+            return false
+        }
         demProvider?.invalidateSnapshot()
         let resolvedBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
         if let bbox = catalogEntry?.bbox {
@@ -2527,6 +2543,8 @@ private final class TraVerseAppController: ObservableObject {
         pendingMount = nil
         guard applied, isMounted(packDirectory) else {
             runtimeBridge?.updateInstalledPackDirectory(activePackDirectory)
+            mapProvider?.refreshWorldTileRouter(catalogEntries: catalogEntries)
+            runtimeBridge?.invalidateMultiPackGazetteerIndex()
             return false
         }
         activePackDirectory = packDirectory
@@ -2537,7 +2555,6 @@ private final class TraVerseAppController: ObservableObject {
             RegionPackDisplayNameResolver.installedTitle(in: packDirectory, entry: $0)
         } ?? title
         runtimeBridge?.updateCatalogEntriesForGazetteer(catalogEntries)
-        mapProvider?.refreshWorldTileRouter(catalogEntries: catalogEntries)
         // Lazily build/load per-pack gazetteer_v1-<gen>.bin off main thread (isExcludedFromBackup = true).
         let bridgeForGazetteer = runtimeBridge
         Task.detached(priority: .utility) { [weak store] in

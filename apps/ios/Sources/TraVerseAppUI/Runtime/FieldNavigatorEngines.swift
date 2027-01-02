@@ -239,7 +239,13 @@ public struct GazetteerEntry: Equatable, Sendable, Identifiable, CustomStringCon
         self.nameAlt = nameAlt
         self.regionLabel = regionLabel
         self.packId = packId
-        self.id = "\(kind.rawValue)-\(Int((coordinate.latDeg * 1_000_000).rounded()))-\(Int((coordinate.lonDeg * 1_000_000).rounded()))-\(nameRu)"
+        let latPart: String = coordinate.latDeg.isFinite
+            ? String(Int((min(max(coordinate.latDeg, -90.0), 90.0) * 1_000_000.0).rounded()))
+            : "invalid"
+        let lonPart: String = coordinate.lonDeg.isFinite
+            ? String(Int((min(max(coordinate.lonDeg, -180.0), 180.0) * 1_000_000.0).rounded()))
+            : "invalid"
+        self.id = "\(kind.rawValue)-\(latPart)-\(lonPart)-\(nameRu)"
     }
 
     // INVARIANT: ADR-006 §5.2 — never leak place names or coordinates into logs/breadcrumbs.
@@ -365,20 +371,23 @@ public enum OfflineGazetteerParser {
     }
 
     public static func encode(_ entries: [GazetteerEntry]) -> Data {
+        let validEntries = entries.filter { $0.coordinate.latDeg.isFinite && $0.coordinate.lonDeg.isFinite }
         var out = Data()
-        out.reserveCapacity(headerSizeBytes + entries.count * 32)
+        out.reserveCapacity(headerSizeBytes + validEntries.count * 32)
         out.append(contentsOf: [0x54, 0x56, 0x47, 0x5A]) // TVGZ
         appendUInt16Le(formatVersion, to: &out)
         appendUInt16Le(0, to: &out)
-        appendUInt32Le(UInt32(entries.count), to: &out)
+        appendUInt32Le(UInt32(validEntries.count), to: &out)
 
-        for entry in entries {
+        for entry in validEntries {
             let ruBytes = Array(entry.nameRu.utf8)
             let altBytes = Array((entry.nameAlt ?? "").utf8)
             out.append(entry.kind.rawValue)
             out.append(0)
-            appendInt32Le(Int32((entry.coordinate.latDeg * 1_000_000.0).rounded()), to: &out)
-            appendInt32Le(Int32((entry.coordinate.lonDeg * 1_000_000.0).rounded()), to: &out)
+            let clampedLat = min(max(entry.coordinate.latDeg, -90.0), 90.0)
+            let clampedLon = min(max(entry.coordinate.lonDeg, -180.0), 180.0)
+            appendInt32Le(Int32((clampedLat * 1_000_000.0).rounded()), to: &out)
+            appendInt32Le(Int32((clampedLon * 1_000_000.0).rounded()), to: &out)
             appendUInt16Le(UInt16(min(ruBytes.count, Int(UInt16.max))), to: &out)
             out.append(contentsOf: ruBytes.prefix(Int(UInt16.max)))
             appendUInt16Le(UInt16(min(altBytes.count, Int(UInt16.max))), to: &out)
@@ -461,9 +470,12 @@ public final class OfflineGazetteerSearchEngine: @unchecked Sendable {
         guard !normQuery.isEmpty, !entries.isEmpty else { return [] }
         let maxResults = min(max(limit, 1), Self.defaultMaxResults)
         let isShort = normQuery.count <= Self.shortQueryMaxLen
-        let camLat = cameraCenter?.latDeg ?? 0.0
-        let camLon = cameraCenter?.lonDeg ?? 0.0
-        let metersPerDegLon = cameraCenter != nil
+        let validCamera: RedactedGeoPoint? = cameraCenter.flatMap {
+            ($0.latDeg.isFinite && $0.lonDeg.isFinite) ? $0 : nil
+        }
+        let camLat = validCamera?.latDeg ?? 0.0
+        let camLon = validCamera?.lonDeg ?? 0.0
+        let metersPerDegLon = validCamera != nil
             ? Self.metersPerDegLat * max(1e-6, cos(camLat * .pi / 180.0))
             : 0.0
 
@@ -485,18 +497,21 @@ public final class OfflineGazetteerSearchEngine: @unchecked Sendable {
 
             let boost = Self.categoryBoost(kindCode: kinds[i], isShortQuery: isShort)
             let proximity: Double
-            if cameraCenter != nil {
+            if validCamera != nil && lats[i].isFinite && lons[i].isFinite {
                 let dy = (lats[i] - camLat) * Self.metersPerDegLat
                 var dLon = lons[i] - camLon
                 if dLon > 180.0 { dLon -= 360.0 } else if dLon < -180.0 { dLon += 360.0 }
                 let dx = dLon * metersPerDegLon
                 let dist = sqrt(dx * dx + dy * dy)
-                proximity = Self.proximityMaxBonus / (1.0 + dist / Self.proximityHalfDecayMeters)
+                proximity = (dist.isFinite && dist >= 0.0)
+                    ? Self.proximityMaxBonus / (1.0 + dist / Self.proximityHalfDecayMeters)
+                    : 0.0
             } else {
                 proximity = 0.0
             }
 
             let total = textScore + boost + proximity
+            guard total.isFinite else { continue }
             if topCount < maxResults || total > topScores[topCount - 1] {
                 var pos = topCount < maxResults ? topCount : (maxResults - 1)
                 if topCount < maxResults { topCount += 1 }
@@ -515,11 +530,13 @@ public final class OfflineGazetteerSearchEngine: @unchecked Sendable {
         results.reserveCapacity(topCount)
         for k in 0..<topCount {
             let entry = entries[topIndices[k]]
-            let exactDist: Double? = cameraCenter.map { cam in
-                LiveLocationFixFilter.haversineMeters(
+            let exactDist: Double? = validCamera.flatMap { cam in
+                guard entry.coordinate.latDeg.isFinite, entry.coordinate.lonDeg.isFinite else { return nil }
+                let d = LiveLocationFixFilter.haversineMeters(
                     lat1: cam.latDeg, lon1: cam.lonDeg,
                     lat2: entry.coordinate.latDeg, lon2: entry.coordinate.lonDeg
                 )
+                return d.isFinite ? d : nil
             }
             results.append(
                 GazetteerSearchResult(
@@ -633,58 +650,77 @@ public enum IosMultiPackGazetteer {
 
     public static func dedupKey(for entry: GazetteerEntry) -> String {
         let normName = OfflineGazetteerSearchEngine.normalize(entry.nameRu)
-        let latBucket = Int((entry.coordinate.latDeg * 10_000.0).rounded())
-        let lonBucket = Int((entry.coordinate.lonDeg * 10_000.0).rounded())
+        let latBucket: String = entry.coordinate.latDeg.isFinite
+            ? String(Int((min(max(entry.coordinate.latDeg, -90.0), 90.0) * 10_000.0).rounded()))
+            : "invalid"
+        let lonBucket: String = entry.coordinate.lonDeg.isFinite
+            ? String(Int((min(max(entry.coordinate.lonDeg, -180.0), 180.0) * 10_000.0).rounded()))
+            : "invalid"
         return "\(entry.kind.rawValue)|\(normName)|\(latBucket)|\(lonBucket)"
     }
 
+    private static func isFiniteBBox(_ bbox: RegionPackCatalogBBox) -> Bool {
+        bbox.minLat.isFinite && bbox.maxLat.isFinite && bbox.minLon.isFinite && bbox.maxLon.isFinite
+    }
+
+    private static func safeBBoxArea(_ bbox: RegionPackCatalogBBox) -> Double {
+        guard isFiniteBBox(bbox) else { return Double.greatestFiniteMagnitude }
+        let area = RegionPackCatalogSelector.bboxArea(of: bbox)
+        return area.isFinite ? area : Double.greatestFiniteMagnitude
+    }
+
     public static func distanceToBBoxMeters(point: RedactedGeoPoint, bbox: RegionPackCatalogBBox) -> Double {
+        guard point.latDeg.isFinite, point.lonDeg.isFinite, isFiniteBBox(bbox) else {
+            return Double.greatestFiniteMagnitude
+        }
         if RegionPackCatalogSelector.contains(point: point, bbox: bbox) {
             return 0.0
         }
         let clampedLat = min(max(point.latDeg, bbox.minLat), bbox.maxLat)
         let clampedLon = min(max(point.lonDeg, bbox.minLon), bbox.maxLon)
-        return LiveLocationFixFilter.haversineMeters(
+        let dist = LiveLocationFixFilter.haversineMeters(
             lat1: point.latDeg, lon1: point.lonDeg,
             lat2: clampedLat, lon2: clampedLon
         )
+        return dist.isFinite ? dist : Double.greatestFiniteMagnitude
     }
 
     public static func orderPacks(
         _ packs: [PackGazetteerSource],
         relativeTo cameraCenter: RedactedGeoPoint?
     ) -> [PackGazetteerSource] {
-        guard let cam = cameraCenter else {
-            return packs.sorted { lhs, rhs in
-                let lhsArea = RegionPackCatalogSelector.bboxArea(of: lhs.bbox)
-                let rhsArea = RegionPackCatalogSelector.bboxArea(of: rhs.bbox)
-                if lhsArea != rhsArea { return lhsArea < rhsArea }
-                return lhs.packId < rhs.packId
+        let validCam: RedactedGeoPoint? = cameraCenter.flatMap {
+            ($0.latDeg.isFinite && $0.lonDeg.isFinite) ? $0 : nil
+        }
+        guard let cam = validCam else {
+            let keyed = packs.map { (pack: $0, area: safeBBoxArea($0.bbox)) }
+            return keyed.sorted { lhs, rhs in
+                if lhs.area != rhs.area { return lhs.area < rhs.area }
+                return lhs.pack.packId < rhs.pack.packId
+            }.map(\.pack)
+        }
+        let keyed = packs.map { pack -> (pack: PackGazetteerSource, dist: Double, area: Double, centerDist: Double) in
+            let dist = distanceToBBoxMeters(point: cam, bbox: pack.bbox)
+            let area = safeBBoxArea(pack.bbox)
+            let centerDist: Double
+            if isFiniteBBox(pack.bbox) {
+                let rawCenter = LiveLocationFixFilter.haversineMeters(
+                    lat1: cam.latDeg, lon1: cam.lonDeg,
+                    lat2: (pack.bbox.minLat + pack.bbox.maxLat) * 0.5,
+                    lon2: (pack.bbox.minLon + pack.bbox.maxLon) * 0.5
+                )
+                centerDist = rawCenter.isFinite ? rawCenter : Double.greatestFiniteMagnitude
+            } else {
+                centerDist = Double.greatestFiniteMagnitude
             }
+            return (pack: pack, dist: dist, area: area, centerDist: centerDist)
         }
-        return packs.sorted { lhs, rhs in
-            let lhsDist = distanceToBBoxMeters(point: cam, bbox: lhs.bbox)
-            let rhsDist = distanceToBBoxMeters(point: cam, bbox: rhs.bbox)
-            if lhsDist != rhsDist { return lhsDist < rhsDist }
-
-            let lhsArea = RegionPackCatalogSelector.bboxArea(of: lhs.bbox)
-            let rhsArea = RegionPackCatalogSelector.bboxArea(of: rhs.bbox)
-            if lhsArea != rhsArea { return lhsArea < rhsArea }
-
-            let lhsCenterDist = LiveLocationFixFilter.haversineMeters(
-                lat1: cam.latDeg, lon1: cam.lonDeg,
-                lat2: (lhs.bbox.minLat + lhs.bbox.maxLat) * 0.5,
-                lon2: (lhs.bbox.minLon + lhs.bbox.maxLon) * 0.5
-            )
-            let rhsCenterDist = LiveLocationFixFilter.haversineMeters(
-                lat1: cam.latDeg, lon1: cam.lonDeg,
-                lat2: (rhs.bbox.minLat + rhs.bbox.maxLat) * 0.5,
-                lon2: (rhs.bbox.minLon + rhs.bbox.maxLon) * 0.5
-            )
-            if lhsCenterDist != rhsCenterDist { return lhsCenterDist < rhsCenterDist }
-
-            return lhs.packId < rhs.packId
-        }
+        return keyed.sorted { lhs, rhs in
+            if lhs.dist != rhs.dist { return lhs.dist < rhs.dist }
+            if lhs.area != rhs.area { return lhs.area < rhs.area }
+            if lhs.centerDist != rhs.centerDist { return lhs.centerDist < rhs.centerDist }
+            return lhs.pack.packId < rhs.pack.packId
+        }.map(\.pack)
     }
 
     public static func selectNearestPackIds(
