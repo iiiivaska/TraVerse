@@ -1,0 +1,46 @@
+{
+  "pack_id": "ru-klu-kaluga",
+  "display_name": "Калужская область",
+  "name_en": "Kaluga Oblast",
+  "epoch_name": "klu-kaluga",
+  "wave": 1,
+  "priority_rank": 3,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-KLU",
+  "description_ru": "Калужская область полностью: Калуга, Обнинск, Малоярославец, Боровск, Балабаново, Таруса, Жуков, Козельск, Сухиничи, Киров, Людиново, Юхнов, Кондрово, Медынь, Мосальск, Спас-Деменск, Жиздра, Хвастовичи",
+  "bbox": [
+    33.25,
+    53.25,
+    37.25,
+    55.5
+  ],
+  "checkpoints_lat_lon": {
+    "kaluga": [
+      54.5138,
+      36.2612
+    ],
+    "obninsk": [
+      55.0944,
+      36.6122
+    ],
+    "maloyaroslavets": [
+      55.0161,
+      36.4681
+    ],
+    "tarusa": [
+      54.7303,
+      37.1811
+    ],
+    "kozelsk": [
+      54.0358,
+      35.7836
+    ],
+    "kirov_klu": [
+      54.0794,
+      34.3106
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

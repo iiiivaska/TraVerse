@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-lip-lipetsk",
+  "display_name": "Липецкая область",
+  "name_en": "Lipetsk Oblast",
+  "epoch_name": "lip-lipetsk",
+  "wave": 2,
+  "priority_rank": 15,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-LIP",
+  "description_ru": "Липецкая область полностью (Липецк, Елец, Грязи, Лебедянь, Данков, Чаплыгин, Усмань, Задонск, Измалково)",
+  "bbox": [
+    37.5,
+    51.75,
+    41.0,
+    53.75
+  ],
+  "checkpoints_lat_lon": {
+    "lipetsk": [
+      52.6088,
+      39.5992
+    ],
+    "yelets": [
+      52.6238,
+      38.5018
+    ],
+    "lebedyan": [
+      53.0189,
+      39.1319
+    ],
+    "usman": [
+      52.0522,
+      39.7336
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

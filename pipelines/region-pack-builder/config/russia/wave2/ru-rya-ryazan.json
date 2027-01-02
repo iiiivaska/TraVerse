@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-rya-ryazan",
+  "display_name": "Рязанская область",
+  "name_en": "Ryazan Oblast",
+  "epoch_name": "rya-ryazan",
+  "wave": 2,
+  "priority_rank": 8,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-RYA",
+  "description_ru": "Рязанская область полностью (Рязань, Касимов, Спас-Клепики, Сасово, Скопин, Ряжск, Михайлов, Кадом)",
+  "bbox": [
+    38.5,
+    53.25,
+    42.75,
+    55.5
+  ],
+  "checkpoints_lat_lon": {
+    "ryazan": [
+      54.6292,
+      39.7364
+    ],
+    "spas_klepiki": [
+      55.1375,
+      40.1783
+    ],
+    "kasimov": [
+      54.9408,
+      41.3964
+    ],
+    "skopin": [
+      53.8256,
+      39.5494
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

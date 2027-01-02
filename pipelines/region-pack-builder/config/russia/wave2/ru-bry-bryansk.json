@@ -1,0 +1,39 @@
+{
+  "pack_id": "ru-bry-bryansk",
+  "display_name": "Брянская область",
+  "name_en": "Bryansk Oblast",
+  "epoch_name": "bry-bryansk",
+  "wave": 2,
+  "priority_rank": 13,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-BRY",
+  "description_ru": "Брянская область полностью в границах до 2014 г. (Брянск, Клинцы, Новозыбков, Дятьково, Унеча, Карачев, Стародуб, Севск, Злынка)",
+  "bbox": [
+    31.0,
+    51.75,
+    35.5,
+    54.25
+  ],
+  "checkpoints_lat_lon": {
+    "bryansk": [
+      53.2436,
+      34.3634
+    ],
+    "karachev": [
+      53.1233,
+      34.9831
+    ],
+    "klintsy": [
+      52.7525,
+      32.2375
+    ],
+    "novozybkov": [
+      52.5333,
+      31.9381
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/central-fed-district.poly"
+}

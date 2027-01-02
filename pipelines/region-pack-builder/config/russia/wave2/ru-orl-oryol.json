@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-orl-oryol",
+  "display_name": "Орловская область",
+  "name_en": "Oryol Oblast",
+  "epoch_name": "orl-oryol",
+  "wave": 2,
+  "priority_rank": 14,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-ORL",
+  "description_ru": "Орловская область полностью (Орёл, Ливны, Мценск, Болхов, Дмитровск, Малоархангельск, Новосиль)",
+  "bbox": [
+    34.75,
+    52.0,
+    38.25,
+    53.75
+  ],
+  "checkpoints_lat_lon": {
+    "oryol": [
+      52.9651,
+      36.0785
+    ],
+    "mtsensk": [
+      53.2775,
+      36.5719
+    ],
+    "livny": [
+      52.4239,
+      37.6061
+    ],
+    "bolkhov": [
+      53.4439,
+      36.0061
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

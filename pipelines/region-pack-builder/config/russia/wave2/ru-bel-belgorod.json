@@ -1,0 +1,39 @@
+{
+  "pack_id": "ru-bel-belgorod",
+  "display_name": "Белгородская область",
+  "name_en": "Belgorod Oblast",
+  "epoch_name": "bel-belgorod",
+  "wave": 2,
+  "priority_rank": 11,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-BEL",
+  "description_ru": "Белгородская область полностью в границах до 2014 г. (Белгород, Старый Оскол, Губкин, Шебекино, Алексеевка, Валуйки, Грайворон, Ровеньки)",
+  "bbox": [
+    35.25,
+    49.75,
+    39.5,
+    51.5
+  ],
+  "checkpoints_lat_lon": {
+    "belgorod": [
+      50.5954,
+      36.5873
+    ],
+    "stary_oskol": [
+      51.2967,
+      37.8417
+    ],
+    "valuyki": [
+      50.21,
+      38.105
+    ],
+    "alekseyevka": [
+      50.6308,
+      38.6903
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/central-fed-district.poly"
+}

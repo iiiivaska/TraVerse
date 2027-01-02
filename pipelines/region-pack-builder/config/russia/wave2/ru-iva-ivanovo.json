@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-iva-ivanovo",
+  "display_name": "Ивановская область",
+  "name_en": "Ivanovo Oblast",
+  "epoch_name": "iva-ivanovo",
+  "wave": 2,
+  "priority_rank": 17,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-IVA",
+  "description_ru": "Ивановская область полностью (Иваново, Кинешма, Шуя, Вичуга, Фурманов, Плёс, Юрьевец, Пучеж, Гаврилов Посад)",
+  "bbox": [
+    39.25,
+    56.25,
+    43.5,
+    58.0
+  ],
+  "checkpoints_lat_lon": {
+    "ivanovo": [
+      57.0004,
+      40.9739
+    ],
+    "shuya": [
+      56.8492,
+      41.3883
+    ],
+    "kineshma": [
+      57.445,
+      42.1506
+    ],
+    "plyos": [
+      57.4606,
+      41.5153
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

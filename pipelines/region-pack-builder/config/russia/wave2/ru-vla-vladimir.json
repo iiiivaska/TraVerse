@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-vla-vladimir",
+  "display_name": "Владимирская область",
+  "name_en": "Vladimir Oblast",
+  "epoch_name": "vla-vladimir",
+  "wave": 2,
+  "priority_rank": 7,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-VLA",
+  "description_ru": "Владимирская область полностью (Владимир, Суздаль, Александров, Киржач, Покров, Петушки, Ковров, Муром, Гусь-Хрустальный, Гороховец)",
+  "bbox": [
+    38.25,
+    55.0,
+    43.0,
+    57.0
+  ],
+  "checkpoints_lat_lon": {
+    "vladimir": [
+      56.129,
+      40.4066
+    ],
+    "suzdal": [
+      56.4193,
+      40.4487
+    ],
+    "aleksandrov": [
+      56.3958,
+      38.7122
+    ],
+    "murom": [
+      55.575,
+      42.0525
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

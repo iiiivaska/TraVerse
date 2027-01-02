@@ -22,9 +22,35 @@ _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 _DEFAULT_DISPLAY_NAMES: dict[str, str] = {
     "by-hm-minsk": "Минск",
+    "ru-bel-belgorod": "Белгородская область",
+    "ru-bry-bryansk": "Брянская область",
+    "ru-iva-ivanovo": "Ивановская область",
+    "ru-klu-kaluga": "Калужская область",
+    "ru-kos-kostroma": "Костромская область",
+    "ru-krs-kursk": "Курская область",
+    "ru-lip-lipetsk": "Липецкая область",
+    "ru-mos-region": "Московская область",
     "ru-mow-moscow": "Москва",
     "ru-mow-moscow-center": "Moscow Center",
+    "ru-orl-oryol": "Орловская область",
+    "ru-rya-ryazan": "Рязанская область",
+    "ru-smo-smolensk": "Смоленская область",
     "ru-spe-saint-petersburg": "Санкт-Петербург",
+    "ru-tam-tambov": "Тамбовская область",
+    "ru-tul-tula": "Тульская область",
+    "ru-tve-tver": "Тверская область",
+    "ru-vla-vladimir": "Владимирская область",
+    "ru-vor-voronezh": "Воронежская область",
+    "ru-yar-yaroslavl": "Ярославская область",
+}
+
+CFO_LEGACY_PACK_MIGRATION: dict[str, tuple[str, ...]] = {
+    "ru-mow-moscow-center": ("ru-mow-moscow",),
+    "ru-klu-tula-ryazan": ("ru-klu-kaluga", "ru-tul-tula", "ru-rya-ryazan"),
+    "ru-bel-kursk-bryansk": ("ru-bel-belgorod", "ru-krs-kursk", "ru-bry-bryansk", "ru-orl-oryol"),
+    "ru-tve-smolensk": ("ru-tve-tver", "ru-smo-smolensk"),
+    "ru-vla-ivanovo-kostroma": ("ru-vla-vladimir", "ru-iva-ivanovo", "ru-kos-kostroma"),
+    "ru-lip-tambov": ("ru-lip-lipetsk", "ru-tam-tambov"),
 }
 _MAX_REMOTE_CATALOG_BYTES = 10 * 1024 * 1024
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -141,6 +167,28 @@ def validate_catalog_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
             if source >= order.get("release_seq", 0):
                 raise CatalogError("rollback_from_seq requires a higher release_seq")
             order["rollback_from_seq"] = source
+        if "deprecated" in item:
+            dep_val = item["deprecated"]
+            if not isinstance(dep_val, bool):
+                raise CatalogError(f"Field 'packs[{idx}].deprecated' must be a boolean, got {dep_val!r}")
+            order["deprecated"] = dep_val
+        if "superseded_by" in item:
+            raw_sup = item["superseded_by"]
+            if not isinstance(raw_sup, list) or not raw_sup:
+                raise CatalogError(f"Field 'packs[{idx}].superseded_by' must be a non-empty list of pack_ids")
+            sup_ids: list[str] = []
+            seen_sup: set[str] = set()
+            for s_idx, raw_sid in enumerate(raw_sup):
+                sid = validate_strict_pack_id(raw_sid, f"packs[{idx}].superseded_by[{s_idx}]")
+                if sid == pack_id:
+                    raise CatalogError(f"packs[{idx}].superseded_by must not reference itself ({pack_id!r})")
+                if sid in seen_sup:
+                    raise CatalogError(f"Duplicate pack_id {sid!r} in packs[{idx}].superseded_by")
+                seen_sup.add(sid)
+                sup_ids.append(sid)
+            if not order.get("deprecated", False):
+                raise CatalogError(f"packs[{idx}].superseded_by requires deprecated=true")
+            order["superseded_by"] = sup_ids
 
         validated_packs.append(
             {

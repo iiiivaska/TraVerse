@@ -1,14 +1,18 @@
 {
   "pack_id": "ru-vor-voronezh",
   "display_name": "Воронежская область",
+  "name_en": "Voronezh Oblast",
   "epoch_name": "voronezh",
   "wave": 1,
+  "priority_rank": 4,
   "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-VOR",
+  "description_ru": "Воронежская область полностью в границах до 2014 г. (включая Борисоглебск, Поворино, Россошь, Богучар и Кантемировку)",
   "bbox": [
-    38.25,
+    38.0,
     49.5,
-    42.5,
-    52.0
+    43.0,
+    52.25
   ],
   "checkpoints_lat_lon": {
     "voronezh": [
@@ -22,6 +26,10 @@
     "borisoglebsk": [
       51.3672,
       42.0846
+    ],
+    "rossosh": [
+      50.1978,
+      39.5728
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",
