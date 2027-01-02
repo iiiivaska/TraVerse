@@ -660,9 +660,15 @@ private final class TraVerseAppController: ObservableObject {
             guard let bridge else { return [] }
             return bridge.multiPackGazetteerMacroEntries()
         }
-        uiStore.onSearchOfflineGazetteer = { [weak bridge, weak nativeCore] query, cameraCenter in
+        uiStore.onSearchOfflineGazetteer = { [weak bridge, weak nativeCore, weak uiStore] query, cameraCenter in
             guard let bridge else { return [] }
-            bridge.scheduleBackgroundGazetteerRefreshIfNeeded()
+            if uiStore?.isReplayingOfflineSearchAfterWarmup != true {
+                bridge.scheduleBackgroundGazetteerRefreshIfNeeded { [weak uiStore] ready in
+                    Task { @MainActor in
+                        uiStore?.handleGazetteerWarmupCompleted(isReady: ready)
+                    }
+                }
+            }
             let unlocked = Set(bridge.allUnlockedCellIDs())
             return bridge.searchMultiPackGazetteer(
                 query: query,
@@ -2561,7 +2567,7 @@ private final class TraVerseAppController: ObservableObject {
             let sources = bridgeForGazetteer?.ensureMultiPackGazetteerSources() ?? []
             let hasEntries = sources.contains { !$0.entries.isEmpty }
             await MainActor.run {
-                store?.atlasMap.isGazetteerReady = hasEntries
+                store?.handleGazetteerWarmupCompleted(isReady: hasEntries)
             }
         }
         publishMountedTitle(to: store)

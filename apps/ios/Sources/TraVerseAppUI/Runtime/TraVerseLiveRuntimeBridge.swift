@@ -147,6 +147,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var cachedMergedSearchEngine: CachedMergedGazetteerSearchEngine?
     private var gazetteerIndexDirty = true
     private var gazetteerWarmupInFlight = false
+    private var pendingGazetteerWarmupCallback: (@Sendable (Bool) -> Void)?
     private var gazetteerDiskScanCount = 0
     private var gazetteerEngineMergeCount = 0
     private var _lastDescentOverrideError: String?
@@ -291,21 +292,30 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         lock.withLock { gazetteerIndexDirty }
     }
 
-    public func scheduleBackgroundGazetteerRefreshIfNeeded() {
+    public func scheduleBackgroundGazetteerRefreshIfNeeded(
+        onComplete: (@Sendable (Bool) -> Void)? = nil
+    ) {
         let shouldLaunch: Bool = lock.withLock {
-            guard gazetteerIndexDirty, !gazetteerWarmupInFlight else { return false }
+            guard gazetteerIndexDirty else { return false }
+            if let onComplete {
+                pendingGazetteerWarmupCallback = onComplete
+            }
+            guard !gazetteerWarmupInFlight else { return false }
             gazetteerWarmupInFlight = true
             return true
         }
         guard shouldLaunch else { return }
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
-            defer {
-                self.lock.withLock {
-                    self.gazetteerWarmupInFlight = false
-                }
+            let sources = self.ensureMultiPackGazetteerSources()
+            let ready = sources.contains { !$0.entries.isEmpty }
+            let callback: (@Sendable (Bool) -> Void)? = self.lock.withLock {
+                self.gazetteerWarmupInFlight = false
+                let pending = self.pendingGazetteerWarmupCallback
+                self.pendingGazetteerWarmupCallback = nil
+                return pending
             }
-            _ = self.ensureMultiPackGazetteerSources()
+            callback?(ready)
         }
     }
 

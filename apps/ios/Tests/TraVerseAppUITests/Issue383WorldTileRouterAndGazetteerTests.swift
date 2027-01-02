@@ -1029,6 +1029,279 @@ final class Issue383WorldTileRouterAndGazetteerTests: XCTestCase {
         XCTAssertEqual(provider.mountedPackBBoxes.count, 2)
     }
 
+    // MARK: - 4. R3 Regression Tests (PRRT_kwDOWJDyy87LV5a8 — Post-Warmup Search Replay)
+
+    @MainActor
+    func testR3OfflineSearchReplaysAutomaticallyAfterWarmupAndGuardsClearedClosedOrStaleQuery() async throws {
+        let root = try makeTempDir(prefix: "tv-pr60a-r3-replay")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let packsRoot = root.appendingPathComponent("region_packs", isDirectory: true)
+        try FileManager.default.createDirectory(at: packsRoot, withIntermediateDirectories: true)
+
+        let boxA = RegionPackCatalogBBox(minLon: 37.30, minLat: 55.55, maxLon: 37.90, maxLat: 55.95)
+        let packADir = try writeSyntheticPack(
+            in: packsRoot,
+            packId: "ru-mow-moscow",
+            displayName: "Москва",
+            bbox: boxA,
+            tiles: [(Self.zxyToTileId(z: 10, x: 618, y: 320), Data("A".utf8))],
+            gzipStored: false,
+            releaseGeneration: UUID()
+        )
+
+        let spyCore = MultiPackGazetteerSpyCore { _ in
+            [
+                GazetteerEntry(kind: .placeCity, coordinate: RedactedGeoPoint(latDeg: 55.7558, lonDeg: 37.6173), nameRu: "Москва"),
+                GazetteerEntry(kind: .street, coordinate: RedactedGeoPoint(latDeg: 55.7652, lonDeg: 37.6048), nameRu: "Тверская улица"),
+                GazetteerEntry(kind: .park, coordinate: RedactedGeoPoint(latDeg: 55.7310, lonDeg: 37.6010), nameRu: "Парк Горького"),
+            ]
+        }
+
+        func makeBridge(subDir: String) throws -> TraVerseLiveRuntimeBridge {
+            let dbDir = root.appendingPathComponent(subDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dbDir, withIntermediateDirectories: true)
+            let mainStore = try SqliteAtlasMainStore(mainSqliteURL: dbDir.appendingPathComponent("main.sqlite"))
+            let wal = LiveWalRideRecorder(walDirectoryURL: dbDir.appendingPathComponent("wal"), nativeCore: spyCore)
+            return TraVerseLiveRuntimeBridge(
+                persistence: mainStore,
+                riderID: "rider-\(subDir)",
+                nativeCore: spyCore,
+                walRecorder: wal,
+                installedPackDirectory: packADir,
+                regionPacksRoot: packsRoot
+            )
+        }
+
+        // 1. Query entered BEFORE ensureOfflineGazetteerLoaded() finishes -> initially empty, then auto-replays!
+        do {
+            let bridge = try makeBridge(subDir: "case1")
+            let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+            let gate = AsyncWarmupGate()
+            let replayed = expectation(description: "warmup auto-replayed query")
+            let searchCalls = LockedSearchCounter()
+
+            store.onEnsureGazetteerReady = { [weak bridge] in
+                await gate.wait()
+                guard let bridge else { return false }
+                let sources = bridge.ensureMultiPackGazetteerSources()
+                return sources.contains { !$0.entries.isEmpty }
+            }
+            store.onSearchOfflineGazetteer = { [weak bridge] query, cameraCenter in
+                guard let bridge else { return [] }
+                let results = bridge.searchMultiPackGazetteer(
+                    query: query,
+                    cameraCenter: cameraCenter,
+                    allowSynchronousWarmup: false
+                )
+                searchCalls.increment()
+                if !results.isEmpty {
+                    replayed.fulfill()
+                }
+                return results
+            }
+
+            store.setOfflineSearchActive(true)
+            store.ensureOfflineGazetteerLoaded()
+            store.performOfflineSearch(query: "Тверская")
+            XCTAssertTrue(store.atlasMap.offlineSearchResults.isEmpty)
+            XCTAssertFalse(store.atlasMap.isGazetteerReady)
+            XCTAssertEqual(searchCalls.value, 1)
+
+            gate.open()
+            await fulfillment(of: [replayed], timeout: 5.0)
+            XCTAssertTrue(store.atlasMap.isGazetteerReady)
+            XCTAssertEqual(store.atlasMap.offlineSearchResults.map(\.entry.nameRu), ["Тверская улица"])
+            XCTAssertEqual(searchCalls.value, 2)
+        }
+
+        // 2. Query edited ("Тверская" -> "Парк") before warmup finishes -> replays ONLY latest query!
+        do {
+            let bridge = try makeBridge(subDir: "case2")
+            let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+            let gate = AsyncWarmupGate()
+            let replayed = expectation(description: "latest edited query replayed")
+
+            store.onEnsureGazetteerReady = { [weak bridge] in
+                await gate.wait()
+                guard let bridge else { return false }
+                return bridge.ensureMultiPackGazetteerSources().contains { !$0.entries.isEmpty }
+            }
+            store.onSearchOfflineGazetteer = { [weak bridge] query, cameraCenter in
+                guard let bridge else { return [] }
+                let results = bridge.searchMultiPackGazetteer(
+                    query: query,
+                    cameraCenter: cameraCenter,
+                    allowSynchronousWarmup: false
+                )
+                if !results.isEmpty {
+                    replayed.fulfill()
+                }
+                return results
+            }
+
+            store.setOfflineSearchActive(true)
+            store.ensureOfflineGazetteerLoaded()
+            store.performOfflineSearch(query: "Тверская")
+            store.performOfflineSearch(query: "Парк")
+            XCTAssertTrue(store.atlasMap.offlineSearchResults.isEmpty)
+
+            gate.open()
+            await fulfillment(of: [replayed], timeout: 5.0)
+            XCTAssertEqual(store.atlasMap.offlineSearchQuery, "Парк")
+            XCTAssertEqual(store.atlasMap.offlineSearchResults.map(\.entry.nameRu), ["Парк Горького"])
+        }
+
+        // 3. Query cleared ("") before warmup finishes -> warmup updates isGazetteerReady without overwriting UI!
+        do {
+            let bridge = try makeBridge(subDir: "case3")
+            let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+            let gate = AsyncWarmupGate()
+            let loaderFinished = expectation(description: "loader completed after clear")
+            let searchCalls = LockedSearchCounter()
+
+            store.onEnsureGazetteerReady = { [weak bridge] in
+                await gate.wait()
+                guard let bridge else { return false }
+                let ready = bridge.ensureMultiPackGazetteerSources().contains { !$0.entries.isEmpty }
+                loaderFinished.fulfill()
+                return ready
+            }
+            store.onSearchOfflineGazetteer = { [weak bridge] query, cameraCenter in
+                searchCalls.increment()
+                return bridge?.searchMultiPackGazetteer(
+                    query: query,
+                    cameraCenter: cameraCenter,
+                    allowSynchronousWarmup: false
+                ) ?? []
+            }
+
+            store.setOfflineSearchActive(true)
+            store.ensureOfflineGazetteerLoaded()
+            store.performOfflineSearch(query: "Тверская")
+            XCTAssertEqual(searchCalls.value, 1)
+            store.performOfflineSearch(query: "")
+
+            gate.open()
+            await fulfillment(of: [loaderFinished], timeout: 5.0)
+            for _ in 0..<5 { await Task.yield() }
+            XCTAssertTrue(store.atlasMap.isGazetteerReady)
+            XCTAssertEqual(store.atlasMap.offlineSearchQuery, "")
+            XCTAssertTrue(store.atlasMap.offlineSearchResults.isEmpty)
+            XCTAssertEqual(searchCalls.value, 1, "Cleared query must NOT trigger post-warmup search")
+        }
+
+        // 4. Search sheet dismissed (setOfflineSearchActive(false)) before warmup finishes -> no redundant search!
+        do {
+            let bridge = try makeBridge(subDir: "case4")
+            let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+            let gate = AsyncWarmupGate()
+            let loaderFinished = expectation(description: "loader completed after dismiss")
+            let searchCalls = LockedSearchCounter()
+
+            store.onEnsureGazetteerReady = { [weak bridge] in
+                await gate.wait()
+                guard let bridge else { return false }
+                let ready = bridge.ensureMultiPackGazetteerSources().contains { !$0.entries.isEmpty }
+                loaderFinished.fulfill()
+                return ready
+            }
+            store.onSearchOfflineGazetteer = { [weak bridge] query, cameraCenter in
+                searchCalls.increment()
+                return bridge?.searchMultiPackGazetteer(
+                    query: query,
+                    cameraCenter: cameraCenter,
+                    allowSynchronousWarmup: false
+                ) ?? []
+            }
+
+            store.setOfflineSearchActive(true)
+            store.ensureOfflineGazetteerLoaded()
+            store.performOfflineSearch(query: "Тверская")
+            XCTAssertEqual(searchCalls.value, 1)
+            store.setOfflineSearchActive(false)
+
+            gate.open()
+            await fulfillment(of: [loaderFinished], timeout: 5.0)
+            for _ in 0..<5 { await Task.yield() }
+            XCTAssertTrue(store.atlasMap.isGazetteerReady)
+            XCTAssertTrue(store.atlasMap.offlineSearchResults.isEmpty)
+            XCTAssertEqual(searchCalls.value, 1, "Dismissed search must NOT trigger post-warmup search")
+        }
+
+        // 5. Direct background warmup via scheduleBackgroundGazetteerRefreshIfNeeded (TraVerseApp.swift path) auto-replays!
+        do {
+            let bridge = try makeBridge(subDir: "case5")
+            let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+            let replayed = expectation(description: "background refresh callback replayed search")
+
+            store.onSearchOfflineGazetteer = { [weak bridge, weak store] query, cameraCenter in
+                guard let bridge else { return [] }
+                if store?.isReplayingOfflineSearchAfterWarmup != true {
+                    bridge.scheduleBackgroundGazetteerRefreshIfNeeded { [weak store] ready in
+                        Task { @MainActor in
+                            store?.handleGazetteerWarmupCompleted(isReady: ready)
+                        }
+                    }
+                }
+                let results = bridge.searchMultiPackGazetteer(
+                    query: query,
+                    cameraCenter: cameraCenter,
+                    allowSynchronousWarmup: false
+                )
+                if !results.isEmpty {
+                    replayed.fulfill()
+                }
+                return results
+            }
+
+            store.performOfflineSearch(query: "Тверская")
+            XCTAssertTrue(store.atlasMap.offlineSearchResults.isEmpty)
+
+            await fulfillment(of: [replayed], timeout: 5.0)
+            XCTAssertTrue(store.atlasMap.isGazetteerReady)
+            XCTAssertEqual(store.atlasMap.offlineSearchResults.map(\.entry.nameRu), ["Тверская улица"])
+        }
+
+        // 6. Stale generation 1 finishing AFTER generation 2 must NOT overwrite isGazetteerReady!
+        do {
+            let store = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: nil)
+            let gate1 = AsyncWarmupGate()
+            let gate2 = AsyncWarmupGate()
+            let gen1Started = expectation(description: "gen 1 started")
+            let gen1Done = expectation(description: "stale gen 1 returned")
+            let gen2Done = expectation(description: "current gen 2 returned")
+            let callIndex = LockedSearchCounter()
+
+            store.onEnsureGazetteerReady = {
+                let idx = callIndex.incrementAndGet()
+                if idx == 1 {
+                    gen1Started.fulfill()
+                    await gate1.wait()
+                    gen1Done.fulfill()
+                    return false
+                } else {
+                    await gate2.wait()
+                    gen2Done.fulfill()
+                    return true
+                }
+            }
+
+            store.ensureOfflineGazetteerLoaded() // gen 1
+            await fulfillment(of: [gen1Started], timeout: 5.0)
+            store.ensureOfflineGazetteerLoaded() // gen 2
+
+            gate2.open()
+            await fulfillment(of: [gen2Done], timeout: 5.0)
+            for _ in 0..<5 { await Task.yield() }
+            XCTAssertTrue(store.atlasMap.isGazetteerReady)
+
+            gate1.open()
+            await fulfillment(of: [gen1Done], timeout: 5.0)
+            for _ in 0..<5 { await Task.yield() }
+            XCTAssertTrue(store.atlasMap.isGazetteerReady, "Stale generation 1 must not clobber generation 2 state")
+        }
+    }
+
     // MARK: - Synthetic PMTiles v3 & Fixture Helpers
 
     private func makeTempDir(prefix: String) throws -> URL {
@@ -1629,4 +1902,53 @@ private final class FlakyGazetteerSpyCore: NativeCoreBridging, @unchecked Sendab
     }
 
     func close() {}
+}
+
+private final class AsyncWarmupGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeImmediately: Bool = lock.withLock {
+                if isOpen { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if resumeImmediately {
+                continuation.resume()
+            }
+        }
+    }
+
+    func open() {
+        let pending: [CheckedContinuation<Void, Never>] = lock.withLock {
+            isOpen = true
+            let copy = waiters
+            waiters.removeAll()
+            return copy
+        }
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
+}
+
+private final class LockedSearchCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int { lock.withLock { count } }
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+
+    func incrementAndGet() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
+    }
 }
