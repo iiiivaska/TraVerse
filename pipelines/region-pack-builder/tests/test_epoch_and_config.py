@@ -18,8 +18,11 @@ from region_pack_builder.epoch import (
     DEFAULT_GRAPH_LUA_PATH,
     EpochConfig,
     EpochConfigError,
+    MAX_HEX_DENOMINATOR_VERSION,
     compute_graph_epoch_id,
     generate_valhalla_config,
+    parse_hex_denominator_version,
+    validate_hex_denominator_version_int,
 )
 
 
@@ -156,7 +159,7 @@ assert(rf3 == 0 and rkv3["restriction"] == 0 and rkv3["restriction:bicycle"] == 
             valhalla_version="3.9.3",
             valhalla_graph_schema_version="3.9",
             h3_library_version="4.5.1",
-            hex_denominator_version="2026.12.01",
+            hex_denominator_version=20261201,
         )
         with tempfile.TemporaryDirectory() as tmp:
             lua_a = Path(tmp) / "graph_a.lua"
@@ -214,12 +217,98 @@ assert(rf3 == 0 and rkv3["restriction"] == 0 and rkv3["restriction:bicycle"] == 
         example_path = DEFAULT_GRAPH_LUA_PATH.parent / "epoch_config.example.json"
         loaded = EpochConfig.from_json_file(example_path)
         self.assertEqual(loaded.valhalla_graph_schema_version, "3.9")
+        self.assertEqual(loaded.hex_denominator_version, 20261201)
+        self.assertIs(type(loaded.hex_denominator_version), int)
         self.assertEqual(json.loads(example_path.read_text(encoding="utf-8"))["epoch_name"], loaded.epoch_name)
 
         bad_abi_raw = json.loads(example_path.read_text(encoding="utf-8"))
         bad_abi_raw["min_compatible_abi_version"] = True
         with self.assertRaises(EpochConfigError):
             EpochConfig.from_dict(bad_abi_raw)
+
+
+class TestHexDenominatorVersion(unittest.TestCase):
+    def test_accepts_canonical_yyyymmdd_and_yyyymmddnn_integers(self) -> None:
+        for val in (20240229, 20261201, 20270102, 2027010201, 2027010299, 19700101):
+            with self.subTest(val=val):
+                self.assertEqual(validate_hex_denominator_version_int(val), val)
+                self.assertEqual(parse_hex_denominator_version(val), val)
+
+    def test_normalizes_legacy_date_strings_to_canonical_int(self) -> None:
+        cases = [
+            ("2026.12.01", 20261201),
+            ("2026-12-01", 20261201),
+            ("2024.02.29", 20240229),
+            ("2027.01.02.01", 2027010201),
+            ("2027-01-02-01", 2027010201),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                parsed = parse_hex_denominator_version(raw)
+                self.assertEqual(parsed, expected)
+                self.assertIs(type(parsed), int)
+
+    def test_rejects_out_of_range_invalid_dates_and_bad_types(self) -> None:
+        invalid_values: list[object] = [
+            -20261201,
+            0,
+            1,
+            2,
+            1234567,
+            202612010,
+            MAX_HEX_DENOMINATOR_VERSION + 1,
+            19691231,
+            20260010,
+            20261301,
+            20260229,
+            20260230,
+            20260431,
+            2026023001,
+            True,
+            False,
+            20261201.0,
+            None,
+            [],
+            {},
+            "",
+            "1",
+            "20261201",
+            "2026.02.29",
+            "2026.02.30",
+            "2026.13.01",
+            "2026.12-01",
+            "2026.12.01\n",
+            " 2026.12.01 ",
+            "2026.12.01.1",
+            "٢٠٢٦.١٢.٠١",
+            "２０２６.１２.０１",
+            "not-a-date",
+        ]
+        for bad in invalid_values:
+            with self.subTest(bad=bad):
+                with self.assertRaises(EpochConfigError):
+                    parse_hex_denominator_version(bad)
+
+    def test_epoch_config_dataclass_enforces_int_and_from_dict_accepts_legacy_string(self) -> None:
+        raw = json.loads((DEFAULT_GRAPH_LUA_PATH.parent / "epoch_config.example.json").read_text(encoding="utf-8"))
+        self.assertIs(type(raw["hex_denominator_version"]), int)
+        self.assertEqual(raw["hex_denominator_version"], 20261201)
+
+        legacy_raw = dict(raw, hex_denominator_version="2026.12.01")
+        loaded = EpochConfig.from_dict(legacy_raw)
+        self.assertEqual(loaded.hex_denominator_version, 20261201)
+        self.assertIs(type(loaded.hex_denominator_version), int)
+
+        with self.assertRaises(EpochConfigError):
+            EpochConfig(
+                epoch_name="2026-12-01-eu-bicycle-v1",
+                osm_snapshot_timestamp="2026-12-01T00:00:00Z",
+                osm_snapshot_sha256="a" * 64,
+                valhalla_version="3.9.3",
+                valhalla_graph_schema_version="3.9",
+                h3_library_version="4.5.1",
+                hex_denominator_version="2026.12.01",  # type: ignore[arg-type]
+            )
 
 
 if __name__ == "__main__":

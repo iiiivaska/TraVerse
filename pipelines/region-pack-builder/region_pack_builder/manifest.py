@@ -7,11 +7,31 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from region_pack_builder.areas_index import (
+    AREAS_INDEX_SCHEMA_VERSION,
+    AreasIndexError,
+    AreasIndexSummary,
+    MAX_AREAS_INDEX_UNCOMPRESSED_BYTES,
+    validate_areas_index,
+)
 from region_pack_builder.basemap import PMTilesError, PMTilesInfo, validate_pmtiles_v3
 from region_pack_builder.bicycle_index import HEADER, LUA_SHA, MAX_BYTES, NODE, TURN, WAY
 from region_pack_builder.codec import CodecError, decompress_bytes
-from region_pack_builder.epoch import BBox, EpochConfig, EpochConfigError, sha256_file
-from region_pack_builder.hex_index import HexIndexError, HexIndexSummary, validate_hex_index
+from region_pack_builder.epoch import (
+    BBox,
+    EpochConfig,
+    EpochConfigError,
+    parse_hex_denominator_version,
+    sha256_file,
+    validate_hex_denominator_version_int,
+)
+from region_pack_builder.hex_index import (
+    H3_TARGET_RESOLUTION,
+    HexIndexError,
+    HexIndexSummary,
+    validate_hex_index,
+    validate_hex_index_with_cells,
+)
 from region_pack_builder.routing_tar import RoutingTarError, RoutingTarSummary, validate_routing_tar
 
 MANIFEST_SCHEMA_VERSION = 1
@@ -84,6 +104,7 @@ def build_manifest_dict(
     routing_summary: RoutingTarSummary,
     basemap_info: PMTilesInfo,
     hex_summary: HexIndexSummary,
+    areas_summary: AreasIndexSummary | None = None,
     routing_zst_meta: Mapping[str, Any] | None = None,
     routing_tvba_sha256: str | None = None,
     overview_zooms: tuple[int, int] = (0, 6),
@@ -124,6 +145,21 @@ def build_manifest_dict(
             "payload_crc32": hex_summary.payload_crc32,
         },
     }
+    if areas_summary is not None:
+        if areas_summary.pack_id != pack_id:
+            raise ManifestError(
+                f"areas_index pack_id {areas_summary.pack_id!r} does not match manifest pack_id {pack_id!r}"
+            )
+        if areas_summary.hex_denominator_version != epoch_config.hex_denominator_version:
+            raise ManifestError(
+                f"areas_index hex_denominator_version {areas_summary.hex_denominator_version} "
+                f"does not match epoch_config {epoch_config.hex_denominator_version}"
+            )
+        if areas_summary.tvhx_uncompressed_sha256 != hex_summary.uncompressed_sha256:
+            raise ManifestError(
+                "areas_index tvhx_uncompressed_sha256 does not match hex_index.bin.zst uncompressed_sha256"
+            )
+        artifacts["areas_index_json_zst"] = areas_summary.to_manifest_artifact_dict()
     if routing_tvba_sha256 is not None:
         artifacts["routing_tvba"] = _tvba_artifact(
             routing_summary, epoch_config.osm_snapshot_sha256, graph_lua_sha256,
@@ -204,7 +240,12 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
     _validate_non_empty_str(manifest.get("valhalla_version"), "valhalla_version")
     _validate_non_empty_str(manifest.get("valhalla_graph_schema_version"), "valhalla_graph_schema_version")
     _validate_non_empty_str(manifest.get("h3_library_version"), "h3_library_version")
-    _validate_non_empty_str(manifest.get("hex_denominator_version"), "hex_denominator_version")
+    try:
+        hex_denominator_version = parse_hex_denominator_version(
+            manifest.get("hex_denominator_version"), "hex_denominator_version"
+        )
+    except EpochConfigError as exc:
+        raise ManifestError(str(exc)) from exc
     _validate_int(manifest.get("min_compatible_abi_version"), "min_compatible_abi_version", minimum=1)
 
     try:
@@ -298,8 +339,13 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
     hx_expected_sha = _validate_hex64(hx_meta.get("sha256"), "hex_index_bin_zst.sha256")
     hx_expected_uncomp_sha = _validate_hex64(hx_meta.get("uncompressed_sha256"), "hex_index_bin_zst.uncompressed_sha256")
     hx_path = pack_dir / hx_name
+    has_areas_index = "areas_index_json_zst" in artifacts
+    eligible_hex_ids: set[int] | None = None
     try:
-        hx_summary = validate_hex_index(hx_path)
+        if has_areas_index:
+            hx_summary, eligible_hex_ids = validate_hex_index_with_cells(hx_path)
+        else:
+            hx_summary = validate_hex_index(hx_path)
     except HexIndexError as exc:
         raise ManifestError(f"hex_index.bin.zst validation failed: {exc}") from exc
     if hx_summary.compressed_bytes != hx_expected_bytes or hx_summary.compressed_sha256 != hx_expected_sha:
@@ -309,18 +355,99 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
     if hx_meta.get("hex_count") != hx_summary.hex_count or hx_meta.get("payload_crc32") != hx_summary.payload_crc32:
         raise ManifestError("hex_index.bin.zst metadata mismatch vs manifest")
 
-    return {
+    areas_summary: AreasIndexSummary | None = None
+    if has_areas_index:
+        ai_meta = artifacts["areas_index_json_zst"]
+        if not isinstance(ai_meta, Mapping):
+            raise ManifestError("manifest areas_index_json_zst must be an object")
+        ai_name = _validate_filename(ai_meta.get("filename"), "areas_index_json_zst.filename")
+        ai_expected_bytes = _validate_int(ai_meta.get("bytes"), "areas_index_json_zst.bytes", minimum=1)
+        ai_expected_sha = _validate_hex64(ai_meta.get("sha256"), "areas_index_json_zst.sha256")
+        ai_expected_uncomp_bytes = _validate_int(
+            ai_meta.get("uncompressed_bytes"), "areas_index_json_zst.uncompressed_bytes", minimum=2
+        )
+        if ai_expected_uncomp_bytes > MAX_AREAS_INDEX_UNCOMPRESSED_BYTES:
+            raise ManifestError(
+                f"areas_index_json_zst uncompressed_bytes {ai_expected_uncomp_bytes} exceeds max limit "
+                f"({MAX_AREAS_INDEX_UNCOMPRESSED_BYTES} bytes)"
+            )
+        ai_expected_uncomp_sha = _validate_hex64(
+            ai_meta.get("uncompressed_sha256"), "areas_index_json_zst.uncompressed_sha256"
+        )
+        ai_schema_ver = _validate_int(
+            ai_meta.get("schema_version"), "areas_index_json_zst.schema_version", minimum=1
+        )
+        if ai_schema_ver != AREAS_INDEX_SCHEMA_VERSION:
+            raise ManifestError(f"Unsupported areas_index_json_zst schema_version: {ai_schema_ver}")
+        ai_h3_res = _validate_int(ai_meta.get("h3_resolution"), "areas_index_json_zst.h3_resolution", minimum=0)
+        if ai_h3_res != H3_TARGET_RESOLUTION:
+            raise ManifestError(
+                f"Unsupported areas_index_json_zst h3_resolution: {ai_h3_res} (expected {H3_TARGET_RESOLUTION})"
+            )
+        try:
+            ai_denom_ver = validate_hex_denominator_version_int(
+                ai_meta.get("hex_denominator_version"), "areas_index_json_zst.hex_denominator_version"
+            )
+        except EpochConfigError as exc:
+            raise ManifestError(str(exc)) from exc
+        if ai_denom_ver != hex_denominator_version:
+            raise ManifestError(
+                f"areas_index_json_zst hex_denominator_version {ai_denom_ver} != manifest {hex_denominator_version}"
+            )
+        ai_tvhx_sha = _validate_hex64(
+            ai_meta.get("tvhx_uncompressed_sha256"), "areas_index_json_zst.tvhx_uncompressed_sha256"
+        )
+        if ai_tvhx_sha != hx_summary.uncompressed_sha256:
+            raise ManifestError(
+                "areas_index_json_zst tvhx_uncompressed_sha256 does not match hex_index.bin.zst uncompressed_sha256"
+            )
+        ai_expected_area_count = _validate_int(
+            ai_meta.get("area_count"), "areas_index_json_zst.area_count", minimum=1
+        )
+        ai_path = pack_dir / ai_name
+        if not ai_path.is_file() or ai_path.is_symlink():
+            raise ManifestError(f"Missing areas_index.json.zst artifact: {ai_path}")
+        if ai_path.stat().st_size != ai_expected_bytes or sha256_file(ai_path) != ai_expected_sha:
+            raise ManifestError("areas_index.json.zst compressed digest/size mismatch vs manifest")
+        try:
+            areas_summary = validate_areas_index(
+                ai_path,
+                expected_pack_id=pack_id,
+                expected_hex_denominator_version=hex_denominator_version,
+                expected_tvhx_uncompressed_sha256=hx_summary.uncompressed_sha256,
+                eligible_hex_ids=eligible_hex_ids,
+                max_uncompressed_bytes=min(MAX_AREAS_INDEX_UNCOMPRESSED_BYTES, ai_expected_uncomp_bytes),
+            )
+        except AreasIndexError as exc:
+            raise ManifestError(f"areas_index.json.zst validation failed: {exc}") from exc
+        if areas_summary.compressed_bytes != ai_expected_bytes or areas_summary.compressed_sha256 != ai_expected_sha:
+            raise ManifestError("areas_index.json.zst compressed digest/size mismatch vs manifest")
+        if (
+            areas_summary.uncompressed_bytes != ai_expected_uncomp_bytes
+            or areas_summary.uncompressed_sha256 != ai_expected_uncomp_sha
+        ):
+            raise ManifestError("areas_index.json.zst uncompressed digest/size mismatch vs manifest")
+        if areas_summary.area_count != ai_expected_area_count:
+            raise ManifestError("areas_index.json.zst area_count mismatch vs manifest")
+        if "compression_codec" in ai_meta and ai_meta.get("compression_codec") != areas_summary.compression_codec:
+            raise ManifestError("areas_index.json.zst compression_codec mismatch vs manifest")
+
+    report: dict[str, Any] = {
         "status": "PASS",
         "pack_id": pack_id,
         "graph_epoch_id": graph_epoch_id,
         "epoch_fingerprint_sha256": epoch_fp,
         "graph_lua_sha256": graph_lua_sha,
+        "hex_denominator_version": hex_denominator_version,
         "tile_count": rt_summary.tile_count,
         "owned_l2_tile_ids": rt_summary.owned_l2_tile_ids,
         "ancestor_sha256": rt_summary.ancestor_sha256,
         "hex_count": hx_summary.hex_count,
         "manifest": manifest,
     }
+    if areas_summary is not None:
+        report["area_count"] = areas_summary.area_count
+    return report
 
 
 def verify_epoch_packs(pack_dirs: Sequence[Path]) -> dict[str, Any]:
@@ -346,7 +473,6 @@ def verify_epoch_packs(pack_dirs: Sequence[Path]) -> dict[str, Any]:
         "valhalla_graph_schema_version",
         "osm_timestamp",
         "h3_library_version",
-        "hex_denominator_version",
     )
 
     mismatches: list[str] = []
@@ -358,6 +484,11 @@ def verify_epoch_packs(pack_dirs: Sequence[Path]) -> dict[str, Any]:
                     f"{field} mismatch between '{ref['pack_id']}' ({ref_manifest.get(field)!r}) "
                     f"and '{item['pack_id']}' ({cand_manifest.get(field)!r})"
                 )
+        if item["hex_denominator_version"] != ref["hex_denominator_version"]:
+            mismatches.append(
+                f"hex_denominator_version mismatch between '{ref['pack_id']}' ({ref['hex_denominator_version']!r}) "
+                f"and '{item['pack_id']}' ({item['hex_denominator_version']!r})"
+            )
 
     l2_owners: dict[int, str] = {}
     for item in validated:

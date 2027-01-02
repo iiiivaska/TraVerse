@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from region_pack_builder.epoch import BBox, EpochConfigError, sha256_file
+from region_pack_builder.epoch import BBox, EpochConfigError, parse_hex_denominator_version, sha256_file
 from region_pack_builder.manifest import ManifestError, validate_region_pack
 
 CATALOG_SCHEMA_VERSION = 1
@@ -126,7 +126,14 @@ def validate_catalog_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
         )
         manifest_sha256 = _validate_hex64(item.get("manifest_sha256"), f"packs[{idx}].manifest_sha256")
         epoch = _validate_non_empty_str(item.get("epoch"), f"packs[{idx}].epoch")
-        order = {}
+        order: dict[str, Any] = {}
+        if "hex_denominator_version" in item:
+            try:
+                order["hex_denominator_version"] = parse_hex_denominator_version(
+                    item["hex_denominator_version"], f"packs[{idx}].hex_denominator_version"
+                )
+            except EpochConfigError as exc:
+                raise CatalogError(str(exc)) from exc
         if "release_seq" in item:
             order["release_seq"] = validate_release_seq(item["release_seq"])
         if "rollback_from_seq" in item:
@@ -212,10 +219,18 @@ def discover_pack_dirs(packs_dir: Path) -> list[Path]:
 
 def download_bytes(artifacts: Mapping[str, Any], manifest_size: int) -> int:
     """Count client downloads from the validated effective manifest, excluding routing.tar.zst."""
+    total = _validate_int(manifest_size, "manifest_size", minimum=0)
     keys = ("basemap_pmtiles", "routing_tar", "hex_index_bin_zst")
     if "routing_tvba" in artifacts:
         keys += ("routing_tvba",)
-    return manifest_size + sum(int(artifacts[key]["bytes"]) for key in keys)
+    if "areas_index_json_zst" in artifacts:
+        keys += ("areas_index_json_zst",)
+    for key in keys:
+        meta = artifacts.get(key)
+        if not isinstance(meta, Mapping):
+            raise CatalogError(f"Artifact metadata '{key}' must be a mapping")
+        total += _validate_int(meta.get("bytes"), f"artifacts.{key}.bytes", minimum=0)
+    return total
 
 
 def build_catalog_entries_with_dirs(
@@ -261,6 +276,7 @@ def build_catalog_entries_with_dirs(
             "manifest_path": manifest_rel,
             "manifest_sha256": manifest_sha256,
             "epoch": str(manifest["graph_epoch_id"]),
+            "hex_denominator_version": report["hex_denominator_version"],
         }
         results.append((entry, pack_dir, manifest))
 

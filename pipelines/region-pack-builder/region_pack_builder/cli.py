@@ -11,6 +11,7 @@ if __package__ in (None, ""):
     if _PIPELINE_ROOT not in sys.path:
         sys.path.insert(0, _PIPELINE_ROOT)
 
+from region_pack_builder.areas_index import AreasIndexError
 from region_pack_builder.basemap import PMTilesError
 from region_pack_builder.catalog import (
     CatalogError,
@@ -69,6 +70,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--basemap-pmtiles", default=None, help="Pre-extracted basemap.pmtiles file")
     p_build.add_argument("--planet-pmtiles", default=None, help="Source planet.pmtiles for pmtiles extract")
     p_build.add_argument("--hex-input-json", default=None, help="JSON list of H3 Res 10 records with DEM elevation_m")
+    p_build.add_argument("--areas-input-json", default=None, help="Optional JSON list of district/park area records")
     p_build.add_argument("--synthetic-fixture", action="store_true", help="Generate deterministic synthetic pack fixtures")
     p_build.add_argument("--seam-side", default="full", choices=("full", "south", "north", "west", "east"))
     p_build.add_argument("--mutate-shared-l1-byte", action="store_true", help="Test helper: flip 1 byte in a shared L1 tile")
@@ -199,6 +201,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.synthetic_fixture:
                 if args.bicycle_source_pbf is not None:
                     raise ValueError("--bicycle-source-pbf requires a real tile source")
+                if args.areas_input_json is not None:
+                    raise ValueError("--areas-input-json requires a real tile source")
                 res = build_synthetic_region_pack(
                     pack_id=args.pack_id,
                     pack_version=args.pack_version,
@@ -232,6 +236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     basemap_pmtiles_path=Path(args.basemap_pmtiles) if args.basemap_pmtiles else None,
                     source_planet_pmtiles=Path(args.planet_pmtiles) if args.planet_pmtiles else None,
                     hex_input_json=Path(args.hex_input_json) if args.hex_input_json else None,
+                    areas_input_json=Path(args.areas_input_json) if args.areas_input_json else None,
                     codec_prefer=args.codec,
                     valhalla_config_out=Path(args.valhalla_config_out) if args.valhalla_config_out else None,
                     require_covering_ancestors=args.require_covering_ancestors,
@@ -340,6 +345,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"Unknown command: {args.command}")
         return 2
     except (
+        AreasIndexError,
         EpochConfigError,
         RoutingTarError,
         PMTilesError,
