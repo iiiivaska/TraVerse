@@ -42,13 +42,14 @@ public struct TraVerseShareTempScope: Equatable, Sendable {
     }
 
     public func purgeAll(fileManager: FileManager = .default) {
-        TraVerseShareTempStorage.purgeAll(baseDirectory: baseDirectory, ownerId: ownerId, fileManager: fileManager)
+        TraVerseShareTempStorage.purgeAll(baseDirectory: baseDirectory, fileManager: fileManager)
     }
 }
 
 public enum TraVerseShareTempStorage {
     public static let directoryName = "TraVerseShareTemp"
     internal static let activeLockFileName = ".active.lock"
+    internal static let freshStagingGraceIntervalSeconds: TimeInterval = 5.0
 
     private final class ActiveExportRegistry: @unchecked Sendable {
         private let lock = NSLock()
@@ -139,7 +140,12 @@ public enum TraVerseShareTempStorage {
     private static func normalizedPathVariants(for url: URL) -> Set<String> {
         let standardized = url.standardizedFileURL.path
         let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
-        return [standardized, resolved]
+        let parentResolved = url.deletingLastPathComponent()
+            .resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent, isDirectory: url.hasDirectoryPath)
+            .standardizedFileURL
+            .path
+        return [standardized, resolved, parentResolved]
     }
 
     internal static func beginActiveExport(
@@ -147,16 +153,27 @@ public enum TraVerseShareTempStorage {
         ownerId: String,
         fileManager: FileManager = .default
     ) -> ActiveExportLease {
-        if !fileManager.fileExists(atPath: stagingDirectory.path) {
-            try? fileManager.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
-        }
+        // INVARIANT: Register before createDirectory to eliminate the in-process TOCTOU window with purgeAll().
         let token = activeRegistry.register(paths: normalizedPathVariants(for: stagingDirectory))
+        if !fileManager.fileExists(atPath: stagingDirectory.path) {
+            do {
+                try fileManager.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+            } catch {
+                let failedLease = ActiveExportLease(
+                    token: token,
+                    stagingDirectory: stagingDirectory,
+                    lockFileDescriptor: -1
+                )
+                failedLease.end(removeStagingDirectory: false, fileManager: fileManager)
+                return failedLease
+            }
+        }
         var fd: Int32 = -1
         #if canImport(Darwin)
         let lockURL = stagingDirectory.appendingPathComponent(activeLockFileName, isDirectory: false)
-        fd = open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        // INVARIANT: O_EXLOCK | O_NONBLOCK acquires the flock(2)-compatible lock atomically during open(2).
+        fd = open(lockURL.path, O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK, S_IRUSR | S_IWUSR)
         if fd >= 0 {
-            _ = flock(fd, LOCK_EX | LOCK_NB)
             let metadata = "owner=\(ownerId)\npid=\(getpid())\n"
             _ = metadata.withCString { cStr in
                 write(fd, cStr, strlen(cStr))
@@ -170,7 +187,11 @@ public enum TraVerseShareTempStorage {
         )
     }
 
-    internal static func isActiveExportEntry(_ entry: URL, fileManager: FileManager = .default) -> Bool {
+    internal static func isActiveExportEntry(
+        _ entry: URL,
+        fileManager: FileManager = .default,
+        now: Date = Date()
+    ) -> Bool {
         if activeRegistry.isActive(paths: normalizedPathVariants(for: entry)) {
             return true
         }
@@ -184,9 +205,20 @@ public enum TraVerseShareTempStorage {
                     return true
                 }
                 _ = flock(fd, LOCK_UN)
+                return false
             }
+            return true
         }
         #endif
+        // Fail-safe cross-process TOCTOU guard: do not purge a brand-new .staging directory whose .active.lock
+        // has not been materialized yet by a peer process.
+        if entry.pathExtension == "staging",
+           let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey]),
+           values.isDirectory == true,
+           let referenceDate = values.contentModificationDate ?? values.creationDate,
+           now.timeIntervalSince(referenceDate) < freshStagingGraceIntervalSeconds {
+            return true
+        }
         return false
     }
 
@@ -231,10 +263,8 @@ public enum TraVerseShareTempStorage {
     /// Purges stale exported visual files inside `TraVerseShareTemp/` while preserving any active export staging directories.
     public static func purgeAll(
         baseDirectory: URL? = nil,
-        ownerId: String? = nil,
         fileManager: FileManager = .default
     ) {
-        _ = ownerId
         let dir = shareTempDirectory(baseDirectory: baseDirectory, fileManager: fileManager)
         guard let entries = try? fileManager.contentsOfDirectory(
             at: dir,

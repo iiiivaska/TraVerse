@@ -1,4 +1,7 @@
 import AVFoundation
+#if canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import MapFogEngine
 import SwiftUI
@@ -660,5 +663,74 @@ final class HealthKitLocalVisualExportTests: XCTestCase {
 
         let remaining = try fm.contentsOfDirectory(at: sharedDir, includingPropertiesForKeys: nil)
         XCTAssertEqual(Set(remaining.map(\.lastPathComponent)), Set([urlA.lastPathComponent, urlB.lastPathComponent]))
+    }
+
+    #if canImport(Darwin)
+    func testPurgeAllProtectsExternallyFlockedStagingWithoutActiveRegistryAndCleansAfterUnlock() throws {
+        let fm = FileManager.default
+        let baseDir = fm.temporaryDirectory.appendingPathComponent("tv386-flock-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: baseDir) }
+
+        let tempDir = TraVerseShareTempStorage.shareTempDirectory(baseDirectory: baseDir)
+        let lockedStaging = tempDir.appendingPathComponent("traverse-timelapse-external.staging", isDirectory: true)
+        try fm.createDirectory(at: lockedStaging, withIntermediateDirectories: true)
+
+        let lockURL = lockedStaging.appendingPathComponent(TraVerseShareTempStorage.activeLockFileName, isDirectory: false)
+        let orphanTmp = lockedStaging.appendingPathComponent("traverse-timelapse-external.mp4.tmp", isDirectory: false)
+        try Data("active-mp4-bytes".utf8).write(to: orphanTmp, options: .atomic)
+
+        let stalePng = tempDir.appendingPathComponent("stale-neighbor.png", isDirectory: false)
+        try Data("stale".utf8).write(to: stalePng, options: .atomic)
+
+        // Acquire flock directly without touching activeRegistry, and backdate staging mtime past grace period.
+        var fd = open(lockURL.path, O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK, S_IRUSR | S_IWUSR)
+        defer {
+            if fd >= 0 {
+                _ = flock(fd, LOCK_UN)
+                _ = close(fd)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(fd, 0, "Expected external O_EXLOCK open to succeed")
+        let oldDate = Date().addingTimeInterval(-60)
+        try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: lockedStaging.path)
+
+        // While flock is held, purgeAll MUST preserve lockedStaging (via flock != 0 branch) and delete stalePng.
+        TraVerseShareTempStorage.purgeAll(baseDirectory: baseDir)
+        XCTAssertFalse(fm.fileExists(atPath: stalePng.path), "Stale neighbor file must be deleted")
+        XCTAssertTrue(fm.fileExists(atPath: lockedStaging.path), "Externally flock-locked .staging must survive purgeAll")
+        XCTAssertTrue(fm.fileExists(atPath: orphanTmp.path), "Active .mp4.tmp inside locked .staging must survive purgeAll")
+
+        // Release flock: next purgeAll MUST clean up the now-unlocked staging directory.
+        _ = flock(fd, LOCK_UN)
+        _ = close(fd)
+        fd = -1
+        TraVerseShareTempStorage.purgeAll(baseDirectory: baseDir)
+        XCTAssertFalse(fm.fileExists(atPath: lockedStaging.path), "Unlocked .staging must be purged by purgeAll")
+    }
+    #endif
+
+    func testPurgeAllRespectsFreshStagingGracePeriodWithoutLockFileAndPurgesExpiredStaging() throws {
+        let fm = FileManager.default
+        let baseDir = fm.temporaryDirectory.appendingPathComponent("tv386-grace-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: baseDir) }
+
+        let tempDir = TraVerseShareTempStorage.shareTempDirectory(baseDirectory: baseDir)
+        let freshStaging = tempDir.appendingPathComponent("traverse-timelapse-fresh.staging", isDirectory: true)
+        let expiredStaging = tempDir.appendingPathComponent("traverse-timelapse-expired.staging", isDirectory: true)
+        try fm.createDirectory(at: freshStaging, withIntermediateDirectories: true)
+        try fm.createDirectory(at: expiredStaging, withIntermediateDirectories: true)
+
+        let expiredDate = Date().addingTimeInterval(-(TraVerseShareTempStorage.freshStagingGraceIntervalSeconds + 25.0))
+        try fm.setAttributes([.modificationDate: expiredDate], ofItemAtPath: expiredStaging.path)
+
+        TraVerseShareTempStorage.purgeAll(baseDirectory: baseDir)
+        XCTAssertTrue(fm.fileExists(atPath: freshStaging.path), "Fresh .staging without .active.lock must be preserved during grace period")
+        XCTAssertFalse(fm.fileExists(atPath: expiredStaging.path), "Expired .staging without .active.lock must be purged")
+
+        try fm.setAttributes([.modificationDate: expiredDate], ofItemAtPath: freshStaging.path)
+        TraVerseShareTempStorage.purgeAll(baseDirectory: baseDir)
+        XCTAssertFalse(fm.fileExists(atPath: freshStaging.path), "Previously fresh .staging must be purged once past grace period")
     }
 }
