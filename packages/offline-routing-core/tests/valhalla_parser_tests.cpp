@@ -10,6 +10,7 @@
 #include <cstring>
 #include <exception>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -643,6 +644,90 @@ void test_odin_maneuver_type_range_0_to_43_and_out_of_range_to_none() {
     tv_route_response_v3_free(&resp);
 }
 
+void test_normalize_ru_start_cardinal_preposition() {
+    static constexpr const char* kBadPrefix =
+        "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE ";
+    static constexpr const char* kGoodPrefix =
+        "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBD\xD0\xB0 ";
+    static constexpr const char* kFollowPrefix = " \xD0\xBF\xD0\xBE ";
+    static constexpr const char* kFollowThen =
+        ". \xD0\xA1\xD0\xBB\xD0\xB5\xD0\xB4\xD1\x83\xD0\xB9\xD1\x82\xD0\xB5 \xD0\xB4\xD0\xB0\xD0\xBB\xD0\xB5\xD0\xB5 \xD0\xBF\xD0\xBE ";
+    static constexpr const char* kStreet =
+        "\xD1\x83\xD0\xBB\xD0\xB8\xD1\x86\xD0\xB0 \xD0\xA1\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xBE\xD0\xB4\xD1\x8B";
+    static constexpr const char* kBeginStreet =
+        "\xD1\x83\xD0\xBB\xD0\xB8\xD1\x86\xD0\xB0 \xD0\x9B\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xBD\xD0\xB0";
+    static constexpr const char* kNextStreet =
+        "\xD0\xBF\xD1\x80\xD0\xBE\xD1\x81\xD0\xBF\xD0\xB5\xD0\xBA\xD1\x82 \xD0\x9C\xD0\xB8\xD1\x80\xD0\xB0";
+    static constexpr const char* kCardinals[8] = {
+        "\xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80",
+        "\xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBE-\xD0\xB2\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xBA",
+        "\xD0\xB2\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xBA",
+        "\xD1\x8E\xD0\xB3\xD0\xBE-\xD0\xB2\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xBA",
+        "\xD1\x8E\xD0\xB3",
+        "\xD1\x8E\xD0\xB3\xD0\xBE-\xD0\xB7\xD0\xB0\xD0\xBF\xD0\xB0\xD0\xB4",
+        "\xD0\xB7\xD0\xB0\xD0\xBF\xD0\xB0\xD0\xB4",
+        "\xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBE-\xD0\xB7\xD0\xB0\xD0\xBF\xD0\xB0\xD0\xB4",
+    };
+
+    const std::string poly = encode_polyline6({{55.7600, 37.4862}, {55.7600, 37.5150}});
+    const std::vector<tv_route_coord_t> wps = {{55.7600, 37.4862}, {55.7600, 37.5150}};
+
+    auto parse_one = [&](uint32_t type, const std::string& field, const std::string& text) -> std::string {
+        const std::string json =
+            "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":0.9,\"time\":180.0},"
+            "\"legs\":[{\"shape\":\"" + json_escape(poly) + "\",\"maneuvers\":[{"
+            "\"type\":" + std::to_string(type) + ",\"begin_shape_index\":0,\"end_shape_index\":1,"
+            "\"length\":0.9,\"time\":180.0,\"street_names\":[\"E12412\"],\"" +
+            field + "\":\"" + json_escape(text) + "\"}]}]}}";
+        tv_route_response_v3_t resp{};
+        REQUIRE(parse_valhalla_route_json_v3(json, wps, &resp) == TV_ROUTE_OK);
+        REQUIRE(resp.maneuver_count == 1u);
+        std::string got(resp.maneuvers[0].instruction);
+        REQUIRE(std::string_view(resp.maneuvers[0].street_name) == "E12412");
+        tv_route_response_v3_free(&resp);
+        return got;
+    };
+
+    // Exact QA UI-1 repro
+    const std::string bad_east = std::string(kBadPrefix) + kCardinals[2] + kFollowPrefix + "E12412.";
+    const std::string good_east = std::string(kGoodPrefix) + kCardinals[2] + kFollowPrefix + "E12412.";
+    const std::string parsed_east = parse_one(1u, "instruction", bad_east);
+    REQUIRE(parsed_east == good_east);
+    REQUIRE(parsed_east.find(std::string("\xD0\xBF\xD0\xBE ") + kCardinals[2]) == std::string::npos);
+
+    // All 8 Russian cardinals across Valhalla ru-RU.json start phrases 16, 17, 18
+    for (const char* dir : kCardinals) {
+        const std::string p16_bad = std::string(kBadPrefix) + dir + ".";
+        const std::string p16_good = std::string(kGoodPrefix) + dir + ".";
+        REQUIRE(parse_one(1u, "instruction", p16_bad) == p16_good);
+
+        const std::string p17_bad = std::string(kBadPrefix) + dir + kFollowPrefix + kStreet + ".";
+        const std::string p17_good = std::string(kGoodPrefix) + dir + kFollowPrefix + kStreet + ".";
+        REQUIRE(parse_one(2u, "instruction", p17_bad) == p17_good);
+
+        const std::string p18_bad =
+            std::string(kBadPrefix) + dir + kFollowPrefix + kBeginStreet + kFollowThen + kNextStreet + ".";
+        const std::string p18_good =
+            std::string(kGoodPrefix) + dir + kFollowPrefix + kBeginStreet + kFollowThen + kNextStreet + ".";
+        REQUIRE(parse_one(3u, "verbal_pre_transition_instruction", p18_bad) == p18_good);
+    }
+
+    // Negative guards: street names, inflections, capitalized names, non-start types, en-US
+    const std::vector<std::pair<uint32_t, std::string>> unchanged = {
+        {1u, "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE \xD1\x83\xD0\xBB. \xD0\xA1\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xBE\xD0\xB4\xD1\x8B."},
+        {1u, "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE \xD0\x92\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xBA."},
+        {1u, "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE \xD0\xB2\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD1\x87\xD0\xBD\xD0\xBE\xD0\xB9 \xD0\xBD\xD0\xB0\xD0\xB1\xD0\xB5\xD1\x80\xD0\xB5\xD0\xB6\xD0\xBD\xD0\xBE\xD0\xB9."},
+        {1u, "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE \xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80\xD1\x83."},
+        {1u, "\xD0\x94\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE \xD1\x81\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80-\xD1\x83\xD0\xBB\xD0\xB8\xD1\x86\xD0\xB5."},
+        {8u, bad_east},
+        {10u, bad_east},
+        {1u, "Head east on E12412."},
+    };
+    for (const auto& [type, text] : unchanged) {
+        REQUIRE(parse_one(type, "instruction", text) == text);
+    }
+}
+
 void test_local_bicycle_index_binding() {
     namespace fs = std::filesystem;
     const auto dir = fs::temp_directory_path() / ("access-fixture-" + std::to_string(::getpid()));
@@ -743,6 +828,7 @@ int main() {
         test_parse_valhalla_route_v3_odin_maneuvers_cyrillic_roundabout_and_multileg();
         test_utf8_boundary_truncation_and_maneuver_cap();
         test_odin_maneuver_type_range_0_to_43_and_out_of_range_to_none();
+        test_normalize_ru_start_cardinal_preposition();
         std::printf("offline-routing-core Valhalla JSON parser regression tests: PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {
