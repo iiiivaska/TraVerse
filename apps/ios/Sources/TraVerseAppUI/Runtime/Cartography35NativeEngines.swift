@@ -934,6 +934,60 @@ public struct DemViewportPackCandidate: Sendable, Equatable {
     }
 }
 
+struct DemPackCatalogFingerprint: Equatable, Sendable {
+    let rootPath: String
+    let rootInode: UInt64
+    let rootModified: TimeInterval
+    let rootReferenceCount: UInt64
+    let mountedBasemap: URL?
+    let mountedPackBBox: RegionPackCatalogBBox?
+
+    init(root: URL, mountedBasemap: URL?, mountedPackBBox: RegionPackCatalogBBox?) {
+        self.rootPath = root.path
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: root.path) {
+            self.rootInode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+            self.rootModified = (attrs[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+            self.rootReferenceCount = (attrs[.referenceCount] as? NSNumber)?.uint64Value ?? 0
+        } else {
+            self.rootInode = 0
+            self.rootModified = 0
+            self.rootReferenceCount = 0
+        }
+        self.mountedBasemap = mountedBasemap
+        self.mountedPackBBox = mountedPackBBox
+    }
+}
+
+struct DemPackCandidateCache: Sendable {
+    private var lastFingerprint: DemPackCatalogFingerprint?
+    private var cachedCandidates: [DemViewportPackCandidate] = []
+
+    mutating func invalidate() {
+        lastFingerprint = nil
+        cachedCandidates = []
+    }
+
+    mutating func resolve(
+        root: URL,
+        mountedBasemap: URL?,
+        mountedPackBBox: RegionPackCatalogBBox?,
+        load: () -> [DemViewportPackCandidate]
+    ) -> [DemViewportPackCandidate] {
+        let fingerprint = DemPackCatalogFingerprint(
+            root: root,
+            mountedBasemap: mountedBasemap,
+            mountedPackBBox: mountedPackBBox
+        )
+        if lastFingerprint == fingerprint {
+            return cachedCandidates
+        }
+        let loaded = load()
+        lastFingerprint = fingerprint
+        cachedCandidates = loaded
+        return loaded
+    }
+}
+
 public enum Cartography35DemReliefCache {
     public static let hillshadeSourceId = "dem-hillshade-source"
     public static let hillshadeSecondarySourceId = "dem-hillshade-source-2"

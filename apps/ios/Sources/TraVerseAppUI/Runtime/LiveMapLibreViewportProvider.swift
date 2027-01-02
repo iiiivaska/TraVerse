@@ -1348,10 +1348,12 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private let demLoader = DemReliefLoader()
     private struct DemRequest: Equatable {
         let packs: [DemViewportPackCandidate]
+        let revisions: [DemIndexRevision?]
         let preset: String
     }
     private var lastRequestedDemKey: DemRequest?
     private var lastDemViewport: (bounds: GeoBoundingBox, zoom: Double)?
+    private var demPackCandidateCache = DemPackCandidateCache()
     public var onRouteBuilderTapWithHitRadius: (@MainActor (_ coordinate: RedactedGeoPoint, _ hitRadiusMeters: Double) -> Void)?
     public var onDragExactWaypoint: (@MainActor (_ waypointId: String, _ coordinate: RedactedGeoPoint, _ isEnded: Bool) -> Void)?
     public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
@@ -1596,27 +1598,63 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         reliefEnabled: Bool
     ) {
         lastDemViewport = (bounds, zoom)
+        guard reliefEnabled, theme.mode != .sunlightHud else { return }
         ensureDemReliefIfNeeded(theme: theme, reliefEnabled: reliefEnabled)
     }
 
-    private func resolveViewportDemPackCandidates() -> [DemViewportPackCandidate] {
-        var candidates: [DemViewportPackCandidate] = []
-        var seenPackIds: Set<String> = []
-        for directory in Self.installedPackDirectories(in: regionPacksRoot) {
-            guard let bbox = Self.manifestBBox(at: directory) else { continue }
-            let packId = directory.lastPathComponent
-            if seenPackIds.insert(packId).inserted {
-                candidates.append(DemViewportPackCandidate(packId: packId, directory: directory, bbox: bbox))
+    public func invalidateDemPackCandidateCache() {
+        demPackCandidateCache.invalidate()
+    }
+
+    func resolveViewportDemPackCandidates() -> [DemViewportPackCandidate] {
+        demPackCandidateCache.resolve(
+            root: regionPacksRoot,
+            mountedBasemap: basemap,
+            mountedPackBBox: packBBox
+        ) {
+            var candidates: [DemViewportPackCandidate] = []
+            var seenPackIds: Set<String> = []
+            for directory in Self.installedPackDirectories(in: regionPacksRoot) {
+                guard let bbox = Self.manifestBBox(at: directory) else { continue }
+                let packId = directory.lastPathComponent
+                if seenPackIds.insert(packId).inserted {
+                    candidates.append(DemViewportPackCandidate(packId: packId, directory: directory, bbox: bbox))
+                }
             }
+            if let basemap, let packBBox {
+                let directory = basemap.deletingLastPathComponent()
+                let packId = directory.lastPathComponent
+                if seenPackIds.insert(packId).inserted {
+                    candidates.append(DemViewportPackCandidate(packId: packId, directory: directory, bbox: packBBox))
+                }
+            }
+            return candidates
+        }
+    }
+
+    func selectedDemPacksForCurrentViewport() -> [DemViewportPackCandidate] {
+        if let viewport = lastDemViewport {
+            let candidates = resolveViewportDemPackCandidates()
+            return Cartography35DemReliefCache.selectViewportDemPacks(
+                mountedPacks: candidates,
+                minLat: viewport.bounds.minLat,
+                maxLat: viewport.bounds.maxLat,
+                minLon: viewport.bounds.minLon,
+                maxLon: viewport.bounds.maxLon,
+                zoom: viewport.zoom
+            )
         }
         if let basemap, let packBBox {
-            let directory = basemap.deletingLastPathComponent()
-            let packId = directory.lastPathComponent
-            if seenPackIds.insert(packId).inserted {
-                candidates.append(DemViewportPackCandidate(packId: packId, directory: directory, bbox: packBBox))
-            }
+            let packDirectory = basemap.deletingLastPathComponent()
+            return [
+                DemViewportPackCandidate(
+                    packId: packDirectory.lastPathComponent,
+                    directory: packDirectory,
+                    bbox: packBBox
+                ),
+            ]
         }
-        return candidates
+        return []
     }
 
     public func ensureDemReliefIfNeeded(theme: TvTheme, reliefEnabled: Bool) {
@@ -1629,29 +1667,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         guard let demProvider else {
             return
         }
-        let selectedPacks: [DemViewportPackCandidate]
-        if let viewport = lastDemViewport {
-            let candidates = resolveViewportDemPackCandidates()
-            selectedPacks = Cartography35DemReliefCache.selectViewportDemPacks(
-                mountedPacks: candidates,
-                minLat: viewport.bounds.minLat,
-                maxLat: viewport.bounds.maxLat,
-                minLon: viewport.bounds.minLon,
-                maxLon: viewport.bounds.maxLon,
-                zoom: viewport.zoom
-            )
-        } else if let basemap, let packBBox {
-            let packDirectory = basemap.deletingLastPathComponent()
-            selectedPacks = [
-                DemViewportPackCandidate(
-                    packId: packDirectory.lastPathComponent,
-                    directory: packDirectory,
-                    bbox: packBBox
-                ),
-            ]
-        } else {
-            selectedPacks = []
-        }
+        let selectedPacks = selectedDemPacksForCurrentViewport()
 
         guard !selectedPacks.isEmpty else {
             demReliefBuildTask?.cancel()
@@ -1665,7 +1681,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
 
         let presetKey = Cartography35PatternAtlas.themeCacheKey(for: theme)
-        let requestKey = DemRequest(packs: selectedPacks, preset: presetKey)
+        let revisions = selectedPacks.map { DemIndexRevision($0.directory) }
+        let requestKey = DemRequest(packs: selectedPacks, revisions: revisions, preset: presetKey)
         guard lastRequestedDemKey != requestKey else { return }
         lastRequestedDemKey = requestKey
         let coreRef = nativeCore
@@ -3843,7 +3860,16 @@ private struct AtlasMapView: UIViewRepresentable {
             provider.updateLiveCameraPitch(clamped)
         }
         #endif
-        provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
+        if settings.isReliefMode, !map.bounds.isEmpty, map.zoomLevel.isFinite {
+            provider.updateDemViewport(
+                bounds: context.coordinator.visibleGeoBounds(of: map),
+                zoom: map.zoomLevel,
+                theme: theme,
+                reliefEnabled: settings.isReliefMode
+            )
+        } else {
+            provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
+        }
         if isPostcard {
             provider.latestPostcardMapView = map
             context.coordinator.coverPostcard(map)
@@ -3912,7 +3938,16 @@ private struct AtlasMapView: UIViewRepresentable {
                 || previous.reduceMotion != reduceMotion,
             contoursVisibilityChanged: contoursChanged
         )
-        provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
+        if settings.isReliefMode, !map.bounds.isEmpty, map.zoomLevel.isFinite {
+            provider.updateDemViewport(
+                bounds: delegate.visibleGeoBounds(of: map),
+                zoom: map.zoomLevel,
+                theme: theme,
+                reliefEnabled: settings.isReliefMode
+            )
+        } else {
+            provider.ensureDemReliefIfNeeded(theme: theme, reliefEnabled: settings.isReliefMode)
+        }
         let recenterRequested = previous.recenterRevision != recenterRevision
         let flyToRequested = previous.flyToRevision != flyToRevision
         let cameraTrackingRequested = previous.cameraTrackingRevision != cameraTrackingRevision
@@ -4429,14 +4464,12 @@ private struct AtlasMapView: UIViewRepresentable {
                     view.provider.onPrivacyZoneCameraCenterChanged?(geo)
                 }
             }
-            if view.settings.isReliefMode, view.theme.mode != .sunlightHud {
-                view.provider.updateDemViewport(
-                    bounds: visibleGeoBounds(of: map),
-                    zoom: map.zoomLevel,
-                    theme: view.theme,
-                    reliefEnabled: view.settings.isReliefMode
-                )
-            }
+            view.provider.updateDemViewport(
+                bounds: visibleGeoBounds(of: map),
+                zoom: map.zoomLevel,
+                theme: view.theme,
+                reliefEnabled: view.settings.isReliefMode
+            )
             if view.settings.isFogOverlayVisible,
                view.settings.style != .coldStartFog,
                let style = map.style {
@@ -4466,7 +4499,7 @@ private struct AtlasMapView: UIViewRepresentable {
             )
         }
 
-        private func visibleGeoBounds(of map: MLNMapView) -> GeoBoundingBox {
+        func visibleGeoBounds(of map: MLNMapView) -> GeoBoundingBox {
             let bounds = map.visibleCoordinateBounds
             let minLat = min(bounds.sw.latitude, bounds.ne.latitude)
             let maxLat = max(bounds.sw.latitude, bounds.ne.latitude)

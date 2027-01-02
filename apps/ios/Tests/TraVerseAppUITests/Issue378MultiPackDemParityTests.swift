@@ -1,4 +1,6 @@
 import Foundation
+import MapFogEngine
+import TraVerseDesignSystem
 import XCTest
 @testable import TraVerseAppUI
 
@@ -169,5 +171,109 @@ final class Issue378MultiPackDemParityTests: XCTestCase {
         XCTAssertTrue(FogLayerZOrderPolicy.aboveFogLayerIds.contains(Cartography35DemReliefCache.contoursLabelLayerId))
         XCTAssertFalse(FogLayerZOrderPolicy.aboveFogLayerIds.contains(Cartography35DemReliefCache.hillshadeLayerId))
         XCTAssertFalse(FogLayerZOrderPolicy.aboveFogLayerIds.contains(Cartography35DemReliefCache.hillshadeSecondaryLayerId))
+    }
+
+    private func writeSyntheticPack(
+        root: URL,
+        packId: String,
+        minLon: Double,
+        minLat: Double,
+        maxLon: Double,
+        maxLat: Double
+    ) throws -> URL {
+        let dir = root.appendingPathComponent(packId, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let manifest = """
+        {"bbox":{"min_lon":\(minLon),"min_lat":\(minLat),"max_lon":\(maxLon),"max_lat":\(maxLat)}}
+        """
+        try Data(manifest.utf8).write(to: dir.appendingPathComponent("manifest.json"))
+        try Data("PMTiles".utf8).write(to: dir.appendingPathComponent("basemap.pmtiles"))
+        return dir
+    }
+
+    @MainActor
+    func testDemViewportTrackedWhileReliefDisabledSelectsCurrentRegionImmediatelyOnEnable() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("issue378-def1-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        _ = try writeSyntheticPack(root: root, packId: "ru-mos-region", minLon: 35.15, minLat: 54.80, maxLon: 40.25, maxLat: 56.95)
+        _ = try writeSyntheticPack(root: root, packId: "ru-klu-tula-ryazan", minLon: 36.0, minLat: 53.75, maxLon: 41.25, maxLat: 54.75)
+        _ = try writeSyntheticPack(root: root, packId: "ru-lip-tambov", minLon: 38.25, minLat: 52.0, maxLon: 42.5, maxLat: 53.75)
+
+        let provider = LiveMapLibreViewportProvider(regionPacksRoot: root)
+        let moscowViewport = GeoBoundingBox(minLat: 55.5, maxLat: 55.9, minLon: 37.3, maxLon: 37.9)
+        let borderViewport = GeoBoundingBox(minLat: 53.55, maxLat: 53.95, minLon: 39.2, maxLon: 40.2)
+
+        // 1) Relief ON in Region A (Moscow)
+        provider.updateDemViewport(bounds: moscowViewport, zoom: 11.0, theme: .alabaster, reliefEnabled: true)
+        XCTAssertEqual(provider.selectedDemPacksForCurrentViewport().map(\.packId), ["ru-mos-region"])
+
+        // 2) Relief OFF, then pan camera to Region B+C border (Tula + Lipetsk)
+        provider.ensureDemReliefIfNeeded(theme: .alabaster, reliefEnabled: false)
+        provider.updateDemViewport(bounds: borderViewport, zoom: 11.0, theme: .alabaster, reliefEnabled: false)
+
+        // 3) Toggle Relief ON without moving camera -> must select Tula + Lipetsk immediately, not stale Moscow
+        provider.ensureDemReliefIfNeeded(theme: .alabaster, reliefEnabled: true)
+        XCTAssertEqual(
+            Set(provider.selectedDemPacksForCurrentViewport().map(\.packId)),
+            Set(["ru-klu-tula-ryazan", "ru-lip-tambov"])
+        )
+    }
+
+    func testDemPackCandidateCacheReusesResultsAndInvalidatesOnDirectoryChangeOrExplicitReset() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("issue378-def2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let packA = candidate("ru-klu-tula-ryazan", minLon: 36.0, minLat: 53.75, maxLon: 41.25, maxLat: 54.75)
+        let packB = candidate("ru-lip-tambov", minLon: 38.25, minLat: 52.0, maxLon: 42.5, maxLat: 53.75)
+
+        var cache = DemPackCandidateCache()
+        var loadCount = 0
+        var backingPacks = [packA]
+
+        let first = cache.resolve(root: root, mountedBasemap: nil, mountedPackBBox: nil) {
+            loadCount += 1
+            return backingPacks
+        }
+        XCTAssertEqual(loadCount, 1)
+        XCTAssertEqual(first.map(\.packId), ["ru-klu-tula-ryazan"])
+
+        // Repeated calls with unchanged directory and mount state must hit cache without re-reading manifests.
+        let second = cache.resolve(root: root, mountedBasemap: nil, mountedPackBBox: nil) {
+            loadCount += 1
+            return backingPacks
+        }
+        XCTAssertEqual(loadCount, 1)
+        XCTAssertEqual(second.map(\.packId), ["ru-klu-tula-ryazan"])
+
+        // Adding a new pack directory mutates regionPacksRoot mtime/nlink and must invalidate cache.
+        _ = try writeSyntheticPack(root: root, packId: "ru-lip-tambov", minLon: 38.25, minLat: 52.0, maxLon: 42.5, maxLat: 53.75)
+        backingPacks = [packA, packB]
+        let third = cache.resolve(root: root, mountedBasemap: nil, mountedPackBBox: nil) {
+            loadCount += 1
+            return backingPacks
+        }
+        XCTAssertEqual(loadCount, 2)
+        XCTAssertEqual(third.map(\.packId), ["ru-klu-tula-ryazan", "ru-lip-tambov"])
+
+        // Explicit invalidate() forces a reload even when directory metadata is unchanged.
+        cache.invalidate()
+        _ = cache.resolve(root: root, mountedBasemap: nil, mountedPackBBox: nil) {
+            loadCount += 1
+            return backingPacks
+        }
+        XCTAssertEqual(loadCount, 3)
+
+        // Changing mounted basemap URL also invalidates cache.
+        let mountedURL = root.appendingPathComponent("ru-lip-tambov/basemap.pmtiles")
+        _ = cache.resolve(root: root, mountedBasemap: mountedURL, mountedPackBBox: packB.bbox) {
+            loadCount += 1
+            return backingPacks
+        }
+        XCTAssertEqual(loadCount, 4)
     }
 }
