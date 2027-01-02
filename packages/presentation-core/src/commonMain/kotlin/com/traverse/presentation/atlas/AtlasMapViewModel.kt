@@ -23,6 +23,7 @@ import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.ports.updateQuota
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.ExactWaypointRoutePlanner
 import com.traverse.domain.quest.FogLoopStrategy
@@ -2968,19 +2969,23 @@ public class AtlasMapViewModel(
                     onSuccess = { loopResult ->
                         if (loopResult != null) {
                             var remainingAfter = remainingBefore
-                            if (engine != null && !hasProAccess && allowedQuotaRecord != null) {
-                                val (quotaBefore, consumesMonthlyQuota) = allowedQuotaRecord
-                                val shouldRecord = consumesMonthlyQuota ||
-                                    (intent.isOnboardingFirstQuest && !quotaBefore.onboardingFirstQuestUsed)
-                                if (shouldRecord) {
-                                    // INVARIANT: ADR-004 §2.3 — persist Free quota decrement ONLY after Valhalla returns a valid loop.
-                                    val updatedQuota = engine.recordQuestGenerationResult(
-                                        quota = quotaBefore,
-                                        isOnboardingFirstQuest = intent.isOnboardingFirstQuest,
-                                        succeeded = true,
-                                    )
-                                    storagePort.saveQuotaState(updatedQuota)
-                                    remainingAfter = engine.remainingFreeSmartQuests(updatedQuota)
+                            if (engine != null) {
+                                var denied = false
+                                var pro = false
+                                val updated = storagePort.updateQuota { fresh, persisted ->
+                                    val access = engine.reconcile(persisted, null, false).accessState
+                                    pro = access.hasProAccess
+                                    val gate = engine.canGenerateQuest(access, fresh, targetPackId, intent.isOnboardingFirstQuest)
+                                    denied = gate !is QuestAccessDecision.Allowed
+                                    if (denied || pro || requestId != latestRouteRequestId) fresh
+                                    else engine.recordQuestGenerationResult(fresh, intent.isOnboardingFirstQuest, true)
+                                }
+                                remainingAfter = if (pro) null else engine.remainingFreeSmartQuests(updated)
+                                if (denied) {
+                                    if (requestId == latestRouteRequestId) updateState {
+                                        it.copy(remainingFreeSmartQuests = remainingAfter, smartLoopPaywallRequired = true)
+                                    }
+                                    return@launch
                                 }
                             }
                             if (requestId != latestRouteRequestId) return@launch
@@ -3016,14 +3021,8 @@ public class AtlasMapViewModel(
                         } else {
                             // INVARIANT: ADR-004 §2.3 — failed route calculation NEVER consumes Free quota.
                             if (engine != null && !hasProAccess && allowedQuotaRecord != null) {
-                                val (quotaBefore, _) = allowedQuotaRecord
-                                val ratcheted = engine.recordQuestGenerationResult(
-                                    quota = quotaBefore,
-                                    isOnboardingFirstQuest = intent.isOnboardingFirstQuest,
-                                    succeeded = false,
-                                )
-                                if (ratcheted != quotaBefore) {
-                                    storagePort.saveQuotaState(ratcheted)
+                                val ratcheted = storagePort.updateQuota { fresh, _ ->
+                                    engine.recordQuestGenerationResult(fresh, intent.isOnboardingFirstQuest, false)
                                 }
                                 remainingBefore = engine.remainingFreeSmartQuests(ratcheted)
                             }

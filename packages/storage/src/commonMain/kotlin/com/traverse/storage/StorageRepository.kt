@@ -19,6 +19,7 @@ import com.traverse.domain.model.RideSummary
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.ports.QuotaTransactions
 import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.territory.TimedHexUnlock
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
@@ -35,6 +36,7 @@ import com.traverse.storage.db.main.SelectAllRideSummaries
 import com.traverse.storage.backup.AtlasBackupService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
+import com.traverse.domain.ports.RouteRevision
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -77,12 +79,13 @@ class StorageRepository(
     private val hkDb: HealthKitDatabase,
     private val cacheDb: UnlockedHexCacheDatabase,
     private val json: Json = DEFAULT_JSON,
-) : StoragePort, SavedRouteStorage, SmartGarageStorage {
+) : StoragePort, QuotaTransactions, SavedRouteStorage, SmartGarageStorage {
 
     fun observeMainRideProgress(riderId: UuidV7, scope: CoroutineScope): MainRideProgressSource =
         MainRideProgressSource(mainDb, riderId, scope)
 
-    internal fun <T> inStorageTransaction(block: suspend () -> T): T = storageTransaction(block)
+    internal fun <T> inStorageTransaction(block: suspend () -> T): T =
+        policyGeneration.duringWrite { storageTransaction(block) }
 
     internal fun <T> inMainTransaction(block: suspend () -> T): T =
         mainDb.transactionWithResult { runBlocking { block() } }
@@ -91,7 +94,7 @@ class StorageRepository(
         runBlocking { AtlasBackupService.Contents(this@StorageRepository).exportEntries(exportedAtMs) }
     }
 
-    internal fun restoreAtlasEntries(entries: Map<String, ByteArray>): Int = storageTransaction {
+    internal fun restoreAtlasEntries(entries: Map<String, ByteArray>): Int = inStorageTransaction {
         AtlasBackupService.Contents(this@StorageRepository).restoreEntries(
             entries, preserveLocal = true,
             hasLocalEntitlement = mainDb.mainDatabaseQueries.selectEntitlementState().executeAsOneOrNull() != null,
@@ -122,8 +125,10 @@ class StorageRepository(
         }
     }
 
-    internal fun savePrivacyZoneBlocking(zone: PrivacyZone) = mainDb.transaction {
-        runBlocking { savePrivacyZone(zone) }
+    internal fun savePrivacyZoneBlocking(zone: PrivacyZone) = policyGeneration.duringWrite {
+        mainDb.transaction {
+            runBlocking { savePrivacyZone(zone) }
+        }
     }
 
     internal fun activePrivacyZonesBlocking(): List<PrivacyZone> = mainDb.transactionWithResult {
@@ -133,8 +138,10 @@ class StorageRepository(
     internal fun activePrivacyZonesJsonBlocking(): String =
         BRIDGE_JSON.encodeToString(activePrivacyZonesBlocking())
 
-    internal fun deletePrivacyZoneBlocking(zoneId: String): Boolean = mainDb.transactionWithResult {
-        runBlocking { deletePrivacyZone(UuidV7(zoneId)) }
+    internal fun deletePrivacyZoneBlocking(zoneId: String): Boolean = policyGeneration.duringWrite {
+        mainDb.transactionWithResult {
+            runBlocking { deletePrivacyZone(UuidV7(zoneId)) }
+        }
     }
 
     internal fun saveMaintenanceScheduleBlocking(schedule: MaintenanceSchedule) = mainDb.transaction {
@@ -1235,7 +1242,12 @@ class StorageRepository(
         unowned.size
     }
 
-    override suspend fun savePrivacyZone(zone: PrivacyZone) {
+    private val policyGeneration = RouteRevision()
+    val routePolicy = policyGeneration.changes
+    val stableRoutePolicy: Long? get() = policyGeneration.stableValue
+    fun bindRouteChanges(serialize: (() -> Unit) -> Unit) = policyGeneration.bind(serialize)
+
+    override suspend fun savePrivacyZone(zone: PrivacyZone) = policyGeneration.duringWrite {
         mainDb.mainDatabaseQueries.upsertPrivacyZone(
             id = zone.id.value,
             name = zone.name,
@@ -1250,7 +1262,9 @@ class StorageRepository(
         )
     }
 
-    override suspend fun getAllPrivacyZones(): List<PrivacyZone> =
+    override suspend fun getAllPrivacyZones(): List<PrivacyZone> = readPrivacyZones()
+
+    private fun readPrivacyZones(): List<PrivacyZone> =
         mainDb.mainDatabaseQueries.selectAllPrivacyZones().executeAsList().map { row ->
             PrivacyZone(
                 id = UuidV7(row.id),
@@ -1269,7 +1283,7 @@ class StorageRepository(
     override suspend fun deletePrivacyZone(zoneId: UuidV7): Boolean {
         val exists = getAllPrivacyZones().any { it.id == zoneId }
         if (!exists) return false
-        mainDb.mainDatabaseQueries.deletePrivacyZoneById(zoneId.value)
+        policyGeneration.duringWrite { mainDb.mainDatabaseQueries.deletePrivacyZoneById(zoneId.value) }
         return true
     }
 
@@ -1306,7 +1320,7 @@ class StorageRepository(
             )
         }
 
-    override suspend fun saveEntitlementState(state: PersistedEntitlementState) {
+    override suspend fun saveEntitlementState(state: PersistedEntitlementState) = policyGeneration.duringWrite {
         mainDb.mainDatabaseQueries.upsertEntitlementState(
             plan_type = state.planType.name,
             paid_through_epoch_ms = state.paidThroughEpochMs,
@@ -1320,7 +1334,9 @@ class StorageRepository(
         )
     }
 
-    override suspend fun getEntitlementState(): PersistedEntitlementState {
+    override suspend fun getEntitlementState(): PersistedEntitlementState = readEntitlement()
+
+    private fun readEntitlement(): PersistedEntitlementState {
         val row = mainDb.mainDatabaseQueries.selectEntitlementState().executeAsOneOrNull()
             ?: return PersistedEntitlementState()
         return PersistedEntitlementState(
@@ -1336,7 +1352,32 @@ class StorageRepository(
         )
     }
 
-    override suspend fun saveQuotaState(state: QuotaState) {
+    override fun editQuota(
+        transform: (QuotaState, PersistedEntitlementState) -> QuotaState,
+    ): QuotaState = mainDb.transactionWithResult { applyQuotaEdit(transform) }
+
+    // Only the outer COMMIT permits the route owner to settle its receipt.
+    fun editRouteQuota(
+        expectedZones: Set<PrivacyZone>,
+        transform: (QuotaState, PersistedEntitlementState) -> QuotaState,
+    ): QuotaState = mainDb.transactionWithResult(noEnclosing = true) {
+        applyQuotaEdit { quota, entitlement ->
+            if (readPrivacyZones().filter { it.active }.toSet() != expectedZones) quota
+            else transform(quota, entitlement)
+        }
+    }
+
+    private fun applyQuotaEdit(transform: (QuotaState, PersistedEntitlementState) -> QuotaState): QuotaState {
+        mainDb.mainDatabaseQueries.lockQuotaForUpdate()
+        val previous = readQuota()
+        val updated = transform(previous, readEntitlement())
+        if (updated != previous) writeQuota(updated)
+        return updated
+    }
+
+    override suspend fun saveQuotaState(state: QuotaState) = writeQuota(state)
+
+    private fun writeQuota(state: QuotaState) {
         mainDb.mainDatabaseQueries.upsertQuotaState(
             onboarding_first_quest_used = if (state.onboardingFirstQuestUsed) 1L else 0L,
             smart_quest_usage_json = json.encodeToString(state.smartQuestUsageEpochMs),
@@ -1346,7 +1387,9 @@ class StorageRepository(
         )
     }
 
-    override suspend fun getQuotaState(): QuotaState {
+    override suspend fun getQuotaState(): QuotaState = readQuota()
+
+    private fun readQuota(): QuotaState {
         val row = mainDb.mainDatabaseQueries.selectQuotaState().executeAsOneOrNull()
             ?: return QuotaState()
         return QuotaState(

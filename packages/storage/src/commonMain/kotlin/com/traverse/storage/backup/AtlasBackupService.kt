@@ -11,6 +11,7 @@ import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.ports.updateQuota
 import com.traverse.storage.MaintenanceHistoryRecord
 import com.traverse.storage.MaintenanceScheduleMetaRecord
 import com.traverse.storage.SavedRouteRecord
@@ -724,9 +725,8 @@ class AtlasBackupService(
 
             entitlementState?.let { storage.saveEntitlementState(it) }
             quotaState?.let { archive ->
-                val local = storage.getQuotaState()
-                val switchOrder = compareValues(local.lastHomePackSwitchEpochMs, archive.lastHomePackSwitchEpochMs)
-                storage.saveQuotaState(
+                storage.updateQuota { local, _ ->
+                    val switchOrder = compareValues(local.lastHomePackSwitchEpochMs, archive.lastHomePackSwitchEpochMs)
                     QuotaState(
                         onboardingFirstQuestUsed = local.onboardingFirstQuestUsed || archive.onboardingFirstQuestUsed,
                         smartQuestUsageEpochMs = mergeQuestUsage(local.smartQuestUsageEpochMs, archive.smartQuestUsageEpochMs),
@@ -737,8 +737,8 @@ class AtlasBackupService(
                             switchOrder > 0 -> local.homeRegionPackId
                             else -> local.homeRegionPackId ?: archive.homeRegionPackId
                         },
-                    ),
-                )
+                    )
+                }
             }
 
             val rebuilt = storage.rebuildUnlockedHexes()

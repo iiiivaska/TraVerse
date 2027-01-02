@@ -27,6 +27,7 @@ import com.traverse.domain.ports.RecordingPort
 import com.traverse.domain.ports.RecordingSessionStatusPort
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
+import com.traverse.domain.ports.QuotaTransactions
 import com.traverse.domain.ports.StoragePort
 
 internal class FakeClock(var currentMs: Long = 1_700_000_000_000L) : Clock {
@@ -50,7 +51,7 @@ internal class FakeRedactorPort : RedactorPort {
         attributes.mapValues { (_, v) -> redactMessage(v) }
 }
 
-internal open class FakeStoragePort : StoragePort {
+internal open class FakeStoragePort : StoragePort, QuotaTransactions {
     val rides = linkedMapOf<UuidV7, Ride>()
     val bikes = linkedMapOf<UuidV7, Bike>()
     val maintenanceSchedules = linkedMapOf<UuidV7, MaintenanceSchedule>()
@@ -209,6 +210,9 @@ internal open class FakeStoragePort : StoragePort {
     }
 
     override suspend fun getQuotaState(): QuotaState = quotaState
+
+    override fun editQuota(transform: (QuotaState, PersistedEntitlementState) -> QuotaState): QuotaState =
+        transform(quotaState, entitlementState).also { quotaState = it }
 
     override suspend fun getLiveUnlockedHexes(): Set<Hex> {
         onGetLiveUnlockedHexes?.invoke()

@@ -14,6 +14,8 @@ import com.traverse.domain.model.Route
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
+import com.traverse.domain.ports.QuotaTransactions
+import com.traverse.domain.ports.updateQuota
 import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.dedup.DeduplicationDecision
 import com.traverse.domain.dedup.MultiSourceDeduplicator
@@ -496,7 +498,22 @@ class WorldOverviewAndPackManagerTest {
         }
     }
 
-    private class InMemoryRegionPackStorage : StoragePort {
+    @Test
+    fun unsupportedQuotaWriterFailsBeforeTransform() = runTest {
+        val storage = InMemoryRegionPackStorage()
+        val unsupported = object : StoragePort by storage {}
+        var called = false
+        kotlin.test.assertFailsWith<IllegalStateException> {
+            unsupported.updateQuota { state, _ ->
+                called = true
+                state.copy(smartQuestUsageEpochMs = listOf(1L))
+            }
+        }
+        assertFalse(called)
+        assertTrue(storage.getQuotaState().smartQuestUsageEpochMs.isEmpty())
+    }
+
+    private class InMemoryRegionPackStorage : StoragePort, QuotaTransactions {
         val packs = linkedMapOf<String, RegionPack>()
         var quotaState: QuotaState = QuotaState()
 
@@ -525,6 +542,9 @@ class WorldOverviewAndPackManagerTest {
             quotaState = state
         }
         override suspend fun getQuotaState(): QuotaState = quotaState
+
+        override fun editQuota(transform: (QuotaState, PersistedEntitlementState) -> QuotaState): QuotaState =
+            transform(quotaState, PersistedEntitlementState()).also { quotaState = it }
         override suspend fun getLiveUnlockedHexes(): Set<Hex> = emptySet()
         override suspend fun rebuildUnlockedHexes(): Set<Hex> = emptySet()
         override suspend fun deleteAllHealthKitData() {}

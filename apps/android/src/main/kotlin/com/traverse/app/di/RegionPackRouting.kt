@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import java.io.File
-import java.util.concurrent.atomic.AtomicLong
+import com.traverse.domain.ports.RouteRevision
 
 internal data class InstalledRoutingPackCandidate(
     val packId: String,
@@ -67,16 +67,18 @@ internal class RegionPackRouting(
     private val mutex = Mutex()
     private var preparedSelectionKey: String? = null
     private var preparedPath: String? = null
-    private val filesRevision = AtomicLong()
+    private val filesRevision = RouteRevision()
+    val fileChanges = filesRevision.changes
+    fun bindRouteChanges(serialize: (() -> Unit) -> Unit) = filesRevision.bind(serialize)
     private val quotaCommit = Mutex()
 
     internal data class Revision(val preferred: Long, val files: Long)
 
     internal fun currentRevision(): Revision? {
-        val files = filesRevision.get()
+        val files = filesRevision.value
         if (files % 2L != 0L) return null
         val preferred = preferredRevision()
-        return if (filesRevision.get() == files) Revision(preferred, files) else null
+        return if (filesRevision.value == files) Revision(preferred, files) else null
     }
 
     override suspend fun commitQuotaIfCurrent(
@@ -105,11 +107,12 @@ internal class RegionPackRouting(
 
     // installMutex → routing mutex → actor. Odd revisions revoke readers before waiting for a solve.
     internal suspend fun <T> changeInstalledFiles(change: () -> T): T {
-        val before = filesRevision.get()
-        val after = Math.addExact(before, 2L)
+        val before = filesRevision.value
+        check(before <= Long.MAX_VALUE - 2L)
         // Serialize revocation with the quota write, never with the download or an in-flight solve.
         quotaCommit.withLock {
-            check(before % 2L == 0L && filesRevision.compareAndSet(before, before + 1L))
+            check(before % 2L == 0L && before == filesRevision.value)
+            filesRevision.advance()
         }
         try {
             return mutex.withLock {
@@ -122,7 +125,7 @@ internal class RegionPackRouting(
             }
         } finally {
             // Even a restored directory cannot make an earlier route current again.
-            filesRevision.set(after)
+            filesRevision.advance()
         }
     }
 

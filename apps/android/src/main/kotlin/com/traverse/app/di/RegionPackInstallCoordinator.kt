@@ -4,6 +4,7 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.ports.updateQuota
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -178,12 +179,11 @@ class RegionPackInstallCoordinator(
         // INVARIANT: ADR-004 §2.3 — initialize quota_state.home_region_pack_id on first install (or legacy center -> full Moscow soft upgrade).
         if (currentQuota != null && (currentQuota.homeRegionPackId == null || promoteAsHomePack)) {
             runCatching {
-                storage.saveQuotaState(
-                    currentQuota.copy(
-                        homeRegionPackId = metadata.packId,
-                        maxSeenWallClockMs = maxOf(currentQuota.maxSeenWallClockMs, nowMs),
-                    ),
-                )
+                storage.updateQuota { fresh, _ ->
+                    if (fresh.homeRegionPackId == null || (promoteAsHomePack && fresh.homeRegionPackId == currentQuota.homeRegionPackId)) {
+                        fresh.copy(homeRegionPackId = metadata.packId, maxSeenWallClockMs = maxOf(fresh.maxSeenWallClockMs, nowMs))
+                    } else fresh
+                }
             }
         }
         onActivePackIdChanged(metadata.packId)
@@ -230,12 +230,11 @@ class RegionPackInstallCoordinator(
                 runCatching { storage.saveRegionPack(saved) }
                 if (currentQuota != null && currentQuota.homeRegionPackId == null) {
                     runCatching {
-                        storage.saveQuotaState(
-                            currentQuota.copy(
-                                homeRegionPackId = packId,
-                                maxSeenWallClockMs = maxOf(currentQuota.maxSeenWallClockMs, nowMs),
-                            ),
-                        )
+                        storage.updateQuota { fresh, _ ->
+                            if (fresh.homeRegionPackId == null) {
+                                fresh.copy(homeRegionPackId = packId, maxSeenWallClockMs = maxOf(fresh.maxSeenWallClockMs, nowMs))
+                            } else fresh
+                        }
                     }
                 }
                 existingPacks = runCatching { storage.getAllRegionPacks() }.getOrDefault(existingPacks)

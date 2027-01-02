@@ -17,6 +17,8 @@ import com.traverse.presentation.core.StateViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.traverse.domain.ports.RouteRevision
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.random.Random
 
 public data class PrivacyZoneUiState(
@@ -73,11 +75,15 @@ public class PrivacyZoneViewModel(
     initialState = PrivacyZoneUiState(),
     scope = scope,
 ) {
+    private val generation = RouteRevision()
+    public val policyGeneration: StateFlow<Long> = generation.changes
+    public fun bindRouteChanges(serialize: (() -> Unit) -> Unit): Unit = generation.bind(serialize)
     private val mutationGate = InFlightGate()
     private var loadJob: Job? = null
     private var loadGeneration: Long = 0L
 
     public fun onIntent(intent: PrivacyZoneIntent) {
+        if (intent != PrivacyZoneIntent.DismissError) generation.advance()
         when (intent) {
             PrivacyZoneIntent.Load -> loadZones()
             is PrivacyZoneIntent.CreateZone -> createZone(intent)
