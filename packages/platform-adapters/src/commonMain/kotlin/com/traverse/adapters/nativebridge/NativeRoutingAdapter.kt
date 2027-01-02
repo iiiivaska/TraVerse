@@ -12,7 +12,7 @@ import com.traverse.domain.quest.CheckedBicycleRoute
 import com.traverse.domain.quest.CheckedBicycleRouting
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.traverse.domain.ports.RouteRevision
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RoadPreference
@@ -74,7 +74,9 @@ class NativeRoutingAdapter(
     private val stepsFactor: Double = DEFAULT_STEPS_FACTOR,
     private val onDiagnostic: ((String) -> Unit)? = null,
 ) : CheckedBicycleRouting {
-    private val actorRevision = MutableStateFlow(0L)
+    private val actorRevision = RouteRevision()
+    val graphChanges = actorRevision.changes
+    fun bindRouteChanges(serialize: (() -> Unit) -> Unit) = actorRevision.bind(serialize)
     val graphRevision: Long get() = actorRevision.value
 
     private val mutex = Mutex()
@@ -113,8 +115,8 @@ class NativeRoutingAdapter(
             emitDiagnostic("Routing actor rejected: worker stack $stackSize < ${NativeLoaderConfig.MIN_ROUTER_STACK_BYTES}")
             return@withLock false
         }
+        actorRevision.advance()
         actorHandle = handle
-        actorRevision.value++
         true
     }
 
@@ -594,8 +596,8 @@ class NativeRoutingAdapter(
     private fun closeLocked() {
         val current = actorHandle
         if (current > 0L) {
+            actorRevision.advance()
             actorHandle = 0L
-            actorRevision.value++
             bridge.closeActor(current)
         }
     }

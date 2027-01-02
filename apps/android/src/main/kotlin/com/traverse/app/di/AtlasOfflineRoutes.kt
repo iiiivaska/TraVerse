@@ -38,6 +38,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -46,6 +48,8 @@ internal class AtlasPlan(
     val options: List<OfflineRouteCandidate> = emptyList(),
     val notice: String? = null,
     val ready: Boolean = false,
+    val offer: AtlasOffer? = null,
+    val mounted: () -> Boolean = { false },
     val revalidate: suspend () -> Boolean = { false },
     val stillCurrent: () -> Boolean = { false },
     val guidanceAdmission: (OfflineRouteCandidate) -> AndroidVerifiedGuidanceRoute? = { null },
@@ -88,6 +92,7 @@ internal class AtlasGuidanceGraph(
 internal class AtlasOfflineRoutes(
     private val graph: TraVerseAppGraph,
     private val quotaOwner: RouteQuotaCommit = graph.regionPackRouting,
+    private val awaitActor: suspend () -> Boolean = graph.routingAdapter::isOpen,
 ) {
     private val sequence = AtomicLong()
 
@@ -133,11 +138,44 @@ internal class AtlasOfflineRoutes(
         }
     }
 
-    fun cancel() { sequence.incrementAndGet() }
+    private val surface = Any()
 
-    suspend fun plan(input: OfflineRouteRequest): AtlasPlan = withContext(Dispatchers.IO) {
+    fun attach() = graph.routeAdmission.attach(surface)
+
+    fun submit(input: OfflineRouteRequest): AtlasSubmission =
+        graph.routeAdmission.submit(surface, input)
+
+    suspend fun awaitRevocation(shown: AtlasPlan) {
+        combine(
+            graph.regionPackRouting.fileChanges, graph.localPreferences.packChanges,
+            graph.routingAdapter.graphChanges, graph.atlasMapViewModel.uiState, graph.privacyZoneViewModel.uiState,
+            graph.storage.routePolicy, graph.privacyZoneViewModel.policyGeneration, graph.routeAdmission.changes,
+        ) { !shown.mounted() }.first { it }
+    }
+
+    fun cancel() {
+        graph.routeAdmission.cancel(surface)
+        sequence.incrementAndGet()
+    }
+
+    fun detach() = graph.routeAdmission.detach(surface)
+
+    fun publish(input: AtlasSubmission, offer: AtlasOffer, plan: AtlasPlan, assign: () -> Boolean): Boolean =
+        graph.routeAdmission.publish(surface, input, offer, plan, assign)
+
+    suspend fun confirm(input: AtlasSubmission, id: java.util.UUID, proposal: AtlasPlan): AtlasPlan {
+        val offer = requireNotNull(proposal.offer)
+        return graph.routeAdmission.confirm(input, id, offer, quotaOwner)
+    }
+
+    suspend fun plan(submission: AtlasSubmission): AtlasPlan = submission.propose { compute(submission) }
+
+    private suspend fun compute(submission: AtlasSubmission): AtlasPlan = withContext(Dispatchers.IO) {
+        val input = submission.request
+        if (!graph.routeAdmission.owns(submission)) return@withContext AtlasPlan()
         val ticket = sequence.incrementAndGet()
         val stale = AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")
+        val policy = graph.storage.stableRoutePolicy ?: return@withContext stale
         val selection = graph.regionPackRouting.currentRevision() ?: return@withContext stale
         val dir = graph.regionPackDirectory
         if (graph.isClosed || !File(dir, "basemap.pmtiles").isFile) {
@@ -151,10 +189,12 @@ internal class AtlasOfflineRoutes(
             fun sameRevisions() = !graph.isClosed && graph.routingAdapter.graphRevision == actorRevision &&
                 graph.regionPackRouting.currentRevision() == selection
             if (!sameRevisions()) return@withContext stale
+            val privacyGeneration = graph.privacyZoneViewModel.policyGeneration.value
             val before = readRevision(dir)
             val engine = graph.entitlementEngine
             val quota = graph.storage.getQuotaState()
-            val entitlement = engine.reconcile(graph.storage.getEntitlementState(), null, false)
+            val persisted = graph.storage.getEntitlementState()
+            val entitlement = engine.reconcile(persisted, null, false)
             val decision = engine.canGenerateQuest(entitlement.accessState, quota, dir.name, false)
             if (decision !is QuestAccessDecision.Allowed) {
                 return@withContext AtlasPlan(notice = "Проверьте домашний регион и лимит квестов.")
@@ -167,7 +207,9 @@ internal class AtlasOfflineRoutes(
             )
             val atlas = graph.atlasMapViewModel.uiState.value
             val privacy = graph.privacyZoneViewModel.uiState.value
-            fun current() = sameRevisions() && ticket == sequence.get() &&
+            fun current() = submission.active && sameRevisions() && ticket == sequence.get() &&
+                policy == graph.storage.stableRoutePolicy &&
+                privacyGeneration == graph.privacyZoneViewModel.policyGeneration.value &&
                 atlas.territory === graph.atlasMapViewModel.uiState.value.territory &&
                 atlas.activeRegionPack == graph.atlasMapViewModel.uiState.value.activeRegionPack &&
                 privacy === graph.privacyZoneViewModel.uiState.value
@@ -209,14 +251,8 @@ internal class AtlasOfflineRoutes(
             }
             if (!revalidate()) return@withContext stale
             when (result) {
-                is OfflineRouteResult.Incomplete -> AtlasPlan(result.candidates)
+                is OfflineRouteResult.Incomplete -> AtlasPlan(result.candidates, stillCurrent = ::current, mounted = ::current)
                 is OfflineRouteResult.Ready -> {
-                    if (decision.consumesMonthlyQuota) {
-                        val committed = quotaOwner.commitQuotaIfCurrent(selection, ::graphState) {
-                            graph.storage.saveQuotaState(engine.recordQuestGenerationResult(quota, false, true))
-                        }
-                        if (!committed) return@withContext stale
-                    }
                     if (!stillCurrent()) return@withContext stale
                     val binding = PhoneRoutingBinding(
                         archive = archive.path,
@@ -251,11 +287,11 @@ internal class AtlasOfflineRoutes(
                                 sameRevisions()
                         },
                         probe = graph.routingAdapter::indexedGraphState,
-                        awaitOpen = graph.routingAdapter::isOpen,
+                        awaitOpen = awaitActor,
                         checkedPort = checkedPort,
                     )
-                    AtlasPlan(
-                        result.candidates, ready = true, revalidate = ::revalidate, stillCurrent = ::stillCurrent,
+                    val route = AtlasPlan(
+                        result.candidates, ready = true, revalidate = ::revalidate, stillCurrent = ::stillCurrent, mounted = ::current,
                         guidanceAdmission = { candidate ->
                             if (candidate.accessReason != BicycleAccessReason.VERIFIED ||
                                 result.candidates.none { it === candidate } || !stillCurrent()
@@ -271,6 +307,13 @@ internal class AtlasOfflineRoutes(
                                 phoneGraph::awaitCurrent,
                             )
                         },
+                    )
+                    AtlasPlan(
+                        offer = AtlasOffer(
+                            submission, persisted.activeAccountId, before.zones, dir.name, selection,
+                            ::graphState, ::current, route, phoneGraph::awaitCurrent,
+                        ),
+                        stillCurrent = ::current,
                     )
                 }
                 is OfflineRouteResult.Unavailable -> AtlasPlan(notice = when (result.reason) {

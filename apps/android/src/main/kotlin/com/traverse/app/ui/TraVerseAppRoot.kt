@@ -2015,11 +2015,11 @@ fun TraVerseAppRoot(
         requestRideLocationPermissions(title, false)
     }
     var routeDraft by remember(activeBikeProfile) { mutableStateOf(AtlasRouteDraft(bike = activeBikeProfile)) }
-    val planner = remember(appGraph) { AtlasOfflineRoutes(appGraph) }
     val offlinePanel: @Composable (() -> Unit) -> Unit = { manual ->
         androidx.compose.runtime.key(
             atlasRootState.activeRegionPack, atlasRootState.territory, privacyRootState, packDownloadState,
         ) {
+            val planner = remember(appGraph) { AtlasOfflineRoutes(appGraph) }
             AtlasOfflineRoutePanel(
                 planner, routeDraft, { routeDraft = it }, atlasRootState.routingPreferences.roadPreference,
                 lastLiveCoordinate.takeIf { hasLocationPermission }, activeCameraCenter, manual,

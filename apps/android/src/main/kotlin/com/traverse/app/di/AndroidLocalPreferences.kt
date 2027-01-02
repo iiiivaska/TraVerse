@@ -207,9 +207,10 @@ class AndroidLocalPreferences(
             store.putBoolean(KEY_ONBOARDING_COMPLETED, value)
         }
 
-    @get:Synchronized
-    internal var activeRegionPackRevision: Long = 0L
-        private set
+    private val revision = com.traverse.domain.ports.RouteRevision()
+    internal fun bindRouteChanges(serialize: (() -> Unit) -> Unit) = revision.bind(serialize)
+    internal val packChanges get() = revision.changes
+    internal val activeRegionPackRevision: Long get() = revision.value
 
     var activeRegionPackId: String
         @Synchronized
@@ -227,7 +228,7 @@ class AndroidLocalPreferences(
             if (RegionPackPathValidator.isValidPackId(trimmed)) {
                 // Revoke readers before the write, including a return to the same pack after an intervening choice.
                 if (trimmed != activeRegionPackId) {
-                    activeRegionPackRevision = Math.incrementExact(activeRegionPackRevision)
+                    revision.advance()
                 }
                 store.putString(KEY_ACTIVE_REGION_PACK_ID, trimmed)
             }

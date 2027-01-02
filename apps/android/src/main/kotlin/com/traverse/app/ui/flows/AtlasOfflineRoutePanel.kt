@@ -21,6 +21,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import com.traverse.app.di.AndroidVerifiedGuidanceRoute
 import com.traverse.app.di.AtlasOfflineRoutes
 import com.traverse.app.di.AtlasPlan
+import com.traverse.app.di.AtlasSubmission
 import com.traverse.app.ui.components.LiveRoutePreview
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.TraVerseElevationChart
@@ -77,8 +80,59 @@ internal data class AtlasRouteDraft(
     }
 }
 
-// Retrying the same parameters must restart the effect after a stale or failed request.
-private class Submission(val request: OfflineRouteRequest)
+internal fun releaseAtlasSurface(planner: AtlasOfflineRoutes) = planner.detach()
+
+internal suspend fun receiveAtlasPlan(
+    planner: AtlasOfflineRoutes,
+    input: AtlasSubmission,
+    result: AtlasPlan,
+    submitted: State<AtlasSubmission?>,
+    panel: MutableState<AtlasPlan?>,
+) {
+    if (submitted.value !== input || !input.active || panel.value != null) return
+    val stale = AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")
+    val offer = result.offer
+    if (offer == null) {
+        panel.value = if (result.options.isEmpty() || result.stillCurrent()) result else stale
+        return
+    }
+    if (offer.submission !== input) return
+    if (!result.stillCurrent()) {
+        panel.value = stale
+        return
+    }
+    if (!input.accept(offer)) {
+        if (submitted.value === input && panel.value == null && !offer.current()) panel.value = stale
+        return
+    }
+    panel.value = result
+    if (submitted.value !== input || panel.value !== result) {
+        input.cancel()
+        return
+    }
+    try {
+        val confirmed = planner.confirm(input, input.id, result)
+        if (submitted.value === input && panel.value === result) {
+            // The admission already awaited a positive actor probe. Only invalidate on a revision change here.
+            val shown = if (!confirmed.ready || confirmed.mounted()) confirmed else stale
+            val published = shown.ready && planner.publish(input, offer, shown) {
+                if (submitted.value !== input || panel.value !== result) false else {
+                    panel.value = shown
+                    panel.value === shown
+                }
+            }
+            if (!published && (panel.value === result || panel.value === shown)) {
+                panel.value = if (shown.ready) stale else shown
+                input.cancel()
+            }
+        }
+    } finally {
+        if (panel.value === result) {
+            input.cancel()
+            panel.value = stale
+        }
+    }
+}
 
 @Composable
 internal fun AtlasOfflineRoutePanel(
@@ -93,8 +147,14 @@ internal fun AtlasOfflineRoutePanel(
 ) {
     val theme = LocalTvTheme.current
     val host = LocalMapHost.current
-    var submitted by remember(draft, road) { mutableStateOf<Submission?>(null) }
-    var plan by remember(submitted) { mutableStateOf<AtlasPlan?>(null) }
+    val submittedState = remember(planner, draft, road) { mutableStateOf<AtlasSubmission?>(null) }
+    var submitted by submittedState
+    val planState = remember(submitted) { mutableStateOf<AtlasPlan?>(null) }
+    var plan by planState
+    fun clearSubmission() {
+        submitted?.cancel()
+        submitted = null
+    }
     var selected by remember(plan) { mutableStateOf(0) }
     var details by remember(plan, selected) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -103,26 +163,37 @@ internal fun AtlasOfflineRoutePanel(
     val request = draft.request(road)
     var availability by remember(planner) { mutableStateOf<Pair<Boolean, String?>?>(null) }
     LaunchedEffect(planner) { availability = planner.availability() }
-    val running = submitted != null && plan == null
-    DisposableEffect(host, planner) {
-        onDispose {
-            planner.cancel()
-            host?.routePreview?.value = null
-        }
+    val running = submitted != null && (plan == null || plan?.offer != null)
+    DisposableEffect(planner) {
+        planner.attach()
+        onDispose { releaseAtlasSurface(planner) }
+    }
+    DisposableEffect(host) {
+        onDispose { host?.routePreview?.value = null }
+    }
+    DisposableEffect(submitted) {
+        val input = submitted
+        onDispose { input?.cancel() }
     }
     LaunchedEffect(submitted, planner) {
         val input = submitted ?: return@LaunchedEffect
-        val result = planner.plan(input.request)
-        if (submitted === input) {
-            plan = if (!result.ready || result.stillCurrent()) result
-            else AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")
+        receiveAtlasPlan(planner, input, planner.plan(input), submittedState, planState)
+    }
+    LaunchedEffect(plan, planner) {
+        val shown = plan ?: return@LaunchedEffect
+        if (shown.options.isEmpty()) return@LaunchedEffect
+        planner.awaitRevocation(shown)
+        if (plan === shown) {
+            submitted?.cancel()
+            host?.routePreview?.value = null
+            plan = AtlasPlan(notice = "Данные изменились. Постройте маршрут заново.")
         }
     }
     DisposableEffect(host, option) {
         host?.routePreview?.value = LiveRoutePreview(option)
         onDispose { host?.routePreview?.value = null }
     }
-    BackHandler(enabled = submitted != null) { submitted = null }
+    BackHandler(enabled = submitted != null) { clearSubmission() }
 
     Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
         if (option != null) {
@@ -160,7 +231,7 @@ internal fun AtlasOfflineRoutePanel(
                     }
                 })
             } else {
-                TvPrimaryButton(title = "Изменить параметры", onClick = { submitted = null })
+                TvPrimaryButton(title = "Изменить параметры", onClick = { clearSubmission() })
             }
             Text("Отклонение от цели ${option.distanceErrorMeters.roundToInt()} м",
                 color = theme.colors.inkSecondary, style = theme.typography.bodySecondary.textStyle)
@@ -198,7 +269,7 @@ internal fun AtlasOfflineRoutePanel(
                         color = theme.colors.inkPrimary)
                 }
             }
-            if (ready) Action("Изменить параметры") { submitted = null }
+            if (ready) Action("Изменить параметры") { clearSubmission() }
         } else {
             Row {
                 Action(if (draft.loop) "✓ Петля" else "Петля") { edit(draft.copy(loop = true)) }
@@ -222,10 +293,10 @@ internal fun AtlasOfflineRoutePanel(
             availability?.second?.let { Text(it, color = theme.colors.inkPrimary) }
             plan?.notice?.let { Text(it, color = theme.colors.inkPrimary) }
             if (running) {
-                Action("Строим маршрут… Отмена") { submitted = null }
+                Action("Строим маршрут… Отмена") { clearSubmission() }
             } else {
                 TvPrimaryButton(
-                    title = "Построить", onClick = { request?.let { submitted = Submission(it) } },
+                    title = "Построить", onClick = { request?.let { submitted = planner.submit(it) } },
                     state = if (request != null && availability?.first == true) TvPrimaryButtonState.Default else TvPrimaryButtonState.Disabled,
                 )
                 if (request == null) Text("Введите координаты через пробел или выберите центр карты.", color = theme.colors.inkSecondary)

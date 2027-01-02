@@ -12,6 +12,7 @@ import com.traverse.domain.packs.WorldCameraContextResolver
 import com.traverse.domain.packs.WorldRegionPackDescriptor
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.ports.updateQuota
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.search.OfflineGazetteerSearchEngine
 import com.traverse.presentation.core.GeoMath
@@ -521,7 +522,9 @@ public class RegionPackManagerViewModel(
                 when (val switchResult = entitlementEngine.switchHomeRegionPack(effectiveAccess, effectiveQuota, packId)) {
                     is HomePackSwitchResult.CooldownActive -> {
                         // INVARIANT: ADR-004 §2.3 — persist ratcheted maxSeenWallClockMs even when cooldown blocks switch.
-                        storagePort.saveQuotaState(switchResult.updatedQuota)
+                        storagePort.updateQuota { fresh, _ ->
+                            fresh.copy(maxSeenWallClockMs = maxOf(fresh.maxSeenWallClockMs, switchResult.updatedQuota.maxSeenWallClockMs))
+                        }
                         DownloadGateDecision.CooldownBlocked(
                             remainingDays = ceilDays(switchResult.remainingCooldownMs),
                         )
@@ -634,7 +637,17 @@ public class RegionPackManagerViewModel(
                                         isHomePack = outcome.pack.packId == nextHomePackId,
                                     ),
                                 )
-                                storagePort.saveQuotaState(decision.pendingQuota)
+                                storagePort.updateQuota { fresh, _ ->
+                                    val pending = decision.pendingQuota
+                                    val clock = maxOf(fresh.maxSeenWallClockMs, pending.maxSeenWallClockMs)
+                                    if (compareValues(fresh.lastHomePackSwitchEpochMs, pending.lastHomePackSwitchEpochMs) > 0) {
+                                        fresh.copy(maxSeenWallClockMs = clock)
+                                    } else fresh.copy(
+                                        homeRegionPackId = pending.homeRegionPackId,
+                                        lastHomePackSwitchEpochMs = pending.lastHomePackSwitchEpochMs,
+                                        maxSeenWallClockMs = clock,
+                                    )
+                                }
                                 activePackIdOverride = outcome.pack.packId
                                 runCancellableCatching { transferPort.activatePack(outcome.pack.packId) }
                                 activeDownloadPackId = null

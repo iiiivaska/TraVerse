@@ -43,6 +43,7 @@ import com.traverse.domain.packs.RegionGroup
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
+import com.traverse.domain.ports.QuotaTransactions
 import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
@@ -1317,7 +1318,7 @@ class WorldMultiPackAndroidPr4Test {
         }
     }
 
-    private class FakePackStorage : StoragePort {
+    private class FakePackStorage : StoragePort, QuotaTransactions {
         private val packs = linkedMapOf<String, RegionPack>()
         private var entitlement = PersistedEntitlementState()
         private var quota = QuotaState()
@@ -1343,6 +1344,9 @@ class WorldMultiPackAndroidPr4Test {
         override suspend fun getEntitlementState(): PersistedEntitlementState = entitlement
         override suspend fun saveQuotaState(state: QuotaState) { quota = state }
         override suspend fun getQuotaState(): QuotaState = quota
+
+        override fun editQuota(transform: (QuotaState, PersistedEntitlementState) -> QuotaState): QuotaState =
+            transform(quota, entitlement).also { quota = it }
         override suspend fun getLiveUnlockedHexes(): Set<Hex> = emptySet()
         override suspend fun rebuildUnlockedHexes(): Set<Hex> = emptySet()
         override suspend fun deleteAllHealthKitData() {}

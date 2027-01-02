@@ -362,6 +362,10 @@ selectEntitlementState:
 SELECT * FROM entitlement_state WHERE id = 1;
 
 -- Quota state queries
+-- Acquire the SQLite writer before reading, even on first use with no quota row.
+lockQuotaForUpdate:
+UPDATE quota_state SET max_seen_wall_clock_ms = max_seen_wall_clock_ms WHERE id = 1;
+
 upsertQuotaState:
 INSERT OR REPLACE INTO quota_state(
     id, onboarding_first_quest_used, smart_quest_usage_json,

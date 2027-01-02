@@ -1,6 +1,16 @@
 package com.traverse.app.di
 
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlPreparedStatement
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.traverse.domain.model.PrivacyZone
+import com.traverse.storage.StorageRepository
+import com.traverse.storage.db.main.MainDatabase
+import androidx.compose.runtime.mutableStateOf
+import com.traverse.app.ui.flows.receiveAtlasPlan
+import com.traverse.domain.entitlements.QuotaState
+import java.util.concurrent.CyclicBarrier
 import com.traverse.adapters.healthkit.HealthKitFetchResult
 import com.traverse.adapters.healthkit.HealthKitImportOutcome
 import com.traverse.adapters.healthkit.HealthKitSourceClient
@@ -83,6 +93,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1273,13 +1284,76 @@ class TraVerseAppGraphTest {
         }
     }
 
-    @Test
-    fun revokeAfterRevalidationDoesNotChargeOrDeliver() = checkRouteQuota(revoke = true)
+    private enum class Handoff {
+        REVOKE, BUSY, DELETE, CANCEL, CANCEL_PENDING, REPLAY, LAST_SLOT, SUPERSEDE,
+        RECREATE, ACTOR, POLICY, DUPLICATE, LATE_BUSY, ACCOUNT, RETIRE, FINAL_POLICY, FINAL_ACTOR,
+        IN_FLIGHT, OVERLAP, ABANDONED, AT_ACCEPT,
+    }
 
     @Test
-    fun busyActorRetainsCurrentRouteAndChargesOnce() = checkRouteQuota(revoke = false)
+    fun busyAfterCommitWaitsAndReturnsTheChargedRoute() = checkRouteQuota(Handoff.LATE_BUSY)
 
-    private fun checkRouteQuota(revoke: Boolean) = runTest {
+    @Test
+    fun accountChangeAfterProbeRejectsTheOldOffer() = checkRouteQuota(Handoff.ACCOUNT)
+
+    @Test
+    fun replacingAtlasSurfaceFencesOldPlanner() = checkRouteQuota(Handoff.RECREATE)
+
+    @Test
+    fun actorReopenedAfterProbeCannotSpend() = checkRouteQuota(Handoff.ACTOR)
+
+    @Test
+    fun changedPolicyAfterProbeCannotSpend() = checkRouteQuota(Handoff.POLICY)
+
+    @Test
+    fun duplicateWhileAccountingLeavesOriginalPanelIntact() = checkRouteQuota(Handoff.DUPLICATE)
+
+    @Test
+    fun revokeAfterRevalidationDoesNotChargeOrDeliver() = checkRouteQuota(Handoff.REVOKE)
+
+    @Test
+    fun busyActorRetainsCurrentRouteAndChargesOnce() = checkRouteQuota(Handoff.BUSY)
+
+    @Test
+    fun deletionBeforePanelAcceptanceKeepsQuota() = checkRouteQuota(Handoff.DELETE)
+
+    @Test
+    fun cancelledPanelKeepsQuota() = checkRouteQuota(Handoff.CANCEL)
+
+    @Test
+    fun cancelDuringAccountingLeavesPanelAndQuotaClosed() = checkRouteQuota(Handoff.CANCEL_PENDING)
+
+    @Test
+    fun supersededOfferCannotChargeNewSubmission() = checkRouteQuota(Handoff.SUPERSEDE)
+
+    @Test
+    fun acceptedOfferRedeliveredChargesOnce() = checkRouteQuota(Handoff.REPLAY)
+
+    @Test
+    fun independentOwnersCompeteForLastFreeSlot() = checkRouteQuota(Handoff.LAST_SLOT)
+
+    @Test
+    fun requestCancellationDoesNotRetireTheLiveSurface() = checkRouteQuota(Handoff.RETIRE)
+
+    @Test
+    fun revokedPolicyAtPublicationKeepsReceipt() = checkRouteQuota(Handoff.FINAL_POLICY)
+
+    @Test
+    fun reopenedActorAtPublicationKeepsReceipt() = checkRouteQuota(Handoff.FINAL_ACTOR)
+
+    @Test
+    fun writerBeforeSqlFencesANewOffer() = checkRouteQuota(Handoff.IN_FLIGHT)
+
+    @Test
+    fun overlappingPolicyWritersStayFencedThroughSqlFailure() = checkRouteQuota(Handoff.OVERLAP)
+
+    @Test
+    fun discardedPlannerCannotRevokeAppliedSurface() = checkRouteQuota(Handoff.ABANDONED)
+
+    @Test
+    fun lostGenerationBeforeAcceptEndsPendingPanel() = checkRouteQuota(Handoff.AT_ACCEPT)
+
+    private fun checkRouteQuota(case: Handoff) = runTest {
         val root = Files.createTempDirectory("atlas-quota").toFile()
         val paths = testStoragePaths(root)
         val bundle = JvmStorageFactory.create(
@@ -1319,13 +1393,44 @@ class TraVerseAppGraphTest {
                 return actorHandle > 0 && File(archive.path).isFile && archive.epoch == "test-epoch"
             }
         }
-        val graph = TraVerseAppGraph.create(
-            riderId = ids.next(), storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() },
+        fun createGraph(handle: TraVerseStorageHandle) = TraVerseAppGraph.create(
+            riderId = ids.next(), storageHandle = handle,
             nativeBridges = TraVerseNativeBridges(recording, routing, InMemoryFogPrepBridge()),
             clock = clock, idGenerator = ids, random = Random(7),
             parentScope = CoroutineScope(StandardTestDispatcher(testScheduler)), ownsScope = false,
             regionPackCdnBaseUrl = null, hexCenterResolver = { a },
         )
+        val writerEntered = CompletableDeferred<Unit>()
+        val allowSql = CountDownLatch(1)
+        val secondEntered = CompletableDeferred<Unit>()
+        val allowSecond = CountDownLatch(1)
+        val blockEntitlement = AtomicBoolean()
+        val driver = object : SqlDriver by bundle.mainDriver {
+            override fun execute(
+                identifier: Int?, sql: String, parameters: Int, binders: (SqlPreparedStatement.() -> Unit)?,
+            ): QueryResult<Long> {
+                if (sql.contains("INSERT OR REPLACE INTO privacy_zones")) {
+                    writerEntered.complete(Unit)
+                    check(allowSql.await(15, TimeUnit.SECONDS))
+                }
+                if (sql.contains("INSERT OR REPLACE INTO entitlement_state") && blockEntitlement.get()) {
+                    secondEntered.complete(Unit)
+                    check(allowSecond.await(15, TimeUnit.SECONDS))
+                }
+                return bundle.mainDriver.execute(identifier, sql, parameters, binders)
+            }
+        }
+        val repo = if (case == Handoff.IN_FLIGHT || case == Handoff.OVERLAP) {
+            StorageRepository(MainDatabase(driver), bundle.hkDb, bundle.cacheDb)
+        } else bundle.repository
+        val graph = createGraph(TraVerseStorageHandle(repo, paths) { bundle.close() })
+        val peer = if (case == Handoff.LAST_SLOT) {
+            val other = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = JdbcSqliteDriver.IN_MEMORY, cacheUrl = JdbcSqliteDriver.IN_MEMORY,
+            )
+            createGraph(TraVerseStorageHandle(other.repository, paths) { other.close() })
+        } else null
         try {
             advanceUntilIdle()
             val dir = graph.regionPackDirectory
@@ -1346,48 +1451,330 @@ class TraVerseAppGraphTest {
             val initial = requireNotNull(graph.regionPackRouting.currentRevision())
             val before = graph.storage.getQuotaState()
             assertTrue(before.smartQuestUsageEpochMs.isEmpty())
-            var calls = 0
+            val request = OfflineRouteRequest(a, b, 1112.0, BikeValhallaProfile.ROAD)
+            val gate = CyclicBarrier(2)
             val probes = mutableListOf<IndexedGraphState>()
+            var calls = 0
+            val paused = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            lateinit var planner: AtlasOfflineRoutes
+            var waited = false
+            val epochBefore = graph.storage.routePolicy.value
+            val writer = if (case == Handoff.IN_FLIGHT || case == Handoff.OVERLAP) {
+                val zone = PrivacyZone(ids.next(), "fixture", PrivacyZoneKind.HOME, 0.0, 0.0, 500.0, 0.0, 0.0, clock.nowEpochMs())
+                async(Dispatchers.IO) { graph.storage.savePrivacyZone(zone) }
+            } else null
+            if (writer != null) {
+                writerEntered.await()
+                check(graph.storage.routePolicy.value > epochBefore && graph.storage.getAllPrivacyZones().isEmpty())
+                println("writer entered epoch=${graph.storage.routePolicy.value} zones=0")
+            }
             val owner = RouteQuotaCommit { revision, probe, commit ->
                 assertEquals(initial, revision)
                 calls++
-                if (revoke) {
-                    assertTrue(graph.regionPackDownloader.deletePackFiles(dir.name))
-                } else {
+                when (case) {
+                    Handoff.CANCEL_PENDING -> planner.cancel()
+                    Handoff.RECREATE -> AtlasOfflineRoutes(graph).attach()
+                    Handoff.DUPLICATE -> {
+                        paused.complete(Unit)
+                        resume.await()
+                    }
+                    Handoff.REVOKE -> assertTrue(graph.regionPackDownloader.deletePackFiles(dir.name))
+                    Handoff.BUSY -> {
+                        armed.set(true)
+                        val archive = BicycleArchive(tar.path, "test-epoch")
+                        async(Dispatchers.IO) {
+                            check(graph.routingAdapter.revalidateIndexed(archive, graph.routingAdapter.graphRevision))
+                        }
+                        entered.await()
+                    }
+                    Handoff.LAST_SLOT -> gate.await(10, TimeUnit.SECONDS)
+                    else -> Unit
+                }
+                val committed = graph.regionPackRouting.commitQuotaIfCurrent(revision, {
+                    probe().also {
+                        probes += it
+                        if (case != Handoff.LATE_BUSY) release.countDown()
+                    }
+                }) {
+                    when (case) {
+                        Handoff.ACTOR -> {
+                            graph.routingAdapter.close()
+                            check(graph.routingAdapter.open(tar.path))
+                        }
+                        Handoff.POLICY -> graph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+                        Handoff.ACCOUNT -> graph.storage.saveEntitlementState(PersistedEntitlementState(activeAccountId = "other"))
+                        else -> Unit
+                    }
+                    commit()
+                }
+                if (writer != null) {
+                    check(committed && graph.storage.getAllPrivacyZones().isEmpty())
+                    println("before policy SQL usage=${graph.storage.getQuotaState().smartQuestUsageEpochMs.size}")
+                    allowSql.countDown()
+                    writer.await()
+                    check(graph.storage.getAllPrivacyZones().single().active)
+                }
+                if (case == Handoff.LATE_BUSY) {
+                    check(committed && graph.storage.getQuotaState().smartQuestUsageEpochMs.size == 1)
                     armed.set(true)
                     val archive = BicycleArchive(tar.path, "test-epoch")
                     async(Dispatchers.IO) {
                         check(graph.routingAdapter.revalidateIndexed(archive, graph.routingAdapter.graphRevision))
                     }
                     entered.await()
+                    check(probe() == IndexedGraphState.BUSY)
                 }
-                graph.regionPackRouting.commitQuotaIfCurrent(revision, {
-                    probe().also {
-                        probes += it
-                        release.countDown()
-                    }
-                }, commit)
+                committed
             }
-            val plan = AtlasOfflineRoutes(graph, owner).plan(OfflineRouteRequest(a, b, 1112.0, BikeValhallaProfile.ROAD))
+            planner = AtlasOfflineRoutes(graph, owner) {
+                waited = true
+                release.countDown()
+                graph.routingAdapter.isOpen()
+            }
+            planner.attach()
+            if (case == Handoff.OVERLAP) {
+                val first = requireNotNull(writer)
+                bundle.mainDriver.execute(null, """
+                    CREATE TRIGGER reject_test_policy BEFORE INSERT ON entitlement_state
+                    BEGIN SELECT RAISE(ABORT, 'test policy rejected'); END
+                """.trimIndent(), 0)
+                blockEntitlement.set(true)
+                val second = async(Dispatchers.IO) {
+                    runCatching { graph.storage.saveEntitlementState(PersistedEntitlementState(activeAccountId = "test")) }
+                }
+                secondEntered.await()
+                assertNull(graph.storage.stableRoutePolicy)
+                allowSql.countDown()
+                first.await()
+                assertNull(graph.storage.stableRoutePolicy)
+                val blocked = planner.submit(request)
+                val denied = planner.plan(blocked)
+                assertNull(denied.offer)
+                assertEquals("Данные изменились. Постройте маршрут заново.", denied.notice)
+                assertEquals(before, graph.storage.getQuotaState())
+                allowSecond.countDown()
+                val failure = second.await().exceptionOrNull()
+                assertTrue(failure?.message?.contains("test policy rejected") == true, failure?.message)
+                assertEquals(epochBefore + 4, graph.storage.stableRoutePolicy)
+                assertEquals(1, graph.storage.getAllPrivacyZones().size)
+                assertNull(graph.storage.getEntitlementState().activeAccountId)
+                assertEquals(0, calls)
+                assertTrue(graph.storage.deletePrivacyZone(graph.storage.getAllPrivacyZones().single().id))
+                assertEquals(epochBefore + 6, graph.storage.stableRoutePolicy)
+                assertTrue(graph.storage.getAllPrivacyZones().isEmpty())
+                assertStableSubmission(graph, request)
+                return@runTest
+            }
+            val input = planner.submit(request)
+            val submitted = mutableStateOf<AtlasSubmission?>(input)
+            val panel = mutableStateOf<AtlasPlan?>(null)
+            if (case == Handoff.ABANDONED) {
+                AtlasOfflineRoutes(graph)
+                println("after construction active=${input.active}")
+                assertTrue(input.active, "unapplied planner retired the live surface")
+                return@runTest
+            }
+            val proposal = planner.plan(input)
+            if (writer != null) {
+                try {
+                    receiveAtlasPlan(planner, input, proposal, submitted, panel)
+                } finally {
+                    allowSql.countDown()
+                    writer.await()
+                }
+                val usage = graph.storage.getQuotaState().smartQuestUsageEpochMs.size
+                val zones = graph.storage.getAllPrivacyZones().size
+                val visible = panel.value?.options?.isNotEmpty() == true
+                println("after commit epoch=${graph.storage.routePolicy.value} zones=$zones offered=${proposal.offer!=null} visible=$visible ready=${panel.value?.ready} usage=$usage calls=$calls")
+                assertEquals(1, zones)
+                assertFalse(visible || panel.value?.ready == true, "old-policy plan escaped")
+                assertNull(proposal.offer)
+                assertEquals(0, calls)
+                assertEquals(0, usage)
+                assertEquals(epochBefore + 2, graph.storage.stableRoutePolicy)
+                assertStableSubmission(graph, request)
+                return@runTest
+            }
+            val offer = assertNotNull(proposal.offer, proposal.notice)
+            assertFalse(proposal.ready)
+            assertTrue(proposal.options.isEmpty())
+            assertEquals(input.id, offer.submission.id)
+            assertEquals(before, graph.storage.getQuotaState())
+            assertNull(offer.confirmed())
+            suspend fun deliver() = receiveAtlasPlan(planner, input, proposal, submitted, panel)
+            if (case == Handoff.AT_ACCEPT) {
+                val checked = AtlasPlan(offer = offer, stillCurrent = {
+                    check(proposal.stillCurrent())
+                    graph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+                    true
+                })
+                receiveAtlasPlan(planner, input, checked, submitted, panel)
+                val stale = panel.value?.notice == "Данные изменились. Постройте маршрут заново."
+                println("lost before accept stale=$stale pending=${panel.value == null} calls=$calls")
+                assertTrue(stale, "obsolete request left the panel running")
+                assertEquals(0, calls)
+                assertEquals(before, graph.storage.getQuotaState())
+                return@runTest
+            }
+            if (case == Handoff.RETIRE) {
+                planner.cancel()
+                assertFalse(input.active)
+                val next = planner.submit(request)
+                assertTrue(next.active)
+                planner.detach()
+                assertFalse(next.active)
+                assertFalse(planner.submit(request).active)
+                val replacement = AtlasOfflineRoutes(graph).also { it.attach() }
+                val other = replacement.submit(request)
+                planner.detach()
+                assertTrue(other.active)
+                assertEquals(before, graph.storage.getQuotaState())
+                return@runTest
+            }
+            if (case == Handoff.FINAL_POLICY || case == Handoff.FINAL_ACTOR) {
+                check(input.accept(offer))
+                panel.value = proposal
+                val route = planner.confirm(input, input.id, proposal)
+                assertTrue(route.ready && route.mounted())
+                when (case) {
+                    Handoff.FINAL_ACTOR -> {
+                        graph.routingAdapter.close()
+                        check(graph.routingAdapter.open(tar.path))
+                    }
+                    else -> graph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+                }
+                assertFalse(planner.publish(input, offer, route) {
+                    panel.value = route
+                    true
+                })
+                assertTrue(panel.value === proposal && !proposal.ready && proposal.options.isEmpty())
+                assertEquals(AtlasRouteAdmission.Outcome.UNDELIVERED, graph.routeAdmission.pending(input.id))
+                assertEquals(1, graph.storage.getQuotaState().smartQuestUsageEpochMs.size)
+                assertEquals(1, calls)
+                return@runTest
+            }
+            when (case) {
+                Handoff.DUPLICATE -> {
+                    val first = async { deliver() }
+                    paused.await()
+                    try {
+                        assertTrue(panel.value === proposal && !proposal.ready)
+                        deliver()
+                        assertTrue(panel.value === proposal && !proposal.ready)
+                        assertEquals(before, graph.storage.getQuotaState())
+                    } finally {
+                        resume.complete(Unit)
+                    }
+                    first.await()
+                    val accepted = assertNotNull(panel.value)
+                    assertTrue(accepted.ready && accepted.options.isNotEmpty())
+                    deliver()
+                    assertTrue(accepted === panel.value)
+                    assertEquals(1, calls)
+                    assertEquals(1, graph.storage.getQuotaState().smartQuestUsageEpochMs.size)
+                    assertNull(graph.routeAdmission.pending(input.id))
+                    return@runTest
+                }
+                Handoff.DELETE -> assertTrue(graph.regionPackDownloader.deletePackFiles(dir.name))
+                Handoff.CANCEL -> planner.cancel()
+                Handoff.SUPERSEDE -> submitted.value = planner.submit(request)
+                Handoff.LAST_SLOT -> {
+                    val second = requireNotNull(peer)
+                    check(second.routingAdapter.open(tar.path))
+                    val peerPlanner = AtlasOfflineRoutes(second, RouteQuotaCommit { revision, probe, commit ->
+                        gate.await(10, TimeUnit.SECONDS)
+                        second.regionPackRouting.commitQuotaIfCurrent(revision, probe, commit)
+                    })
+                    peerPlanner.attach()
+                    val other = peerPlanner.submit(request)
+                    val otherPanel = mutableStateOf<AtlasPlan?>(null)
+                    val otherOffer = peerPlanner.plan(other)
+                    assertNotNull(otherOffer.offer, otherOffer.notice)
+                    check(other.id != input.id)
+                    val prior = listOf(clock.nowEpochMs() - 2, clock.nowEpochMs() - 1)
+                    graph.storage.saveQuotaState(QuotaState(smartQuestUsageEpochMs = prior))
+                    val first = async(Dispatchers.IO) { deliver() }
+                    val last = async(Dispatchers.IO) {
+                        receiveAtlasPlan(peerPlanner, other, otherOffer, mutableStateOf<AtlasSubmission?>(other), otherPanel)
+                    }
+                    first.await()
+                    last.await()
+                    val outcomes = listOf(requireNotNull(panel.value), requireNotNull(otherPanel.value))
+                    assertEquals(1, outcomes.count { it.ready })
+                    assertEquals("Проверьте домашний регион и лимит квестов.", outcomes.single { !it.ready }.notice)
+                    assertEquals(prior + clock.nowEpochMs(), graph.storage.getQuotaState().smartQuestUsageEpochMs)
+                    assertEquals(graph.storage.getQuotaState(), second.storage.getQuotaState())
+                    return@runTest
+                }
+                else -> Unit
+            }
+            deliver()
+            if (case == Handoff.REPLAY) {
+                assertTrue(panel.value?.ready == true)
+                assertEquals(1, graph.storage.getQuotaState().smartQuestUsageEpochMs.size)
+                val shown = panel.value
+                assertTrue(planner.plan(input) === proposal)
+                deliver()
+                assertTrue(shown === panel.value)
+                assertEquals(1, calls)
+            }
             val after = graph.storage.getQuotaState()
-            assertEquals(1, calls, plan.notice)
-            if (revoke) {
-                assertEquals(initial.files + 2, graph.regionPackRouting.currentRevision()?.files)
-                assertFalse(plan.ready)
-                assertTrue(plan.options.isEmpty())
-                assertEquals("Данные изменились. Постройте маршрут заново.", plan.notice)
-                assertEquals(before, after)
-            } else {
-                assertEquals(listOf(IndexedGraphState.BUSY, IndexedGraphState.CURRENT), probes)
-                assertEquals(initial, graph.regionPackRouting.currentRevision())
-                assertTrue(plan.ready && plan.options.isNotEmpty() && plan.stillCurrent())
-                assertEquals(listOf(clock.nowEpochMs()), after.smartQuestUsageEpochMs)
+            when (case) {
+                Handoff.CANCEL, Handoff.SUPERSEDE -> {
+                    assertNull(panel.value)
+                    assertEquals(0, calls)
+                    assertEquals(before, after)
+                }
+                Handoff.CANCEL_PENDING, Handoff.RECREATE, Handoff.ACTOR, Handoff.POLICY, Handoff.ACCOUNT -> {
+                    assertEquals(1, calls)
+                    assertTrue(panel.value?.ready == false && panel.value?.options?.isEmpty() == true)
+                    assertEquals(before, after)
+                }
+                Handoff.REVOKE, Handoff.DELETE -> {
+                    assertEquals(if (case == Handoff.REVOKE) 1 else 0, calls)
+                    assertEquals(initial.files + 2, graph.regionPackRouting.currentRevision()?.files)
+                    val plan = assertNotNull(panel.value)
+                    assertFalse(plan.ready)
+                    assertTrue(plan.options.isEmpty())
+                    assertEquals("Данные изменились. Постройте маршрут заново.", plan.notice)
+                    assertEquals(before, after)
+                }
+                Handoff.BUSY, Handoff.REPLAY, Handoff.LATE_BUSY -> {
+                    if (case == Handoff.LATE_BUSY) {
+                        assertTrue(waited)
+                        assertTrue(input.accounted)
+                        assertNull(graph.routeAdmission.pending(input.id))
+                        assertEquals(1, calls)
+                    }
+                    if (case == Handoff.BUSY) assertEquals(listOf(IndexedGraphState.BUSY, IndexedGraphState.CURRENT), probes)
+                    assertEquals(initial, graph.regionPackRouting.currentRevision())
+                    val plan = assertNotNull(panel.value)
+                    assertTrue(plan.ready && plan.options.isNotEmpty() && plan.stillCurrent())
+                    assertEquals(listOf(clock.nowEpochMs()), after.smartQuestUsageEpochMs)
+                }
+                else -> error("unexpected scenario")
             }
         } finally {
+            allowSql.countDown()
+            allowSecond.countDown()
             release.countDown()
+            peer?.close()
             graph.close()
             root.deleteRecursively()
         }
+    }
+
+    private suspend fun assertStableSubmission(graph: TraVerseAppGraph, request: OfflineRouteRequest) {
+        val planner = AtlasOfflineRoutes(graph)
+        planner.attach()
+        val input = planner.submit(request)
+        val proposal = planner.plan(input)
+        val state = mutableStateOf<AtlasPlan?>(null)
+        receiveAtlasPlan(planner, input, proposal, mutableStateOf<AtlasSubmission?>(input), state)
+        assertTrue(state.value?.ready == true, state.value?.notice)
+        assertEquals(1, graph.storage.getQuotaState().smartQuestUsageEpochMs.size)
+        planner.detach()
     }
 
     private fun testStoragePaths(root: File): TraVerseStoragePaths {

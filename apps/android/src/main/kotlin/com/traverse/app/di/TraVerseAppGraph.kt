@@ -283,6 +283,17 @@ class TraVerseAppGraph private constructor(
     private val appScope: CoroutineScope,
     private val ownsScope: Boolean,
 ) : AutoCloseable {
+    internal val routeAdmission = AtlasRouteAdmission(storageHandle.repository, entitlementEngine)
+    init {
+        val monitor = routeAdmission
+        val serialize: (() -> Unit) -> Unit = { change -> synchronized(monitor) { change() } }
+        routingAdapter.bindRouteChanges(serialize)
+        regionPackRouting.bindRouteChanges(serialize)
+        localPreferences.bindRouteChanges(serialize)
+        storageHandle.repository.bindRouteChanges(serialize)
+        privacyZoneViewModel.bindRouteChanges(serialize)
+    }
+
     private val closed = AtomicBoolean(false)
     private val activeThemeRef = AtomicReference<TvTheme>(TvTheme.Alabaster)
     private val hexCenterCache = ConcurrentHashMap<Long, GeoCoordinate>()
@@ -449,7 +460,10 @@ class TraVerseAppGraph private constructor(
         get() = closed.get()
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        synchronized(routeAdmission) {
+            if (!closed.compareAndSet(false, true)) return
+            routeAdmission.close()
+        }
         phoneGuidance?.close()
         mainRideProgressSource.close()
         voiceGuidanceController.shutdown()
