@@ -341,6 +341,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func deleteRide(rideId: String) throws -> Bool {
         let deleted = try persistence.deleteRideSync(rideId: rideId)
         guard deleted else { return false }
+        persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
         let freshCells = (try? persistence.unlockedCellIDsSync()) ?? []
         let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
         let storeRef = lock.withLock { () -> TraVerseUiStore? in
@@ -985,6 +986,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         do {
             let deleted = try persistence.deletePrivacyZoneSync(zoneId: zoneId)
             guard deleted else { return false }
+            persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
             let updatedZones = try persistence.activePrivacyZonesSync()
             let storeRef = lock.withLock { () -> TraVerseUiStore? in
                 persistedPrivacyZones = updatedZones
@@ -1217,7 +1219,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     public func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
         try Task.checkCancellation()
-        try persistRecoveredRideSync(ride, title: nil, questId: nil)
+        try persistRecoveredRideSync(ride, title: nil, questId: nil, bikeId: nil) {
+            try persistence.saveMainRideSync(record: $0, measureOpeningDelta: false)
+        }
     }
 
     @MainActor
@@ -1239,6 +1243,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
+    @discardableResult
     private func persistRecoveredRideSync(
         _ ride: RecoveredWalRide, title: String?, questId: String?, bikeId: String?,
         save: (AtlasMainRideRecord) throws -> Void
@@ -1363,6 +1368,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         guard processedCount > 0 else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
         let (storeRefAfterImport, latestBikes) = lock.withLock { (store, cachedBikes) }
         if let storeRefAfterImport {
             Task { @MainActor in
@@ -2012,6 +2018,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
         do {
             try persistence.savePrivacyZoneSync(zone)
+            persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
             let updatedZones = try persistence.activePrivacyZonesSync()
             let storeRef = lock.withLock { () -> TraVerseUiStore? in
                 persistedPrivacyZones = updatedZones
@@ -2150,6 +2157,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 )
                 // INVARIANT: Commit override to main.sqlite BEFORE mutating unlockedCells or disabling retry UI.
                 try persistence.saveMainRideSync(record: record)
+                persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
                 let updated = ImportedActivity(
                     track: imported.track,
                     cells: restoredCells,

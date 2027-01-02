@@ -51,7 +51,9 @@ class ConfirmedRideProgressIntegrationTest {
             assertEquals(2, initial.confirmedRideCount)
             assertEquals(ProgressAvailability.PARTIAL, initial.availability)
             assertTrue(initial.areas.isEmpty())
-            assertNull(reader.forSummary(PostRideSummaryIntent.LoadRide(original.id))?.confirmedNewHexCount)
+            // ADR-0008 §1.2: distinct main commits persist opening deltas (+2 for original {a, b}, proven 0 for witness {b}).
+            assertEquals(2, reader.forSummary(PostRideSummaryIntent.LoadRide(original.id))?.confirmedNewHexCount)
+            assertEquals(0, reader.forSummary(PostRideSummaryIntent.LoadRide(witness.id))?.confirmedNewHexCount)
 
             val replacement = ride(6, 1_000L, SourceProvider.FILE_IMPORT_FIT, setOf(a, b))
             assertIs<DeduplicationDecision.MergeDuplicate>(storage.ingestRideWithDeduplication(replacement))
@@ -60,12 +62,15 @@ class ConfirmedRideProgressIntegrationTest {
             assertEquals(2, reader.forHistory()?.confirmedRideCount)
             assertEquals(ProgressAvailability.UNOBSERVABLE, reader.forSummary(PostRideSummaryIntent.LoadRide(original.id))?.availability)
             assertEquals(ProgressAvailability.PARTIAL, reader.forSummary(PostRideSummaryIntent.LoadRide(replacement.id))?.availability)
+            assertNull(reader.forSummary(PostRideSummaryIntent.LoadRide(replacement.id))?.confirmedNewHexCount)
             assertEquals(initial.achievements, reader.forHistory()?.achievements)
 
             assertTrue(storage.deleteRide(replacement.id))
             runCurrent()
             assertEquals(1, reader.forHistory()?.confirmedRideCount)
-            assertNull(reader.forHistory()?.confirmedNewHexCount(witness.id))
+            // ADR-0008 §1.3: deleting an earlier ride never recalculates surviving receipts (witness stays proven 0, never steals b as +1).
+            assertEquals(0, reader.forHistory()?.confirmedNewHexCount(witness.id))
+            assertNull(reader.confirmedNewHexCountForExport(witness.id, reader.currentRevision()))
             assertTrue(b in storage.getShareSafeUnlockedHexes().map { it.id })
             assertTrue(a !in storage.getShareSafeUnlockedHexes().map { it.id })
             assertNull(initial.forPublication(reader.currentRevision()))
@@ -91,6 +96,8 @@ class ConfirmedRideProgressIntegrationTest {
             }
             runCurrent()
             assertEquals(0, reader.forHistory()?.confirmedRideCount)
+            assertEquals(0L, reader.currentRevision()?.historyVersion)
+            assertNull(reader.forHistory()?.confirmedNewHexCount(attempt.id))
 
             launch {
                 storage.ingestRideWithDeduplication(attempt)
@@ -98,7 +105,9 @@ class ConfirmedRideProgressIntegrationTest {
             }
             runCurrent()
             assertEquals(1, reader.forHistory()?.confirmedRideCount)
-            assertNull(reader.forHistory()?.confirmedNewHexCount(attempt.id))
+            // ADR-0008 §1.2: once committed, both the ride and its opening delta receipt survive post-commit cancellation.
+            assertEquals(1, reader.forHistory()?.confirmedNewHexCount(attempt.id))
+            assertEquals(1, reader.confirmedNewHexCountForExport(attempt.id, reader.currentRevision()))
         }
     }
 
@@ -150,8 +159,11 @@ class ConfirmedRideProgressIntegrationTest {
             runCurrent()
             val history = assertNotNull(reader.forHistory())
             assertEquals(2, history.confirmedRideCount)
-            assertNull(history.confirmedNewHexCount(first.id))
-            assertNull(history.confirmedNewHexCount(second.id))
+            // ADR-0008 §1.2: serialized mainDb writer commits partition shared hex b strictly once (first=+2 {a,b}, second=+1 {c}).
+            assertEquals(2, history.confirmedNewHexCount(first.id))
+            assertEquals(1, history.confirmedNewHexCount(second.id))
+            assertNull(reader.confirmedNewHexCountForExport(first.id, reader.currentRevision()))
+            assertEquals(1, reader.confirmedNewHexCountForExport(second.id, reader.currentRevision()))
             assertEquals(setOf(a, b, c), storage.getShareSafeUnlockedHexes().map { it.id }.toSet())
         }
     }

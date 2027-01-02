@@ -205,7 +205,7 @@ class SavedRoutesAndBackupV3Test {
                     },
                     parameters = 0,
                 ).value
-                assertEquals(4L, userVersion)
+                assertEquals(5L, userVersion)
 
                 // Existing v2 rows survived migration with 0 data loss.
                 assertEquals("Migrated Gravel", bundle.repository.getBikeById(UuidV7(existingBikeId))?.name)

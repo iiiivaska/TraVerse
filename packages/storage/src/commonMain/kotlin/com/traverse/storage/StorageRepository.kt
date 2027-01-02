@@ -109,14 +109,18 @@ class StorageRepository(
         mainDb.mainDatabaseQueries.selectRideById(rideId).executeAsOneOrNull() != null ||
             hkDb.healthKitDatabaseQueries.selectHkRideById(rideId).executeAsOneOrNull() != null
 
-    internal fun saveRideBlocking(ride: Ride) = storageTransaction {
-        saveRide(ride)
+    internal fun saveRideBlocking(ride: Ride, measureOpeningDelta: Boolean = true) = storageTransaction {
+        saveRide(ride, measureOpeningDelta = measureOpeningDelta)
     }
 
-    internal fun insertCheckedWalMainRideBlocking(ride: Ride): Boolean {
+    internal fun insertCheckedWalMainRideBlocking(
+        ride: Ride,
+        measureOpeningDelta: Boolean = true,
+    ): Boolean {
         require(ride.provenance.sourceProvider == SourceProvider.NATIVE_GPS && ride.track != null)
         var committed = false
         var expectedBikeDistance: Double? = null
+        val trackJson = ride.track?.let { json.encodeToString(it) }
         mainDb.transactionWithResult(noEnclosing = true) {
             val inserted = storageTransaction {
                 if (getRideById(ride.id) != null) return@storageTransaction false
@@ -129,14 +133,67 @@ class StorageRepository(
                         }
                     }
                 }
-                saveRide(ride)
+                commitMainRideInCurrentTransaction(
+                    ride = ride,
+                    trackJson = trackJson,
+                    measureOpeningDelta = measureOpeningDelta,
+                    existedInHkBefore = false,
+                )
                 adjustMainBikeDistanceInCurrentTransaction(ride.bikeId, ride.distanceMeters)
+                recomputeCacheForAffectedHexes(ride.unlockedHexIds.mapTo(LinkedHashSet()) { it.raw })
                 check(matchesCheckedWalMainRide(ride, expectedBikeDistance))
                 true
             }
             afterCommit { committed = inserted }
         }
         return committed && mainDb.transactionWithResult { matchesCheckedWalMainRide(ride, expectedBikeDistance) }
+    }
+
+    internal fun matchesCommittedCheckedWalMainRide(expectedRide: Ride): Boolean {
+        if (expectedRide.provenance.sourceProvider != SourceProvider.NATIVE_GPS) return false
+        return mainDb.transactionWithResult {
+            val queries = mainDb.mainDatabaseQueries
+            val row = queries.selectRideById(expectedRide.id.value).executeAsOneOrNull()
+                ?: return@transactionWithResult false
+            if (row.id != expectedRide.id.value ||
+                row.rider_id != expectedRide.riderId.value ||
+                row.source_provider != SourceProvider.NATIVE_GPS.name ||
+                row.started_at_ms != expectedRide.startedAtMs ||
+                row.ended_at_ms != expectedRide.endedAtMs ||
+                kotlin.math.abs(row.distance_meters - expectedRide.distanceMeters) > 1e-6
+            ) {
+                return@transactionWithResult false
+            }
+            val persistedTrack = row.track_json?.let { json.decodeFromString<Track>(it) }
+            val expectedTrack = expectedRide.track
+            if ((persistedTrack == null) != (expectedTrack == null)) return@transactionWithResult false
+            if (persistedTrack != null && expectedTrack != null) {
+                val persistedPoints = persistedTrack.allPoints
+                val expectedPoints = expectedTrack.allPoints
+                if (persistedPoints.size != expectedPoints.size) return@transactionWithResult false
+                if (persistedPoints.isNotEmpty()) {
+                    val pFirst = persistedPoints.first()
+                    val eFirst = expectedPoints.first()
+                    val pLast = persistedPoints.last()
+                    val eLast = expectedPoints.last()
+                    if (pFirst.timestampMs != eFirst.timestampMs ||
+                        pLast.timestampMs != eLast.timestampMs ||
+                        kotlin.math.abs(pFirst.latDeg - eFirst.latDeg) > 1e-6 ||
+                        kotlin.math.abs(pFirst.lonDeg - eFirst.lonDeg) > 1e-6 ||
+                        kotlin.math.abs(pLast.latDeg - eLast.latDeg) > 1e-6 ||
+                        kotlin.math.abs(pLast.lonDeg - eLast.lonDeg) > 1e-6
+                    ) {
+                        return@transactionWithResult false
+                    }
+                }
+            }
+            val witnesses = queries.selectCheckedWalWitnesses(expectedRide.id.value).executeAsList()
+            witnesses.size == expectedRide.unlockedHexIds.size &&
+                witnesses.all {
+                    HexId(it.h3_res10) in expectedRide.unlockedHexIds &&
+                        it.provenance_bit == SourceProvider.NATIVE_GPS.provenanceBit.toLong()
+                }
+        }
     }
 
     private fun matchesCheckedWalMainRide(ride: Ride, expectedBikeDistance: Double? = null): Boolean {
@@ -373,6 +430,10 @@ class StorageRepository(
     }
 
     override suspend fun saveRide(ride: Ride) {
+        saveRide(ride, measureOpeningDelta = true)
+    }
+
+    suspend fun saveRide(ride: Ride, measureOpeningDelta: Boolean) {
         val rideIdStr = ride.id.value
         val affectedHexes = LinkedHashSet<Long>()
 
@@ -397,39 +458,48 @@ class StorageRepository(
                     )
                 }
             }
-            // Remove any stale mainDb copy only after hkDb commits.
-            mainDb.transaction {
-                deleteMainRideInCurrentTransaction(rideIdStr)
+            // INVARIANT: Apple 5.1.3 — only touch main.sqlite if a stale non-HK copy of rideId existed there.
+            if (mainDb.mainDatabaseQueries.selectRideById(rideIdStr).executeAsOneOrNull() != null) {
+                mainDb.transaction {
+                    deleteMainRideInCurrentTransaction(rideIdStr)
+                }
             }
         } else {
+            val existedInHkBefore = hkDb.healthKitDatabaseQueries
+                .selectHkRideById(rideIdStr)
+                .executeAsOneOrNull() != null
             // Save into mainDb first before cleaning any stale hkDb copy.
             mainDb.transaction {
-                writeMainRideInCurrentTransaction(ride, trackJson)
+                commitMainRideInCurrentTransaction(
+                    ride = ride,
+                    trackJson = trackJson,
+                    measureOpeningDelta = measureOpeningDelta,
+                    existedInHkBefore = existedInHkBefore,
+                )
             }
-            hkDb.transaction {
-                deleteHkRideInCurrentTransaction(rideIdStr)
+            if (existedInHkBefore) {
+                hkDb.transaction {
+                    deleteHkRideInCurrentTransaction(rideIdStr)
+                }
             }
         }
 
         recomputeCacheForAffectedHexes(affectedHexes)
     }
 
-    /**
-     * Ingests an incoming [Ride] through [MultiSourceDeduplicator] with strict Apple 5.1.3 &
-     * ADR-003 §2.2/§2.4 invariants:
-     * - Re-importing an identical `Ride.id` is 100% idempotent (zero Bike mileage double-count).
-     * - Replacements inside `main.sqlite` (and `hk.sqlite`) execute atomically in a single DB transaction
-     *   (delete loser + insert winner + Bike distance delta), preventing partial-failure data loss.
-     * - Cross-DB upgrades write the new winner before deleting the superseded duplicate.
-     * - `APPLE_HEALTHKIT` Ride distance is NEVER written into `main.sqlite` (`Bike.cumulativeDistanceMeters`);
-     *   query [getBikeDisplayDistanceMeters] to view combined mileage without leaking HK PHI into backups.
-     * - Cross-DB merges between `APPLE_HEALTHKIT` and lower-priority `FILE_IMPORT_GPX`/`TCX` preserve
-     *   the non-HK Ride and its witnesses in `main.sqlite` (HealthKit Graduation Rule) while recording
-     *   visual supersession exclusively in `hk.sqlite` so `deleteAllHealthKitData()` restores the GPX/TCX Ride cleanly.
-     */
     override suspend fun ingestRideWithDeduplication(
         incoming: Ride,
         deduplicator: MultiSourceDeduplicator,
+    ): DeduplicationDecision = ingestRideWithDeduplication(
+        incoming = incoming,
+        deduplicator = deduplicator,
+        measureOpeningDelta = true,
+    )
+
+    suspend fun ingestRideWithDeduplication(
+        incoming: Ride,
+        deduplicator: MultiSourceDeduplicator = MultiSourceDeduplicator(),
+        measureOpeningDelta: Boolean,
     ): DeduplicationDecision {
         // Check exact ID across ALL stored rides (including visually superseded rides) for strict idempotency.
         val existingSameId = getRideById(incoming.id)
@@ -446,7 +516,12 @@ class StorageRepository(
                 when {
                     !existingIsHk && !incomingIsHk -> {
                         mainDb.transaction {
-                            writeMainRideInCurrentTransaction(incoming, trackJson)
+                            commitMainRideInCurrentTransaction(
+                                ride = incoming,
+                                trackJson = trackJson,
+                                measureOpeningDelta = false,
+                                existedInHkBefore = false,
+                            )
                             adjustMainBikeDistanceInCurrentTransaction(existingSameId.bikeId, -existingSameId.distanceMeters)
                             adjustMainBikeDistanceInCurrentTransaction(incoming.bikeId, incoming.distanceMeters)
                         }
@@ -469,7 +544,7 @@ class StorageRepository(
 
                     else -> {
                         // Cross-DB source change on the same ID: save target first, then remove old copy.
-                        saveRide(incoming)
+                        saveRide(incoming, measureOpeningDelta = false)
                         if (!existingIsHk || !incomingIsHk) {
                             mainDb.transaction {
                                 if (!existingIsHk) {
@@ -510,7 +585,12 @@ class StorageRepository(
                     }
                 } else {
                     mainDb.transaction {
-                        writeMainRideInCurrentTransaction(decision.incomingRide, trackJson)
+                        commitMainRideInCurrentTransaction(
+                            ride = decision.incomingRide,
+                            trackJson = trackJson,
+                            measureOpeningDelta = measureOpeningDelta,
+                            existedInHkBefore = false,
+                        )
                         adjustMainBikeDistanceInCurrentTransaction(
                             decision.incomingRide.bikeId,
                             decision.incomingRide.distanceMeters,
@@ -557,13 +637,21 @@ class StorageRepository(
 
                             mainDb.transaction {
                                 for (supersededRide in supersededRides) {
-                                    deleteMainRideInCurrentTransaction(supersededRide.id.value)
+                                    deleteMainRideInCurrentTransaction(
+                                        rideIdStr = supersededRide.id.value,
+                                        advanceHistoryVersion = false,
+                                    )
                                     adjustMainBikeDistanceInCurrentTransaction(
                                         supersededRide.bikeId,
                                         -supersededRide.distanceMeters,
                                     )
                                 }
-                                writeMainRideInCurrentTransaction(decision.winner, winnerTrackJson)
+                                commitMainRideInCurrentTransaction(
+                                    ride = decision.winner,
+                                    trackJson = winnerTrackJson,
+                                    measureOpeningDelta = false,
+                                    existedInHkBefore = false,
+                                )
                                 adjustMainBikeDistanceInCurrentTransaction(
                                     decision.winner.bikeId,
                                     decision.winner.distanceMeters,
@@ -578,12 +666,20 @@ class StorageRepository(
                         // Both in main.sqlite (e.g., FIT upgrades GPX): single atomic mainDb transaction!
                         !winnerIsHk && !loserIsHk -> {
                             mainDb.transaction {
-                                deleteMainRideInCurrentTransaction(decision.loser.id.value)
+                                deleteMainRideInCurrentTransaction(
+                                    rideIdStr = decision.loser.id.value,
+                                    advanceHistoryVersion = false,
+                                )
                                 adjustMainBikeDistanceInCurrentTransaction(
                                     decision.loser.bikeId,
                                     -decision.loser.distanceMeters,
                                 )
-                                writeMainRideInCurrentTransaction(decision.winner, winnerTrackJson)
+                                commitMainRideInCurrentTransaction(
+                                    ride = decision.winner,
+                                    trackJson = winnerTrackJson,
+                                    measureOpeningDelta = false,
+                                    existedInHkBefore = false,
+                                )
                                 adjustMainBikeDistanceInCurrentTransaction(
                                     decision.winner.bikeId,
                                     decision.winner.distanceMeters,
@@ -622,7 +718,12 @@ class StorageRepository(
                         if (existingSupersededMainIds.isEmpty()) {
                             val loserTrackJson = decision.loser.track?.let { json.encodeToString(it) }
                             mainDb.transaction {
-                                writeMainRideInCurrentTransaction(decision.loser, loserTrackJson)
+                                commitMainRideInCurrentTransaction(
+                                    ride = decision.loser,
+                                    trackJson = loserTrackJson,
+                                    measureOpeningDelta = false,
+                                    existedInHkBefore = false,
+                                )
                                 adjustMainBikeDistanceInCurrentTransaction(
                                     decision.loser.bikeId,
                                     decision.loser.distanceMeters,
@@ -1289,18 +1390,42 @@ class StorageRepository(
     fun bindRouteChanges(serialize: (() -> Unit) -> Unit) = policyGeneration.bind(serialize)
 
     override suspend fun savePrivacyZone(zone: PrivacyZone) = policyGeneration.duringWrite {
-        mainDb.mainDatabaseQueries.upsertPrivacyZone(
-            id = zone.id.value,
-            name = zone.name,
-            kind = zone.kind.name,
-            center_lat_deg = zone.centerLatDeg,
-            center_lon_deg = zone.centerLonDeg,
-            radius_meters = zone.radiusMeters,
-            jitter_lat_deg = zone.jitterLatDeg,
-            jitter_lon_deg = zone.jitterLonDeg,
-            created_at_ms = zone.createdAtMs,
-            active = if (zone.active) 1L else 0L,
-        )
+        mainDb.transaction {
+            mainDb.mainDatabaseQueries.upsertPrivacyZone(
+                id = zone.id.value,
+                name = zone.name,
+                kind = zone.kind.name,
+                center_lat_deg = zone.centerLatDeg,
+                center_lon_deg = zone.centerLonDeg,
+                radius_meters = zone.radiusMeters,
+                jitter_lat_deg = zone.jitterLatDeg,
+                jitter_lon_deg = zone.jitterLonDeg,
+                created_at_ms = zone.createdAtMs,
+                active = if (zone.active) 1L else 0L,
+            )
+            advanceProgressPolicyVersionInCurrentTransaction()
+        }
+    }
+
+    suspend fun setPrivacyZoneActive(zoneId: UuidV7, active: Boolean): Boolean = policyGeneration.duringWrite {
+        mainDb.transactionWithResult {
+            val row = mainDb.mainDatabaseQueries.selectPrivacyZoneById(zoneId.value).executeAsOneOrNull()
+                ?: return@transactionWithResult false
+            mainDb.mainDatabaseQueries.upsertPrivacyZone(
+                id = row.id,
+                name = row.name,
+                kind = row.kind,
+                center_lat_deg = row.center_lat_deg,
+                center_lon_deg = row.center_lon_deg,
+                radius_meters = row.radius_meters,
+                jitter_lat_deg = row.jitter_lat_deg,
+                jitter_lon_deg = row.jitter_lon_deg,
+                created_at_ms = row.created_at_ms,
+                active = if (active) 1L else 0L,
+            )
+            advanceProgressPolicyVersionInCurrentTransaction()
+            true
+        }
     }
 
     override suspend fun getAllPrivacyZones(): List<PrivacyZone> = readPrivacyZones()
@@ -1321,11 +1446,15 @@ class StorageRepository(
             )
         }
 
-    override suspend fun deletePrivacyZone(zoneId: UuidV7): Boolean {
-        val exists = getAllPrivacyZones().any { it.id == zoneId }
-        if (!exists) return false
-        policyGeneration.duringWrite { mainDb.mainDatabaseQueries.deletePrivacyZoneById(zoneId.value) }
-        return true
+    override suspend fun deletePrivacyZone(zoneId: UuidV7): Boolean = policyGeneration.duringWrite {
+        mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectPrivacyZoneById(zoneId.value).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.deletePrivacyZoneById(zoneId.value)
+            advanceProgressPolicyVersionInCurrentTransaction()
+            true
+        }
     }
 
     override suspend fun saveRegionPack(pack: RegionPack) {
@@ -1608,10 +1737,102 @@ class StorageRepository(
         }
     }
 
-    private fun deleteMainRideInCurrentTransaction(rideIdStr: String) {
-        mainDb.mainDatabaseQueries.deleteRideHexWitnessesByRideId(rideIdStr)
-        mainDb.mainDatabaseQueries.deleteRideRes7ByRideId(rideIdStr)
-        mainDb.mainDatabaseQueries.deleteRideById(rideIdStr)
+    private fun commitMainRideInCurrentTransaction(
+        ride: Ride,
+        trackJson: String?,
+        measureOpeningDelta: Boolean,
+        existedInHkBefore: Boolean,
+    ) {
+        val queries = mainDb.mainDatabaseQueries
+        val existingMainRow = queries.selectRideById(ride.id.value).executeAsOneOrNull()
+        val existedInMainBefore = existingMainRow != null
+        if (existingMainRow != null && !existedInHkBefore && mapMainRide(existingMainRow) == ride) {
+            return
+        }
+
+        queries.ensureProgressRevisionState()
+        val revisionState = queries.selectProgressRevisionState().executeAsOne()
+        val activeZones = queries.countActiveProgressPrivacyZones().executeAsOne()
+        val shouldRecordDelta = measureOpeningDelta &&
+            !existedInMainBefore &&
+            !existedInHkBefore &&
+            activeZones == 0L &&
+            ride.provenance.socialVisibilityEligible &&
+            !ride.provenance.sourceProvider.isHealthKit
+
+        if (shouldRecordDelta) {
+            val alreadyOpen: Set<HexId> = if (ride.unlockedHexIds.isEmpty()) {
+                emptySet()
+            } else if (ride.unlockedHexIds.size > 900) {
+                queries.selectConfirmedProgressHexIds(ride.riderId.value)
+                    .executeAsList()
+                    .mapTo(HashSet(), ::HexId)
+            } else {
+                queries.selectExistingEligibleHexIdsForRider(
+                    rider_id = ride.riderId.value,
+                    h3_res10 = ride.unlockedHexIds.map { it.raw },
+                ).executeAsList().mapTo(HashSet(), ::HexId)
+            }
+
+            writeMainRideInCurrentTransaction(ride, trackJson)
+
+            val persistedWitnesses = queries.selectHexIdsByRideId(ride.id.value)
+                .executeAsList()
+                .mapTo(HashSet(), ::HexId)
+            check(persistedWitnesses == ride.unlockedHexIds) {
+                "Persisted witness set diverged from ride.unlockedHexIds"
+            }
+
+            val credited = persistedWitnesses - alreadyOpen
+            val nextHistoryVersion = revisionState.history_version + 1L
+            queries.updateProgressHistoryVersion(nextHistoryVersion)
+            queries.upsertRideOpeningDelta(
+                ride_id = ride.id.value,
+                rider_id = ride.riderId.value,
+                history_version = nextHistoryVersion,
+                policy_version = revisionState.policy_version,
+                h3_resolution = 10L,
+                credited_hex_count = credited.size.toLong(),
+                credited_h3_blob = OpeningDeltaBlobCodec.encode(credited),
+            )
+        } else {
+            writeMainRideInCurrentTransaction(ride, trackJson)
+            if (existedInMainBefore) {
+                queries.deleteRideOpeningDeltaByRideId(ride.id.value)
+            }
+            queries.updateProgressHistoryVersion(revisionState.history_version + 1L)
+        }
+    }
+
+    private fun advanceProgressHistoryVersionInCurrentTransaction(): Long {
+        val queries = mainDb.mainDatabaseQueries
+        queries.ensureProgressRevisionState()
+        val nextHistory = queries.selectProgressRevisionState().executeAsOne().history_version + 1L
+        queries.updateProgressHistoryVersion(nextHistory)
+        return nextHistory
+    }
+
+    private fun advanceProgressPolicyVersionInCurrentTransaction(): Long {
+        val queries = mainDb.mainDatabaseQueries
+        queries.ensureProgressRevisionState()
+        val nextPolicy = queries.selectProgressRevisionState().executeAsOne().policy_version + 1L
+        queries.updateProgressPolicyVersion(nextPolicy)
+        queries.deleteRideOpeningDeltasNotMatchingPolicyVersion(nextPolicy)
+        return nextPolicy
+    }
+
+    private fun deleteMainRideInCurrentTransaction(
+        rideIdStr: String,
+        advanceHistoryVersion: Boolean = true,
+    ) {
+        val queries = mainDb.mainDatabaseQueries
+        if (queries.selectRideById(rideIdStr).executeAsOneOrNull() == null) return
+        queries.deleteRideHexWitnessesByRideId(rideIdStr)
+        queries.deleteRideRes7ByRideId(rideIdStr)
+        queries.deleteRideById(rideIdStr)
+        if (advanceHistoryVersion) {
+            advanceProgressHistoryVersionInCurrentTransaction()
+        }
     }
 
     private fun writeHkRideInCurrentTransaction(ride: Ride, trackJson: String?) {

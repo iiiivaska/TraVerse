@@ -189,6 +189,32 @@ class RideProgressReaderTest {
         assertNull(reader.confirmedNewHexCountForExport(ride.id, revoked))
     }
 
+    @Test
+    fun staleRevisionAndPolicyVersionMismatchRejectExportAndDistinguishZeroFromNull() {
+        val zeroReceipt = assertNotNull(
+            ConfirmedRideOpeningDelta.afterDistinctCommit(
+                ride.id, before, setOf(a, b), after, setOf(a, b),
+            ),
+        )
+        var current = snapshot(after, deltas = listOf(zeroReceipt))
+        val reader = RideProgressReader { current }
+
+        // Proven 0 is distinct from absent receipt (null).
+        assertEquals(0, reader.forRide(ride.id)?.confirmedNewHexCount)
+        assertEquals(0, reader.confirmedNewHexCountForExport(ride.id, after))
+
+        // Stale expected revision (observationVersion or historyVersion drift) rejects export.
+        assertNull(reader.confirmedNewHexCountForExport(ride.id, after.copy(observationVersion = 99)))
+        assertNull(reader.confirmedNewHexCountForExport(ride.id, after.copy(historyVersion = 99)))
+
+        // Policy bump invalidates receipts from prior policyVersion (null, never fabricated 0).
+        val newPolicy = after.copy(policyVersion = 2)
+        current = snapshot(newPolicy, deltas = listOf(zeroReceipt))
+        assertNull(reader.forRide(ride.id)?.confirmedNewHexCount)
+        assertEquals(ProgressAvailability.PARTIAL, reader.forRide(ride.id)?.availability)
+        assertNull(reader.confirmedNewHexCountForExport(ride.id, newPolicy))
+    }
+
     private fun snapshot(
         revision: ConfirmedProgressRevision,
         rides: List<ConfirmedRide> = listOf(confirmation),

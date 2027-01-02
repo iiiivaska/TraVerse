@@ -135,17 +135,32 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
 
     @Throws(Exception::class)
     fun saveMainRide(json: String) {
+        saveMainRide(json, measureOpeningDelta = true)
+    }
+
+    @Throws(Exception::class)
+    fun saveMainRide(json: String, measureOpeningDelta: Boolean) {
         val ride = StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json)
         require(!ride.provenance.sourceProvider.isHealthKit) {
             "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
         }
-        repository.saveRideBlocking(ride)
+        repository.saveRideBlocking(ride, measureOpeningDelta = measureOpeningDelta)
     }
 
     @Throws(Exception::class)
-    fun insertCheckedWalMainRide(json: String): Boolean {
+    fun insertCheckedWalMainRide(json: String): Boolean =
+        insertCheckedWalMainRide(json, measureOpeningDelta = true)
+
+    @Throws(Exception::class)
+    fun insertCheckedWalMainRide(json: String, measureOpeningDelta: Boolean): Boolean {
         val ride = StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json)
-        return repository.insertCheckedWalMainRideBlocking(ride)
+        return repository.insertCheckedWalMainRideBlocking(ride, measureOpeningDelta = measureOpeningDelta)
+    }
+
+    @Throws(Exception::class)
+    fun matchesCommittedCheckedWalMainRide(json: String): Boolean {
+        val ride = StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json)
+        return repository.matchesCommittedCheckedWalMainRide(ride)
     }
 
     @Throws(Exception::class)

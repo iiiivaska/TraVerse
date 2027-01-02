@@ -172,7 +172,7 @@ class MaintenanceScheduleAndBackupV2Test {
                     },
                     parameters = 0,
                 ).value
-                assertEquals(4L, userVersion)
+                assertEquals(5L, userVersion)
 
                 val testBike = bike(1_765_000_010_000L, "Migrated Bike", primary = true)
                 val schedule = MaintenanceSchedule(

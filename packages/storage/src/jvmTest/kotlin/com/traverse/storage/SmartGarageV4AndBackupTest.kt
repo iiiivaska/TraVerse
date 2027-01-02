@@ -239,7 +239,7 @@ class SmartGarageV4AndBackupTest {
                     },
                     parameters = 0,
                 ).value
-                assertEquals(4L, userVersion)
+                assertEquals(5L, userVersion)
 
                 // All existing v3 rows survived migration with zero data loss.
                 assertEquals("V3 Grail", bundle.repository.getBikeById(UuidV7(existingBikeId))?.name)
