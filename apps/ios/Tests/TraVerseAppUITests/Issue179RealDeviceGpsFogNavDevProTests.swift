@@ -436,7 +436,7 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         XCTAssertTrue(devProStore.effectiveHasProAccess)
         XCTAssertEqual(devProStore.paywall.accessTier, .proActive)
 
-        // Verify project.yml keeps TRAVERSE_DEV_PRO_UNLOCK strictly inside Debug and OFF in Release.
+        // Verify project.yml keeps TRAVERSE_DEV_PRO_UNLOCK in Debug & optimized DevPro, and strictly OFF in Release.
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -447,10 +447,28 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
             contentsOf: repoRoot.appendingPathComponent("apps/ios/TraVerseApp/project.yml"),
             encoding: .utf8
         )
+        XCTAssertTrue(projectYml.contains("DevPro: release"), "Top-level DevPro config must inherit release optimization defaults")
         XCTAssertTrue(projectYml.contains("DEBUG TRAVERSE_DEV_PRO_UNLOCK"))
-        let releaseSection = projectYml.components(separatedBy: "Release:").dropFirst().first ?? ""
-        let releaseFirstLine = releaseSection.components(separatedBy: .newlines).prefix(3).joined(separator: "\n")
-        XCTAssertFalse(releaseFirstLine.contains("TRAVERSE_DEV_PRO_UNLOCK"), "Release config MUST NOT enable TRAVERSE_DEV_PRO_UNLOCK")
+        let devProTargetSection = projectYml.components(separatedBy: "        DevPro:").dropFirst().first ?? ""
+        let devProBlock = devProTargetSection.components(separatedBy: "        Release:").first ?? ""
+        XCTAssertTrue(devProBlock.contains("SWIFT_OPTIMIZATION_LEVEL: -O"), "DevPro must compile Swift with -O")
+        XCTAssertTrue(devProBlock.contains("SWIFT_COMPILATION_MODE: wholemodule"), "DevPro must use wholemodule")
+        XCTAssertTrue(devProBlock.contains("TRAVERSE_DEV_PRO_UNLOCK"), "DevPro must enable TRAVERSE_DEV_PRO_UNLOCK")
+        XCTAssertFalse(devProBlock.contains("DEBUG"), "DevPro must not define DEBUG")
+        XCTAssertTrue(devProBlock.contains("releaseFramework"), "DevPro must link KMP releaseFramework")
+
+        let schemeDevProSection = projectYml.components(separatedBy: "  TraVerseApp-DevPro:").dropFirst().first ?? ""
+        XCTAssertTrue(schemeDevProSection.contains("config: DevPro"), "TraVerseApp-DevPro scheme must run/archive in DevPro config")
+        XCTAssertFalse(schemeDevProSection.contains("config: Debug"), "TraVerseApp-DevPro scheme must not use unoptimized Debug config")
+
+        // Every Release: block in project.yml must strictly exclude TRAVERSE_DEV_PRO_UNLOCK and DEBUG.
+        let releaseSections = projectYml.components(separatedBy: "        Release:").dropFirst()
+        XCTAssertFalse(releaseSections.isEmpty, "Expected target Release config block in project.yml")
+        for section in releaseSections {
+            let releaseLines = section.components(separatedBy: .newlines).prefix(5).joined(separator: "\n")
+            XCTAssertFalse(releaseLines.contains("TRAVERSE_DEV_PRO_UNLOCK"), "Release config MUST NOT enable TRAVERSE_DEV_PRO_UNLOCK")
+            XCTAssertFalse(releaseLines.contains("DEBUG"), "Release config MUST NOT enable DEBUG")
+        }
     }
 
     // MARK: - 5. Navigation Tab Bar, Back Stack, Light/Dark Symmetry & Clean Garage
