@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "areas_index",
     "basemap",
     "catalog",
     "cli",

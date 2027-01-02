@@ -17,7 +17,11 @@ from importlib.metadata import PackageNotFoundError, version
 ROOT = Path(__file__).resolve().parents[1]
 PIPELINE = ROOT / "pipelines/region-pack-builder"
 sys.path.insert(0, str(PIPELINE))
-from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
+from region_pack_builder.epoch import (
+    DEFAULT_GRAPH_LUA_PATH,
+    parse_hex_denominator_version,
+    sha256_file,
+)
 from region_pack_builder.pre2014_borders import (
     Pre2014BorderError,
     config_requires_planetiler,
@@ -173,7 +177,9 @@ def main():
             "valhalla_version": "3.9.3",
             "valhalla_graph_schema_version": "3.9",
             "h3_library_version": "4.5.1",
-            "hex_denominator_version": "1",
+            "hex_denominator_version": parse_hex_denominator_version(
+                config.get("hex_denominator_version", timestamp[:10])
+            ),
             "build_params": {
                 "bbox": config["bbox"],
                 "tiles_sha256": graph_digest,

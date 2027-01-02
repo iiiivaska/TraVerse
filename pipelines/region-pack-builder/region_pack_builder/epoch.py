@@ -5,6 +5,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -14,6 +15,12 @@ DEFAULT_EPOCH_CONFIG_PATH = PIPELINE_ROOT / "config" / "epoch_config.example.jso
 
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_LEGACY_HEX_DENOM_DATE_RE = re.compile(r"\A(\d{4})([.-])(\d{2})\2(\d{2})(?:\2(\d{2}))?\Z")
+
+MIN_HEX_DENOMINATOR_VERSION = 2
+MAX_HEX_DENOMINATOR_VERSION = 9_007_199_254_740_991
+_MIN_DENOMINATOR_YEAR = 1970
+_MAX_DENOMINATOR_YEAR = 9999
 
 DEFAULT_BUILD_PARAMS: dict[str, Any] = {
     "include_bicycle": True,
@@ -74,6 +81,66 @@ CYCLING_COSTING_PROFILES: dict[str, dict[str, Any]] = {
 
 class EpochConfigError(ValueError):
     pass
+
+
+def _validate_calendar_ymd(year: int, month: int, day: int, field_name: str, raw: Any) -> None:
+    if not (_MIN_DENOMINATOR_YEAR <= year <= _MAX_DENOMINATOR_YEAR):
+        raise EpochConfigError(
+            f"Invalid {field_name} year {year} in {raw!r}: expected [{_MIN_DENOMINATOR_YEAR}, {_MAX_DENOMINATOR_YEAR}]"
+        )
+    try:
+        date(year, month, day)
+    except ValueError as exc:
+        raise EpochConfigError(f"Invalid calendar date in {field_name}: {raw!r}") from exc
+
+
+def validate_hex_denominator_version_int(raw: Any, field_name: str = "hex_denominator_version") -> int:
+    # INVARIANT (ADR-0008 §3.1): canonical hex_denominator_version is int >= 2 formatted as YYYYMMDD or YYYYMMDDNN <= 2^53-1
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise EpochConfigError(
+            f"Invalid {field_name}: expected canonical integer YYYYMMDD (>= {MIN_HEX_DENOMINATOR_VERSION}), "
+            f"got {type(raw).__name__} ({raw!r})"
+        )
+    if raw < MIN_HEX_DENOMINATOR_VERSION or raw > MAX_HEX_DENOMINATOR_VERSION:
+        raise EpochConfigError(
+            f"Invalid {field_name}: {raw} out of range [{MIN_HEX_DENOMINATOR_VERSION}, {MAX_HEX_DENOMINATOR_VERSION}]"
+        )
+    if 10_000_101 <= raw <= 99_991_231:
+        year, rem = divmod(raw, 10000)
+        month, day = divmod(rem, 100)
+        _validate_calendar_ymd(year, month, day, field_name, raw)
+        return raw
+    if 1_000_010_100 <= raw <= 9_999_123_199:
+        ymd, _rev = divmod(raw, 100)
+        year, rem = divmod(ymd, 10000)
+        month, day = divmod(rem, 100)
+        _validate_calendar_ymd(year, month, day, field_name, raw)
+        return raw
+    raise EpochConfigError(
+        f"Invalid {field_name}: {raw!r} must be formatted as YYYYMMDD (8 digits) or YYYYMMDDNN (10 digits)"
+    )
+
+
+def parse_hex_denominator_version(raw: Any, field_name: str = "hex_denominator_version") -> int:
+    if isinstance(raw, bool):
+        raise EpochConfigError(f"Invalid {field_name}: boolean is not allowed ({raw!r})")
+    if isinstance(raw, int):
+        return validate_hex_denominator_version_int(raw, field_name)
+    if isinstance(raw, str):
+        match = _LEGACY_HEX_DENOM_DATE_RE.match(raw)
+        if not match:
+            raise EpochConfigError(
+                f"Invalid legacy {field_name} string {raw!r}: expected 'YYYY.MM.DD', 'YYYY-MM-DD', "
+                f"'YYYY.MM.DD.NN', or 'YYYY-MM-DD-NN'"
+            )
+        year, _sep, month, day, rev = match.groups()
+        _validate_calendar_ymd(int(year), int(month), int(day), field_name, raw)
+        normalized = int(f"{year}{month}{day}{rev or ''}")
+        return validate_hex_denominator_version_int(normalized, field_name)
+    raise EpochConfigError(
+        f"Invalid {field_name}: expected canonical integer YYYYMMDD or legacy date string, "
+        f"got {type(raw).__name__} ({raw!r})"
+    )
 
 
 def _as_finite_float(value: Any, name: str) -> float:
@@ -163,7 +230,7 @@ class EpochConfig:
     valhalla_version: str
     valhalla_graph_schema_version: str
     h3_library_version: str
-    hex_denominator_version: str
+    hex_denominator_version: int
     min_compatible_abi_version: int = 1
     build_params: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_BUILD_PARAMS))
 
@@ -174,10 +241,11 @@ class EpochConfig:
             raise EpochConfigError("osm_snapshot_timestamp must be a non-empty string")
         if self.osm_snapshot_sha256 and not _HEX64_RE.match(self.osm_snapshot_sha256):
             raise EpochConfigError("osm_snapshot_sha256 must be 64 lowercase hex chars")
-        for attr in ("valhalla_version", "valhalla_graph_schema_version", "h3_library_version", "hex_denominator_version"):
+        for attr in ("valhalla_version", "valhalla_graph_schema_version", "h3_library_version"):
             val = getattr(self, attr)
             if not isinstance(val, str) or not val.strip():
                 raise EpochConfigError(f"{attr} must be a non-empty string")
+        validate_hex_denominator_version_int(self.hex_denominator_version, "hex_denominator_version")
         if isinstance(self.min_compatible_abi_version, bool) or not isinstance(self.min_compatible_abi_version, int) or self.min_compatible_abi_version < 1:
             raise EpochConfigError("min_compatible_abi_version must be an integer >= 1")
         if not isinstance(self.build_params, Mapping):
@@ -206,6 +274,7 @@ class EpochConfig:
         raw_abi = raw.get("min_compatible_abi_version", 1)
         if isinstance(raw_abi, bool) or not isinstance(raw_abi, int):
             raise EpochConfigError(f"min_compatible_abi_version must be an integer >= 1, got {raw_abi!r}")
+        hex_denom_ver = parse_hex_denominator_version(raw["hex_denominator_version"], "hex_denominator_version")
         return cls(
             epoch_name=str(raw["epoch_name"]),
             osm_snapshot_timestamp=str(raw["osm_snapshot_timestamp"]),
@@ -213,7 +282,7 @@ class EpochConfig:
             valhalla_version=str(raw["valhalla_version"]),
             valhalla_graph_schema_version=str(raw["valhalla_graph_schema_version"]),
             h3_library_version=str(raw["h3_library_version"]),
-            hex_denominator_version=str(raw["hex_denominator_version"]),
+            hex_denominator_version=hex_denom_ver,
             min_compatible_abi_version=raw_abi,
             build_params=merged_params,
         )

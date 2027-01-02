@@ -356,3 +356,13 @@ def validate_hex_index(path: Path) -> HexIndexSummary:
         compressed_sha256=hashlib.sha256(compressed).hexdigest(),
         compression_codec=codec_name,
     )
+
+
+def read_hex_index_cells(path: Path) -> set[int]:
+    summary = validate_hex_index(path)
+    raw, _codec = decompress_bytes(path.read_bytes())
+    payload = raw[HEX_HEADER_SIZE:]
+    return {
+        struct.unpack_from(HEX_RECORD_FMT, payload, idx * HEX_RECORD_SIZE)[0]
+        for idx in range(summary.hex_count)
+    }

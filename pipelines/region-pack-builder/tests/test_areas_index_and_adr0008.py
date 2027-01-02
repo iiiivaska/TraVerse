@@ -1,0 +1,503 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_PIPELINE_ROOT = str(Path(__file__).resolve().parents[1])
+if _PIPELINE_ROOT not in sys.path:
+    sys.path.insert(0, _PIPELINE_ROOT)
+
+from region_pack_builder.areas_index import (
+    AREAS_INDEX_FILENAME,
+    AREAS_INDEX_SCHEMA_VERSION,
+    AreaRecord,
+    AreasIndexError,
+    decode_h3_deltas,
+    encode_h3_deltas,
+    load_area_records_from_json,
+    pack_areas_index,
+    validate_areas_index,
+)
+from region_pack_builder.catalog import (
+    CatalogError,
+    build_catalog_from_packs_dir,
+    download_bytes,
+    validate_catalog_dict,
+)
+from region_pack_builder.codec import compress_bytes
+from region_pack_builder.epoch import BBox, DEFAULT_EPOCH_CONFIG_PATH, DEFAULT_GRAPH_LUA_PATH, EpochConfig
+from region_pack_builder.hex_index import (
+    HEX_HEADER_SIZE,
+    HEX_RECORD_FMT,
+    HEX_RECORD_SIZE,
+    HexRecord,
+    make_synthetic_h3_res10_index,
+    read_hex_index_cells,
+    validate_hex_index,
+)
+from region_pack_builder.manifest import ManifestError, validate_region_pack, verify_epoch_packs
+from region_pack_builder.pipeline import build_region_pack, build_synthetic_region_pack
+from region_pack_builder.publish_r2 import IMMUTABLE_CACHE_CONTROL, publish_region_packs_to_r2
+from region_pack_builder.routing_tar import tile_for_lat_lon
+
+
+class TestAreasIndexCodecAndValidation(unittest.TestCase):
+    def _sample_cells(self) -> list[int]:
+        return [
+            make_synthetic_h3_res10_index(12, 1),
+            make_synthetic_h3_res10_index(12, 4),
+            make_synthetic_h3_res10_index(12, 9),
+            make_synthetic_h3_res10_index(12, 15),
+        ]
+
+    def test_h3_deltas_roundtrip_and_strict_rejection(self) -> None:
+        cells = self._sample_cells()
+        deltas = encode_h3_deltas(list(reversed(cells)))
+        self.assertEqual(deltas[0], cells[0])
+        self.assertTrue(all(d > 0 for d in deltas[1:]))
+        self.assertEqual(decode_h3_deltas(deltas), cells)
+
+        with self.assertRaises(AreasIndexError):
+            encode_h3_deltas([])
+        with self.assertRaises(AreasIndexError):
+            encode_h3_deltas([cells[0], cells[0]])
+        with self.assertRaises(AreasIndexError):
+            decode_h3_deltas([])
+        with self.assertRaises(AreasIndexError):
+            decode_h3_deltas([cells[0], 0])
+        with self.assertRaises(AreasIndexError):
+            decode_h3_deltas([cells[0], -1])
+        with self.assertRaises(AreasIndexError):
+            decode_h3_deltas([True])
+        with self.assertRaises(AreasIndexError):
+            decode_h3_deltas([cells[0], True])
+        with self.assertRaises(AreasIndexError):
+            decode_h3_deltas([12345])
+
+    def test_pack_and_validate_areas_index_supports_overlapping_district_and_park_and_determinism(self) -> None:
+        cells = self._sample_cells()
+        tvhx_sha = "a" * 64
+        park = AreaRecord(
+            area_id="ru-mow:park:gorky",
+            kind="PARK",
+            name_ru="Парк Горького",
+            name_en="Gorky Park",
+            geometry_version=20270102,
+            coverage="COMPLETE",
+            h3_indices=(cells[1], cells[2]),
+        )
+        district = AreaRecord(
+            area_id="ru-mow:district:hamovniki",
+            kind="DISTRICT",
+            name_ru="Хамовники",
+            name_en="Khamovniki",
+            geometry_version=20270102,
+            coverage="PARTIAL",
+            h3_indices=(cells[0], cells[1], cells[2]),
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_a = Path(tmp) / "a" / AREAS_INDEX_FILENAME
+            out_b = Path(tmp) / "b" / AREAS_INDEX_FILENAME
+            sum_a = pack_areas_index(
+                [park, district],
+                out_a,
+                pack_id="ru-mow-moscow",
+                hex_denominator_version=20270102,
+                tvhx_uncompressed_sha256=tvhx_sha,
+                eligible_hex_ids=set(cells),
+            )
+            sum_b = pack_areas_index(
+                [district, park],
+                out_b,
+                pack_id="ru-mow-moscow",
+                hex_denominator_version=20270102,
+                tvhx_uncompressed_sha256=tvhx_sha,
+                eligible_hex_ids=set(cells),
+            )
+            self.assertEqual(out_a.read_bytes(), out_b.read_bytes())
+            self.assertEqual(sum_a.area_count, 2)
+            self.assertEqual(sum_a.total_area_hex_memberships, 5)
+            self.assertEqual(sum_a.schema_version, AREAS_INDEX_SCHEMA_VERSION)
+            self.assertEqual(sum_a.h3_resolution, 10)
+            self.assertEqual(sum_a.hex_denominator_version, 20270102)
+            self.assertEqual(sum_a.tvhx_uncompressed_sha256, tvhx_sha)
+
+            validated = validate_areas_index(
+                out_a,
+                expected_pack_id="ru-mow-moscow",
+                expected_hex_denominator_version=20270102,
+                expected_tvhx_uncompressed_sha256=tvhx_sha,
+                eligible_hex_ids=set(cells),
+            )
+            self.assertEqual(validated.compressed_sha256, sum_a.compressed_sha256)
+            self.assertEqual(validated.uncompressed_sha256, sum_a.uncompressed_sha256)
+
+            with self.assertRaises(AreasIndexError):
+                validate_areas_index(out_a, expected_tvhx_uncompressed_sha256="b" * 64)
+            with self.assertRaises(AreasIndexError):
+                validate_areas_index(out_a, expected_hex_denominator_version=20261201)
+            with self.assertRaises(AreasIndexError):
+                validate_areas_index(out_a, eligible_hex_ids={cells[0], cells[1]})
+
+    def test_validate_areas_index_rejects_corrupt_schema_unsorted_and_invalid_fields(self) -> None:
+        cells = self._sample_cells()
+        tvhx_sha = "c" * 64
+        base_payload = {
+            "schema_version": 1,
+            "pack_id": "ru-mow-moscow",
+            "h3_resolution": 10,
+            "hex_denominator_version": 20270102,
+            "tvhx_uncompressed_sha256": tvhx_sha,
+            "areas": [
+                {
+                    "area_id": "ru-mow:district:arbat",
+                    "kind": "DISTRICT",
+                    "name_ru": "Арбат",
+                    "name_en": "Arbat",
+                    "geometry_version": 20270102,
+                    "coverage": "COMPLETE",
+                    "hex_count": 2,
+                    "h3_deltas": encode_h3_deltas([cells[0], cells[1]]),
+                },
+                {
+                    "area_id": "ru-mow:park:sokolniki",
+                    "kind": "PARK",
+                    "name_ru": "Сокольники",
+                    "name_en": "Sokolniki",
+                    "geometry_version": 20270102,
+                    "coverage": "PARTIAL",
+                    "hex_count": 1,
+                    "h3_deltas": encode_h3_deltas([cells[2]]),
+                },
+            ],
+        }
+
+        def write_payload(tmp_dir: Path, name: str, payload: dict) -> Path:
+            raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            comp, _ = compress_bytes(raw)
+            out = tmp_dir / name
+            out.write_bytes(comp)
+            return out
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ok_path = write_payload(root, "ok.json.zst", base_payload)
+            self.assertEqual(validate_areas_index(ok_path).area_count, 2)
+
+            mutations = [
+                ("bad_schema", {**base_payload, "schema_version": 2}),
+                ("bool_schema", {**base_payload, "schema_version": True}),
+                ("bad_h3_res", {**base_payload, "h3_resolution": 9}),
+                ("string_denom", {**base_payload, "hex_denominator_version": "2027.01.02"}),
+                ("bad_tvhx_sha", {**base_payload, "tvhx_uncompressed_sha256": "not-sha"}),
+                ("empty_areas", {**base_payload, "areas": []}),
+                ("unsorted_areas", {**base_payload, "areas": list(reversed(base_payload["areas"]))}),
+                ("dup_area_id", {**base_payload, "areas": [base_payload["areas"][0], base_payload["areas"][0]]}),
+                ("bad_area_id", {**base_payload, "areas": [{**base_payload["areas"][0], "area_id": "Bad/Id"}]}),
+                ("bad_kind", {**base_payload, "areas": [{**base_payload["areas"][0], "kind": "CITY"}]}),
+                ("empty_name_ru", {**base_payload, "areas": [{**base_payload["areas"][0], "name_ru": "  "}]}),
+                ("empty_name_en", {**base_payload, "areas": [{**base_payload["areas"][0], "name_en": ""}]}),
+                ("bad_coverage", {**base_payload, "areas": [{**base_payload["areas"][0], "coverage": "FULL"}]}),
+                ("bad_hex_count", {**base_payload, "areas": [{**base_payload["areas"][0], "hex_count": 99}]}),
+                ("bad_geom_ver", {**base_payload, "areas": [{**base_payload["areas"][0], "geometry_version": 1}]}),
+            ]
+            for label, mutated in mutations:
+                with self.subTest(case=label):
+                    p = write_payload(root, f"{label}.json.zst", mutated)
+                    with self.assertRaises(AreasIndexError):
+                        validate_areas_index(p)
+
+    def test_load_area_records_from_json_supports_h3_indices_input(self) -> None:
+        cells = self._sample_cells()
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "areas_input.json"
+            src.write_text(
+                json.dumps(
+                    {
+                        "areas": [
+                            {
+                                "area_id": "ru-mow:district:hamovniki",
+                                "kind": "DISTRICT",
+                                "name_ru": "Хамовники",
+                                "name_en": "Khamovniki",
+                                "geometry_version": "2027.01.02",
+                                "coverage": "COMPLETE",
+                                "h3_indices": [hex(cells[1]), cells[0]],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            loaded = load_area_records_from_json(src)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0].geometry_version, 20270102)
+            self.assertEqual(loaded[0].h3_indices, (cells[0], cells[1]))
+
+
+class TestPackManifestAndCatalogAdr0008Contract(unittest.TestCase):
+    def _build_pack_with_optional_areas(
+        self,
+        tmp_root: Path,
+        *,
+        with_areas: bool,
+        pack_id: str = "eu-de-berlin-south",
+        denom_version: int = 20270102,
+    ) -> tuple[Path, list[int]]:
+        cfg = EpochConfig(
+            epoch_name="2027-01-02-eu-bicycle-v1",
+            osm_snapshot_timestamp="2027-01-02T00:00:00Z",
+            osm_snapshot_sha256="a" * 64,
+            valhalla_version="3.9.3",
+            valhalla_graph_schema_version="3.9",
+            h3_library_version="4.5.1",
+            hex_denominator_version=denom_version,
+        )
+        bbox = BBox.from_values(13.0, 52.25, 13.75, 52.5)
+        l2 = tile_for_lat_lon(52.35, 13.15, 2)
+        tiles_dir = tmp_root / f"tiles_{pack_id}"
+        for ct in (l2, l2.ancestor(1), l2.ancestor(0)):
+            fp = tiles_dir / ct.rel_path
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_bytes(f"TVTILEv1:{ct.rel_path}".encode("ascii") * 16)
+
+        cells = [make_synthetic_h3_res10_index(15, i + 1) for i in range(4)]
+        hex_records = [HexRecord(cell, 40 + i) for i, cell in enumerate(cells)]
+        area_records = None
+        if with_areas:
+            area_records = [
+                AreaRecord(
+                    area_id="eu-de-be:district:mitte",
+                    kind="DISTRICT",
+                    name_ru="Митте",
+                    name_en="Mitte",
+                    geometry_version=denom_version,
+                    coverage="COMPLETE",
+                    h3_indices=(cells[0], cells[1], cells[2]),
+                ),
+                AreaRecord(
+                    area_id="eu-de-be:park:tiergarten",
+                    kind="PARK",
+                    name_ru="Тиргартен",
+                    name_en="Tiergarten",
+                    geometry_version=denom_version,
+                    coverage="COMPLETE",
+                    h3_indices=(cells[1], cells[2]),
+                ),
+            ]
+        pack_dir = tmp_root / pack_id
+        build_region_pack(
+            pack_id=pack_id,
+            pack_version="2027.01.02",
+            bbox=bbox,
+            output_dir=pack_dir,
+            epoch_config=cfg,
+            tiles_dir=tiles_dir,
+            graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+            hex_records=hex_records,
+            area_records=area_records,
+            synthetic_basemap=True,
+        )
+        return pack_dir, cells
+
+    def test_pack_with_areas_index_validates_preserves_tvhx_v1_and_integrates_with_catalog_and_r2(self) -> None:
+        self.assertEqual(HEX_RECORD_FMT, "<QhBB")
+        self.assertEqual(HEX_RECORD_SIZE, 12)
+        self.assertEqual(HEX_HEADER_SIZE, 24)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packs_dir = root / "packs"
+            pack_dir, cells = self._build_pack_with_optional_areas(packs_dir, with_areas=True)
+
+            manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIs(type(manifest["hex_denominator_version"]), int)
+            self.assertEqual(manifest["hex_denominator_version"], 20270102)
+            self.assertIn("areas_index_json_zst", manifest["artifacts"])
+            ai_meta = manifest["artifacts"]["areas_index_json_zst"]
+            self.assertEqual(ai_meta["filename"], AREAS_INDEX_FILENAME)
+            self.assertEqual(ai_meta["schema_version"], 1)
+            self.assertEqual(ai_meta["h3_resolution"], 10)
+            self.assertEqual(ai_meta["hex_denominator_version"], 20270102)
+            self.assertEqual(
+                ai_meta["tvhx_uncompressed_sha256"],
+                manifest["artifacts"]["hex_index_bin_zst"]["uncompressed_sha256"],
+            )
+            self.assertEqual(ai_meta["area_count"], 2)
+
+            hx_summary = validate_hex_index(pack_dir / "hex_index.bin.zst")
+            self.assertEqual(hx_summary.format_version, 1)
+            self.assertEqual(read_hex_index_cells(pack_dir / "hex_index.bin.zst"), set(cells))
+
+            report = validate_region_pack(pack_dir)
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["hex_denominator_version"], 20270102)
+            self.assertEqual(report["area_count"], 2)
+
+            catalog = build_catalog_from_packs_dir(packs_dir, generated_at="2027-01-02T12:00:00Z")
+            entry = catalog["packs"][0]
+            self.assertEqual(entry["hex_denominator_version"], 20270102)
+            self.assertIs(type(entry["hex_denominator_version"]), int)
+            self.assertEqual(
+                entry["total_bytes"],
+                download_bytes(manifest["artifacts"], (pack_dir / "manifest.json").stat().st_size),
+            )
+
+            dry = publish_region_packs_to_r2(
+                packs_dir=packs_dir,
+                bucket="traverse-test",
+                dry_run=True,
+                generated_at="2027-01-02T12:00:00Z",
+            )
+            areas_plan = [item for item in dry["plan"] if item["key"].endswith(AREAS_INDEX_FILENAME)]
+            self.assertEqual(len(areas_plan), 1)
+            self.assertEqual(areas_plan[0]["phase"], "artifact")
+            self.assertEqual(areas_plan[0]["content_type"], "application/zstd")
+            self.assertEqual(areas_plan[0]["cache_control"], IMMUTABLE_CACHE_CONTROL)
+
+    def test_pack_without_areas_index_and_legacy_r2_string_manifest_remain_valid(self) -> None:
+        cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+        with tempfile.TemporaryDirectory() as tmp:
+            pack_a = Path(tmp) / "pack_a"
+            pack_b = Path(tmp) / "pack_b"
+            build_synthetic_region_pack(
+                pack_id="eu-de-berlin-south",
+                pack_version="2026.12.01",
+                bbox=BBox.from_values(13.0, 52.25, 13.75, 52.5),
+                output_dir=pack_a,
+                epoch_config=cfg,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                seam_side="south",
+            )
+            build_synthetic_region_pack(
+                pack_id="eu-de-berlin-north",
+                pack_version="2026.12.01",
+                bbox=BBox.from_values(13.0, 52.5, 13.75, 52.75),
+                output_dir=pack_b,
+                epoch_config=cfg,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                seam_side="north",
+            )
+
+            # Pack without optional areas_index_json_zst is 100% valid
+            report_a = validate_region_pack(pack_a)
+            self.assertEqual(report_a["status"], "PASS")
+            self.assertNotIn("areas_index_json_zst", report_a["manifest"]["artifacts"])
+            self.assertNotIn("area_count", report_a)
+            self.assertEqual(report_a["hex_denominator_version"], 20261201)
+
+            # Simulate existing published R2 manifest with legacy string "2026.12.01"
+            manifest_b_path = pack_b / "manifest.json"
+            manifest_b = json.loads(manifest_b_path.read_text(encoding="utf-8"))
+            manifest_b["hex_denominator_version"] = "2026.12.01"
+            manifest_b_path.write_text(json.dumps(manifest_b, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+            report_b = validate_region_pack(pack_b)
+            self.assertEqual(report_b["status"], "PASS")
+            self.assertEqual(report_b["hex_denominator_version"], 20261201)
+
+            # verify_epoch_packs matches normalized denominator version across canonical int & legacy string
+            epoch_ok = verify_epoch_packs([pack_a, pack_b])
+            self.assertEqual(epoch_ok["status"], "PASS")
+
+            # Different denominator version fails verify_epoch_packs
+            manifest_b["hex_denominator_version"] = 20270102
+            manifest_b_path.write_text(json.dumps(manifest_b, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(ManifestError) as ctx:
+                verify_epoch_packs([pack_a, pack_b])
+            self.assertIn("hex_denominator_version", str(ctx.exception))
+
+            # Invalid legacy values in manifest fail validation
+            for bad_ver in ("1", "garbage", 1, 20260230, True):
+                manifest_b["hex_denominator_version"] = bad_ver
+                manifest_b_path.write_text(json.dumps(manifest_b, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+                with self.assertRaises(ManifestError):
+                    validate_region_pack(pack_b)
+
+    def test_validate_region_pack_rejects_mismatched_tvhx_sha_and_unowned_area_hexes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pack_dir, cells = self._build_pack_with_optional_areas(root, with_areas=True)
+            manifest_path = pack_dir / "manifest.json"
+            original_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+            # Case 1: manifest tvhx_uncompressed_sha256 mismatch
+            bad_m = json.loads(json.dumps(original_manifest))
+            bad_m["artifacts"]["areas_index_json_zst"]["tvhx_uncompressed_sha256"] = "0" * 64
+            manifest_path.write_text(json.dumps(bad_m, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(ManifestError) as ctx1:
+                validate_region_pack(pack_dir)
+            self.assertIn("tvhx_uncompressed_sha256", str(ctx1.exception))
+
+            # Case 2: areas_index.json.zst references an H3 cell NOT in pack's TVHX universe
+            foreign_cell = make_synthetic_h3_res10_index(99, 777)
+            self.assertNotIn(foreign_cell, cells)
+            tvhx_sha = original_manifest["artifacts"]["hex_index_bin_zst"]["uncompressed_sha256"]
+            foreign_area = AreaRecord(
+                area_id="eu-de-be:district:foreign",
+                kind="DISTRICT",
+                name_ru="Чужой",
+                name_en="Foreign",
+                geometry_version=20270102,
+                coverage="PARTIAL",
+                h3_indices=(cells[0], foreign_cell),
+            )
+            tampered_summary = pack_areas_index(
+                [foreign_area],
+                pack_dir / AREAS_INDEX_FILENAME,
+                pack_id="eu-de-berlin-south",
+                hex_denominator_version=20270102,
+                tvhx_uncompressed_sha256=tvhx_sha,
+            )
+            tampered_manifest = json.loads(json.dumps(original_manifest))
+            tampered_manifest["artifacts"]["areas_index_json_zst"] = tampered_summary.to_manifest_artifact_dict()
+            manifest_path.write_text(json.dumps(tampered_manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(ManifestError) as ctx2:
+                validate_region_pack(pack_dir)
+            self.assertIn("TVHX universe", str(ctx2.exception))
+
+    def test_catalog_validator_accepts_optional_and_rejects_invalid_hex_denominator_version(self) -> None:
+        base_entry = {
+            "pack_id": "ru-mow-moscow",
+            "display_name": "Москва",
+            "bbox": {"min_lon": 37.32, "min_lat": 55.57, "max_lon": 37.88, "max_lat": 55.92},
+            "total_bytes": 4096,
+            "hex_count": 100,
+            "manifest_path": "packs/ru-mow-moscow/2027.01.02/manifest.json",
+            "manifest_sha256": "a" * 64,
+            "epoch": "epoch-2027-01",
+        }
+        # Legacy catalog without hex_denominator_version remains valid
+        validated_legacy = validate_catalog_dict(
+            {"schema_version": 1, "generated_at": "2027-01-02T00:00:00Z", "packs": [base_entry]}
+        )
+        self.assertNotIn("hex_denominator_version", validated_legacy["packs"][0])
+
+        # Catalog with legacy string normalizes to canonical int
+        validated_str = validate_catalog_dict(
+            {
+                "schema_version": 1,
+                "generated_at": "2027-01-02T00:00:00Z",
+                "packs": [{**base_entry, "hex_denominator_version": "2026.12.01"}],
+            }
+        )
+        self.assertEqual(validated_str["packs"][0]["hex_denominator_version"], 20261201)
+
+        # Invalid hex_denominator_version fails catalog validation
+        with self.assertRaises(CatalogError):
+            validate_catalog_dict(
+                {
+                    "schema_version": 1,
+                    "generated_at": "2027-01-02T00:00:00Z",
+                    "packs": [{**base_entry, "hex_denominator_version": 1}],
+                }
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

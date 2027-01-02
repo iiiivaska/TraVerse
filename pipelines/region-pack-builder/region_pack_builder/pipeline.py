@@ -7,6 +7,13 @@ import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
+from region_pack_builder.areas_index import (
+    AREAS_INDEX_FILENAME,
+    AreaRecord,
+    AreasIndexSummary,
+    load_area_records_from_json,
+    pack_areas_index,
+)
 from region_pack_builder.basemap import (
     extract_basemap_pmtiles,
     validate_pmtiles_v3,
@@ -50,6 +57,8 @@ def build_region_pack(
     source_planet_pmtiles: Path | None = None,
     hex_records: Sequence[HexRecord] | None = None,
     hex_input_json: Path | None = None,
+    area_records: Sequence[AreaRecord] | None = None,
+    areas_input_json: Path | None = None,
     min_zoom: int = 7,
     max_zoom: int = 14,
     synthetic_basemap: bool = False,
@@ -132,6 +141,22 @@ def build_region_pack(
         codec_prefer=codec_prefer,
     )
 
+    areas_summary: AreasIndexSummary | None = None
+    if area_records is not None and areas_input_json is not None:
+        raise ValueError("Provide either area_records or areas_input_json, not both")
+    if area_records is not None or areas_input_json is not None:
+        resolved_areas = list(area_records) if area_records is not None else load_area_records_from_json(areas_input_json)  # type: ignore[arg-type]
+        areas_summary = pack_areas_index(
+            resolved_areas,
+            output_dir / AREAS_INDEX_FILENAME,
+            pack_id=pack_id,
+            hex_denominator_version=epoch_config.hex_denominator_version,
+            tvhx_uncompressed_sha256=hex_summary.uncompressed_sha256,
+            eligible_hex_ids={rec.h3_index for rec in records},
+            compression_level=compression_level,
+            codec_prefer=codec_prefer,
+        )
+
     tvba_sha = None
     if bicycle_source_pbf is not None:
         if graph_lua_sha != LUA_SHA or epoch_config.valhalla_version != "3.9.3":
@@ -154,6 +179,7 @@ def build_region_pack(
         routing_summary=routing_summary,
         basemap_info=basemap_info,
         hex_summary=hex_summary,
+        areas_summary=areas_summary,
         routing_zst_meta=routing_zst_meta,
         routing_tvba_sha256=tvba_sha,
     )
@@ -168,7 +194,7 @@ def build_region_pack(
         valhalla_config_out.parent.mkdir(parents=True, exist_ok=True)
         valhalla_config_out.write_text(json.dumps(vcfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    return {
+    result: dict[str, Any] = {
         "status": "OK",
         "pack_id": pack_id,
         "graph_epoch_id": graph_epoch_id,
@@ -179,6 +205,9 @@ def build_region_pack(
         "tile_count": routing_summary.tile_count,
         "hex_count": hex_summary.hex_count,
     }
+    if areas_summary is not None:
+        result["area_count"] = areas_summary.area_count
+    return result
 
 
 def _enumerate_l2_tiles_in_bbox(bbox: BBox) -> list[CanonicalTile]:
