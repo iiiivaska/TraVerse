@@ -922,13 +922,31 @@ actor DemReliefLoader {
     }
 }
 
+public struct DemViewportPackCandidate: Sendable, Equatable {
+    public let packId: String
+    public let directory: URL
+    public let bbox: RegionPackCatalogBBox
+
+    public init(packId: String, directory: URL, bbox: RegionPackCatalogBBox) {
+        self.packId = packId
+        self.directory = directory
+        self.bbox = bbox
+    }
+}
+
 public enum Cartography35DemReliefCache {
     public static let hillshadeSourceId = "dem-hillshade-source"
+    public static let hillshadeSecondarySourceId = "dem-hillshade-source-2"
     public static let contoursSourceId = "dem-contours-source"
 
     public static let hillshadeLayerId = "dem-hillshade-raster"
+    public static let hillshadeSecondaryLayerId = "dem-hillshade-raster-2"
     public static let contoursLineLayerId = "dem-contours-line"
     public static let contoursLabelLayerId = "dem-contours-label"
+
+    public static let maxActiveDemSlots = 2
+    public static let hillshadeMinZoom: Double = 7.0
+    public static let emptyFeatureCollectionGeoJson = #"{"type":"FeatureCollection","features":[]}"#
 
     private static let cacheVersion = 3
     private static let defaultMaxDimensionPx: UInt32 = 1024
@@ -954,16 +972,135 @@ public enum Cartography35DemReliefCache {
         packDirectory.appendingPathComponent(".dem_relief_v3_\(presetKey).meta.json", isDirectory: false)
     }
 
-    private static func purgeLegacyCache(in directory: URL) {
+    @discardableResult
+    public static func purgeLegacyV2Cache(in directory: URL) -> Int {
         var names = ["dem_contours_v2.geojson", "dem_terraces_v2.geojson", "dem_bounds_v2.meta"]
         for key in ["alabaster", "alpine", "obsidian", "sunlight"] {
             names += ["dem_relief_v2_\(key).png", ".dem_relief_v2_\(key).meta.json"]
         }
+        var removed = 0
         for name in names {
             let url = directory.appendingPathComponent(name, isDirectory: false)
-            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-            try? FileManager.default.removeItem(at: url)
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true,
+                  values.isSymbolicLink != true else { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil {
+                removed += 1
+            }
         }
+        return removed
+    }
+
+    static func bboxAreaDegreesSq(_ bbox: RegionPackCatalogBBox) -> Double {
+        max(0.0, bbox.maxLon - bbox.minLon) * max(0.0, bbox.maxLat - bbox.minLat)
+    }
+
+    static func bboxesIntersect(_ a: RegionPackCatalogBBox, _ b: RegionPackCatalogBBox) -> Bool {
+        a.minLon < b.maxLon && a.maxLon > b.minLon
+            && a.minLat < b.maxLat && a.maxLat > b.minLat
+    }
+
+    static func bboxContains(outer: RegionPackCatalogBBox, inner: RegionPackCatalogBBox) -> Bool {
+        inner.minLon >= outer.minLon && inner.maxLon <= outer.maxLon
+            && inner.minLat >= outer.minLat && inner.maxLat <= outer.maxLat
+    }
+
+    private static func squaredDistanceToBBox(lat: Double, lon: Double, bbox: RegionPackCatalogBBox) -> Double {
+        let clampedLat = min(max(lat, bbox.minLat), bbox.maxLat)
+        let clampedLon = min(max(lon, bbox.minLon), bbox.maxLon)
+        let dLat = lat - clampedLat
+        let dLon = lon - clampedLon
+        return dLat * dLat + dLon * dLon
+    }
+
+    public static func selectViewportDemPacks(
+        mountedPacks: [DemViewportPackCandidate],
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        maxSlots: Int = maxActiveDemSlots
+    ) -> [DemViewportPackCandidate] {
+        guard zoom.isFinite, zoom >= hillshadeMinZoom, !mountedPacks.isEmpty, maxSlots > 0 else {
+            return []
+        }
+        guard minLat.isFinite, maxLat.isFinite, minLon.isFinite, maxLon.isFinite else {
+            return []
+        }
+        let vpMinLat = min(minLat, maxLat)
+        let vpMaxLat = max(minLat, maxLat)
+        let vpMinLon = min(minLon, maxLon)
+        let vpMaxLon = max(minLon, maxLon)
+        let viewportBox = RegionPackCatalogBBox(
+            minLon: vpMinLon,
+            minLat: vpMinLat,
+            maxLon: vpMaxLon > vpMinLon ? vpMaxLon : vpMinLon + 1e-4,
+            maxLat: vpMaxLat > vpMinLat ? vpMaxLat : vpMinLat + 1e-4
+        )
+        let intersecting = mountedPacks.filter { pack in
+            bboxesIntersect(pack.bbox, viewportBox)
+        }
+        guard !intersecting.isEmpty else { return [] }
+
+        // Suppress child city pack when its enclosing oblast pack is also installed & visible to prevent double hillshade stacking.
+        let filtered = intersecting.filter { candidate in
+            let candidateArea = bboxAreaDegreesSq(candidate.bbox)
+            return !intersecting.contains { parent in
+                parent.packId != candidate.packId
+                    && bboxAreaDegreesSq(parent.bbox) > candidateArea
+                    && bboxContains(outer: parent.bbox, inner: candidate.bbox)
+            }
+        }
+        let nonNested = filtered.isEmpty ? intersecting : filtered
+
+        let centerLat = (vpMinLat + vpMaxLat) * 0.5
+        let centerLon = (vpMinLon + vpMaxLon) * 0.5
+        let sorted = nonNested.sorted { lhs, rhs in
+            let lhsDistSq = squaredDistanceToBBox(lat: centerLat, lon: centerLon, bbox: lhs.bbox)
+            let rhsDistSq = squaredDistanceToBBox(lat: centerLat, lon: centerLon, bbox: rhs.bbox)
+            if lhsDistSq != rhsDistSq {
+                return lhsDistSq < rhsDistSq
+            }
+            let lhsArea = bboxAreaDegreesSq(lhs.bbox)
+            let rhsArea = bboxAreaDegreesSq(rhs.bbox)
+            if lhsArea != rhsArea {
+                return lhsArea < rhsArea
+            }
+            return lhs.packId < rhs.packId
+        }
+        return Array(sorted.prefix(maxSlots))
+    }
+
+    public static func mergeDemContourFeatureCollections(_ geoJsons: [String]) -> String {
+        let merged = mergeDemContourFeatureCollectionsData(geoJsons.map { Data($0.utf8) })
+        return String(data: merged, encoding: .utf8) ?? emptyFeatureCollectionGeoJson
+    }
+
+    public static func mergeDemContourFeatureCollectionsData(_ geoJsons: [Data]) -> Data {
+        var mergedFeatures: [[String: Any]] = []
+        for raw in geoJsons where !raw.isEmpty {
+            guard let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                  (json["type"] as? String) == "FeatureCollection",
+                  let features = json["features"] as? [Any],
+                  !features.isEmpty else {
+                continue
+            }
+            for case let feature as [String: Any] in features {
+                mergedFeatures.append(feature)
+            }
+        }
+        guard !mergedFeatures.isEmpty else {
+            return Data(emptyFeatureCollectionGeoJson.utf8)
+        }
+        let collection: [String: Any] = [
+            "type": "FeatureCollection",
+            "features": mergedFeatures,
+        ]
+        guard let encoded = try? JSONSerialization.data(withJSONObject: collection, options: [.sortedKeys]) else {
+            return Data(emptyFeatureCollectionGeoJson.utf8)
+        }
+        return encoded
     }
 
     private static func decodePNG(_ url: URL) -> CGImage? {
@@ -988,6 +1125,7 @@ public enum Cartography35DemReliefCache {
         deferPersistence: Bool = false
     ) -> Cartography35DemReliefDescriptor? {
         guard theme.mode != .sunlightHud else { return nil }
+        purgeLegacyV2Cache(in: packDirectory)
         let packId = packDirectory.lastPathComponent
         let presetKey = Cartography35PatternAtlas.themeCacheKey(for: theme)
         guard let indexRevision = DemIndexRevision(packDirectory) else { return nil }
@@ -1159,7 +1297,7 @@ public enum Cartography35DemReliefCache {
                 values.isExcludedFromBackup = true
                 try? url.setResourceValues(values)
             }
-            purgeLegacyCache(in: directory)
+            purgeLegacyV2Cache(in: directory)
         } catch {
             // A read-only region can still display the in-memory relief.
         }

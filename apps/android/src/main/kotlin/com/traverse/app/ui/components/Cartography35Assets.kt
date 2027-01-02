@@ -249,6 +249,27 @@ internal object Cartography35Assets {
             .take(maxSlots)
     }
 
+    internal fun buildActiveDemPackRevisionKey(
+        activeDemPacks: List<MountedWorldPack>,
+        fallbackPackDir: File? = null,
+    ): String {
+        if (activeDemPacks.isNotEmpty()) {
+            return activeDemPacks.joinToString("|") { pack ->
+                formatDemPackRevisionToken(pack.packId, pack.canonicalPackDir)
+            }
+        }
+        val fallback = fallbackPackDir ?: return ""
+        return formatDemPackRevisionToken(fallback.name, fallback)
+    }
+
+    private fun formatDemPackRevisionToken(packId: String, packDir: File): String {
+        val hexIndex = File(packDir, RegionPackDemProvider.HEX_INDEX_FILENAME)
+        val exists = hexIndex.isFile
+        val length = if (exists) hexIndex.length() else -1L
+        val lastModified = if (exists) hexIndex.lastModified() else -1L
+        return "$packId:$exists:$length:$lastModified"
+    }
+
     internal fun mergeDemContourFeatureCollections(geoJsons: List<String>): String {
         val nonEmptyBodies = ArrayList<String>(geoJsons.size)
         for (raw in geoJsons) {
