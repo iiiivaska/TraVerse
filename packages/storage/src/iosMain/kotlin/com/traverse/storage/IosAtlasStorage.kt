@@ -143,6 +143,12 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     }
 
     @Throws(Exception::class)
+    fun insertCheckedWalMainRide(json: String): Boolean {
+        val ride = StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json)
+        return repository.insertCheckedWalMainRideBlocking(ride)
+    }
+
+    @Throws(Exception::class)
     fun refreshConfirmedRideProgress(riderId: String) {
         val rider = UuidV7.parse(riderId)
         if (progressRider != rider) {

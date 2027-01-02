@@ -1213,7 +1213,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         try persistence.hasPersistedRideSync(rideId: rideId)
     }
 
-    private enum RecoveryError: Error { case recordedBikeUnavailable }
+    private enum RecoveryError: Error { case recordedBikeUnavailable, checkedCommitUnconfirmed }
 
     public func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
         try Task.checkCancellation()
@@ -1233,6 +1233,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         title: String?,
         questId: String? = nil,
         bikeId: String? = nil
+    ) throws -> AtlasMainRideRecord {
+        try persistRecoveredRideSync(ride, title: title, questId: questId, bikeId: bikeId) {
+            try persistence.saveMainRideSync(record: $0)
+        }
+    }
+
+    private func persistRecoveredRideSync(
+        _ ride: RecoveredWalRide, title: String?, questId: String?, bikeId: String?,
+        save: (AtlasMainRideRecord) throws -> Void
     ) throws -> AtlasMainRideRecord {
         let res7Parents = try Set(ride.unlockedCells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
         let effectiveClassification: NativeTrackClassification?
@@ -1266,7 +1275,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             dropDiscardedFixes: true
         )
         // INVARIANT: ADR-003 §2.1–2.3 — commit Ride/Track/Hex to main.sqlite before removing WAL; never clobber Quest planned Route with completed Track.
-        try persistence.saveMainRideSync(record: record)
+        try save(record)
         persistence.requestConfirmedRideProgressRefresh(riderId: riderID)
         let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
         let (storeRef, writeBackPort) = lock.withLock { () -> (TraVerseUiStore?, (any TraVerseHealthKitWriteBackPort)?) in
@@ -1828,9 +1837,19 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
         // INVARIANT: ADR-003 §2.3 — keep WAL intact during recovery; delete WAL only after main.sqlite commit succeeds.
         let recovered: RecoveredWalRide?
+        var durable: LiveWalRideRecorder.DurableFinish?
+        var discardedDurableEmpty = false
         do {
             if let locationAdapter, let finalizingSession {
-                recovered = try locationAdapter.recoverFinalizingWal(finalizingSession)
+                switch try locationAdapter.recoverFinalizingWal(finalizingSession) {
+                case .ordinary(let ordinary): recovered = ordinary
+                case .durableEmpty:
+                    discardedDurableEmpty = true
+                    recovered = nil
+                case .durable(let finish):
+                    durable = finish
+                    recovered = finish.ride
+                }
             } else {
                 recovered = try walRecorder.finalizeActiveRide(confirmedDescent: false, removeWalAfterRecovery: false)
             }
@@ -1849,14 +1868,31 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
 
         guard let recovered else {
-            completeLocationSession(removeWalId: activeRideId, removeAfterStop: true)
+            completeLocationSession(removeWalId: discardedDurableEmpty ? nil : activeRideId, removeAfterStop: true)
             Task { @MainActor in storeRef?.notifyRideDiscardedEmpty(rideId: activeRideId) }
             return nil
         }
 
         let savedRide: AtlasMainRideRecord
         do {
-            savedRide = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId, bikeId: rideBikeId)
+            savedRide = try persistRecoveredRideSync(
+                recovered, title: rideTitle, questId: rideQuestId, bikeId: rideBikeId
+            ) { record in
+                guard let durable else {
+                    try persistence.saveMainRideSync(record: record)
+                    return
+                }
+                guard record.rideId == durable.claim.rideID, record.riderId == durable.claim.riderID,
+                      let writer = persistence as? any CheckedWalMainRideWriting
+                else { throw RecoveryError.checkedCommitUnconfirmed }
+                try durable.owner.submit(durable.claim)
+                guard try writer.insertCheckedWalMainRide(record)
+                else { throw RecoveryError.checkedCommitUnconfirmed }
+                // An acknowledged save remains successful if the filesystem cannot be retired.
+                if (try? durable.owner.retireAfterCommit(durable.claim)) != nil {
+                    try? durable.owner.removeRetired(durable.claim.operation)
+                }
+            }
         } catch {
             completeLocationSession()
             Task { @MainActor in
@@ -1871,7 +1907,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let sessionNewHexCount = lock.withLock {
             Set(recovered.unlockedCells).subtracting(rideBaselineCells).count
         }
-        completeLocationSession(removeWalId: recovered.rideId)
+        completeLocationSession(removeWalId: durable == nil ? recovered.rideId : nil)
         Task { @MainActor in
             storeRef?.notifyCompletedRideAvailable(
                 rideId: recovered.rideId,

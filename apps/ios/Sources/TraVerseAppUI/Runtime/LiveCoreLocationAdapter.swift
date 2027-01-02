@@ -237,9 +237,27 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
     private var activeRideId: String?
     private var activeWalHandle: UInt64 = 0
     private var checkedSnapshotsForVerification = false
+    private var durableOwner: CheckedWalOwner?
+    private var durableRiderID: String?
+    private var durableClaim: CheckedWalOwner.Claim?
+    private var durableBikeID: String?
+
     private struct CheckedWalInput {
         let generation: UUID
+        let handle: UInt64
         var frames: [NativeTrackPoint]?
+    }
+
+    struct DurableFinish: Sendable {
+        let ride: RecoveredWalRide
+        let claim: CheckedWalOwner.Claim
+        let owner: CheckedWalOwner
+    }
+
+    enum ClaimedFinish {
+        case ordinary(RecoveredWalRide?)
+        case durableEmpty
+        case durable(DurableFinish)
     }
 
     private var checkedWalInput: CheckedWalInput?
@@ -315,6 +333,18 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    // Intentionally not wired to the application composition root.
+    func enableDurableCheckedWalForTesting(riderID: String) throws {
+        try lock.withLock {
+            guard activeWalHandle == 0, TraVerseUuidV7Generator.isValid(riderID)
+            else { throw NativeCoreBridgeError.unavailable }
+            durableOwner = try CheckedWalOwner(legacyDirectory: walDirectoryURL)
+            durableRiderID = riderID
+        }
+    }
+    #endif
+
     func openSession(rideId: String, bikeId: String?, generation: UUID?) throws {
         try FileManager.default.createDirectory(at: walDirectoryURL, withIntermediateDirectories: true)
         // INVARIANT: ADR-003 §2.1 — CompleteUntilFirstUserAuthentication keeps 1Hz WAL writes working while iPhone is locked.
@@ -325,8 +355,12 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         let path = walFileURL(for: rideId).path
         try lock.withLock {
             if activeRideId == rideId && activeWalHandle != 0 {
+                if let claim = durableClaim {
+                    guard claim.operation == generation else { throw NativeCoreBridgeError.unavailable }
+                    return
+                }
                 if checkedSnapshotsForVerification, checkedWalInput?.generation != generation {
-                    checkedWalInput = generation.map { CheckedWalInput(generation: $0, frames: nil) }
+                    checkedWalInput = generation.map { CheckedWalInput(generation: $0, handle: activeWalHandle, frames: nil) }
                 }
                 return
             }
@@ -336,6 +370,18 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
                 activeRideId = nil
             }
             checkedWalInput = nil
+            durableClaim = nil
+            durableBikeID = nil
+            if let durableOwner, let durableRiderID, let generation {
+                let claim = CheckedWalOwner.Claim(operation: generation, rideID: rideId, riderID: durableRiderID)
+                let handle = try durableOwner.open(claim: claim, native: nativeCore)
+                activeWalHandle = handle
+                activeRideId = rideId
+                durableClaim = claim
+                durableBikeID = bikeId
+                checkedWalInput = CheckedWalInput(generation: generation, handle: handle, frames: [])
+                return
+            }
             let pathWasAbsent = checkedSnapshotsForVerification && !FileManager.default.fileExists(atPath: path)
             let handle = try nativeCore.openWal(path: path)
             do {
@@ -355,7 +401,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             activeWalHandle = handle
             activeRideId = rideId
             if checkedSnapshotsForVerification, let generation {
-                checkedWalInput = CheckedWalInput(generation: generation, frames: pathWasAbsent ? [] : nil)
+                checkedWalInput = CheckedWalInput(generation: generation, handle: handle, frames: pathWasAbsent ? [] : nil)
             }
         }
     }
@@ -387,6 +433,8 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             activeWalHandle = 0
             activeRideId = nil
             checkedWalInput = nil
+            durableClaim = nil
+            durableBikeID = nil
             return h
         }
         if handleToClose != 0 {
@@ -400,9 +448,75 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         case checked(NativeWalRecoveryResult)
     }
 
+    func finalizeClaimedRide(rideID: String, generation: UUID) throws -> ClaimedFinish {
+        let detached = try lock.withLock { () -> (CheckedWalOwner, CheckedWalOwner.Claim, UInt64, [NativeTrackPoint]?, String?)? in
+            guard let claim = durableClaim, let durableOwner else { return nil }
+            guard activeRideId == rideID, activeWalHandle != 0,
+                  claim.rideID == rideID, claim.operation == generation,
+                  let input = checkedWalInput, input.generation == generation, input.handle == activeWalHandle
+            else { throw NativeCoreBridgeError.unavailable }
+            let handle = activeWalHandle
+            let frames = input.frames
+            let bikeID = durableBikeID
+            activeWalHandle = 0
+            activeRideId = nil
+            durableClaim = nil
+            durableBikeID = nil
+            checkedWalInput = nil
+            return (durableOwner, claim, handle, frames, bikeID)
+        }
+        guard let (owner, claim, capturedHandle, frames, bikeID) = detached else {
+            return .ordinary(try finalizeActiveRide())
+        }
+        var handle = capturedHandle
+        defer {
+            if handle != 0 {
+                // INVARIANT: tv_rec_wal_close frees the handle even on TV_REC_ERR_IO; clear before calling.
+                let remaining = handle
+                handle = 0
+                try? nativeCore.closeWal(handle: remaining)
+            }
+        }
+        if let frames, frames.isEmpty {
+            let emptyHandle = handle
+            handle = 0
+            try nativeCore.closeWal(handle: emptyHandle)
+            try owner.retireEmpty(claim)
+            try? owner.removeRetired(claim.operation)
+            return .durableEmpty
+        }
+        let snapshot: NativeWalRecoveryResult
+        if let frames, !frames.isEmpty,
+           frames.count <= DlopenNativeCoreBridge.checkedWalSnapshotMaxFixes,
+           let bridge = nativeCore as? DlopenNativeCoreBridge {
+            try owner.startClosing(claim)
+            guard let recovered = try bridge.closeWalCheckedSnapshot(handle: &handle, expectedFixes: frames)
+            else { throw NativeCoreBridgeError.unavailable }
+            snapshot = recovered
+        } else {
+            // INVARIANT: tv_rec_wal_close_checked_snapshot_v1 caps expected_fix_count at 65536 and rejects wal->append_failed;
+            // recover unconsumed handles under CheckedWalOwner flock + dual hard-link verification without falling back after #369.
+            let rawHandle = handle
+            handle = 0
+            guard let recovered = try owner.closeAndRecoverUnchecked(
+                claim,
+                consumingHandle: rawHandle,
+                native: nativeCore,
+                gapBreakMs: Self.defaultGapBreakMs
+            ) else {
+                try? owner.removeRetired(claim.operation)
+                return .durableEmpty
+            }
+            snapshot = recovered
+        }
+        guard let ride = try materializeRide(rideId: rideID, recovery: snapshot, confirmedDescent: false, selection: { bikeID })
+        else { throw NativeCoreBridgeError.unavailable }
+        return .durable(DurableFinish(ride: ride, claim: claim, owner: owner))
+    }
+
     func closeCheckedLiveWalForVerification(rideId: String, generation: UUID) throws -> CheckedWalFinalization {
         let scoped: CheckedWalFinalization = try lock.withLock {
-            guard activeRideId == rideId, activeWalHandle != 0,
+            guard durableClaim == nil, activeRideId == rideId, activeWalHandle != 0,
                   let input = checkedWalInput, input.generation == generation else { return .stale }
             checkedWalInput = nil
             var handle = activeWalHandle
@@ -453,6 +567,17 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         let url = walFileURL(for: rideId)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let recovery = try nativeCore.recoverWal(path: url.path, gapBreakMs: gapBreakMs)
+        return try materializeRide(rideId: rideId, recovery: recovery, confirmedDescent: confirmedDescent) {
+            try recordedBikeId(for: rideId)
+        }
+    }
+
+    private func materializeRide(
+        rideId: String,
+        recovery: NativeWalRecoveryResult,
+        confirmedDescent: Bool,
+        selection: () throws -> String?
+    ) throws -> RecoveredWalRide? {
         guard let first = recovery.fixes.first, let last = recovery.fixes.last else {
             return nil
         }
@@ -474,7 +599,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             : classification.integrityFlag
         return RecoveredWalRide(
             rideId: rideId,
-            bikeId: try recordedBikeId(for: rideId),
+            bikeId: try selection(),
             fixes: recovery.fixes,
             unlockedCells: unlocked,
             startH3Res8: startRes8,
@@ -504,6 +629,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         confirmedDescent: Bool = false,
         removeWalAfterRecovery: Bool = false
     ) throws -> RecoveredWalRide? {
+        if lock.withLock({ durableClaim != nil }) { throw NativeCoreBridgeError.unavailable }
         guard let rideId = currentRideId else { return nil }
         closeActiveSession()
         let recovered = try recoverRide(rideId: rideId, confirmedDescent: confirmedDescent)
@@ -517,6 +643,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         into sink: any RecoveredWalRidePersisting,
         removeWalAfterPersist: Bool = true
     ) async throws -> [RecoveredWalRide] {
+        if let owner = lock.withLock({ durableOwner }) { try? owner.reconcileRetired() }
         let pendingIds = discoverPendingWalRideIDs()
         var recoveredRides = [RecoveredWalRide]()
         for rideId in pendingIds {
@@ -1027,13 +1154,13 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
 
     enum WalFinalizationError: Error { case superseded }
 
-    func recoverFinalizingWal(_ session: RecordingSession) throws -> RecoveredWalRide? {
+    func recoverFinalizingWal(_ session: RecordingSession) throws -> LiveWalRideRecorder.ClaimedFinish {
         guard DispatchQueue.getSpecific(key: walQueueKey) == nil else { throw WalFinalizationError.superseded }
         return try walQueue.sync {
             guard lock.withLock({ _recordingSession == session && _finalizingSession == session }),
                   let walRecorder, walRecorder.currentRideId == session.rideId
             else { throw WalFinalizationError.superseded }
-            return try walRecorder.finalizeActiveRide()
+            return try walRecorder.finalizeClaimedRide(rideID: session.rideId, generation: session.generation)
         }
     }
 
