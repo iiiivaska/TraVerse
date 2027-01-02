@@ -1628,7 +1628,9 @@ private struct RideDetailTrackMapHero: View {
             if let provider {
                 RideDetailLiveMapLibreView(
                     basemap: provider.basemap,
+                    basemapSourceURLString: provider.effectiveBasemapSourceURLString,
                     packBBox: provider.packBBox,
+                    regionalMaskBBoxes: provider.effectiveRegionalMaskBBoxes,
                     overviewBasemap: provider.overviewBasemap,
                     displaySegments: displaySegments,
                     scrubCoordinate: scrubCoordinate
@@ -1686,7 +1688,9 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
     @Environment(\.tvTheme) var theme
 
     let basemap: URL?
+    let basemapSourceURLString: String?
     let packBBox: RegionPackCatalogBBox?
+    let regionalMaskBBoxes: [RegionPackCatalogBBox]
     let overviewBasemap: URL?
     let displaySegments: [PersistedTrackSegment]
     let scrubCoordinate: RedactedGeoPoint?
@@ -1696,9 +1700,12 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> RideDetailLayoutAwareMapView {
+        IosWorldTileMapLibreBootstrap.install()
         let styleJson = (try? OfflineAtlasStyle.json(
             basemap: basemap,
+            basemapSourceURLString: basemapSourceURLString,
             packBBox: packBBox,
+            packBBoxes: regionalMaskBBoxes,
             overviewBasemap: overviewBasemap,
             theme: theme,
             relief: false
@@ -1723,7 +1730,9 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
         let styleChanged = previous.theme.mode != theme.mode
             || previous.theme.preset != theme.preset
             || previous.basemap != basemap
+            || previous.basemapSourceURLString != basemapSourceURLString
             || previous.packBBox != packBBox
+            || previous.regionalMaskBBoxes != regionalMaskBBoxes
             || previous.overviewBasemap != overviewBasemap
         let segmentsChanged = previous.displaySegments != displaySegments
         let scrubChanged = previous.scrubCoordinate != scrubCoordinate
@@ -1733,7 +1742,9 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             context.coordinator.needsCameraFit = true
             let styleJson = (try? OfflineAtlasStyle.json(
                 basemap: basemap,
+                basemapSourceURLString: basemapSourceURLString,
                 packBBox: packBBox,
+                packBBoxes: regionalMaskBBoxes,
                 overviewBasemap: overviewBasemap,
                 theme: theme,
                 relief: false

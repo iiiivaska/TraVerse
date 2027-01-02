@@ -1241,6 +1241,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public private(set) var basemap: URL?
     public private(set) var packBBox: RegionPackCatalogBBox?
     public let overviewBasemap: URL?
+    public private(set) var worldTileRouterCoordinator: IosWorldTileRouterCoordinator?
+    public var enableWorldTileRouter: Bool = true
+    @Published public private(set) var worldGeneration: UInt64 = 0
+    @Published public private(set) var mountedPackBBoxes: [RegionPackCatalogBBox] = []
     public var debugInitialZoomLevel: Double?
     public private(set) var route: [RedactedGeoPoint]
     fileprivate var plannerPreview: [RedactedGeoPoint]?
@@ -1286,9 +1290,70 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         onAtlasViewport?(nil)
     }
 
+    public var isWorldTileRouterActive: Bool {
+        enableWorldTileRouter
+            && worldTileRouterCoordinator?.isHealthy == true
+            && worldGeneration > 0
+            && !mountedPackBBoxes.isEmpty
+    }
+
+    public var effectiveBasemapSourceURLString: String? {
+        if isWorldTileRouterActive {
+            return TraVerseWorldTileURLProtocol.tileJsonURL(generation: worldGeneration).absoluteString
+        }
+        return basemap.map { "pmtiles://" + $0.absoluteString }
+    }
+
+    public var expectedAtlasSourceURL: URL? {
+        effectiveBasemapSourceURLString.flatMap(URL.init(string:))
+    }
+
+    public var effectiveRegionalMaskBBoxes: [RegionPackCatalogBBox] {
+        if isWorldTileRouterActive {
+            return mountedPackBBoxes
+        }
+        return packBBox.map { [$0] } ?? []
+    }
+
+    public func attachWorldTileRouter(_ coordinator: IosWorldTileRouterCoordinator?) {
+        worldTileRouterCoordinator = coordinator
+        if let coordinator {
+            syncWorldTileRouterSnapshot(coordinator.snapshot)
+        } else if worldGeneration != 0 || !mountedPackBBoxes.isEmpty {
+            worldGeneration = 0
+            mountedPackBBoxes = []
+            renderedAtlasSource = nil
+            waitingAtlasTitle = nil
+            revision &+= 1
+        }
+    }
+
+    public func syncWorldTileRouterSnapshot(_ snapshot: WorldMountedPacksSnapshot) {
+        let nextBBoxes = snapshot.bboxes
+        let nextGen = snapshot.mountedPacks.isEmpty ? 0 : snapshot.generation
+        guard worldGeneration != nextGen || mountedPackBBoxes != nextBBoxes else { return }
+        worldGeneration = nextGen
+        mountedPackBBoxes = nextBBoxes
+        renderedAtlasSource = nil
+        waitingAtlasTitle = nil
+        revision &+= 1
+    }
+
+    @discardableResult
+    public func refreshWorldTileRouter(
+        force: Bool = false,
+        catalogEntries: [RegionPackCatalogEntry]? = nil
+    ) -> WorldMountedPacksSnapshot? {
+        guard let coordinator = worldTileRouterCoordinator else { return nil }
+        let snapshot = coordinator.refreshFromDisk(force: force, catalogEntries: catalogEntries)
+        syncWorldTileRouterSnapshot(snapshot)
+        return snapshot
+    }
+
     func submitAtlasViewport(_ sample: AtlasViewport, on map: any AtlasTitleRenderSource) {
         guard sample.isCurrent(), atlasPitchMap === map, map.isAtlasMapVisible else { return }
-        if let basemap, renderedAtlasSource != basemap || map.atlasBasemapURL?.absoluteString != "pmtiles://" + basemap.absoluteString {
+        if let expected = expectedAtlasSourceURL,
+           renderedAtlasSource != expected || map.atlasBasemapURL != expected {
             needsAtlasViewportFrame = true
             return
         }
@@ -1304,9 +1369,9 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public func presentAtlasTitle(_ title: String, show: @escaping @MainActor (String) -> Void) {
         waitingAtlasTitle = nil
         if let map = atlasPitchMap as? any AtlasTitleRenderSource, map.isAtlasMapVisible,
-           let basemap, renderedAtlasSource != basemap {
+           let expected = expectedAtlasSourceURL, renderedAtlasSource != expected {
             show("Офлайн-карта")
-            waitingAtlasTitle = (basemap, { show(title) })
+            waitingAtlasTitle = (expected, { show(title) })
             return
         }
         show(title)
@@ -1314,13 +1379,14 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     @discardableResult
     func confirmAtlasSource(on map: any AtlasTitleRenderSource) -> Task<Void, Never>? {
-        guard atlasPitchMap === map, map.isAtlasMapVisible, let basemap, renderedAtlasSource != basemap,
-              map.atlasBasemapURL?.absoluteString == "pmtiles://" + basemap.absoluteString else { return nil }
-        renderedAtlasSource = basemap
-        guard waitingAtlasTitle?.source == basemap else { return nil }
+        guard atlasPitchMap === map, map.isAtlasMapVisible,
+              let expected = expectedAtlasSourceURL, renderedAtlasSource != expected,
+              map.atlasBasemapURL == expected else { return nil }
+        renderedAtlasSource = expected
+        guard waitingAtlasTitle?.source == expected else { return nil }
         return Task { @MainActor [weak self, weak map] in
             guard let self, let map, self.atlasPitchMap === map,
-                  let waiting = self.waitingAtlasTitle, self.basemap == waiting.source,
+                  let waiting = self.waitingAtlasTitle, self.expectedAtlasSourceURL == waiting.source,
                   self.renderedAtlasSource == waiting.source else { return }
             self.waitingAtlasTitle = nil
             waiting.show()
@@ -1533,7 +1599,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         latestUserLocation = point
     }
 
-    public var hasInstalledPack: Bool { basemap != nil }
+    public var hasInstalledPack: Bool { basemap != nil || isWorldTileRouterActive }
 
     public init(
         installedPack: URL,
@@ -1696,12 +1762,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         let validated = try Self.renderSource(installedPack, root: regionPacksRoot)
         plannerPreview = nil
         plannerCenter = nil
-        if basemap != validated {
+        let previousExpected = expectedAtlasSourceURL
+        self.basemap = validated
+        self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
+        if expectedAtlasSourceURL != previousExpected {
             renderedAtlasSource = nil
             waitingAtlasTitle = nil
         }
-        self.basemap = validated
-        self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
         self.demReliefBuildTask?.cancel()
         self.demReliefBuildTask = nil
         self.lastRequestedDemKey = nil
@@ -1714,7 +1781,11 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public func unmountInstalledPack() {
         waitingAtlasTitle = nil
         renderedAtlasSource = nil
-        guard basemap != nil || packBBox != nil else { return }
+        let hadWorldRouter = worldTileRouterCoordinator != nil
+        if let coordinator = worldTileRouterCoordinator {
+            syncWorldTileRouterSnapshot(coordinator.refreshFromDisk())
+        }
+        guard basemap != nil || packBBox != nil || hadWorldRouter else { return }
         plannerPreview = nil
         plannerCenter = nil
         self.basemap = nil
@@ -1860,7 +1931,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         cameraTrackingRevision &+= 1
     }
 
-    public static func installedPackDirectories(in regionPacksRoot: URL) -> [URL] {
+    public nonisolated static func installedPackDirectories(in regionPacksRoot: URL) -> [URL] {
         let fm = FileManager.default
         let root = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
         guard let children = try? fm.contentsOfDirectory(
@@ -1992,7 +2063,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         return source
     }
 
-    private static func validatedBasemapURL(installedPack: URL, regionPacksRoot: URL) throws -> URL {
+    private nonisolated static func validatedBasemapURL(installedPack: URL, regionPacksRoot: URL) throws -> URL {
         let basemap = installedPack.appendingPathComponent("basemap.pmtiles").resolvingSymlinksInPath().standardizedFileURL
         guard basemap.isFileURL, basemap.deletingLastPathComponent().deletingLastPathComponent().path == regionPacksRoot.path,
               try basemap.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -2748,9 +2819,12 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         zoom: Double = 13.0,
         privacyZoneMasked: Bool = true
     ) async -> UIImage? {
+        IosWorldTileMapLibreBootstrap.install()
         guard let styleJson = try? OfflineAtlasStyle.json(
             basemap: basemap,
+            basemapSourceURLString: effectiveBasemapSourceURLString,
             packBBox: packBBox,
+            packBBoxes: effectiveRegionalMaskBBoxes,
             overviewBasemap: overviewBasemap,
             theme: theme,
             relief: false
@@ -3559,7 +3633,9 @@ private struct LiveAtlasMapHost: View {
             AtlasMapView(
                 provider: provider,
                 basemap: provider.basemap,
+                basemapSourceURLString: provider.effectiveBasemapSourceURLString,
                 packBBox: provider.packBBox,
+                regionalMaskBBoxes: provider.effectiveRegionalMaskBBoxes,
                 overviewBasemap: provider.overviewBasemap,
                 activeDemRelief: provider.activeDemRelief,
                 demReliefRevision: provider.demReliefRevision,
@@ -3608,7 +3684,9 @@ private struct AtlasMapView: UIViewRepresentable {
     @Environment(\.tvTheme) var theme
     let provider: LiveMapLibreViewportProvider
     let basemap: URL?
+    let basemapSourceURLString: String?
     let packBBox: RegionPackCatalogBBox?
+    let regionalMaskBBoxes: [RegionPackCatalogBBox]
     let overviewBasemap: URL?
     let activeDemRelief: Cartography35DemReliefDescriptor?
     let demReliefRevision: UInt64
@@ -3649,6 +3727,7 @@ private struct AtlasMapView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> MLNMapView {
+        IosWorldTileMapLibreBootstrap.install()
         MLNLoggingConfiguration.shared.loggingLevel = .error
         MLNLoggingConfiguration.shared.handler = { level, _, _, message in
             let severity: MapLibreLogSeverity
@@ -3735,7 +3814,7 @@ private struct AtlasMapView: UIViewRepresentable {
             if let debugZoom = provider.debugInitialZoomLevel {
                 return debugZoom
             }
-            if basemap == nil {
+            if basemapSourceURLString == nil {
                 return overviewBasemap != nil ? 4.5 : 12.0
             }
             if settings.style == .privacyZoneEditor {
@@ -3797,7 +3876,11 @@ private struct AtlasMapView: UIViewRepresentable {
         } else if provider.currentAtlasMap == nil, settings.style == .atlasCorridor, !isPreview, !settings.isRouteBuilderActive {
             provider.currentAtlasMap = map
         }
-        let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
+        let basemapChanged = previous.basemap != basemap
+            || previous.basemapSourceURLString != basemapSourceURLString
+            || previous.packBBox != packBBox
+            || previous.regionalMaskBBoxes != regionalMaskBBoxes
+            || previous.overviewBasemap != overviewBasemap
         let layersChanged = MapOverlaySyncPlan.layersVisibilityChanged(previous: previous.settings, current: settings)
         let contoursChanged = MapOverlaySyncPlan.contoursVisibilityChanged(previous: previous.settings, current: settings)
         // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; DEM relief and contours toggle dynamically with 240 ms crossfade without style reload or camera pitch override.
@@ -3888,7 +3971,7 @@ private struct AtlasMapView: UIViewRepresentable {
                 return false
                 #endif
             }()
-            if basemapChanged, basemap != nil, settings.style != .privacyZoneEditor, !delegate.hasAutoCenteredOnUserLocation, !hasDebugCameraOverride {
+            if basemapChanged, basemapSourceURLString != nil, settings.style != .privacyZoneEditor, !delegate.hasAutoCenteredOnUserLocation, !hasDebugCameraOverride {
                 let target = LiveMapLibreViewportProvider.resolveRecenterTarget(
                     mapUserLocation: Self.validCoordinate(from: map.userLocation?.location),
                     latestUserLocation: latestUserLocation,
@@ -4176,7 +4259,9 @@ private struct AtlasMapView: UIViewRepresentable {
             let is3D = view.settings.cameraPitchDeg >= 20.0 || view.provider.liveCameraPitchDeg >= 20.0
             return (try? OfflineAtlasStyle.json(
                 basemap: view.basemap,
+                basemapSourceURLString: view.basemapSourceURLString,
                 packBBox: view.packBBox,
+                packBBoxes: view.regionalMaskBBoxes,
                 overviewBasemap: view.overviewBasemap,
                 theme: view.theme,
                 relief: view.settings.isReliefMode,

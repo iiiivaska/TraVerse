@@ -222,17 +222,23 @@ public struct GazetteerEntry: Equatable, Sendable, Identifiable, CustomStringCon
     public let coordinate: RedactedGeoPoint
     public let nameRu: String
     public let nameAlt: String?
+    public let regionLabel: String?
+    public let packId: String?
 
     public init(
         kind: GazetteerKind,
         coordinate: RedactedGeoPoint,
         nameRu: String,
-        nameAlt: String? = nil
+        nameAlt: String? = nil,
+        regionLabel: String? = nil,
+        packId: String? = nil
     ) {
         self.kind = kind
         self.coordinate = coordinate
         self.nameRu = nameRu
         self.nameAlt = nameAlt
+        self.regionLabel = regionLabel
+        self.packId = packId
         self.id = "\(kind.rawValue)-\(Int((coordinate.latDeg * 1_000_000).rounded()))-\(Int((coordinate.lonDeg * 1_000_000).rounded()))-\(nameRu)"
     }
 
@@ -247,6 +253,9 @@ public struct GazetteerSearchResult: Equatable, Sendable, Identifiable, CustomSt
     public let score: Double
     public let distanceFromCameraMeters: Double?
     public let isExplored: Bool?
+
+    public var packId: String? { entry.packId }
+    public var regionLabel: String? { entry.regionLabel }
 
     public init(
         entry: GazetteerEntry,
@@ -280,7 +289,11 @@ public enum OfflineGazetteerParser {
     public static let formatVersion: UInt16 = 1
     public static let maxEntries: Int = 250_000
 
-    public static func parse(_ data: Data) throws -> [GazetteerEntry] {
+    public static func parse(
+        _ data: Data,
+        packId: String? = nil,
+        regionLabel: String? = nil
+    ) throws -> [GazetteerEntry] {
         guard data.count >= headerSizeBytes else { throw GazetteerParseError.truncatedHeader }
         return try data.withUnsafeBytes { raw -> [GazetteerEntry] in
             let bytes = raw.bindMemory(to: UInt8.self)
@@ -341,7 +354,9 @@ public enum OfflineGazetteerParser {
                         kind: kind,
                         coordinate: RedactedGeoPoint(latDeg: latDeg, lonDeg: lonDeg),
                         nameRu: nameRu,
-                        nameAlt: nameAlt
+                        nameAlt: nameAlt,
+                        regionLabel: regionLabel,
+                        packId: packId
                     )
                 )
             }
@@ -583,6 +598,183 @@ public final class OfflineGazetteerSearchEngine: @unchecked Sendable {
         case 4: return 15.0
         default: return 0.0
         }
+    }
+}
+
+public struct PackGazetteerSource: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let packId: String
+    public let regionLabel: String
+    public let bbox: RegionPackCatalogBBox
+    public let entries: [GazetteerEntry]
+
+    public init(
+        packId: String,
+        regionLabel: String,
+        bbox: RegionPackCatalogBBox,
+        entries: [GazetteerEntry]
+    ) {
+        self.packId = packId
+        self.regionLabel = regionLabel
+        self.bbox = bbox
+        self.entries = entries
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never leak pack labels, bounding boxes, or street/place entries in logs.
+    public var description: String { "PackGazetteerSource(<redacted>)" }
+    public var debugDescription: String { "PackGazetteerSource(<redacted>)" }
+}
+
+public enum IosMultiPackGazetteer {
+    public static let maxLocalPacks: Int = 4
+
+    public static func isGlobalTierKind(_ kind: GazetteerKind) -> Bool {
+        kind == .placeCity || kind == .placeDistrict
+    }
+
+    public static func dedupKey(for entry: GazetteerEntry) -> String {
+        let normName = OfflineGazetteerSearchEngine.normalize(entry.nameRu)
+        let latBucket = Int((entry.coordinate.latDeg * 10_000.0).rounded())
+        let lonBucket = Int((entry.coordinate.lonDeg * 10_000.0).rounded())
+        return "\(entry.kind.rawValue)|\(normName)|\(latBucket)|\(lonBucket)"
+    }
+
+    public static func distanceToBBoxMeters(point: RedactedGeoPoint, bbox: RegionPackCatalogBBox) -> Double {
+        if RegionPackCatalogSelector.contains(point: point, bbox: bbox) {
+            return 0.0
+        }
+        let clampedLat = min(max(point.latDeg, bbox.minLat), bbox.maxLat)
+        let clampedLon = min(max(point.lonDeg, bbox.minLon), bbox.maxLon)
+        return LiveLocationFixFilter.haversineMeters(
+            lat1: point.latDeg, lon1: point.lonDeg,
+            lat2: clampedLat, lon2: clampedLon
+        )
+    }
+
+    public static func orderPacks(
+        _ packs: [PackGazetteerSource],
+        relativeTo cameraCenter: RedactedGeoPoint?
+    ) -> [PackGazetteerSource] {
+        guard let cam = cameraCenter else {
+            return packs.sorted { lhs, rhs in
+                let lhsArea = RegionPackCatalogSelector.bboxArea(of: lhs.bbox)
+                let rhsArea = RegionPackCatalogSelector.bboxArea(of: rhs.bbox)
+                if lhsArea != rhsArea { return lhsArea < rhsArea }
+                return lhs.packId < rhs.packId
+            }
+        }
+        return packs.sorted { lhs, rhs in
+            let lhsDist = distanceToBBoxMeters(point: cam, bbox: lhs.bbox)
+            let rhsDist = distanceToBBoxMeters(point: cam, bbox: rhs.bbox)
+            if lhsDist != rhsDist { return lhsDist < rhsDist }
+
+            let lhsArea = RegionPackCatalogSelector.bboxArea(of: lhs.bbox)
+            let rhsArea = RegionPackCatalogSelector.bboxArea(of: rhs.bbox)
+            if lhsArea != rhsArea { return lhsArea < rhsArea }
+
+            let lhsCenterDist = LiveLocationFixFilter.haversineMeters(
+                lat1: cam.latDeg, lon1: cam.lonDeg,
+                lat2: (lhs.bbox.minLat + lhs.bbox.maxLat) * 0.5,
+                lon2: (lhs.bbox.minLon + lhs.bbox.maxLon) * 0.5
+            )
+            let rhsCenterDist = LiveLocationFixFilter.haversineMeters(
+                lat1: cam.latDeg, lon1: cam.lonDeg,
+                lat2: (rhs.bbox.minLat + rhs.bbox.maxLat) * 0.5,
+                lon2: (rhs.bbox.minLon + rhs.bbox.maxLon) * 0.5
+            )
+            if lhsCenterDist != rhsCenterDist { return lhsCenterDist < rhsCenterDist }
+
+            return lhs.packId < rhs.packId
+        }
+    }
+
+    public static func selectNearestPackIds(
+        _ packs: [PackGazetteerSource],
+        cameraCenter: RedactedGeoPoint?,
+        maxLocalPacks: Int = maxLocalPacks
+    ) -> [String] {
+        guard !packs.isEmpty, maxLocalPacks > 0 else { return [] }
+        return orderPacks(packs, relativeTo: cameraCenter)
+            .prefix(maxLocalPacks)
+            .map(\.packId)
+    }
+
+    public static func mergeEntries(
+        packs: [PackGazetteerSource],
+        cameraCenter: RedactedGeoPoint? = nil,
+        maxLocalPacks: Int = maxLocalPacks
+    ) -> [GazetteerEntry] {
+        guard !packs.isEmpty else { return [] }
+        let ordered = orderPacks(packs, relativeTo: cameraCenter)
+        let localPackIds = Set(ordered.prefix(max(0, maxLocalPacks)).map(\.packId))
+
+        var merged: [GazetteerEntry] = []
+        var seenKeys = Set<String>()
+
+        for source in ordered {
+            let includeLocalTier = localPackIds.contains(source.packId)
+            for rawEntry in source.entries {
+                let isGlobal = isGlobalTierKind(rawEntry.kind)
+                if !isGlobal && !includeLocalTier { continue }
+
+                let tagged: GazetteerEntry
+                if rawEntry.packId != nil && rawEntry.regionLabel != nil {
+                    tagged = rawEntry
+                } else {
+                    tagged = GazetteerEntry(
+                        kind: rawEntry.kind,
+                        coordinate: rawEntry.coordinate,
+                        nameRu: rawEntry.nameRu,
+                        nameAlt: rawEntry.nameAlt,
+                        regionLabel: rawEntry.regionLabel ?? source.regionLabel,
+                        packId: rawEntry.packId ?? source.packId
+                    )
+                }
+
+                if seenKeys.insert(dedupKey(for: tagged)).inserted {
+                    merged.append(tagged)
+                }
+            }
+        }
+        return merged
+    }
+
+    public static func macroPlaceEntries(packs: [PackGazetteerSource]) -> [GazetteerEntry] {
+        mergeEntries(packs: packs, cameraCenter: nil, maxLocalPacks: 0)
+    }
+
+    public static func buildEngine(
+        packs: [PackGazetteerSource],
+        cameraCenter: RedactedGeoPoint? = nil,
+        maxLocalPacks: Int = maxLocalPacks
+    ) -> OfflineGazetteerSearchEngine {
+        OfflineGazetteerSearchEngine(
+            entries: mergeEntries(
+                packs: packs,
+                cameraCenter: cameraCenter,
+                maxLocalPacks: maxLocalPacks
+            )
+        )
+    }
+
+    public static func search(
+        query: String,
+        packs: [PackGazetteerSource],
+        cameraCenter: RedactedGeoPoint? = nil,
+        limit: Int = OfflineGazetteerSearchEngine.defaultMaxResults,
+        maxLocalPacks: Int = maxLocalPacks,
+        exploredResolver: ((RedactedGeoPoint) -> Bool?)? = nil
+    ) -> [GazetteerSearchResult] {
+        guard !packs.isEmpty, !OfflineGazetteerSearchEngine.normalize(query).isEmpty else { return [] }
+        return buildEngine(
+            packs: packs,
+            cameraCenter: cameraCenter,
+            maxLocalPacks: maxLocalPacks
+        ).search(
+            query: query,
+            cameraCenter: cameraCenter,
+            limit: limit,
+            exploredResolver: exploredResolver
+        )
     }
 }
 

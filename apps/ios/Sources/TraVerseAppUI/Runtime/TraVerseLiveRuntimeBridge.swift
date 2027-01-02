@@ -77,7 +77,20 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private weak var pauseController: (any RideRecordingPauseControlling)?
     private weak var store: TraVerseUiStore?
 
+    private struct CachedIosPackGazetteer: Sendable {
+        let binURL: URL
+        let activeBasemapPath: String
+        let pmtilesSize: UInt64
+        let pmtilesMtimeSeconds: Int64
+        let pmtilesMtimeNanoseconds: Int64
+        let releaseGeneration: UUID?
+        let source: PackGazetteerSource
+        let singlePackEngine: OfflineGazetteerSearchEngine
+    }
+
     private var installedPackDirectory: URL?
+    private var regionPacksRoot: URL?
+    private var gazetteerCatalogEntriesById: [String: RegionPackCatalogEntry] = [:]
     // Unlocks change atlasRouteRevision without changing the graph selected for a ride.
     private var packSelectionGeneration: UInt64 = 0
     private var activeRideTitle: String?
@@ -118,8 +131,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var currentRoutingPreferences: TraVerseRoutingPreferences = .default
     private let autoPauseDetector = RideAutoPauseDetector(enabled: true)
     private let offRouteEngine = OffRouteAutoRerouteEngine()
-    private var cachedGazetteerIndexURL: URL?
-    private var cachedGazetteerEngine: OfflineGazetteerSearchEngine?
+    private var cachedPackGazetteers: [String: CachedIosPackGazetteer] = [:]
+    private var cachedMergedGazetteerEngine: (signature: String, engine: OfflineGazetteerSearchEngine)?
     private var _lastDescentOverrideError: String?
 
     public init(
@@ -132,7 +145,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         billingAdapter: LiveRevenueCatBillingAdapter? = nil,
         healthKitWriteBackPort: (any TraVerseHealthKitWriteBackPort)? = nil,
         pauseController: (any RideRecordingPauseControlling)? = nil,
-        installedPackDirectory: URL? = nil
+        installedPackDirectory: URL? = nil,
+        regionPacksRoot: URL? = nil
     ) {
         self.persistence = persistence
         self.riderID = riderID
@@ -144,6 +158,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         self.healthKitWriteBackPort = healthKitWriteBackPort
         self.pauseController = pauseController
         self.installedPackDirectory = installedPackDirectory
+        self.regionPacksRoot = regionPacksRoot?.resolvingSymlinksInPath().standardizedFileURL
     }
 
     public func attachHealthKitWriteBack(_ port: any TraVerseHealthKitWriteBackPort) {
@@ -197,8 +212,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 currentExtractedManeuvers = []
                 currentRouteAlongMeters = nil
                 offRouteEngine.reset()
-                cachedGazetteerIndexURL = nil
-                cachedGazetteerEngine = nil
+                cachedMergedGazetteerEngine = nil
             }
             installedPackDirectory = directory
             atlasRouteRevision &+= 1
@@ -222,16 +236,293 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         lock.withLock { autoPauseDetector.enabled }
     }
 
+    public func updateRegionPacksRoot(_ root: URL?) {
+        lock.withLock {
+            let normalized = root?.resolvingSymlinksInPath().standardizedFileURL
+            if regionPacksRoot != normalized {
+                regionPacksRoot = normalized
+                cachedPackGazetteers.removeAll()
+                cachedMergedGazetteerEngine = nil
+            }
+        }
+    }
+
+    public func updateCatalogEntriesForGazetteer(_ entries: [RegionPackCatalogEntry]) {
+        lock.withLock {
+            var map: [String: RegionPackCatalogEntry] = [:]
+            map.reserveCapacity(entries.count)
+            for entry in entries {
+                map[entry.packId] = entry
+            }
+            gazetteerCatalogEntriesById = map
+        }
+    }
+
+    public func cachedPackGazetteerIdsSnapshot() -> Set<String> {
+        lock.withLock { Set(cachedPackGazetteers.keys) }
+    }
+
+    @discardableResult
+    public func evictDeletedPackGazetteers(in rootOverride: URL? = nil) -> Set<String> {
+        guard let root = resolvedRegionPacksRoot(override: rootOverride) else {
+            return lock.withLock {
+                let removed = Set(cachedPackGazetteers.keys)
+                if !removed.isEmpty {
+                    cachedPackGazetteers.removeAll()
+                    cachedMergedGazetteerEngine = nil
+                }
+                return removed
+            }
+        }
+        let validIds = Set(
+            LiveMapLibreViewportProvider.installedPackDirectories(in: root).map(\.lastPathComponent)
+        )
+        return lock.withLock {
+            let staleIds = Set(cachedPackGazetteers.keys).subtracting(validIds)
+            if !staleIds.isEmpty {
+                for id in staleIds {
+                    cachedPackGazetteers.removeValue(forKey: id)
+                }
+                cachedMergedGazetteerEngine = nil
+            }
+            return staleIds
+        }
+    }
+
+    public func ensureMultiPackGazetteerSources(
+        in rootOverride: URL? = nil,
+        catalogEntries: [RegionPackCatalogEntry]? = nil
+    ) -> [PackGazetteerSource] {
+        guard let root = resolvedRegionPacksRoot(override: rootOverride) else { return [] }
+        let catalogById: [String: RegionPackCatalogEntry] = {
+            if let catalogEntries {
+                var map: [String: RegionPackCatalogEntry] = [:]
+                for entry in catalogEntries { map[entry.packId] = entry }
+                return map
+            }
+            return lock.withLock { gazetteerCatalogEntriesById }
+        }()
+
+        let validDirs = LiveMapLibreViewportProvider
+            .installedPackDirectories(in: root)
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let validIds = Set(validDirs.map(\.lastPathComponent))
+
+        // INVARIANT: ADR-0009 §3.1 — evict deleted packs immediately so stale results vanish from offline search.
+        lock.withLock {
+            let staleIds = cachedPackGazetteers.keys.filter { !validIds.contains($0) }
+            if !staleIds.isEmpty {
+                for staleId in staleIds {
+                    cachedPackGazetteers.removeValue(forKey: staleId)
+                }
+                cachedMergedGazetteerEngine = nil
+            }
+        }
+
+        var sources: [PackGazetteerSource] = []
+        sources.reserveCapacity(validDirs.count)
+        for dir in validDirs {
+            let packId = dir.lastPathComponent
+            if let cached = loadOrReusePackGazetteer(
+                packDirectory: dir,
+                regionPacksRoot: root,
+                catalogEntry: catalogById[packId]
+            ) {
+                sources.append(cached.source)
+            }
+        }
+        return sources
+    }
+
+    public func multiPackGazetteerMacroEntries(
+        in rootOverride: URL? = nil,
+        catalogEntries: [RegionPackCatalogEntry]? = nil
+    ) -> [GazetteerEntry] {
+        let sources = ensureMultiPackGazetteerSources(in: rootOverride, catalogEntries: catalogEntries)
+        if !sources.isEmpty {
+            return IosMultiPackGazetteer.macroPlaceEntries(packs: sources)
+        }
+        return ensureGazetteerEngine().macroPlaceEntries()
+    }
+
+    public func searchMultiPackGazetteer(
+        query: String,
+        cameraCenter: RedactedGeoPoint? = nil,
+        limit: Int = OfflineGazetteerSearchEngine.defaultMaxResults,
+        maxLocalPacks: Int = IosMultiPackGazetteer.maxLocalPacks,
+        in rootOverride: URL? = nil,
+        catalogEntries: [RegionPackCatalogEntry]? = nil,
+        exploredResolver: ((RedactedGeoPoint) -> Bool?)? = nil
+    ) -> [GazetteerSearchResult] {
+        let sources = ensureMultiPackGazetteerSources(in: rootOverride, catalogEntries: catalogEntries)
+        if !sources.isEmpty {
+            return IosMultiPackGazetteer.search(
+                query: query,
+                packs: sources,
+                cameraCenter: cameraCenter,
+                limit: limit,
+                maxLocalPacks: maxLocalPacks,
+                exploredResolver: exploredResolver
+            )
+        }
+        return ensureGazetteerEngine().search(
+            query: query,
+            cameraCenter: cameraCenter,
+            limit: limit,
+            exploredResolver: exploredResolver
+        )
+    }
+
     public func ensureGazetteerEngine(for packDirectory: URL? = nil) -> OfflineGazetteerSearchEngine {
-        let resolvedDir = packDirectory ?? lock.withLock { installedPackDirectory }
-        guard let resolvedDir else { return OfflineGazetteerSearchEngine() }
-        // An older builder can finish after the directory swap. Never share its output across generations.
-        let generation = try? InstalledPackRelease.read(resolvedDir).generation
-        let name = generation.map { "gazetteer_v1-\($0.uuidString).bin" } ?? "gazetteer_v1.bin"
-        let binURL = resolvedDir.standardizedFileURL.appendingPathComponent(name)
-        if let existing = lock.withLock({ cachedGazetteerIndexURL == binURL ? cachedGazetteerEngine : nil }) {
+        if let explicitDir = packDirectory {
+            let packId = explicitDir.lastPathComponent
+            let catalogEntry = lock.withLock { gazetteerCatalogEntriesById[packId] }
+            let root = explicitDir.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent()
+            if let cached = loadOrReusePackGazetteer(
+                packDirectory: explicitDir,
+                regionPacksRoot: root,
+                catalogEntry: catalogEntry
+            ) {
+                return cached.singlePackEngine
+            }
+            return loadUnindexedSinglePackGazetteerFallback(for: explicitDir)
+        }
+
+        if let root = resolvedRegionPacksRoot(override: nil) {
+            let sources = ensureMultiPackGazetteerSources(in: root)
+            if sources.count == 1, let onlyPackId = sources.first?.packId,
+               let cached = lock.withLock({ cachedPackGazetteers[onlyPackId] }) {
+                return cached.singlePackEngine
+            }
+            if !sources.isEmpty {
+                let signature = lock.withLock {
+                    sources.compactMap { src -> String? in
+                        guard let c = cachedPackGazetteers[src.packId] else { return nil }
+                        return "\(src.packId)|\(c.binURL.path)|\(c.activeBasemapPath)|\(c.pmtilesSize)|\(c.pmtilesMtimeSeconds).\(c.pmtilesMtimeNanoseconds)|\(c.releaseGeneration?.uuidString ?? "legacy")"
+                    }.joined(separator: ";")
+                }
+                if let existing = lock.withLock({
+                    cachedMergedGazetteerEngine?.signature == signature ? cachedMergedGazetteerEngine?.engine : nil
+                }) {
+                    return existing
+                }
+                let built = IosMultiPackGazetteer.buildEngine(packs: sources, cameraCenter: nil)
+                lock.withLock {
+                    cachedMergedGazetteerEngine = (signature, built)
+                }
+                return built
+            }
+        }
+
+        if let fallbackDir = lock.withLock({ installedPackDirectory }) {
+            return loadUnindexedSinglePackGazetteerFallback(for: fallbackDir)
+        }
+        return OfflineGazetteerSearchEngine()
+    }
+
+    private func resolvedRegionPacksRoot(override: URL?) -> URL? {
+        if let override {
+            return override.resolvingSymlinksInPath().standardizedFileURL
+        }
+        return lock.withLock {
+            regionPacksRoot ?? installedPackDirectory?.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent()
+        }
+    }
+
+    private func loadOrReusePackGazetteer(
+        packDirectory: URL,
+        regionPacksRoot: URL,
+        catalogEntry: RegionPackCatalogEntry?
+    ) -> CachedIosPackGazetteer? {
+        let packId = packDirectory.lastPathComponent
+        guard let info = IosWorldPackPathCanonicalizer.canonicalizeActiveBasemap(
+            regionPacksRoot: regionPacksRoot,
+            packId: packId,
+            createGenerationLinkIfNeeded: false
+        ) else {
+            return nil
+        }
+
+        let binName = info.releaseGeneration.map { "gazetteer_v1-\($0.uuidString).bin" } ?? "gazetteer_v1.bin"
+        let binURL = info.canonicalPackDirectory.appendingPathComponent(binName)
+
+        if let existing = lock.withLock({ cachedPackGazetteers[packId] }),
+           existing.binURL == binURL,
+           existing.activeBasemapPath == info.activePmtilesURL.path,
+           existing.pmtilesSize == info.fileSize,
+           existing.pmtilesMtimeSeconds == info.mtimeSeconds,
+           existing.pmtilesMtimeNanoseconds == info.mtimeNanoseconds,
+           existing.releaseGeneration == info.releaseGeneration {
             return existing
         }
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: binURL.path) {
+            _ = try? nativeCore.buildGazetteerFromPMTiles(
+                pmtilesPath: info.activePmtilesURL.path,
+                outputBinPath: binURL.path
+            )
+        }
+        if fm.fileExists(atPath: binURL.path) {
+            var mutableURL = binURL
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? mutableURL.setResourceValues(values)
+        }
+
+        let verifiedTitle = RegionPackDisplayNameResolver.installedTitle(
+            in: info.canonicalPackDirectory,
+            entry: catalogEntry
+        )
+        let regionLabel: String = (verifiedTitle != "Офлайн-карта")
+            ? verifiedTitle
+            : RegionPackDisplayNameResolver.localizedName(packId: packId, fallback: catalogEntry?.displayName)
+
+        let bbox = RegionPackDisplayNameResolver.installedBBox(in: info.canonicalPackDirectory)
+            ?? catalogEntry?.bbox
+            ?? RegionPackCatalogBBox(minLon: -180.0, minLat: -90.0, maxLon: 180.0, maxLat: 90.0)
+
+        let entries: [GazetteerEntry]
+        if let data = try? Data(contentsOf: binURL), !data.isEmpty {
+            entries = (try? OfflineGazetteerParser.parse(data, packId: packId, regionLabel: regionLabel)) ?? []
+        } else {
+            entries = []
+        }
+
+        // An older builder can finish after a pack swap. Verify release generation post-read before caching.
+        guard (try? InstalledPackRelease.read(info.canonicalPackDirectory).generation) == info.releaseGeneration else {
+            return nil
+        }
+
+        let source = PackGazetteerSource(
+            packId: packId,
+            regionLabel: regionLabel,
+            bbox: bbox,
+            entries: entries
+        )
+        let singleEngine = OfflineGazetteerSearchEngine(entries: entries)
+        let cached = CachedIosPackGazetteer(
+            binURL: binURL,
+            activeBasemapPath: info.activePmtilesURL.path,
+            pmtilesSize: info.fileSize,
+            pmtilesMtimeSeconds: info.mtimeSeconds,
+            pmtilesMtimeNanoseconds: info.mtimeNanoseconds,
+            releaseGeneration: info.releaseGeneration,
+            source: source,
+            singlePackEngine: singleEngine
+        )
+        lock.withLock {
+            cachedPackGazetteers[packId] = cached
+            cachedMergedGazetteerEngine = nil
+        }
+        return cached
+    }
+
+    private func loadUnindexedSinglePackGazetteerFallback(for packDirectory: URL) -> OfflineGazetteerSearchEngine {
+        let resolvedDir = packDirectory.standardizedFileURL
+        let generation = try? InstalledPackRelease.read(resolvedDir).generation
+        let name = generation.map { "gazetteer_v1-\($0.uuidString).bin" } ?? "gazetteer_v1.bin"
+        let binURL = resolvedDir.appendingPathComponent(name)
         let fm = FileManager.default
         if !fm.fileExists(atPath: binURL.path) {
             let pmtilesURL = resolvedDir.appendingPathComponent("basemap.pmtiles")
@@ -248,20 +539,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             values.isExcludedFromBackup = true
             try? mutableURL.setResourceValues(values)
         }
-        let engine: OfflineGazetteerSearchEngine
-        if let data = try? Data(contentsOf: binURL), !data.isEmpty {
-            engine = OfflineGazetteerSearchEngine(binaryData: data)
-        } else {
-            engine = OfflineGazetteerSearchEngine()
-        }
-        guard (try? InstalledPackRelease.read(resolvedDir).generation) == generation else {
+        guard let data = try? Data(contentsOf: binURL), !data.isEmpty,
+              (try? InstalledPackRelease.read(resolvedDir).generation) == generation else {
             return OfflineGazetteerSearchEngine()
         }
-        lock.withLock {
-            cachedGazetteerIndexURL = binURL
-            cachedGazetteerEngine = engine
-        }
-        return engine
+        let packId = resolvedDir.lastPathComponent
+        let regionLabel = RegionPackDisplayNameResolver.localizedName(packId: packId)
+        let entries = (try? OfflineGazetteerParser.parse(data, packId: packId, regionLabel: regionLabel)) ?? []
+        return OfflineGazetteerSearchEngine(entries: entries)
     }
 
     public func saveSavedRoute(_ record: SavedRouteRecord, originSource: String = "NATIVE_GPS") throws {

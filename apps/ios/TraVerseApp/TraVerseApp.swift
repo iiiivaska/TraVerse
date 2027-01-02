@@ -151,6 +151,7 @@ private final class TraVerseAppController: ObservableObject {
     private var cameraStatsGeneration: UInt64 = 0
     private var cameraUnlocked: Set<UInt64>?
     private var mapProvider: LiveMapLibreViewportProvider?
+    private var worldTileRouterCoordinator: IosWorldTileRouterCoordinator?
     private var catalogClient: RegionPackCatalogClient?
     private var regionPackDownloadAdapter: LiveRegionPackDownloadAdapter?
     private var storagePaths: TraVerseStoragePaths?
@@ -160,7 +161,12 @@ private final class TraVerseAppController: ObservableObject {
     private var protectedDataObserver: NSObjectProtocol?
     private var catalogEntries: [RegionPackCatalogEntry] = []
 
+    init() {
+        IosWorldTileMapLibreBootstrap.install()
+    }
+
     deinit {
+        worldTileRouterCoordinator?.close()
         if let protectedDataObserver {
             NotificationCenter.default.removeObserver(protectedDataObserver)
         }
@@ -308,6 +314,13 @@ private final class TraVerseAppController: ObservableObject {
         provider.onAtlasViewport = { [weak atlasCamera] in atlasCamera?.move(to: $0) }
         provider.attachDemProvider(demProvider)
         provider.attachNativeCore(nativeCore)
+        let worldRouterSession = try? nativeCore.makeWorldTileRouter(maxOpenFiles: 16)
+        let worldRouterCoordinator = IosWorldTileRouterCoordinator(
+            regionPacksRoot: paths.regionPacksDirectoryURL,
+            session: worldRouterSession
+        )
+        self.worldTileRouterCoordinator = worldRouterCoordinator
+        provider.attachWorldTileRouter(worldRouterCoordinator)
 
         let riderID = Self.loadOrCreateLocalRiderID()
         let bridge = TraVerseLiveRuntimeBridge(
@@ -318,7 +331,8 @@ private final class TraVerseAppController: ObservableObject {
             demProvider: demProvider,
             elevationProvider: retainedElevationProvider,
             billingAdapter: billingAdapter,
-            installedPackDirectory: installedPack
+            installedPackDirectory: installedPack,
+            regionPacksRoot: paths.regionPacksDirectoryURL
         )
         #if canImport(HealthKit) && os(iOS)
         let writeBackAdapter = IosHealthKitWriteBackAdapter(
@@ -638,18 +652,18 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onEnsureGazetteerReady = { [weak bridge] in
             guard let bridge else { return false }
             return await Task.detached(priority: .utility) {
-                bridge.ensureGazetteerEngine().entryCount > 0
+                let sources = bridge.ensureMultiPackGazetteerSources()
+                return sources.contains { !$0.entries.isEmpty }
             }.value
         }
         uiStore.onLoadGazetteerMacroEntries = { [weak bridge] in
             guard let bridge else { return [] }
-            return bridge.ensureGazetteerEngine().macroPlaceEntries()
+            return bridge.multiPackGazetteerMacroEntries()
         }
         uiStore.onSearchOfflineGazetteer = { [weak bridge, weak nativeCore] query, cameraCenter in
             guard let bridge else { return [] }
-            let engine = bridge.ensureGazetteerEngine()
             let unlocked = Set(bridge.allUnlockedCellIDs())
-            return engine.search(
+            return bridge.searchMultiPackGazetteer(
                 query: query,
                 cameraCenter: cameraCenter,
                 exploredResolver: { coord in
@@ -1292,7 +1306,7 @@ private final class TraVerseAppController: ObservableObject {
             : ((try? bridge?.shareSafeHexUnlockTimeline()) ?? [])
         let rides = (try? bridge?.allRideSummaries()) ?? []
         let zones = bridge?.persistedZonesSnapshot() ?? []
-        let gazetteer = bridge?.ensureGazetteerEngine().macroPlaceEntries() ?? []
+        let gazetteer = bridge?.multiPackGazetteerMacroEntries() ?? []
         let theme = store.resolvedTheme
         let planResult = TimeLapseVideoExportPlanner.buildPlan(
             shareSafeUnlockedHexes: hexEvents,
@@ -1844,7 +1858,7 @@ private final class TraVerseAppController: ObservableObject {
         let title = RideHistoryUiFormatter.formatRideTitle(title: ride.title, startedAtMs: ride.startedAtMs)
         let activeZones = (store.onActivePrivacyZones?() ?? store.rideDetail.activePrivacyZones).filter(\.active)
         let nativeCore = appGraph?.nativeCore
-        let gazetteer = runtimeBridge?.ensureGazetteerEngine().macroPlaceEntries() ?? []
+        let gazetteer = runtimeBridge?.multiPackGazetteerMacroEntries() ?? []
         let preRenderedMap = await TimeLapseMp4Exporter.renderRidePostcardMapImage(
             ride: ride,
             maskedSegments: masked,
@@ -2096,6 +2110,8 @@ private final class TraVerseAppController: ObservableObject {
         }
         guard let catalog = fetched, !catalog.packs.isEmpty else { return }
         catalogEntries = catalog.packs
+        runtimeBridge?.updateCatalogEntriesForGazetteer(catalog.packs)
+        mapProvider?.refreshWorldTileRouter(catalogEntries: catalog.packs)
         // A metadata-only quest must not supersede a mount still awaiting its route.
         guard pendingMount == nil else { return }
         syncRegionPackManagerState(for: store)
@@ -2520,12 +2536,15 @@ private final class TraVerseAppController: ObservableObject {
         activePackDisplayName = latest.map {
             RegionPackDisplayNameResolver.installedTitle(in: packDirectory, entry: $0)
         } ?? title
-        // Lazily build/load <packDir>/gazetteer_v1.bin off main thread (isExcludedFromBackup = true).
+        runtimeBridge?.updateCatalogEntriesForGazetteer(catalogEntries)
+        mapProvider?.refreshWorldTileRouter(catalogEntries: catalogEntries)
+        // Lazily build/load per-pack gazetteer_v1-<gen>.bin off main thread (isExcludedFromBackup = true).
         let bridgeForGazetteer = runtimeBridge
         Task.detached(priority: .utility) { [weak store] in
-            let count = bridgeForGazetteer?.ensureGazetteerEngine(for: packDirectory).entryCount ?? 0
+            let sources = bridgeForGazetteer?.ensureMultiPackGazetteerSources() ?? []
+            let hasEntries = sources.contains { !$0.entries.isEmpty }
             await MainActor.run {
-                store?.atlasMap.isGazetteerReady = count > 0
+                store?.atlasMap.isGazetteerReady = hasEntries
             }
         }
         publishMountedTitle(to: store)
@@ -2699,6 +2718,8 @@ private final class TraVerseAppController: ObservableObject {
                 try FileManager.default.removeItem(at: target)
             }
             demProvider?.invalidateSnapshot()
+            _ = runtimeBridge?.evictDeletedPackGazetteers()
+            mapProvider?.refreshWorldTileRouter(catalogEntries: catalogEntries)
             if manuallySelectedPackId == packId {
                 setManuallySelectedPackId(nil)
             }
