@@ -458,6 +458,7 @@ public enum VectorFogLayerPolicy {
     public static let fogFillSourceId = "vector-fog-fill-source"
     public static let fogFillLayerId = "fog-veil-base"
     public static let legacyFogFillLayerId = "vector-fog-fill"
+    static let deckSourceId = "fog-cloud-clearance-bands"
     public static let fogCloudMacroLayerId = "fog-cloud-macro"
     public static let fogCloudCrownLayerId = "fog-cloud-crown"
     public static let fogCloudMicroLayerId = "fog-cloud-micro"
@@ -1259,6 +1260,8 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     @Published public private(set) var exactWaypointsRevision: UInt64 = 0
     @Published public private(set) var elevationScrubRevision: UInt64 = 0
     @Published public private(set) var liveOverlayRevision: UInt64 = 0
+    @Published public private(set) var fogCellsRevision: UInt64 = 0
+    @Published public private(set) var privacyMaskEpoch: UInt64 = 0
     @Published public private(set) var flyToRevision: UInt64 = 0
     @Published public private(set) var recenterRevision: UInt64 = 0
     @Published public private(set) var cameraTrackingRevision: UInt64 = 0
@@ -1765,6 +1768,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         if cellsChanged {
             liveSessionCells = sessionCells
             liveSessionCellsRevision &+= 1
+            fogCellsRevision &+= 1
             cachedLiveSessionFogUnion = nil
             scheduleCombinedLiveFogPrecompute()
         }
@@ -1776,9 +1780,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     public func clearLiveRideOverlay() {
         guard !liveSessionCells.isEmpty || !liveSessionTrack.isEmpty else { return }
+        let hadLiveCells = !liveSessionCells.isEmpty
         liveSessionCells = []
         liveSessionTrack = []
         liveSessionCellsRevision &+= 1
+        if hadLiveCells {
+            fogCellsRevision &+= 1
+        }
         cachedLiveSessionFogUnion = nil
         combinedLivePrecomputeTask?.cancel()
         combinedLivePrecomputeTask = nil
@@ -2032,6 +2040,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         let trim = zones.isEmpty ? 0 : Self.resolvePerExportTrimMeters(extraTrimMeters)
         privacyTrimMeters = trim
         privacyZonesRevision &+= 1
+        privacyMaskEpoch &+= 1
         cachedMaskedFogUnion = nil
         let targetCellsRevision = cellsRevision
         let targetPrivacyRevision = privacyZonesRevision
@@ -2476,6 +2485,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         cells = computed.updatedInputs
         resolvedCellsOrdered = computed.orderedResolved
         cellsRevision &+= 1
+        fogCellsRevision &+= 1
         cachedUnmaskedFogUnion = (cellsRevision, computed.unmaskedUnion)
         if let maskedUnion = computed.maskedUnion, privacyZonesRevision == targetPrivacyRev {
             cachedMaskedFogUnion = (cellsRevision, targetPrivacyRev, maskedUnion)
@@ -2536,6 +2546,50 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             }
         }
         return inputCells
+    }
+
+    /// Provides exact resolved H3 cells and privacy circles for `Macro58Layer`'s paired `R16F` SDF worker
+    /// without prototype viewport-completeness or empty-privacy-circle restrictions (ADR-0007 §2.1).
+    internal func macroSdfInputs(
+        maskPrivacyZones: Bool,
+        includeLiveSessionCells: Bool
+    ) -> (
+        nativeCore: (any NativeCoreBridging)?,
+        resolvedCells: [FogCellResolved],
+        privacyCircles: [NativeFogPrivacyCircle],
+        cellsKey: FogCellsRevisionKey,
+        privacyKey: FogPrivacyRevisionKey
+    ) {
+        let circles: [NativeFogPrivacyCircle]
+        if maskPrivacyZones && !maskedPrivacyZones.isEmpty {
+            circles = maskedPrivacyZones.map {
+                NativeFogPrivacyCircle(
+                    effectiveLatDeg: $0.lat,
+                    effectiveLonDeg: $0.lon,
+                    effectiveRadiusMeters: $0.radiusMeters + privacyTrimMeters
+                )
+            }
+        } else {
+            circles = []
+        }
+        let cellsKey = FogCellsRevisionKey(
+            cellsRevision: cellsRevision,
+            liveSessionCellsRevision: includeLiveSessionCells ? liveSessionCellsRevision : 0,
+            includeLiveSessionCells: includeLiveSessionCells
+        )
+        let privacyKey = FogPrivacyRevisionKey(
+            privacyMaskEpoch: maskPrivacyZones ? privacyMaskEpoch : 0,
+            maskPrivacyZones: maskPrivacyZones
+        )
+        guard let nativeCore else {
+            return (nil, [], circles, cellsKey, privacyKey)
+        }
+        let resolved = resolvedFogCellsForViewport(
+            nativeCore: nativeCore,
+            maskPrivacyZones: maskPrivacyZones,
+            includeLiveSessionCells: includeLiveSessionCells
+        )
+        return (nativeCore, resolved, circles, cellsKey, privacyKey)
     }
 
     /// Viewport-windowed sharp-hex (`TV_FOG_UNION_STYLE_SHARP_HEX`, `CHAIKIN = 0`) union query for 10k-50k+ hexes
@@ -2796,7 +2850,7 @@ private struct OffscreenAtlasMask: View {
 }
 
 #if canImport(MapLibre) && canImport(UIKit)
-import MapLibre
+@preconcurrency import MapLibre
 
 extension MLNMapView: AtlasTitleRenderSource {
     var isAtlasMapVisible: Bool { window != nil }
@@ -2853,18 +2907,136 @@ private final class Cartography35SnapshotterDelegate: NSObject, @preconcurrency 
 
 @MainActor
 enum Cartography35FogStyleApplier {
-    private static func makeExtrusionStopsExpression(_ stops: [Int: Double]) -> NSExpression {
-        var nsStops: [NSNumber: NSNumber] = [:]
-        nsStops.reserveCapacity(stops.count)
-        for (zoomKey, heightMeters) in stops {
-            nsStops[NSNumber(value: zoomKey)] = NSNumber(value: heightMeters)
+    static func cloudDeckPatternObject(
+        deck: MapElevation.Deck,
+        localHeights: [Double],
+        plateau: Double,
+        usesGpuMacroDeck: Bool
+    ) -> Any {
+        let fullPattern: String
+        switch deck {
+        case .macro:
+            return Cartography35PatternAtlas.cloudMacroImageId
+        case .crown:
+            fullPattern = Cartography35PatternAtlas.cloudCrownImageId
+        case .micro:
+            fullPattern = Cartography35PatternAtlas.cloudMicroImageId
         }
-        return NSExpression(
-            forMLNInterpolating: .zoomLevelVariable,
-            curveType: .exponential,
-            parameters: NSExpression(forConstantValue: NSNumber(value: Cartography35CloudTuning.altitudeZoomCurveExponent)),
-            stops: NSExpression(forConstantValue: nsStops)
-        )
+        guard usesGpuMacroDeck else {
+            return fullPattern
+        }
+        let band: [Any] = ["coalesce", ["get", "band"], "ground"]
+        let featherCount = Cartography35PatternAtlas.cloudFeatherLevels.count
+        // INVARIANT: Only flat plateau bands (Δz == 0) carry non-zero cloud alpha when Macro58Layer covers 0..216 m.
+        let plateauIndex: Int
+        if plateau > 0 {
+            plateauIndex = localHeights.indices.dropFirst().first { localHeights[$0] >= plateau - 1e-4 }
+                ?? max(1, localHeights.count - 1)
+        } else {
+            plateauIndex = 1
+        }
+        var pattern: [Any] = ["case", ["==", band, "world"], fullPattern, ["==", band, "ground"], fullPattern]
+        for index in localHeights.indices {
+            let imageName: String
+            if index < plateauIndex {
+                imageName = Cartography35PatternAtlas.cloudClearImageId
+            } else {
+                let step = index - plateauIndex
+                if step < featherCount {
+                    imageName = deck == .crown
+                        ? Cartography35PatternAtlas.cloudCrownFeatherImageId(level: step)
+                        : Cartography35PatternAtlas.cloudMicroFeatherImageId(level: step)
+                } else {
+                    imageName = fullPattern
+                }
+            }
+            pattern.append(contentsOf: [["==", band, String(index)], imageName] as [Any])
+        }
+        pattern.append(fullPattern)
+        return pattern
+    }
+
+    #if canImport(Metal) && canImport(MetalKit)
+    static func shouldUseGpuMacroDeck(
+        live: Bool,
+        theme: TvTheme,
+        isPreview: Bool,
+        styleKind: TraVerseMapBackdropStyle,
+        zoom: Double,
+        style: MLNStyle,
+        macroLayer: Macro58Layer? = nil
+    ) -> Bool {
+        guard live,
+              theme.mode != .sunlightHud,
+              !isPreview,
+              styleKind != .sharePostcard,
+              zoom >= SharpHexNativeFogUnionRunner.streetDetailMinZoom,
+              let activeLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? Macro58Layer,
+              (macroLayer == nil || activeLayer === macroLayer),
+              activeLayer.hasValidMacroDeckFrame else {
+            return false
+        }
+        return true
+    }
+    #endif
+
+    static func syncElevation(
+        on style: MLNStyle,
+        model: MapElevation,
+        zoom: Double,
+        updateBuildings: Bool,
+        usesGpuMacroDeck: Bool = false
+    ) {
+        let instant = MLNTransition(duration: 0, delay: 0)
+        if updateBuildings,
+           let buildings = style.layer(withIdentifier: FogLayerZOrderPolicy.buildings3DLayerId) as? MLNFillExtrusionStyleLayer {
+            buildings.fillExtrusionHeightTransition = instant
+            buildings.fillExtrusionBaseTransition = instant
+            buildings.fillExtrusionHeight = NSExpression(mglJSONObject: model.buildingExpression(base: false))
+            buildings.fillExtrusionBase = NSExpression(mglJSONObject: model.buildingExpression(base: true))
+        }
+        let gpuMacroActive: Bool = {
+            #if canImport(Metal) && canImport(MetalKit)
+            guard usesGpuMacroDeck,
+                  let activeMacro = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? Macro58Layer else {
+                return false
+            }
+            return activeMacro.hasValidMacroDeckFrame
+            #else
+            return false
+            #endif
+        }()
+        for deck in MapElevation.Deck.allCases {
+            guard let layer = style.layer(withIdentifier: deck.layerID) as? MLNFillExtrusionStyleLayer else { continue }
+            layer.fillExtrusionHeightTransition = instant
+            layer.fillExtrusionBaseTransition = instant
+            let band: [Any] = ["coalesce", ["get", "band"], "ground"]
+            let plateau = model.height(deck, zoom: zoom)
+            let localHeights = CloudBands.clearances.map { model.localHeight(deck, zoom: zoom, clearanceM: $0) }
+            var height: [Any] = ["case", ["==", band, "world"], plateau]
+            for (index, h) in localHeights.enumerated() {
+                height.append(contentsOf: [["==", band, String(index)], h] as [Any])
+            }
+            height.append(0)
+            layer.fillExtrusionHeight = NSExpression(mglJSONObject: height)
+            layer.fillExtrusionBase = NSExpression(mglJSONObject: ["*", TvMapElevation.deckBaseRatio, height])
+            if deck == .crown || deck == .micro {
+                layer.fillExtrusionPatternTransition = instant
+                let patternObj = cloudDeckPatternObject(
+                    deck: deck,
+                    localHeights: localHeights,
+                    plateau: plateau,
+                    usesGpuMacroDeck: gpuMacroActive
+                )
+                if let constantName = patternObj as? String {
+                    layer.fillExtrusionPattern = NSExpression(forConstantValue: constantName)
+                } else {
+                    layer.fillExtrusionPattern = NSExpression(mglJSONObject: patternObj)
+                }
+            } else if deck == .macro {
+                layer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+            }
+        }
     }
 
     static func insertGroundedLayer(
@@ -2899,13 +3071,18 @@ enum Cartography35FogStyleApplier {
         on style: MLNStyle,
         fogGeo: FogUnionGeometry,
         theme: TvTheme,
-        tuning: Cartography35CloudTuning? = nil
+        tuning: Cartography35CloudTuning? = nil,
+        frame: MapCameraProjectionLayer.Frame? = nil,
+        live: Bool = false,
+        macroOverride: MLNStyleLayer? = nil,
+        usesGpuMacroDeck: Bool = false
     ) {
         let resolvedTuning = tuning ?? Cartography35CloudTuning.resolve(for: theme)
         if style.image(forName: Cartography35PatternAtlas.cloudGroundShadowImageId) == nil
             || style.image(forName: Cartography35PatternAtlas.cloudMacroImageId) == nil
             || style.image(forName: Cartography35PatternAtlas.cloudCrownImageId) == nil
-            || style.image(forName: Cartography35PatternAtlas.cloudMicroImageId) == nil {
+            || style.image(forName: Cartography35PatternAtlas.cloudMicroImageId) == nil
+            || style.image(forName: Cartography35PatternAtlas.cloudClearImageId) == nil {
             Cartography35PatternAtlas.registerImages(on: style, theme: theme, tuning: resolvedTuning)
         }
         for legacyId in [
@@ -2966,7 +3143,7 @@ enum Cartography35FogStyleApplier {
         if let existingFillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) as? MLNShapeSource {
             existingFillSource.shape = fogFillShape
         } else {
-            style.addSource(MLNShapeSource(identifier: VectorFogLayerPolicy.fogFillSourceId, shape: fogFillShape, options: nil))
+            style.addSource(MLNShapeSource(identifier: VectorFogLayerPolicy.fogFillSourceId, shape: fogFillShape, options: [.simplificationTolerance: 0]))
         }
         if let existingFacetSource = style.source(withIdentifier: VectorFogLayerPolicy.fogHexFacetSourceId) as? MLNShapeSource {
             existingFacetSource.shape = facetShape
@@ -2980,7 +3157,6 @@ enum Cartography35FogStyleApplier {
         }
 
         let isSunlight = theme.mode == .sunlightHud
-        let use3DCloudStack = !isSunlight && resolvedTuning.is3DCloudStackEnabled
         let useGroundShadow = VectorFogLayerPolicy.usesGroundShadowPattern(for: theme, tuning: resolvedTuning)
         let anchorLayer: MLNStyleLayer? = {
             let layerIds = style.layers.map(\.identifier)
@@ -3085,170 +3261,80 @@ enum Cartography35FogStyleApplier {
             }
         }
 
-        // 2. Plane 1 (z = Z_base(z)): fog-cloud-macro (704x704 coprime cumulus base; base = 0.996 * height collapses sidewalls to 0 px)
-        if use3DCloudStack || isSunlight {
-            if let existing = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId),
-               !(existing is MLNFillExtrusionStyleLayer) {
-                style.removeLayer(existing)
-            }
-            let z13 = use3DCloudStack ? resolvedTuning.macroHeightAtZ13M : 0.0
-            let heightExpr = makeExtrusionStopsExpression(resolvedTuning.heightStops(forZ13Meters: z13))
-            let baseExpr = makeExtrusionStopsExpression(resolvedTuning.baseStops(forZ13Meters: z13))
-            let effectiveOpacity = use3DCloudStack ? macroOpacity : 0.0
-            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? MLNFillExtrusionStyleLayer {
-                macroLayer.isVisible = use3DCloudStack && effectiveOpacity > 0.0
-                macroLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
-                macroLayer.fillExtrusionHeight = heightExpr
-                macroLayer.fillExtrusionBase = baseExpr
-                macroLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
-                macroLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: effectiveOpacity))
-            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-                let macroLayer = MLNFillExtrusionStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMacroLayerId, source: fillSource)
-                macroLayer.isVisible = use3DCloudStack && effectiveOpacity > 0.0
-                macroLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
-                macroLayer.fillExtrusionHeight = heightExpr
-                macroLayer.fillExtrusionBase = baseExpr
-                macroLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
-                macroLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: effectiveOpacity))
-                if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                    style.insertLayer(macroLayer, above: veilLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(macroLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(macroLayer)
-                }
-            }
-        } else {
-            if let existing = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId),
-               !(existing is MLNFillStyleLayer) {
-                style.removeLayer(existing)
-            }
-            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) as? MLNFillStyleLayer {
-                macroLayer.isVisible = macroOpacity > 0.0
-                macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
-                macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
-            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-                let macroLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMacroLayerId, source: fillSource)
-                macroLayer.isVisible = macroOpacity > 0.0
-                macroLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
-                macroLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: macroOpacity))
-                if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                    style.insertLayer(macroLayer, above: veilLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(macroLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(macroLayer)
-                }
-            }
-        }
-
-        // 3. Plane 2 (z = Z_crown(z)): fog-cloud-crown (concentric 704x704 sunlit 3D dome caps, active when parallaxLayers >= 3)
-        if let existingCrown = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId),
-           !(existingCrown is MLNFillExtrusionStyleLayer) {
-            style.removeLayer(existingCrown)
-        }
-        let showCrown = use3DCloudStack && resolvedTuning.isCrownDeckEnabled && crownOpacity > 0.0
-        let crownZ13 = showCrown ? resolvedTuning.crownHeightAtZ13M : 0.0
-        let crownHeightExpr = makeExtrusionStopsExpression(resolvedTuning.heightStops(forZ13Meters: crownZ13))
-        let crownBaseExpr = makeExtrusionStopsExpression(resolvedTuning.baseStops(forZ13Meters: crownZ13))
-        if let crownLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId) as? MLNFillExtrusionStyleLayer {
-            crownLayer.isVisible = showCrown
-            crownLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudCrownImageId)
-            crownLayer.fillExtrusionHeight = crownHeightExpr
-            crownLayer.fillExtrusionBase = crownBaseExpr
-            crownLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
-            crownLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: showCrown ? crownOpacity : 0.0))
-        } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-            let crownLayer = MLNFillExtrusionStyleLayer(identifier: VectorFogLayerPolicy.fogCloudCrownLayerId, source: fillSource)
-            crownLayer.isVisible = showCrown
-            crownLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudCrownImageId)
-            crownLayer.fillExtrusionHeight = crownHeightExpr
-            crownLayer.fillExtrusionBase = crownBaseExpr
-            crownLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
-            crownLayer.fillExtrusionOpacity = NSExpression(forConstantValue: NSNumber(value: showCrown ? crownOpacity : 0.0))
-            if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
-                style.insertLayer(crownLayer, above: macroLayer)
-            } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                style.insertLayer(crownLayer, above: veilLayer)
-            } else if let anchorLayer {
-                style.insertLayer(crownLayer, below: anchorLayer)
+        // 2-4. Planes 1..3 (macro / crown / micro): coupled Macro58Layer GPU deck or vector FillExtrusion fallback.
+        if let veil = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+            let deckSourceId = VectorFogLayerPolicy.deckSourceId
+            let deckShape = live && !isSunlight ? (CloudBands.shape(fogGeo) ?? fogFillShape) : fogFillShape
+            let deckSource: MLNShapeSource
+            if let current = style.source(withIdentifier: deckSourceId) as? MLNShapeSource {
+                current.shape = deckShape
+                deckSource = current
             } else {
-                style.addLayer(crownLayer)
+                deckSource = MLNShapeSource(identifier: deckSourceId, shape: deckShape, options: [.simplificationTolerance: 0])
+                style.addSource(deckSource)
             }
-        }
-
-        // 4. Plane 3 (z = Z_high(z)): fog-cloud-micro (448x448 coprime 7x64 high-altitude wisps; 0 fill-translate)
-        let showMicro3D = use3DCloudStack && microMaxOpacity > 0.0
-        let microOpacityExpr = NSExpression(
-            forMLNInterpolating: .zoomLevelVariable,
-            curveType: .linear,
-            parameters: nil,
-            stops: NSExpression(forConstantValue: [
-                8.5: NSNumber(value: 0.0),
-                10.0: NSNumber(value: isSunlight ? 0.0 : microMaxOpacity),
-            ])
-        )
-        if use3DCloudStack || isSunlight {
-            if let existingMicro = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId),
-               !(existingMicro is MLNFillExtrusionStyleLayer) {
-                style.removeLayer(existingMicro)
-            }
-            let microZ13 = showMicro3D ? resolvedTuning.microHeightAtZ13M : 0.0
-            let microHeightExpr = makeExtrusionStopsExpression(resolvedTuning.heightStops(forZ13Meters: microZ13))
-            let microBaseExpr = makeExtrusionStopsExpression(resolvedTuning.baseStops(forZ13Meters: microZ13))
-            if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) as? MLNFillExtrusionStyleLayer {
-                microLayer.isVisible = showMicro3D
-                microLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-                microLayer.fillExtrusionHeight = microHeightExpr
-                microLayer.fillExtrusionBase = microBaseExpr
-                microLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
-                microLayer.fillExtrusionOpacity = microOpacityExpr
-            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-                let microLayer = MLNFillExtrusionStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMicroLayerId, source: fillSource)
-                microLayer.isVisible = showMicro3D
-                microLayer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-                microLayer.fillExtrusionHeight = microHeightExpr
-                microLayer.fillExtrusionBase = microBaseExpr
-                microLayer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
-                microLayer.fillExtrusionOpacity = microOpacityExpr
-                if let crownLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId) {
-                    style.insertLayer(microLayer, above: crownLayer)
-                } else if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
-                    style.insertLayer(microLayer, above: macroLayer)
-                } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                    style.insertLayer(microLayer, above: veilLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(microLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(microLayer)
+            #if DEBUG && targetEnvironment(simulator) && TV_MRT58_PROOF
+            (macroOverride as? Macro58Layer)?.record58(fogFillShape, facetShape, frontierShape, deckShape, shadow: useGroundShadow)
+            #endif
+            var anchor = veil
+            for deck in MapElevation.Deck.allCases {
+                if deck == .macro, let replacement = macroOverride {
+                    if let prior = style.layer(withIdentifier: deck.layerID), prior !== replacement {
+                        style.removeLayer(prior)
+                    }
+                    if style.layer(withIdentifier: deck.layerID) == nil {
+                        style.insertLayer(replacement, above: anchor)
+                    }
+                    replacement.isVisible = !isSunlight && resolvedTuning.is3DCloudStackEnabled
+                    anchor = replacement
+                    continue
                 }
-            }
-        } else {
-            if let existingMicro = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId),
-               !(existingMicro is MLNFillStyleLayer) {
-                style.removeLayer(existingMicro)
-            }
-            if let microLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMicroLayerId) as? MLNFillStyleLayer {
-                microLayer.isVisible = microMaxOpacity > 0.0
-                microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-                microLayer.fillOpacity = microOpacityExpr
-            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
-                let microLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogCloudMicroLayerId, source: fillSource)
-                microLayer.isVisible = microMaxOpacity > 0.0
-                microLayer.fillPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMicroImageId)
-                microLayer.fillOpacity = microOpacityExpr
-                if let crownLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudCrownLayerId) {
-                    style.insertLayer(microLayer, above: crownLayer)
-                } else if let macroLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) {
-                    style.insertLayer(microLayer, above: macroLayer)
-                } else if let veilLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
-                    style.insertLayer(microLayer, above: veilLayer)
-                } else if let anchorLayer {
-                    style.insertLayer(microLayer, below: anchorLayer)
-                } else {
-                    style.addLayer(microLayer)
+                if let prior = style.layer(withIdentifier: deck.layerID), !(prior is MLNFillExtrusionStyleLayer) {
+                    style.removeLayer(prior)
                 }
+                let layer: MLNFillExtrusionStyleLayer
+                if let current = style.layer(withIdentifier: deck.layerID) as? MLNFillExtrusionStyleLayer {
+                    layer = current
+                } else {
+                    layer = MLNFillExtrusionStyleLayer(identifier: deck.layerID, source: deckSource)
+                    style.insertLayer(layer, above: anchor)
+                }
+                anchor = layer
+                let pattern: String
+                switch deck {
+                case .macro:
+                    pattern = Cartography35PatternAtlas.cloudMacroImageId
+                    layer.fillExtrusionOpacity = NSExpression(forConstantValue: macroOpacity)
+                case .crown:
+                    pattern = Cartography35PatternAtlas.cloudCrownImageId
+                    layer.fillExtrusionOpacity = NSExpression(forConstantValue: crownOpacity)
+                case .micro:
+                    pattern = Cartography35PatternAtlas.cloudMicroImageId
+                    layer.fillExtrusionOpacity = NSExpression(
+                        forMLNInterpolating: .zoomLevelVariable,
+                        curveType: .linear,
+                        parameters: nil,
+                        stops: NSExpression(forConstantValue: [8.5: 0.0, 10.0: microMaxOpacity])
+                    )
+                }
+                layer.isVisible = !isSunlight && resolvedTuning.is3DCloudStackEnabled
+                    && (deck != .crown || resolvedTuning.isCrownDeckEnabled)
+                layer.fillExtrusionPattern = NSExpression(forConstantValue: pattern)
+                layer.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
             }
+            let model = MapElevation(
+                theme: theme,
+                pitch: frame?.pitch ?? 0,
+                projection: frame?.projection ?? .grounded,
+                tuning: resolvedTuning
+            )
+            syncElevation(
+                on: style,
+                model: model,
+                zoom: frame?.zoom ?? 0,
+                updateBuildings: false,
+                usesGpuMacroDeck: usesGpuMacroDeck
+            )
         }
 
         // 5. Outward cloud bank rim: fog-frontier-mist-outer (+3..+6 strictly outward into unexplored fog, above 3D cloud stack)
@@ -3783,6 +3869,13 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         if syncPlan.reloadStyle {
+            #if canImport(Metal) && canImport(MetalKit)
+            let nextMask = LiveMapLibreViewportProvider.shouldMaskPrivacyZones(
+                style: settings.style,
+                privacyZoneMasked: settings.privacyZoneMasked
+            )
+            delegate.advanceStyleEpochAndUnbindMacro(maskPrivacyZones: nextMask)
+            #endif
             if isPostcard {
                 delegate.postcardFrame = nil
                 delegate.coverPostcard(map)
@@ -3811,6 +3904,19 @@ private struct AtlasMapView: UIViewRepresentable {
                 )
             }
         } else if syncPlan.needsAnyOverlaySync {
+            #if canImport(Metal) && canImport(MetalKit)
+            let prevMask = LiveMapLibreViewportProvider.shouldMaskPrivacyZones(
+                style: previous.settings.style,
+                privacyZoneMasked: previous.settings.privacyZoneMasked
+            )
+            let nextMask = LiveMapLibreViewportProvider.shouldMaskPrivacyZones(
+                style: settings.style,
+                privacyZoneMasked: settings.privacyZoneMasked
+            )
+            if prevMask != nextMask || previous.settings.style != settings.style {
+                delegate.advanceStyleEpochAndUnbindMacro(maskPrivacyZones: nextMask)
+            }
+            #endif
             delegate.syncDynamicOverlays(on: map, plan: syncPlan)
         }
 
@@ -3946,6 +4052,12 @@ private struct AtlasMapView: UIViewRepresentable {
         var isProgrammaticPrivacyCentering = false
         private var cachedDirectionalPuckStyleId: ObjectIdentifier?
         private var cachedDirectionalPuckThemeKey: String?
+        private var projectionReader: MapCameraProjectionLayer?
+        #if canImport(Metal) && canImport(MetalKit)
+        var macro58: Macro58Layer?
+        private var macroStyleEpoch: UInt64 = 1
+        #endif
+        private var elevationFrame: MapCameraProjectionLayer.Frame?
         private var coveredFogBounds: NativeFogViewportBBox?
         private var lastFogZoom: Double?
         private var appliedDemDescriptorKey: UUID?
@@ -3954,6 +4066,99 @@ private struct AtlasMapView: UIViewRepresentable {
         deinit {
             demReliefFadeOutTask?.cancel()
         }
+
+        #if canImport(Metal) && canImport(MetalKit)
+        private func currentMacroMaskEpoch(maskPrivacyZones: Bool) -> MacroMaskEpoch {
+            MacroMaskEpoch(
+                providerPrivacyEpoch: view.provider.privacyMaskEpoch,
+                maskPrivacyZones: maskPrivacyZones,
+                styleEpoch: macroStyleEpoch
+            )
+        }
+
+        func advanceStyleEpochAndUnbindMacro(maskPrivacyZones: Bool) {
+            macroStyleEpoch &+= 1
+            macro58?.unbindForMaskEpochTransition(to: currentMacroMaskEpoch(maskPrivacyZones: maskPrivacyZones))
+        }
+
+        private var isLiveRecordingActive: Bool {
+            !view.provider.liveSessionTrack.isEmpty || !view.provider.liveSessionCells.isEmpty
+        }
+
+        private func isMacroLayerEligible(zoom: Double) -> Bool {
+            view.settings.isFogOverlayVisible
+                && view.theme.mode != .sunlightHud
+                && !view.isPreview
+                && view.settings.style != .sharePostcard
+                && zoom >= SharpHexNativeFogUnionRunner.streetDetailMinZoom
+        }
+
+        private func reconcileMacroDeckLayer(
+            on map: MLNMapView,
+            style: MLNStyle,
+            updateBuildings: Bool = false
+        ) {
+            guard view.settings.isFogOverlayVisible else { return }
+            let zoom = elevationFrame?.zoom ?? map.zoomLevel
+            let pitch = elevationFrame?.pitch ?? Double(map.camera.pitch)
+            let projection = elevationFrame?.projection ?? .grounded
+            let wantsGpuMacro = isMacroLayerEligible(zoom: zoom) && (macro58?.hasValidMacroDeckFrame == true)
+            let currentMacro = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId)
+
+            if wantsGpuMacro, let gpuLayer = macro58 {
+                if currentMacro !== gpuLayer {
+                    if let existing = currentMacro {
+                        style.removeLayer(existing)
+                    }
+                    if let veil = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                        style.insertLayer(gpuLayer, above: veil)
+                    } else {
+                        style.addLayer(gpuLayer)
+                    }
+                }
+                gpuLayer.isVisible = true
+            } else if currentMacro is Macro58Layer {
+                if let existing = currentMacro {
+                    style.removeLayer(existing)
+                }
+                if let deckSource = style.source(withIdentifier: VectorFogLayerPolicy.deckSourceId)
+                    ?? style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+                    let vectorMacro = MLNFillExtrusionStyleLayer(
+                        identifier: VectorFogLayerPolicy.fogCloudMacroLayerId,
+                        source: deckSource
+                    )
+                    let resolvedTuning = Cartography35CloudTuning.resolve(for: view.theme)
+                    vectorMacro.isVisible = view.theme.mode != .sunlightHud && resolvedTuning.is3DCloudStackEnabled
+                    vectorMacro.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+                    vectorMacro.fillExtrusionOpacity = NSExpression(forConstantValue: VectorFogLayerPolicy.cloudMacroOpacity(for: view.theme))
+                    vectorMacro.fillExtrusionHasVerticalGradient = NSExpression(forConstantValue: false)
+                    if let veil = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                        style.insertLayer(vectorMacro, above: veil)
+                    } else {
+                        style.addLayer(vectorMacro)
+                    }
+                }
+            }
+
+            let usesGpu = Cartography35FogStyleApplier.shouldUseGpuMacroDeck(
+                live: true,
+                theme: view.theme,
+                isPreview: view.isPreview,
+                styleKind: view.settings.style,
+                zoom: zoom,
+                style: style,
+                macroLayer: macro58
+            )
+            let model = MapElevation(theme: view.theme, pitch: pitch, projection: projection)
+            Cartography35FogStyleApplier.syncElevation(
+                on: style,
+                model: model,
+                zoom: zoom,
+                updateBuildings: updateBuildings,
+                usesGpuMacroDeck: usesGpu
+            )
+        }
+        #endif
         private static var directionalPuckImageCache: [String: UIImage] = [:]
 
         init(_ view: AtlasMapView) {
@@ -4064,6 +4269,9 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MLNMapView, regionWillChangeAnimated animated: Bool) {
+            #if canImport(Metal) && canImport(MetalKit)
+            macro58?.setInteracting(true)
+            #endif
             if let generation = atlasPitchGeneration, view.provider.awaitsAtlasPitch(on: map, generation: generation),
                map.gestureRecognizers?.contains(where: {
                    $0.state == .began || $0.state == .changed || $0.state == .ended
@@ -4105,6 +4313,9 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
+            #if canImport(Metal) && canImport(MetalKit)
+            macro58?.setInteracting(false)
+            #endif
             if !protectsPostcardRoute { view.provider.updateLiveCameraPitch(Double(map.camera.pitch)) }
             let routeScaleChanged = postcardFrame?.routeZoom.map { $0 != map.zoomLevel } ?? false
             if let frame = postcardFrame, frame.routeZoom != nil, map === view.provider.latestPostcardMapView,
@@ -4224,6 +4435,57 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
+            elevationFrame = nil
+            coveredFogBounds = nil
+            lastFogZoom = nil
+            if view.settings.style != .sharePostcard {
+                let reader = MapCameraProjectionLayer(identifier: MapCameraProjectionLayer.layerID)
+                reader.didProject = { [weak self, weak map, weak reader] next in
+                    guard let self, let map, reader === self.projectionReader, let style = map.style else { return }
+                    let model = MapElevation(theme: self.view.theme, pitch: next.pitch, projection: next.projection)
+                    let previous = self.elevationFrame.map {
+                        MapElevation(theme: self.view.theme, pitch: $0.pitch, projection: $0.projection).heightFactor
+                    }
+                    self.elevationFrame = next
+                    #if canImport(Metal) && canImport(MetalKit)
+                    let interacting = map.gestureRecognizers?.contains(where: {
+                        $0.state == .began || $0.state == .changed
+                    }) == true
+                    self.macro58?.updateCamera(
+                        frame: next,
+                        isInteracting: interacting,
+                        isRecordingActive: self.isLiveRecordingActive
+                    )
+                    if self.view.settings.isFogOverlayVisible {
+                        self.reconcileMacroDeckLayer(
+                            on: map,
+                            style: style,
+                            updateBuildings: previous != model.heightFactor
+                        )
+                    } else {
+                        Cartography35FogStyleApplier.syncElevation(
+                            on: style,
+                            model: model,
+                            zoom: next.zoom,
+                            updateBuildings: previous != model.heightFactor,
+                            usesGpuMacroDeck: false
+                        )
+                    }
+                    #else
+                    Cartography35FogStyleApplier.syncElevation(
+                        on: style,
+                        model: model,
+                        zoom: next.zoom,
+                        updateBuildings: previous != model.heightFactor,
+                        usesGpuMacroDeck: false
+                    )
+                    #endif
+                }
+                projectionReader = reader
+                style.addLayer(reader)
+            } else {
+                projectionReader = nil
+            }
             // INVARIANT: Register Cartography 3.5 procedural cloud/stipple patterns synchronously in didFinishLoadingStyle.
             Cartography35PatternAtlas.registerImages(on: style, theme: view.theme)
             // Style loading can precede layout and must not replay a consumed or cancelled pitch.
@@ -4884,12 +5146,22 @@ private struct AtlasMapView: UIViewRepresentable {
                 VectorFogLayerPolicy.legacyFogFrontierStrokeLayerId,
             ]
             let fogSourceIds = [
+                VectorFogLayerPolicy.deckSourceId,
                 VectorFogLayerPolicy.fogFrontierSourceId,
                 VectorFogLayerPolicy.fogHexFacetSourceId,
                 VectorFogLayerPolicy.fogFillSourceId,
             ]
 
             guard view.settings.isFogOverlayVisible else {
+                #if canImport(Metal) && canImport(MetalKit)
+                if let old = macro58 {
+                    old.retire()
+                    if style.layer(withIdentifier: old.identifier) === old {
+                        style.removeLayer(old)
+                    }
+                    macro58 = nil
+                }
+                #endif
                 for layerId in fogLayerIds {
                     if let existing = style.layer(withIdentifier: layerId) {
                         style.removeLayer(existing)
@@ -4930,10 +5202,65 @@ private struct AtlasMapView: UIViewRepresentable {
             )
             lastFogZoom = zoom
             let protectPostcard = shouldMaskPrivacy && view.settings.style == .sharePostcard
+            let isLiveInteractive = view.settings.style != .sharePostcard && !view.isPreview
+            #if canImport(Metal) && canImport(MetalKit)
+            let canHostMacro = isLiveInteractive && view.theme.mode != .sunlightHud
+            if !canHostMacro {
+                if let old = macro58 {
+                    old.retire()
+                    if style.layer(withIdentifier: old.identifier) === old {
+                        style.removeLayer(old)
+                    }
+                    macro58 = nil
+                }
+            } else {
+                if let old = macro58, old.style != nil && old.style !== style {
+                    old.retire()
+                    macro58 = nil
+                }
+                let maskEpoch = currentMacroMaskEpoch(maskPrivacyZones: shouldMaskPrivacy)
+                let layer = macro58 ?? Macro58Layer(identifier: VectorFogLayerPolicy.fogCloudMacroLayerId)
+                macro58 = layer
+                layer.onReadinessChanged = { [weak self, weak map] in
+                    guard let self, let map, let style = map.style else { return }
+                    self.reconcileMacroDeckLayer(on: map, style: style)
+                }
+                let isEmptyMask = isColdOnboarding || (fogGeo.revealedHoles.isEmpty && fogGeo.enclosedFogIslands.isEmpty)
+                layer.submit(
+                    on: map,
+                    theme: view.theme,
+                    provider: view.provider,
+                    maskEpoch: maskEpoch,
+                    geometryRevision: view.provider.fogCellsRevision,
+                    maskPrivacyZones: shouldMaskPrivacy,
+                    includeLiveSessionCells: !shouldMaskPrivacy,
+                    isEmptyMask: isEmptyMask,
+                    cameraFrame: elevationFrame
+                )
+                let useGpuDeck = zoom >= SharpHexNativeFogUnionRunner.streetDetailMinZoom && layer.hasValidMacroDeckFrame
+                Cartography35FogStyleApplier.applyFogLayers(
+                    on: style,
+                    fogGeo: fogGeo,
+                    theme: view.theme,
+                    frame: elevationFrame,
+                    live: true,
+                    macroOverride: useGpuDeck ? layer : nil,
+                    usesGpuMacroDeck: useGpuDeck
+                )
+                if useGpuDeck {
+                    layer.setNeedsDisplay()
+                }
+                return
+            }
+            #endif
             Cartography35FogStyleApplier.applyFogLayers(
                 on: style,
                 fogGeo: protectPostcard ? view.provider.postcardFog(fogGeo, viewport: rawViewport, zoom: zoom) : fogGeo,
-                theme: view.theme
+                theme: view.theme,
+                frame: elevationFrame,
+                live: isLiveInteractive,
+                macroOverride: nil,
+                usesGpuMacroDeck: false
             )
         }
 

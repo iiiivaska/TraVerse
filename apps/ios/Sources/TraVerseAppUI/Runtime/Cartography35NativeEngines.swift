@@ -303,6 +303,130 @@ public struct Cartography35CloudTuning: Sendable, Equatable, Hashable {
     }
 }
 
+public enum TvMapElevation {
+    public static let buildingStops: [(Double, Double)] = [(0.0, 0.0), (50.0, 50.0), (100.0, 88.0), (200.0, 130.0), (400.0, 156.0), (560.0, 164.0)]
+    public static let zoomStops: [(Double, Double)] = [(14.0, 1.0), (17.0, 1.0), (18.5, 0.5), (20.0, 0.25)]
+    public static let pitchStartDeg: Double = 4.0
+    public static let pitchEndDeg: Double = 30.0
+    public static let cloudBaseM: Double = 56.0
+    public static let cloudTopM: Double = 80.0
+    public static let buildingMaxM: Double = 164.0
+    public static let cameraHeightFraction: Double = 0.72
+    public static let deckBaseRatio: Double = 0.996
+    public static let crownThicknessFraction: Double = 0.5
+    public static let capThicknessM: Double = 0.01
+
+    public static func pitchFactor(_ pitchDeg: Double) -> Double {
+        guard pitchDeg.isFinite else { return 0 }
+        return max(0, min(1, (pitchDeg - pitchStartDeg) / (pitchEndDeg - pitchStartDeg)))
+    }
+
+    public static func zoomScale(_ zoom: Double) -> Double {
+        interpolate(zoom, zoomStops)
+    }
+
+    public static func buildingHeight(_ rawHeightM: Double) -> Double {
+        interpolate(rawHeightM, buildingStops)
+    }
+
+    public static func buildingBase(_ rawBaseM: Double, _ rawHeightM: Double) -> Double {
+        let roof = buildingHeight(rawHeightM)
+        let base = buildingHeight(rawBaseM)
+        guard rawHeightM > rawBaseM, roof == buildingMaxM else { return min(base, roof) }
+        return min(base, roof - capThicknessM)
+    }
+
+    public static func cameraScale(_ eyeZM: Double, _ topRefM: Double = cloudTopM,
+                                   _ buildingMaxM: Double = TvMapElevation.buildingMaxM) -> Double {
+        guard eyeZM.isFinite, eyeZM > 0, topRefM.isFinite, topRefM > 0,
+              buildingMaxM.isFinite, buildingMaxM > 0 else { return 0 }
+        return min(1, cameraHeightFraction * eyeZM / max(topRefM, buildingMaxM))
+    }
+
+    public static func projectedHeight(_ heightM: Double, _ clearanceM: Double, _ maxSlope: Double) -> Double {
+        guard heightM.isFinite, heightM > 0, clearanceM.isFinite, clearanceM > 0,
+              maxSlope.isFinite, maxSlope >= 0 else { return 0 }
+        return maxSlope == 0 ? heightM : min(heightM, clearanceM / maxSlope)
+    }
+
+    private static func interpolate(_ x: Double, _ stops: [(Double, Double)]) -> Double {
+        guard x.isFinite, var (a, y) = stops.first else { return 0 }
+        if x <= a { return y }
+        for (b, z) in stops.dropFirst() {
+            if x <= b { return y + (z - y) * ((x - a) / (b - a)) }
+            (a, y) = (b, z)
+        }
+        return y
+    }
+}
+
+struct MapElevation {
+    enum Deck: CaseIterable {
+        case macro, crown, micro
+
+        var layerID: String {
+            switch self {
+            case .macro: VectorFogLayerPolicy.fogCloudMacroLayerId
+            case .crown: VectorFogLayerPolicy.fogCloudCrownLayerId
+            case .micro: VectorFogLayerPolicy.fogCloudMicroLayerId
+            }
+        }
+    }
+
+    let tuning: Cartography35CloudTuning
+    let projection: MapCameraProjection
+    let heightFactor: Double
+
+    init(theme: TvTheme, pitch: Double, projection: MapCameraProjection,
+         tuning: Cartography35CloudTuning? = nil) {
+        let config = tuning ?? .resolve(for: theme)
+        self.tuning = config
+        self.projection = projection
+        let top = Double(config.deckBaseHeightM + config.deckThicknessM)
+        heightFactor = theme.mode == .sunlightHud ? 0 : TvMapElevation.pitchFactor(pitch)
+            * TvMapElevation.cameraScale(projection.eyeZM, top, max(theme.mapFog.buildingMaxHeightM, TvMapElevation.buildingMaxM))
+    }
+
+    func buildingExpression(base: Bool) -> [Any] {
+        let roof: [Any] = ["coalesce", ["get", "render_height"], 6]
+        let bottom: [Any] = ["coalesce", ["get", "render_min_height"], 0]
+        let field: [Any] = base ? ["min", bottom, roof] : roof
+        var expression: [Any] = ["interpolate", ["linear"], ["zoom"]]
+        for (zoom, zoomScale) in TvMapElevation.zoomStops {
+            var curve: [Any] = ["interpolate", ["linear"], field]
+            let scale = heightFactor * zoomScale
+            for (height, value) in TvMapElevation.buildingStops {
+                curve.append(contentsOf: [height, value * scale])
+            }
+            if base, let cap = TvMapElevation.buildingStops.last {
+                let limit = TvMapElevation.buildingBase(cap.0, cap.0 + 1) * scale
+                curve = ["case", ["all", [">=", roof, cap.0], ["<", bottom, roof]], ["min", curve, limit], curve]
+            }
+            expression.append(contentsOf: [zoom, curve] as [Any])
+        }
+        return expression
+    }
+
+    func height(_ deck: Deck, zoom: Double) -> Double {
+        guard tuning.is3DCloudStackEnabled && (deck != .crown || tuning.isCrownDeckEnabled) else { return 0 }
+        let fraction: Double
+        switch deck {
+        case .macro: fraction = 0
+        case .crown: fraction = TvMapElevation.crownThicknessFraction
+        case .micro: fraction = 1
+        }
+        let reference = Double(tuning.deckBaseHeightM) + Double(tuning.deckThicknessM) * fraction
+        return reference * heightFactor * TvMapElevation.zoomScale(zoom)
+    }
+
+    func localHeight(_ deck: Deck, zoom: Double, clearanceM: Double) -> Double {
+        let top = height(.micro, zoom: zoom)
+        guard top > 0 else { return 0 }
+        let safeTop = TvMapElevation.projectedHeight(top, clearanceM, projection.maxSlope)
+        return height(deck, zoom: zoom) * (safeTop / top)
+    }
+}
+
 // MARK: - Periodic Torus Cloud & Botanical Stipple Pattern Atlas (C++20 CFogPrep)
 
 public enum Cartography35PatternAtlas {
@@ -310,7 +434,19 @@ public enum Cartography35PatternAtlas {
     public static let cloudMacroImageId = "fog-cloud-macro-512"
     public static let cloudCrownImageId = "fog-cloud-crown-704"
     public static let cloudMicroImageId = "fog-cloud-micro-256"
+    public static let cloudClearImageId = "fog-cloud-clear-16"
     public static let botanicalStippleImageId = "botanical-stipple-64"
+
+    // INVARIANT: Flat-plateau alpha feather levels keep identical sprite dimensions (704/448 px) so world UV phase stays bit-identical across rings.
+    public static let cloudFeatherLevels: [Double] = [0.10, 0.28, 0.52, 0.78]
+
+    public static func cloudCrownFeatherImageId(level: Int) -> String {
+        "\(cloudCrownImageId)-f\(level)"
+    }
+
+    public static func cloudMicroFeatherImageId(level: Int) -> String {
+        "\(cloudMicroImageId)-f\(level)"
+    }
 
     // INVARIANT: Coprime 11:7 multiples of 64 (704=11*64, 448=7*64, LCM=4928 px) prevent harmonic tiling lock while keeping 256-byte Metal row alignment.
     public static let cloudGroundShadowSizePx = 704
@@ -482,8 +618,22 @@ public enum Cartography35PatternAtlas {
         let groundShadow: UIImage
         let macro: UIImage
         let crown: UIImage
+        let crownFeathers: [UIImage]
         let micro: UIImage
+        let microFeathers: [UIImage]
+        let clear: UIImage
         let stipple: UIImage
+    }
+
+    private static func scaleStraightRgbaAlpha(_ rgba: [UInt8], factor: Double) -> [UInt8] {
+        var scaled = rgba
+        let clamped = min(max(factor, 0.0), 1.0)
+        var i = 3
+        while i < scaled.count {
+            scaled[i] = UInt8(min(255, max(0, Int((Double(scaled[i]) * clamped).rounded()))))
+            i += 4
+        }
+        return scaled
     }
 
     private static let cacheLock = NSLock()
@@ -578,6 +728,11 @@ public enum Cartography35PatternAtlas {
                 width: cloudMicroSizePx,
                 height: cloudMicroSizePx
               ),
+              let clearImg = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
+                [UInt8](repeating: 0, count: 16 * 16 * 4),
+                width: 16,
+                height: 16
+              ),
               let stippleImg = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
                 stippleRaw,
                 width: botanicalStippleSizePx,
@@ -586,11 +741,33 @@ public enum Cartography35PatternAtlas {
             return nil
         }
 
+        var crownFeathers: [UIImage] = []
+        var microFeathers: [UIImage] = []
+        for level in cloudFeatherLevels {
+            guard let crownStep = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
+                scaleStraightRgbaAlpha(crownRaw, factor: level),
+                width: cloudCrownSizePx,
+                height: cloudCrownSizePx
+            ),
+                  let microStep = Cartography35RgbaConverter.makePinned2xUIImageFromStraightRgba(
+                scaleStraightRgbaAlpha(microRaw, factor: level),
+                width: cloudMicroSizePx,
+                height: cloudMicroSizePx
+            ) else {
+                return nil
+            }
+            crownFeathers.append(crownStep)
+            microFeathers.append(microStep)
+        }
+
         let built = CachedTileSet(
             groundShadow: groundShadowImg,
             macro: macroImg,
             crown: crownImg,
+            crownFeathers: crownFeathers,
             micro: microImg,
+            microFeathers: microFeathers,
+            clear: clearImg,
             stipple: stippleImg
         )
         cacheLock.lock()
@@ -613,7 +790,14 @@ public enum Cartography35PatternAtlas {
         style.setImage(tiles.groundShadow, forName: cloudGroundShadowImageId)
         style.setImage(tiles.macro, forName: cloudMacroImageId)
         style.setImage(tiles.crown, forName: cloudCrownImageId)
+        for (index, image) in tiles.crownFeathers.enumerated() {
+            style.setImage(image, forName: cloudCrownFeatherImageId(level: index))
+        }
         style.setImage(tiles.micro, forName: cloudMicroImageId)
+        for (index, image) in tiles.microFeathers.enumerated() {
+            style.setImage(image, forName: cloudMicroFeatherImageId(level: index))
+        }
+        style.setImage(tiles.clear, forName: cloudClearImageId)
         style.setImage(tiles.stipple, forName: botanicalStippleImageId)
     }
 

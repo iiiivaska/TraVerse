@@ -218,13 +218,41 @@ targets:
         product: TraVerseLiveActivityContract
       - package: Design
         product: TraVerseDesignSystem
+  TraVerseAppUITests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ../Tests/TraVerseAppUITests/Macro58ADR0007Tests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TRAVERSE_BUNDLE_ID).Tests
+        SWIFT_VERSION: "5.0"
+        OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DMLN_RENDER_BACKEND_METAL=1
+        TRAVERSE_IOS_STORAGE_FRAMEWORK_DIR: $(PROJECT_DIR)/../../../packages/storage/build/bin/iosArm64/releaseFramework
+        FRAMEWORK_SEARCH_PATHS: $(inherited) "$(TRAVERSE_IOS_STORAGE_FRAMEWORK_DIR)"
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks @loader_path/Frameworks
+    dependencies:
+      - target: TraVerseApp
+      - package: Shell
+        product: TraVerseAppCore
+      - package: MapLibre
+        product: MapLibre
+      - package: Design
+        product: TraVerseDesignSystem
+      - package: Fog
+        product: MapFogEngine
 schemes:
   TraVerseApp:
     build:
       targets:
         TraVerseApp: all
+        TraVerseAppUITests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - TraVerseAppUITests
     archive:
       config: Release
   TraVerseApp-DevPro:
