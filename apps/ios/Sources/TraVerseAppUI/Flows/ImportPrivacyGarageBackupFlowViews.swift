@@ -294,22 +294,6 @@ private struct MilestoneHexConstellationCanvas: View {
                 context.stroke(line, with: .color(gridColor), lineWidth: 1)
             }
 
-            if spec.showPrivacyZoneChip {
-                let radius = w * 0.08
-                for marker in spec.privacyZoneMarkers {
-                    let cx = w * CGFloat(marker.x)
-                    let cy = h * CGFloat(marker.y)
-                    let rect = CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)
-                    let circle = Path(ellipseIn: rect)
-                    context.fill(circle, with: .color(theme.colors.mapPrivacyZone))
-                    context.stroke(
-                        circle,
-                        with: .color(theme.colors.accentPrimary),
-                        style: StrokeStyle(lineWidth: 2, dash: [8, 6])
-                    )
-                }
-            }
-
             let baseRadius: CGFloat
             if spec.dots.count <= 30 {
                 baseRadius = w * 0.028
