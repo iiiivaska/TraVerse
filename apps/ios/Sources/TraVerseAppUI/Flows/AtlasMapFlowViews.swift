@@ -633,7 +633,11 @@ private struct OfflineSearchSheetView: View {
         .background(theme.colors.surfaceCanvas)
         .tvTheme(theme)
         .onAppear {
+            store.setOfflineSearchActive(true)
             store.ensureOfflineGazetteerLoaded()
+        }
+        .onDisappear {
+            store.setOfflineSearchActive(false)
         }
     }
 }

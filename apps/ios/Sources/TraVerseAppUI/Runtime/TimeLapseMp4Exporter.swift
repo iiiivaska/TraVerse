@@ -2435,9 +2435,12 @@ extension LiveMapLibreViewportProvider {
         theme: TvTheme,
         cameraFrame: WebMercatorCameraFrame
     ) async -> CGImage? {
+        IosWorldTileMapLibreBootstrap.install()
         guard let rawStyleJson = try? OfflineAtlasStyle.json(
             basemap: basemap,
+            basemapSourceURLString: effectiveBasemapSourceURLString,
             packBBox: packBBox,
+            packBBoxes: effectiveRegionalMaskBBoxes,
             overviewBasemap: overviewBasemap,
             theme: theme,
             relief: false

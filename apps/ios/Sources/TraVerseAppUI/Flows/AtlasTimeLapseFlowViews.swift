@@ -1859,7 +1859,9 @@ private struct AtlasTimeLapseMapCanvas: View {
         if let provider {
             AtlasTimeLapseLiveMapLibreView(
                 basemap: provider.basemap,
+                basemapSourceURLString: provider.effectiveBasemapSourceURLString,
                 packBBox: provider.packBBox,
+                regionalMaskBBoxes: provider.effectiveRegionalMaskBBoxes,
                 overviewBasemap: provider.overviewBasemap,
                 fallbackCenter: provider.center,
                 unlockedFogCells: unlockedFogCells,
@@ -1940,7 +1942,9 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
     @Environment(\.tvTheme) var theme
 
     let basemap: URL?
+    let basemapSourceURLString: String?
     let packBBox: RegionPackCatalogBBox?
+    let regionalMaskBBoxes: [RegionPackCatalogBBox]
     let overviewBasemap: URL?
     let fallbackCenter: RedactedGeoPoint
     let unlockedFogCells: [FogCellInput]
@@ -1953,9 +1957,12 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> AtlasTimeLapseLayoutAwareMapView {
+        IosWorldTileMapLibreBootstrap.install()
         let styleJson = (try? OfflineAtlasStyle.json(
             basemap: basemap,
+            basemapSourceURLString: basemapSourceURLString,
             packBBox: packBBox,
+            packBBoxes: regionalMaskBBoxes,
             overviewBasemap: overviewBasemap,
             theme: theme,
             relief: false
@@ -1987,6 +1994,8 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         let styleChanged = previous.theme.preset != theme.preset
             || previous.theme.mode != theme.mode
             || previous.basemap != basemap
+            || previous.basemapSourceURLString != basemapSourceURLString
+            || previous.regionalMaskBBoxes != regionalMaskBBoxes
         let contentChanged = previous.unlockedFogCells.count != unlockedFogCells.count
             || previous.unlockedFogCells.first?.cellId != unlockedFogCells.first?.cellId
             || previous.unlockedFogCells.last?.cellId != unlockedFogCells.last?.cellId
@@ -1997,7 +2006,9 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         if styleChanged {
             let styleJson = (try? OfflineAtlasStyle.json(
                 basemap: basemap,
+                basemapSourceURLString: basemapSourceURLString,
                 packBBox: packBBox,
+                packBBoxes: regionalMaskBBoxes,
                 overviewBasemap: overviewBasemap,
                 theme: theme,
                 relief: false

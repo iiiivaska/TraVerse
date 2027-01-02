@@ -45,7 +45,9 @@ enum OfflineAtlasStyle {
     // INVARIANT: Layer builders are split into small helpers so arm64 Debug stack frames stay well below 32 KB.
     static func json(
         basemap: URL?,
+        basemapSourceURLString: String? = nil,
         packBBox: RegionPackCatalogBBox? = nil,
+        packBBoxes: [RegionPackCatalogBBox] = [],
         overviewBasemap: URL? = bundledOverviewURL(),
         theme: TvTheme,
         relief: Bool,
@@ -58,6 +60,10 @@ enum OfflineAtlasStyle {
         let m = theme.mapFog
         let isSunlight = theme.mode == .sunlightHud
         let resolvedGlyphs = glyphsTemplate ?? bundledGlyphsURLTemplate()
+        let effectiveBasemapSourceURL: String? = basemapSourceURLString ?? basemap.map { "pmtiles://" + $0.absoluteString }
+        let effectiveMaskBBoxes: [RegionPackCatalogBBox] = !packBBoxes.isEmpty
+            ? packBBoxes
+            : (packBBox.map { [$0] } ?? [])
 
         var sources: [String: Any] = [:]
         var layers: [[String: Any]] = [
@@ -73,10 +79,10 @@ enum OfflineAtlasStyle {
             layers.append(contentsOf: makeOverviewLayers(m: m))
         }
 
-        if let basemap {
-            if let packBBox {
-                sources["regional-mask"] = makeRegionalMaskSource(packBBox: packBBox)
-                // INVARIANT: cover coarse z6 overview vectors strictly inside packBBox at street zooms z7+.
+        if let effectiveBasemapSourceURL {
+            if !effectiveMaskBBoxes.isEmpty {
+                sources["regional-mask"] = makeRegionalMaskSource(packBBoxes: effectiveMaskBBoxes)
+                // INVARIANT: cover coarse z6 overview vectors strictly inside mounted packBBoxes at street zooms z7+.
                 layers.append([
                     "id": "regional-ground",
                     "type": "fill",
@@ -91,7 +97,7 @@ enum OfflineAtlasStyle {
 
             sources["basemap"] = [
                 "type": "vector",
-                "url": "pmtiles://" + basemap.absoluteString,
+                "url": effectiveBasemapSourceURL,
                 "attribution": "© OpenStreetMap contributors",
             ]
             let floorMinZoom: Double? = overviewBasemap != nil ? 7.0 : nil
@@ -204,21 +210,26 @@ enum OfflineAtlasStyle {
         return dict
     }
 
-    private static func makeRegionalMaskSource(packBBox: RegionPackCatalogBBox) -> [String: Any] {
-        let ring: [[Double]] = [
-            [packBBox.minLon, packBBox.minLat],
-            [packBBox.maxLon, packBBox.minLat],
-            [packBBox.maxLon, packBBox.maxLat],
-            [packBBox.minLon, packBBox.maxLat],
-            [packBBox.minLon, packBBox.minLat],
-        ]
+    private static func makeRegionalMaskSource(packBBoxes: [RegionPackCatalogBBox]) -> [String: Any] {
+        let polygons: [[[[Double]]]] = packBBoxes.map { box in
+            [
+                [
+                    [box.minLon, box.minLat],
+                    [box.maxLon, box.minLat],
+                    [box.maxLon, box.maxLat],
+                    [box.minLon, box.maxLat],
+                    [box.minLon, box.minLat],
+                ]
+            ]
+        }
         return [
             "type": "geojson",
             "data": [
                 "type": "Feature",
+                "properties": [:] as [String: Any],
                 "geometry": [
-                    "type": "Polygon",
-                    "coordinates": [ring],
+                    "type": "MultiPolygon",
+                    "coordinates": polygons,
                 ],
             ],
         ]

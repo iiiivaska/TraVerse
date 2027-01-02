@@ -185,6 +185,9 @@ public final class TraVerseUiStore: ObservableObject {
     public var onSearchOfflineGazetteer: ((_ query: String, _ cameraCenter: RedactedGeoPoint?) -> [GazetteerSearchResult])?
     public var onEnsureGazetteerReady: (@Sendable () async -> Bool)?
     public var onLoadGazetteerMacroEntries: (() -> [GazetteerEntry])?
+    private var gazetteerLoadGeneration: UInt64 = 0
+    private var isOfflineSearchActive: Bool = false
+    public private(set) var isReplayingOfflineSearchAfterWarmup: Bool = false
     public var onSaveSavedRoute: ((_ record: SavedRouteRecord, _ originSource: String) throws -> Void)?
     public var onListSavedRoutes: ((_ regionPackId: String?) throws -> [SavedRouteRecord])?
     public var onSetSavedRouteFavorite: ((_ id: String, _ isFavorite: Bool) throws -> Bool)?
@@ -2059,21 +2062,45 @@ public final class TraVerseUiStore: ObservableObject {
 
     // MARK: - v2.1.0 Offline Search, Saved Routes, GPX-to-Navigate & Bike Switcher
 
+    public func setOfflineSearchActive(_ active: Bool) {
+        isOfflineSearchActive = active
+    }
+
     public func ensureOfflineGazetteerLoaded() {
         guard let loader = onEnsureGazetteerReady else { return }
+        gazetteerLoadGeneration &+= 1
+        let expectedGeneration = gazetteerLoadGeneration
         Task { @MainActor [weak self] in
             let ready = await loader()
-            self?.atlasMap.isGazetteerReady = ready
+            guard let self, self.gazetteerLoadGeneration == expectedGeneration else { return }
+            self.handleGazetteerWarmupCompleted(isReady: ready)
         }
+    }
+
+    public func handleGazetteerWarmupCompleted(isReady: Bool) {
+        atlasMap.isGazetteerReady = isReady
+        guard isReady, isOfflineSearchActive else { return }
+        let trimmed = atlasMap.offlineSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard let searcher = onSearchOfflineGazetteer else {
+            atlasMap.offlineSearchResults = []
+            return
+        }
+        let cameraCenter = latestUserLocation ?? (mapViewportProvider as? LiveMapLibreViewportProvider)?.center
+        isReplayingOfflineSearchAfterWarmup = true
+        defer { isReplayingOfflineSearchAfterWarmup = false }
+        atlasMap.offlineSearchResults = searcher(trimmed, cameraCenter)
     }
 
     public func performOfflineSearch(query: String) {
         atlasMap.offlineSearchQuery = query
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
+            isOfflineSearchActive = false
             atlasMap.offlineSearchResults = []
             return
         }
+        isOfflineSearchActive = true
         let cameraCenter = latestUserLocation ?? (mapViewportProvider as? LiveMapLibreViewportProvider)?.center
         if let searcher = onSearchOfflineGazetteer {
             atlasMap.offlineSearchResults = searcher(trimmed, cameraCenter)
