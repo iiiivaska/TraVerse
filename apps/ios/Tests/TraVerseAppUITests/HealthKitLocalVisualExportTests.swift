@@ -455,4 +455,210 @@ final class HealthKitLocalVisualExportTests: XCTestCase {
         XCTAssertFalse(redacted.contains("37.6150"))
         XCTAssertFalse(redacted.contains("hk.sqlite"))
     }
+
+    private func buildMinimalMp4ExportPlan() throws -> TimeLapseVideoExportPlan {
+        let hex = try XCTUnwrap(H3CellGeometry.latLngToCell(lat: 55.7720, lon: 37.6420))
+        let planResult = TimeLapseVideoExportPlanner.buildPlan(
+            shareSafeUnlockedHexes: [
+                PersistedTimedHexUnlock(hexId: hex, unlockedAtMs: 1_750_000_000_000, isSocialAndBackupEligible: true),
+            ],
+            rideSummaries: [],
+            activePrivacyZones: [],
+            hexCenterResolver: { H3CellGeometry.cellToLatLng($0) },
+            privacyTrimSeed: 42,
+            resolution: .hd720p,
+            totalRideableHexCount: 1_000,
+            cityNameRu: "Москва"
+        )
+        guard case .ready(let plan) = planResult else {
+            XCTFail("Expected ready MP4 export plan")
+            throw TimeLapseMp4ExportError.encoderInitializationFailed
+        }
+        return plan
+    }
+
+    private func assertValidReadableMp4(at url: URL) async throws {
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "Expected MP4 file at \(url.path)")
+        let data = try Data(contentsOf: url)
+        XCTAssertGreaterThan(data.count, 10_000, "Encoded MP4 must have non-trivial size")
+        // ISO BMFF / MP4 container header: bytes 4..<8 == "ftyp"
+        XCTAssertEqual(Array(data[4..<8]), Array("ftyp".utf8), "MP4 must start with valid ISO BMFF ftyp box")
+
+        let asset = AVURLAsset(url: url)
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(videoTracks.count, 1)
+        XCTAssertEqual(audioTracks.count, 0)
+        let naturalSize = try await videoTracks[0].load(.naturalSize)
+        XCTAssertEqual(Int(naturalSize.width), 720)
+        XCTAssertEqual(Int(naturalSize.height), 1280)
+        let duration = try await asset.load(.duration)
+        XCTAssertEqual(CMTimeGetSeconds(duration), 7.0, accuracy: 0.25)
+
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(value: 2, timescale: 30)
+        let frame = try generator.copyCGImage(at: CMTime(seconds: 2.0, preferredTimescale: 600), actualTime: nil)
+        XCTAssertEqual(frame.width, 720)
+        XCTAssertEqual(frame.height, 1280)
+    }
+
+    func testParallelExportsWithIsolatedDirectoriesPreserveActiveTempDuringPurgeAllAndProduceValidMp4s() async throws {
+        let fm = FileManager.default
+        let plan = try buildMinimalMp4ExportPlan()
+        let rootA = fm.temporaryDirectory.appendingPathComponent("tv386-iso-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("tv386-iso-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let scopeA = TraVerseShareTempScope(baseDirectory: rootA, ownerId: "worker-a")
+        let scopeB = TraVerseShareTempScope(baseDirectory: rootB, ownerId: "worker-b")
+        XCTAssertNotEqual(scopeA.directory().standardizedFileURL, scopeB.directory().standardizedFileURL)
+
+        let staleB = scopeB.directory().appendingPathComponent("stale-crash-b.png")
+        try Data("stale".utf8).write(to: staleB, options: .atomic)
+
+        let arrivedAtBarrier = DispatchSemaphore(value: 0)
+        let releaseBarrier = DispatchSemaphore(value: 0)
+        let exporterA = TimeLapseMp4Exporter(storageScope: scopeA)
+        let defaultMoveA = exporterA.atomicMoveFile
+        exporterA.atomicMoveFile = { source, destination in
+            XCTAssertTrue(source.lastPathComponent.hasSuffix(".mp4.tmp"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+            arrivedAtBarrier.signal()
+            XCTAssertEqual(releaseBarrier.wait(timeout: .now() + 30), .success)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "Active .mp4.tmp of A must survive purgeAll of B")
+            try defaultMoveA(source, destination)
+        }
+
+        let exportATask = Task.detached {
+            try await exporterA.exportMp4(
+                plan: plan,
+                theme: TvTheme.resolve(.atlasLight),
+                baseMapImage: nil,
+                gazetteerEntries: [],
+                nativeCore: nil
+            )
+        }
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = arrivedAtBarrier.wait(timeout: .now() + 30)
+                continuation.resume()
+            }
+        }
+
+        // Purge B's isolated directory and run B's export while A is held right before atomicMoveFile.
+        scopeB.purgeAll()
+        XCTAssertFalse(fm.fileExists(atPath: staleB.path), "purgeAll must remove stale files in B's own scope")
+
+        let exporterB = TimeLapseMp4Exporter(storageScope: scopeB)
+        let urlB = try await exporterB.exportMp4(
+            plan: plan,
+            theme: TvTheme.resolve(.atlasLight),
+            baseMapImage: nil,
+            gazetteerEntries: [],
+            nativeCore: nil
+        )
+        defer { scopeB.cleanupExportedFile(at: urlB) }
+
+        releaseBarrier.signal()
+        let urlA = try await exportATask.value
+        defer { scopeA.cleanupExportedFile(at: urlA) }
+
+        XCTAssertTrue(urlA.resolvingSymlinksInPath().path.hasPrefix(scopeA.directory().resolvingSymlinksInPath().path + "/"))
+        XCTAssertTrue(urlB.resolvingSymlinksInPath().path.hasPrefix(scopeB.directory().resolvingSymlinksInPath().path + "/"))
+        try await assertValidReadableMp4(at: urlA)
+        try await assertValidReadableMp4(at: urlB)
+
+        let remainingA = try fm.contentsOfDirectory(at: scopeA.directory(), includingPropertiesForKeys: nil)
+        let remainingB = try fm.contentsOfDirectory(at: scopeB.directory(), includingPropertiesForKeys: nil)
+        XCTAssertEqual(remainingA.map(\.lastPathComponent), [urlA.lastPathComponent])
+        XCTAssertEqual(remainingB.map(\.lastPathComponent), [urlB.lastPathComponent])
+    }
+
+    func testParallelExportsInSharedParentDirectoryProtectActiveTempDuringPurgeAllAndCleanStaleArtifacts() async throws {
+        let fm = FileManager.default
+        let plan = try buildMinimalMp4ExportPlan()
+        let sharedBase = fm.temporaryDirectory.appendingPathComponent("tv386-shared-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: sharedBase, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: sharedBase) }
+
+        let scopeA = TraVerseShareTempScope(baseDirectory: sharedBase, ownerId: "instance-a")
+        let scopeB = TraVerseShareTempScope(baseDirectory: sharedBase, ownerId: "instance-b")
+        let sharedDir = scopeA.directory()
+
+        // Seed both a stale crash PNG and an abandoned (unlocked) staging directory from a simulated prior crash.
+        let stalePng = sharedDir.appendingPathComponent("stale-crash-shared.png")
+        try Data("stale".utf8).write(to: stalePng, options: .atomic)
+        let abandonedStaging = sharedDir.appendingPathComponent("traverse-timelapse-abandoned.staging", isDirectory: true)
+        try fm.createDirectory(at: abandonedStaging, withIntermediateDirectories: true)
+        try Data("owner=dead\npid=0\n".utf8).write(
+            to: abandonedStaging.appendingPathComponent(TraVerseShareTempStorage.activeLockFileName),
+            options: .atomic
+        )
+        try Data("orphan".utf8).write(
+            to: abandonedStaging.appendingPathComponent("traverse-timelapse-abandoned.mp4.tmp"),
+            options: .atomic
+        )
+
+        let arrivedAtBarrier = DispatchSemaphore(value: 0)
+        let releaseBarrier = DispatchSemaphore(value: 0)
+        let exporterA = TimeLapseMp4Exporter(storageScope: scopeA)
+        let defaultMoveA = exporterA.atomicMoveFile
+        exporterA.atomicMoveFile = { source, destination in
+            XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+            arrivedAtBarrier.signal()
+            XCTAssertEqual(releaseBarrier.wait(timeout: .now() + 30), .success)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "Active .mp4.tmp of A must survive shared-dir purgeAll")
+            try defaultMoveA(source, destination)
+        }
+
+        let exportATask = Task.detached {
+            try await exporterA.exportMp4(
+                plan: plan,
+                theme: TvTheme.resolve(.atlasLight),
+                baseMapImage: nil,
+                gazetteerEntries: [],
+                nativeCore: nil
+            )
+        }
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = arrivedAtBarrier.wait(timeout: .now() + 30)
+                continuation.resume()
+            }
+        }
+
+        // Purge on the same shared parent directory must remove stale/abandoned files but preserve A's active staging/.mp4.tmp.
+        scopeB.purgeAll()
+        XCTAssertFalse(fm.fileExists(atPath: stalePng.path), "purgeAll must still clean stale PNGs")
+        XCTAssertFalse(fm.fileExists(atPath: abandonedStaging.path), "purgeAll must still clean unlocked abandoned staging dirs")
+
+        let exporterB = TimeLapseMp4Exporter(storageScope: scopeB)
+        let urlB = try await exporterB.exportMp4(
+            plan: plan,
+            theme: TvTheme.resolve(.atlasLight),
+            baseMapImage: nil,
+            gazetteerEntries: [],
+            nativeCore: nil
+        )
+        defer { scopeB.cleanupExportedFile(at: urlB) }
+
+        releaseBarrier.signal()
+        let urlA = try await exportATask.value
+        defer { scopeA.cleanupExportedFile(at: urlA) }
+
+        try await assertValidReadableMp4(at: urlA)
+        try await assertValidReadableMp4(at: urlB)
+
+        let remaining = try fm.contentsOfDirectory(at: sharedDir, includingPropertiesForKeys: nil)
+        XCTAssertEqual(Set(remaining.map(\.lastPathComponent)), Set([urlA.lastPathComponent, urlB.lastPathComponent]))
+    }
 }

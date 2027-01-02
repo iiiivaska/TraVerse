@@ -3,6 +3,9 @@ import CoreGraphics
 import CoreImage
 import CoreText
 import CoreVideo
+#if canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import MapFogEngine
 import TraVerseAppCore
@@ -16,13 +19,187 @@ import MapLibre
 
 // MARK: - Ephemeral On-Device Share Storage (Caches/TraVerseShareTemp/, Excluded from iCloud Backup)
 
+public struct TraVerseShareTempScope: Equatable, Sendable {
+    public let baseDirectory: URL?
+    public let ownerId: String
+
+    public init(
+        baseDirectory: URL? = nil,
+        ownerId: String = UUID().uuidString.lowercased()
+    ) {
+        self.baseDirectory = baseDirectory
+        self.ownerId = ownerId
+    }
+
+    public static let `default` = TraVerseShareTempScope(baseDirectory: nil, ownerId: "default")
+
+    public func directory(fileManager: FileManager = .default) -> URL {
+        TraVerseShareTempStorage.shareTempDirectory(baseDirectory: baseDirectory, fileManager: fileManager)
+    }
+
+    public func cleanupExportedFile(at url: URL?, fileManager: FileManager = .default) {
+        TraVerseShareTempStorage.cleanupExportedFile(at: url, baseDirectory: baseDirectory, fileManager: fileManager)
+    }
+
+    public func purgeAll(fileManager: FileManager = .default) {
+        TraVerseShareTempStorage.purgeAll(baseDirectory: baseDirectory, ownerId: ownerId, fileManager: fileManager)
+    }
+}
+
 public enum TraVerseShareTempStorage {
     public static let directoryName = "TraVerseShareTemp"
+    internal static let activeLockFileName = ".active.lock"
 
-    /// Returns `Caches/TraVerseShareTemp/` (excluded from iCloud Backup, never in Documents),
-    /// falling back to `temporaryDirectory/TraVerseShareTemp/` when Caches is unavailable.
-    public static func shareTempDirectory(fileManager: FileManager = .default) -> URL {
-        let baseDir = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+    private final class ActiveExportRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var leasesByToken: [UUID: Set<String>] = [:]
+        private var refCountByPath: [String: Int] = [:]
+
+        func register(paths: Set<String>) -> UUID {
+            let token = UUID()
+            lock.lock()
+            leasesByToken[token] = paths
+            for path in paths {
+                refCountByPath[path, default: 0] += 1
+            }
+            lock.unlock()
+            return token
+        }
+
+        func unregister(token: UUID) {
+            lock.lock()
+            if let paths = leasesByToken.removeValue(forKey: token) {
+                for path in paths {
+                    let next = (refCountByPath[path] ?? 1) - 1
+                    if next <= 0 {
+                        refCountByPath.removeValue(forKey: path)
+                    } else {
+                        refCountByPath[path] = next
+                    }
+                }
+            }
+            lock.unlock()
+        }
+
+        func isActive(paths: Set<String>) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            for path in paths {
+                if (refCountByPath[path] ?? 0) > 0 {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    internal final class ActiveExportLease: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ended = false
+        private let token: UUID
+        private let stagingDirectory: URL
+        private var lockFileDescriptor: Int32
+
+        fileprivate init(token: UUID, stagingDirectory: URL, lockFileDescriptor: Int32) {
+            self.token = token
+            self.stagingDirectory = stagingDirectory
+            self.lockFileDescriptor = lockFileDescriptor
+        }
+
+        func end(removeStagingDirectory: Bool = true, fileManager: FileManager = .default) {
+            lock.lock()
+            if ended {
+                lock.unlock()
+                return
+            }
+            ended = true
+            let fd = lockFileDescriptor
+            lockFileDescriptor = -1
+            lock.unlock()
+
+            #if canImport(Darwin)
+            if fd >= 0 {
+                _ = flock(fd, LOCK_UN)
+                _ = close(fd)
+            }
+            #endif
+            if removeStagingDirectory, fileManager.fileExists(atPath: stagingDirectory.path) {
+                try? fileManager.removeItem(at: stagingDirectory)
+            }
+            TraVerseShareTempStorage.activeRegistry.unregister(token: token)
+        }
+
+        deinit {
+            end(removeStagingDirectory: false)
+        }
+    }
+
+    private static let activeRegistry = ActiveExportRegistry()
+
+    private static func normalizedPathVariants(for url: URL) -> Set<String> {
+        let standardized = url.standardizedFileURL.path
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return [standardized, resolved]
+    }
+
+    internal static func beginActiveExport(
+        stagingDirectory: URL,
+        ownerId: String,
+        fileManager: FileManager = .default
+    ) -> ActiveExportLease {
+        if !fileManager.fileExists(atPath: stagingDirectory.path) {
+            try? fileManager.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+        }
+        let token = activeRegistry.register(paths: normalizedPathVariants(for: stagingDirectory))
+        var fd: Int32 = -1
+        #if canImport(Darwin)
+        let lockURL = stagingDirectory.appendingPathComponent(activeLockFileName, isDirectory: false)
+        fd = open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        if fd >= 0 {
+            _ = flock(fd, LOCK_EX | LOCK_NB)
+            let metadata = "owner=\(ownerId)\npid=\(getpid())\n"
+            _ = metadata.withCString { cStr in
+                write(fd, cStr, strlen(cStr))
+            }
+        }
+        #endif
+        return ActiveExportLease(
+            token: token,
+            stagingDirectory: stagingDirectory,
+            lockFileDescriptor: fd
+        )
+    }
+
+    internal static func isActiveExportEntry(_ entry: URL, fileManager: FileManager = .default) -> Bool {
+        if activeRegistry.isActive(paths: normalizedPathVariants(for: entry)) {
+            return true
+        }
+        #if canImport(Darwin)
+        let lockURL = entry.appendingPathComponent(activeLockFileName, isDirectory: false)
+        if fileManager.fileExists(atPath: lockURL.path) {
+            let fd = open(lockURL.path, O_RDONLY)
+            if fd >= 0 {
+                defer { _ = close(fd) }
+                if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+                    return true
+                }
+                _ = flock(fd, LOCK_UN)
+            }
+        }
+        #endif
+        return false
+    }
+
+    /// Returns `<baseDirectory>/TraVerseShareTemp/` when `baseDirectory` is injected, or `Caches/TraVerseShareTemp/`
+    /// in production (excluded from iCloud Backup, never in Documents), falling back to `temporaryDirectory/TraVerseShareTemp/`.
+    public static func shareTempDirectory(
+        baseDirectory: URL? = nil,
+        fileManager: FileManager = .default
+    ) -> URL {
+        // INVARIANT: On Darwin FileManager.temporaryDirectory ignores TMPDIR (confstr _CS_DARWIN_USER_TEMP_DIR),
+        // so tests/workers MUST inject baseDirectory to isolate ephemeral storage across concurrent processes.
+        let baseDir = baseDirectory
+            ?? fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
         let dir = baseDir.appendingPathComponent(directoryName, isDirectory: true)
         if !fileManager.fileExists(atPath: dir.path) {
@@ -36,17 +213,29 @@ public enum TraVerseShareTempStorage {
     }
 
     /// Removes an exported temporary visual file if it lives inside `TraVerseShareTemp`.
-    public static func cleanupExportedFile(at url: URL?, fileManager: FileManager = .default) {
+    public static func cleanupExportedFile(
+        at url: URL?,
+        baseDirectory: URL? = nil,
+        fileManager: FileManager = .default
+    ) {
         guard let url else { return }
-        let standardized = url.standardizedFileURL.path
-        let tempRoot = shareTempDirectory(fileManager: fileManager).standardizedFileURL.path
-        guard standardized.hasPrefix(tempRoot + "/") else { return }
+        let targetResolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let tempRootResolved = shareTempDirectory(baseDirectory: baseDirectory, fileManager: fileManager)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        guard targetResolved.hasPrefix(tempRootResolved + "/") else { return }
         try? fileManager.removeItem(at: url)
     }
 
-    /// Purges all stale exported visual files inside `Caches/TraVerseShareTemp/` (e.g., after app crash/termination).
-    public static func purgeAll(fileManager: FileManager = .default) {
-        let dir = shareTempDirectory(fileManager: fileManager)
+    /// Purges stale exported visual files inside `TraVerseShareTemp/` while preserving any active export staging directories.
+    public static func purgeAll(
+        baseDirectory: URL? = nil,
+        ownerId: String? = nil,
+        fileManager: FileManager = .default
+    ) {
+        _ = ownerId
+        let dir = shareTempDirectory(baseDirectory: baseDirectory, fileManager: fileManager)
         guard let entries = try? fileManager.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: nil,
@@ -55,6 +244,9 @@ public enum TraVerseShareTempStorage {
             return
         }
         for entry in entries {
+            if isActiveExportEntry(entry, fileManager: fileManager) {
+                continue
+            }
             try? fileManager.removeItem(at: entry)
         }
     }
@@ -662,10 +854,12 @@ public enum TimeLapseMp4ExportError: Error, Equatable, Sendable {
 }
 
 public final class TimeLapseMp4Exporter: @unchecked Sendable {
+    public let storageScope: TraVerseShareTempScope
     internal var atomicMoveFile: (URL, URL) throws -> Void
     internal var onBeforeFrameAppend: ((Int, AVAssetWriter) -> Void)?
 
-    public init() {
+    public init(storageScope: TraVerseShareTempScope = .default) {
+        self.storageScope = storageScope
         self.atomicMoveFile = { src, dst in
             try FileManager.default.moveItem(at: src, to: dst)
         }
@@ -673,11 +867,13 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
     }
 
     internal init(
+        storageScope: TraVerseShareTempScope = .default,
         atomicMoveFile: @escaping (URL, URL) throws -> Void = { src, dst in
             try FileManager.default.moveItem(at: src, to: dst)
         },
         onBeforeFrameAppend: ((Int, AVAssetWriter) -> Void)? = nil
     ) {
+        self.storageScope = storageScope
         self.atomicMoveFile = atomicMoveFile
         self.onBeforeFrameAppend = onBeforeFrameAppend
     }
@@ -712,39 +908,48 @@ public final class TimeLapseMp4Exporter: @unchecked Sendable {
         baseMapImage: CGImage?,
         gazetteerEntries: [GazetteerEntry] = [],
         nativeCore: (any NativeCoreBridging)? = nil,
-        outputDirectory: URL = TraVerseShareTempStorage.shareTempDirectory(),
+        outputDirectory: URL? = nil,
         onProgressPercent: @escaping @Sendable (Int) -> Void = { _ in }
     ) async throws -> URL {
-        let uuid = UUID().uuidString.lowercased()
-        let finalURL = outputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).mp4", isDirectory: false)
-        // INVARIANT: AVAssetWriter writes to a unique .mp4.tmp file (unlinked on cancel/error) and atomically moves to .mp4 on finishWriting.
-        let tempURL = outputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).mp4.tmp", isDirectory: false)
-        let stagingDir = outputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).staging", isDirectory: true)
         let fm = FileManager.default
+        let resolvedOutputDirectory = outputDirectory ?? storageScope.directory(fileManager: fm)
+        if !fm.fileExists(atPath: resolvedOutputDirectory.path) {
+            try? fm.createDirectory(at: resolvedOutputDirectory, withIntermediateDirectories: true)
+        }
 
-        func cleanupTemp() {
-            if fm.fileExists(atPath: tempURL.path) {
-                try? fm.removeItem(at: tempURL)
-            }
-            if fm.fileExists(atPath: stagingDir.path) {
-                try? fm.removeItem(at: stagingDir)
-            }
-        }
-        defer {
-            if fm.fileExists(atPath: stagingDir.path) {
-                try? fm.removeItem(at: stagingDir)
-            }
-        }
+        let uuid = UUID().uuidString.lowercased()
+        let finalURL = resolvedOutputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).mp4", isDirectory: false)
+        // INVARIANT: AVAssetWriter writes .mp4.tmp inside an owned, flock-protected .staging dir so concurrent purgeAll() cannot unlink active artifacts before atomicMoveFile.
+        let stagingDir = resolvedOutputDirectory.appendingPathComponent("traverse-timelapse-\(uuid).staging", isDirectory: true)
+        let tempURL = stagingDir.appendingPathComponent("traverse-timelapse-\(uuid).mp4.tmp", isDirectory: false)
 
         if Task.isCancelled {
             throw TimeLapseMp4ExportError.cancelled
         }
 
-        cleanupTemp()
         if fm.fileExists(atPath: finalURL.path) {
             try? fm.removeItem(at: finalURL)
         }
-        try? fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        let activeLease = TraVerseShareTempStorage.beginActiveExport(
+            stagingDirectory: stagingDir,
+            ownerId: storageScope.ownerId,
+            fileManager: fm
+        )
+
+        func cleanupTemp() {
+            if fm.fileExists(atPath: tempURL.path) {
+                try? fm.removeItem(at: tempURL)
+            }
+            activeLease.end(removeStagingDirectory: true, fileManager: fm)
+        }
+        defer {
+            activeLease.end(removeStagingDirectory: true, fileManager: fm)
+        }
+
+        if Task.isCancelled {
+            cleanupTemp()
+            throw TimeLapseMp4ExportError.cancelled
+        }
 
         let width = plan.resolution.widthPx
         let height = plan.resolution.heightPx
