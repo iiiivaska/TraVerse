@@ -1,14 +1,18 @@
 {
   "pack_id": "ru-yar-yaroslavl",
-  "display_name": "Ярославль и Золотое кольцо",
+  "display_name": "Ярославская область",
+  "name_en": "Yaroslavl Oblast",
   "epoch_name": "yaroslavl",
   "wave": 1,
+  "priority_rank": 5,
   "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-YAR",
+  "description_ru": "Ярославская область полностью (Ярославль, Рыбинск, Ростов Великий, Переславль-Залесский, Углич, Пошехонье, Любим, Брейтово)",
   "bbox": [
-    38.0,
-    56.75,
-    40.25,
-    58.5
+    37.25,
+    56.5,
+    41.25,
+    59.0
   ],
   "checkpoints_lat_lon": {
     "yaroslavl": [
@@ -22,6 +26,10 @@
     "rybinsk": [
       58.0484,
       38.8583
+    ],
+    "pereslavl_zalessky": [
+      56.7393,
+      38.8563
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

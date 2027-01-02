@@ -6,7 +6,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import AbstractSet, Any, Mapping, Sequence
+from typing import AbstractSet, Any, Callable, Mapping, Sequence
 
 from region_pack_builder.codec import CodecError, compress_bytes, decompress_bytes
 from region_pack_builder.epoch import (
@@ -243,6 +243,40 @@ class AreasIndexSummary:
             "tvhx_uncompressed_sha256": self.tvhx_uncompressed_sha256,
             "area_count": self.area_count,
         }
+
+
+def filter_area_records_by_subject(
+    areas: Sequence[AreaRecord],
+    subject_clipper: Any,
+    *,
+    cell_to_latlng: Callable[[int], tuple[float, float]] | None = None,
+) -> list[AreaRecord]:
+    """Clip AreaRecord H3 memberships strictly to `subject_clipper` (ADR-0008 §3)."""
+    if subject_clipper is None:
+        return list(areas)
+    filtered: list[AreaRecord] = []
+    for area in areas:
+        kept = tuple(
+            subject_clipper.filter_h3_indices(
+                area.h3_indices,
+                cell_to_latlng=cell_to_latlng,
+            )
+        )
+        if not kept:
+            continue
+        coverage = area.coverage if len(kept) == len(area.h3_indices) else "PARTIAL"
+        filtered.append(
+            AreaRecord(
+                area_id=area.area_id,
+                kind=area.kind,
+                name_ru=area.name_ru,
+                name_en=area.name_en,
+                geometry_version=area.geometry_version,
+                coverage=coverage,
+                h3_indices=kept,
+            )
+        )
+    return filtered
 
 
 def load_area_records_from_json(path: Path) -> list[AreaRecord]:

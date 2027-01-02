@@ -1,14 +1,26 @@
 {
   "pack_id": "ru-mos-region",
-  "display_name": "Москва и Подмосковье",
+  "display_name": "Московская область",
+  "name_en": "Moscow Oblast",
   "epoch_name": "mos-region",
   "wave": 1,
+  "priority_rank": 2,
   "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-MOS",
+  "include_subject_iso_codes_outside_bboxes": {
+    "RU-MOW": [
+      37.32,
+      55.57,
+      37.88,
+      55.92
+    ]
+  },
+  "description_ru": "Московская область полностью (включая Можайск, Волоколамск, Шаховскую, Талдом, Дубну, Шатуру, Серебряные Пруды и периметр ТиНАО)",
   "bbox": [
-    36.25,
-    54.75,
+    35.0,
+    54.25,
     40.25,
-    56.75
+    57.0
   ],
   "checkpoints_lat_lon": {
     "moscow_center": [
@@ -26,6 +38,14 @@
     "zvenigorod": [
       55.7308,
       36.8548
+    ],
+    "mozhaysk": [
+      55.5022,
+      36.0285
+    ],
+    "dubna": [
+      56.7361,
+      37.1622
     ]
   },
   "tilejson": "https://tiles.openfreemap.org/planet",

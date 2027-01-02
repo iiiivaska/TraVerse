@@ -8,7 +8,7 @@ import struct
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from region_pack_builder.codec import CodecError, compress_bytes, decompress_bytes
 
@@ -157,6 +157,30 @@ class HexRecord:
             surface_class=surface_class,
             rideable_flags=rideable_flags,
         )
+
+
+def filter_hex_records_by_subject(
+    records: Sequence[HexRecord],
+    subject_clipper: Any,
+    *,
+    cell_to_latlng: Callable[[int], tuple[float, float]] | None = None,
+) -> list[HexRecord]:
+    """Filter HexRecord items strictly to cells owned by `subject_clipper` (ADR-002 §2.3)."""
+    if subject_clipper is None:
+        return list(records)
+    owned_ids = set(
+        subject_clipper.filter_h3_indices(
+            (r.h3_index for r in records),
+            cell_to_latlng=cell_to_latlng,
+        )
+    )
+    filtered = [r for r in records if r.h3_index in owned_ids]
+    if not filtered:
+        iso = getattr(subject_clipper, "subject_iso_code", "unknown")
+        raise HexIndexError(
+            f"Subject boundary filter for {iso!r} removed all {len(records)} hex records"
+        )
+    return filtered
 
 
 @dataclass(frozen=True)

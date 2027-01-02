@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-tve-tver",
+  "display_name": "Тверская область",
+  "name_en": "Tver Oblast",
+  "epoch_name": "tve-tver",
+  "wave": 2,
+  "priority_rank": 9,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-TVE",
+  "description_ru": "Тверская область полностью (Тверь, Торжок, Ржев, Кимры, Конаково, Калязин, Кашин, Вышний Волочёк, Бологое, Осташков, Торопец, Весьегонск)",
+  "bbox": [
+    30.75,
+    55.5,
+    38.5,
+    59.0
+  ],
+  "checkpoints_lat_lon": {
+    "tver": [
+      56.8587,
+      35.9176
+    ],
+    "torzhok": [
+      57.0398,
+      34.9606
+    ],
+    "rzhev": [
+      56.2624,
+      34.3275
+    ],
+    "kalyazin": [
+      57.2419,
+      37.8492
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

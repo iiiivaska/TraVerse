@@ -947,11 +947,11 @@ class TestForbiddenTerritoriesMatrix(unittest.TestCase):
 
 
 class TestFortyRussiaConfigs(unittest.TestCase):
-    def test_all_40_wave1_and_wave2_configs_valid_unique_disjoint_l2_and_spb_ssot(self) -> None:
+    def test_all_50_wave1_and_wave2_configs_valid_unique_disjoint_l2_and_city_ssot(self) -> None:
         wave1_files = sorted((_PIPELINE_ROOT / "config/russia/wave1").glob("*.json"))
         wave2_files = sorted((_PIPELINE_ROOT / "config/russia/wave2").glob("*.json"))
-        self.assertEqual(len(wave1_files), 21, f"Expected 21 wave1 configs, got {len(wave1_files)}")
-        self.assertEqual(len(wave2_files), 19, f"Expected 19 wave2 configs, got {len(wave2_files)}")
+        self.assertEqual(len(wave1_files), 23, f"Expected 23 wave1 configs, got {len(wave1_files)}")
+        self.assertEqual(len(wave2_files), 27, f"Expected 27 wave2 configs, got {len(wave2_files)}")
 
         index = ForbiddenTerritoryIndex(DEFAULT_FORBIDDEN_GEOJSON_PATH)
         seen_ids: set[str] = set()
@@ -1016,7 +1016,7 @@ class TestFortyRussiaConfigs(unittest.TestCase):
                         f"{pack_id}.{cname} inside forbidden territory",
                     )
 
-        self.assertEqual(len(seen_ids), 40)
+        self.assertEqual(len(seen_ids), 50)
         self.assertEqual(seen_districts, set(ALLOWED_RUSSIA_GEOFABRIK_DISTRICTS))
 
         # D-10: SSOT equality between root config/saint-petersburg.json and wave1/ru-spe-saint-petersburg.json.
@@ -1034,13 +1034,32 @@ class TestFortyRussiaConfigs(unittest.TestCase):
         ):
             self.assertEqual(spb_wave1[key], spb_root[key], f"SSOT drift on {key} for ru-spe-saint-petersburg")
 
-        # D-10: zero unintentional owned_l2_tile_ids overlap across all 40 Russia packs.
+        # SSOT equality between root config/moscow.json and wave1/ru-mow-moscow.json.
+        mow_root = json.loads((_PIPELINE_ROOT / "config/moscow.json").read_text(encoding="utf-8"))
+        mow_wave1 = by_id["ru-mow-moscow"]
+        for key in (
+            "pack_id",
+            "display_name",
+            "epoch_name",
+            "bbox",
+            "checkpoints_lat_lon",
+            "tilejson",
+            "osm_source",
+            "dem_source",
+        ):
+            self.assertEqual(mow_wave1[key], mow_root[key], f"SSOT drift on {key} for ru-mow-moscow")
+
+        # D-10: zero unintentional owned_l2_tile_ids overlap across all 32 non-CFO Russia packs.
         # Only intentional nested city-in-oblast pair: ru-spe-saint-petersburg ⊂ ru-len-oblast.
+        # Individual CFO subject packs use subject-enclosing 0.25-deg envelopes (deduplicated by
+        # multipack_assembler on unified graph_epoch_id) and are verified in test_cfo_coverage_completeness.py.
         allowed_nested = {("ru-len-oblast", "ru-spe-saint-petersburg")}
-        sorted_ids = sorted(owned_l2_by_id)
-        for i in range(len(sorted_ids)):
-            for j in range(i + 1, len(sorted_ids)):
-                pair = (sorted_ids[i], sorted_ids[j])
+        non_cfo_ids = sorted(
+            pid for pid, cfg in by_id.items() if cfg["federal_district"] != "central-fed-district"
+        )
+        for i in range(len(non_cfo_ids)):
+            for j in range(i + 1, len(non_cfo_ids)):
+                pair = (non_cfo_ids[i], non_cfo_ids[j])
                 if pair in allowed_nested:
                     continue
                 overlap = owned_l2_by_id[pair[0]] & owned_l2_by_id[pair[1]]
@@ -1056,7 +1075,10 @@ class TestFortyRussiaConfigs(unittest.TestCase):
             "ru-len-oblast",
             "ru-kgd-kaliningrad",
             "ru-pri-vladivostok",
-            "ru-bel-kursk-bryansk",
+            "ru-bel-belgorod",
+            "ru-bry-bryansk",
+            "ru-krs-kursk",
+            "ru-smo-smolensk",
             "ru-sta-caucasus",
         }
         for pid in required_border_packs:

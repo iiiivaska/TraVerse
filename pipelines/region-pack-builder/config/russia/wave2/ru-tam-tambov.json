@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-tam-tambov",
+  "display_name": "Тамбовская область",
+  "name_en": "Tambov Oblast",
+  "epoch_name": "tam-tambov",
+  "wave": 2,
+  "priority_rank": 16,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-TAM",
+  "description_ru": "Тамбовская область полностью (Тамбов, Мичуринск, Рассказово, Моршанск, Кирсанов, Котовск, Уварово, Жердевка, Умёт)",
+  "bbox": [
+    39.75,
+    51.5,
+    43.25,
+    54.0
+  ],
+  "checkpoints_lat_lon": {
+    "tambov": [
+      52.7212,
+      41.4523
+    ],
+    "michurinsk": [
+      52.8939,
+      40.4911
+    ],
+    "morshansk": [
+      53.4436,
+      41.8103
+    ],
+    "kirsanov": [
+      52.6536,
+      42.7322
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

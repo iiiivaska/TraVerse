@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-kos-kostroma",
+  "display_name": "Костромская область",
+  "name_en": "Kostroma Oblast",
+  "epoch_name": "kos-kostroma",
+  "wave": 2,
+  "priority_rank": 18,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-KOS",
+  "description_ru": "Костромская область полностью (Кострома, Буй, Шарья, Нерехта, Мантурово, Галич, Волгореченск, Солигалич, Чухлома, Кологрив, Вохма)",
+  "bbox": [
+    40.25,
+    57.25,
+    47.75,
+    59.75
+  ],
+  "checkpoints_lat_lon": {
+    "kostroma": [
+      57.7679,
+      40.9269
+    ],
+    "nerekhta": [
+      57.4597,
+      40.5733
+    ],
+    "galich": [
+      58.3783,
+      42.3489
+    ],
+    "sharya": [
+      58.3683,
+      45.5125
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}

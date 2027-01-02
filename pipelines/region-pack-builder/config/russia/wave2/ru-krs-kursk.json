@@ -1,0 +1,39 @@
+{
+  "pack_id": "ru-krs-kursk",
+  "display_name": "Курская область",
+  "name_en": "Kursk Oblast",
+  "epoch_name": "krs-kursk",
+  "wave": 2,
+  "priority_rank": 12,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-KRS",
+  "description_ru": "Курская область полностью в границах до 2014 г. (Курск, Железногорск, Курчатов, Льгов, Рыльск, Суджа, Обоянь, Щигры, Касторное)",
+  "bbox": [
+    34.0,
+    50.75,
+    38.75,
+    52.5
+  ],
+  "checkpoints_lat_lon": {
+    "kursk": [
+      51.7373,
+      36.1873
+    ],
+    "zheleznogorsk": [
+      52.3372,
+      35.3672
+    ],
+    "rylsk": [
+      51.5681,
+      34.6828
+    ],
+    "shchigry": [
+      51.8758,
+      36.9061
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/central-fed-district.poly"
+}

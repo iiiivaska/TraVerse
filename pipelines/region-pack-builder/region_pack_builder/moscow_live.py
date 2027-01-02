@@ -46,17 +46,22 @@ from region_pack_builder.pre2014_borders import (
     ForbiddenTerritoryIndex,
     PolyClipper,
     Pre2014BorderError,
+    SubjectBoundaryClipper,
+    SubjectBoundaryPartition,
     _iter_pmtiles_tile_entries,
+    _shapely_geom_to_rings,
     _tile_bounds_lon_lat,
     _tile_pixel_to_lat_lon,
     config_requires_planetiler,
     resolve_osm_mirror_url,
     resolve_poly_clipper,
+    resolve_subject_boundary_clipper,
     tileid_to_zxy,
     validate_download_redirect_url,
     validate_osm_source_url,
     validate_pack_config,
     validate_poly_url,
+    validate_subject_iso_code,
 )
 from region_pack_builder.routing_tar import CanonicalTile
 
@@ -917,7 +922,55 @@ def build_graph(pbf, work):
     return cfg
 
 
-def graph_cells(cfg, tiles, bbox, dem, *, clipper: PolyClipper | None = None):
+def extract_admin4_subject_polygons_from_pbf(pbf_path: Path) -> SubjectBoundaryPartition:
+    """Extract all complete admin_level=4 ISO3166-2 subject polygons from an OSM PBF extract.
+
+    Incomplete neighbor relations clipped at an extract edge (e.g. outer RU-MOS in BBBike
+    Moscow.osm.pbf) are skipped cleanly; missing target subjects still fail closed in
+    `SubjectBoundaryPartition.clipper_for()`.
+    """
+    from shapely import from_wkb
+
+    wkb_factory = osmium.geom.WKBFactory()
+    by_iso: dict[str, list] = {}
+    for obj in osmium.FileProcessor(pbf_path).with_areas():
+        if not obj.is_area():
+            continue
+        tags = obj.tags
+        if tags.get("boundary") != "administrative" or tags.get("admin_level") != "4":
+            continue
+        raw_iso = tags.get("ISO3166-2")
+        if not raw_iso:
+            continue
+        try:
+            iso = validate_subject_iso_code(raw_iso)
+            wkb_hex = wkb_factory.create_multipolygon(obj)
+            geom = from_wkb(bytes.fromhex(wkb_hex))
+        except (Pre2014BorderError, RuntimeError, ValueError, Exception):
+            continue
+        if geom.is_empty:
+            continue
+        if not geom.is_valid:
+            geom = geom.buffer(0)
+        rings = _shapely_geom_to_rings(geom)
+        if rings:
+            by_iso.setdefault(iso, []).extend(rings)
+    if not by_iso:
+        raise Pre2014BorderError(
+            f"No admin_level=4 ISO3166-2 subject polygons found in OSM PBF: {pbf_path}"
+        )
+    return SubjectBoundaryPartition(by_iso)
+
+
+def graph_cells(
+    cfg,
+    tiles,
+    bbox,
+    dem,
+    *,
+    clipper: PolyClipper | None = None,
+    subject_clipper: SubjectBoundaryClipper | None = None,
+):
     active_clipper = clipper if clipper is not None else PolyClipper(bbox)
     graph = GraphUtils(cfg)
     cells = set()
@@ -942,9 +995,13 @@ def graph_cells(cfg, tiles, bbox, dem, *, clipper: PolyClipper | None = None):
     records = []
     for cell in sorted(cells):
         lat, lon = h3.cell_to_latlng(cell)
-        if active_clipper.contains_lon_lat(lon, lat, strict_bbox=True):
-            height = mosaic.sample(lat, lon)
-            records.append({"h3_index": cell, "elevation_m": height})
+        if not active_clipper.contains_lon_lat(lon, lat, strict_bbox=True):
+            continue
+        # INVARIANT (ADR-002 §2.3 / ADR-0008 §3): each H3 Res 10 cell belongs to strictly one subject.
+        if subject_clipper is not None and not subject_clipper.owns_lon_lat(lon, lat):
+            continue
+        height = mosaic.sample(lat, lon)
+        records.append({"h3_index": cell, "elevation_m": height})
     print(f"{edge_count} directed graph edges, {len(records)} rideable H3 cells (DEM tiles: {', '.join(mosaic.tile_names)})")
     return records
 
@@ -958,6 +1015,9 @@ def prepare(
     planetiler_jar: str | Path | None = None,
     java_bin: str | Path | None = None,
     config_base_dir: Path | None = None,
+    subject_partition: SubjectBoundaryPartition | None = None,
+    subject_boundaries_geojson: Path | None = None,
+    subject_poly_dir: Path | None = None,
 ):
     if basemap_source not in SUPPORTED_BASEMAP_SOURCES:
         raise ValueError(
@@ -1005,6 +1065,15 @@ def prepare(
         _download_poly,
         config_base_dir=config_base_dir,
     )
+    subject_clipper = resolve_subject_boundary_clipper(
+        config,
+        subject_partition=subject_partition,
+        subject_boundaries_geojson=subject_boundaries_geojson,
+        subject_poly_dir=subject_poly_dir,
+        osm_source_pbf=source,
+        admin4_extractor=extract_admin4_subject_polygons_from_pbf,
+        config_base_dir=config_base_dir,
+    )
     cropped = work / "roads.osm.pbf"
     clip_roads(
         source,
@@ -1015,7 +1084,14 @@ def prepare(
     )
     cfg = build_graph(cropped, work)
     dem_mosaic = load_skadi_dem_mosaic(config, cache, download)
-    records = graph_cells(cfg, work / "tiles", config["bbox"], dem_mosaic, clipper=clipper)
+    records = graph_cells(
+        cfg,
+        work / "tiles",
+        config["bbox"],
+        dem_mosaic,
+        clipper=clipper,
+        subject_clipper=subject_clipper,
+    )
     (work / "hex.json").write_text(json.dumps(records))
     if basemap_source == "planetiler":
         basemap_planetiler(

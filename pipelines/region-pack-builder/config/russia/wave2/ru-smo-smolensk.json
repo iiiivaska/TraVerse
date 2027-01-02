@@ -1,0 +1,39 @@
+{
+  "pack_id": "ru-smo-smolensk",
+  "display_name": "Смоленская область",
+  "name_en": "Smolensk Oblast",
+  "epoch_name": "smo-smolensk",
+  "wave": 2,
+  "priority_rank": 10,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-SMO",
+  "description_ru": "Смоленская область полностью (Смоленск, Вязьма, Гагарин, Рославль, Десногорск, Ярцево, Сафоново, Рудня, Велиж)",
+  "bbox": [
+    30.75,
+    53.25,
+    35.5,
+    56.25
+  ],
+  "checkpoints_lat_lon": {
+    "smolensk": [
+      54.7818,
+      32.0401
+    ],
+    "yartsevo": [
+      55.0667,
+      32.6956
+    ],
+    "vyazma": [
+      55.2104,
+      34.2951
+    ],
+    "roslavl": [
+      53.9522,
+      32.8639
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "poly_url": "https://download.geofabrik.de/russia/central-fed-district.poly"
+}

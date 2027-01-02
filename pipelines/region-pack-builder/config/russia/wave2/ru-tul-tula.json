@@ -1,0 +1,38 @@
+{
+  "pack_id": "ru-tul-tula",
+  "display_name": "Тульская область",
+  "name_en": "Tula Oblast",
+  "epoch_name": "tul-tula",
+  "wave": 2,
+  "priority_rank": 6,
+  "federal_district": "central-fed-district",
+  "subject_iso_code": "RU-TUL",
+  "description_ru": "Тульская область полностью (Тула, Новомосковск, Алексин, Ефремов, Белёв, Суворов, Заокский, Венёв)",
+  "bbox": [
+    35.75,
+    52.75,
+    39.0,
+    55.0
+  ],
+  "checkpoints_lat_lon": {
+    "tula": [
+      54.1931,
+      37.6173
+    ],
+    "novomoskovsk": [
+      54.011,
+      38.2906
+    ],
+    "aleksin": [
+      54.5078,
+      37.0717
+    ],
+    "yefremov": [
+      53.1472,
+      38.1136
+    ]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/central-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}
