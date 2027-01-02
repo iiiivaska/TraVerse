@@ -22,7 +22,7 @@ class TVBAManifestTest(unittest.TestCase):
             tiles = root / "tiles"
             tile = tiles / tile_for_lat_lon(52.4, 13.4, 2).rel_path
             tile.parent.mkdir(parents=True)
-            tile.write_bytes(b"identical synthetic tile")
+            tile.write_bytes(b"TVTILEv1:identical synthetic tile")
             cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
 
             def build(name, source, config):
