@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -46,7 +47,11 @@ from region_pack_builder.hex_index import (
     validate_hex_index,
 )
 from region_pack_builder.manifest import ManifestError, validate_region_pack, verify_epoch_packs
-from region_pack_builder.pipeline import build_region_pack, build_synthetic_region_pack
+from region_pack_builder.pipeline import (
+    build_region_pack,
+    build_synthetic_region_pack,
+    compute_pack_content_version,
+)
 from region_pack_builder.publish_r2 import IMMUTABLE_CACHE_CONTROL, publish_region_packs_to_r2
 from region_pack_builder.routing_tar import tile_for_lat_lon
 
@@ -579,6 +584,116 @@ class TestPackManifestAndCatalogAdr0008Contract(unittest.TestCase):
                 self.assertEqual(report["status"], "PASS")
                 self.assertEqual(report["area_count"], 2)
                 self.assertEqual(spy_decompress.call_count, 1)
+
+    def test_pr418_content_version_and_moscow_build_script_bind_denominator_and_areas_index(self) -> None:
+        common = dict(
+            graph_digest="1" * 64,
+            basemap_sha256="2" * 64,
+            hex_input_sha256="3" * 64,
+            osm_snapshot_sha256="4" * 64,
+            graph_lua_sha256="5" * 64,
+        )
+        v_int = compute_pack_content_version(**common, hex_denominator_version=20261205)
+        v_str = compute_pack_content_version(**common, hex_denominator_version="2026.12.05")
+        v_bumped = compute_pack_content_version(**common, hex_denominator_version=2026120501)
+        v_areas_1 = compute_pack_content_version(
+            **common, hex_denominator_version=20261205, areas_input_sha256="a" * 64
+        )
+        v_areas_2 = compute_pack_content_version(
+            **common, hex_denominator_version=20261205, areas_input_sha256="b" * 64
+        )
+
+        self.assertEqual(v_int, v_str)
+        self.assertNotEqual(v_int, v_bumped)
+        self.assertNotEqual(v_int, v_areas_1)
+        self.assertNotEqual(v_areas_1, v_areas_2)
+
+        pipeline_dir = Path(_PIPELINE_ROOT)
+        repo_root = pipeline_dir.parents[1]
+        script_path = repo_root / "scripts" / "build-moscow-region-pack.py"
+        base_cfg = json.loads((pipeline_dir / "config" / "moscow-center.json").read_text(encoding="utf-8"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def run_build(name: str, denom: object, areas_json: Path | None = None) -> dict:
+                cfg_path = root / f"{name}.json"
+                cfg_path.write_text(
+                    json.dumps({**base_cfg, "hex_denominator_version": denom}),
+                    encoding="utf-8",
+                )
+                out_dir = root / f"out_{name}"
+                cmd = [
+                    sys.executable,
+                    str(script_path),
+                    "--config",
+                    str(cfg_path),
+                    "--offline-fixture",
+                    "--output-dir",
+                    str(out_dir),
+                ]
+                if areas_json is not None:
+                    cmd.extend(["--areas-input-json", str(areas_json)])
+                res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, f"{name} failed:\n{res.stdout}\n{res.stderr}")
+                return json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+
+            m_int = run_build("int", 20261205)
+            m_str = run_build("str", "2026.12.05")
+            m_bumped = run_build("bumped", 2026120501)
+
+            self.assertEqual(m_int["pack_version"], m_str["pack_version"])
+            self.assertEqual(m_int, m_str)
+            self.assertNotEqual(m_int["pack_version"], m_bumped["pack_version"])
+            self.assertEqual(m_bumped["hex_denominator_version"], 2026120501)
+
+            fixture_cells = sorted(read_hex_index_cells(root / "out_int" / "hex_index.bin.zst"))
+            areas_v1 = root / "areas_v1.json"
+            areas_v1.write_text(
+                json.dumps(
+                    {
+                        "areas": [
+                            {
+                                "area_id": "ru-mow:district:tverskoy",
+                                "kind": "DISTRICT",
+                                "name_ru": "Тверской",
+                                "name_en": "Tverskoy",
+                                "geometry_version": 20261205,
+                                "coverage": "PARTIAL",
+                                "h3_indices": fixture_cells[:2],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            areas_v2 = root / "areas_v2.json"
+            areas_v2.write_text(
+                json.dumps(
+                    {
+                        "areas": [
+                            {
+                                "area_id": "ru-mow:district:tverskoy",
+                                "kind": "DISTRICT",
+                                "name_ru": "Тверской",
+                                "name_en": "Tverskoy",
+                                "geometry_version": 20261205,
+                                "coverage": "PARTIAL",
+                                "h3_indices": fixture_cells[:3],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            m_areas_1 = run_build("areas1", 20261205, areas_json=areas_v1)
+            m_areas_2 = run_build("areas2", 20261205, areas_json=areas_v2)
+
+            self.assertIn("areas_index_json_zst", m_areas_1["artifacts"])
+            self.assertIn("areas_index_json_zst", m_areas_2["artifacts"])
+            self.assertNotEqual(m_int["pack_version"], m_areas_1["pack_version"])
+            self.assertNotEqual(m_areas_1["pack_version"], m_areas_2["pack_version"])
 
 
 if __name__ == "__main__":

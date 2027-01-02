@@ -22,6 +22,7 @@ from region_pack_builder.epoch import (
     parse_hex_denominator_version,
     sha256_file,
 )
+from region_pack_builder.pipeline import compute_pack_content_version
 from region_pack_builder.pre2014_borders import (
     Pre2014BorderError,
     config_requires_planetiler,
@@ -108,6 +109,12 @@ def main():
         help="Optional path to Java 25+ binary for --basemap-source planetiler",
     )
     parser.add_argument(
+        "--areas-input-json",
+        type=Path,
+        default=None,
+        help="Optional JSON file of district/park area records for artifacts.areas_index_json_zst",
+    )
+    parser.add_argument(
         "--strict-pre2014",
         action="store_true",
         help="Run cli.py validate --strict-pre2014 (including intermediate clipped roads.osm.pbf in live mode)",
@@ -162,14 +169,24 @@ def main():
         graph_digest = hashlib.sha256(
             "".join(sha256_file(tile) for tile in tiles).encode()
         ).hexdigest()
-        inputs = [
-            graph_digest,
-            sha256_file(work / "basemap.pmtiles"),
-            sha256_file(work / "hex.json"),
-            fingerprint,
-            sha256_file(DEFAULT_GRAPH_LUA_PATH),
-        ]
-        content_version = hashlib.sha256("".join(inputs).encode()).hexdigest()[:12]
+        hex_denominator_version = parse_hex_denominator_version(
+            config.get("hex_denominator_version", timestamp[:10])
+        )
+        areas_input_path = (
+            args.areas_input_json.resolve()
+            if args.areas_input_json is not None
+            else (work / "areas.json" if (work / "areas.json").is_file() else None)
+        )
+        areas_input_sha256 = sha256_file(areas_input_path) if areas_input_path is not None else None
+        content_version = compute_pack_content_version(
+            graph_digest=graph_digest,
+            basemap_sha256=sha256_file(work / "basemap.pmtiles"),
+            hex_input_sha256=sha256_file(work / "hex.json"),
+            osm_snapshot_sha256=fingerprint,
+            graph_lua_sha256=sha256_file(DEFAULT_GRAPH_LUA_PATH),
+            hex_denominator_version=hex_denominator_version,
+            areas_input_sha256=areas_input_sha256,
+        )
         epoch = {
             "epoch_name": f"{config['epoch_name']}-{mode}",
             "osm_snapshot_timestamp": timestamp,
@@ -177,9 +194,7 @@ def main():
             "valhalla_version": "3.9.3",
             "valhalla_graph_schema_version": "3.9",
             "h3_library_version": "4.5.1",
-            "hex_denominator_version": parse_hex_denominator_version(
-                config.get("hex_denominator_version", timestamp[:10])
-            ),
+            "hex_denominator_version": hex_denominator_version,
             "build_params": {
                 "bbox": config["bbox"],
                 "tiles_sha256": graph_digest,
@@ -224,6 +239,7 @@ def main():
                 "--output-dir",
                 bundle,
             ]
+            + (["--areas-input-json", str(areas_input_path)] if areas_input_path is not None else [])
             + ([] if args.offline_fixture else ["--codec", "zstd"]),
             check=True,
         )

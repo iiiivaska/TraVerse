@@ -27,6 +27,7 @@ from region_pack_builder.epoch import (
     EpochConfig,
     compute_graph_epoch_id,
     generate_valhalla_config,
+    parse_hex_denominator_version,
 )
 from region_pack_builder.hex_index import (
     HexRecord,
@@ -41,6 +42,32 @@ from region_pack_builder.routing_tar import (
     select_tiles_for_bbox,
     tile_for_lat_lon,
 )
+
+
+def compute_pack_content_version(
+    *,
+    graph_digest: str,
+    basemap_sha256: str,
+    hex_input_sha256: str,
+    osm_snapshot_sha256: str,
+    graph_lua_sha256: str,
+    hex_denominator_version: int | str,
+    areas_input_sha256: str | None = None,
+) -> str:
+    # INVARIANT (PR #418 / immutable CDN): any change to normalized hex_denominator_version or
+    # optional areas_index input must deterministically bump content_version / pack_version.
+    normalized_denom = parse_hex_denominator_version(hex_denominator_version)
+    payload = {
+        "graph_digest": graph_digest,
+        "basemap_sha256": basemap_sha256,
+        "hex_input_sha256": hex_input_sha256,
+        "osm_snapshot_sha256": osm_snapshot_sha256,
+        "graph_lua_sha256": graph_lua_sha256,
+        "hex_denominator_version": normalized_denom,
+        "areas_input_sha256": areas_input_sha256 or "",
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:12]
 
 
 def build_region_pack(
