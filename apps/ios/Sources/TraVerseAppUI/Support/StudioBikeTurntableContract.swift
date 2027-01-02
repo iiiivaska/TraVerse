@@ -999,3 +999,138 @@ public enum StudioBikeTurntableProjection {
         )
     }
 }
+
+public enum StudioBikeTurntableAccessibility {
+    public static let adjustableStepDeg: Double = 45.0
+    public static let stageHintRu: String = "Меняет ракурс с шагом 45 градусов"
+    public static let resetAngleActionLabelRu: String = "Вернуть исходный ракурс"
+    public static let rotateStepButtonLabelRu: String = "Повернуть велосипед на 90 градусов"
+    public static let quickServiceHintRu: String = "Записывает обслуживание компонента"
+    public static let unavailableAngleValueRu: String = "Ракурс недоступен"
+
+    public enum SortPriority {
+        public static let stageAngle: Double = 10.0
+        public static let quickService: Double = 1.0
+        public static let rotateStep: Double = 0.0
+
+        public static func wearPin(for anchorKey: GarageBikeAnchorKey) -> Double {
+            8.0 - Double(anchorKey.ordinal)
+        }
+    }
+
+    public enum ElementRole: Equatable, Sendable {
+        case adjustableStage
+        case wearPin(GarageBikeAnchorKey)
+        case quickService(GarageBikeAnchorKey)
+        case rotateStep
+    }
+
+    public struct ElementDescriptor: Equatable, Sendable {
+        public let role: ElementRole
+        public let label: String
+        public let value: String?
+        public let hint: String?
+        public let isSelected: Bool
+        public let sortPriority: Double
+        public let supportsAdjustable: Bool
+        public let customActionLabels: [String]
+    }
+
+    public static func stageLabel(bikeName: String) -> String {
+        "Велосипед \(bikeName)"
+    }
+
+    public static func angleValue(displayedFrameIndex: Int?, frameCount: Int) -> String {
+        guard let displayedFrameIndex else { return unavailableAngleValueRu }
+        let degrees = GarageBikeTurntableMath.frameIndexToAngleDeg(displayedFrameIndex, frameCount: frameCount)
+        return degrees.formatted(
+            .number
+                .grouping(.never)
+                .precision(.fractionLength(0...1))
+                .locale(Locale(identifier: "ru_RU"))
+        ) + "°"
+    }
+
+    public static func pinHint(isSelected: Bool) -> String {
+        isSelected ? "Скрывает сведения о ТО" : "Показывает сведения о ТО"
+    }
+
+    public static func quickServiceLabel(actionTitle: String, pinLabelRu: String) -> String {
+        "\(actionTitle): \(pinLabelRu)"
+    }
+
+    public static func elements(
+        bikeName: String,
+        displayedFrameIndex: Int?,
+        frameCount: Int,
+        visiblePins: [ProjectedStudioWearPin],
+        activeSelectedAnchor: GarageBikeAnchorKey?,
+        hasQuickServiceHandler: Bool
+    ) -> [ElementDescriptor] {
+        var result: [ElementDescriptor] = []
+        result.reserveCapacity(visiblePins.count + 3)
+
+        result.append(
+            ElementDescriptor(
+                role: .adjustableStage,
+                label: stageLabel(bikeName: bikeName),
+                value: angleValue(displayedFrameIndex: displayedFrameIndex, frameCount: frameCount),
+                hint: stageHintRu,
+                isSelected: false,
+                sortPriority: SortPriority.stageAngle,
+                supportsAdjustable: true,
+                customActionLabels: [resetAngleActionLabelRu]
+            )
+        )
+
+        for pin in visiblePins {
+            let selected = pin.anchorKey == activeSelectedAnchor
+            result.append(
+                ElementDescriptor(
+                    role: .wearPin(pin.anchorKey),
+                    label: pin.labelRu,
+                    value: pin.remainingDetailRu,
+                    hint: pinHint(isSelected: selected),
+                    isSelected: selected,
+                    sortPriority: SortPriority.wearPin(for: pin.anchorKey),
+                    supportsAdjustable: false,
+                    customActionLabels: []
+                )
+            )
+        }
+
+        if hasQuickServiceHandler,
+           let expandedPin = visiblePins.first(where: { $0.presentation.showExpandedPill }),
+           let actionTitle = expandedPin.serviceActionLabelRu {
+            result.append(
+                ElementDescriptor(
+                    role: .quickService(expandedPin.anchorKey),
+                    label: quickServiceLabel(actionTitle: actionTitle, pinLabelRu: expandedPin.labelRu),
+                    value: nil,
+                    hint: quickServiceHintRu,
+                    isSelected: false,
+                    sortPriority: SortPriority.quickService,
+                    supportsAdjustable: false,
+                    customActionLabels: []
+                )
+            )
+        }
+
+        result.append(
+            ElementDescriptor(
+                role: .rotateStep,
+                label: rotateStepButtonLabelRu,
+                value: nil,
+                hint: nil,
+                isSelected: false,
+                sortPriority: SortPriority.rotateStep,
+                supportsAdjustable: false,
+                customActionLabels: []
+            )
+        )
+
+        return result.sorted { lhs, rhs in
+            lhs.sortPriority > rhs.sortPriority
+        }
+    }
+}
