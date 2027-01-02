@@ -1,8 +1,22 @@
 package com.traverse.app.di
 
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import android.graphics.RectF
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.traverse.app.ui.flows.drawMilestonePreviewCanvas
+import com.traverse.app.ui.io.AndroidPostcardRenderer
 import com.traverse.app.ui.io.MilestonePostcardLayout
 import com.traverse.app.ui.io.PostcardGeometryLayout
+import com.traverse.app.ui.io.PostcardPalette
+import com.traverse.designsystem.generated.TvTheme
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
@@ -35,8 +49,10 @@ import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.main.MainDatabase
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.util.Properties
+import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -337,6 +353,186 @@ class MaintenanceIslandAndMilestonePostcardTest {
         assertEquals(3, specWithoutZone.constellation.dots.size)
         assertEquals(0, specWithoutZone.constellation.maskedOutHexCount)
         assertNotNull(specWithoutZone.islandStatText)
+    }
+
+    @Test
+    fun milestonePostcardPreviewAndPngOmitPrivacyZoneMarkerWhenCenterInsideFrame() {
+        val hexInsideRadius = HexId(0x8a1f1d481707fffL)
+        val hexInsideBuffer = HexId(0x8a1f1d481717fffL)
+        val hexNorth = HexId(0x8a1f1d481727fffL)
+        val hexSouth = HexId(0x8a1f1d481737fffL)
+        val hexWest = HexId(0x8a1f1d481747fffL)
+        val hexEast = HexId(0x8a1f1d481757fffL)
+
+        // Active HOME Privacy Zone with jittered effectiveCenter = (55.7505, 37.6105), radius 500m (+100m buffer = 600m).
+        val homeZone = PrivacyZone(
+            id = UuidV7("0193a5b0-0000-7000-8000-000000000107"),
+            name = "Дом",
+            kind = PrivacyZoneKind.HOME,
+            centerLatDeg = 55.7500,
+            centerLonDeg = 37.6100,
+            radiusMeters = 500.0,
+            jitterLatDeg = 0.0005,
+            jitterLonDeg = 0.0005,
+            createdAtMs = 1_000L,
+            active = true,
+        )
+
+        // Four allowed hexes surround effectiveCenter on N/S/W/E (~2 km away) so the zone center falls squarely inside the frame bbox.
+        val coords = mapOf(
+            hexInsideRadius to GeoCoordinate(55.7505, 37.6105), // 0 m from effectiveCenter (masked)
+            hexInsideBuffer to GeoCoordinate(55.7554, 37.6105), // ~545 m from effectiveCenter (masked by +100m buffer)
+            hexNorth to GeoCoordinate(55.7685, 37.6105),        // ~2.0 km N (allowed)
+            hexSouth to GeoCoordinate(55.7325, 37.6105),        // ~2.0 km S (allowed)
+            hexWest to GeoCoordinate(55.7505, 37.5785),         // ~2.0 km W (allowed)
+            hexEast to GeoCoordinate(55.7505, 37.6425),         // ~2.0 km E (allowed)
+        )
+        val allowedCoords = listOf(hexNorth, hexSouth, hexWest, hexEast).map { coords.getValue(it) }
+        assertTrue(
+            homeZone.effectiveCenterLatDeg > allowedCoords.minOf { it.latDeg } &&
+                homeZone.effectiveCenterLatDeg < allowedCoords.maxOf { it.latDeg } &&
+                homeZone.effectiveCenterLonDeg > allowedCoords.minOf { it.lonDeg } &&
+                homeZone.effectiveCenterLonDeg < allowedCoords.maxOf { it.lonDeg },
+            "Fixture invariant: active privacy zone effectiveCenter must lie strictly inside the allowed hexes bbox",
+        )
+
+        val adjacency = mapOf(
+            hexInsideRadius to listOf(hexInsideRadius),
+            hexInsideBuffer to listOf(hexInsideBuffer),
+            hexNorth to listOf(hexNorth, hexEast),
+            hexEast to listOf(hexEast, hexNorth),
+            hexSouth to listOf(hexSouth),
+            hexWest to listOf(hexWest),
+        )
+        val neighborResolver = HexNeighborResolver { cell -> adjacency[cell].orEmpty() }
+        val unlockedHexes = coords.keys.mapIndexed { index, id ->
+            Hex(id = id, firstUnlockedAtMs = 1_000L + index, provenanceBitmask = Hex.PROVENANCE_NATIVE_GPS)
+        }.toSet()
+        val pack = RegionPack(
+            packId = "ru-mow-moscow",
+            name = "Москва",
+            sizeBytes = 94L * 1024L * 1024L,
+            packVersion = "v1",
+            graphEpochId = "moscow-2026",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = emptyList(),
+            totalRideableHexCount = 24L,
+            isDownloaded = true,
+            isHomePack = true,
+        )
+        val evaluation = TerritoryMilestoneEvaluator.evaluateAchievements(
+            unlockedHexes = unlockedHexes,
+            neighborResolver = neighborResolver,
+            regionPacks = listOf(
+                RegionPackExplorationProgress.fromUnlockedHexes(pack, unlockedHexes, isActivePack = true),
+            ),
+            completedQuestsCount = 1,
+        )
+
+        val spec = MilestonePostcardLayout.buildSpec(
+            regionName = "Москва",
+            evaluation = evaluation,
+            unlockedHexes = unlockedHexes,
+            activePrivacyZones = listOf(homeZone),
+            hexCenterResolver = { coords[it] },
+            neighborResolver = neighborResolver,
+        )
+
+        // 1) Projection & filtering: both protected hexes excluded, all 4 surrounding allowed hexes kept,
+        //    and no projected dot lands near the projected zone center at the middle of the map frame (540, 748).
+        assertTrue(spec.showPrivacyZoneChip)
+        assertEquals("ДОМ СКРЫТ", spec.headerBadgeText)
+        assertEquals(2, spec.constellation.maskedOutHexCount)
+        assertEquals(4, spec.constellation.dots.size)
+        val frameCenterX = 64f + (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 128f) * 0.5f
+        val frameCenterY = 176f + 1144f * 0.5f
+        assertTrue(
+            spec.constellation.dots.all { dot ->
+                hypot((dot.x - frameCenterX).toDouble(), (dot.y - frameCenterY).toDouble()) > 150.0
+            },
+            "All surviving allowed hexes must remain outside the central masked zone area",
+        )
+        val expectedHexPathDraws = spec.constellation.dots.sumOf { dot -> if (dot.isLargestIsland) 2 else 1 }
+
+        // 2) Protected Compose preview path: drawMilestonePreviewCanvas must draw 0 circles (no privacy zone marker)
+        //    while drawing the grid and all 4 surviving allowed hexes.
+        var composeCircles = 0
+        var composePaths = 0
+        var composeLines = 0
+        val recordingComposeCanvas = Proxy.newProxyInstance(
+            ComposeCanvas::class.java.classLoader,
+            arrayOf(ComposeCanvas::class.java),
+        ) { _, method, _ ->
+            when {
+                method.name.startsWith("drawCircle") -> composeCircles += 1
+                method.name.startsWith("drawPath") -> composePaths += 1
+                method.name.startsWith("drawLine") -> composeLines += 1
+            }
+            Unit
+        } as ComposeCanvas
+
+        CanvasDrawScope().draw(
+            density = Density(1f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = recordingComposeCanvas,
+            size = Size(952f, 1144f),
+        ) {
+            drawMilestonePreviewCanvas(
+                spec = spec,
+                gridColor = Color.Gray,
+                corridorColor = Color.Blue,
+                amberColor = Color.Yellow,
+                haloColor = Color.White,
+            )
+        }
+        assertEquals(12, composeLines, "Protected Compose preview must render the 6x8 topo grid")
+        assertEquals(expectedHexPathDraws, composePaths, "Protected Compose preview must preserve all allowed hexes")
+
+        // 3) Exported 1080x1920 PNG path: AndroidPostcardRenderer.drawMilestonePostcard must draw 0 circles
+        //    while preserving all 4 allowed hexes and the honest "ДОМ СКРЫТ" chip.
+        val pngCircles = mutableListOf<Triple<Float, Float, Float>>()
+        var pngPaths = 0
+        var pngLines = 0
+        val pngTexts = mutableListOf<String>()
+        val recordingPngCanvas = object : AndroidCanvas() {
+            override fun drawCircle(cx: Float, cy: Float, radius: Float, paint: AndroidPaint) {
+                pngCircles += Triple(cx, cy, radius)
+            }
+
+            override fun drawPath(path: AndroidPath, paint: AndroidPaint) {
+                pngPaths += 1
+            }
+
+            override fun drawLine(startX: Float, startY: Float, stopX: Float, stopY: Float, paint: AndroidPaint) {
+                pngLines += 1
+            }
+
+            override fun drawText(text: String, x: Float, y: Float, paint: AndroidPaint) {
+                pngTexts += text
+            }
+        }
+        val mapRect = RectF(
+            64f,
+            176f,
+            (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 64).toFloat(),
+            1320f,
+        )
+        AndroidPostcardRenderer.drawMilestonePostcard(
+            canvas = recordingPngCanvas,
+            width = PostcardGeometryLayout.POSTCARD_WIDTH_PX.toFloat(),
+            height = PostcardGeometryLayout.POSTCARD_HEIGHT_PX.toFloat(),
+            mapRect = mapRect,
+            spec = spec,
+            palette = PostcardPalette.fromTheme(TvTheme.AtlasLight),
+        )
+        assertTrue(
+            composeCircles == 0 && pngCircles.isEmpty(),
+            "Privacy zone marker circle leaked into milestone postcard: composeCircles=$composeCircles, pngCircles=$pngCircles",
+        )
+        assertEquals(12, pngLines, "Exported milestone PNG must render the 6x8 topo grid")
+        assertEquals(expectedHexPathDraws, pngPaths, "Exported milestone PNG must preserve all allowed hexes")
+        assertTrue(pngTexts.contains("ДОМ СКРЫТ"), "Exported milestone PNG must retain honest privacy chip text")
+        assertTrue(pngTexts.contains("TRAVERSE · ВЕХА АТЛАСА"), "Exported milestone PNG must render full postcard header")
     }
 
     @Test

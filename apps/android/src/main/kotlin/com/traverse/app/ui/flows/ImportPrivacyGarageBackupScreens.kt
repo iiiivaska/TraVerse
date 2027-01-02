@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -2445,54 +2446,13 @@ fun DataMilestoneShareCardScreen(
                         val haloColor = theme.colors.inkInverse
 
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val w = size.width
-                            val h = size.height
-                            val cols = 6
-                            val rows = 8
-                            for (c in 1 until cols) {
-                                val x = w * (c.toFloat() / cols.toFloat())
-                                drawLine(color = gridColor, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
-                            }
-                            for (r in 1 until rows) {
-                                val y = h * (r.toFloat() / rows.toFloat())
-                                drawLine(color = gridColor, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1f)
-                            }
-
-                            val scaleX = w / (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 128f)
-                            val scaleY = h / 1144f
-
-                            val dotRadius = when {
-                                spec.constellation.dots.size <= 30 -> w * 0.028f
-                                spec.constellation.dots.size <= 150 -> w * 0.019f
-                                else -> w * 0.012f
-                            }
-                            for (dot in spec.constellation.dots) {
-                                val cx = (dot.x - 64f) * scaleX
-                                val cy = (dot.y - 176f) * scaleY
-                                val r = if (dot.isLargestIsland) dotRadius * 1.1f else dotRadius
-                                val path = Path().apply {
-                                    for (i in 0 until 6) {
-                                        val angle = (PI / 3.0) * i - (PI / 6.0)
-                                        val px = cx + (r * cos(angle)).toFloat()
-                                        val py = cy + (r * sin(angle)).toFloat()
-                                        if (i == 0) moveTo(px, py) else lineTo(px, py)
-                                    }
-                                    close()
-                                }
-                                if (dot.isLargestIsland) {
-                                    drawPath(
-                                        path = path,
-                                        color = if (dot.isFrontier) amberColor.copy(alpha = 0.85f) else corridorColor.copy(alpha = 0.78f),
-                                    )
-                                    drawPath(
-                                        path = path,
-                                        color = if (dot.isFrontier) amberColor else haloColor,
-                                        style = Stroke(width = if (dot.isFrontier) 2.5f else 1.2f),
-                                    )
-                                } else {
-                                    drawPath(path = path, color = corridorColor.copy(alpha = 0.45f))
-                                }
-                            }
+                            drawMilestonePreviewCanvas(
+                                spec = spec,
+                                gridColor = gridColor,
+                                corridorColor = corridorColor,
+                                amberColor = amberColor,
+                                haloColor = haloColor,
+                            )
                         }
 
                         TvOverlayBadge(
@@ -2620,6 +2580,63 @@ fun DataMilestoneShareCardScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+internal fun DrawScope.drawMilestonePreviewCanvas(
+    spec: MilestonePostcardSpec,
+    gridColor: Color,
+    corridorColor: Color,
+    amberColor: Color,
+    haloColor: Color,
+) {
+    val w = size.width
+    val h = size.height
+    val cols = 6
+    val rows = 8
+    for (c in 1 until cols) {
+        val x = w * (c.toFloat() / cols.toFloat())
+        drawLine(color = gridColor, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
+    }
+    for (r in 1 until rows) {
+        val y = h * (r.toFloat() / rows.toFloat())
+        drawLine(color = gridColor, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1f)
+    }
+
+    val scaleX = w / (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 128f)
+    val scaleY = h / 1144f
+
+    val dotRadius = when {
+        spec.constellation.dots.size <= 30 -> w * 0.028f
+        spec.constellation.dots.size <= 150 -> w * 0.019f
+        else -> w * 0.012f
+    }
+    for (dot in spec.constellation.dots) {
+        val cx = (dot.x - 64f) * scaleX
+        val cy = (dot.y - 176f) * scaleY
+        val r = if (dot.isLargestIsland) dotRadius * 1.1f else dotRadius
+        val path = Path().apply {
+            for (i in 0 until 6) {
+                val angle = (PI / 3.0) * i - (PI / 6.0)
+                val px = cx + (r * cos(angle)).toFloat()
+                val py = cy + (r * sin(angle)).toFloat()
+                if (i == 0) moveTo(px, py) else lineTo(px, py)
+            }
+            close()
+        }
+        if (dot.isLargestIsland) {
+            drawPath(
+                path = path,
+                color = if (dot.isFrontier) amberColor.copy(alpha = 0.85f) else corridorColor.copy(alpha = 0.78f),
+            )
+            drawPath(
+                path = path,
+                color = if (dot.isFrontier) amberColor else haloColor,
+                style = Stroke(width = if (dot.isFrontier) 2.5f else 1.2f),
+            )
+        } else {
+            drawPath(path = path, color = corridorColor.copy(alpha = 0.45f))
         }
     }
 }

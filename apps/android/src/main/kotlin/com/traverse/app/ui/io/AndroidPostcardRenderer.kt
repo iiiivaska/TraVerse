@@ -526,7 +526,7 @@ object AndroidPostcardRenderer {
         }
     }
 
-    private fun drawMilestonePostcard(
+    internal fun drawMilestonePostcard(
         canvas: Canvas,
         width: Float,
         height: Float,
