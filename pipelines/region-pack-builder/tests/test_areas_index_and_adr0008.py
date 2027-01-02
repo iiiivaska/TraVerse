@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
+from unittest import mock
 
 _PIPELINE_ROOT = str(Path(__file__).resolve().parents[1])
 if _PIPELINE_ROOT not in sys.path:
@@ -28,7 +31,10 @@ from region_pack_builder.catalog import (
     download_bytes,
     validate_catalog_dict,
 )
-from region_pack_builder.codec import compress_bytes
+from region_pack_builder.codec import CodecError, FALLBACK_MAGIC, compress_bytes, decompress_bytes
+import region_pack_builder.codec as codec_mod
+import region_pack_builder.hex_index as hex_index_mod
+import region_pack_builder.manifest as manifest_mod
 from region_pack_builder.epoch import BBox, DEFAULT_EPOCH_CONFIG_PATH, DEFAULT_GRAPH_LUA_PATH, EpochConfig
 from region_pack_builder.hex_index import (
     HEX_HEADER_SIZE,
@@ -497,6 +503,82 @@ class TestPackManifestAndCatalogAdr0008Contract(unittest.TestCase):
                     "packs": [{**base_entry, "hex_denominator_version": 1}],
                 }
             )
+
+    def test_qa01_decompression_bomb_limit_across_zstd_cli_and_zlib_and_pre_decompress_sha_check(self) -> None:
+        # 256 KiB of zeros compresses to a few bytes; enforce 4 KiB cap across all codec paths
+        bomb_raw = b"\x00" * (256 * 1024)
+        zstd_bomb, codec_name = compress_bytes(bomb_raw, prefer="zstd")
+        self.assertEqual(codec_name, "zstd")
+
+        # Default zstd path (python zstandard if installed, else CLI)
+        with self.assertRaises(CodecError):
+            decompress_bytes(zstd_bomb, max_uncompressed_bytes=4096)
+
+        # Force zstd CLI fallback path explicitly
+        with mock.patch.object(codec_mod, "_try_import_zstandard", return_value=None):
+            with self.assertRaises(CodecError):
+                decompress_bytes(zstd_bomb, max_uncompressed_bytes=4096)
+
+        # zlib-fallback path (normal + forged expected_len header)
+        zlib_bomb, fb_codec = compress_bytes(bomb_raw, prefer="zlib-fallback")
+        self.assertEqual(fb_codec, "zlib-fallback")
+        with self.assertRaises(CodecError):
+            decompress_bytes(zlib_bomb, max_uncompressed_bytes=4096)
+        forged_zlib = FALLBACK_MAGIC + struct.pack("<I", 128) + zlib.compress(bomb_raw, level=9)
+        with self.assertRaises(CodecError):
+            decompress_bytes(forged_zlib, max_uncompressed_bytes=4096)
+
+        # validate_areas_index enforces max_uncompressed_bytes
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bomb_path = root / AREAS_INDEX_FILENAME
+            bomb_path.write_bytes(zstd_bomb)
+            with self.assertRaises(AreasIndexError):
+                validate_areas_index(bomb_path, max_uncompressed_bytes=4096)
+
+            # manifest.py checks compressed bytes/sha256 BEFORE decompressing areas_index.json.zst
+            pack_dir, _cells = self._build_pack_with_optional_areas(root, with_areas=True)
+            ai_path = pack_dir / AREAS_INDEX_FILENAME
+            ai_bytes = bytearray(ai_path.read_bytes())
+            ai_bytes[-1] ^= 0xFF
+            ai_path.write_bytes(bytes(ai_bytes))
+
+            with mock.patch.object(manifest_mod, "validate_areas_index") as mock_val:
+                with self.assertRaises(ManifestError) as ctx:
+                    validate_region_pack(pack_dir)
+                self.assertIn("compressed digest/size mismatch", str(ctx.exception))
+                mock_val.assert_not_called()
+
+    def test_qa02_download_bytes_rejects_non_int_bool_float_negative_and_string(self) -> None:
+        valid_artifacts = {
+            "basemap_pmtiles": {"bytes": 10},
+            "routing_tar": {"bytes": 20},
+            "hex_index_bin_zst": {"bytes": 30},
+            "areas_index_json_zst": {"bytes": 40},
+        }
+        self.assertEqual(download_bytes(valid_artifacts, 100), 200)
+
+        for bad_val in (True, False, -1, 12.5, "10", None):
+            with self.subTest(manifest_size=bad_val):
+                with self.assertRaises(CatalogError):
+                    download_bytes(valid_artifacts, bad_val)  # type: ignore[arg-type]
+            with self.subTest(artifact_bytes=bad_val):
+                bad_arts = {**valid_artifacts, "areas_index_json_zst": {"bytes": bad_val}}
+                with self.assertRaises(CatalogError):
+                    download_bytes(bad_arts, 100)
+
+    def test_qa04_validate_region_pack_decompresses_hex_index_only_once_with_areas_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pack_dir, _cells = self._build_pack_with_optional_areas(Path(tmp), with_areas=True)
+            with mock.patch.object(
+                hex_index_mod,
+                "decompress_bytes",
+                wraps=hex_index_mod.decompress_bytes,
+            ) as spy_decompress:
+                report = validate_region_pack(pack_dir)
+                self.assertEqual(report["status"], "PASS")
+                self.assertEqual(report["area_count"], 2)
+                self.assertEqual(spy_decompress.call_count, 1)
 
 
 if __name__ == "__main__":

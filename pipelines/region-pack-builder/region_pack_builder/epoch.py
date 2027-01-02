@@ -15,7 +15,7 @@ DEFAULT_EPOCH_CONFIG_PATH = PIPELINE_ROOT / "config" / "epoch_config.example.jso
 
 _SAFE_TOKEN_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_LEGACY_HEX_DENOM_DATE_RE = re.compile(r"\A(\d{4})([.-])(\d{2})\2(\d{2})(?:\2(\d{2}))?\Z")
+_LEGACY_HEX_DENOM_DATE_RE = re.compile(r"\A(\d{4})([.-])(\d{2})\2(\d{2})(?:\2(\d{2}))?\Z", re.ASCII)
 
 MIN_HEX_DENOMINATOR_VERSION = 2
 MAX_HEX_DENOMINATOR_VERSION = 9_007_199_254_740_991

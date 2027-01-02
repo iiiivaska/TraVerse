@@ -280,6 +280,8 @@ class TestHexDenominatorVersion(unittest.TestCase):
             "2026.12.01\n",
             " 2026.12.01 ",
             "2026.12.01.1",
+            "٢٠٢٦.١٢.٠١",
+            "２０２６.１２.０１",
             "not-a-date",
         ]
         for bad in invalid_values:

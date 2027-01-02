@@ -219,12 +219,18 @@ def discover_pack_dirs(packs_dir: Path) -> list[Path]:
 
 def download_bytes(artifacts: Mapping[str, Any], manifest_size: int) -> int:
     """Count client downloads from the validated effective manifest, excluding routing.tar.zst."""
+    total = _validate_int(manifest_size, "manifest_size", minimum=0)
     keys = ("basemap_pmtiles", "routing_tar", "hex_index_bin_zst")
     if "routing_tvba" in artifacts:
         keys += ("routing_tvba",)
     if "areas_index_json_zst" in artifacts:
         keys += ("areas_index_json_zst",)
-    return manifest_size + sum(int(artifacts[key]["bytes"]) for key in keys)
+    for key in keys:
+        meta = artifacts.get(key)
+        if not isinstance(meta, Mapping):
+            raise CatalogError(f"Artifact metadata '{key}' must be a mapping")
+        total += _validate_int(meta.get("bytes"), f"artifacts.{key}.bytes", minimum=0)
+    return total
 
 
 def build_catalog_entries_with_dirs(

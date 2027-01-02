@@ -23,6 +23,7 @@ from region_pack_builder.hex_index import (
 
 AREAS_INDEX_SCHEMA_VERSION = 1
 AREAS_INDEX_FILENAME = "areas_index.json.zst"
+MAX_AREAS_INDEX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 ALLOWED_AREA_KINDS = frozenset({"DISTRICT", "PARK"})
 ALLOWED_AREA_COVERAGES = frozenset({"COMPLETE", "PARTIAL"})
 
@@ -337,13 +338,14 @@ def validate_areas_index(
     expected_hex_denominator_version: int | None = None,
     expected_tvhx_uncompressed_sha256: str | None = None,
     eligible_hex_ids: AbstractSet[int] | None = None,
+    max_uncompressed_bytes: int = MAX_AREAS_INDEX_UNCOMPRESSED_BYTES,
 ) -> AreasIndexSummary:
     if not path.is_file() or path.is_symlink():
         raise AreasIndexError(f"areas_index.json.zst must be a regular file: {path}")
 
     compressed = path.read_bytes()
     try:
-        raw_bytes, codec_name = decompress_bytes(compressed)
+        raw_bytes, codec_name = decompress_bytes(compressed, max_uncompressed_bytes=max_uncompressed_bytes)
     except CodecError as exc:
         raise AreasIndexError(f"Failed to decompress {path}: {exc}") from exc
 

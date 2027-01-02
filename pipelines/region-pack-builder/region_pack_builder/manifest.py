@@ -11,6 +11,7 @@ from region_pack_builder.areas_index import (
     AREAS_INDEX_SCHEMA_VERSION,
     AreasIndexError,
     AreasIndexSummary,
+    MAX_AREAS_INDEX_UNCOMPRESSED_BYTES,
     validate_areas_index,
 )
 from region_pack_builder.basemap import PMTilesError, PMTilesInfo, validate_pmtiles_v3
@@ -28,8 +29,8 @@ from region_pack_builder.hex_index import (
     H3_TARGET_RESOLUTION,
     HexIndexError,
     HexIndexSummary,
-    read_hex_index_cells,
     validate_hex_index,
+    validate_hex_index_with_cells,
 )
 from region_pack_builder.routing_tar import RoutingTarError, RoutingTarSummary, validate_routing_tar
 
@@ -338,8 +339,13 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
     hx_expected_sha = _validate_hex64(hx_meta.get("sha256"), "hex_index_bin_zst.sha256")
     hx_expected_uncomp_sha = _validate_hex64(hx_meta.get("uncompressed_sha256"), "hex_index_bin_zst.uncompressed_sha256")
     hx_path = pack_dir / hx_name
+    has_areas_index = "areas_index_json_zst" in artifacts
+    eligible_hex_ids: set[int] | None = None
     try:
-        hx_summary = validate_hex_index(hx_path)
+        if has_areas_index:
+            hx_summary, eligible_hex_ids = validate_hex_index_with_cells(hx_path)
+        else:
+            hx_summary = validate_hex_index(hx_path)
     except HexIndexError as exc:
         raise ManifestError(f"hex_index.bin.zst validation failed: {exc}") from exc
     if hx_summary.compressed_bytes != hx_expected_bytes or hx_summary.compressed_sha256 != hx_expected_sha:
@@ -350,7 +356,7 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
         raise ManifestError("hex_index.bin.zst metadata mismatch vs manifest")
 
     areas_summary: AreasIndexSummary | None = None
-    if "areas_index_json_zst" in artifacts:
+    if has_areas_index:
         ai_meta = artifacts["areas_index_json_zst"]
         if not isinstance(ai_meta, Mapping):
             raise ManifestError("manifest areas_index_json_zst must be an object")
@@ -360,6 +366,11 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
         ai_expected_uncomp_bytes = _validate_int(
             ai_meta.get("uncompressed_bytes"), "areas_index_json_zst.uncompressed_bytes", minimum=2
         )
+        if ai_expected_uncomp_bytes > MAX_AREAS_INDEX_UNCOMPRESSED_BYTES:
+            raise ManifestError(
+                f"areas_index_json_zst uncompressed_bytes {ai_expected_uncomp_bytes} exceeds max limit "
+                f"({MAX_AREAS_INDEX_UNCOMPRESSED_BYTES} bytes)"
+            )
         ai_expected_uncomp_sha = _validate_hex64(
             ai_meta.get("uncompressed_sha256"), "areas_index_json_zst.uncompressed_sha256"
         )
@@ -394,16 +405,20 @@ def validate_region_pack(pack_dir: Path, *, require_covering_ancestors: bool = F
             ai_meta.get("area_count"), "areas_index_json_zst.area_count", minimum=1
         )
         ai_path = pack_dir / ai_name
+        if not ai_path.is_file() or ai_path.is_symlink():
+            raise ManifestError(f"Missing areas_index.json.zst artifact: {ai_path}")
+        if ai_path.stat().st_size != ai_expected_bytes or sha256_file(ai_path) != ai_expected_sha:
+            raise ManifestError("areas_index.json.zst compressed digest/size mismatch vs manifest")
         try:
-            eligible_hex_ids = read_hex_index_cells(hx_path)
             areas_summary = validate_areas_index(
                 ai_path,
                 expected_pack_id=pack_id,
                 expected_hex_denominator_version=hex_denominator_version,
                 expected_tvhx_uncompressed_sha256=hx_summary.uncompressed_sha256,
                 eligible_hex_ids=eligible_hex_ids,
+                max_uncompressed_bytes=min(MAX_AREAS_INDEX_UNCOMPRESSED_BYTES, ai_expected_uncomp_bytes),
             )
-        except (AreasIndexError, HexIndexError) as exc:
+        except AreasIndexError as exc:
             raise ManifestError(f"areas_index.json.zst validation failed: {exc}") from exc
         if areas_summary.compressed_bytes != ai_expected_bytes or areas_summary.compressed_sha256 != ai_expected_sha:
             raise ManifestError("areas_index.json.zst compressed digest/size mismatch vs manifest")

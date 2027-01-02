@@ -268,7 +268,7 @@ def pack_hex_index(
     )
 
 
-def validate_hex_index(path: Path) -> HexIndexSummary:
+def _validate_hex_index_impl(path: Path, *, collect_cells: bool) -> tuple[HexIndexSummary, set[int] | None]:
     if not path.is_file() or path.is_symlink():
         raise HexIndexError(f"hex_index.bin.zst must be a regular file: {path}")
 
@@ -321,6 +321,7 @@ def validate_hex_index(path: Path) -> HexIndexSummary:
     actual_min = MAX_DEM_ELEVATION_M + 1
     actual_max = MIN_DEM_ELEVATION_M - 1
     sum_elev = 0
+    cells: set[int] | None = set() if collect_cells else None
     for idx in range(record_count):
         offset = idx * HEX_RECORD_SIZE
         h3_cell, elev_m, _surface, _rflags = struct.unpack_from(HEX_RECORD_FMT, payload, offset)
@@ -331,6 +332,8 @@ def validate_hex_index(path: Path) -> HexIndexSummary:
         if elev_m < MIN_DEM_ELEVATION_M or elev_m > MAX_DEM_ELEVATION_M:
             raise HexIndexError(f"DEM elevation out of range at record {idx}: {elev_m}")
         prev_cell = h3_cell
+        if cells is not None:
+            cells.add(h3_cell)
         if elev_m < actual_min:
             actual_min = elev_m
         if elev_m > actual_max:
@@ -341,7 +344,7 @@ def validate_hex_index(path: Path) -> HexIndexSummary:
     if actual_min != dem_min or actual_max != dem_max or actual_mean_cm != dem_mean_cm:
         raise HexIndexError("hex_index header DEM summary does not match decoded records")
 
-    return HexIndexSummary(
+    summary = HexIndexSummary(
         path=path,
         format_version=format_version,
         h3_resolution=h3_resolution,
@@ -356,13 +359,20 @@ def validate_hex_index(path: Path) -> HexIndexSummary:
         compressed_sha256=hashlib.sha256(compressed).hexdigest(),
         compression_codec=codec_name,
     )
+    return summary, cells
+
+
+def validate_hex_index(path: Path) -> HexIndexSummary:
+    summary, _cells = _validate_hex_index_impl(path, collect_cells=False)
+    return summary
+
+
+def validate_hex_index_with_cells(path: Path) -> tuple[HexIndexSummary, set[int]]:
+    summary, cells = _validate_hex_index_impl(path, collect_cells=True)
+    assert cells is not None
+    return summary, cells
 
 
 def read_hex_index_cells(path: Path) -> set[int]:
-    summary = validate_hex_index(path)
-    raw, _codec = decompress_bytes(path.read_bytes())
-    payload = raw[HEX_HEADER_SIZE:]
-    return {
-        struct.unpack_from(HEX_RECORD_FMT, payload, idx * HEX_RECORD_SIZE)[0]
-        for idx in range(summary.hex_count)
-    }
+    _summary, cells = validate_hex_index_with_cells(path)
+    return cells
