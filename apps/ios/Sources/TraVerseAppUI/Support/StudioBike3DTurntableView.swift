@@ -60,7 +60,8 @@ public final class StudioBikeTurntableController: ObservableObject {
     private var assetLoader: StudioBikeTurntableAssetLoader? {
         loaderLease.currentLoader
     }
-    private var displayedFrameIndex: Int?
+    private(set) var displayedFrameIndex: Int?
+    private var consumedQuickServiceAnchor: GarageBikeAnchorKey?
     private var activeLoadTask: Task<Void, Never>?
     private var angularVelocityDegPerSec: Double = 0.0
     private var targetUnwrappedAngleDeg: Double?
@@ -246,6 +247,32 @@ public final class StudioBikeTurntableController: ObservableObject {
         )
         guard abs(target - angleDeg) > 1.0 else { return }
         animateAngle(toUnwrappedDeg: target, reduceMotion: reduceMotion)
+    }
+
+    func adjustAccessibilityAngle(increment: Bool, reduceMotion: Bool) {
+        let step = increment
+            ? StudioBikeTurntableAccessibility.adjustableStepDeg
+            : -StudioBikeTurntableAccessibility.adjustableStepDeg
+        rotateByStep(degrees: step, reduceMotion: reduceMotion)
+    }
+
+    func resetQuickServiceGuard() {
+        consumedQuickServiceAnchor = nil
+    }
+
+    @discardableResult
+    func performQuickServiceIfArmed(
+        for pin: ProjectedStudioWearPin,
+        activeSelectedAnchor: GarageBikeAnchorKey?,
+        action: (ProjectedStudioWearPin) -> Void
+    ) -> Bool {
+        guard activeSelectedAnchor == pin.anchorKey,
+              consumedQuickServiceAnchor != pin.anchorKey else {
+            return false
+        }
+        consumedQuickServiceAnchor = pin.anchorKey
+        action(pin)
+        return true
     }
 
     public func animateAngle(toUnwrappedDeg target: Double, reduceMotion: Bool) {
@@ -574,6 +601,8 @@ public struct StudioBike3DTurntableView: View {
 
             StudioTurntableInteractiveLayer(
                 controller: controller,
+                bikeName: payload.bikeName,
+                displayedIndex: visibleFrame == nil ? nil : controller.displayedFrameIndex,
                 visiblePins: visiblePins,
                 activeSelectedAnchor: activeSelectedAnchor,
                 minHitRadiusPt: Double(theme.metrics.touchMin) * 0.5,
@@ -600,9 +629,16 @@ public struct StudioBike3DTurntableView: View {
                         pin: expandedPin,
                         onQuickService: payload.onQuickServicePin.map { handler in
                             {
-                                TvHaptics.trigger(.selection)
-                                handler(expandedPin)
-                                updateSelectedAnchor(nil)
+                                let fired = controller.performQuickServiceIfArmed(
+                                    for: expandedPin,
+                                    activeSelectedAnchor: activeSelectedAnchor
+                                ) { servicedPin in
+                                    TvHaptics.trigger(.selection)
+                                    handler(servicedPin)
+                                }
+                                if fired {
+                                    updateSelectedAnchor(nil)
+                                }
                             }
                         }
                     )
@@ -631,18 +667,6 @@ public struct StudioBike3DTurntableView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(accessibilityStageDescription)
-        .accessibilityAdjustableAction { direction in
-            updateSelectedAnchor(nil)
-            switch direction {
-            case .increment:
-                controller.rotateByStep(degrees: 45.0, reduceMotion: effectiveReduceMotion)
-            case .decrement:
-                controller.rotateByStep(degrees: -45.0, reduceMotion: effectiveReduceMotion)
-            @unknown default:
-                break
-            }
-        }
         .onAppear {
             let resolvedInitialAngle: Double? = payload.initialAngleDeg
                 ?? payload.selectedAnchorKey?.preferredViewingAngleDeg
@@ -663,16 +687,14 @@ public struct StudioBike3DTurntableView: View {
                 controller.orientToPreferredAngle(for: nextAnchor, reduceMotion: effectiveReduceMotion)
             }
         }
+        .onChange(of: activeSelectedAnchor) { _ in
+            controller.resetQuickServiceGuard()
+        }
         .onChange(of: effectiveReduceMotion) { nextReduceMotion in
             if nextReduceMotion {
                 controller.stopAllMotion()
             }
         }
-    }
-
-    private var accessibilityStageDescription: String {
-        let angleInt = Int(controller.angleDeg.rounded())
-        return "Студийная 3D-модель велосипеда \(payload.bikeName), угол \(angleInt) градусов. Проведите горизонтально для вращения на 360 градусов."
     }
 
     private func updateSelectedAnchor(_ next: GarageBikeAnchorKey?) {
@@ -911,6 +933,7 @@ private struct StudioExpandedWearPillView: View {
                 .frame(width: dotSize, height: dotSize)
 
             Text(pin.pillText)
+                .accessibilityHidden(true)
                 .tvTextStyle(theme.typography.captionMetric)
                 .fontWeight(.semibold)
                 .foregroundStyle(colors.inkPrimary)
@@ -930,7 +953,14 @@ private struct StudioExpandedWearPillView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(actionTitle): \(pin.labelRu)")
+                .accessibilityLabel(
+                    StudioBikeTurntableAccessibility.quickServiceLabel(
+                        actionTitle: actionTitle,
+                        pinLabelRu: pin.labelRu
+                    )
+                )
+                .accessibilityHint(StudioBikeTurntableAccessibility.quickServiceHintRu)
+                .accessibilitySortPriority(StudioBikeTurntableAccessibility.SortPriority.quickService)
             }
         }
         .padding(.leading, theme.metrics.spacingMd)
@@ -1035,12 +1065,15 @@ private struct StudioRotateAffordanceButton: View {
         .buttonStyle(.plain)
         .padding(.top, theme.metrics.spacingSm)
         .padding(.trailing, theme.metrics.spacingSm)
-        .accessibilityLabel("Повернуть велосипед на 90 градусов")
+        .accessibilityLabel(StudioBikeTurntableAccessibility.rotateStepButtonLabelRu)
+        .accessibilitySortPriority(StudioBikeTurntableAccessibility.SortPriority.rotateStep)
     }
 }
 
 private struct StudioTurntableInteractiveLayer: View {
     let controller: StudioBikeTurntableController
+    let bikeName: String
+    let displayedIndex: Int?
     let visiblePins: [ProjectedStudioWearPin]
     let activeSelectedAnchor: GarageBikeAnchorKey?
     let minHitRadiusPt: Double
@@ -1111,6 +1144,53 @@ private struct StudioTurntableInteractiveLayer: View {
                     )
                     #endif
                 }
+                .accessibilityRepresentation {
+                    ZStack {
+                        Color.clear
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(
+                                Text(verbatim: StudioBikeTurntableAccessibility.stageLabel(bikeName: bikeName))
+                            )
+                            .accessibilityValue(
+                                Text(
+                                    verbatim: StudioBikeTurntableAccessibility.angleValue(
+                                        displayedFrameIndex: displayedIndex,
+                                        frameCount: controller.frameCount
+                                    )
+                                )
+                            )
+                            .accessibilityHint(StudioBikeTurntableAccessibility.stageHintRu)
+                            .accessibilityAdjustableAction { direction in
+                                let increment: Bool
+                                switch direction {
+                                case .increment: increment = true
+                                case .decrement: increment = false
+                                @unknown default: return
+                                }
+                                onSelectAnchor(nil)
+                                controller.adjustAccessibilityAngle(increment: increment, reduceMotion: reduceMotion)
+                            }
+                            .accessibilityAction(
+                                named: Text(verbatim: StudioBikeTurntableAccessibility.resetAngleActionLabelRu)
+                            ) {
+                                resetAngle()
+                            }
+                            .accessibilitySortPriority(StudioBikeTurntableAccessibility.SortPriority.stageAngle)
+
+                        ForEach(visiblePins) { pin in
+                            let isSelected = pin.anchorKey == activeSelectedAnchor
+                            Button { selectPin(pin.anchorKey) } label: {
+                                Text(verbatim: pin.labelRu)
+                                    .frame(width: CGFloat(minHitRadiusPt * 2.0), height: CGFloat(minHitRadiusPt * 2.0))
+                            }
+                            .accessibilityValue(Text(verbatim: pin.remainingDetailRu))
+                            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                            .accessibilityHint(StudioBikeTurntableAccessibility.pinHint(isSelected: isSelected))
+                            .accessibilitySortPriority(StudioBikeTurntableAccessibility.SortPriority.wearPin(for: pin.anchorKey))
+                            .position(x: pin.projected.x, y: pin.projected.y)
+                        }
+                    }
+                }
         }
     }
 
@@ -1121,14 +1201,21 @@ private struct StudioTurntableInteractiveLayer: View {
             pins: visiblePins,
             minHitRadiusPt: minHitRadiusPt
         ) {
-            TvHaptics.trigger(.selection)
-            let next: GarageBikeAnchorKey? = (hit == activeSelectedAnchor) ? nil : hit
-            onSelectAnchor(next)
-            if let next {
-                onWearPinTapped?(next)
-            }
+            selectPin(hit)
         } else if activeSelectedAnchor != nil {
             onSelectAnchor(nil)
+        }
+    }
+
+    private func selectPin(_ hit: GarageBikeAnchorKey) {
+        TvHaptics.trigger(.selection)
+        let next: GarageBikeAnchorKey? = hit == activeSelectedAnchor ? nil : hit
+        if next != nil {
+            controller.resetQuickServiceGuard()
+        }
+        onSelectAnchor(next)
+        if let next {
+            onWearPinTapped?(next)
         }
     }
 
@@ -1140,6 +1227,10 @@ private struct StudioTurntableInteractiveLayer: View {
             minHitRadiusPt: minHitRadiusPt
         )
         guard hit == nil else { return }
+        resetAngle()
+    }
+
+    private func resetAngle() {
         TvHaptics.trigger(.lightImpact)
         onSelectAnchor(nil)
         controller.resetToHeroAngle(reduceMotion: reduceMotion)
