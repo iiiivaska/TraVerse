@@ -1,6 +1,7 @@
 import Combine
 import CoreImage
 import MapFogEngine
+import os
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
@@ -2876,13 +2877,17 @@ struct ElevationSyncSignature: Equatable, Sendable {
     ) {
         self.styleToken = styleToken
         self.themeKey = themeKey
-        self.zoomBucket = zoom.isFinite ? Int((zoom / Self.zoomStep).rounded()) : Int.min
-        self.pitchBucket = pitch.isFinite ? Int((pitch / Self.pitchStepDeg).rounded()) : Int.min
+        self.zoomBucket = zoom.isFinite
+            ? Int((min(max(zoom, -64.0), 64.0) / Self.zoomStep).rounded())
+            : Int.min
+        self.pitchBucket = pitch.isFinite
+            ? Int((min(max(pitch, -90.0), 90.0) / Self.pitchStepDeg).rounded())
+            : Int.min
         self.maxSlopeBucket = maxSlope.isFinite
             ? Int((min(max(maxSlope, 0.0), 100.0) / Self.maxSlopeStep).rounded())
             : Int.max
         self.heightFactorBucket = heightFactor.isFinite
-            ? Int((heightFactor / Self.heightFactorEpsilon).rounded())
+            ? Int((min(max(heightFactor, 0.0), 10.0) / Self.heightFactorEpsilon).rounded())
             : Int.min
         self.usesGpuMacroDeck = usesGpuMacroDeck
         self.macroLayerActive = macroLayerActive
@@ -2933,7 +2938,8 @@ struct ElevationSyncCache: Sendable {
             if lastBuildingsStyleToken != signature.styleToken {
                 shouldUpdateBuildings = true
             } else if let prev = lastBuildingsHeightFactor {
-                shouldUpdateBuildings = abs(prev - rawHeightFactor) >= ElevationSyncSignature.heightFactorEpsilon
+                shouldUpdateBuildings = (prev == 0.0) != (rawHeightFactor == 0.0)
+                    || abs(prev - rawHeightFactor) >= ElevationSyncSignature.heightFactorEpsilon
             } else {
                 shouldUpdateBuildings = true
             }
@@ -4223,6 +4229,8 @@ private struct AtlasMapView: UIViewRepresentable {
         private var elevationSyncCache = ElevationSyncCache()
         private var cloudBandsGate = CloudBandsRevisionGate()
         private var cloudBandsTask: Task<Void, Never>?
+        private var cloudBandsWorkerTask: Task<[CloudBands.BandPolygon]?, Never>?
+        private var cloudBandsCancelFlag: OSAllocatedUnfairLock<Bool>?
         private var coveredFogBounds: NativeFogViewportBBox?
         private var lastFogZoom: Double?
         private var appliedDemDescriptorKey: UUID?
@@ -4230,12 +4238,22 @@ private struct AtlasMapView: UIViewRepresentable {
 
         deinit {
             demReliefFadeOutTask?.cancel()
+            cloudBandsCancelFlag?.withLock { $0 = true }
+            cloudBandsWorkerTask?.cancel()
             cloudBandsTask?.cancel()
         }
 
-        func cancelBackgroundCloudBands() {
+        private func cancelActiveCloudBandsTask() {
+            cloudBandsCancelFlag?.withLock { $0 = true }
+            cloudBandsCancelFlag = nil
+            cloudBandsWorkerTask?.cancel()
+            cloudBandsWorkerTask = nil
             cloudBandsTask?.cancel()
             cloudBandsTask = nil
+        }
+
+        func cancelBackgroundCloudBands() {
+            cancelActiveCloudBandsTask()
             cloudBandsGate.invalidate()
         }
 
@@ -4247,13 +4265,13 @@ private struct AtlasMapView: UIViewRepresentable {
         ) -> (override: MLNShape?, preserveExisting: Bool) {
             let isSunlight = view.theme.mode == .sunlightHud
             guard live, !isSunlight else {
-                cloudBandsTask?.cancel()
-                cloudBandsTask = nil
+                cancelActiveCloudBandsTask()
+                cloudBandsGate.markNonBandedFallbackApplied()
                 return (nil, false)
             }
             if fogGeo.revealedHoles.isEmpty && fogGeo.enclosedFogIslands.isEmpty {
-                cloudBandsTask?.cancel()
-                cloudBandsTask = nil
+                cancelActiveCloudBandsTask()
+                cloudBandsGate.markNonBandedFallbackApplied()
                 return (CloudBands.shape(fogGeo), false)
             }
             let styleToken = UInt(bitPattern: ObjectIdentifier(style))
@@ -4264,8 +4282,7 @@ private struct AtlasMapView: UIViewRepresentable {
             }
             if let cached = cloudBandsGate.cachedBands(forDigest: digest),
                let shape = CloudBands.makeShape(from: cached) {
-                cloudBandsTask?.cancel()
-                cloudBandsTask = nil
+                cancelActiveCloudBandsTask()
                 cloudBandsGate.markApplied(digest: digest, styleToken: styleToken, bands: cached)
                 return (shape, false)
             }
@@ -4277,16 +4294,28 @@ private struct AtlasMapView: UIViewRepresentable {
             }
             return (nil, false)
             #else
-            cloudBandsTask?.cancel()
+            cancelActiveCloudBandsTask()
             let generation = cloudBandsGate.beginAsyncBuild()
             let geometrySnapshot = fogGeo
+            let cancelFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
+            let worker = Task.detached(priority: .userInitiated) { () -> [CloudBands.BandPolygon]? in
+                guard !Task.isCancelled, !cancelFlag.withLock({ $0 }) else { return nil }
+                return CloudBands.buildBands(geometrySnapshot, isCancelled: {
+                    Task.isCancelled || cancelFlag.withLock { $0 }
+                })
+            }
+            cloudBandsCancelFlag = cancelFlag
+            cloudBandsWorkerTask = worker
             cloudBandsTask = Task { @MainActor [weak self, weak map] in
-                let bands = await Task.detached(priority: .userInitiated) {
-                    guard !Task.isCancelled else { return nil as [CloudBands.BandPolygon]? }
-                    return CloudBands.buildBands(geometrySnapshot)
-                }.value
+                let bands = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    cancelFlag.withLock { $0 = true }
+                    worker.cancel()
+                }
                 guard let self, let map,
                       !Task.isCancelled,
+                      !cancelFlag.withLock({ $0 }),
                       let bands,
                       self.view.settings.isFogOverlayVisible,
                       self.view.theme.mode != .sunlightHud,
@@ -4702,8 +4731,7 @@ private struct AtlasMapView: UIViewRepresentable {
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
             elevationFrame = nil
             elevationSyncCache.invalidate()
-            cloudBandsTask?.cancel()
-            cloudBandsTask = nil
+            cancelActiveCloudBandsTask()
             cloudBandsGate.resetForStyleChange()
             coveredFogBounds = nil
             lastFogZoom = nil
@@ -5457,8 +5485,7 @@ private struct AtlasMapView: UIViewRepresentable {
             ]
 
             guard view.settings.isFogOverlayVisible else {
-                cloudBandsTask?.cancel()
-                cloudBandsTask = nil
+                cancelActiveCloudBandsTask()
                 cloudBandsGate.resetForStyleChange()
                 elevationSyncCache.invalidate()
                 #if canImport(Metal) && canImport(MetalKit)

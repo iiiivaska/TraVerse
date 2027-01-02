@@ -461,6 +461,24 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         XCTAssertTrue(schemeDevProSection.contains("config: DevPro"), "TraVerseApp-DevPro scheme must run/archive in DevPro config")
         XCTAssertFalse(schemeDevProSection.contains("config: Debug"), "TraVerseApp-DevPro scheme must not use unoptimized Debug config")
 
+        // Verify settings.base for TraVerseApp never sets TRAVERSE_DEV_PRO_UNLOCK or DEBUG.
+        let targetTraVerseSection = projectYml.components(separatedBy: "\n  TraVerseApp:").dropFirst().first ?? ""
+        let baseSettingsSection = targetTraVerseSection.components(separatedBy: "\n      base:").dropFirst().first ?? ""
+        let baseSettingsBlock = baseSettingsSection.components(separatedBy: "\n      configs:").first ?? ""
+        XCTAssertFalse(baseSettingsBlock.isEmpty, "Expected TraVerseApp settings.base block in project.yml")
+        XCTAssertFalse(baseSettingsBlock.contains("TRAVERSE_DEV_PRO_UNLOCK"), "settings.base MUST NOT enable TRAVERSE_DEV_PRO_UNLOCK")
+        XCTAssertFalse(baseSettingsBlock.contains("DEBUG"), "settings.base MUST NOT enable DEBUG")
+
+        // Verify primary App Store scheme TraVerseApp archives strictly with config: Release.
+        let schemesSection = projectYml.components(separatedBy: "\nschemes:").dropFirst().first ?? ""
+        let mainSchemeSection = schemesSection.components(separatedBy: "\n  TraVerseApp:").dropFirst().first ?? ""
+        let mainSchemeBlock = mainSchemeSection.components(separatedBy: "\n  TraVerseApp-DevPro:").first ?? ""
+        let archiveSection = mainSchemeBlock.components(separatedBy: "\n    archive:").dropFirst().first ?? ""
+        let archiveLines = archiveSection.components(separatedBy: .newlines).prefix(3).joined(separator: "\n")
+        XCTAssertTrue(archiveLines.contains("config: Release"), "TraVerseApp scheme must archive with config: Release")
+        XCTAssertFalse(archiveLines.contains("config: DevPro"), "TraVerseApp scheme must NOT archive with DevPro")
+        XCTAssertFalse(archiveLines.contains("config: Debug"), "TraVerseApp scheme must NOT archive with Debug")
+
         // Every Release: block in project.yml must strictly exclude TRAVERSE_DEV_PRO_UNLOCK and DEBUG.
         let releaseSections = projectYml.components(separatedBy: "        Release:").dropFirst()
         XCTAssertFalse(releaseSections.isEmpty, "Expected target Release config block in project.yml")

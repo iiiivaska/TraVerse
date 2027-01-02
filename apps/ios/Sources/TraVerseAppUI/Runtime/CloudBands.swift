@@ -12,10 +12,17 @@ struct CloudBandsRevisionGate: Sendable {
     private(set) var lastAppliedStyleToken: UInt?
     private(set) var cachedBands: (digest: UInt64, bands: [CloudBands.BandPolygon])?
 
-    mutating func resetForStyleChange() {
+    /// Records that `deckSource.shape` was overwritten by non-banded geometry (empty `"world"`,
+    /// `!live` / `sunlightHud` `fogFillShape`, or style reload). Invalidates in-flight async work
+    /// and clears applied state while retaining `cachedBands` for fast reuse.
+    mutating func markNonBandedFallbackApplied() {
         generation &+= 1
         lastAppliedDigest = nil
         lastAppliedStyleToken = nil
+    }
+
+    mutating func resetForStyleChange() {
+        markNonBandedFallbackApplied()
     }
 
     mutating func invalidate() {
@@ -35,6 +42,7 @@ struct CloudBandsRevisionGate: Sendable {
     }
 
     mutating func markApplied(digest: UInt64, styleToken: UInt, bands: [CloudBands.BandPolygon]) {
+        generation &+= 1
         lastAppliedDigest = digest
         lastAppliedStyleToken = styleToken
         cachedBands = (digest, bands)
@@ -42,6 +50,8 @@ struct CloudBandsRevisionGate: Sendable {
 
     mutating func beginAsyncBuild() -> UInt64 {
         generation &+= 1
+        lastAppliedDigest = nil
+        lastAppliedStyleToken = nil
         return generation
     }
 
@@ -97,7 +107,11 @@ enum CloudBands {
         return h
     }
 
-    static func buildBands(_ geometry: FogUnionGeometry) -> [BandPolygon]? {
+    static func buildBands(
+        _ geometry: FogUnionGeometry,
+        isCancelled: @Sendable () -> Bool = { Task.isCancelled }
+    ) -> [BandPolygon]? {
+        if isCancelled() || Task.isCancelled { return nil }
         let world: [RedactedGeoPoint] = [
             RedactedGeoPoint(latDeg: -85, lonDeg: -180),
             RedactedGeoPoint(latDeg: -85, lonDeg: 180),
@@ -109,9 +123,18 @@ enum CloudBands {
         if rings.isEmpty {
             return [BandPolygon(band: "world", exterior: world, holes: [])]
         }
-        guard let origin = rings.first?.first, rings.count <= 256,
+        guard let origin = rings.first?.first,
+              origin.latDeg.isFinite, origin.lonDeg.isFinite,
+              rings.count <= 256,
               rings.reduce(0, { $0 + $1.count }) <= 15_000 else { return nil }
-        let latitude = rings.flatMap { $0 }.map { abs($0.latDeg) }.max() ?? 90
+        var maxAbsLat = 0.0
+        for ring in rings {
+            for pt in ring {
+                guard pt.latDeg.isFinite, pt.lonDeg.isFinite else { return nil }
+                maxAbsLat = max(maxAbsLat, abs(pt.latDeg))
+            }
+        }
+        let latitude = maxAbsLat
         guard latitude < 84 else { return nil }
         let radius = 6_378_137.0 * cos((latitude + 0.1) * .pi / 180)
         let north = asinh(tan(origin.latDeg * .pi / 180))
@@ -126,6 +149,7 @@ enum CloudBands {
             })
             opening.closeSubpath()
         }
+        if isCancelled() || Task.isCancelled { return nil }
         let holes = opening.normalized(using: .evenOdd)
         guard !holes.isEmpty else { return nil }
 
@@ -157,11 +181,12 @@ enum CloudBands {
         result.reserveCapacity(clearances.count * 2)
         var inner = holes
         for index in clearances.indices.dropFirst() {
-            if Task.isCancelled { return nil }
+            if isCancelled() || Task.isCancelled { return nil }
             let stroke = holes.copy(strokingWithWidth: 2 * (clearances[index] + 4),
                                     lineCap: .round, lineJoin: .round, miterLimit: 2)
             let outer = holes.union(stroke).flattened(threshold: flatteningThresholdMeters)
-            guard !outer.isEmpty else { return nil }
+            if isCancelled() || Task.isCancelled { return nil }
+            guard !outer.isEmpty, inner.subtracting(outer).isEmpty else { return nil }
             let bandLabel = String(index - 1)
             for part in outer.subtracting(inner).componentsSeparated() {
                 let paths = loops(part)
@@ -170,7 +195,7 @@ enum CloudBands {
             }
             inner = outer
         }
-        if Task.isCancelled { return nil }
+        if isCancelled() || Task.isCancelled { return nil }
         var worldHoles: [[RedactedGeoPoint]] = []
         let last = String(clearances.count - 1)
         for part in inner.componentsSeparated() {
