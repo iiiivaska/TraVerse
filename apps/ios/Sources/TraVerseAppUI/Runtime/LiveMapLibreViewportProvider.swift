@@ -1,6 +1,7 @@
 import Combine
 import CoreImage
 import MapFogEngine
+import os
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
@@ -2849,6 +2850,131 @@ private struct OffscreenAtlasMask: View {
     }
 }
 
+struct ElevationSyncSignature: Equatable, Sendable {
+    let styleToken: UInt
+    let themeKey: String
+    let zoomBucket: Int
+    let pitchBucket: Int
+    let maxSlopeBucket: Int
+    let heightFactorBucket: Int
+    let usesGpuMacroDeck: Bool
+    let macroLayerActive: Bool
+
+    static let zoomStep: Double = 0.02
+    static let pitchStepDeg: Double = 0.25
+    static let maxSlopeStep: Double = 0.02
+    static let heightFactorEpsilon: Double = 0.002
+
+    init(
+        styleToken: UInt,
+        themeKey: String,
+        zoom: Double,
+        pitch: Double,
+        maxSlope: Double,
+        heightFactor: Double,
+        usesGpuMacroDeck: Bool,
+        macroLayerActive: Bool
+    ) {
+        self.styleToken = styleToken
+        self.themeKey = themeKey
+        self.zoomBucket = zoom.isFinite
+            ? Int((min(max(zoom, -64.0), 64.0) / Self.zoomStep).rounded())
+            : Int.min
+        self.pitchBucket = pitch.isFinite
+            ? Int((min(max(pitch, -90.0), 90.0) / Self.pitchStepDeg).rounded())
+            : Int.min
+        self.maxSlopeBucket = maxSlope.isFinite
+            ? Int((min(max(maxSlope, 0.0), 100.0) / Self.maxSlopeStep).rounded())
+            : Int.max
+        self.heightFactorBucket = heightFactor.isFinite
+            ? Int((min(max(heightFactor, 0.0), 10.0) / Self.heightFactorEpsilon).rounded())
+            : Int.min
+        self.usesGpuMacroDeck = usesGpuMacroDeck
+        self.macroLayerActive = macroLayerActive
+    }
+}
+
+struct DeckPatternCacheKey: Equatable, Sendable {
+    let plateauIndex: Int
+    let usesGpuMacroDeck: Bool
+}
+
+struct ElevationSyncDecision: Equatable, Sendable {
+    let shouldSyncDecks: Bool
+    let shouldUpdateBuildings: Bool
+}
+
+struct ElevationSyncCache: Sendable {
+    private(set) var lastSignature: ElevationSyncSignature?
+    private(set) var lastBuildingsStyleToken: UInt?
+    private(set) var lastBuildingsHeightFactor: Double?
+    private(set) var lastDeckPatterns: [String: DeckPatternCacheKey] = [:]
+
+    mutating func invalidate() {
+        lastSignature = nil
+        lastBuildingsStyleToken = nil
+        lastBuildingsHeightFactor = nil
+        lastDeckPatterns.removeAll(keepingCapacity: true)
+    }
+
+    mutating func invalidateDeckPattern(layerID: String) {
+        lastDeckPatterns.removeValue(forKey: layerID)
+    }
+
+    mutating func evaluate(
+        signature: ElevationSyncSignature,
+        rawHeightFactor: Double,
+        allowBuildingsUpdate: Bool
+    ) -> ElevationSyncDecision {
+        let styleChanged = lastSignature?.styleToken != signature.styleToken
+        if styleChanged {
+            lastDeckPatterns.removeAll(keepingCapacity: true)
+            lastBuildingsStyleToken = nil
+            lastBuildingsHeightFactor = nil
+        }
+
+        let shouldUpdateBuildings: Bool
+        if allowBuildingsUpdate {
+            if lastBuildingsStyleToken != signature.styleToken {
+                shouldUpdateBuildings = true
+            } else if let prev = lastBuildingsHeightFactor {
+                shouldUpdateBuildings = (prev == 0.0) != (rawHeightFactor == 0.0)
+                    || abs(prev - rawHeightFactor) >= ElevationSyncSignature.heightFactorEpsilon
+            } else {
+                shouldUpdateBuildings = true
+            }
+        } else {
+            shouldUpdateBuildings = false
+        }
+
+        let shouldSyncDecks = (lastSignature != signature)
+        if shouldSyncDecks {
+            lastSignature = signature
+        }
+        if shouldUpdateBuildings {
+            lastBuildingsStyleToken = signature.styleToken
+            lastBuildingsHeightFactor = rawHeightFactor
+        }
+        return ElevationSyncDecision(
+            shouldSyncDecks: shouldSyncDecks,
+            shouldUpdateBuildings: shouldUpdateBuildings
+        )
+    }
+
+    mutating func shouldAssignPattern(
+        layerID: String,
+        plateauIndex: Int,
+        usesGpuMacroDeck: Bool
+    ) -> Bool {
+        let key = DeckPatternCacheKey(plateauIndex: plateauIndex, usesGpuMacroDeck: usesGpuMacroDeck)
+        if lastDeckPatterns[layerID] == key {
+            return false
+        }
+        lastDeckPatterns[layerID] = key
+        return true
+    }
+}
+
 #if canImport(MapLibre) && canImport(UIKit)
 @preconcurrency import MapLibre
 
@@ -2907,6 +3033,14 @@ private final class Cartography35SnapshotterDelegate: NSObject, @preconcurrency 
 
 @MainActor
 enum Cartography35FogStyleApplier {
+    static func plateauIndex(localHeights: [Double], plateau: Double) -> Int {
+        if plateau > 0 {
+            return localHeights.indices.dropFirst().first { localHeights[$0] >= plateau - 1e-4 }
+                ?? max(1, localHeights.count - 1)
+        }
+        return 1
+    }
+
     static func cloudDeckPatternObject(
         deck: MapElevation.Deck,
         localHeights: [Double],
@@ -2928,13 +3062,7 @@ enum Cartography35FogStyleApplier {
         let band: [Any] = ["coalesce", ["get", "band"], "ground"]
         let featherCount = Cartography35PatternAtlas.cloudFeatherLevels.count
         // INVARIANT: Only flat plateau bands (Δz == 0) carry non-zero cloud alpha when Macro58Layer covers 0..216 m.
-        let plateauIndex: Int
-        if plateau > 0 {
-            plateauIndex = localHeights.indices.dropFirst().first { localHeights[$0] >= plateau - 1e-4 }
-                ?? max(1, localHeights.count - 1)
-        } else {
-            plateauIndex = 1
-        }
+        let plateauIndex = Self.plateauIndex(localHeights: localHeights, plateau: plateau)
         var pattern: [Any] = ["case", ["==", band, "world"], fullPattern, ["==", band, "ground"], fullPattern]
         for index in localHeights.indices {
             let imageName: String
@@ -2985,7 +3113,9 @@ enum Cartography35FogStyleApplier {
         model: MapElevation,
         zoom: Double,
         updateBuildings: Bool,
-        usesGpuMacroDeck: Bool = false
+        updateDecks: Bool = true,
+        usesGpuMacroDeck: Bool = false,
+        cache: UnsafeMutablePointer<ElevationSyncCache>? = nil
     ) {
         let instant = MLNTransition(duration: 0, delay: 0)
         if updateBuildings,
@@ -2995,6 +3125,7 @@ enum Cartography35FogStyleApplier {
             buildings.fillExtrusionHeight = NSExpression(mglJSONObject: model.buildingExpression(base: false))
             buildings.fillExtrusionBase = NSExpression(mglJSONObject: model.buildingExpression(base: true))
         }
+        guard updateDecks else { return }
         let gpuMacroActive: Bool = {
             #if canImport(Metal) && canImport(MetalKit)
             guard usesGpuMacroDeck,
@@ -3021,20 +3152,35 @@ enum Cartography35FogStyleApplier {
             layer.fillExtrusionHeight = NSExpression(mglJSONObject: height)
             layer.fillExtrusionBase = NSExpression(mglJSONObject: ["*", TvMapElevation.deckBaseRatio, height])
             if deck == .crown || deck == .micro {
-                layer.fillExtrusionPatternTransition = instant
-                let patternObj = cloudDeckPatternObject(
-                    deck: deck,
-                    localHeights: localHeights,
-                    plateau: plateau,
+                let pIndex = Self.plateauIndex(localHeights: localHeights, plateau: plateau)
+                let shouldAssign = cache?.pointee.shouldAssignPattern(
+                    layerID: deck.layerID,
+                    plateauIndex: pIndex,
                     usesGpuMacroDeck: gpuMacroActive
-                )
-                if let constantName = patternObj as? String {
-                    layer.fillExtrusionPattern = NSExpression(forConstantValue: constantName)
-                } else {
-                    layer.fillExtrusionPattern = NSExpression(mglJSONObject: patternObj)
+                ) ?? true
+                if shouldAssign {
+                    layer.fillExtrusionPatternTransition = instant
+                    let patternObj = cloudDeckPatternObject(
+                        deck: deck,
+                        localHeights: localHeights,
+                        plateau: plateau,
+                        usesGpuMacroDeck: gpuMacroActive
+                    )
+                    if let constantName = patternObj as? String {
+                        layer.fillExtrusionPattern = NSExpression(forConstantValue: constantName)
+                    } else {
+                        layer.fillExtrusionPattern = NSExpression(mglJSONObject: patternObj)
+                    }
                 }
             } else if deck == .macro {
-                layer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+                let shouldAssign = cache?.pointee.shouldAssignPattern(
+                    layerID: deck.layerID,
+                    plateauIndex: -1,
+                    usesGpuMacroDeck: false
+                ) ?? true
+                if shouldAssign {
+                    layer.fillExtrusionPattern = NSExpression(forConstantValue: Cartography35PatternAtlas.cloudMacroImageId)
+                }
             }
         }
     }
@@ -3075,7 +3221,9 @@ enum Cartography35FogStyleApplier {
         frame: MapCameraProjectionLayer.Frame? = nil,
         live: Bool = false,
         macroOverride: MLNStyleLayer? = nil,
-        usesGpuMacroDeck: Bool = false
+        usesGpuMacroDeck: Bool = false,
+        deckShapeOverride: MLNShape? = nil,
+        preserveExistingDeckShape: Bool = false
     ) {
         let resolvedTuning = tuning ?? Cartography35CloudTuning.resolve(for: theme)
         if style.image(forName: Cartography35PatternAtlas.cloudGroundShadowImageId) == nil
@@ -3264,10 +3412,29 @@ enum Cartography35FogStyleApplier {
         // 2-4. Planes 1..3 (macro / crown / micro): coupled Macro58Layer GPU deck or vector FillExtrusion fallback.
         if let veil = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
             let deckSourceId = VectorFogLayerPolicy.deckSourceId
-            let deckShape = live && !isSunlight ? (CloudBands.shape(fogGeo) ?? fogFillShape) : fogFillShape
+            let existingDeckSource = style.source(withIdentifier: deckSourceId) as? MLNShapeSource
+            let deckShape: MLNShape
+            if let deckShapeOverride {
+                deckShape = deckShapeOverride
+            } else if preserveExistingDeckShape, let existingShape = existingDeckSource?.shape {
+                deckShape = existingShape
+            } else if !live || isSunlight {
+                deckShape = fogFillShape
+            } else if fogGeo.revealedHoles.isEmpty && fogGeo.enclosedFogIslands.isEmpty {
+                deckShape = CloudBands.shape(fogGeo) ?? fogFillShape
+            } else {
+                #if DEBUG && targetEnvironment(simulator) && TV_MRT58_PROOF
+                deckShape = CloudBands.shape(fogGeo) ?? fogFillShape
+                #else
+                // Non-blocking fallback on @MainActor until background CloudBands finishes (M0 == 0 preserved).
+                deckShape = fogFillShape
+                #endif
+            }
             let deckSource: MLNShapeSource
-            if let current = style.source(withIdentifier: deckSourceId) as? MLNShapeSource {
-                current.shape = deckShape
+            if let current = existingDeckSource {
+                if current.shape !== deckShape {
+                    current.shape = deckShape
+                }
                 deckSource = current
             } else {
                 deckSource = MLNShapeSource(identifier: deckSourceId, shape: deckShape, options: [.simplificationTolerance: 0])
@@ -3780,6 +3947,7 @@ private struct AtlasMapView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ map: MLNMapView, coordinator: Coordinator) {
+        coordinator.cancelBackgroundCloudBands()
         let provider = coordinator.view.provider
         provider.cancelAtlasPitch(coordinator.atlasPitchGeneration)
         if provider.currentAtlasMap === map {
@@ -4058,6 +4226,11 @@ private struct AtlasMapView: UIViewRepresentable {
         private var macroStyleEpoch: UInt64 = 1
         #endif
         private var elevationFrame: MapCameraProjectionLayer.Frame?
+        private var elevationSyncCache = ElevationSyncCache()
+        private var cloudBandsGate = CloudBandsRevisionGate()
+        private var cloudBandsTask: Task<Void, Never>?
+        private var cloudBandsWorkerTask: Task<[CloudBands.BandPolygon]?, Never>?
+        private var cloudBandsCancelFlag: OSAllocatedUnfairLock<Bool>?
         private var coveredFogBounds: NativeFogViewportBBox?
         private var lastFogZoom: Double?
         private var appliedDemDescriptorKey: UUID?
@@ -4065,6 +4238,102 @@ private struct AtlasMapView: UIViewRepresentable {
 
         deinit {
             demReliefFadeOutTask?.cancel()
+            cloudBandsCancelFlag?.withLock { $0 = true }
+            cloudBandsWorkerTask?.cancel()
+            cloudBandsTask?.cancel()
+        }
+
+        private func cancelActiveCloudBandsTask() {
+            cloudBandsCancelFlag?.withLock { $0 = true }
+            cloudBandsCancelFlag = nil
+            cloudBandsWorkerTask?.cancel()
+            cloudBandsWorkerTask = nil
+            cloudBandsTask?.cancel()
+            cloudBandsTask = nil
+        }
+
+        func cancelBackgroundCloudBands() {
+            cancelActiveCloudBandsTask()
+            cloudBandsGate.invalidate()
+        }
+
+        private func scheduleCloudBandsIfNeeded(
+            on map: MLNMapView,
+            style: MLNStyle,
+            fogGeo: FogUnionGeometry,
+            live: Bool
+        ) -> (override: MLNShape?, preserveExisting: Bool) {
+            let isSunlight = view.theme.mode == .sunlightHud
+            guard live, !isSunlight else {
+                cancelActiveCloudBandsTask()
+                cloudBandsGate.markNonBandedFallbackApplied()
+                return (nil, false)
+            }
+            if fogGeo.revealedHoles.isEmpty && fogGeo.enclosedFogIslands.isEmpty {
+                cancelActiveCloudBandsTask()
+                cloudBandsGate.markNonBandedFallbackApplied()
+                return (CloudBands.shape(fogGeo), false)
+            }
+            let styleToken = UInt(bitPattern: ObjectIdentifier(style))
+            let digest = CloudBands.digest(of: fogGeo)
+            if cloudBandsGate.isAlreadyApplied(digest: digest, styleToken: styleToken),
+               (style.source(withIdentifier: VectorFogLayerPolicy.deckSourceId) as? MLNShapeSource)?.shape != nil {
+                return (nil, true)
+            }
+            if let cached = cloudBandsGate.cachedBands(forDigest: digest),
+               let shape = CloudBands.makeShape(from: cached) {
+                cancelActiveCloudBandsTask()
+                cloudBandsGate.markApplied(digest: digest, styleToken: styleToken, bands: cached)
+                return (shape, false)
+            }
+            #if DEBUG && targetEnvironment(simulator) && TV_MRT58_PROOF
+            if let bands = CloudBands.buildBands(fogGeo),
+               let shape = CloudBands.makeShape(from: bands) {
+                cloudBandsGate.markApplied(digest: digest, styleToken: styleToken, bands: bands)
+                return (shape, false)
+            }
+            return (nil, false)
+            #else
+            cancelActiveCloudBandsTask()
+            let generation = cloudBandsGate.beginAsyncBuild()
+            let geometrySnapshot = fogGeo
+            let cancelFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
+            let worker = Task.detached(priority: .userInitiated) { () -> [CloudBands.BandPolygon]? in
+                guard !Task.isCancelled, !cancelFlag.withLock({ $0 }) else { return nil }
+                return CloudBands.buildBands(geometrySnapshot, isCancelled: {
+                    Task.isCancelled || cancelFlag.withLock { $0 }
+                })
+            }
+            cloudBandsCancelFlag = cancelFlag
+            cloudBandsWorkerTask = worker
+            cloudBandsTask = Task { @MainActor [weak self, weak map] in
+                let bands = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    cancelFlag.withLock { $0 = true }
+                    worker.cancel()
+                }
+                guard let self, let map,
+                      !Task.isCancelled,
+                      !cancelFlag.withLock({ $0 }),
+                      let bands,
+                      self.view.settings.isFogOverlayVisible,
+                      self.view.theme.mode != .sunlightHud,
+                      let currentStyle = map.style else { return }
+                let currentToken = UInt(bitPattern: ObjectIdentifier(currentStyle))
+                guard self.cloudBandsGate.commitAsyncResult(
+                    generation: generation,
+                    digest: digest,
+                    styleToken: styleToken,
+                    currentStyleToken: currentToken,
+                    bands: bands
+                ) else { return }
+                guard let deckSource = currentStyle.source(withIdentifier: VectorFogLayerPolicy.deckSourceId) as? MLNShapeSource,
+                      let shape = CloudBands.makeShape(from: bands) else { return }
+                deckSource.shape = shape
+            }
+            return (nil, false)
+            #endif
         }
 
         #if canImport(Metal) && canImport(MetalKit)
@@ -4096,7 +4365,7 @@ private struct AtlasMapView: UIViewRepresentable {
         private func reconcileMacroDeckLayer(
             on map: MLNMapView,
             style: MLNStyle,
-            updateBuildings: Bool = false
+            allowBuildingsUpdate: Bool = false
         ) {
             guard view.settings.isFogOverlayVisible else { return }
             let zoom = elevationFrame?.zoom ?? map.zoomLevel
@@ -4104,6 +4373,7 @@ private struct AtlasMapView: UIViewRepresentable {
             let projection = elevationFrame?.projection ?? .grounded
             let wantsGpuMacro = isMacroLayerEligible(zoom: zoom) && (macro58?.hasValidMacroDeckFrame == true)
             let currentMacro = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId)
+            var swappedMacroLayer = false
 
             if wantsGpuMacro, let gpuLayer = macro58 {
                 if currentMacro !== gpuLayer {
@@ -4115,8 +4385,11 @@ private struct AtlasMapView: UIViewRepresentable {
                     } else {
                         style.addLayer(gpuLayer)
                     }
+                    swappedMacroLayer = true
                 }
-                gpuLayer.isVisible = true
+                if !gpuLayer.isVisible {
+                    gpuLayer.isVisible = true
+                }
             } else if currentMacro is Macro58Layer {
                 if let existing = currentMacro {
                     style.removeLayer(existing)
@@ -4137,6 +4410,8 @@ private struct AtlasMapView: UIViewRepresentable {
                     } else {
                         style.addLayer(vectorMacro)
                     }
+                    elevationSyncCache.invalidateDeckPattern(layerID: VectorFogLayerPolicy.fogCloudMacroLayerId)
+                    swappedMacroLayer = true
                 }
             }
 
@@ -4149,13 +4424,32 @@ private struct AtlasMapView: UIViewRepresentable {
                 style: style,
                 macroLayer: macro58
             )
+            let macroActive = style.layer(withIdentifier: VectorFogLayerPolicy.fogCloudMacroLayerId) is Macro58Layer
             let model = MapElevation(theme: view.theme, pitch: pitch, projection: projection)
+            let signature = ElevationSyncSignature(
+                styleToken: UInt(bitPattern: ObjectIdentifier(style)),
+                themeKey: Cartography35PatternAtlas.themeCacheKey(for: view.theme),
+                zoom: zoom,
+                pitch: pitch,
+                maxSlope: projection.maxSlope,
+                heightFactor: model.heightFactor,
+                usesGpuMacroDeck: usesGpu,
+                macroLayerActive: macroActive
+            )
+            let decision = elevationSyncCache.evaluate(
+                signature: signature,
+                rawHeightFactor: model.heightFactor,
+                allowBuildingsUpdate: allowBuildingsUpdate
+            )
+            guard swappedMacroLayer || decision.shouldSyncDecks || decision.shouldUpdateBuildings else { return }
             Cartography35FogStyleApplier.syncElevation(
                 on: style,
                 model: model,
                 zoom: zoom,
-                updateBuildings: updateBuildings,
-                usesGpuMacroDeck: usesGpu
+                updateBuildings: decision.shouldUpdateBuildings,
+                updateDecks: swappedMacroLayer || decision.shouldSyncDecks,
+                usesGpuMacroDeck: usesGpu,
+                cache: &elevationSyncCache
             )
         }
         #endif
@@ -4436,6 +4730,9 @@ private struct AtlasMapView: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
             elevationFrame = nil
+            elevationSyncCache.invalidate()
+            cancelActiveCloudBandsTask()
+            cloudBandsGate.resetForStyleChange()
             coveredFogBounds = nil
             lastFogZoom = nil
             if view.settings.style != .sharePostcard {
@@ -4443,9 +4740,6 @@ private struct AtlasMapView: UIViewRepresentable {
                 reader.didProject = { [weak self, weak map, weak reader] next in
                     guard let self, let map, reader === self.projectionReader, let style = map.style else { return }
                     let model = MapElevation(theme: self.view.theme, pitch: next.pitch, projection: next.projection)
-                    let previous = self.elevationFrame.map {
-                        MapElevation(theme: self.view.theme, pitch: $0.pitch, projection: $0.projection).heightFactor
-                    }
                     self.elevationFrame = next
                     #if canImport(Metal) && canImport(MetalKit)
                     let interacting = map.gestureRecognizers?.contains(where: {
@@ -4460,25 +4754,63 @@ private struct AtlasMapView: UIViewRepresentable {
                         self.reconcileMacroDeckLayer(
                             on: map,
                             style: style,
-                            updateBuildings: previous != model.heightFactor
+                            allowBuildingsUpdate: true
                         )
                     } else {
+                        let sig = ElevationSyncSignature(
+                            styleToken: UInt(bitPattern: ObjectIdentifier(style)),
+                            themeKey: Cartography35PatternAtlas.themeCacheKey(for: self.view.theme),
+                            zoom: next.zoom,
+                            pitch: next.pitch,
+                            maxSlope: next.projection.maxSlope,
+                            heightFactor: model.heightFactor,
+                            usesGpuMacroDeck: false,
+                            macroLayerActive: false
+                        )
+                        let decision = self.elevationSyncCache.evaluate(
+                            signature: sig,
+                            rawHeightFactor: model.heightFactor,
+                            allowBuildingsUpdate: true
+                        )
+                        if decision.shouldSyncDecks || decision.shouldUpdateBuildings {
+                            Cartography35FogStyleApplier.syncElevation(
+                                on: style,
+                                model: model,
+                                zoom: next.zoom,
+                                updateBuildings: decision.shouldUpdateBuildings,
+                                updateDecks: decision.shouldSyncDecks,
+                                usesGpuMacroDeck: false,
+                                cache: &self.elevationSyncCache
+                            )
+                        }
+                    }
+                    #else
+                    let sig = ElevationSyncSignature(
+                        styleToken: UInt(bitPattern: ObjectIdentifier(style)),
+                        themeKey: Cartography35PatternAtlas.themeCacheKey(for: self.view.theme),
+                        zoom: next.zoom,
+                        pitch: next.pitch,
+                        maxSlope: next.projection.maxSlope,
+                        heightFactor: model.heightFactor,
+                        usesGpuMacroDeck: false,
+                        macroLayerActive: false
+                    )
+                    let decision = self.elevationSyncCache.evaluate(
+                        signature: sig,
+                        rawHeightFactor: model.heightFactor,
+                        allowBuildingsUpdate: true
+                    )
+                    if decision.shouldSyncDecks || decision.shouldUpdateBuildings {
                         Cartography35FogStyleApplier.syncElevation(
                             on: style,
                             model: model,
                             zoom: next.zoom,
-                            updateBuildings: previous != model.heightFactor,
-                            usesGpuMacroDeck: false
+                            updateBuildings: decision.shouldUpdateBuildings,
+                            updateDecks: decision.shouldSyncDecks,
+                            usesGpuMacroDeck: false,
+                            cache: &self.elevationSyncCache
                         )
                     }
-                    #else
-                    Cartography35FogStyleApplier.syncElevation(
-                        on: style,
-                        model: model,
-                        zoom: next.zoom,
-                        updateBuildings: previous != model.heightFactor,
-                        usesGpuMacroDeck: false
-                    )
                     #endif
                 }
                 projectionReader = reader
@@ -5153,6 +5485,9 @@ private struct AtlasMapView: UIViewRepresentable {
             ]
 
             guard view.settings.isFogOverlayVisible else {
+                cancelActiveCloudBandsTask()
+                cloudBandsGate.resetForStyleChange()
+                elevationSyncCache.invalidate()
                 #if canImport(Metal) && canImport(MetalKit)
                 if let old = macro58 {
                     old.retire()
@@ -5238,6 +5573,8 @@ private struct AtlasMapView: UIViewRepresentable {
                     cameraFrame: elevationFrame
                 )
                 let useGpuDeck = zoom >= SharpHexNativeFogUnionRunner.streetDetailMinZoom && layer.hasValidMacroDeckFrame
+                elevationSyncCache.invalidate()
+                let bandsPlan = scheduleCloudBandsIfNeeded(on: map, style: style, fogGeo: fogGeo, live: true)
                 Cartography35FogStyleApplier.applyFogLayers(
                     on: style,
                     fogGeo: fogGeo,
@@ -5245,7 +5582,9 @@ private struct AtlasMapView: UIViewRepresentable {
                     frame: elevationFrame,
                     live: true,
                     macroOverride: useGpuDeck ? layer : nil,
-                    usesGpuMacroDeck: useGpuDeck
+                    usesGpuMacroDeck: useGpuDeck,
+                    deckShapeOverride: bandsPlan.override,
+                    preserveExistingDeckShape: bandsPlan.preserveExisting
                 )
                 if useGpuDeck {
                     layer.setNeedsDisplay()
@@ -5253,14 +5592,19 @@ private struct AtlasMapView: UIViewRepresentable {
                 return
             }
             #endif
+            elevationSyncCache.invalidate()
+            let effectiveFogGeo = protectPostcard ? view.provider.postcardFog(fogGeo, viewport: rawViewport, zoom: zoom) : fogGeo
+            let bandsPlan = scheduleCloudBandsIfNeeded(on: map, style: style, fogGeo: effectiveFogGeo, live: isLiveInteractive)
             Cartography35FogStyleApplier.applyFogLayers(
                 on: style,
-                fogGeo: protectPostcard ? view.provider.postcardFog(fogGeo, viewport: rawViewport, zoom: zoom) : fogGeo,
+                fogGeo: effectiveFogGeo,
                 theme: view.theme,
                 frame: elevationFrame,
                 live: isLiveInteractive,
                 macroOverride: nil,
-                usesGpuMacroDeck: false
+                usesGpuMacroDeck: false,
+                deckShapeOverride: bandsPlan.override,
+                preserveExistingDeckShape: bandsPlan.preserveExisting
             )
         }
 

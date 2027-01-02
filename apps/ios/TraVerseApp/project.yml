@@ -1,4 +1,8 @@
 name: TraVerseApp
+configs:
+  Debug: debug
+  DevPro: release
+  Release: release
 options:
   bundleIdPrefix: com.iiiivaska
   deploymentTarget:
@@ -107,6 +111,13 @@ targets:
       configs:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) DEBUG TRAVERSE_DEV_PRO_UNLOCK
+        DevPro:
+          SWIFT_OPTIMIZATION_LEVEL: -O
+          SWIFT_COMPILATION_MODE: wholemodule
+          GCC_OPTIMIZATION_LEVEL: s
+          ENABLE_TESTABILITY: NO
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) TRAVERSE_DEV_PRO_UNLOCK
+          TRAVERSE_IOS_STORAGE_FRAMEWORK_DIR: $(PROJECT_DIR)/../../../packages/storage/build/bin/iosArm64/releaseFramework
         Release:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited)
     dependencies:
@@ -260,6 +271,6 @@ schemes:
       targets:
         TraVerseApp: all
     run:
-      config: Debug
+      config: DevPro
     archive:
-      config: Debug
+      config: DevPro
