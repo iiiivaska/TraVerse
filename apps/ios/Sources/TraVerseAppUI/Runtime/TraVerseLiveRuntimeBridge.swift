@@ -1243,6 +1243,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
+    @discardableResult
     private func persistRecoveredRideSync(
         _ ride: RecoveredWalRide, title: String?, questId: String?, bikeId: String?,
         save: (AtlasMainRideRecord) throws -> Void
