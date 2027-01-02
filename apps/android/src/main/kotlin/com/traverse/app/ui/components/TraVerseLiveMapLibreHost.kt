@@ -2054,10 +2054,14 @@ internal fun TraVerseLiveMapLibreHost(
             )
         }
     }
-    val activeDemPackIdsKey = remember(activeDemPacks) {
-        activeDemPacks.joinToString("|") { it.packId }
+    val fallbackDemPackDir = installedPackDir?.takeIf { worldSnapshot.mountedPacks.isEmpty() }
+    val activeDemPackIdsKey = remember(activeDemPacks, fallbackDemPackDir, worldSnapshot.generation) {
+        Cartography35Assets.buildActiveDemPackRevisionKey(
+            activeDemPacks = activeDemPacks,
+            fallbackPackDir = fallbackDemPackDir,
+        )
     }
-    LaunchedEffect(style, relief, activeDemPackIdsKey, installedPackDir?.takeIf { worldSnapshot.mountedPacks.isEmpty() }, theme) {
+    LaunchedEffect(style, relief, activeDemPackIdsKey, fallbackDemPackDir, theme) {
         val loaded = style ?: return@LaunchedEffect
         val isSunlightHud = theme.mode == TvThemeMode.SunlightHud
         if (!relief || isSunlightHud) {
